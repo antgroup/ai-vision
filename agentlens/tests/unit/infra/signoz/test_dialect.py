@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -49,6 +49,24 @@ def test_signoz_dialect_time_bounds_use_epoch_nanos():
     )
     nanos = period_to_unix_nano("2026-06-10T13:00:00.037000")
     assert unix_nano_to_period(nanos) == "2026-06-10 13:00:00.037000"
+
+
+def test_period_to_unix_nano_preserves_offset_across_repeated_dst_hour(monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        start_ns = period_to_unix_nano("2026-11-01T01:50:00-04:00")
+        end_ns = period_to_unix_nano("2026-11-01T01:10:00-05:00")
+        expected_start = int(datetime(2026, 11, 1, 5, 50, tzinfo=UTC).timestamp()) * 1_000_000_000
+        expected_end = int(datetime(2026, 11, 1, 6, 10, tzinfo=UTC).timestamp()) * 1_000_000_000
+        assert start_ns == expected_start
+        assert end_ns == expected_end
+        assert end_ns - start_ns == 20 * 60 * 1_000_000_000
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_signoz_dialect_rewrites_backticked_identifiers_only():

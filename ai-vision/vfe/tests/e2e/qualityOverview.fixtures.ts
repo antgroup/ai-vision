@@ -13,6 +13,7 @@ type QualityPageOptions = {
   taskUuid?: string
   stats?: DiagnosisStatsResponse
   pointStats?: DiagnosisStatsResponse
+  invalidTrendStart?: string
   now?: string
   timeRange?: { from: string; to: string } | { range: string }
   storedRange?: string
@@ -113,6 +114,8 @@ export async function qualityPage(
       })
     if (path.endsWith("/datasource-config"))
       return ok({ traceSources: ["signoz"], defaultSource: "signoz" })
+    if (path.endsWith("/diagnose/datasets/dataset"))
+      return ok({ uuid: "dataset", spec: {} })
     if (path.endsWith("/diagnose/jobs")) {
       const items = options.jobs ?? [
         {
@@ -137,6 +140,19 @@ export async function qualityPage(
           tasks: options.pointStats.tasks.filter(
             (point) => point.task_uuid === taskId
           ),
+        })
+      }
+      if (
+        options.invalidTrendStart &&
+        url.searchParams.get("start_time") === options.invalidTrendStart
+      ) {
+        return route.fulfill({
+          status: 400,
+          json: {
+            code: 4000,
+            message: "Invalid range",
+            data: { agentlens_code: "invalid_time_range" },
+          },
         })
       }
       return ok(options.stats ?? { categories: [], tasks: [] })

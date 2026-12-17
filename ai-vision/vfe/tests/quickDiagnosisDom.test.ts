@@ -3432,6 +3432,7 @@ const batchPoint = (taskUuid: string, score: number) => ({
     ],
   },
 })
+let activeSelectChange: ((value: string) => void) | undefined
 const selectorLeaves = new Proxy(
   {},
   {
@@ -3445,8 +3446,9 @@ const selectorLeaves = new Proxy(
             value?: string
             children?: React.ReactNode
             onValueChange: (value: string) => void
-          }) =>
-            createElement(
+          }) => {
+            activeSelectChange = onValueChange
+            return createElement(
               "div",
               { "data-testid": "job-selector", "data-value": value },
               createElement(
@@ -3460,8 +3462,28 @@ const selectorLeaves = new Proxy(
               ),
               children
             )
-        : ({ children }: { children?: React.ReactNode }) =>
-            createElement("div", null, children),
+          }
+        : name === "SelectItem"
+          ? ({
+              value,
+              children,
+            }: {
+              value: string
+              children?: React.ReactNode
+            }) => {
+              const notify = activeSelectChange
+              return createElement(
+                "button",
+                {
+                  type: "button",
+                  "data-select-option": value,
+                  onClick: () => notify?.(value),
+                },
+                children
+              )
+            }
+          : ({ children }: { children?: React.ReactNode }) =>
+              createElement("div", null, children),
   }
 )
 
@@ -3876,7 +3898,7 @@ for (const mode of ["final403", "refreshed401", "final401", "retryable503"])
         if (path.includes("records")) return success({ items: [], total: 0 })
         if (path.includes("/stats?")) {
           if (!parsed.searchParams.has("task_uuid"))
-            return success({ categories: [], tasks: [] })
+            return success({ categories: [], tasks: [batchPoint("t", 75)] })
           if (first401) {
             first401 = false
             return quickError(401, "AUTH_EXPIRED")
@@ -3925,7 +3947,7 @@ for (const mode of ["final403", "refreshed401", "final401", "retryable503"])
         assert.equal(overviewScore(dom), "—")
         assert.match(
           dom.window.document.body.textContent ?? "",
-          /overview.loadError/
+          /overview.batchLoadError/
         )
         assert.ok(client.getQueryData(["quick-task", "user:space:agent", "t"]))
         denied = false
@@ -3938,6 +3960,10 @@ for (const mode of ["final403", "refreshed401", "final401", "retryable503"])
         return
       }
       assert.equal(overviewScore(dom), undefined)
+      assert.equal(
+        dom.window.document.querySelector("[data-testid=trend-tasks]"),
+        null
+      )
       assert.match(dom.window.document.body.textContent ?? "", /permissionLost/)
       assert.equal(
         client.getQueryData(["quick-task", "user:space:agent", "t"]),
@@ -4138,7 +4164,10 @@ for (const current of [
         if (path.includes("records")) return success({ items: [], total: 0 })
         if (path.includes("/stats?")) {
           if (!parsed.searchParams.has("task_uuid"))
-            return success({ categories: [], tasks: [] })
+            return success({
+              categories: [],
+              tasks: current === "sourceDeleted" ? [batchPoint("t", 75)] : [],
+            })
           pointReads++
           return success({ categories: [], tasks: [batchPoint("t", 100)] })
         }
@@ -4181,15 +4210,23 @@ for (const current of [
         dom.window.document.querySelector(
           "[data-quality-guide=empty] [role=status]"
         )?.textContent ?? ""
+      if (current === "sourceDeleted") {
+        assert.equal(
+          dom.window.document.querySelector("[data-testid=trend-tasks]"),
+          null
+        )
+      }
       assert.match(
         status,
         current === "running"
           ? /common.loading/
           : current === "sourceDeleted"
             ? /overview.sourceDataDeleted/
-            : current.startsWith("metadata")
-              ? /overview.loadError/
-              : /states.failed/
+            : current === "metadata503"
+              ? /overview.batchLoadError/
+              : current.startsWith("metadata")
+                ? /overview.loadError/
+                : /states.failed/
       )
       assert.equal(
         pointReads,
@@ -5395,3 +5432,135 @@ for (const [status, action] of [
       )
     })
   })
+
+test("switching away from a one-shot trace_run job and back preserves Quality Overview data", async () => {
+  await withQuickDOM(async ({ dom, render, settle }) => {
+    const state = {
+      user: "user",
+      agent: "agent",
+      custom: true,
+      refresh: 0,
+      realJobSelector: true,
+    }
+    const quickJob = {
+      ...liveJob,
+      uuid: "quick-job",
+      name: "diagnosis-quick",
+      status: "enabled",
+      trace_run: {
+        check_name: "Response Check",
+        started_at: "2026-12-15T11:42:58+00:00",
+        task_uuid: "t-quick",
+      },
+    }
+    const ordinaryJob = {
+      ...liveJob,
+      uuid: "ordinary-job",
+      name: "default",
+      status: "enabled",
+    }
+    const quickTask = {
+      ...recordRaceTask(),
+      uuid: "t-quick",
+      job_uuid: "quick-job",
+    }
+    const ordinaryTask = {
+      ...recordRaceTask(),
+      uuid: "t-ordinary",
+      job_uuid: "ordinary-job",
+      quick_run: null,
+    }
+    const statsCalls: URL[] = []
+    globalThis.fetch = async (url) => {
+      const path = String(url)
+      const parsed = new URL(path, "https://test.invalid")
+      if (path.includes("/jobs?"))
+        return success({ items: [quickJob, ordinaryJob], total: 2 })
+      if (path.includes("datasets/d")) return success({ uuid: "d", spec: {} })
+      if (path.includes("tasks/t-quick")) return success(quickTask)
+      if (path.includes("tasks/t-ordinary")) return success(ordinaryTask)
+      if (path.includes("/records?")) return success({ total: 0, items: [] })
+      if (path.includes("/stats?")) {
+        statsCalls.push(parsed)
+        const jobId = parsed.searchParams.get("job_uuid")
+        const taskId = parsed.searchParams.get("task_uuid")
+        if (jobId === "quick-job") {
+          // Simulate windowed series missing the run (e.g. outside active TimeFilter)
+          // while the exact point lookup succeeds.
+          return success({
+            categories: [],
+            tasks: taskId === "t-quick" ? [batchPoint("t-quick", 100)] : [],
+          })
+        }
+        if (jobId === "ordinary-job") {
+          return success({
+            categories: [],
+            tasks: [batchPoint("t-ordinary", 50)],
+          })
+        }
+      }
+      throw Error(path)
+    }
+    const { BadCasePage } = liveQualityLoader(state),
+      router = require("react-router-dom")
+    const Probe = () =>
+      createElement(
+        "output",
+        { "data-testid": "route" },
+        router.useLocation().search
+      )
+    await render(
+      createElement(
+        router.MemoryRouter,
+        { initialEntries: ["/badcase?job=quick-job&task=t-quick"] },
+        createElement(BadCasePage),
+        createElement(Probe)
+      )
+    )
+    await settle()
+    const route = () =>
+      dom.window.document.querySelector("[data-testid=route]")?.textContent ??
+      ""
+    assert.equal(overviewScore(dom), "100.0")
+
+    // Switch to another job: URL drops task=t-quick.
+    const ordinaryOption = dom.window.document.querySelector(
+      "[data-select-option=ordinary-job]"
+    ) as HTMLButtonElement | null
+    assert.ok(ordinaryOption, "ordinary job option renders")
+    await act(async () => {
+      ordinaryOption.click()
+      await tick()
+    })
+    await settle()
+    assert.match(route(), /job=ordinary-job/)
+    assert.doesNotMatch(route(), /task=/)
+    assert.equal(overviewScore(dom), "50.0")
+
+    // Switch back to the one-shot trace_run job: URL still has no task param,
+    // but QualityOverviewView resolves trace_run.task_uuid via pointQuery.
+    const quickOption = dom.window.document.querySelector(
+      "[data-select-option=quick-job]"
+    ) as HTMLButtonElement | null
+    assert.ok(quickOption, "quick job option renders")
+    const callsBeforeSwitchBack = statsCalls.length
+    await act(async () => {
+      quickOption.click()
+      await tick()
+    })
+    await settle()
+    assert.match(route(), /job=quick-job/)
+    assert.doesNotMatch(route(), /task=/)
+    assert.equal(overviewScore(dom), "100.0")
+    assert.ok(
+      statsCalls
+        .slice(callsBeforeSwitchBack)
+        .some(
+          (u) =>
+            u.searchParams.get("job_uuid") === "quick-job" &&
+            u.searchParams.get("task_uuid") === "t-quick"
+        ),
+      "switching back queries exact task_uuid point for one-shot trace_run job"
+    )
+  })
+})

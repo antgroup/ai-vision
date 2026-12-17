@@ -278,10 +278,13 @@ Event-row counts cannot satisfy
 this check. Native/public trace pagination, exact spans/parents/IO/model/usage,
 sessions, trace metrics, logs and authorization isolation are checked within
 each case's exact time window. Cleanup removes only this run's owned resources.
-Readback allows up to ten seconds for a valid, incomplete source inventory to
-finish ingestion. Rejected requests, invalid pagination metadata, incorrect span
-fields, duplicate records and unexpected IDs fail immediately; sanitized attempts remain
-in the evidence so a delayed read can be distinguished from a broken query.
+Readback shares a ten-second deadline across initial Trace list preparation
+and ingestion of missing records. Before the first page, a matching HTTP 503
+with code `3039` and the exact requested window permits another read after two
+seconds. A successful scan containing only a subset of the expected IDs can
+also be retried. Other errors, including HTTP 409 with code `3040`, invalid
+pagination metadata, incorrect span fields, duplicate records and unexpected
+IDs fail immediately. The evidence retains sanitized attempts.
 
 The backend reconciles a detail/count snapshot race with at most three reads,
 only while the count grows and every previously returned span remains identical.

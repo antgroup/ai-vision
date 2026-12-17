@@ -5,16 +5,7 @@ import type { Span } from "./e2e-platform/platform.fixture"
 type RecordValue = Record<string, unknown>
 
 async function expandPreview(section: Locator) {
-  const preview = section.getByRole("button", {
-    name: /^(?:Show all \(|展开全部)/,
-  })
-  if (await preview.count()) await preview.click()
-  const longStrings = section.getByRole("button", { name: /^\.\.\.expand \(/ })
-  while (await longStrings.count()) await longStrings.first().click()
-  const more = section.getByRole("button", {
-    name: /^Show \d+ more characters?$/,
-  })
-  while (await more.count()) await more.first().click()
+  // Expand containers before looking for truncated values inside them.
   const collapsed = section.locator(
     'button[aria-expanded="false"]:not([aria-haspopup])'
   )
@@ -26,6 +17,12 @@ async function expandPreview(section: Locator) {
         section.locator(`button[aria-controls="${id}"]`)
       ).toHaveAttribute("aria-expanded", "true")
   }
+  const preview = section.getByRole("button", {
+    name: /^(?:Show all \(|展开全部)/,
+  })
+  if (await preview.count()) await preview.click()
+  const longStrings = section.getByRole("button", { name: /^\.\.\.expand \(/ })
+  while (await longStrings.count()) await longStrings.first().click()
   const longMetadata = section.locator("span.line-clamp-2.cursor-pointer")
   while (await longMetadata.count()) await longMetadata.first().click()
 }
@@ -42,9 +39,26 @@ async function assertJsonRendered(content: Locator, value: unknown) {
       await assertJsonRendered(content, child)
     }
   } else {
-    await expect(
-      content.getByText(JSON.stringify(value), { exact: true }).first()
-    ).toBeVisible()
+    const literal = content
+      .getByText(JSON.stringify(value), { exact: true })
+      .first()
+    if (typeof value === "string" && !(await literal.isVisible())) {
+      // The detail response can replace the preview after the mode switch.
+      // Inspect the current JSON tree, including any newly truncated values.
+      const more = content
+        .getByRole("button", { name: /^Show \d+ more characters?$/ })
+        .first()
+      await expect
+        .poll(
+          async () => {
+            if (await more.isVisible()) await more.click()
+            return literal.isVisible()
+          },
+          { message: "Full JSON string is visible after expansion" }
+        )
+        .toBe(true)
+    }
+    await expect(literal).toBeVisible()
   }
 }
 
@@ -124,6 +138,16 @@ export async function expandDetailSection(scope: Locator, title: string) {
   return section
 }
 
+async function assertCopied(button: Locator, expected: string) {
+  const page = button.page()
+  // Input and output can be identical. A stale clipboard must not pass.
+  await page.evaluate(() => navigator.clipboard.writeText("SDK copy sentinel"))
+  await button.click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(expected)
+}
+
 async function assertEnhancedIO(
   scope: Locator,
   field: "input" | "output",
@@ -167,18 +191,13 @@ async function assertEnhancedIO(
       ) {
         await expect(overview).toContainText(String(sample))
       }
-      await page.evaluate(() => navigator.clipboard.writeText(""))
-      await overview
-        .getByRole("button", {
+      await assertCopied(
+        overview.getByRole("button", {
           name: uiText("en-US", "spanContent.copyContent"),
           exact: true,
-        })
-        .click()
-      await expect
-        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toBe(
-          typeof value === "string" ? value : JSON.stringify(value, null, 2)
-        )
+        }),
+        typeof value === "string" ? value : JSON.stringify(value, null, 2)
+      )
       return
     }
     if (field === "input")
@@ -263,27 +282,23 @@ async function assertEnhancedIO(
       )
     )
     .toBe(true)
-  await excerpt
-    .getByRole("button", {
+  await assertCopied(
+    excerpt.getByRole("button", {
       name: uiText("en-US", "spanContent.copyContent"),
       exact: true,
-    })
-    .click()
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe(text)
+    }),
+    text
+  )
 }
 
 /** Original Tree/JSON presentation and copy must retain the independent source value. */
 export async function assertRenderedIO(
   scope: Locator,
-  field: "input" | "output",
-  source: Span
+  source: Span,
+  fields: ("input" | "output")[] = ["input", "output"]
 ) {
-  const value = source[field]
-  const present = source[`${field}Present`]
-  const originalValue = source[`${field}Wire`]
-  const section = scope.getByTestId(`trace-io-${field}`)
+  // Switching between Enhanced and Original reloads the real Trace detail.
+  // Inspect both fields in each view before requesting another representation.
   const page = scope.page()
   const modes = page.getByTestId("trace-content-modes")
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
@@ -293,43 +308,53 @@ export async function assertRenderedIO(
       exact: true,
     })
     .click()
-  if (present) await assertEnhancedIO(scope, field, value)
+  for (const field of fields) {
+    if (source[`${field}Present`])
+      await assertEnhancedIO(scope, field, source[field])
+  }
   await modes
     .getByRole("button", {
       name: uiText("en-US", "traceView.raw"),
       exact: true,
     })
     .click()
-  if (!present) {
-    expect(value, "Absent IO must retain a null projection").toBeNull()
-    await expect(section).toHaveCount(0)
-    return
-  }
-  await expect(section).toBeVisible()
-  const content = section.getByTestId("trace-io-content")
-  // Original formats render structured values in the JSON tree, including
-  // object/array strings. Copy still returns the received string verbatim.
-  const renderedValue =
-    typeof originalValue === "string" &&
-    value !== null &&
-    typeof value === "object"
-      ? value
-      : originalValue
   for (const mode of [uiText("en-US", "traceView.tree"), "JSON"]) {
     const toggle = modes.getByRole("button", { name: mode, exact: true })
     await toggle.click()
     await expect(toggle).toHaveAttribute("aria-pressed", "true")
-    await expandPreview(section)
-    if (mode !== "JSON" && typeof renderedValue === "string")
-      await expect(content).toHaveText(renderedValue)
-    else await assertJsonRendered(content, renderedValue)
-    const copy =
-      typeof originalValue === "string"
-        ? originalValue
-        : JSON.stringify(originalValue, null, 2)
-    await section.getByTitle("Copy", { exact: true }).first().click()
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe(copy)
+    for (const field of fields) {
+      const value = source[field]
+      const present = source[`${field}Present`]
+      const originalValue = source[`${field}Wire`]
+      const section = scope.getByTestId(`trace-io-${field}`)
+      if (!present) {
+        expect(value, "Absent IO must retain a null projection").toBeNull()
+        await expect(section).toHaveCount(0)
+        continue
+      }
+      await expect(section).toBeVisible()
+      const content = section.getByTestId("trace-io-content")
+      await expect(content).toBeVisible()
+      // Original formats render structured values in the JSON tree, including
+      // object/array strings. Copy still returns the received string verbatim.
+      const renderedValue =
+        typeof originalValue === "string" &&
+        value !== null &&
+        typeof value === "object"
+          ? value
+          : originalValue
+      await expandPreview(section)
+      if (mode !== "JSON" && typeof renderedValue === "string")
+        await expect(content).toHaveText(renderedValue)
+      else await assertJsonRendered(content, renderedValue)
+      const copy =
+        typeof originalValue === "string"
+          ? originalValue
+          : JSON.stringify(originalValue, null, 2)
+      await assertCopied(
+        section.getByTitle("Copy", { exact: true }).first(),
+        copy
+      )
+    }
   }
 }

@@ -412,14 +412,46 @@ class QuickOfflineTests(unittest.TestCase):
         self.assertEqual(
             [(row["uuid"], row["trace_run"]) for row in payload["items"][1:]],
             [
-                ("saved", {"check_name": "Response Check", "started_at": started_at}),
+                (
+                    "saved",
+                    {
+                        "check_name": "Response Check",
+                        "started_at": started_at,
+                        "task_uuid": "task-saved",
+                    },
+                ),
                 (
                     "specialist",
-                    {"check_name": "Protected Content Check", "started_at": None},
+                    {
+                        "check_name": "Protected Content Check",
+                        "started_at": None,
+                        "task_uuid": "task-specialist",
+                    },
                 ),
-                ("legacy", {"check_name": None, "started_at": started_at}),
-                ("unsupported", {"check_name": None, "started_at": started_at}),
-                ("mismatched", {"check_name": None, "started_at": started_at}),
+                (
+                    "legacy",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-legacy",
+                    },
+                ),
+                (
+                    "unsupported",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-unsupported",
+                    },
+                ),
+                (
+                    "mismatched",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-mismatched",
+                    },
+                ),
             ],
         )
         self.assertNotIn("synthetic private field", str(payload))

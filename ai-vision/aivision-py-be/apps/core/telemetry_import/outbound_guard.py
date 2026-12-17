@@ -431,6 +431,7 @@ class GuardedHttpClient:
         resolver: ResolverFn | None = None,
         socket_factory: SocketFactoryFn | None = None,
         ssl_context: ssl.SSLContext | None = None,
+        before_request: Callable[[], None] | None = None,
     ) -> None:
         self._allowed_http_methods = frozenset(
             method.upper() for method in allowed_http_methods
@@ -444,6 +445,7 @@ class GuardedHttpClient:
         self._resolver = resolver or _default_resolver
         self._socket_factory = socket_factory or _default_socket_factory
         self._ssl_context = ssl_context
+        self._before_request = before_request
 
     @property
     def allowed_http_methods(self) -> frozenset[str]:
@@ -677,6 +679,8 @@ class GuardedHttpClient:
                 scheme=scheme, hostname=hostname, port=port
             )
 
+            if self._before_request is not None:
+                self._before_request()
             conn = self._open_pinned_connection(
                 scheme=scheme,
                 hostname=hostname,

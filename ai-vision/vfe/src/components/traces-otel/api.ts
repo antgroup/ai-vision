@@ -108,14 +108,19 @@ export function fetchNativeTraceFacets(
     .post<
       ApiResponse<{
         data: TraceFacets
-        meta: { complete: boolean; environmentFacetsComplete: boolean }
+        meta: {
+          complete: boolean
+          environmentFacetsComplete: boolean
+          unavailableFacets?: (keyof TraceFacets)[]
+        }
       }>
     >(`/spaces/${spaceId}/${prefix}/traces/facets`, payload, { signal })
     .then(throwOnApiError)
     .then((response) => {
       if (
         !response.data.meta?.complete ||
-        !response.data.meta.environmentFacetsComplete
+        (!response.data.meta.environmentFacetsComplete &&
+          !response.data.meta.unavailableFacets?.includes("env"))
       ) {
         throw new Error("Canonical environment facets are incomplete")
       }
@@ -356,6 +361,7 @@ export function fetchNativeSpanDetail(
     agentUuid?: string | null
     mediaView?: boolean
     direct?: boolean
+    signal?: AbortSignal
     from?: string
     to?: string
     sourceSystem?: NativeTraceSourceSystem
@@ -372,7 +378,8 @@ export function fetchNativeSpanDetail(
   if (params?.to) searchParams.set("to", params.to)
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<OTelSpan>>(
-    `/spaces/${spaceId}/${prefix}/trace/${traceId}/span/${spanId}/detail${qs}`
+    `/spaces/${spaceId}/${prefix}/trace/${traceId}/span/${spanId}/detail${qs}`,
+    { signal: params?.signal, cache: "no-store" }
   )
 }
 
@@ -422,7 +429,7 @@ export interface NativeTraceMetricsResponse {
     knownTokens: number
     knownCostCalls?: number
   }
-  latencyMs: { mean: number | null; p95: number | null }
+  latencyMs: { mean: number | null; p95: number | null; count?: number }
   timeseries: {
     timestamp: string
     usage: NativeTraceMetricsUsage
@@ -434,7 +441,16 @@ export interface NativeTraceMetricsResponse {
     usage: NativeTraceMetricsUsage
     callCount: number
   }[]
-  meta: { complete: boolean; from: number; to: number; filters: unknown[] }
+  meta: {
+    complete: boolean
+    from: number
+    to: number
+    filters: unknown[] | string
+    agent_product?: string | null
+    agent_uuid?: string | null
+    timeBoundary?: string
+    queryMode?: string
+  }
 }
 
 export async function fetchNativeTraceMetrics(

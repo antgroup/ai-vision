@@ -23,6 +23,7 @@ SOURCE_INVALID_CREDENTIALS = "source_invalid_credentials"
 SOURCE_CREDENTIALS_INVALID = "source_credentials_invalid"
 SOURCE_API_GENERATION_UNSUPPORTED = "source_api_generation_unsupported"
 SOURCE_TRANSPORT_UNAVAILABLE = "source_transport_unavailable"
+MIN_SOURCE_RATE_LIMIT_RPS = 0.1
 
 SOURCE_CONNECTION_ERROR_CODES = frozenset(
     {
@@ -573,6 +574,7 @@ class TelemetryImportVerifier(Protocol):
         expectation: VerificationExpectation,
         *,
         previous_bounds_ns: tuple[int, int] | None = None,
+        check_full_inventory: bool = False,
     ) -> VerificationResult: ...
 
     def verify_trace(
@@ -584,4 +586,5 @@ class TelemetryImportVerifier(Protocol):
         *,
         part_span_ids: Sequence[Sequence[str]] | None = None,
         previous_bounds_ns: tuple[int, int] | None = None,
+        check_full_inventory: bool = False,
     ) -> VerificationResult: ...

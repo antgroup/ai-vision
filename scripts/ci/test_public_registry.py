@@ -71,12 +71,14 @@ class PublicRegistryTests(unittest.TestCase):
             path = repository.removeprefix("ghcr.io/")
             self.assertEqual(sum(url.startswith(f"https://ghcr.io/v2/{path}/blobs/") for url in urls), 2)
 
-    def test_source_fixtures_use_current_owned_candidates_and_precision_base(self):
+    def test_source_fixtures_use_all_five_verified_product_images(self):
         database = "oceanbase/oceanbase-ce@" + self.digest
         release = {"source_repository": PUBLIC_REPOSITORY, "images": self.images,
-                   "databases": {"oceanbase": database}}
+                   "databases": {"oceanbase": database},
+                   "data_backend_mirror": {"upstream_ref": UPSTREAM_SIGNOZ + "@" + self.digest,
+                                           "mirror_ref": self.ref}}
         self.assertEqual(registry.source_fixtures(release), {
-            "oceanbase": database, "signoz": registry.SOURCE_SIGNOZ_FIXTURE,
+            "oceanbase": database, "signoz": self.ref,
             "frontend": self.images["aivision-fe"], "backend": self.images["aivision-be"],
             "gateway": self.images["antcollector-gw"], "agentlens": self.images["agentlens"],
         })
@@ -89,15 +91,13 @@ class PublicRegistryTests(unittest.TestCase):
                    "databases": {"oceanbase": "oceanbase/oceanbase-ce@" + self.digest},
                    "data_backend_mirror": {"upstream_ref": UPSTREAM_SIGNOZ + "@" + self.digest,
                                            "mirror_ref": self.ref}}
-        self.assertEqual(registry.source_fixtures(release, use_data_backend=True),
-                         {**registry.source_fixtures(release), "signoz": self.ref})
         with self.assertRaisesRegex(ValueError, "mirror provenance"):
-            registry.source_fixtures({**release, "data_backend_mirror": None}, use_data_backend=True)
+            registry.source_fixtures({**release, "data_backend_mirror": None})
         with self.assertRaisesRegex(ValueError, "changed the upstream index digest"):
             registry.source_fixtures({**release, "data_backend_mirror": {
                 "upstream_ref": UPSTREAM_SIGNOZ + "@sha256:" + "0" * 64,
                 "mirror_ref": self.ref,
-            }}, use_data_backend=True)
+            }})
 
     def test_rejects_reencoded_index_and_altered_child(self):
         cases = [("manifests/" + self.digest, self.index),

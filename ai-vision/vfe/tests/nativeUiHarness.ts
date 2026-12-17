@@ -88,6 +88,14 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     },
     "@/lib/api": { api: {}, ApiBusinessError: class extends Error {} },
     "@/contexts/UserContext": { useUser: () => ({ user: null }) },
+    "@/components/traces/assistant/RunScope": {
+      RunScope: ({ children }: { children: unknown }) => children,
+    },
+    "@/components/traces/assistant/TraceAssistant": {
+      TraceListWorkspace: "div",
+      TraceAssistantButton: "TraceAssistantButton",
+      TraceAssistant: "TraceAssistant",
+    },
     "@/components/diagnose/TraceDiagnosisDialog": {
       TraceDiagnosisDialog: "TraceDiagnosisDialog",
     },
@@ -121,6 +129,11 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces/shared/TraceDisplaySwitch.tsx",
     "@/agents/traces/useTraceListRefresh":
       "agents/traces/useTraceListRefresh.ts",
+    "@/agents/traces/traceRetryAfter": "agents/traces/traceRetryAfter.ts",
+    "./traceRetryAfter": "agents/traces/traceRetryAfter.ts",
+    "./tracePreparation": "agents/traces/tracePreparation.ts",
+    "@/agents/traces/TraceListRetryNotice":
+      "agents/traces/TraceListRetryNotice.tsx",
     "./DshSpanDetails": "components/traces-otel/DshSpanDetails.tsx",
     "@/agents/lib/agent-display": "agents/lib/agent-display.ts",
     "./TraceOverviewExcerpt": "components/traces-otel/TraceOverviewExcerpt.tsx",
@@ -251,6 +264,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces-otel/spanContent":
       "components/traces-otel/spanContent.ts",
     "./spanFilters": "components/traces-otel/spanFilters.ts",
+    "./rootCompletion": "components/traces-otel/rootCompletion.ts",
+    "./rootCompletion.ts": "components/traces-otel/rootCompletion.ts",
+    "./spanStatus": "components/traces-otel/spanStatus.ts",
+    "./spanStatus.ts": "components/traces-otel/spanStatus.ts",
     "./toolSpanPresentation": "components/traces-otel/toolSpanPresentation.ts",
     "./toolSpanPresentation.ts":
       "components/traces-otel/toolSpanPresentation.ts",
@@ -307,6 +324,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces-otel/format": "components/traces-otel/format.ts",
     "@/components/traces-otel/nativeTracePreview":
       "components/traces-otel/nativeTracePreview.ts",
+    "./nativeTracePreview": "components/traces-otel/nativeTracePreview.ts",
+    "./nativeTracePreview.ts": "components/traces-otel/nativeTracePreview.ts",
     "@/components/traces-otel/SessionStatusLabel":
       "components/traces-otel/SessionStatusLabel.tsx",
     "./spanSearch": "components/traces-otel/spanSearch.ts",
@@ -433,7 +452,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
         target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
+        jsx: path.endsWith(".tsx") ? ts.JsxEmit.ReactJSX : ts.JsxEmit.None,
       },
     })
     const exports = {}

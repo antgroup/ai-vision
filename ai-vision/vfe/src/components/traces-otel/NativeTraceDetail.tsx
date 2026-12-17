@@ -1,4 +1,8 @@
 import {
+  TraceAssistant,
+  TraceAssistantButton,
+} from "@/components/traces/assistant/TraceAssistant"
+import {
   ApiBusinessError,
   isSpaceAccessDenied,
   throwOnApiError,
@@ -24,6 +28,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
+import { isTraceBusyError } from "@/agents/traces/tracePreparation"
 import {
   parseTraceContentFilter,
   traceContentQuery,
@@ -122,7 +127,7 @@ import { SpanTimeline } from "./SpanTimeline"
 import { SpanGraphView } from "./graph"
 import { SpanDetailPanel } from "./SpanDetailPanel"
 import { SpanDetailErrorBoundary } from "./SpanDetailErrorBoundary"
-import { ModelBadge } from "./shared/TraceBadge"
+import { ModelBadge, TraceBadge } from "./shared/TraceBadge"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import { TraceUserInput } from "@/components/traces/shared/TraceUserInputSummary"
 import { TraceMediaOutputs } from "@/components/traces/shared/TraceMediaSummary"
@@ -132,7 +137,7 @@ import {
   type UserInputMessage,
 } from "@/components/traces/shared/traceUserInput"
 import { TraceProcessView } from "./TraceProcessView"
-import { buildTraceProcess, type TraceProcessSource } from "./traceProcess"
+import { buildTraceProcess, resolveRecordedOutput } from "./traceProcess"
 import {
   findProcessEntry,
   type TraceProcessLocation,
@@ -147,6 +152,15 @@ import {
   type TraceUsageSummary,
 } from "./traceUsage"
 import { formatDurationMs, parseTags, parseTimestampMs } from "./format"
+import { resolveNativeOutputSourceSpanId } from "./nativeTracePreview"
+import {
+  childToolErrorBadge,
+  rootCompletionBadge,
+  rootCompletionEvidence,
+  summarizeChildToolErrors,
+  type ChildToolErrorSummary,
+  type RootCompletionEvidence,
+} from "./rootCompletion"
 import type {
   NativeTraceContentMatch,
   NativeTraceDetailResponse,
@@ -159,6 +173,7 @@ import {
   getNativeSpanDisplaySearchText,
 } from "./spanSearch"
 import { getToolSpanTitleFallback } from "./toolSpanPresentation"
+import { hasExplicitErrorMarker } from "./spanStatus"
 import { cn } from "@/lib/utils"
 import { ShareDialog } from "@/components/traces/ShareDialog"
 import { DecisionSummary } from "@/components/labs/decision/DecisionSummary"
@@ -255,6 +270,10 @@ interface NativeTraceDetailProps {
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   showHeaderActions?: boolean
+  /** Use authorized structured results locally without enabling excerpt selection. */
+  allowAssistantEvidence?: boolean
+  allowAssistantExcerpts?: boolean
+  focusSpanUnavailableMessage?: string
   shareBanner?: React.ReactNode
 }
 
@@ -326,6 +345,7 @@ function previewSnapshot(trace: NativeTraceDetailResponse): string | null {
     !trace.spans.length ||
     trace.spans.some(
       (span) =>
+        span.contentUnavailableReason === "span_payload_limit" ||
         typeof span.source_row_revision !== "string" ||
         !span.source_row_revision.trim()
     )
@@ -356,6 +376,78 @@ function previewSnapshot(trace: NativeTraceDetailResponse): string | null {
 function parseJsonString(value: unknown): unknown {
   if (typeof value !== "string") return value ?? null
   return parseStructuredTraceJson(value) ?? value
+}
+
+function canonicalMessageText(value: unknown): string | null {
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) {
+    const parts = value.flatMap((part): string[] => {
+      if (typeof part === "string") return [part]
+      if (!part || typeof part !== "object" || Array.isArray(part)) return []
+      const record = part as Record<string, unknown>
+      if (
+        record.type !== undefined &&
+        !["text", "input_text", "output_text"].includes(String(record.type))
+      )
+        return []
+      if (typeof record.text === "string") return [record.text]
+      if (typeof record.content === "string") return [record.content]
+      return []
+    })
+    return parts.length > 0 ? parts.join("\n") : null
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    if (Object.hasOwn(record, "content"))
+      return canonicalMessageText(record.content)
+    if (Object.hasOwn(record, "parts"))
+      return canonicalMessageText(record.parts)
+  }
+  return null
+}
+
+function canonicalInputSource({
+  value,
+  sourceSpanId,
+  span,
+  rootSpan,
+  fallbackName,
+}: {
+  value: unknown
+  sourceSpanId: string
+  span?: OTelSpan
+  rootSpan: OTelSpan | null
+  fallbackName: string
+}): UserInputSource {
+  return {
+    id: span?.span_id ?? sourceSpanId,
+    name: span
+      ? spanNameWithToolFallback(span) || span.span_id
+      : sourceSpanId || fallbackName,
+    isRoot: Boolean(span && span.span_id === rootSpan?.span_id),
+    messages: [
+      {
+        index: 0,
+        content: value,
+        text: canonicalMessageText(value),
+        copyText:
+          typeof value === "string"
+            ? value
+            : (JSON.stringify(value, null, 2) ?? ""),
+      },
+    ],
+  }
+}
+
+function traceHasExplicitInput(spans: OTelSpan[]): boolean {
+  return spans.some((span) => {
+    const attrs = span.attributes ?? {}
+    return (
+      Object.hasOwn(attrs, "langfuse.trace.input") &&
+      attrs["langfuse.trace.input"] !== null &&
+      attrs["langfuse.trace.input"] !== undefined
+    )
+  })
 }
 
 function getRemainingAttributes(
@@ -420,6 +512,9 @@ export function NativeTraceDetail({
   traceData: externalTraceData,
   labsApi = true,
   showHeaderActions = true,
+  allowAssistantExcerpts = false,
+  allowAssistantEvidence = allowAssistantExcerpts,
+  focusSpanUnavailableMessage,
   shareBanner,
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
@@ -447,6 +542,7 @@ export function NativeTraceDetail({
   const [processVisited, setProcessVisited] = useState(false)
   const [processLocation, setProcessLocation] = useState<TraceProcessLocation>()
   const returnFocus = useRef<HTMLElement | null>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
   const tabButtons = useRef<
     Partial<Record<"preview" | "process", HTMLButtonElement | null>>
   >({})
@@ -485,6 +581,7 @@ export function NativeTraceDetail({
   const effectiveFormat = contentMode === "enhanced" ? "formatted" : formatMode
   const [copied, setCopied] = useState(false)
   const [globalCollapsed, setGlobalCollapsed] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState<boolean | null>(null)
   const [showTimingBars, setShowTimingBars] = useChainPreference(
     "trace-chain-timing-bars",
     false
@@ -525,6 +622,7 @@ export function NativeTraceDetail({
   )
   /* eslint-disable react-hooks/set-state-in-effect -- active conditions belong to the current trace, preferences do not */
   useEffect(() => {
+    setAssistantOpen(null)
     setFilters(createSpanFilters())
     setFiltersExpanded(false)
     setBranchSpanId(null)
@@ -564,18 +662,31 @@ export function NativeTraceDetail({
 
   const queryClient = useQueryClient()
   const readId = useId()
-  const traceDetailKey = [
-    "nativeTraceDetail",
-    spaceId,
-    userUuid,
-    traceId,
-    agentProduct,
-    agentUuid,
-    sourceSystem,
-    effectiveFromTimestamp,
-    effectiveToTimestamp,
-    readId,
-  ]
+  const traceDetailKey = useMemo(
+    () => [
+      "nativeTraceDetail",
+      spaceId,
+      userUuid,
+      traceId,
+      agentProduct,
+      agentUuid,
+      sourceSystem,
+      effectiveFromTimestamp,
+      effectiveToTimestamp,
+      readId,
+    ],
+    [
+      spaceId,
+      userUuid,
+      traceId,
+      agentProduct,
+      agentUuid,
+      sourceSystem,
+      effectiveFromTimestamp,
+      effectiveToTimestamp,
+      readId,
+    ]
+  )
   const downloadScope = JSON.stringify(traceDetailKey)
   const downloadController = useRef<AbortController | null>(null)
   useLayoutEffect(() => {
@@ -594,6 +705,7 @@ export function NativeTraceDetail({
     : ((["enhanced", "raw"] as const).find(
         (mode) => cachedTrace(mode)?.view === "outline"
       ) ?? contentMode)
+  const canReadTrace = !externalTraceData && !!spaceId && !!traceId
   const {
     data,
     dataUpdatedAt,
@@ -615,7 +727,9 @@ export function NativeTraceDetail({
         allowOutline: sourceSystem === "signoz",
         signal,
       }).then(throwOnApiError),
-    enabled: !externalTraceData && !!spaceId && !!traceId,
+    enabled: canReadTrace,
+    // Show offline failures immediately and recheck access on reconnect.
+    networkMode: "offlineFirst",
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
@@ -625,6 +739,29 @@ export function NativeTraceDetail({
     !isFetching && !isError && data?.code === 0 ? data.data : null
   const outlineDetail =
     !externalTraceData && firstDetail?.view === "outline" ? firstDetail : null
+  // Node bodies, Skill relations and full previews belong to this outline,
+  // independent of which node or content mode is currently selected.
+  const outlineReadKey = outlineDetail
+    ? JSON.stringify([
+        downloadScope,
+        dataUpdatedAt,
+        outlineDetail.meta?.canReadSensitiveContent,
+      ])
+    : undefined
+  const releaseOutline = useCallback(() => {
+    if (!outlineReadKey) return
+    for (const queryKey of [
+      ["nativeSpanDetail", spaceId, userUuid, traceId, outlineReadKey],
+      [...traceDetailKey, "small-preview", outlineReadKey],
+    ]) {
+      // Let cancellation and observer teardown finish before removing entries.
+      // The scheduler still drains any request already admitted by the server.
+      void queryClient.cancelQueries({ queryKey }).then(() => {
+        queryClient.removeQueries({ queryKey })
+      })
+    }
+  }, [queryClient, spaceId, userUuid, traceId, traceDetailKey, outlineReadKey])
+  useEffect(() => releaseOutline, [releaseOutline])
   const snapshot = useMemo(
     () =>
       outlineDetail?.meta?.fullPreviewAvailable === true
@@ -639,7 +776,7 @@ export function NativeTraceDetail({
     queryKey: [
       ...traceDetailKey,
       "small-preview",
-      dataUpdatedAt,
+      outlineReadKey,
       snapshot,
       contentMode,
     ],
@@ -669,12 +806,21 @@ export function NativeTraceDetail({
         return null
       return full
     },
+    gcTime: snapshot ? undefined : 0,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: false,
   })
   const statusCode =
     error && "statusCode" in error ? error.statusCode : undefined
+  const canRetryTrace =
+    canReadTrace &&
+    (error instanceof TypeError ||
+      isTraceBusyError(error) ||
+      statusCode === 408 ||
+      (typeof statusCode === "number" && statusCode >= 500) ||
+      // The backend wraps upstream connection failures as HTTP 400 / 3012.
+      (error instanceof ApiBusinessError && Number(error.code) === 3012))
   const failure = error instanceof ApiBusinessError ? error : data
   const incompleteTrace = Number(failure?.code) === 3035
   const recoveryReason =
@@ -692,14 +838,10 @@ export function NativeTraceDetail({
     ((error && isSpaceAccessDenied(error)) ||
       (snapshot && preview.error && isSpaceAccessDenied(preview.error)))
   const closeDeniedTrace = useCallback(() => {
-    queryClient.removeQueries({
-      queryKey: ["nativeTraceDetail", spaceId, userUuid, traceId],
-    })
-    queryClient.removeQueries({
-      queryKey: ["nativeSpanDetail", spaceId, userUuid, traceId],
-    })
+    queryClient.removeQueries({ queryKey: traceDetailKey })
+    releaseOutline()
     onClose()
-  }, [queryClient, spaceId, userUuid, traceId, onClose])
+  }, [queryClient, traceDetailKey, releaseOutline, onClose])
   useEffect(() => {
     if (permissionLost) closeDeniedTrace()
   }, [permissionLost, closeDeniedTrace])
@@ -821,11 +963,7 @@ export function NativeTraceDetail({
   )
   const selectedSpanId =
     requestedSpanId && spanById.has(requestedSpanId) ? requestedSpanId : null
-  const loadedContentKey = JSON.stringify([
-    downloadScope,
-    dataUpdatedAt,
-    contentMode,
-  ])
+  const loadedContentKey = JSON.stringify([outlineReadKey, contentMode])
   const loadedOutlineContent =
     outline && loadedContent?.key === loadedContentKey ? loadedContent : null
   const onDirectSpanLoaded = useCallback(
@@ -1081,6 +1219,8 @@ export function NativeTraceDetail({
   const revealSpan = useCallback(
     (spanId: string) => {
       if (!spanById.has(spanId)) return
+      setAssistantOpen((open) => (open === null ? null : false))
+      setContentSource(null)
       setSelectedIO(undefined)
       setSelectedEventSource(null)
       handleSearchChange("")
@@ -1103,6 +1243,7 @@ export function NativeTraceDetail({
       setContentSource(null)
       setSelectedEventSource(null)
       setSelectedSpanId(spanId)
+      setAssistantOpen((open) => (open === null ? null : false))
       setCallListOpen(false)
     },
     [spanById, selectedSpanId]
@@ -1132,6 +1273,27 @@ export function NativeTraceDetail({
     (focusedContentField
       ? (contentSource?.direction ?? loadedFocusedSource?.direction)
       : undefined)
+  const previewOutput =
+    selectedIO === "output" && !contentSource && selectedSpanId
+      ? spanById.get(selectedSpanId)
+      : undefined
+  const outputKey = useMemo(
+    () =>
+      previewOutput
+        ? resolveRecordedOutput(previewOutput, traceDetail?.semantics?.output)
+            .outputKey
+        : undefined,
+    [previewOutput, traceDetail?.semantics?.output]
+  )
+  useLayoutEffect(() => {
+    if (
+      selectedSpanId &&
+      returnFocus.current &&
+      !focusedIO &&
+      !selectedEventSource
+    )
+      backButton.current?.focus({ preventScroll: true })
+  }, [selectedSpanId, focusedIO, selectedEventSource])
   const traceContentBadges = useMemo(() => {
     const badges = new Map(contentIndex.listBadges)
     if (contentSource && focusedContentSpanId) {
@@ -1224,57 +1386,108 @@ export function NativeTraceDetail({
       ) ?? extractRootSpan(spans),
     [spans, traceDetail?.semantics?.rootObservationId]
   )
+  const canonicalRootSpan = useMemo(
+    () =>
+      canonicalRootId
+        ? (spans.find((span) => span.span_id === canonicalRootId) ?? null)
+        : null,
+    [canonicalRootId, spans]
+  )
+  const rootCompletion = useMemo(
+    () => (isLoading ? null : rootCompletionEvidence(canonicalRootSpan)),
+    [canonicalRootSpan, isLoading]
+  )
+  const childToolErrors = useMemo(
+    () =>
+      summarizeChildToolErrors(traceDetail, canonicalRootId, {
+        outline,
+        loading: isLoading,
+        requestedTraceId: traceId,
+      }),
+    [traceDetail, canonicalRootId, outline, isLoading, traceId]
+  )
   const sessionId = [
     traceDetail?.sessionId,
     rootSpan?.attributes?.["gen_ai.conversation.id"],
   ].find((id): id is string => typeof id === "string" && id.trim().length > 0)
+  const semantics = traceDetail?.semantics
+  const outputSourceSpanId = useMemo(
+    () => resolveNativeOutputSourceSpanId({ spans, rootSpan, semantics }),
+    [spans, semantics, rootSpan]
+  )
   const processModel = useMemo(
     () =>
       buildTraceProcess(spans, {
-        output: traceDetail?.semantics?.output,
-        outputSourceSpanId:
-          traceDetail?.semantics?.ioSources?.output?.spanId ??
-          rootSpan?.span_id,
-        outputState: traceDetail?.semantics?.outputState,
+        output: semantics?.output,
+        outputSourceSpanId,
+        outputState: semantics?.outputState,
       }),
-    [spans, traceDetail?.semantics, rootSpan?.span_id]
+    [spans, semantics, outputSourceSpanId]
   )
   const labsEnabled = labsApi
-  const userInputSources = useMemo(
-    () =>
-      collectTraceUserInput([
-        // A trace update can originate on any span. Keep its canonical value
-        // separate from observation IO and do not invent a source-call link.
-        ...(spans.some((span) =>
-          Object.hasOwn(span.attributes ?? {}, "langfuse.trace.input")
-        )
-          ? [
-              {
-                id: "",
-                name: t("traceUserInput.traceInput"),
-                input: traceDetail?.semantics?.input,
-                isRoot: true,
-              },
-            ]
-          : []),
-        ...spans.map((span) => ({
-          id: span.span_id,
-          name: spanNameWithToolFallback(span) || span.span_id,
-          attributes: span.attributes,
-          startTime: span.start_time_unix_nano,
-          parentId: span.parent_span_id,
-          isRoot: span.span_id === rootSpan?.span_id,
-        })),
-      ]),
-    [spans, rootSpan, traceDetail?.semantics?.input, t]
+  const hasExplicitTraceInput = useMemo(
+    () => traceHasExplicitInput(spans),
+    [spans]
   )
-  const selectedSpan = useMemo(
-    () => spans.find((span) => span.span_id === selectedSpanId) ?? null,
-    [spans, selectedSpanId]
-  )
+  const userInputSources = useMemo(() => {
+    const derived = semantics?.ioSources?.input
+    const derivedSpanId =
+      typeof derived?.spanId === "string" && derived.spanId.trim()
+        ? derived.spanId
+        : undefined
+    const spanSources = spans.map((span) => ({
+      id: span.span_id,
+      name: spanNameWithToolFallback(span) || span.span_id,
+      attributes: span.attributes,
+      startTime: span.start_time_unix_nano,
+      parentId: span.parent_span_id,
+      isRoot: span.span_id === rootSpan?.span_id,
+    }))
+    if (
+      derivedSpanId &&
+      semantics &&
+      semantics.input !== null &&
+      semantics.input !== undefined
+    ) {
+      return [
+        canonicalInputSource({
+          value: semantics.input,
+          sourceSpanId: derivedSpanId,
+          span: spans.find((span) => span.span_id === derivedSpanId),
+          rootSpan,
+          fallbackName: t("traceLabels.ioSource"),
+        }),
+      ]
+    }
+    if (!semantics) return collectTraceUserInput(spanSources)
+    return collectTraceUserInput([
+      // A trace update can originate on any span. Keep its canonical value
+      // separate from observation IO and do not invent a source-call link.
+      ...(hasExplicitTraceInput
+        ? [
+            {
+              id: "",
+              name: t("traceUserInput.traceInput"),
+              input: semantics.input,
+              isRoot: true,
+            },
+          ]
+        : []),
+      ...spanSources,
+    ])
+  }, [spans, rootSpan, semantics, hasExplicitTraceInput, t])
+  const inputNotRecorded =
+    Boolean(semantics) &&
+    (semantics?.input === null || semantics?.input === undefined) &&
+    userInputSources.length === 0
+  const selectedSpan = selectedSpanId ? spanById.get(selectedSpanId) : null
   const selectedSpanDisplayName = selectedSpan
     ? spanNameWithToolFallback(selectedSpan)
     : ""
+  const selectedShareSpan =
+    selectedSpan && selectedSpan.span_id !== rootSpan?.span_id
+      ? selectedSpan
+      : null
 
   /* eslint-disable react-hooks/set-state-in-effect -- selection belongs to the current trace and route focus */
   useEffect(() => {
@@ -1291,6 +1504,15 @@ export function NativeTraceDetail({
     traceId,
     focusSpanId,
   ])
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  /* eslint-disable react-hooks/set-state-in-effect -- route focus decides whether the call list is needed */
+  useEffect(() => {
+    // A failed read cannot tell us whether the requested span is missing.
+    if (focusSpanId && traceDetail && !spanById.has(focusSpanId)) {
+      setCallListOpen(true)
+    }
+  }, [focusSpanId, traceDetail, spanById])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const totalDuration = useMemo(() => {
@@ -1388,23 +1610,16 @@ export function NativeTraceDetail({
       tabButtons.current[target]?.focus({ preventScroll: true })
     )
   }
-  const openProcess = (
-    source?: Partial<TraceProcessSource> & { spanId: string },
-    content?: unknown,
-    fallbackToSpan = true
+  const openProcessMessage = (
+    source: UserInputSource,
+    message: UserInputMessage
   ) => {
-    if (!source) {
-      openTraceTab("process")
-      return true
-    }
-    const entry = findProcessEntry(processModel, source, content)
-    if (!entry) {
-      if (fallbackToSpan) {
-        selectVisibleSpan(source.spanId)
-        setSelectedIO(source.field)
-      }
-      return false
-    }
+    const entry = findProcessEntry(
+      processModel,
+      { spanId: source.id, field: "input", messageIndex: message.index },
+      message.content
+    )
+    if (!entry) return false
     setProcessLocation((previous) => ({
       entryId: entry.id,
       request: (previous?.request ?? 0) + 1,
@@ -1424,6 +1639,7 @@ export function NativeTraceDetail({
             <button
               type="button"
               onClick={returnToTrace}
+              ref={backButton}
               data-return-trace
               className="inline-flex items-center gap-1 rounded-md bg-transparent px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
             >
@@ -1476,7 +1692,7 @@ export function NativeTraceDetail({
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2 text-xs"
-                      onClick={() => openProcess()}
+                      onClick={() => openTraceTab("process")}
                     >
                       {t("traceProcess.viewProcess")}
                     </Button>
@@ -1500,13 +1716,25 @@ export function NativeTraceDetail({
                 // Signed/public pages already receive span rows with the trace.
                 // Reuse them instead of calling the protected span-detail API.
                 spanData={outline ? undefined : selectedSpan}
+                outlineSpan={outline ? selectedSpan : undefined}
+                outlineReadKey={outline ? outlineReadKey : undefined}
                 direct={outline}
                 onDirectSpanLoaded={outline ? onDirectSpanLoaded : undefined}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
                 focusIO={focusedIO}
-                focusIOAttributeKey={focusedContentField}
+                focusIOAttributeKey={outputKey ?? focusedContentField}
                 focusIORequest={
-                  focusedContentSpanId ? contentFocusRequest : undefined
+                  focusedContentSpanId || focusedIO
+                    ? contentFocusRequest
+                    : undefined
+                }
+                focusOutput={
+                  selectedIO === "output" &&
+                  !contentSource &&
+                  selectedSpanId !== null &&
+                  selectedSpanId === outputSourceSpanId
+                    ? (traceDetail?.semantics?.output ?? null)
+                    : undefined
                 }
                 labsApi={labsEnabled}
                 traceSpans={spans}
@@ -1590,7 +1818,8 @@ export function NativeTraceDetail({
             !isLoading &&
             !spans.some((span) => span.span_id === focusSpanId) ? (
               <p className="mb-3 text-xs text-muted-foreground">
-                {t("diagnose.quick.sourceStepUnavailable")}
+                {focusSpanUnavailableMessage ??
+                  t("diagnose.quick.sourceStepUnavailable")}
               </p>
             ) : null}
             {outline && (
@@ -1602,7 +1831,11 @@ export function NativeTraceDetail({
               key={JSON.stringify([spaceId, sourceSystem, traceId])}
               userInputSources={userInputSources}
               rootSpan={rootSpan}
+              rootCompletion={rootCompletion}
+              childToolErrors={childToolErrors}
+              childErrorsLoading={isLoading}
               semantics={traceDetail?.semantics}
+              inputNotRecorded={inputNotRecorded}
               outline={outline}
               usageSummary={traceUsage}
               demoCost={demoCost}
@@ -1614,23 +1847,14 @@ export function NativeTraceDetail({
               labsEnabled={labsEnabled}
               spaceId={spaceId}
               onNavigateToSession={onNavigateToSession}
-              onSelectSpan={(spanId) => openProcess({ spanId })}
-              onViewSkillCall={selectVisibleSpan}
-              onViewMessage={(source, message) =>
-                openProcess(
-                  {
-                    spanId: source.id,
-                    field: "input",
-                    messageIndex: message.index,
-                  },
-                  message.content,
-                  false
-                )
-              }
-              onViewOutput={(value, spanId) =>
-                openProcess({ spanId, field: "output" }, value)
-              }
-              onViewProcess={() => openProcess()}
+              onSelectSpan={selectVisibleSpan}
+              onViewMessage={openProcessMessage}
+              onViewOutput={(spanId) => {
+                selectVisibleSpan(spanId)
+                setSelectedIO("output")
+                setContentFocusRequest((request) => request + 1)
+              }}
+              onViewProcess={() => openTraceTab("process")}
               onViewCompactionSource={(source) => {
                 selectVisibleSpan(source.spanId)
                 setSelectedEventSource(source)
@@ -1640,10 +1864,6 @@ export function NativeTraceDetail({
           <div
             key={`${spaceId}/${sourceSystem}/${traceId}/process`}
             data-trace-panel="process"
-            data-guide-mcp-spans={spans
-              .filter((span) => resolveMcpSpanInfo(span.attributes ?? {}))
-              .map((span) => span.span_id)
-              .join(" ")}
             className={cn(
               "min-h-0 flex-1 overflow-auto p-4",
               tab !== "process" && "hidden"
@@ -1674,15 +1894,17 @@ export function NativeTraceDetail({
     </>
   )
 
+  function closeTrace() {
+    setIsFullscreen(false)
+    setSelectedSpanId(null)
+    onClose()
+  }
+
   return (
     <Sheet
       open={!!traceId}
       onOpenChange={(open) => {
-        if (!open) {
-          setIsFullscreen(false)
-          setSelectedSpanId(null)
-          onClose()
-        }
+        if (!open) closeTrace()
       }}
     >
       <SheetContent
@@ -1721,6 +1943,11 @@ export function NativeTraceDetail({
             event.target.ownerDocument.dispatchEvent(
               new CustomEvent("trace-media-close-preview")
             )
+            return
+          }
+          if (assistantOpen) {
+            event.preventDefault()
+            setAssistantOpen(false)
             return
           }
           // Field-level Escape cancels editing before dismissing the trace.
@@ -1978,8 +2205,6 @@ export function NativeTraceDetail({
               {t(narrowIncompleteTrace ? "common.close" : "common.retry")}
             </Button>
           </div>
-        ) : isError ? (
-          <p className="p-4 text-sm">{t("traceLabels.traceLoadFailed")}</p>
         ) : isLoading ? (
           <div className="flex h-full flex-col">
             <div className="flex shrink-0 items-center justify-between border-b p-4">
@@ -1989,7 +2214,17 @@ export function NativeTraceDetail({
               </div>
               <div className="ml-4 flex items-center gap-2">
                 <Skeleton className="size-9 rounded-md" />
-                <Skeleton className="size-9 rounded-md" />
+                {/* This button receives initial focus. A tooltip would consume
+                    the first Escape instead of letting it close the drawer. */}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("common.close")}
+                  onClick={closeTrace}
+                >
+                  <X className="size-4" />
+                </Button>
               </div>
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col">
@@ -2035,14 +2270,30 @@ export function NativeTraceDetail({
               </div>
             </div>
           </div>
-        ) : !traceDetail ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1">
-            <p className="text-sm text-muted-foreground">
-              {t("traceLabels.traceLoadFailed")}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground/70">
-              {t("traceLabels.loadFailureHelp")}
-            </p>
+        ) : isError || !traceDetail ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-4 text-center text-sm">
+            <div role="alert" className="max-w-full space-y-1">
+              <p className="font-medium">{t("traceLabels.traceLoadFailed")}</p>
+              <p className="font-mono text-xs break-all text-muted-foreground">
+                {traceId}
+                {typeof statusCode === "number" && ` · HTTP ${statusCode}`}
+              </p>
+              {!isError && (
+                <p className="text-muted-foreground">
+                  {t("traceLabels.loadFailureHelp")}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-center gap-2">
+              {canRetryTrace && (
+                <Button size="sm" onClick={() => void refetch()}>
+                  {t("common.retry")}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={closeTrace}>
+                {t("common.close")}
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="flex h-full flex-col">
@@ -2124,8 +2375,32 @@ export function NativeTraceDetail({
                 )}
                 {showHeaderActions && (
                   <>
-                    {labsApi && !externalTraceData && !demoCost && sourceSystem === "signoz" && agentUuid && traceId && userUuid && (
-                      <SaveOutcome key={spaceId + agentUuid + traceId} space={spaceId} agent={agentUuid} trace={traceId} />
+                    {labsApi &&
+                      !externalTraceData &&
+                      !demoCost &&
+                      sourceSystem === "signoz" &&
+                      agentUuid &&
+                      traceId &&
+                      userUuid && (
+                        <SaveOutcome
+                          key={spaceId + agentUuid + traceId}
+                          space={spaceId}
+                          agent={agentUuid}
+                          trace={traceId}
+                        />
+                      )}
+                    {!externalTraceData && (
+                      <TraceAssistantButton
+                        open={!!assistantOpen}
+                        onClick={() => {
+                          setAssistantOpen((v) => !v)
+                          if (
+                            !assistantOpen &&
+                            window.matchMedia("(max-width: 1023px)").matches
+                          )
+                            setCallListOpen(false)
+                        }}
+                      />
                     )}
                     {demoCost && <DemoExamplesButton />}
                     {onRunDiagnosis ? (
@@ -2189,16 +2464,17 @@ export function NativeTraceDetail({
                 </HeaderIconButton>
                 <HeaderIconButton
                   label={t("common.close")}
-                  onClick={() => {
-                    setIsFullscreen(false)
-                    setSelectedSpanId(null)
-                    onClose()
-                  }}
+                  onClick={closeTrace}
                 >
                   <X className="size-4" />
                 </HeaderIconButton>
                 {showHeaderActions && (
                   <ShareDialog
+                    key={
+                      shareOpen
+                        ? (selectedShareSpan?.span_id ?? "full-trace")
+                        : "closed"
+                    }
                     open={shareOpen}
                     onOpenChange={setShareOpen}
                     spaceId={spaceId}
@@ -2209,6 +2485,18 @@ export function NativeTraceDetail({
                     protocol="signoz"
                     fromTimestamp={effectiveFromTimestamp}
                     toTimestamp={effectiveToTimestamp}
+                    focusSpanId={selectedShareSpan?.span_id}
+                    focusSpanLabel={
+                      selectedShareSpan
+                        ? spanNameWithToolFallback(selectedShareSpan) ||
+                          selectedShareSpan.span_id
+                        : undefined
+                    }
+                    focusSpanHasError={
+                      selectedShareSpan
+                        ? hasExplicitErrorMarker(selectedShareSpan)
+                        : false
+                    }
                   />
                 )}
               </div>
@@ -2603,7 +2891,56 @@ export function NativeTraceDetail({
                   </div>
                 }
               >
-                {renderRightPanel()}
+                {assistantOpen !== null &&
+                  !externalTraceData &&
+                  showHeaderActions && (
+                    <TraceAssistant
+                      hidden={!assistantOpen}
+                      masked={
+                        !allowAssistantEvidence ||
+                        traceDetail.meta?.canReadSensitiveContent === false
+                      }
+                      preview={
+                        allowAssistantExcerpts
+                          ? traceDetail.semantics
+                          : undefined
+                      }
+                      key={JSON.stringify([
+                        spaceId,
+                        traceId,
+                        sourceSystem,
+                        agentUuid,
+                        agentProduct,
+                      ])}
+                      snapshotKey={JSON.stringify([
+                        fromTimestamp,
+                        toTimestamp,
+                        dataUpdatedAt,
+                        traceDetail.view,
+                        preview.data ? preview.dataUpdatedAt : null,
+                      ])}
+                      source="nativeSpans"
+                      demoCost={demoCost}
+                      costEvidence={
+                        traceDetail.meta?.complete === false
+                          ? undefined
+                          : {
+                              coverage:
+                                traceDetail.semantics?.costCoverage ??
+                                traceDetail.semantics?.usage?.costCoverage,
+                              total: traceDetail.semantics?.usage?.cost?.total,
+                            }
+                      }
+                      items={spans}
+                      spaceId={spaceId}
+                      onClose={() => setAssistantOpen(false)}
+                      onInspect={(id) => {
+                        if (visibleSpanIds.has(id)) selectVisibleSpan(id)
+                        else revealSpan(id)
+                      }}
+                    />
+                  )}
+                {!assistantOpen && renderRightPanel()}
               </TraceDetailLayout>
             </div>
           </div>
@@ -2746,8 +3083,12 @@ function displayTraceUserId(value: unknown): string {
 function TracePreview({
   userInputSources,
   rootSpan,
+  rootCompletion,
+  childToolErrors,
+  childErrorsLoading,
   spans,
   semantics,
+  inputNotRecorded,
   outline,
   usageSummary,
   demoCost,
@@ -2759,7 +3100,6 @@ function TracePreview({
   spaceId,
   onNavigateToSession,
   onSelectSpan,
-  onViewSkillCall,
   onViewMessage,
   onViewOutput,
   onViewProcess,
@@ -2767,9 +3107,13 @@ function TracePreview({
 }: {
   userInputSources: UserInputSource[]
   rootSpan: OTelSpan | null
+  rootCompletion?: RootCompletionEvidence | null
+  childToolErrors: ChildToolErrorSummary
+  childErrorsLoading?: boolean
   spans: OTelSpan[]
   outline: boolean
   semantics?: NativeTraceDetailResponse["semantics"]
+  inputNotRecorded?: boolean
   usageSummary: TraceUsageSummary
   demoCost?: boolean
   formatMode: "formatted" | "json"
@@ -2779,13 +3123,12 @@ function TracePreview({
   labsEnabled: boolean
   spaceId: string
   onNavigateToSession?: (sessionId: string, focusTraceId?: string) => void
-  onSelectSpan?: (spanId: string) => void
-  onViewSkillCall: (spanId: string) => void
+  onSelectSpan: (spanId: string) => void
   onViewMessage?: (
     source: UserInputSource,
     message: UserInputMessage
   ) => boolean
-  onViewOutput?: (value: unknown, sourceSpanId: string) => void
+  onViewOutput?: (sourceSpanId: string) => void
   onViewProcess?: () => void
   onViewCompactionSource?: (source: ContextCompactionSource) => void
 }) {
@@ -2820,6 +3163,11 @@ function TracePreview({
   const finishReasons = parseMaybeJsonArray(
     attrs["gen_ai.response.finish_reasons"]
   )
+  const rootBadge = rootCompletion ? rootCompletionBadge(rootCompletion) : null
+  const childErrorBadge = childToolErrorBadge(childToolErrors, {
+    loading: childErrorsLoading,
+    outline,
+  })
 
   let inputData =
     semantics && contentMode !== "raw"
@@ -2836,34 +3184,48 @@ function TracePreview({
   // Trace-level canonical output can come from a different observation. Link
   // the root only when its own recorded output proves the displayed value.
   const recordedOutput = spanIO(attrs, "output")
-  let outputSourceSpanId =
-    semantics?.ioSources?.output?.spanId ??
-    (recordedOutput !== undefined &&
+  const displayedOutputPresent = outputData !== null && outputData !== undefined
+  const rootOutputSourceSpanId =
+    displayedOutputPresent &&
+    recordedOutput !== undefined &&
     JSON.stringify(recordedOutput.value) === JSON.stringify(outputData)
       ? rootSpan.span_id
-      : undefined)
-
-  // Without backend semantics, fill missing root IO from leaf spans.
+      : undefined
+  let outputSourceSpanId =
+    contentMode !== "raw" && semantics
+      ? resolveNativeOutputSourceSpanId({ spans, rootSpan, semantics })
+      : rootOutputSourceSpanId
   if (!semantics && contentMode !== "raw") {
     inputData ??= null
-    const missingRootOutput = recordedOutput === undefined
-    if (inputData === null || missingRootOutput) {
-      for (const span of spans) {
-        if (span.span_id === rootSpan.span_id) continue
+    const nonRootSpans = spans.filter(
+      (span) => span.span_id !== rootSpan.span_id
+    )
+    if (inputData === null) {
+      for (const span of nonRootSpans) {
         const spanAttrs = span.attributes ?? {}
-        if (inputData === null) {
-          inputData =
-            parseJsonString(spanAttrs["gen_ai.input.messages"]) ??
-            parseJsonString(spanAttrs["langfuse.observation.input"])
-        }
-        const candidateOutput = spanIO(spanAttrs, "output")
-        if (missingRootOutput && candidateOutput !== undefined) {
-          outputData = candidateOutput.value
-          outputSourceSpanId = span.span_id
-        }
+        inputData =
+          parseJsonString(spanAttrs["gen_ai.input.messages"]) ??
+          parseJsonString(spanAttrs["langfuse.observation.input"])
+        if (inputData !== null) break
+      }
+    }
+    if (recordedOutput === undefined) {
+      const outputs = nonRootSpans.flatMap((span) => {
+        const output = spanIO(span.attributes ?? {}, "output")
+        return output === undefined
+          ? []
+          : [{ spanId: span.span_id, value: output.value }]
+      })
+      if (outputs.length === 1) {
+        outputData = outputs[0].value
+        outputSourceSpanId = outputs[0].spanId
       }
     }
   }
+  const hasCanonicalInput =
+    Boolean(semantics?.ioSources?.input?.spanId) &&
+    semantics?.input !== null &&
+    semantics?.input !== undefined
 
   const remainingAttrs =
     contentMode === "raw" ? attrs : getRemainingAttributes(attrs)
@@ -2883,8 +3245,11 @@ function TracePreview({
           key={traceId}
           sources={userInputSources}
           compact={Boolean(onViewProcess)}
-          onViewMessage={onViewMessage}
+          onViewMessage={hasCanonicalInput ? undefined : onViewMessage}
           onViewSource={onSelectSpan}
+          emptyMessage={
+            inputNotRecorded ? t("traceLabels.inputNotRecorded") : undefined
+          }
         />
       </TraceEnhancedContent>
       <TraceEnhancedContent active={contentMode === "enhanced"}>
@@ -2914,7 +3279,7 @@ function TracePreview({
               title={t("nativeSpanUsage.output")}
               onViewSource={
                 onViewOutput && outputSourceSpanId
-                  ? () => onViewOutput(outputData, outputSourceSpanId!)
+                  ? () => onViewOutput(outputSourceSpanId!)
                   : undefined
               }
             />
@@ -2973,7 +3338,7 @@ function TracePreview({
         <SkillTraceSummary
           spans={spans}
           spaceId={spaceId}
-          onSelectSpan={onViewSkillCall}
+          onSelectSpan={onSelectSpan}
           overviewLinks={labsEnabled}
         />
       </TraceEnhancedContent>
@@ -2999,6 +3364,24 @@ function TracePreview({
       )}
       {/* Badges row */}
       <div className="flex flex-wrap items-center gap-2 text-sm">
+        {rootBadge && (
+          <TraceBadge tone={rootBadge.tone} data-testid="root-completion-badge">
+            {t(rootBadge.key)}
+          </TraceBadge>
+        )}
+        {childErrorBadge && (
+          <TraceBadge
+            tone={childErrorBadge.tone}
+            data-testid="child-tool-errors-badge"
+          >
+            {t(
+              childErrorBadge.key,
+              childErrorBadge.count === undefined
+                ? {}
+                : { count: childErrorBadge.count }
+            )}
+          </TraceBadge>
+        )}
         {sessionId && (
           <Badge
             asChild
