@@ -113,9 +113,40 @@ Upgrade [signoz-ob #38](https://github.com/ob-labs/signoz/pull/38) first and ver
 
 **Shipping Windows last doesn't mean testing it last.** Some Windows users have already reported setup problems. We can test native Windows with the Pilot team while macOS and Linux work moves ahead.
 
-### How to determine coverage
+### Agent support matrix
 
-Use the [upstream platform matrix proposed in Pilot #806](https://github.com/alibaba/loongsuite-pilot/pull/806) to identify candidates. Check the actual release selected in §6: support for one client does not imply support for another client of the same brand. Do not treat unverified combinations as supported.
+The platform columns reflect [Pilot #806](https://github.com/alibaba/loongsuite-pilot/pull/806) at [398e00e](https://github.com/alibaba/loongsuite-pilot/blob/398e00e98f7df7e658a2217d5255330b2c22d390/docs/agent-platform-support.json), **not AI Vision acceptance results**. Check the release selected in §6. Only **Yes** indicates upstream support. **No** means explicitly unsupported; **Unverified** means support has not been confirmed. A dash means the app uses its existing native guide instead of Pilot.
+
+| Agent / client | macOS | Linux | Native Windows | Setup method |
+| --- | --- | --- | --- | --- |
+| Antigravity App, Antigravity IDE (new), Antigravity CLI (agy) | Yes | Unverified | Unverified | Pilot |
+| Claude Code CLI | Yes | Yes | Yes | Pilot |
+| CodeBuddy IDE (CN), CodeBuddy IDE (International) | Yes | No | No | Pilot |
+| Codex CLI, Codex IDE extension | Yes | Yes | Yes | Pilot |
+| Codex Desktop | Yes | Unverified | Yes | Pilot |
+| Cursor IDE | Yes | Yes | Yes | Pilot |
+| Cursor CLI | Yes | Yes | Unverified | Pilot |
+| DeepSeek Harness | Yes | Yes | Yes | Pilot |
+| Doubao App, Doubao Work | Yes | No | Yes | Pilot |
+| GitHub Copilot CLI | Yes | Yes | Yes | Pilot |
+| Grok Build | Yes | Yes | Yes | Pilot |
+| Hermes Agent | Yes | Yes | Yes | Pilot |
+| Kimi CLI | — | — | — | Native |
+| Kiro CLI | Yes | Yes | Unverified | Pilot |
+| MiMo Code | Yes | Yes | Yes | Pilot |
+| MiniMaxCode | — | — | — | Native (preview) |
+| OpenClaw | Yes | Yes | Yes | Pilot |
+| OpenCode | Yes | Yes | Yes | Pilot |
+| Pi Coding Agent | Yes | Yes | Yes | Pilot |
+| Qoder IDE, Qoder CLI, Qoder Work | Yes | Yes | Yes | Pilot |
+| Qoder Desktop, Qoder CN CLI, Qoder CN Desktop | Yes | Unverified | Unverified | Pilot |
+| Qoder CN IDE, Qoder for JetBrains, Qoder Work CN | Yes | Yes | Unverified | Pilot |
+| Qwen Code CLI, Qwen Work CN | Yes | Yes | Yes | Pilot |
+| trae-agent CLI | Yes | Yes | Yes | Pilot |
+| TRAE CN IDE | Yes | Unverified | Yes | Pilot |
+| WorkBuddy (CN) | Yes | Yes | Yes | Pilot |
+| WorkBuddy AI (International) | Yes | Unverified | Yes | Pilot |
+| Wukong | Yes | Yes | Unverified | Pilot |
 
 The AI Vision catalog determines which guides appear in the market. [#219](https://github.com/antgroup/ai-vision/issues/219) records end-to-end results. Neither an upstream installation test nor a visible guide proves that AI Vision received a trace.
 
