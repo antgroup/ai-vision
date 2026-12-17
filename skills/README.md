@@ -1,17 +1,40 @@
-# AI Vision Skills have moved
+# AI Vision Skills
 
-`ob-labs/ai-vision-skills` is the maintained source for AI Vision Skills, including
-their bundled references, scripts, and tests. If access is restricted, authenticate
+[ob-labs/ai-vision-skills](https://github.com/ob-labs/ai-vision-skills) is the
+maintained source for AI Vision Skills, including their bundled references,
+scripts, and tests. If access is restricted, authenticate
 with a GitHub account that can read the repository. Product source, CLI builds,
 deployment assets, images, and product releases are maintained in the
 [official AI Vision repository](https://github.com/antgroup/ai-vision).
 
 | Skill | Purpose |
 |---|---|
-| `aivision-quickstart` | Configure a model and try real requests, Trace/Session readback, and diagnosis on an existing platform |
-| `aivision-deploy` | Deploy, verify, and upgrade AI Vision using released CLI assets |
-| `aivision-trace` | Query, inspect, and export traces |
-| `aivision-metric` | Query trace metrics and usage coverage |
+| [`aivision-quickstart`](https://github.com/ob-labs/ai-vision-skills/tree/main/skills/aivision-quickstart) | Connect an agent, verify its first trace, or try a demo on an existing instance |
+| [`aivision-deploy`](https://github.com/ob-labs/ai-vision-skills/tree/main/skills/aivision-deploy) | Deploy, verify, and upgrade AI Vision using released CLI assets |
+| [`aivision-trace`](https://github.com/ob-labs/ai-vision-skills/tree/main/skills/aivision-trace) | Inspect a trace by ID, find slow calls, or export traces |
+| [`aivision-metric`](https://github.com/ob-labs/ai-vision-skills/tree/main/skills/aivision-metric) | Query latency, errors, and available usage metrics |
+
+## Help a user see their first trace
+
+When a user asks for help connecting an agent, check which Skills are already
+available. [Install any missing Skills](#install-or-migrate) from the catalog
+above. Read each `SKILL.md` and keep its references and scripts together.
+
+1. **Find the instance.** Reuse the user's AI Vision URL and space. If they need
+   a new instance, use `aivision-deploy` to check the Linux Docker host and
+   deploy All-in-One. Have the user sign in locally and confirm the target space.
+2. **Connect the chosen app.** The assistant running setup and the app being
+   traced can be different. Check [supported apps](../ai-vision/agent-plugins/README.md)
+   and use `aivision-quickstart` to open **Agent Access**. Review the
+   [collection mode](https://aivision.mintlify.site/en/guides/privacy) with the
+   user, follow the app's setup guide on its host, and help with any
+   restart or hook approval.
+3. **Verify a new task.** In a fresh session, have the app use a tool to read
+   a test project's README. Find [that run](https://aivision.mintlify.site/en/web-quickstart#first-trace)
+   in the same space and agent by its start time. Return the trace link or ID
+   and one observed call's name, status, and duration. If the trace is missing,
+   [troubleshoot collection](https://aivision.mintlify.site/en/help/no-data).
+   Keep sample traces clearly labeled as examples.
 
 ## Install or migrate
 

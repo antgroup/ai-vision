@@ -40,15 +40,36 @@
 
 https://github.com/user-attachments/assets/d1ceb5ea-fc3b-4ed9-98df-8270cc219db4
 
-> [!NOTE]
-> **個人向けの導入** · コマンドを実行できる AI アシスタントに、次の一文を送ってください。
->
-> `ob-labs/ai-vision-skills` の `aivision-deploy` スキルを使って、この環境に Ant AI Vision All-in-One を導入し、サービスが動作することを確認してください。
+<a id="quick-start"></a>
 
-**使っているエージェントをつなぐ**
+## 🚀 クイックスタート
 
-- **自作のエージェント**では、対応する既存の計装をそのまま使うか、LangGraph、Deep Agents、Go / Eino の[接続例](https://aivision.mintlify.site/ja/integrations/frameworks)を参考に計装を追加できます。
-- **Codex、Claude Code、OpenClaw などのアプリ**は、[対応プラグイン](https://aivision.mintlify.site/ja/integrations/agents)を入れると、普段のタスクの実行内容を追えます。
+やりたいことを一つ選び、**Claude Code** や **OpenCode** に貼り付けてください。アシスタントがリポジトリから[必要なスキル](skills/README.md)を探します。例文の Claude Code は[お使いの対応アプリ](https://aivision.mintlify.site/ja/integrations/agents)に置き換えられます。
+
+**これからインストールする**
+
+```text
+https://github.com/antgroup/ai-vision
+AI Vision の個人版をインストールし、動作確認後に URL を教えてください。
+```
+
+**初めてエージェントを接続する**
+
+```text
+https://github.com/antgroup/ai-vision
+利用中の AI Vision に Claude Code を接続してください。
+読み取り専用のタスクを試し、最初のトレースのリンクを教えてください。
+```
+
+**時間がかかった処理を調べる**
+
+```text
+https://github.com/antgroup/ai-vision
+Claude Code の直近のトレースを調べて、
+一番時間がかかった処理とその所要時間を教えてください。
+```
+
+[接続手順を図で見る](https://aivision.mintlify.site/ja/web-quickstart) · [自作エージェントの接続例](https://aivision.mintlify.site/ja/integrations/frameworks) · [デモを試す](https://aivision.mintlify.site/ja/try-sample#import-sample)
 
 <a id="capabilities"></a>
 
@@ -134,20 +155,19 @@ Ant AI Vision は、実際の実行から問題を調べ、修正後に似たタ
 **Langfuse で計装済みなら。** 対応する SDK と既存の計装を使い、新しいトレースを Ant AI Vision に送れます。対応バージョン、収集設定、クエリの対応範囲は[接続ガイド](https://aivision.mintlify.site/ja/integrations/langfuse)にまとめています。過去データの移行は個別にご検討ください。
 
 <a id="self-hosting"></a>
-<a id="quick-start"></a>
 
-## 🚀 最初のトレースを見てみる
+## 🐳 導入方法とデモデータ
 
 <a id="personal-deployment"></a>
 
-- **個人で使う。** [All-in-One](https://aivision.mintlify.site/ja/deployment/all-in-one) なら、Linux x86-64 または ARM64 で、Ant AI Vision と組み込みの seekdb を 1 つの Docker コンテナで実行できます。オンライン導入には [Skills リポジトリの読み取り権限](skills/README.md)が必要です。利用許可を得たオフライン配布物も使えます。
+- **個人で使う。** [All-in-One](https://aivision.mintlify.site/ja/deployment/all-in-one) なら、Linux x86-64 または ARM64 で、Ant AI Vision と組み込みの seekdb を 1 つの Docker コンテナで実行できます。利用許可を得たオフライン配布物も使えます。
 - <a id="team-deployment"></a>**チームで使う。** OceanBase CE と組み合わせてサービスを分けて運用します。スペースのメンバーとロールを使って、観測・診断結果を共有できます。[Docker](https://aivision.mintlify.site/ja/deployment/docker) で導入するか、既存のクラスターに [Kubernetes 用の CLI 手順](https://aivision.mintlify.site/ja/deployment/kubernetes)でデプロイできます。Kubernetes では OB Operator が OceanBase CE を管理します。
 - <a id="deploy-with-skills"></a>**スキルや CLI で操作する。** `aivision-deploy` は導入と動作確認、`aivision-quickstart` は起動済みの環境で収集と診断を試すためのスキルです。CLI からも[導入](https://aivision.mintlify.site/ja/deployment/overview)や[トレースの検索](https://aivision.mintlify.site/ja/guides/cli)ができます。
 
 > [!TIP]
 > **[まずはデモから。](https://aivision.mintlify.site/ja/try-sample#import-sample)** ログイン後、個人スペースで **デモサンプル** を開き、「一連の操作を体験」を選んでサンプルデータを作成します。モデルを設定せずに、トレースの比較とルール診断を試せます。チームスペースでは、エージェントの管理、取り込みトークンの発行、診断の実行権限が必要です。
 
-**実際のタスクをトレースする。** **エージェント接続** から、[自作エージェント](https://aivision.mintlify.site/ja/integrations/frameworks)の SDK やランタイムを設定します。既存のアプリなら、実行環境に[プラグイン](https://aivision.mintlify.site/ja/integrations/agents)を入れてアプリを再起動します。Codex ではさらに `/hooks` で Ant AI Vision のフックを確認して信頼し、新しいセッションを開きます。モデルとツールを使うタスクを実行したら、**エージェントのトレース** から新しいトレースを開き、ツール呼び出しの引数とステータスを確認します。
+**手動で接続する。** アプリを使う端末に [`aiv` をインストール](https://aivision.mintlify.site/ja/guides/install-cli)します。**エージェント接続 → エージェントマーケット** でアプリを選び、生成したインストールコマンドをその端末で実行します。再起動後、Codex CLI では `/hooks` で Ant AI Vision のフックを確認して信頼します。新しいセッションでテスト用の README を読んでもらい、[今回のトレースを確認](https://aivision.mintlify.site/ja/web-quickstart#first-trace)します。[データが表示されない場合](https://aivision.mintlify.site/ja/help/no-data)
 
 対応プラグインの [Privacy 収集モード](https://aivision.mintlify.site/ja/guides/privacy)では、プロンプト、回答、ツールの入出力などを実行環境で除外しつつ、呼び出し構造と使用量は収集できます。
 
@@ -165,8 +185,18 @@ Ant AI Vision は、実際の実行から問題を調べ、修正後に似たタ
 > [!TIP]
 > **エージェントの調査で、最近どこで手が止まりましたか？** 何を知りたかったのか、どの手順で困ったのかを [Issue](https://github.com/antgroup/ai-vision/issues) で教えてください。具体的なケースが一つあるだけでも、手がかりになります。エージェントのバージョン、再現手順、機密情報を除いたトレースなどを共有できれば、こちらでも確認しやすくなります。
 
-試したいアイデアがあれば、ぜひご相談ください。[Pull Request](https://github.com/antgroup/ai-vision/pulls) で連携方法、ビュー、診断ルール、ドキュメントを改善する提案も歓迎します。参加の手順は[コントリビューションガイド](CONTRIBUTING.md)、実装の入口は[開発ドキュメント](docs/README.md)、運営方針は[ガバナンスガイド](GOVERNANCE.md)にあります。[コントリビューター](https://github.com/antgroup/ai-vision/graphs/contributors)の皆さん、ありがとうございます。
+試したいアイデアがあれば、ぜひご相談ください。[Pull Request](https://github.com/antgroup/ai-vision/pulls) で連携方法、ビュー、診断ルール、ドキュメントを改善する提案も歓迎します。実装の入口は[開発ドキュメント](docs/README.md)、運営方針は[ガバナンスガイド](GOVERNANCE.md)にあります。
 
 ### リリースサイクル
 
 Ant AI Vision は、Intel に着想を得た Tick-Tock のリリースサイクルを採用しています。バージョン番号の中央の数字が偶数のリリース（**Tick**）では、主要な新機能を追加します。続く奇数のリリース（**Tock**）では、直前の偶数版をベースに、不具合の修正と安定性向上を中心に進め、小規模な機能も追加します。対象範囲と目標日は各マイルストーンで確認できます。詳しくは[リリース方針](GOVERNANCE.md#tick-tock-release-cadence)をご覧ください。
+
+## ❤️ コントリビューター
+
+Ant AI Vision を支えてくださる皆さん、ありがとうございます！初めての方も大歓迎です。不具合の再現手順を共有したり、インストール手順をわかりやすく書き直したりするところから始めてみませんか。
+
+<a href="https://github.com/antgroup/ai-vision/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=antgroup/ai-vision&amp;max=100&amp;columns=12" alt="Ant AI Vision のコントリビューター">
+</a>
+
+[すべてのコントリビューターを見る](https://github.com/antgroup/ai-vision/graphs/contributors) · [参加ガイド](CONTRIBUTING.md)
