@@ -329,6 +329,8 @@ def _langchain_message(item):
     if role is None:
         return None
     converted = {"role": role}
+    if role == "user" and isinstance(data.get("id"), str):
+        converted["id"] = data["id"]
     for container in containers:
         if not isinstance(container, dict):
             continue

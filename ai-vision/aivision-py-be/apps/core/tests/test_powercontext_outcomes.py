@@ -13,6 +13,7 @@ from apps.core.telemetry_import.contracts import (
 )
 from apps.core.tests.helpers import create_local_user, create_test_agent
 from apps.core.tests.test_primary_agent_io import agent_tree, message, span
+from apps.core.trace_query.semantics.observations import project_native_trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 
 
@@ -233,6 +234,101 @@ class OutcomeTests(TestCase):
                     "No final reply recorded." if agent_output == pending else "At 5 pm."
                 )
                 self.assert_exported_turn(tree, "When?", expected)
+
+    def test_output_history_must_match_the_question_across_reply_sources(self):
+        old = [message("user", "Old Q"), message("assistant", "Old A")]
+        new = message("user", "New Q")
+        answer = message("assistant", "New A")
+        tool = message("assistant", "Checking", tool_calls=[{"id": "lookup"}])
+        missing = "No final reply recorded."
+        for source in ("root", "agent", "model"):
+            for label, question, output, expected in (
+                ("stale", new, old, missing),
+                ("current", new, [*old, new, answer], "New A"),
+                ("answer only", new, [answer], "New A"),
+                ("pending", new, [*old, new], missing),
+                ("tool call", new, [*old, new, tool], missing),
+                ("repeat stale", old[0], old, missing),
+                ("repeat current", old[0], [*old, old[0], answer], "New A"),
+            ):
+                with self.subTest(source=source, label=label):
+                    tree = agent_tree()
+                    root, agent, model = tree["spans"]
+                    history = [*old, question]
+                    root["attributes"]["gen_ai.input.messages"] = history
+                    target = {"root": root, "agent": agent, "model": model}[source]
+                    target["attributes"]["gen_ai.input.messages"] = history
+                    target["attributes"]["gen_ai.output.messages"] = output
+                    tree["spans"] = [root]
+                    if target is not root:
+                        target["parent_span_id"] = "root"
+                        tree["spans"].append(target)
+                    self.assert_exported_turn(tree, question["content"], expected)
+
+    def test_langchain_history_takes_precedence_over_internal_model_prompts(self):
+        old = [
+            {"type": "human", "data": {"content": "Old Q"}},
+            {"type": "ai", "data": {"content": "Old A"}},
+        ]
+        history = [*old, {"type": "human", "data": {"content": "New Q"}}]
+        answer = {"type": "ai", "data": {"content": "New A"}}
+        for source in ("root", "agent", "agent with model", "model"):
+            for output, expected in (
+                ([answer], "New A"),
+                ([*history, answer], "New A"),
+                (old, "No final reply recorded."),
+            ):
+                with self.subTest(source=source, output=output):
+                    tree = agent_tree()
+                    root, agent, model = tree["spans"]
+                    model["attributes"]["gen_ai.input.messages"] = [
+                        message("user", "Internal question")
+                    ]
+                    if source == "root":
+                        target = root
+                        tree["spans"] = [root]
+                    elif source == "model":
+                        target = model
+                        model["parent_span_id"] = "root"
+                        tree["spans"] = [root, model]
+                    else:
+                        target = agent
+                        if source == "agent":
+                            tree["spans"] = [root, agent]
+                    attrs = target["attributes"]
+                    attrs.pop("gen_ai.input.messages", None)
+                    attrs["input.value"] = json.dumps({"messages": history})
+                    attrs["output.value"] = json.dumps({"messages": output})
+                    self.assert_exported_turn(tree, "New Q", expected)
+
+    def test_langchain_message_ids_distinguish_identical_short_histories(self):
+        current = {"type": "human", "data": {"content": "Again?", "id": "second"}}
+        previous = {"type": "human", "data": {"content": "Again?", "id": "first"}}
+        answer = {"type": "ai", "data": {"content": "Yes"}}
+        for source in ("root", "agent"):
+            for question, expected in (
+                (previous, "No final reply recorded."),
+                (current, "Yes"),
+            ):
+                with self.subTest(source=source, question=question):
+                    tree = agent_tree(input_messages=[current])
+                    root, agent, _ = tree["spans"]
+                    tree["spans"] = [root, agent]
+                    target = root if source == "root" else agent
+                    target["attributes"]["output.value"] = {
+                        "messages": [question, answer]
+                    }
+                    self.assert_exported_turn(tree, "Again?", expected)
+
+    def test_primary_reply_never_borrows_an_internal_model_question(self):
+        tree = agent_tree(output_messages=[message("assistant", "Final answer")])
+        tree["spans"][2]["attributes"]["gen_ai.input.messages"] = [
+            message("user", "Internal question")
+        ]
+        detail = project_native_trace(tree, project_id=self.space.uuid)
+        with self.assertRaisesRegex(pc.OutcomeError, "No user question") as error:
+            pc.render_outcome(detail, self.space, self.agent)
+        self.assertEqual(error.exception.status, 422)
 
     def test_primary_agent_reply_must_match_the_root_turn(self):
         old = [message("user", "Old Q")]

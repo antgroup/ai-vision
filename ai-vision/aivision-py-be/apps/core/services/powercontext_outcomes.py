@@ -312,79 +312,110 @@ def trace_origin(space, agent, trace_id):
     return f"AI Vision · Space {space.uuid} · Agent {agent.uuid} · Trace {trace_id}"
 
 
-def _question_history(value):
-    """Compare visible user turns across message formats, ignoring tool results."""
+@dataclass(frozen=True)
+class _QuestionHistory:
+    questions: tuple[str, ...]
+    message_id: str | None
+
+    def matches(self, other):
+        """A shared message ID allows rewrites. Repeats need the earlier turns."""
+        if self.message_id and other.message_id:
+            return self.message_id == other.message_id
+        history, source = self.questions, other.questions
+        overlap = min(len(history), len(source))
+        return history[-overlap:] == source[-overlap:] and (
+            len(source) >= len(history) or history[-1] not in history[:-1]
+        )
+
+
+def _question_history(value, *, from_output=False):
+    """Only explicit user messages in an output are evidence of its turn."""
     questions = []
     ids = []
     for item in user_messages(value):
         if text := visible_text(item, "user"):
             questions.append(text)
             ids.append(item.get("id"))
-    if not questions and (text := visible_text(value, "user")):
-        questions.append(text)
-    message_id = ids[-1] if ids else None
+    if not questions:
+        if from_output or not (text := visible_text(value, "user")):
+            return None
+        return _QuestionHistory((text,), None)
+
+    message_id = ids[-1]
     if (
         not isinstance(message_id, str)
         or not message_id.strip()
         or ids.count(message_id) > 1
     ):
         message_id = None
-    return questions, message_id
+    return _QuestionHistory(tuple(questions), message_id)
 
 
-def _pair_reply(request, source_input, output, *, allow_missing_input):
-    """Check the answering span's turn before attaching its reply to the trace."""
-    history, request_id = _question_history(request)
-    source, source_id = _question_history(source_input)
-    if not history:
-        return (source[-1] if source else ""), visible_text(output, "assistant")
-
-    question = history[-1]
-    if not source:
-        matches = allow_missing_input and len(history) == 1
-    elif request_id and source_id:
-        # A stable message ID can link an Agent's rewrite to the original request.
-        matches = request_id == source_id
-    else:
-        # A shortened prompt can identify a unique question. For a repeat,
-        # require the source history to include the earlier occurrence too.
-        overlap = min(len(history), len(source))
-        matches = history[-overlap:] == source[-overlap:] and (
-            len(source) >= len(history) or question not in history[:-1]
-        )
-    return question, visible_text(output, "assistant") if matches else ""
+def _model_fallback(detail, spans):
+    """Use the last generation only when no Agent or trace reply takes precedence."""
+    if detail.get("output") is not None or "ioSources" in detail:
+        return None
+    if any(s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans):
+        return None
+    generations = [s for s in spans if s.get("type") == "GENERATION"]
+    return (generations[-1], len(generations) == 1) if generations else None
 
 
 def outcome_turn(detail, spans):
-    """Keep the question and reply on the same turn, even for partial traces."""
-    request = detail.get("input")
-    output = detail.get("output")
+    """Select one reply, then check both sides of its span against the request."""
+    request = _question_history(detail.get("input"))
+    output = raw_output = detail.get("output")
     sources = detail.get("ioSources") or {}
-    # Native projection can derive just the reply, leaving an independent
-    # root input in place. Keep paired native projections (including Hermes).
-    if sources.get("output") and not sources.get("input"):
-        span_id = sources["output"]["spanId"]
-        source_input = next((s.get("input") for s in spans if s["id"] == span_id), None)
-        if request is not None:
-            return _pair_reply(request, source_input, output, allow_missing_input=True)
-        request = source_input
+    by_id = {s["id"]: s for s in spans} if sources else {}
+    if input_source := sources.get("input"):
+        # Native projection can reduce a message to text. Restore its ID only
+        # when the source contains the same question as the projected input.
+        original = by_id.get(input_source["spanId"], {})
+        history = _question_history(original.get("input"))
+        if history and request and history.questions == request.questions:
+            request = history
 
-    generations = [s for s in spans if s.get("type") == "GENERATION"]
-    if not generations or output is not None or "ioSources" in detail or any(
-        s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans
+    source_input = None
+    require_evidence = False
+    multi_turn = request is not None and len(request.questions) > 1
+
+    if source := sources.get("output"):
+        # The projected reply is text. Recover its original conversation
+        # without replacing the final answer selected by native projection.
+        span = by_id.get(source["spanId"])
+        if span is None:
+            return (request.questions[-1] if request else ""), ""
+        raw_output = span.get("output")
+        if not input_source:
+            source_input = _question_history(span.get("input"))
+            require_evidence = multi_turn
+    elif fallback := _model_fallback(detail, spans):
+        model, only_generation = fallback
+        source_input = _question_history(model.get("input"))
+        output = raw_output = model.get("output")
+        require_evidence = multi_turn or not only_generation
+
+    turn = request or source_input
+    if not turn:
+        return "", ""
+    question = turn.questions[-1]
+    output_history = _question_history(raw_output, from_output=True)
+    if require_evidence and not (source_input or output_history):
+        return question, ""
+    if request and source_input and not request.matches(source_input):
+        return question, ""
+    # An output can itself be a stale transcript, even when the model or
+    # Agent input is current. Check it against both available histories.
+    if output_history and any(
+        history and not history.matches(output_history)
+        for history in (request, source_input)
     ):
-        question = visible_text(request, "user")
-        if not question and generations:
-            question = visible_text(generations[-1].get("input"), "user")
-        return question, visible_text(output, "assistant")
+        return question, ""
 
-    last = generations[-1]
-    return _pair_reply(
-        request,
-        last.get("input"),
-        last.get("output"),
-        allow_missing_input=len(generations) == 1,
-    )
+    # Native message parsing also handles LangChain and Responses envelopes.
+    # Plain strings and legacy text/answer objects use the display fallback.
+    answer = final_assistant_text(output)
+    return question, visible_text(answer if answer is not None else output, "assistant")
 
 
 def render_outcome(detail, space, agent):
