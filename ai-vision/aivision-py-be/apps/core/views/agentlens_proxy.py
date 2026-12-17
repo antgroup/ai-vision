@@ -24,7 +24,7 @@ from django.db import transaction
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import Agent
+from ..models import Agent, Space
 from ..permissions.constants import (
     DIAGNOSIS_EXECUTE,
     DIAGNOSIS_JOB_MANAGE,
@@ -35,11 +35,7 @@ from ..permissions.constants import (
     TELEMETRY_TRACE_READ,
     TELEMETRY_TRACE_READ_SENSITIVE,
 )
-from ..permissions.space import (
-    SpaceAuthorizationError,
-    lock_space_permission,
-    require_space_permission,
-)
+from ..permissions.space import SpaceAuthorizationError, require_space_permission
 from ..services.assistant_project import record_model_turn
 from ..services.diagnosis_trial_timeout import (
     LLM_TRIAL_TIMEOUT_MESSAGE,
@@ -275,11 +271,24 @@ def _lens_headers() -> dict:
 
 
 def _check_space(request, space_id, permission=DIAGNOSIS_READ, *, lock=False):
-    check = lock_space_permission if lock else require_space_permission
-    ctx = check(
+    if not lock:
+        ctx = require_space_permission(
+            user=request.user,
+            space_id=space_id,
+            permission=permission,
+        )
+        return ctx.space, None
+    require_space_permission(
         user=request.user,
         space_id=space_id,
         permission=permission,
+    )
+    Space.objects.select_for_update().filter(uuid=space_id).first()
+    ctx = require_space_permission(
+        user=request.user,
+        space_id=space_id,
+        permission=permission,
+        lock=True,
     )
     return ctx.space, None
 
