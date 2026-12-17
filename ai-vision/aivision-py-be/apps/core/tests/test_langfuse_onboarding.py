@@ -664,6 +664,7 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
                 b"langfuse-compatibility-signing-secret",
             )
             self.assertEqual((claims["sp"], claims["aid"]), (self.space.uuid, self.agent.uuid))
+            self.assertIs(claims.get("fwd"), True)
             self.assertEqual(sent["event.name"].string_value, "codex.api_request")
             self.assertEqual(sent["duration_ms"].double_value, 536)
             self.assertEqual(sent["http.response.status_code"].int_value, 200)

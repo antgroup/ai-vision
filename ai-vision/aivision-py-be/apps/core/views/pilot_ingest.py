@@ -581,6 +581,7 @@ class PilotHttpIngestView(APIView):
                     agent_uuid=agent.uuid,
                     agent_product=agent.agent_product,
                     ttl_seconds=settings.AIVISION_INGEST_TOKEN_TTL_SECONDS,
+                    forwarded_by_backend=True,
                 )
             except IngestTokenError:
                 logger.exception("Failed to mint Pilot HTTP ingest token")
