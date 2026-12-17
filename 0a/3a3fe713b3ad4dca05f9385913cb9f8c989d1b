@@ -1,0 +1,23 @@
+docs/rfcs/loongsuite-pilot.md
+  s_44442941f48271::t_7c7795c7ca5cbb 32-33,37,41,52-76,78-84,92,101-102,110-120,124,147,159
+  s_44442941f48271::t_25bdd21db6b018 13,162-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0a3a3fe713b3ad4dca05f9385913cb9f8c989d1b",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7c7795c7ca5cbb": 10
+  }
+}
