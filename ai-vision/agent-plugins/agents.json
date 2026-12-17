@@ -104,7 +104,7 @@
     "icon": "/assets/agents/antigravity-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "antigravity", "platforms": ["macos"] }
+    "pilot": { "agent_id": "antigravity", "platforms": ["macos", "windows"] }
   },
   {
     "key": "antigravity-cli",
@@ -114,7 +114,7 @@
     "icon": "/assets/agents/antigravity-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "antigravity-cli", "platforms": ["macos"] }
+    "pilot": { "agent_id": "antigravity-cli", "platforms": ["macos", "windows"] }
   },
   {
     "key": "codebuddy-ide",
@@ -224,7 +224,7 @@
     "icon": "/assets/agents/qoder-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qoder-cn", "platforms": ["macos", "linux"] }
+    "pilot": { "agent_id": "qoder-cn", "platforms": ["macos", "linux", "windows"] }
   },
   {
     "key": "qoder-work",
@@ -244,7 +244,7 @@
     "icon": "/assets/agents/qoder-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qoder-work-cn", "platforms": ["macos", "linux"] }
+    "pilot": { "agent_id": "qoder-work-cn", "platforms": ["macos", "linux", "windows"] }
   },
   {
     "key": "qwen-code-cli",
