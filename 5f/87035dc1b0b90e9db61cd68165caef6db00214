@@ -1,0 +1,60 @@
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_previews.py
+  s_44442941f48271::t_8238c0d93a1790 177-199
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_44442941f48271::t_68dcbf864d0a1b 1489,1493,1496-1502,1504-1505,1575-1576,1731,1736,1751-1755,1757
+  s_44442941f48271::t_9d73f109d690f1 1323-1324,1329-1330,1347,1389-1397
+  s_44442941f48271::t_5919ef66ed2696 1459-1488,1490-1492,1494-1495,1503,1506-1574,1577-1578,1727-1730,1732-1735,1737-1750,1756,1758-1760
+  s_44442941f48271::t_c229c60de5fde3 1761
+ai-vision/vfe/src/components/traces-otel/api.ts
+  s_44442941f48271::t_2d8ef451733936 340-343
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_summary.py
+  s_44442941f48271::t_8238c0d93a1790 70-93
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_44442941f48271::t_0182cb2d86c5cb 642-696
+  s_44442941f48271::t_43dc8f7002b09e 697
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_44442941f48271::t_2421b4225e55e9 469-480,496-534,680-683
+  s_44442941f48271::t_6acaaac6ecc07b 684
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_44442941f48271::t_b5ce9eeae6e342 1105-1119
+  s_44442941f48271::t_07ad26e78f664e 1096
+  s_44442941f48271::t_8238c0d93a1790 1002-1095,1097-1104
+  s_44442941f48271::t_e58f4e1528e076 1001
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_44442941f48271::t_2421b4225e55e9 35,38,41,134,346,353,359,364-431,1170,1382,1739,1743-1745
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_44442941f48271::t_2d8ef451733936 101,424-428,431-435,446,466-501,509-514,535,537,541-558,561,1068,3539-3543,3552-3555,3572-3574,3647,3682
+  s_44442941f48271::t_a7050e6977a6eb 459,536,538-540
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5f87035dc1b0b90e9db61cd68165caef6db00214",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0182cb2d86c5cb": 28,
+    "t_07ad26e78f664e": 28,
+    "t_232538971ef9a3": 28,
+    "t_2421b4225e55e9": 28,
+    "t_2d8ef451733936": 28,
+    "t_4148776ed252c5": 28,
+    "t_5919ef66ed2696": 28,
+    "t_68dcbf864d0a1b": 28,
+    "t_8238c0d93a1790": 28,
+    "t_9372a09ce90240": 28,
+    "t_9d73f109d690f1": 28,
+    "t_a7050e6977a6eb": 28,
+    "t_b5ce9eeae6e342": 28,
+    "t_d4e88aa65af854": 28
+  }
+}
