@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -131,7 +132,7 @@ func EnvFilePath() string { return filepath.Join(Dir(), "env.sh") }
 
 // Load reads config.json, returning an empty file when it does not exist.
 func Load() (*File, error) {
-	f := &File{Profiles: map[string]Profile{}, ActiveProfile: DefaultName, path: Path()}
+	f := &File{Profiles: map[string]Profile{}, path: Path()}
 	b, err := os.ReadFile(f.path)
 	if os.IsNotExist(err) {
 		return f, nil
@@ -145,9 +146,6 @@ func Load() (*File, error) {
 	if f.Profiles == nil {
 		f.Profiles = map[string]Profile{}
 	}
-	if f.ActiveProfile == "" {
-		f.ActiveProfile = DefaultName
-	}
 	f.path = Path()
 	for name, p := range f.Profiles {
 		// Old flat profiles belong to their original space, never the next space.
@@ -157,6 +155,7 @@ func Load() (*File, error) {
 		p.SelectSpace(p.SpaceID)
 		f.Profiles[name] = p
 	}
+	f.ensureActive()
 	return f, nil
 }
 
@@ -221,11 +220,33 @@ func AtomicWrite(path string, b []byte) error {
 	return replaceFile(f.Name(), path)
 }
 
-// Active returns the active profile name.
-func (f *File) Active() string {
-	if f.ActiveProfile == "" {
-		return DefaultName
+// ensureActive keeps the active profile pointer valid. Prefer "default" when
+// present, then the first remaining name, and leave the selection empty when
+// no profiles exist.
+func (f *File) ensureActive() {
+	if f.ActiveProfile != "" {
+		if _, ok := f.Profiles[f.ActiveProfile]; ok {
+			return
+		}
 	}
+	if _, ok := f.Profiles[DefaultName]; ok {
+		f.ActiveProfile = DefaultName
+		return
+	}
+	if len(f.Profiles) == 0 {
+		f.ActiveProfile = ""
+		return
+	}
+	names := make([]string, 0, len(f.Profiles))
+	for name := range f.Profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	f.ActiveProfile = names[0]
+}
+
+// Active returns the active profile name, or "" when no profile is selected.
+func (f *File) Active() string {
 	return f.ActiveProfile
 }
 
@@ -263,9 +284,7 @@ func (f *File) Delete(name string) bool {
 		return false
 	}
 	delete(f.Profiles, name)
-	if f.ActiveProfile == name {
-		f.ActiveProfile = DefaultName
-	}
+	f.ensureActive()
 	return true
 }
 

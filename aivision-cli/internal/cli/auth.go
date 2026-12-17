@@ -221,6 +221,9 @@ func authStatus(args []string) error {
 	name := firstNonEmpty(*profile, cfg.Active())
 	fmt.Printf("config:       %s\n", config.Path())
 	fmt.Printf("active:       %s\n", cfg.Active())
+	if name == "" {
+		return fmt.Errorf("no active profile; run: aiv auth login or pass --profile NAME")
+	}
 	p, ok := cfg.Get(name)
 	if !ok {
 		fmt.Printf("profile:      %s (not found — run: aiv auth login)\n", name)
@@ -270,6 +273,9 @@ func authPrintEnv(args []string) error {
 		return err
 	}
 	name := firstNonEmpty(*profile, cfg.Active())
+	if name == "" {
+		return fmt.Errorf("no active profile; run: aiv auth login or pass --profile NAME")
+	}
 	p, ok := cfg.Get(name)
 	if !ok {
 		return fmt.Errorf("profile %q not found (run: aiv auth login)", name)
@@ -293,6 +299,9 @@ func authLogout(args []string) error {
 		return err
 	}
 	name := firstNonEmpty(*profile, os.Getenv(config.EnvProfile), cfg.Active())
+	if name == "" {
+		return fmt.Errorf("no active profile to remove; pass --profile NAME or run: aiv auth login")
+	}
 	if p, ok := cfg.Get(name); ok && p.Account != nil {
 		c, _, err := account.Open(name)
 		if err != nil {
@@ -305,6 +314,7 @@ func authLogout(args []string) error {
 			return err
 		}
 		log.OK("Account session revoked and profile %q removed; installed Agent ingest credentials remain valid", name)
+		logActiveProfileAfterLogout(log)
 		return nil
 	}
 	name, rc, err := auth.Logout(name)
@@ -319,7 +329,20 @@ func authLogout(args []string) error {
 	if rc != "" {
 		log.Info("Removed the managed source block from %s", rc)
 	}
+	logActiveProfileAfterLogout(log)
 	return nil
+}
+
+func logActiveProfileAfterLogout(log *runner.Logger) {
+	cfg, err := config.Load()
+	if err != nil {
+		return
+	}
+	if active := cfg.Active(); active != "" {
+		log.Info("Active profile is now %q", active)
+		return
+	}
+	log.Info("No active profile remains; run: aiv auth login ... to configure one")
 }
 
 // Refresh an existing shell export file. CLI commands resolve the profile on

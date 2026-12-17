@@ -92,6 +92,9 @@ func Login(ctx context.Context, p LoginParams) (*LoginResult, error) {
 		if name == "" {
 			name = cfg.Active()
 		}
+		if name == "" {
+			name = config.DefaultName
+		}
 		prof, _ = cfg.Get(name)
 		if prof.Endpoint != ep {
 			prof = config.Profile{Endpoint: ep}
@@ -132,8 +135,14 @@ func Logout(profile string) (name, shellRC string, err error) {
 	err = config.Locked(context.Background(), func(cfg *config.File) error {
 		if name == "" {
 			name = cfg.Active()
+			if name == "" {
+				return fmt.Errorf("no active profile to remove; pass --profile NAME or run: aiv auth login")
+			}
 		}
-		p, _ := cfg.Get(name)
+		p, ok := cfg.Get(name)
+		if !ok {
+			return fmt.Errorf("profile %q not found", name)
+		}
 		if p.Account != nil {
 			return fmt.Errorf("account sessions must be revoked before removing this profile")
 		}
