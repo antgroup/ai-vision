@@ -4841,6 +4841,7 @@
     "unsupportedPercentile": "This percentile is unavailable. Ask for P95 latency.",
     "unsupportedMediaOutcome": "Choose a single outcome: success, failure or unknown status.",
     "filters": {
+      "unreportedTokens": "Local analysis cannot filter for unreported token usage.",
       "callType": "Call type or tool",
       "calls": "All calls",
       "tool": "Tool calls",

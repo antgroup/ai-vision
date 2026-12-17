@@ -4841,6 +4841,7 @@
     "unsupportedPercentile": "指定のパーセンタイルは利用できません。所要時間の P95 をお尋ねください。",
     "unsupportedMediaOutcome": "成功、失敗、状態不明のいずれか一つを選択してください。",
     "filters": {
+      "unreportedTokens": "ローカル分析では、トークン使用量が未報告の呼び出しを絞り込めません。",
       "callType": "呼び出しの種類またはツール",
       "calls": "すべての呼び出し",
       "tool": "ツール呼び出し",

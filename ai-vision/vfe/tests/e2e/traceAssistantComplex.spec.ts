@@ -628,3 +628,164 @@ test("local call filters expand, refine and open original calls without loading 
   expect(remote).toEqual([])
   expect(fixture.unexpected).toEqual([])
 })
+
+const reviewSpans = [
+  call(
+    "root",
+    undefined,
+    "Visual report",
+    0,
+    13000,
+    {
+      "gen_ai.span.kind": "AGENT",
+    },
+    "UNSET"
+  ),
+  ...(
+    [
+      ["image.inspect", "TOOL", "OK", 100, null],
+      ["image.publish", "TOOL", "ERROR", 2100, 80],
+      ["image.outline", "TOOL", "UNSET", 700, 10],
+      ["vision", "LLM", "OK", 4000, 900],
+      ["audio.play", "TOOL", "OK", 3000, 400],
+    ] as const
+  ).map(([name, kind, status, duration, tokens], index) =>
+    call(
+      name,
+      "root",
+      name,
+      (index + 1) * 1000,
+      (index + 1) * 1000 + duration,
+      {
+        "gen_ai.span.kind": kind,
+        ...(kind === "TOOL"
+          ? { "gen_ai.tool.name": name }
+          : { "gen_ai.request.model": "vision" }),
+        "gen_ai.input.messages": [
+          {
+            role: "user",
+            content: [
+              name === "audio.play"
+                ? {
+                    type: "input_audio",
+                    input_audio: { format: "wav", data: "AAAA" },
+                  }
+                : image,
+            ],
+          },
+        ],
+        ...(tokens === null ? {} : { "gen_ai.usage.total_tokens": tokens }),
+      },
+      status
+    )
+  ),
+]
+
+test("local review: status of the slowest image tool differs from the slowest success", async ({
+  page,
+}) => {
+  const { ask, panel, citations, detail, requests, remote, fixture } =
+    await openAssistant(page, reviewSpans, "", "en-US")
+  await ask("Which image tool was the slowest, was it successful?")
+  await expect(citations).toHaveText([/\[3\].*image\.publish/])
+  await expect(panel.getByRole("log")).toContainText("Failure reported")
+  await expect(panel.getByTestId("call-filters")).toHaveCount(0)
+  await panel
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.clear"),
+    })
+    .click()
+  await ask("Which successful image tool was slowest?")
+  await expect(citations).toHaveText([/\[2\].*image\.inspect/])
+  await expect(panel.getByRole("combobox", { name: "Status" })).toHaveValue(
+    "ok"
+  )
+  await citations.first().click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "image.inspect")
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("local review: an unreported token count is not an unknown outcome", async ({
+  page,
+}) => {
+  const { ask, panel, citations, requests, remote, fixture } =
+    await openAssistant(page, reviewSpans, "", "en-US")
+  await ask("Which image tools have unknown token usage?")
+  await expect(panel.getByRole("log")).toContainText(
+    "Local analysis cannot filter for unreported token usage."
+  )
+  await expect(citations).toHaveCount(0)
+  await expect(panel.getByTestId("call-filters")).toHaveCount(0)
+  await ask("Which image tools have unknown status?")
+  await expect(citations).toHaveText([/\[4\].*image\.outline/])
+  await expect(panel.getByRole("combobox", { name: "Status" })).toHaveValue(
+    "unknown"
+  )
+  await ask("How many tokens did [4] use?")
+  await expect(panel.getByRole("log")).toContainText("Tokens 10.")
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("local review: all calls in a follow-up also shows the matching model", async ({
+  page,
+}) => {
+  const { ask, panel, citations, requests, remote, fixture } =
+    await openAssistant(page, reviewSpans, "", "en-US")
+  await ask("Which tool calls contained images?")
+  const filters = panel.getByTestId("call-filters")
+  const type = filters.getByRole("combobox", { name: "Call type or tool" })
+  await expect(type).toHaveValue("tool")
+  await expect(citations).toHaveCount(3)
+  await ask("What about all calls with images?")
+  await expect(type).toHaveValue("")
+  await expect(filters.getByRole("combobox", { name: "Media" })).toHaveValue(
+    "image"
+  )
+  await expect(panel.getByRole("log")).toContainText("Showing 4 of 4 matches")
+  await expect(citations).toHaveText([
+    /\[2\].*image\.inspect/,
+    /\[3\].*image\.publish/,
+    /\[4\].*image\.outline/,
+    /\[2\].*image\.inspect/,
+    /\[3\].*image\.publish/,
+    /\[4\].*image\.outline/,
+    /\[5\].*vision/,
+  ])
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("local review: regardless of status clears outcome without clearing tool and media", async ({
+  page,
+}) => {
+  const { ask, panel, citations, requests, remote, fixture } =
+    await openAssistant(page, reviewSpans, "", "en-US")
+  await ask("Which tool calls with images failed?")
+  const filters = panel.getByTestId("call-filters")
+  const status = filters.getByRole("combobox", { name: "Status" })
+  await expect(status).toHaveValue("error")
+  await expect(citations).toHaveText([/\[3\].*image\.publish/])
+  await ask("What about image tools regardless of status?")
+  await expect(status).toHaveValue("")
+  await expect(
+    filters.getByRole("combobox", { name: "Call type or tool" })
+  ).toHaveValue("tool")
+  await expect(filters.getByRole("combobox", { name: "Media" })).toHaveValue(
+    "image"
+  )
+  await expect(panel.getByRole("log")).toContainText("Showing 3 of 3 matches")
+  await expect(citations).toHaveText([
+    /\[3\].*image\.publish/,
+    /\[2\].*image\.inspect/,
+    /\[3\].*image\.publish/,
+    /\[4\].*image\.outline/,
+  ])
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})

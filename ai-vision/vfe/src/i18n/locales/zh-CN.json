@@ -4828,6 +4828,7 @@
     "unsupportedPercentile": "暂不支持查询这个分位数。可以询问 P95 耗时。",
     "unsupportedMediaOutcome": "请一次选择一种状态：成功、失败或状态未知。",
     "filters": {
+      "unreportedTokens": "本地分析暂不支持筛选未上报 Token 用量的调用。",
       "callType": "调用类型或工具",
       "calls": "全部调用",
       "tool": "工具调用",

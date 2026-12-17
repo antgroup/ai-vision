@@ -1026,7 +1026,7 @@ test("local evidence filters refine the full trace and reset for independent que
     [7]
   )
   assert.deepEqual(ask("Which tool calls have an unknown status?").refs, [7])
-  assert.deepEqual(ask("Did the slowest image tool fail?").refs, [])
+  assert.deepEqual(ask("Did the slowest image tool fail?").refs, [6])
   assert.equal(ask("Why did image tools fail?").supported, false)
   assert.equal(ask("Show all tool calls").selection?.total, 8)
   assert.equal(ask("Which calls were successful?").selection?.total, 6)
@@ -1113,4 +1113,216 @@ test("sorting and counting retain the requested outcome and named tool", async (
   assert.deepEqual(ask("Sort those by duration", tokens).refs, [5, 2])
   assert.deepEqual(ask("Order by duration", tokens).refs, [5, 2])
   assert.deepEqual(ask("What about all tools?", audio).refs, [4, 5, 2])
+})
+
+async function traceFromReview(equalDuration = false) {
+  const call = (
+    name: string,
+    callType: EvidenceRow["callType"],
+    media: EvidenceRow["media"],
+    status: EvidenceRow["status"],
+    durationMs: number,
+    tokens: number | null
+  ): EvidenceRow => ({
+    ...empty,
+    id: name,
+    name,
+    callType,
+    tool: callType === "tool" ? name : undefined,
+    media,
+    status,
+    durationMs,
+    tokens,
+  })
+  const rows = [
+    call("root", undefined, [], "unknown", 13000, null),
+    call("image.inspect", "tool", ["image"], "ok", 100, null),
+    call("image.publish", "tool", ["image"], "error", 2100, 80),
+    call(
+      "image.outline",
+      "tool",
+      ["image"],
+      "unknown",
+      equalDuration ? 2100 : 700,
+      10
+    ),
+    call("vision", "model", ["image"], "ok", 4000, 900),
+    call("audio.play", "tool", ["audio"], "ok", 3000, 400),
+  ]
+  const t = (key: string, args?: Record<string, unknown>) =>
+    key + (args ? ":" + JSON.stringify(args) : "")
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({ question, rows, stats, scope: "spans", previous, t })
+  return { rows, t, ask }
+}
+
+test("image tool ranking reports the winner's status without treating it as a filter", async () => {
+  const { ask } = await traceFromReview()
+  const successLookup = ask(
+    "Which image tool was the slowest, was it successful?"
+  )
+  assert.deepEqual(successLookup.refs, [3])
+  assert.match(successLookup.text, /traceAssistant\.status\.error/)
+  assert.equal(successLookup.selection, undefined)
+  for (const question of [
+    "Did the slowest image tool fail?",
+    "Which image tool was slowest, and was it successful?",
+    "Which image tool was the slowest—did it succeed?",
+    "Which image tool was the slowest?Was it successful?",
+    "Which image tool was slowest and whether it succeeded?",
+    "What was the slowest image tool's status?",
+    "In this trace, which image tool was slowest? Did it succeed?",
+    "What was the status of the slowest image tool?",
+    "Do you know if the slowest image tool succeeded?",
+    "最慢的图片工具，成功了吗？",
+    "哪个图片工具最慢？它成功了没有？",
+    "最も遅い画像ツールは成功しましたか？",
+    "一番遅かった画像ツールのステータスは成功ですか？",
+  ])
+    assert.deepEqual(ask(question).refs, [3], question)
+  assert.deepEqual(
+    ask("Which successful image tool was slowest, did it fail?").refs,
+    [2]
+  )
+  for (const question of [
+    "Did the slowest image tool that succeeded report an error?",
+    "Did the slowest image tool with successful status fail?",
+  ])
+    assert.deepEqual(ask(question).refs, [2], question)
+  assert.deepEqual(
+    ask("Did the slowest image tool with unknown status fail?").refs,
+    [4]
+  )
+  assert.deepEqual(
+    ask("Did the slowest image tool that did not fail succeed?").refs,
+    []
+  )
+  assert.deepEqual(
+    ask(
+      "What about the slowest, did it fail?",
+      ask("Which tools contained images?")
+    ).refs,
+    [3]
+  )
+  assert.deepEqual(
+    ask("Which image tools were slowest, did they all succeed?").refs,
+    []
+  )
+  for (const question of [
+    "Which successful image tool was slowest?",
+    "What is the slowest successful image tool?",
+    "What was the slowest image tool that succeeded?",
+  ]) {
+    const filter = ask(question)
+    assert.deepEqual(filter.refs, [2], question)
+    assert.equal(filter.selection?.filters.outcome, "ok", question)
+  }
+  const unknown = ask("What was the slowest image tool with unknown status?")
+  assert.deepEqual(unknown.refs, [4])
+  assert.equal(unknown.selection?.filters.outcome, "unknown")
+  assert.deepEqual(ask("Did the slowest image tool that succeeded?").refs, [])
+  const tie = await traceFromReview(true)
+  const ambiguous = tie.ask("Which image tool was slowest, did it fail?")
+  assert.deepEqual(ambiguous.refs, [])
+  assert.match(ambiguous.text, /traceAssistant\.ambiguous/)
+})
+
+test("unknown token usage does not select calls whose execution status is unknown", async () => {
+  const { ask } = await traceFromReview()
+  for (const question of [
+    "Which image tools have unknown token usage?",
+    "Which image tools have unknown input token counts?",
+    "Which image tools have an unknown number of tokens?",
+    "Which image tools did not report any tokens?",
+    "哪些图片工具的 Token 用量未知？",
+    "哪些图片工具的令牌计数未知？",
+    "トークン使用量が不明な画像ツールは？",
+  ]) {
+    const unsupported = ask(question)
+    assert.deepEqual(unsupported.refs, [], question)
+    assert.equal(unsupported.supported, false, question)
+    assert.match(
+      unsupported.text,
+      /traceAssistant\.filters\.unreportedTokens/,
+      question
+    )
+  }
+  assert.deepEqual(ask("Which image tools have unknown status?").refs, [4])
+  assert.match(ask("How many tokens did [4] use?").text, /"tokens":"10"/)
+  assert.deepEqual(ask("Which image tools have an unknown price?").refs, [])
+  assert.deepEqual(ask("Which image tools have unknown duration?").refs, [])
+})
+
+test("all calls and regardless of status clear only their respective filters in follow-ups", async () => {
+  const { ask } = await traceFromReview()
+  const images = ask("Which tool calls contained images?")
+  const allImages = ask("What about all calls with images?", images)
+  assert.deepEqual(allImages.refs, [2, 3, 4, 5])
+  assert.deepEqual(allImages.selection?.filters, {
+    type: null,
+    tool: undefined,
+    outcome: undefined,
+    media: ["image"],
+    order: undefined,
+  })
+  assert.equal(allImages.selection?.total, 4)
+})
+
+test("regardless of status clears outcome without losing a name, order or media", async () => {
+  const { ask, rows, t } = await traceFromReview()
+  const failed = ask("Which tool calls with images failed?")
+  const allOutcomes = ask(
+    "What about image tools regardless of status?",
+    failed
+  )
+  assert.deepEqual(allOutcomes.refs, [2, 3, 4])
+  assert.equal(allOutcomes.selection?.total, 3)
+  assert.equal(allOutcomes.selection?.filters.outcome, undefined)
+  assert.equal(allOutcomes.selection?.filters.type, "tool")
+  assert.deepEqual(allOutcomes.selection?.filters.media, ["image"])
+
+  const named = filteredAnswer(
+    "Local filter",
+    rows,
+    {
+      type: "tool",
+      tool: "image.publish",
+      media: ["image"],
+      outcome: "error",
+      order: "durationMs",
+    },
+    t
+  )
+  const clearType = ask("What about all calls?", named)
+  assert.equal(clearType.selection?.filters.type, null)
+  assert.equal(clearType.selection?.filters.tool, undefined)
+  assert.equal(clearType.selection?.filters.outcome, "error")
+  assert.deepEqual(clearType.selection?.filters.media, ["image"])
+  for (const question of [
+    "What about all image calls?",
+    "那所有图片调用呢？",
+  ]) {
+    const cleared = ask(question, named)
+    assert.equal(cleared.selection?.filters.type, null, question)
+    assert.equal(cleared.selection?.filters.tool, undefined, question)
+    assert.equal(cleared.selection?.filters.outcome, "error", question)
+    assert.equal(cleared.selection?.filters.order, "durationMs", question)
+    assert.deepEqual(cleared.selection?.filters.media, ["image"], question)
+  }
+  const clearOutcome = ask("What about any outcome?", named)
+  assert.deepEqual(clearOutcome.refs, [3])
+  assert.equal(clearOutcome.selection?.filters.tool, "image.publish")
+  assert.equal(clearOutcome.selection?.filters.outcome, undefined)
+  assert.equal(clearOutcome.selection?.filters.order, "durationMs")
+  const localizedClear = ask("画像ツールのステータスを問わず？", named)
+  assert.equal(localizedClear.selection?.filters.tool, "image.publish")
+  assert.equal(localizedClear.selection?.filters.outcome, undefined)
+  assert.equal(localizedClear.selection?.filters.order, "durationMs")
+  assert.deepEqual(localizedClear.refs, [3])
+  const standalone = ask("Show all calls with audio.", named)
+  assert.deepEqual(standalone.refs, [6])
+  assert.equal(standalone.selection?.filters.outcome, undefined)
+  assert.equal(standalone.selection?.filters.order, undefined)
+  assert.deepEqual(ask("What about audio?", failed).refs, [])
 })
