@@ -396,6 +396,9 @@ def test_attribution_accepts_trace_roots_and_span_paths():
         ("spans[*].answer", [None, "  "], None),
         ("spans.answer", [None, "\t"], None),
         ("spans[*].answer", [], None),
+        ("spans[0].answer", ["  "], None),
+        ("spans[0].answer", ["", "\t"], None),
+        ("spans[0].answer", ["", "reply"], "\nreply"),
         ("spans[0].answer", [], "[]"),
         ("spans[*].answer", [None, 0], "[\n  null,\n  0\n]"),
         ("spans[*].answer", [None, False], "[\n  null,\n  false\n]"),
@@ -419,6 +422,26 @@ def test_span_attribution_in_trial_and_frozen_execution(mode, role, path, answer
         prompt = calls[1].args[0] if role == "user" else calls[1].kwargs["system_prompt"]
         assert prompt.startswith(f"Read {expected}!")
         assert outcome["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("mode", ["trial", "frozen"])
+@pytest.mark.parametrize("role", ["user", "system"])
+def test_deep_span_json_only_fails_attribution(mode, role):
+    import sys
+
+    depth = sys.getrecursionlimit() + 100
+    span = {"name": "node", "ticket": "ABC", "attributes": {"extra": "[" * depth + "]" * depth}}
+    trace = Trace("sample", "codex", [span])
+    prompts = {"classification_user_prompt": "Classify {{trace_id}}"}
+    prompts[f"classification_{role}_prompt"] = "Read {{spans[0].ticket}}"
+    calls, outcome = _run_attribution(trace, mode=mode, **prompts)
+
+    assert len(calls) == 1
+    assert outcome == {
+        "status": "invalid_input",
+        "classification": "unknown",
+        "classification_reason": None,
+    }
 
 
 def test_placeholder_padding_is_ignored_in_both_stages():

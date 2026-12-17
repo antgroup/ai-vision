@@ -94,7 +94,11 @@ def _resolve_attribution_inputs(trace: Trace, variables: set[str]) -> dict[str, 
             raise ValueError("Attribution requires unavailable Trace inputs")
     for path in span_paths:
         value = inputs[path]
-        inputs[path] = "[]" if value == [] else serialize(value)
+        rendered = "[]" if value == [] else serialize(value)
+        # A list of strings can become blank when joined for the prompt.
+        if not rendered.strip():
+            raise ValueError("Attribution requires non-blank Span inputs")
+        inputs[path] = rendered
     return inputs
 
 
@@ -297,7 +301,10 @@ class LlmMetricExecutor(Executor):
             system = self.spec.get("classification_system_prompt") or ""
             user = self.spec["classification_user_prompt"]
             variables = _extract_var_names(system) | _extract_var_names(user)
-            inputs = _resolve_attribution_inputs(trace, variables)
+            try:
+                inputs = _resolve_attribution_inputs(trace, variables)
+            except RecursionError as exc:
+                raise ValueError("Attribution input exceeds the nesting limit") from exc
             findings = [
                 {"name": item.name, "reason": item.reason, "evidence": item.evidence}
                 for item in bad
