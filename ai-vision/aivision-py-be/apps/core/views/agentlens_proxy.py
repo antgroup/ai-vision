@@ -35,7 +35,11 @@ from ..permissions.constants import (
     TELEMETRY_TRACE_READ,
     TELEMETRY_TRACE_READ_SENSITIVE,
 )
-from ..permissions.space import SpaceAuthorizationError, require_space_permission
+from ..permissions.space import (
+    SpaceAuthorizationError,
+    lock_space_permission,
+    require_space_permission,
+)
 from ..services.assistant_project import record_model_turn
 from ..services.diagnosis_trial_timeout import (
     LLM_TRIAL_TIMEOUT_MESSAGE,
