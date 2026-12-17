@@ -108,14 +108,14 @@ They use the question and structured table, with no additional history,
 excerpts or raw trace IDs. Credentials stay on the server.
 
 AVA selects the chart type and validates the configuration schema. The
-[client](../../vfe/src/components/traces/assistant/visualization/chartProjection.ts)
-compares the proposed data with the measured table, including row associations
-and repeated observations. For example, a distribution must preserve the raw
-sample, and a share needs an additive measure. A flat table cannot substantiate
-invented relationships between records.
+[client](../../vfe/src/components/traces/assistant/visualization/chartRecommendation.ts)
+uses the recommended data without a second row comparison. Extra fields such
+as a scatter point's record key are accepted. Model-generated values can
+differ from the measurements. Coverage and the accessible list describe the
+source table.
 
 The [GPT-Vis renderer](../../vfe/src/components/traces/assistant/visualization/charts/ChartFrame.tsx)
-uses the verified AVA configuration with local labels and native tooltips.
+applies local labels and native tooltips.
 Charts use GPT-Vis's built-in `default` theme in light mode and `dark`
 in dark mode. Model styles, annotations and arbitrary extension fields
 cannot override the theme.

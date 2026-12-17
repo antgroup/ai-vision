@@ -33,7 +33,6 @@ type Pairs = {
 }
 export type AnalysisTable = (Series | Pairs) & {
   covered: number
-  overlapping?: boolean
 }
 
 function groupKey(dimension: GroupPlan["dimension"], row: Row) {
@@ -70,7 +69,6 @@ export function buildAnalysisTable(
   )
 
   if (dimension === "record") {
-    const overlap = scope === "spans" ? { overlapping: true } : {}
     if (metric === "tokensDuration") {
       const data = rows.flatMap(({ ref, tokens, duration_ms }) =>
         tokens === null || duration_ms === null
@@ -78,14 +76,14 @@ export function buildAnalysisTable(
           : [{ key: "r" + ref, tokens, durationMs: duration_ms }]
       )
       if (data.length < 2) return
-      return { dimension, metric, data, covered: data.length, ...overlap }
+      return { dimension, metric, data, covered: data.length }
     }
     const data = rows.flatMap((row) => {
       const value = metric === "tokens" ? row.tokens : row.duration_ms
       return value === null ? [] : [{ key: "r" + row.ref, value }]
     })
     if (data.length < 2) return
-    return { dimension, metric, data, covered: data.length, ...overlap }
+    return { dimension, metric, data, covered: data.length }
   }
 
   // Nested spans can report the same tokens more than once.

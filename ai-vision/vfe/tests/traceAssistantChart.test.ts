@@ -1,5 +1,3 @@
-import { validateChartRecommendation } from "../src/components/traces/assistant/visualization/chartProjection.ts"
-import { type AnalysisTable } from "../src/components/traces/assistant/visualization/types.ts"
 import { buildAnalysisTable } from "../src/components/traces/assistant/visualization/analysisTable.ts"
 import { resolveAnswerChart } from "../src/components/traces/assistant/visualization/chartRecommendation.ts"
 import { buildFixedChartConfig } from "../src/components/traces/assistant/visualization/charts/fixedChartConfig.ts"
@@ -170,7 +168,6 @@ test("only measured pairs and matching calls contribute, without exposing model 
     {
       ...pairs,
       covered: 2,
-      overlapping: true,
       data: [
         { key: "r1", tokens: 0, durationMs: 10 },
         { key: "r2", tokens: 12, durationMs: 20 },
@@ -235,33 +232,6 @@ test("invalid plans, model-supplied points and insufficient data never produce a
     assert.equal(buildAnalysisTable(invalid, sample, "traces"), undefined)
 })
 
-test("scatter accepts reordered pairs but rejects reassigned durations and repeated points", () => {
-  const source = buildAnalysisTable(
-    { dimension: "record", metric: "tokensDuration" },
-    [
-      row(3, { tokens: 0, duration_ms: 120 }),
-      row(1, { tokens: 12, duration_ms: 65 }),
-    ],
-    "traces"
-  )!
-  const scatter = (data: { x: number; y: number }[]) =>
-    validateChartRecommendation(
-      vizInputSchema.parse({ chartType: "scatter", config: { data } }),
-      source
-    )
-  const a = { x: 0, y: 120 },
-    b = { x: 12, y: 65 }
-  assert.deepEqual(scatter([b, a])?.config, { type: "scatter", data: [b, a] })
-  assert.equal(
-    scatter([
-      { x: 12, y: 120 },
-      { x: 0, y: 65 },
-    ]),
-    null
-  )
-  assert.equal(scatter([a, a]), null)
-})
-
 test("only local answers can chart a ranking, even with identical questions and references", async () => {
   const rows = [0, 12].map((tokens, i) => ({
     id: String(i),
@@ -313,175 +283,4 @@ test("only local answers can chart a ranking, even with identical questions and 
     }
   )
   assert.equal(await result.chart, null)
-})
-
-test("distributions preserve the raw bag including zero and repeated observations", () => {
-  const values = [19, 4, 0, 4]
-  const source: AnalysisTable = {
-    dimension: "record",
-    metric: "durationMs",
-    covered: 4,
-    data: values.map((value, i) => ({ key: "r" + (i + 1), value })),
-  }
-  assert.deepEqual(
-    validateChartRecommendation(
-      vizInputSchema.parse({
-        chartType: "histogram",
-        config: { data: values, binNumber: 3 },
-      }),
-      source
-    )?.config,
-    { type: "histogram", data: [0, 4, 4, 19], binNumber: 3 }
-  )
-  assert.deepEqual(
-    source.data.map((p) => p.value),
-    values
-  )
-  for (const chartType of ["histogram", "boxplot", "violin"]) {
-    const validate = (points: number[], split = false) =>
-      validateChartRecommendation(
-        vizInputSchema.parse({
-          chartType,
-          config: {
-            data:
-              chartType === "histogram"
-                ? points
-                : points.map((value, i) => ({
-                    value,
-                    category: split ? String(i) : "all",
-                  })),
-          },
-        }),
-        source
-      )
-    assert.equal(validate([...values].reverse())?.config.type, chartType)
-    assert.equal(validate([0, 4, 19]), null)
-    assert.equal(validate([0, 4, 19, 19]), null)
-    if (chartType !== "histogram") assert.equal(validate(values, true), null)
-  }
-})
-
-test("AVA retains native rows and order but excludes untrusted presentation fields", () => {
-  const data = [
-    { key: "2026-12-10 09:00", value: 4 },
-    { key: "2026-12-11 09:00", value: 8 },
-  ]
-  const source = buildAnalysisTable(
-    { dimension: "hour", metric: "tokens" },
-    [
-      row(1, { start_ms: Date.parse("2026-12-10T09:01Z"), tokens: 1 }),
-      row(2, { start_ms: Date.parse("2026-12-10T09:59Z"), tokens: 3 }),
-      row(3, { start_ms: Date.parse("2026-12-11T09:30Z"), tokens: 8 }),
-    ],
-    "traces"
-  )!
-  assert.deepEqual(source.data, data)
-  const categories = data.map(({ key, value }) => ({ category: key, value }))
-  const times = data.map(({ key, value }) => ({ time: key, value }))
-  const configs = {
-    line: times,
-    area: times,
-    column: categories,
-    bar: categories,
-    heatmap: data.map((p) => ({
-      row: p.key.slice(0, 10),
-      column: "09:00",
-      value: p.value,
-    })),
-    treemap: data.map((p) => ({ name: p.key, value: p.value })),
-    pie: categories,
-    "word-cloud": data.map((p) => ({ text: p.key, value: p.value })),
-    table: data,
-  }
-  for (const [chartType, marks] of Object.entries(configs)) {
-    const validate = (points: unknown[]) =>
-      validateChartRecommendation(
-        vizInputSchema.parse({
-          chartType,
-          config: {
-            data: points,
-            title: "invented",
-            style: { backgroundColor: "red" },
-          },
-        }),
-        source
-      )
-    assert.deepEqual(validate([...marks].reverse()), {
-      ...source,
-      config: { type: chartType, data: [...marks].reverse() },
-    })
-    assert.equal(validate(marks.slice(1)), null)
-    assert.equal(validate([marks[0], marks[0]]), null)
-    assert.equal(validate([{ ...marks[0], value: 8 }, marks[1]]), null)
-    assert.equal(validate([{ ...marks[0], extra: 10 }, marks[1]]), null)
-  }
-  const pie = vizInputSchema.parse({
-    chartType: "pie",
-    config: { data: configs.pie },
-  })
-  assert.equal(
-    validateChartRecommendation(pie, { ...source, metric: "avgMs" }),
-    null
-  )
-  const zeros = data.map((p) => ({ ...p, value: 0 }))
-  assert.equal(
-    validateChartRecommendation(
-      vizInputSchema.parse({
-        chartType: "pie",
-        config: { data: zeros.map((p) => ({ category: p.key, value: 0 })) },
-      }),
-      { ...source, data: zeros }
-    ),
-    null
-  )
-  const spans = buildAnalysisTable(
-    { dimension: "record", metric: "tokens" },
-    [row(1, { tokens: 2 }), row(2, { tokens: 8 })],
-    "spans"
-  )!
-  const shares = vizInputSchema.parse({
-    chartType: "pie",
-    config: {
-      data: spans.data.map(({ key, value }) => ({ category: key, value })),
-    },
-  })
-  assert.equal(validateChartRecommendation(shares, spans), null)
-})
-
-test("dual axes keep both metrics attached to each record and reject fabricated relations", () => {
-  const source: AnalysisTable = {
-    dimension: "record",
-    metric: "tokensDuration",
-    covered: 2,
-    data: [
-      { key: "r1", tokens: 3, durationMs: 90 },
-      { key: "r2", tokens: 1, durationMs: 40 },
-    ],
-  }
-  const axes = (values: number[]) =>
-    validateChartRecommendation(
-      vizInputSchema.parse({
-        chartType: "dual-axes",
-        config: {
-          categories: ["r2", "r1"],
-          series: [
-            { type: "line", data: values },
-            { type: "column", data: [1, 3] },
-          ],
-        },
-      }),
-      source
-    )
-  assert.equal(axes([40, 90])?.config.type, "dual-axes")
-  assert.equal(axes([90, 40]), null)
-  assert.equal(
-    validateChartRecommendation(
-      vizInputSchema.parse({
-        chartType: "sankey",
-        config: { data: [{ source: "r1", target: "r2", value: 3 }] },
-      }),
-      source
-    ),
-    null
-  )
 })

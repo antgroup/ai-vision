@@ -825,7 +825,7 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
   expect(requests).toHaveLength(measurements.length)
 })
 
-test("AVA automatically charts structured results independently of citations and rejects invented points", async ({
+test("AVA charts keyed scatter points independently of citations and keeps answers on recommendation failure", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light" })
@@ -890,13 +890,15 @@ test("AVA automatically charts structured results independently of citations and
       const reason =
         calls % 2
           ? "scatter"
-          : JSON.stringify({
-              type: "scatter",
-              data: [
-                { x: 800, y: 1000 },
-                { x: 400, y: calls === 2 ? 9999 : 3000 },
-              ],
-            })
+          : calls === 2
+            ? "invalid JSON"
+            : JSON.stringify({
+                type: "scatter",
+                data: [
+                  { x: 800, y: 1000, key: "r2" },
+                  { x: 400, y: 3000, key: "r1" },
+                ],
+              })
       return route.fulfill({
         json: {
           code: 0,
@@ -926,7 +928,7 @@ test("AVA automatically charts structured results independently of citations and
   await expect(panel.locator("textarea")).toBeEditable()
   await expect.poll(() => calls).toBe(1)
   release()
-  // Invalid data must not trigger keyword-based charts from the cited rows.
+  // An unavailable chart leaves the answer and evidence links intact.
   await expect(
     panel.getByText(uiText("en-US", "traceAssistant.autoChart.busy"))
   ).toHaveCount(0)

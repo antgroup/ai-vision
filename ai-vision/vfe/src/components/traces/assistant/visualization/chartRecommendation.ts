@@ -1,8 +1,9 @@
+import type { ChartSpec } from "@antv/ava/browser"
 import type { Answer } from "../answers"
 import type { EvidenceRow } from "../evidence"
-import { validateChartRecommendation } from "./chartProjection.ts"
 import type {
   AnalysisTable,
+  ChartConfig,
   AnswerVisualization,
   ChartRecommendation,
 } from "./types"
@@ -56,7 +57,7 @@ export function resolveAnswerChart(
   return result
 }
 
-// AVA selects and configures the chart. Only verified data reaches the view.
+// AVA validates its own chart schema. Keep presentation under the app theme.
 export async function recommendChartWithAVA(
   spaceId: string,
   connection: string,
@@ -78,8 +79,52 @@ export async function recommendChartWithAVA(
   })
   try {
     const spec = await ava.recommend({ query, data: analysis.data }, signal)
-    return validateChartRecommendation(spec, analysis)
+    if (!spec || typeof spec.config === "string") return null
+    return { ...analysis, config: chartConfig(spec.config, analysis.metric) }
   } finally {
     await ava.dispose()
   }
+}
+
+function chartConfig(
+  config: Exclude<ChartSpec["config"], string>,
+  metric: AnalysisTable["metric"]
+): ChartConfig {
+  if (config.type === "dual-axes") {
+    return {
+      type: config.type,
+      categories: config.categories,
+      series: config.series.map(({ type, data, axisYTitle }) => ({
+        type,
+        data,
+        axisYTitle,
+      })),
+    }
+  }
+  if (config.type === "boxplot" || config.type === "violin") {
+    return {
+      type: config.type,
+      data: config.data.map(({ value }) => ({ category: metric, value })),
+    }
+  }
+  if (config.type === "histogram") {
+    // GPT-Vis orders bins by first occurrence.
+    return {
+      type: config.type,
+      data: [...config.data].sort((a, b) => a - b),
+      binNumber: config.binNumber,
+    }
+  }
+  const options = [
+    "type",
+    "data",
+    "label",
+    "group",
+    "stack",
+    "align",
+    "innerRadius",
+  ]
+  return Object.fromEntries(
+    Object.entries(config).filter(([key]) => options.includes(key))
+  ) as ChartConfig
 }
