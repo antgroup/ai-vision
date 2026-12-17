@@ -19,6 +19,7 @@ import re
 import requests as http_requests
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -261,8 +262,9 @@ def _lens_headers() -> dict:
     }
 
 
-def _check_space(request, space_id, permission=DIAGNOSIS_READ):
-    ctx = require_space_permission(
+def _check_space(request, space_id, permission=DIAGNOSIS_READ, *, lock=False):
+    check = lock_space_permission if lock else require_space_permission
+    ctx = check(
         user=request.user,
         space_id=space_id,
         permission=permission,
@@ -1625,7 +1627,9 @@ class DiagnoseJobListView(QuickGuardedAPIView):
             detail=f"name={body.get('name', '')} agent={agent_uuid}",
             extra={"trigger_type": body.get("trigger_type")},
         )
-        return _forward_post("/api/v1/job", body)
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_post("/api/v1/job", body)
 
 
 class _JobUpdateView(QuickGuardedAPIView):
@@ -1652,7 +1656,11 @@ class _JobUpdateView(QuickGuardedAPIView):
             target=f"job/{job_uuid}",
             detail=f"status={new_status}" if new_status else "",
         )
-        return _forward_patch(f"/api/v1/job/{job_uuid}{self.update_suffix}", body)
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_patch(
+                f"/api/v1/job/{job_uuid}{self.update_suffix}", body
+            )
 
 
 class DiagnoseJobConfigurationView(_JobUpdateView):
@@ -1705,7 +1713,9 @@ class DiagnoseJobTriggerView(QuickGuardedAPIView):
             action="job.trigger",
             target=f"job/{job_uuid}",
         )
-        return _forward_post(f"/api/v1/job/{job_uuid}/trigger")
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_post(f"/api/v1/job/{job_uuid}/trigger")
 
 
 # ── Tasks ──

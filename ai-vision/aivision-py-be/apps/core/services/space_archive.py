@@ -49,21 +49,31 @@ def ensure_no_enabled_diagnosis_schedules(space) -> None:
                 params={
                     "space_uuid": space.uuid,
                     "agent_uuid": agent_uuid,
-                    "include_user_shared": "true",
                 },
             )
         except QuickRunError as exc:
             raise SpaceArchiveBlocked(
                 "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
             ) from exc
-        items = payload.get("items", []) if isinstance(payload, dict) else []
-        if any(
-            isinstance(job, dict)
-            and job.get("status") == "enabled"
-            and job.get("trigger_type") == "schedule"
-            for job in items
-        ):
-            raise SpaceArchiveBlocked("SPACE_ACTIVE_DIAGNOSIS_SCHEDULES")
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise SpaceArchiveBlocked(
+                "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+            )
+        for job in items:
+            if (
+                not isinstance(job, dict)
+                or not isinstance(job.get("status"), str)
+                or not isinstance(job.get("trigger_type"), str)
+            ):
+                raise SpaceArchiveBlocked(
+                    "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+                )
+            if (
+                job["status"] == "enabled"
+                and job["trigger_type"] == "schedule"
+            ):
+                raise SpaceArchiveBlocked("SPACE_ACTIVE_DIAGNOSIS_SCHEDULES")
 
 
 def archive_space(space, *, now=None) -> int:

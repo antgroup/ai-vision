@@ -438,6 +438,7 @@ class SpaceArchiveView(APIView):
                     space=ctx.space, status=SpaceInvitation.STATUS_PENDING
                 ).exists():
                     return _error("SPACE_PENDING_INVITATIONS", status=409)
+                ensure_no_enabled_diagnosis_schedules(ctx.space)
                 archive_space(ctx.space)
         except SpaceArchiveBlocked as exc:
             return _error(exc.error_key, status=exc.status)

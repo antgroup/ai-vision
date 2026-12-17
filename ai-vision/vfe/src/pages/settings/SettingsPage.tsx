@@ -650,7 +650,7 @@ function SpaceSettingsPage() {
 
       {/* Layer 3: API Keys — 统一列表 */}
       <UnifiedKeysSection
-        key={spaceId}
+        key={`keys-${spaceId}`}
         writeKey={settings?.write_key}
         readKey={settings?.read_key}
         canCreateKey={canCreateKey}
@@ -663,7 +663,7 @@ function SpaceSettingsPage() {
 
       {settings?.can_archive && (
         <ArchiveSpaceCard
-          key={spaceId}
+          key={`archive-${spaceId}`}
           spaceId={spaceId}
           name={settings?.name || ""}
         />

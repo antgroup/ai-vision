@@ -398,7 +398,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
           setCurrentAgent(null)
           setLoadedSpaceId(spaceId)
           const errorCode = (err as { code?: number | string } | null)?.code
-          if (errorCode === 3001) {
+          if (String(errorCode) === "3001") {
             setError("appState.spaceUnavailable")
             void refreshSpaces()
           } else {
