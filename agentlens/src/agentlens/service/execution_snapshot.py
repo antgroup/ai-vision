@@ -42,6 +42,7 @@ from agentlens.domain.execution_revision import (
 from agentlens.domain.job import Job, effective_job_spec
 from agentlens.domain.metric_definition import METRIC_FIELD_MAX_LENGTH, metric_definitions
 from agentlens.domain.sandbox import PROFILE_FIELDS, SandboxError
+from agentlens.service.datasource.projection.expressions import iter_template_expressions
 
 SCORE_POLICY_VERSION = "lightweight-v1"
 _DATASET_FIELDS = {
@@ -269,6 +270,17 @@ def sandbox_profiles_from_session(
         raise Validation(str(exc)) from exc
 
 
+def _has_padded_llm_placeholders(mode: DiagnoserMode, spec: dict) -> bool:
+    prompt = spec.get("prompt")
+    if mode != DiagnoserMode.LLM or not isinstance(prompt, str):
+        return False
+    # Compare the original placeholder body with the expression the executor resolves.
+    return any(
+        prompt[start + 2 : end - 2] != expression
+        for start, end, expression in iter_template_expressions(prompt)
+    )
+
+
 def _uses_custom_prompt_options(spec: dict) -> bool:
     return bool(
         spec.get("system_prompt")
@@ -317,7 +329,8 @@ def build_execution_snapshot(
     ):
         executor_revision = COPIED_RULE_EXECUTOR_REVISION
     if any(
-        d.mode == DiagnoserMode.LLM and _uses_custom_prompt_options(d.spec)
+        (d.mode == DiagnoserMode.LLM and _uses_custom_prompt_options(d.spec))
+        or _has_padded_llm_placeholders(d.mode, d.spec)
         for d in by_uuid.values()
         if d.uuid in job.diagnoser_uuids
     ):
@@ -580,8 +593,14 @@ def restore_execution_snapshot(snapshot: dict) -> tuple[Job, Dataset, list[Diagn
         spec = copy.deepcopy(entry["spec"])
         diagnoser_type = DiagnoserType(entry["type"])
         mode = DiagnoserMode(entry["mode"])
-        if _uses_custom_prompt_options(spec) and entry["revision"] != CUSTOM_PROMPT_REVISION:
-            raise Validation("legacy executor revision cannot select custom prompt options")
+        if entry["revision"] != CUSTOM_PROMPT_REVISION:
+            if _uses_custom_prompt_options(spec):
+                raise Validation("legacy executor revision cannot select custom prompt options")
+            if _has_padded_llm_placeholders(mode, spec):
+                raise Validation(
+                    "legacy snapshot with padded LLM placeholders requires a compatible worker "
+                    "or a new task"
+                )
         python_rule = is_python_rule(diagnoser_type, mode, spec)
         if is_copied_rule_spec(spec) and entry["revision"] not in (
             COPIED_RULE_EXECUTOR_REVISION,

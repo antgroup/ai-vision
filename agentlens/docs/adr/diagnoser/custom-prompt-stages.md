@@ -45,4 +45,6 @@ Use a mock HTTP transport to exercise template rendering, Good and Bad verdicts,
 
 ### Implementation notes
 
-Custom LLM snapshots using system instructions, enabled attribution or explicit logprobs use revision 1.8.0. A single-metric response can expose the observed probability when its returned token bytes exactly match the verdict. Deploy compatible workers before authoring these options.
+Custom LLM snapshots using system instructions, enabled attribution or explicit logprobs use revision 1.8.0. This revision also covers user prompts with padded placeholders because trimming can change both the rendered text and whether a model request is sent. Drain affected older tasks before upgrading. New workers reject incompatible snapshots during restoration. See the [upgrade instructions](../../scheduling.md#执行快照与发布兼容).
+
+A single-metric response can expose the observed probability when its returned token bytes exactly match the verdict. Deploy compatible workers before authoring these options.
