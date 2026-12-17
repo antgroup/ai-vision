@@ -766,6 +766,57 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         self.assertEqual(fields[5]["agentic.tool.type"].string_value, "mcp")
         self.assertNotIn("duration_ms", fields[7])
 
+    def test_pilot_http_preserves_explicit_request_status_in_batch_and_split_delivery(self):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        request = {
+            "event.id": "request-1",
+            "event.name": "llm.request",
+            "time_unix_nano": "1796969440028000000",
+            "gen_ai.agent.type": "codex",
+            "gen_ai.session.id": "session-1",
+            "gen_ai.turn.id": "turn-1",
+            "gen_ai.step.id": "step-1",
+            "trace_id": "a" * 32,
+            "http.response.status_code": "200",
+        }
+        reply = {
+            **request,
+            "event.id": "response-1",
+            "event.name": "llm.response",
+            "time_unix_nano": "1796969440564000000",
+            "http.response.status_code": "503",
+        }
+
+        def exported(call):
+            payload = ExportLogsServiceRequest.FromString(call.kwargs["data"])
+            records = payload.resource_logs[0].scope_logs[0].log_records
+            return [
+                {item.key: item.value for item in record.attributes}
+                for record in records
+            ]
+
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value.status_code = 200
+            post.return_value.content = b""
+            for entries in ([request, reply], [request], [reply]):
+                result = self.client.post(
+                    "/api/public/pilot/v1/events", {"entries": entries}, format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+                self.assertEqual(result.status_code, 200, result.content)
+
+            self.assertEqual(post.call_count, 3)
+            paired_request, paired_reply = exported(post.call_args_list[0])
+            split_request = exported(post.call_args_list[1])[0]
+            split_reply = exported(post.call_args_list[2])[0]
+
+            self.assertEqual(paired_request["http.response.status_code"].int_value, 200)
+            self.assertEqual(split_request["http.response.status_code"].int_value, 200)
+            self.assertEqual(paired_request["duration_ms"].double_value, 536)
+            self.assertEqual(paired_reply["http.response.status_code"].int_value, 503)
+            self.assertEqual(split_reply["http.response.status_code"].int_value, 503)
+
     def test_pilot_codex_otlp_routes_with_project_key_and_preserves_call_evidence(self):
         self.agent_type.agent_product = "Codex"
         self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}

@@ -108,6 +108,11 @@ def _uint(value, bits=63):
     return None
 
 
+def _http_status(entry):
+    status = _uint(entry.get("http.response.status_code"))
+    return status if status is not None and 100 <= status <= 599 else None
+
+
 def _hex_id(value, size):
     if isinstance(value, str) and re.fullmatch(rf"[0-9a-fA-F]{{{size * 2}}}", value):
         decoded = bytes.fromhex(value)
@@ -187,10 +192,12 @@ def _model_call_attributes(entries, app):
                 "pilot.operation.started_at_unix_nano": str(started_at),
                 "pilot.operation.ended_at_unix_nano": str(ended_at),
             }
-            status = _uint(end.get("http.response.status_code"))
-            if status is not None and 100 <= status <= 599:
-                fields["http.response.status_code"] = status
-            matches[(start if app == "codex" else end)["event.id"]] = fields
+            target = start if app == "codex" else end
+            if _http_status(target) is None:
+                status = _http_status(end)
+                if status is not None:
+                    fields["http.response.status_code"] = status
+            matches[target["event.id"]] = fields
             paired.update((start["event.id"], end["event.id"]))
     return matches
 
@@ -274,12 +281,8 @@ def _log_record(
                 fields[boundary] = "true"
         fields.update(call_attributes.get(entry["event.id"], {}))
         if event in _REQUESTS or event in _RESPONSES:
-            status = _uint(entry.get("http.response.status_code"))
-            if (
-                "http.response.status_code" not in fields
-                and status is not None
-                and 100 <= status <= 599
-            ):
+            status = _http_status(entry)
+            if status is not None:
                 fields["http.response.status_code"] = status
             if event in (_REQUESTS if codex else _RESPONSES):
                 fields["pilot.duration_state"] = (

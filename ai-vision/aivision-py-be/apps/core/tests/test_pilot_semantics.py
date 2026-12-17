@@ -155,6 +155,46 @@ class PilotSemanticsTests(SimpleTestCase):
         self.assertEqual(matches["request"]["duration_ms"], 400.0)
         self.assertEqual(matches["request"]["http.response.status_code"], 503)
 
+    def test_http_model_pair_preserves_explicit_request_status(self):
+        request = {
+            "event.id": "request",
+            "event.name": "llm.request",
+            "time_unix_nano": "1000000000",
+            "gen_ai.session.id": "session",
+            "gen_ai.turn.id": "turn",
+            "gen_ai.step.id": "step",
+            "trace_id": "aa" * 16,
+            "gen_ai.agent.id": "agent-a",
+            "http.response.status_code": "200",
+        }
+        response = {
+            **request,
+            "event.id": "response",
+            "event.name": "llm.response",
+            "time_unix_nano": "1400000000",
+            "http.response.status_code": "503",
+        }
+        matches = _model_call_attributes([request, response], "codex")
+        self.assertEqual(matches["request"]["duration_ms"], 400.0)
+        self.assertNotIn("http.response.status_code", matches["request"])
+        payload = _export_batch(
+            [request],
+            agent_id="agent",
+            product_filter="Codex",
+            app="codex",
+            topic=None,
+            call_attributes={
+                "request": {
+                    "duration_ms": 400.0,
+                    "http.response.status_code": 503,
+                }
+            },
+        )
+        fields = _attribute_values(
+            payload.resource_logs[0].scope_logs[0].log_records[0].attributes
+        )
+        self.assertEqual(fields["http.response.status_code"], 200)
+
     def test_http_usage_matches_otlp_aliases_and_preserves_zero(self):
         cases = (
             ("codex", "gen_ai.usage.reasoning_tokens", "reasoning_token_count"),
