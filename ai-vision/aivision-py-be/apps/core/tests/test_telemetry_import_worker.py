@@ -142,9 +142,13 @@ def journal_expectation(trace_id, span_id):
 class MultiSpanAdapter(FixtureTelemetryImportAdapter):
     trace_ids = ("fixture-trace",)
 
-    def __init__(self, count=501, span_bytes=0):
+    def __init__(
+        self, count=501, span_bytes=0, *, span_spacing_ns=0, span_name="Fixture span"
+    ):
         self.count = count
         self.span_bytes = span_bytes
+        self.span_spacing_ns = span_spacing_ns
+        self.span_name = span_name
 
     def fetch_and_build_trace(
         self,
@@ -164,14 +168,15 @@ class MultiSpanAdapter(FixtureTelemetryImportAdapter):
         scope = resource.scope_spans.add()
         scope.scope.name = "fixture"
         for index in range(self.count):
+            span_start_ns = start_ns + self.span_spacing_ns * index
             span = scope.spans.add(
-                name="Fixture span",
+                name=self.span_name,
                 trace_id=bytes.fromhex(trace_id),
                 span_id=bytes.fromhex(
                     id_mapper.map_span_id(source_trace_id, str(index))
                 ),
-                start_time_unix_nano=start_ns,
-                end_time_unix_nano=start_ns + 1_000_000,
+                start_time_unix_nano=span_start_ns,
+                end_time_unix_nano=span_start_ns + 1_000_000,
             )
             span.attributes.add(key="session.id").value.string_value = session_id
             if self.span_bytes:
@@ -336,6 +341,7 @@ class StoredTraceProvider:
         self.visible = defaultdict(dict)
         self.visibility_delay = 0
         self.read_fault = None
+        self.count_fault = None
         self.detail_reads = []
 
     def store(self, payload, *, select=lambda rows: rows, stamp_key=True):
@@ -383,6 +389,8 @@ class StoredTraceProvider:
         }
 
     def count_trace_spans(self, query):
+        if self.count_fault is not None:
+            self.count_fault()
         return len(self._rows(query))
 
 
@@ -663,7 +671,7 @@ class WorkerTests(JobFixtures, TestCase):
         self.assertEqual(trace.attempts, 3)
         self.assertEqual(trace.delivery_state, Delivery.VERIFY_MISMATCH)
 
-    def test_absent_after_write_without_retryable_evidence_is_terminal(self):
+    def test_readback_evidence_gap_prevents_a_retry(self):
         readback = Mock(
             return_value=VerificationResult(
                 Delivery.ABSENT_AFTER_WRITE,
@@ -674,10 +682,9 @@ class WorkerTests(JobFixtures, TestCase):
         self.run_job(MultiSpanAdapter(), verify=readback)
         self.assertEqual(self.forward.call_count, 2)
         readback.assert_called_once()
-        self.assertEqual(
-            self.job.traces.get().delivery_state, Delivery.ABSENT_AFTER_WRITE
-        )
-        self.assertEqual(self.job.counters["failed"], 1)
+        trace = self.job.traces.get()
+        self.assertEqual(trace.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+        self.assertEqual(trace.error_category, "incomplete_readback")
 
     def test_active_cancel_signals_worker_after_commit(self):
         claimed = worker.claim_job()
@@ -707,7 +714,7 @@ class WorkerTests(JobFixtures, TestCase):
             self.assertEqual(space, self.space)
             self.assertEqual(agent, self.agent)
             self.assertIsNone(previous_bounds_ns)
-            self.assertFalse(check_full_inventory)
+            self.assertTrue(check_full_inventory)
             if expectation.mapped_trace_id == existing_id:
                 return VerificationResult(Delivery.ALREADY_PRESENT, 1, 2)
             return VerificationResult("pending", 3, 4)
@@ -724,7 +731,7 @@ class WorkerTests(JobFixtures, TestCase):
         ):
             self.assertEqual(expectation.mapped_trace_id, new_id)
             self.assertEqual(previous_bounds_ns, (3, 4))
-            self.assertFalse(check_full_inventory)
+            self.assertTrue(check_full_inventory)
             return verified(space, agent, job_key_id, expectation)
 
         self.assertTrue(self.engine(adapter, verify, check=check).run_once())
@@ -1053,24 +1060,28 @@ class WorkerTests(JobFixtures, TestCase):
 
     def test_pause_between_parts_then_resume_without_repeating_first_part(self):
         adapter = MultiSpanAdapter()
+        provider = StoredTraceProvider(self.job, self.clock)
 
-        def forward(*args, **kwargs):
+        def forward(upstream, payload, *args, **kwargs):
+            provider.store(payload)
             transition_job(self.space, self.user, self.job.uuid, "pause")
             return response()
 
         self.forward.side_effect = forward
-        self.run_job(adapter)
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    self.job.window_from - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        self.run_job(adapter, provider=provider)
         self.assertEqual(self.job.state, State.PAUSED)
         self.assertTrue(self.job.credentials_ciphertext)
         self.forward.assert_called_once()
         self.assertEqual(len(spans(self.forward.call_args.args[1])), 500)
         self.forward.reset_mock(side_effect=True)
         with (
-            self.settings(
-                AIVISION_NATIVE_TRACE_HISTORY_START=(
-                    self.job.window_from - timedelta(days=1)
-                ).isoformat(),
-            ),
             patch("apps.core.telemetry_import.service.touch_wake_file"),
             patch(
                 "apps.core.telemetry_import.service.get_default_registry",
@@ -1078,17 +1089,37 @@ class WorkerTests(JobFixtures, TestCase):
             ),
         ):
             transition_job(self.space, self.user, self.job.uuid, "resume")
-        self.run_job(adapter, verify=verified)
+        events = []
+        provider.read_fault = lambda: events.append("read")
+
+        def accept(upstream, payload, *args, **kwargs):
+            events.append("write")
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = accept
+        self.run_job(adapter, provider=provider)
+        self.assertEqual(events, ["read", "write", "read"])
         self.forward.assert_called_once()
         self.assertEqual(len(spans(self.forward.call_args.args[1])), 1)
         self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.counters.get("trace_retries", 0), 0)
 
     def test_shutdown_between_parts_releases_running_job_for_immediate_resume(self):
         adapter = MultiSpanAdapter()
-        engine = self.engine(adapter, verify=verified)
+        provider = StoredTraceProvider(self.job, self.clock)
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    self.job.window_from - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        engine = self.engine(adapter, provider=provider)
         credentials = self.job.credentials_ciphertext
 
-        def forward(*args, **kwargs):
+        def forward(upstream, payload, *args, **kwargs):
+            provider.store(payload)
             engine.stopped.set()
             return response()
 
@@ -1104,7 +1135,13 @@ class WorkerTests(JobFixtures, TestCase):
         self.assertEqual(len(spans(self.forward.call_args.args[1])), 500)
 
         self.forward.reset_mock(side_effect=True)
-        self.run_job(adapter, verify=verified)
+
+        def accept(upstream, payload, *args, **kwargs):
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = accept
+        self.run_job(adapter, provider=provider)
         self.forward.assert_called_once()
         self.assertEqual(len(spans(self.forward.call_args.args[1])), 1)
         self.assertEqual(self.job.state, State.COMPLETED)
@@ -1328,7 +1365,7 @@ class WorkerTests(JobFixtures, TestCase):
             check_full_inventory: bool = False,
             **kwargs,
         ):
-            self.assertEqual(check_full_inventory, not read_ids)
+            self.assertTrue(check_full_inventory)
             read_ids.append(expectation.mapped_trace_id)
             if len(read_ids) == 1:
                 return VerificationResult(
@@ -1464,7 +1501,10 @@ class WorkerTests(JobFixtures, TestCase):
             return detail
 
         self.forward.side_effect = capture
-        in_memory_provider = SimpleNamespace(get_trace_detail=get_trace_detail)
+        in_memory_provider = SimpleNamespace(
+            get_trace_detail=get_trace_detail,
+            count_trace_spans=lambda query: len(get_trace_detail(query)["spans"]),
+        )
         verifier = SignozTelemetryImportVerifier(provider=in_memory_provider)
         engine = worker.TelemetryImportWorker(
             writer=self.writer,
@@ -1878,7 +1918,7 @@ class RetentionReportTests(JobFixtures, TestCase):
             self.assertFalse(job.traces.exists())
             self.assertEqual(job.report_summary["compact_report"], frozen)
 
-    def test_expired_missing_snapshot_is_recovered_before_pruning(self):
+    def test_expired_missing_snapshot_does_not_block_a_later_prune(self):
         now = timezone.now()
         self.job.state = State.CLOSED
         self.job.finished_at = now - timedelta(days=38)
@@ -1887,15 +1927,33 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.job.report_summary = {"execution_outcome": State.COMPLETED}
         self.job.save()
         self.add_unchanged_trace(self.job)
+        later = self.create_job(
+            state=State.CLOSED,
+            closed_at=now - timedelta(days=29),
+            finished_at=self.job.finished_at,
+            credentials_ciphertext="",
+            report_summary=self.job.report_summary,
+        )
+        self.add_unchanged_trace(later)
+        worker.persist_closed_report(later.pk)
+        TelemetryImportJob.objects.filter(pk=later.pk).update(
+            closed_at=self.job.closed_at
+        )
         with (
-            patch.object(worker, "persist_closed_report", side_effect=OperationalError),
+            patch.object(
+                worker, "persist_closed_report", side_effect=OperationalError
+            ) as persist,
             self.assertLogs(worker.logger, level="WARNING"),
         ):
-            self.assertFalse(worker.sweep_retention(now))
+            self.assertTrue(worker.sweep_retention(now))
+        persist.assert_called_once_with(self.job.pk)
         self.job.refresh_from_db()
         self.assertIsNone(self.job.journal_pruned_at)
         self.assertEqual(self.job.traces.count(), 1)
         self.assertEqual(self.client.get(self.url(self.job, "report")).status_code, 410)
+        self.assert_frozen_report(later)
+        self.assertEqual(later.journal_pruned_at, now)
+        self.assertFalse(later.traces.exists())
 
         with patch.object(
             worker, "persist_closed_report", wraps=worker.persist_closed_report
@@ -2000,7 +2058,12 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
         )
         server = self.enterContext(LocalLangfuseV3Server([dataset], faults=faults))
         self.enterContext(
-            self.settings(AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url])
+            self.settings(
+                AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url],
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    self.job.window_from - timedelta(days=1)
+                ).isoformat(),
+            )
         )
         self.job.source_host = server.base_url
         self.job.source_project_id = dataset.project_id
@@ -2247,6 +2310,359 @@ class ProductionReadbackTests(JobFixtures, TestCase):
 
     def run_job(self, adapter=None, **options):
         super().run_job(adapter, provider=self.provider, **options)
+
+    def queue_replay(self, adapter):
+        first_job = self.job
+
+        def forward(upstream, payload, *args, **kwargs):
+            self.provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(adapter)
+        self.assertEqual(first_job.traces.get().delivery_state, Delivery.VERIFIED)
+        self.job = self.create_job(
+            window_from=first_job.window_from, window_to=first_job.window_to
+        )
+        self.provider.job = self.job
+        self.forward.reset_mock()
+        self.provider.detail_reads.clear()
+
+    def assert_trace_report(self, state, category=""):
+        trace = self.job.traces.get()
+        self.assertEqual(
+            (trace.delivery_state, trace.error_category), (state, category)
+        )
+        self.assertEqual(self.job.report_summary["delivery_breakdown"], {state: 1})
+        return trace
+
+    def assert_narrower_replay_is_mismatched(self, *, update=False):
+        self.queue_replay(MultiSpanAdapter(count=2, span_spacing_ns=3_600_000_000_000))
+        events = []
+        self.provider.read_fault = lambda: events.append("read")
+        forward = self.forward.side_effect
+        stored = next(iter(self.provider.visible.values()))
+        extra_id = max(
+            stored, key=lambda span_id: stored[span_id][1]["start_time_unix_nano"]
+        )
+        extra = stored[extra_id]
+        if update:
+            # The later Span becomes visible only after the replay dispatches.
+            del stored[extra_id]
+
+        def record_write(*args, **kwargs):
+            events.append("write")
+            stored[extra_id] = extra
+            return forward(*args, **kwargs)
+
+        self.forward.side_effect = record_write
+        adapter = MultiSpanAdapter(count=1)
+        if update:
+            adapter.span_name = "Updated span"
+        self.run_job(adapter)
+        expected_events = (
+            ["read", "write", "read", "read"]
+            if update
+            else ["read", "read", "write", "read"]
+        )
+        self.assertEqual(events, expected_events)
+        trace = self.assert_trace_report(
+            Delivery.VERIFY_MISMATCH, "unexpected_span_ids"
+        )
+        self.assertIsNone(trace.verified_at)
+        self.assertEqual(
+            trace.observed_end_ns - trace.observed_start_ns, 3_600_001_000_000
+        )
+        self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+
+    def test_narrower_unchanged_replay_cannot_be_already_present(self):
+        self.assert_narrower_replay_is_mismatched()
+
+    def test_narrower_updated_replay_cannot_be_verified(self):
+        self.assert_narrower_replay_is_mismatched(update=True)
+
+    def test_unavailable_inventory_keeps_replay_unverified(self):
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        with patch.object(self.provider, "count_trace_spans", None):
+            self.run_job(adapter)
+        self.forward.assert_not_called()
+        self.assertEqual(len(self.provider.detail_reads), 1)
+        trace = self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "full_inventory_unavailable"
+        )
+        self.assertIsNone(trace.verified_at)
+
+    def test_unavailable_inventory_keeps_accepted_write_unverified(self):
+        events = []
+        self.provider.read_fault = lambda: events.append("read")
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append("write")
+            self.provider.store(payload)
+            self.provider.count_trace_spans = None
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(MultiSpanAdapter(count=1))
+        self.assertEqual(events, ["read", "write", "read"])
+        trace = self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "full_inventory_unavailable"
+        )
+        self.assertIsNone(trace.verified_at)
+
+    def setup_long_inventory(self):
+        start = timezone.now()
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        adapter = MultiSpanAdapter(count=1)
+        engine = self.engine(adapter, provider=self.provider, now=wall_clock)
+        events = []
+        self.provider.read_fault = lambda: events.append("read")
+
+        def write_then_stop(upstream, payload, *args, **kwargs):
+            events.append("write")
+            self.provider.store(payload)
+            engine.stopped.set()
+            return response()
+
+        self.forward.side_effect = write_then_stop
+        self.assertTrue(engine.run_once())
+        self.assertEqual(events, ["read", "write"])
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.RUNNING)
+        self.assertEqual(self.job.lease_owner, "")
+        self.assertEqual(
+            self.job.traces.get().delivery_state, Delivery.ACCEPTED_UNVERIFIED
+        )
+        self.enterContext(
+            self.settings(AIVISION_NATIVE_TRACE_HISTORY_START="2021-01-01T00:00:00Z")
+        )
+        return self.engine(adapter, provider=self.provider, now=wall_clock), events
+
+    def slow_inventory(self, events, *, after_count=None):
+        def record_read():
+            events.append("read")
+            self.clock.sleep(2)
+
+        def record_count():
+            events.append("count")
+            self.clock.sleep(2)
+            if after_count is not None:
+                after_count()
+
+        self.provider.read_fault = record_read
+        self.provider.count_fault = record_count
+
+    def test_full_inventory_recovery_renews_the_lease_across_windows(self):
+        engine, events = self.setup_long_inventory()
+        self.slow_inventory(events)
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        self.assertGreater(self.clock.now(), worker.LEASE_DURATION.total_seconds())
+        self.assertEqual(
+            events, ["read", "write", "read"] + ["count"] * events.count("count")
+        )
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.heartbeat_at, engine.now())
+        self.assertEqual(self.job.lease_owner, "")
+        self.assert_trace_report(Delivery.VERIFIED)
+        self.forward.assert_called_once()
+
+    def test_full_inventory_cancellation_renews_lease_and_erases_credentials(self):
+        engine, events = self.setup_long_inventory()
+        transition_job(self.space, self.user, self.job.uuid, "cancel")
+        self.slow_inventory(events)
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        self.assertGreater(self.clock.now(), worker.LEASE_DURATION.total_seconds())
+        self.assertEqual(
+            events, ["read", "write", "read"] + ["count"] * events.count("count")
+        )
+        self.assertEqual(self.job.state, State.CANCELLED)
+        self.assertEqual(self.job.credentials_ciphertext, "")
+        self.assertEqual(self.job.heartbeat_at, engine.now())
+        self.assertEqual(self.job.lease_owner, "")
+        self.assert_trace_report(Delivery.VERIFIED)
+        self.forward.assert_called_once()
+
+    def test_stolen_lease_aborts_cancel_readback_before_the_next_window(self):
+        engine, events = self.setup_long_inventory()
+        transition_job(self.space, self.user, self.job.uuid, "cancel")
+        claimed = worker.claim_job(engine.now)
+        before = self.job.traces.values().get()
+
+        def steal_lease():
+            TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+                lease_owner="replacement-worker"
+            )
+
+        self.slow_inventory(events, after_count=steal_lease)
+        with self.assertRaises(worker.LeaseLost):
+            engine._halt(claimed)
+        self.assertEqual(events, ["read", "write", "read", "count"])
+        self.assertEqual(self.job.traces.values().get(), before)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.CANCELLING)
+        self.assertEqual(self.job.lease_owner, "replacement-worker")
+        self.assertTrue(self.job.credentials_ciphertext)
+        self.assertIsNone(self.job.finished_at)
+        self.forward.assert_called_once()
+
+    def test_worker_shutdown_aborts_cancel_readback_before_the_next_window(self):
+        engine, events = self.setup_long_inventory()
+        transition_job(self.space, self.user, self.job.uuid, "cancel")
+        self.slow_inventory(events, after_count=engine.stopped.set)
+        self.assertTrue(engine.run_once())
+        self.assertEqual(events, ["read", "write", "read", "count"])
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.CANCELLING)
+        self.assertEqual(self.job.lease_owner, "")
+        self.assertTrue(self.job.credentials_ciphertext)
+        self.assertIsNone(self.job.finished_at)
+        self.assertEqual(
+            self.job.traces.get().delivery_state, Delivery.ACCEPTED_UNVERIFIED
+        )
+        self.forward.assert_called_once()
+
+    def assert_delayed_recovery(self, *, pause):
+        events = []
+        adapter = MultiSpanAdapter(count=1)
+        self.provider.visibility_delay = 100
+        self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append(("write", self.clock.now()))
+            self.provider.store(payload)
+            if not pause:
+                raise requests.Timeout
+            return response()
+
+        self.forward.side_effect = forward
+        fetch_trace = adapter.fetch_and_build_trace
+
+        def refetch(*args, **kwargs):
+            if fetch.call_count == 2:
+                self.assertEqual(self.clock.now(), 90)
+                if pause:
+                    events.append(("pause", self.clock.now()))
+                    transition_job(self.space, self.user, self.job.uuid, "pause")
+                else:
+                    events.append(("source_failed", self.clock.now()))
+                    raise SourceFetchError("source_timeout")
+            return fetch_trace(*args, **kwargs)
+
+        with patch.object(
+            adapter, "fetch_and_build_trace", side_effect=refetch
+        ) as fetch:
+            self.run_job(adapter)
+            trace = self.job.traces.get()
+            self.assertEqual(
+                trace.delivery_state,
+                Delivery.PENDING_DISPATCH if pause else Delivery.SOURCE_FAILED,
+            )
+            self.assertEqual(trace.part_manifest[0]["state"], "retry")
+            self.assertEqual(trace.attempts, 2)
+            self.assertEqual(
+                self.job.state, State.PAUSED if pause else State.COMPLETED_WITH_ERRORS
+            )
+            self.assertEqual(events[:2], [("read", 0), ("write", 0)])
+            self.assertEqual(
+                events[-2:], [("read", 90), ("pause" if pause else "source_failed", 90)]
+            )
+            self.assertTrue(all(action == "read" for action, _ in events[2:-1]))
+            self.clock.sleep(20)
+            action = "resume" if pause else "retry-failed"
+            events.append((action, self.clock.now()))
+            transition_job(self.space, self.user, self.job.uuid, action)
+            claimed = worker.claim_job()
+            trace.refresh_from_db()
+            self.assertEqual(
+                trace.delivery_state,
+                Delivery.PENDING_DISPATCH if pause else Delivery.DELIVERY_UNCERTAIN,
+            )
+            self.engine(adapter, provider=self.provider).run_claimed_job(claimed)
+            self.assertEqual(fetch.call_count, 2)
+
+        self.job.refresh_from_db()
+        self.assert_trace_report(Delivery.VERIFIED)
+        events.append(("verified", self.clock.now()))
+        self.assertEqual(events[-3:], [(action, 110), ("read", 110), ("verified", 110)])
+        self.forward.assert_called_once()
+        self.assertEqual(self.job.counters["verified"], 1)
+        self.assertEqual(self.job.counters.get("already_present", 0), 0)
+
+    def test_paused_retry_reconciles_delayed_write_before_source_refetch(self):
+        self.assert_delayed_recovery(pause=True)
+
+    def test_retry_failed_reconciles_delayed_write_after_source_failure(self):
+        self.assert_delayed_recovery(pause=False)
+
+    def test_pre_send_capacity_backoff_can_prove_already_present(self):
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        events = []
+
+        def busy_once():
+            events.append("busy")
+            self.provider.read_fault = lambda: events.append("read")
+            raise TraceQueryServiceError("busy", code=3037)
+
+        def backoff(delay):
+            events.append("backoff")
+            self.clock.sleep(delay)
+
+        self.provider.read_fault = busy_once
+        with patch.object(self.writer, "sleep", side_effect=backoff):
+            self.run_job(adapter, capacity_backoff_base_seconds=0.5)
+        self.assert_trace_report(Delivery.ALREADY_PRESENT)
+        events.append("already_present")
+        self.assertEqual(events, ["busy", "backoff", "read", "already_present"])
+        self.forward.assert_not_called()
+        self.assertEqual(self.job.counters["readback_backoffs"], 1)
+
+    def test_persistent_pre_send_capacity_is_retryable_without_a_write(self):
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        events = []
+
+        def busy():
+            events.append("busy")
+            raise TraceQueryServiceError("busy", code=3037)
+
+        def backoff(delay):
+            events.append("backoff")
+            self.clock.sleep(delay)
+
+        self.provider.read_fault = busy
+        with patch.object(self.writer, "sleep", side_effect=backoff):
+            self.run_job(adapter, capacity_backoff_base_seconds=0.25)
+        trace = self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "query_capacity_busy"
+        )
+        self.assertEqual(trace.attempts, 0)
+        self.assertEqual(
+            [part.get("state", "ready") for part in trace.part_manifest], ["ready"]
+        )
+        self.assertEqual(
+            events, ["busy", "backoff"] * writer.MAX_BACKOFF_RETRIES + ["busy"]
+        )
+        self.assertEqual(
+            self.job.counters["readback_backoffs"], writer.MAX_BACKOFF_RETRIES
+        )
+        self.forward.assert_not_called()
+        self.provider.read_fault = lambda: events.append("read")
+        transition_job(self.space, self.user, self.job.uuid, "retry-failed")
+        claimed = worker.claim_job()
+        trace.refresh_from_db()
+        self.assertEqual(trace.delivery_state, Delivery.DISCOVERED)
+        self.engine(adapter, provider=self.provider).run_claimed_job(claimed)
+        self.job.refresh_from_db()
+        self.assert_trace_report(Delivery.ALREADY_PRESENT)
+        self.assertEqual(events[-2:], ["busy", "read"])
+        self.forward.assert_not_called()
 
     def test_two_traces_settle_through_delayed_visibility_without_resending(self):
         self.provider.visibility_delay = 2

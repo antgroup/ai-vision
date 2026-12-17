@@ -1,6 +1,7 @@
 """Drive telemetry imports from durable, lease-fenced checkpoints."""
 
 import hashlib
+import inspect
 import logging
 import time
 from collections import ChainMap, Counter, deque
@@ -95,6 +96,7 @@ STAGE_SIZE = timedelta(days=1)
 MIN_STAGE_SIZE = timedelta(minutes=15)
 STAGE_TRACE_LIMIT = 1000
 JOURNAL_CHUNK_SIZE = 250
+MAX_RETENTION_SNAPSHOT_ATTEMPTS = 8
 DISCOVERY_SUMMARY_PAGES = 4
 MAX_RECEIPT_ATTEMPTS = 1 + DEFAULT_MAX_RETRIES
 MISMATCH_LIMIT = DEFAULT_MISMATCH_CIRCUIT_BREAKER_THRESHOLD
@@ -123,6 +125,10 @@ class LeaseLost(Exception):
 
 
 class JobHalted(Exception):
+    pass
+
+
+class _WorkerStopped(Exception):
     pass
 
 
@@ -299,25 +305,30 @@ def sweep_retention(now):
         closed_at__lte=now - timedelta(days=30),
         journal_pruned_at__isnull=True,
     )
-    job = expired.order_by("pk").first()
-    if job is None:
-        return closed
-    if not _has_compact_report(job) and has_execution_evidence(job):
-        _persist_retention_report(job.pk)
-    with transaction.atomic():
-        job = expired.select_for_update().filter(pk=job.pk).first()
-        if job is None or (
-            not _has_compact_report(job) and has_execution_evidence(job)
-        ):
-            return closed
-        ids = list(
-            job.traces.order_by("pk").values_list("pk", flat=True)[:JOURNAL_CHUNK_SIZE]
-        )
-        job.traces.filter(pk__in=ids).delete()
-        if not job.traces.exists():
-            job.journal_pruned_at = now
-            job.save(update_fields=["journal_pruned_at", "gmt_modified"])
-    return True
+    snapshot_attempts = 0
+    for candidate in expired.order_by("pk")[:JOURNAL_CHUNK_SIZE]:
+        if not _has_compact_report(candidate) and has_execution_evidence(candidate):
+            if snapshot_attempts >= MAX_RETENTION_SNAPSHOT_ATTEMPTS:
+                continue
+            snapshot_attempts += 1
+            _persist_retention_report(candidate.pk)
+        with transaction.atomic():
+            job = expired.select_for_update().filter(pk=candidate.pk).first()
+            if job is None or (
+                not _has_compact_report(job) and has_execution_evidence(job)
+            ):
+                continue
+            ids = list(
+                job.traces.order_by("pk").values_list("pk", flat=True)[
+                    :JOURNAL_CHUNK_SIZE
+                ]
+            )
+            job.traces.filter(pk__in=ids).delete()
+            if not job.traces.exists():
+                job.journal_pruned_at = now
+                job.save(update_fields=["journal_pruned_at", "gmt_modified"])
+        return True
+    return closed
 
 
 def _add_counters(job, changes):
@@ -349,6 +360,18 @@ def _part_state(part):
 
 def _part_inventory(manifest):
     return [{"index": part["index"], "span_ids": part["span_ids"]} for part in manifest]
+
+
+def _needs_readback(trace):
+    # A claimed retry may have cleared the only dispatch evidence (attempts).
+    return (
+        trace.delivery_state == Delivery.ACCEPTED_UNVERIFIED
+        or has_dispatch_evidence(trace)
+        or (
+            trace.delivery_state == Delivery.DELIVERY_UNCERTAIN
+            and not trace.error_category
+        )
+    )
 
 
 def _previous_bounds(trace):
@@ -392,7 +415,7 @@ def _trace_delivery(trace):
             "ever_clean_accepted", bool(parts) and len(accepted) == len(parts)
         ),
         previous_bounds_ns=_previous_bounds(trace),
-        check_full_inventory=trace.delivery_state == Delivery.DELIVERY_UNCERTAIN,
+        check_full_inventory=True,
         attempts=trace.attempts,
         accepted_parts=accepted,
         dispatched_parts=dispatched,
@@ -527,9 +550,12 @@ class TelemetryImportWorker:
                     sleeper=lambda delay: self._sleep(job, delay, self.sleeper),
                 )
                 for trace in _journal_rows(
-                    job.traces.filter(delivery_state__in=RECONCILABLE)
+                    job.traces.filter(
+                        delivery_state__in=(*RECONCILABLE, Delivery.PENDING_DISPATCH)
+                    )
                 ):
-                    self._reconcile(job, ctx, adapter, mapper, trace)
+                    if _needs_readback(trace):
+                        self._reconcile(job, ctx, adapter, mapper, trace)
                 trace_summaries = self._discover(job, ctx, adapter, mapper)
                 self._fetch(job, ctx, adapter, mapper, trace_summaries)
                 self._boundary(job)
@@ -912,6 +938,12 @@ class TelemetryImportWorker:
                     self._reconcile(job, ctx, adapter, mapper, trace)
 
         for trace in _journal_rows(traces):
+            if (
+                trace.delivery_state == Delivery.PENDING_DISPATCH
+                and has_dispatch_evidence(trace)
+            ):
+                self._reconcile(job, ctx, adapter, mapper, trace)
+                continue
             trace_data = (
                 trace_summaries.get(trace.source_trace_id)
                 if trace.source_observation_count is None
@@ -1100,34 +1132,57 @@ class TelemetryImportWorker:
         for attempt in range(MAX_BACKOFF_RETRIES + 1):
             self._boundary(job)
             try:
-                return query()
+                result = query()
             except TraceQueryServiceError as exc:
                 if exc.code != 3037:
                     raise
-                if attempt == MAX_BACKOFF_RETRIES:
-                    return None
-                self._backoff(
-                    job,
-                    backoff_seconds(attempt, jitter=self.writer.jitter),
-                    "readback_backoffs",
+                result = VerificationResult(
+                    Delivery.DELIVERY_UNCERTAIN, error_category="query_capacity_busy"
                 )
-        return None
+            if (
+                _verification_state(result) != Delivery.DELIVERY_UNCERTAIN
+                or result.error_category != "query_capacity_busy"
+                or attempt == MAX_BACKOFF_RETRIES
+            ):
+                return result
+            delay = self.capacity_backoff_base_seconds * backoff_seconds(
+                attempt, jitter=self.writer.jitter
+            )
+            self._backoff(job, delay, "readback_backoffs")
+
+    @staticmethod
+    def _call_verifier(query, *args, on_step, **kwargs):
+        try:
+            parameters = inspect.signature(query).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "on_step" in parameters or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
+        ):
+            kwargs["on_step"] = on_step
+        result = query(*args, **kwargs)
+        if result.evidence_gap:
+            return replace(result, delivery_state=Delivery.DELIVERY_UNCERTAIN)
+        return result
 
     def _already_present(self, job, trace, expectation):
+        """Skip dispatch if readback proves a match or leaves coverage uncertain."""
         result = self._query_verifier(
             job,
-            lambda: self.verifier.check_already_present(
+            lambda: self._call_verifier(
+                self.verifier.check_already_present,
                 job.space,
                 job.target_agent,
                 expectation,
                 previous_bounds_ns=_previous_bounds(trace),
-                check_full_inventory=trace.delivery_state
-                == Delivery.DELIVERY_UNCERTAIN,
+                check_full_inventory=True,
+                on_step=lambda: self._boundary(job),
             ),
         )
-        if result is None:
-            return False
-        if _verification_state(result) == Delivery.ALREADY_PRESENT:
+        if _verification_state(result) in (
+            Delivery.ALREADY_PRESENT,
+            Delivery.DELIVERY_UNCERTAIN,
+        ):
             self._record_verification(job, trace, result, pre_dispatch=True)
             return True
         if result.observed_start_ns is not None and result.observed_end_ns is not None:
@@ -1145,13 +1200,18 @@ class TelemetryImportWorker:
         return False
 
     def _readback(self, job, delivery, *, cancelling=False):
-        if cancelling:
-            with self._checkpoint(job):
-                pass
-        else:
-            self._boundary(job)
+        def on_step():
+            if cancelling:
+                with self._checkpoint(job):
+                    if self.stopped.is_set():
+                        raise _WorkerStopped
+            else:
+                self._boundary(job)
+
+        on_step()
         try:
-            result = self.verifier.verify_trace(
+            result = self._call_verifier(
+                self.verifier.verify_trace,
                 job.space,
                 job.target_agent,
                 import_job_key_id(job),
@@ -1159,6 +1219,7 @@ class TelemetryImportWorker:
                 part_span_ids=delivery.part_span_ids,
                 previous_bounds_ns=delivery.previous_bounds_ns,
                 check_full_inventory=delivery.check_full_inventory,
+                on_step=on_step,
             )
         except TraceQueryServiceError as exc:
             if exc.code != 3037:
@@ -1167,7 +1228,10 @@ class TelemetryImportWorker:
                 Delivery.DELIVERY_UNCERTAIN, error_category="query_capacity_busy"
             )
         with self._checkpoint(job) as current:
-            if not cancelling:
+            if cancelling:
+                if self.stopped.is_set():
+                    raise _WorkerStopped
+            else:
                 self._check_running(current)
         return result
 
@@ -1205,10 +1269,10 @@ class TelemetryImportWorker:
                 ):
                     return result
             elif state == Delivery.DELIVERY_UNCERTAIN:
-                if any(
-                    gap in PERMANENT_READBACK_GAPS
-                    or (gap or "").startswith("non_full_detail_view:")
-                    for gap in (result.error_category, result.evidence_gap)
+                if (
+                    result.evidence_gap
+                    or result.error_category in PERMANENT_READBACK_GAPS
+                    or (result.error_category or "").startswith("non_full_detail_view:")
                 ):
                     return result
             else:
@@ -1270,10 +1334,20 @@ class TelemetryImportWorker:
                 if not deleted_and_absent:
                     queued = reconciler._only_queued_parts_unresolved(delivery, result)
                     retries = ()
-                    if not queued and trace.attempts < MAX_RECEIPT_ATTEMPTS:
-                        retries = reconciler._retryable_dispatched_parts(
+                    if not queued:
+                        eligible = reconciler._retryable_dispatched_parts(
                             delivery, result
                         )
+                        scheduled = {
+                            part["index"]
+                            for part in trace.part_manifest
+                            if _part_state(part) == "retry"
+                        }
+                        retries = tuple(
+                            index for index in eligible if index in scheduled
+                        )
+                        if not retries and trace.attempts < MAX_RECEIPT_ATTEMPTS:
+                            retries = eligible
                     if queued or retries:
                         self._queue_parts(job, trace, delivery, result, retries)
                         if prepared := self._prepare(job, ctx, adapter, mapper, trace):
@@ -1302,10 +1376,15 @@ class TelemetryImportWorker:
                 metadata = trace.part_manifest[0]
                 metadata["batch_reason"] = delivery.batch_reason
                 metadata["ever_clean_accepted"] = delivery.ever_clean_accepted
+            scheduled = {
+                part["index"]
+                for part in trace.part_manifest
+                if _part_state(part) == "retry"
+            }
             for part in trace.part_manifest:
                 if _part_state(part) != "ready":
                     part["state"] = "retry" if part["index"] in retries else "observed"
-            if retries:
+            if not scheduled.issuperset(retries):
                 trace.attempts += 1
                 _add_counters(current, {"trace_retries": 1})
             self._set_observed_bounds(trace, result)
@@ -1416,10 +1495,7 @@ class TelemetryImportWorker:
         ):
             if self.stopped.is_set():
                 break
-            if (
-                trace.delivery_state == Delivery.PENDING_DISPATCH
-                and not has_dispatch_evidence(trace)
-            ):
+            if not _needs_readback(trace):
                 continue
             result = VerificationResult(Delivery.DELIVERY_UNCERTAIN)
             try:
@@ -1427,6 +1503,8 @@ class TelemetryImportWorker:
                     result = self._readback(
                         job, _trace_delivery(trace), cancelling=True
                     )
+            except _WorkerStopped:
+                break
             except LeaseLost:
                 raise
             except Exception as exc:

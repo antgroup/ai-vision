@@ -60,13 +60,17 @@ TERMINAL_STATES = (
     State.FAILED,
     State.CANCELLED,
 )
-RETRYABLE_OUTCOMES = (
-    Delivery.SOURCE_FAILED,
+_POST_DISPATCH_FAILURES = (
     Delivery.REJECTED,
     Delivery.PARTIALLY_REJECTED,
-    Delivery.DELIVERY_UNCERTAIN,
     Delivery.VERIFY_MISMATCH,
 )
+RETRYABLE_OUTCOMES = (
+    Delivery.SOURCE_FAILED,
+    Delivery.DELIVERY_UNCERTAIN,
+    *_POST_DISPATCH_FAILURES,
+)
+RETRY_RESET_CHUNK_SIZE = 250
 FAILED_OUTCOMES = frozenset(
     {
         Delivery.SOURCE_FAILED,
@@ -105,7 +109,7 @@ def from_contract_delivery_state(contract_state: str, *, fetched: bool = False) 
 
 
 def has_dispatch_evidence(trace):
-    """Identify pending rows whose delivery may already have started."""
+    """Identify rows whose delivery may already have started."""
     return trace.attempts > 0 or any(
         part.get("state", "ready") != "ready" for part in trace.part_manifest
     )
@@ -418,13 +422,33 @@ def reset_retryable_traces_on_claim(job, *, now=None):
     """Reset outcomes in the worker's transaction that claims the queued retry."""
     retryable = job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES)
     reset = {"attempts": 0, "error_category": "", "gmt_modified": now or timezone.now()}
-    # Reconcile previous writes before redispatch. Source failures need a fetch.
-    retryable.exclude(delivery_state=Delivery.SOURCE_FAILED).update(
-        delivery_state=Delivery.DELIVERY_UNCERTAIN, **reset
-    )
-    retryable.filter(delivery_state=Delivery.SOURCE_FAILED).update(
-        delivery_state=Delivery.DISCOVERED, **reset
-    )
+    # Classify before clearing the attempt count so source failures and
+    # pre-dispatch read failures resume from the correct side of the write.
+    last_pk = 0
+    while traces := list(
+        retryable.filter(pk__gt=last_pk)
+        .only("attempts", "part_manifest", "verification_expectation", "delivery_state")
+        .order_by("pk")[:RETRY_RESET_CHUNK_SIZE]
+    ):
+        dispatched, untouched = [], []
+        for trace in traces:
+            can_reconcile = trace.delivery_state != Delivery.SOURCE_FAILED or (
+                trace.verification_expectation.get("expected_span_ids")
+            )
+            # These outcomes already imply dispatch, including in older journals.
+            if trace.delivery_state in _POST_DISPATCH_FAILURES or (
+                can_reconcile and has_dispatch_evidence(trace)
+            ):
+                dispatched.append(trace.pk)
+            else:
+                untouched.append(trace.pk)
+        job.traces.filter(pk__in=dispatched).update(
+            delivery_state=Delivery.DELIVERY_UNCERTAIN, **reset
+        )
+        job.traces.filter(pk__in=untouched).update(
+            delivery_state=Delivery.DISCOVERED, **reset
+        )
+        last_pk = traces[-1].pk
 
     counts = Counter()
     stage_failures = Counter()
