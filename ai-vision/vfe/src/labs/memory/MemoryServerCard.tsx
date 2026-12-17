@@ -47,7 +47,7 @@ export function MemoryServerCard({
           t("labs.memory.overview.hitRateHelp"),
           t("labs.memory.overview.hitCalculation", {
             hits: server.searchHitCalls,
-            total: server.searchResultCalls,
+            total: server.searchCalls,
           }),
         ].join("\n\n"),
       }}

@@ -761,8 +761,8 @@ def _scan_memory_window(
                     "searchHitCalls": hit_calls,
                     "searchContentCalls": content_calls,
                     "searchDurationSamples": search_duration_samples,
-                    "searchHitRate": round(hit_calls / len(search_results), 4)
-                    if search_results and native_search_complete
+                    "searchHitRate": round(hit_calls / len(search_calls), 4)
+                    if search_calls and native_search_complete
                     else None,
                     "totalHits": total_hits,
                     "entryCount": server["latestList"][1]["activeCount"]
@@ -825,8 +825,8 @@ def _scan_memory_window(
             "searchHitCalls": all_search_hit_calls,
             "searchContentCalls": all_search_content_calls,
             "searchDurationSamples": len(search_durations),
-            "searchHitRate": round(all_search_hit_calls / all_search_result_calls, 4)
-            if all_search_result_calls and native_results_complete
+            "searchHitRate": round(all_search_hit_calls / all_search_calls, 4)
+            if all_search_calls and native_results_complete
             else None,
             "totalHits": all_search_hits,
             "reusedEntryCount": sum(1 for record in entry_rows if record["reuses"]),
