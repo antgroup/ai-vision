@@ -12,6 +12,7 @@ import {
   pilotCheckCommands,
   pilotConfigOrigin,
   pilotConfiguration,
+  pilotConfigurationMergeSnippet,
   pilotInstallCommands,
   type CodexPilotPlatform,
   type PilotEnvironment,
@@ -152,8 +153,25 @@ function PilotConfiguration({
         "<BASE64_AGENT_UUID_AND_PROJECT_KEY>"
       )
       .replaceAll(previewOrigin, "<AI_VISION_ORIGIN>")
+  const mergeSnippet =
+    configOrigin && projectKey
+      ? pilotConfigurationMergeSnippet({
+          deploymentUrl: configOrigin,
+          agentId: appId,
+          projectUuid,
+          projectKey,
+          allowHttp: allowSameOriginHttp,
+          captureMessageContent: showCaptureOption && captureMessageContent,
+          supplementalHttp,
+        })
+      : null
   const copyLabel = t(
     copiedLabel === "config" ? "common.copied" : "pilotOnboarding.copyConfig"
+  )
+  const mergeCopyLabel = t(
+    copiedLabel === "merge"
+      ? "common.copied"
+      : "pilotOnboarding.copyMergeSnippet"
   )
   const credentialFeedback = (
     <>
@@ -242,6 +260,24 @@ function PilotConfiguration({
         <pre className="overflow-auto p-3 text-xs wrap-anywhere whitespace-pre-wrap">
           <code>{configPreview}</code>
         </pre>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-3 py-2">
+          <span className="text-xs text-muted-foreground">
+            {t("pilotOnboarding.mergeSnippetHelp")}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!mergeSnippet}
+            onClick={() => mergeSnippet && void copy("merge", mergeSnippet)}
+          >
+            {copiedLabel === "merge" ? (
+              <Check aria-hidden="true" />
+            ) : (
+              <Copy aria-hidden="true" />
+            )}
+            {mergeCopyLabel}
+          </Button>
+        </div>
       </div>
       <details className="text-sm" open={Boolean(revealedKey)}>
         <summary className="w-fit cursor-pointer">SpaceKey</summary>

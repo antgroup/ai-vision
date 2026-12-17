@@ -4,6 +4,7 @@ import {
   detectCodexPilotPlatform,
   pilotConfigOrigin,
   pilotConfiguration,
+  pilotConfigurationMergeSnippet,
   pilotInstallCommands,
 } from "../src/pages/onboarding/pilotSetup.ts"
 
@@ -141,6 +142,112 @@ test("Pilot only generates configuration for valid Agent IDs and safe origins", 
     JSON.parse(pilotConfiguration({ ...project, deploymentUrl })!).otlpTrace
       .endpoint,
     `${deploymentUrl}/api/public/otel/v1/traces`
+  )
+})
+
+test("Pilot merge snippets keep shared configuration for other applications intact", () => {
+  const deploymentUrl = "https://aivision.example"
+  const opencodeUuid = "22222222-2222-4222-8222-222222222222"
+  const existing = {
+    collectLog: false,
+    collectTrace: true,
+    cms: { enabled: false },
+    agents: {
+      opencode: { enabled: true, captureMessageContent: false },
+    },
+    http: {
+      enabled: true,
+      url: `${deploymentUrl}/api/public/pilot/v1/events`,
+      headers: {
+        "X-AIVision-Pilot-opencode": `Basic ${Buffer.from(`${opencodeUuid}:opencode-key`).toString("base64")}`,
+      },
+    },
+    otlpTrace: {
+      endpoint: `${deploymentUrl}/api/public/otel/v1/traces`,
+      headers: {
+        "X-AIVision-Pilot-opencode": `Basic ${Buffer.from(`${opencodeUuid}:opencode-key`).toString("base64")}`,
+      },
+      captureMessageContent: false,
+    },
+  }
+  const codexSnippet = JSON.parse(
+    pilotConfigurationMergeSnippet({
+      ...project,
+      agentId: "codex",
+      deploymentUrl,
+    })!
+  )
+  assert.deepEqual(codexSnippet, {
+    agents: {
+      codex: { enabled: true, captureMessageContent: false },
+    },
+    otlpTrace: {
+      headers: {
+        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
+      },
+    },
+  })
+  assert.deepEqual(
+    {
+      ...existing,
+      agents: { ...existing.agents, ...codexSnippet.agents },
+      otlpTrace: {
+        ...existing.otlpTrace,
+        ...codexSnippet.otlpTrace,
+        headers: {
+          ...existing.otlpTrace.headers,
+          ...codexSnippet.otlpTrace.headers,
+        },
+      },
+    },
+    {
+      ...existing,
+      agents: {
+        ...existing.agents,
+        codex: { enabled: true, captureMessageContent: false },
+      },
+      otlpTrace: {
+        ...existing.otlpTrace,
+        headers: {
+          ...existing.otlpTrace.headers,
+          "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
+        },
+      },
+    }
+  )
+  const optedInSnippet = JSON.parse(
+    pilotConfigurationMergeSnippet({
+      ...project,
+      agentId: "codex",
+      deploymentUrl,
+      captureMessageContent: true,
+      supplementalHttp: true,
+    })!
+  )
+  assert.deepEqual(optedInSnippet, {
+    agents: {
+      codex: { enabled: true, captureMessageContent: true },
+    },
+    http: {
+      enabled: true,
+      url: `${deploymentUrl}/api/public/pilot/v1/events`,
+      headers: {
+        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
+      },
+    },
+    otlpTrace: {
+      captureMessageContent: true,
+      headers: {
+        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
+      },
+    },
+  })
+  assert.equal(
+    pilotConfigurationMergeSnippet({
+      ...project,
+      deploymentUrl: "http://example.com",
+    }),
+    null
   )
 })
 

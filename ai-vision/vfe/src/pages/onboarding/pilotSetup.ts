@@ -92,15 +92,7 @@ export function pilotConfigOrigin(
   return null
 }
 
-export function pilotConfiguration({
-  deploymentUrl,
-  agentId: appId,
-  projectUuid,
-  projectKey,
-  allowHttp = false,
-  captureMessageContent = false,
-  supplementalHttp = false,
-}: {
+type PilotConfigurationOptions = {
   deploymentUrl: string
   agentId: string
   projectUuid: string
@@ -108,7 +100,15 @@ export function pilotConfiguration({
   allowHttp?: boolean
   captureMessageContent?: boolean
   supplementalHttp?: boolean
-}) {
+}
+
+function pilotConfigurationParts({
+  deploymentUrl,
+  agentId: appId,
+  projectUuid,
+  projectKey,
+  allowHttp = false,
+}: PilotConfigurationOptions) {
   const endpoint = pilotTraceEndpoint(deploymentUrl, allowHttp)
   if (
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(appId) ||
@@ -118,9 +118,24 @@ export function pilotConfiguration({
     projectKey.includes(":")
   )
     return null
-  const headers = {
-    [`X-AIVision-Pilot-${appId}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
+  return {
+    endpoint,
+    origin: new URL(endpoint).origin,
+    headers: {
+      [`X-AIVision-Pilot-${appId}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
+    },
   }
+}
+
+export function pilotConfiguration(options: PilotConfigurationOptions) {
+  const parts = pilotConfigurationParts(options)
+  if (!parts) return null
+  const {
+    agentId: appId,
+    captureMessageContent = false,
+    supplementalHttp = false,
+  } = options
+  const { endpoint, origin, headers } = parts
   return JSON.stringify(
     {
       collectLog: false,
@@ -130,7 +145,7 @@ export function pilotConfiguration({
       http: supplementalHttp
         ? {
             enabled: true,
-            url: `${new URL(endpoint).origin}/api/public/pilot/v1/events`,
+            url: `${origin}/api/public/pilot/v1/events`,
             headers,
           }
         : { enabled: false },
@@ -143,6 +158,34 @@ export function pilotConfiguration({
     null,
     2
   )
+}
+
+export function pilotConfigurationMergeSnippet(
+  options: PilotConfigurationOptions
+) {
+  const parts = pilotConfigurationParts(options)
+  if (!parts) return null
+  const {
+    agentId: appId,
+    captureMessageContent = false,
+    supplementalHttp = false,
+  } = options
+  const { origin, headers } = parts
+  const snippet: Record<string, unknown> = {
+    agents: { [appId]: { enabled: true, captureMessageContent } },
+  }
+  if (supplementalHttp) {
+    snippet.http = {
+      enabled: true,
+      url: `${origin}/api/public/pilot/v1/events`,
+      headers,
+    }
+  }
+  snippet.otlpTrace = {
+    ...(captureMessageContent ? { captureMessageContent: true } : {}),
+    headers,
+  }
+  return JSON.stringify(snippet, null, 2)
 }
 
 export const pilotInstallCommands: Record<CodexPilotPlatform, string> = {

@@ -256,6 +256,7 @@ function AgentFleetContent({
     name: string
     product: string
     isBuiltin: boolean
+    pilotAppId?: string
   } | null>(null)
 
   const removeMutation = useMutation({
@@ -404,6 +405,10 @@ function AgentFleetContent({
             const agentType = isApplication
               ? agentTypeByProductOrName.get(agent.agent_product)
               : undefined
+            const configGuide = agentType?.config_guide
+            const pilotAppId = isConfigGuideV2(configGuide)
+              ? configGuide.pilot?.agent_id
+              : undefined
             return (
               <AgentCard
                 key={agent.id}
@@ -487,6 +492,7 @@ function AgentFleetContent({
                           product: agent.agent_product,
                           isBuiltin:
                             !!identity || isBuiltIn(agent.agent_product),
+                          pilotAppId,
                         })
                     : undefined
                 }
@@ -524,9 +530,13 @@ function AgentFleetContent({
                     name: removeTarget?.name,
                   })}
                 </p>
-                {!removeTarget?.isBuiltin && (
+                {removeTarget && !removeTarget.isBuiltin && (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {t("agentAccess.removeCollectionHint")}
+                    {removeTarget.pilotAppId
+                      ? t("agentAccess.removePilotCollectionHint", {
+                          appId: removeTarget.pilotAppId,
+                        })
+                      : t("agentAccess.removeCollectionHint")}
                   </p>
                 )}
               </div>
