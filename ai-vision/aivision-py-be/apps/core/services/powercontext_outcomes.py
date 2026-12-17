@@ -312,37 +312,79 @@ def trace_origin(space, agent, trace_id):
     return f"AI Vision · Space {space.uuid} · Agent {agent.uuid} · Trace {trace_id}"
 
 
+def _question_history(value):
+    """Compare visible user turns across message formats, ignoring tool results."""
+    questions = []
+    ids = []
+    for item in user_messages(value):
+        if text := visible_text(item, "user"):
+            questions.append(text)
+            ids.append(item.get("id"))
+    if not questions and (text := visible_text(value, "user")):
+        questions.append(text)
+    message_id = ids[-1] if ids else None
+    if (
+        not isinstance(message_id, str)
+        or not message_id.strip()
+        or ids.count(message_id) > 1
+    ):
+        message_id = None
+    return questions, message_id
+
+
+def _pair_reply(request, source_input, output, *, allow_missing_input):
+    """Check the answering span's turn before attaching its reply to the trace."""
+    history, request_id = _question_history(request)
+    source, source_id = _question_history(source_input)
+    if not history:
+        return (source[-1] if source else ""), visible_text(output, "assistant")
+
+    question = history[-1]
+    if not source:
+        matches = allow_missing_input and len(history) == 1
+    elif request_id and source_id:
+        # A stable message ID can link an Agent's rewrite to the original request.
+        matches = request_id == source_id
+    else:
+        # A shortened prompt can identify a unique question. For a repeat,
+        # require the source history to include the earlier occurrence too.
+        overlap = min(len(history), len(source))
+        matches = history[-overlap:] == source[-overlap:] and (
+            len(source) >= len(history) or question not in history[:-1]
+        )
+    return question, visible_text(output, "assistant") if matches else ""
+
+
 def outcome_turn(detail, spans):
     """Keep the question and reply on the same turn, even for partial traces."""
     request = detail.get("input")
     output = detail.get("output")
-    # Native IO deliberately leaves a multi-user input unset. When it selected
-    # a final reply, look for the latest user message on that same span.
-    source = (detail.get("ioSources") or {}).get("output")
-    if request is None and source:
-        request = next(
-            (s.get("input") for s in spans if s["id"] == source["spanId"]), None
-        )
-    question = visible_text(request, "user")
+    sources = detail.get("ioSources") or {}
+    # Native projection can derive just the reply, leaving an independent
+    # root input in place. Keep paired native projections (including Hermes).
+    if sources.get("output") and not sources.get("input"):
+        span_id = sources["output"]["spanId"]
+        source_input = next((s.get("input") for s in spans if s["id"] == span_id), None)
+        if request is not None:
+            return _pair_reply(request, source_input, output, allow_missing_input=True)
+        request = source_input
+
     generations = [s for s in spans if s.get("type") == "GENERATION"]
     if not generations or output is not None or "ioSources" in detail or any(
         s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans
     ):
+        question = visible_text(request, "user")
         if not question and generations:
             question = visible_text(generations[-1].get("input"), "user")
         return question, visible_text(output, "assistant")
 
-    # A lone model reply can complete a single-turn trace with missing model
-    # input. With history, require evidence that the call answers this user.
     last = generations[-1]
-    model_question = visible_text(last.get("input"), "user")
-    if model_question:
-        if question and model_question != question:
-            return question, ""
-        question = model_question
-    elif len(generations) != 1 or len(user_messages(request)) > 1:
-        return question, ""
-    return question, visible_text(last.get("output"), "assistant")
+    return _pair_reply(
+        request,
+        last.get("input"),
+        last.get("output"),
+        allow_missing_input=len(generations) == 1,
+    )
 
 
 def render_outcome(detail, space, agent):

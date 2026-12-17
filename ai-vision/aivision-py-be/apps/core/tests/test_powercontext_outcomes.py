@@ -234,6 +234,79 @@ class OutcomeTests(TestCase):
                 )
                 self.assert_exported_turn(tree, "When?", expected)
 
+    def test_primary_agent_reply_must_match_the_root_turn(self):
+        old = [message("user", "Old Q")]
+        history = old + [message("assistant", "Old A"), message("user", "New Q")]
+        missing = "No final reply recorded."
+        for label, request, agent_input, reply, question, expected in (
+            ("earlier agent", history, old, "Old A", "New Q", missing),
+            ("conflicting inputs", old, history[-1:], "New A", "Old Q", missing),
+            ("unknown turn", history, None, "Old A", "New Q", missing),
+            ("current turn only", history, history[-1:], "New A", "New Q", "New A"),
+            (
+                "rewritten same message",
+                [message("user", "When?", id="request-1")],
+                [message("user", "When does it close?", id="request-1")],
+                "At 5 pm.",
+                "When?",
+                "At 5 pm.",
+            ),
+        ):
+            with self.subTest(label=label):
+                tree = agent_tree(
+                    input_messages=agent_input,
+                    output_messages=[message("assistant", reply)],
+                )
+                root, agent, _ = tree["spans"]
+                root["attributes"]["gen_ai.input.messages"] = request
+                tree["spans"] = [root, agent]
+                self.assert_exported_turn(tree, question, expected)
+
+    def test_repeated_question_requires_current_turn_evidence(self):
+        history = [
+            message("user", "Did it work?"),
+            message("assistant", "No"),
+            message("user", parts=[{"type": "text", "content": "Did it work?"}]),
+        ]
+        for source in ("agent", "model"):
+            for inputs, reply, expected in (
+                (history[:1], "No", "No final reply recorded."),
+                (history, "Yes", "Yes"),
+            ):
+                with self.subTest(source=source, reply=reply):
+                    tree = agent_tree()
+                    root, agent, model = tree["spans"]
+                    root["attributes"]["gen_ai.input.messages"] = json.dumps(
+                        {"messages": history}
+                    )
+                    child = agent if source == "agent" else model
+                    child["parent_span_id"] = "root"
+                    child["attributes"]["gen_ai.input.messages"] = inputs
+                    child["attributes"]["gen_ai.output.messages"] = [
+                        message("assistant", reply)
+                    ]
+                    tree["spans"] = [root, child]
+                    self.assert_exported_turn(tree, "Did it work?", expected)
+
+    def test_only_a_unique_message_id_can_disambiguate_a_repeat(self):
+        old = message("user", "Again?", id="first")
+        current = message("user", "Again?", id="second")
+        missing = "No final reply recorded."
+        for latest, candidate, expected in (
+            (current, old, missing),
+            (current, current, "Yes"),
+            (old, old, missing),
+        ):
+            with self.subTest(latest=latest, candidate=candidate):
+                tree = agent_tree(
+                    input_messages=[candidate],
+                    output_messages=[message("assistant", "Yes")],
+                )
+                tree["spans"][0]["attributes"]["gen_ai.input.messages"] = [
+                    old, message("assistant", "Yes"), latest
+                ]
+                self.assert_exported_turn(tree, "Again?", expected)
+
     def test_missing_model_input_cannot_answer_a_new_turn(self):
         history = [
             message("user", "Old Q"),
