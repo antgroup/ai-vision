@@ -12,6 +12,8 @@ from apps.core.telemetry_import.contracts import (
     SourceConnectionError,
 )
 from apps.core.tests.helpers import create_local_user, create_test_agent
+from apps.core.tests.test_primary_agent_io import agent_tree, message
+from apps.core.trace_query.signoz.provider import SignozTraceProvider
 
 
 class OutcomeTests(TestCase):
@@ -66,7 +68,7 @@ class OutcomeTests(TestCase):
         )
 
     @patch("apps.core.services.powercontext_outcomes.server_request")
-    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
     def test_preview_confirm_and_stale_content(self, traces, remote):
         remote.return_value = {"scope_id": "scope-qa", "title": "QA"}
         self.assertEqual(self.bind().status_code, 200)
@@ -105,7 +107,7 @@ class OutcomeTests(TestCase):
         remote.assert_not_called()
 
     @patch("apps.core.services.powercontext_outcomes.server_request")
-    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
     def test_recheck_before_dispatch(self, traces, remote):
         remote.return_value = {"scope_id": "scope-qa"}
         self.assertEqual(self.bind().status_code, 200)
@@ -148,7 +150,7 @@ class OutcomeTests(TestCase):
                 self.assertEqual(response.status_code, expected)
                 remote.assert_not_called()
 
-    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
     def test_source_id_uses_scope_id_independent_of_binding_method(self, traces):
         traces.return_value = self.detail
         target = PowerContextConnection.objects.create(space=self.space, url=self.url)
@@ -162,6 +164,116 @@ class OutcomeTests(TestCase):
         self.assertEqual(auto, source({"id": "one"}))
         self.assertNotEqual(auto, source({"id": "two", "automatic": True}))
         self.assertNotEqual(auto, source(None))
+
+    @patch.object(pc.NativeLangfuseService, "_windows", return_value=[(0, 1), (1, 2)])
+    @patch.object(SignozTraceProvider, "collect_traces")
+    def test_preview_uses_native_agent_io(self, collect, _windows):
+        PowerContextConnection.objects.create(
+            space=self.space,
+            url=self.url,
+            agent_scopes={str(self.agent.uuid): {"id": "scope-qa"}},
+        )
+        question = [message("user", parts=[{"type": "text", "content": "When?"}])]
+        answer = [message("assistant", parts=[{"type": "text", "content": "At 5 pm."}])]
+        pending = [message("assistant", parts=[{"type": "tool_call", "name": "lookup"}])]
+        intermediate = [message("assistant", "Intermediate model output")]
+        for label, root_input, root_output, agent_output, model_output in (
+            ("root", question, answer, None, None),
+            ("agent answer", question, None, answer, None),
+            ("agent only", None, None, answer, None),
+            ("intermediate", question, None, answer, intermediate),
+            ("pending agent", question, None, pending, intermediate),
+        ):
+            with self.subTest(label=label):
+                tree = agent_tree(
+                    input_messages=None if root_input else question,
+                    output_messages=agent_output,
+                )
+                tree["traceId"] = self.trace
+                for span in tree["spans"]:
+                    span["trace_id"] = self.trace
+                root, _, model = tree["spans"]
+                if root_input:
+                    root["attributes"]["gen_ai.input.messages"] = root_input
+                if root_output:
+                    root["attributes"]["gen_ai.output.messages"] = root_output
+                model["attributes"].pop("gen_ai.input.messages")
+                if model_output:
+                    model["attributes"]["gen_ai.output.messages"] = model_output
+                # The root and the finished agent can be read in separate windows.
+                windows = [
+                    {"data": [{**tree, "spans": spans}], "meta": {"complete": True}}
+                    for spans in ([root], tree["spans"][1:])
+                ]
+                collect.side_effect = windows
+                response = self.client.post(self.action + "/preview", {}, format="json")
+                self.assertEqual(response.status_code, 200, response.data)
+                outcome = response.data["data"]["outcome"]
+                self.assertEqual(outcome["objective"], "When?")
+                expected = (
+                    "No final reply recorded." if agent_output == pending else "At 5 pm."
+                )
+                self.assertEqual(outcome["summary"], expected)
+                confirm = {"source_id": response.data["data"]["source_id"]}
+                collect.side_effect = windows
+                with patch.object(pc, "server_request") as remote:
+                    remote.return_value = {
+                        "kind": "task-outcome",
+                        "position": 1,
+                        "source": confirm,
+                    }
+                    result = self.client.post(
+                        self.action + "/submit", confirm, format="json"
+                    )
+                    self.assertEqual(result.status_code, 200, result.data)
+                    self.assertEqual(
+                        remote.call_args.kwargs["payload"]["outcome"], outcome
+                    )
+
+    def test_unanswered_turn_never_reuses_an_earlier_reply(self):
+        history = [
+            message("user", "Old Q"),
+            message("assistant", "Old A"),
+            message("user", "New Q"),
+        ]
+        self.detail["observations"].append(
+            {"id": "model", "type": "GENERATION", "output": "Intermediate answer"}
+        )
+        for tail in (
+            [],
+            [message("assistant", parts=[{"type": "tool_call", "name": "lookup"}])],
+        ):
+            with self.subTest(tail=tail):
+                self.detail.update(
+                    input=history, output=json.dumps({"messages": history + tail})
+                )
+                outcome = pc.render_outcome(self.detail, self.space, self.agent)
+                self.assertEqual(outcome["objective"], "New Q")
+                self.assertEqual(outcome["summary"], "No final reply recorded.")
+
+    def test_generation_fallback_must_belong_to_the_current_turn(self):
+        self.detail.update(
+            input=[
+                message("user", "Old Q"),
+                message("assistant", "Old A"),
+                message("user", "New Q"),
+            ],
+            output=None,
+        )
+        model = {
+            "id": "model",
+            "type": "GENERATION",
+            "input": [message("user", "Old Q")],
+            "output": [message("assistant", "Old A")],
+        }
+        self.detail["observations"].append(model)
+        outcome = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(outcome["objective"], "New Q")
+        self.assertEqual(outcome["summary"], "No final reply recorded.")
+
+        model.update(input=self.detail["input"], output=[message("assistant", "New A")])
+        outcome = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(outcome["summary"], "New A")
 
     def test_structured_message_parts(self):
         for role in ("user", "assistant"):
@@ -231,8 +343,11 @@ class OutcomeTests(TestCase):
         self.detail.update(input=json.dumps({"messages": messages}), output=messages)
         data = pc.render_outcome(self.detail, self.space, self.agent)
         self.assertEqual(data["objective"], "Latest question")
-        self.assertEqual(data["summary"], "Visible answer")
+        self.assertEqual(data["summary"], "No final reply recorded.")
         self.assertNotIn("hidden", str(data))
+        messages.append(message("assistant", "Final answer"))
+        data = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(data["summary"], "Final answer")
 
     def test_json_content_and_serialized_envelopes(self):
         for content in ('{"status": "ok", "count": 42}', '[{"type":"invoice"}]', "[]"):
@@ -247,7 +362,7 @@ class OutcomeTests(TestCase):
             self.assertEqual(pc.visible_text(content, "assistant"), "")
 
     @patch("apps.core.services.powercontext_outcomes.server_request")
-    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
     def test_uppercase_ids_and_unreadable_token(self, traces, remote):
         self.path = self.path.replace(
             str(self.space.uuid), self.space.uuid.upper()
@@ -264,7 +379,7 @@ class OutcomeTests(TestCase):
         action = f"{self.path}/traces/{self.trace.upper()}"
         preview = self.client.post(action + "/preview", {}, format="json")
         self.assertEqual(preview.status_code, 200)
-        traces.assert_called_with({}, self.trace)
+        traces.assert_called_with(self.trace)
         submission = {"source_id": preview.data["data"]["source_id"]}
         response = self.client.post(action + "/submit", submission, format="json")
         self.assertEqual(response.status_code, 409)
@@ -640,7 +755,7 @@ class OutcomeTests(TestCase):
         remote.assert_not_called()
 
     @patch("apps.core.services.powercontext_outcomes.server_request")
-    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
     def test_space_connection_and_first_submission_for_two_agents(self, traces, remote):
         connection_path = self.path.split("/agents/")[0] + "/connection"
         self.assertEqual(self.client.get(connection_path).data["data"]["revision"], 0)

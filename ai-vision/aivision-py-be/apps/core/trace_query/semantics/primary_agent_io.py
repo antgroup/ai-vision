@@ -473,7 +473,8 @@ def _extract_input(value):
     return _message_text(users[0])
 
 
-def _extract_output(value):
+def final_assistant_text(value):
+    """Select only the last assistant reply after the most recent user message."""
     messages = [message for message in _messages(value) if _valid_message(message)]
     if not messages:
         return None
@@ -542,7 +543,7 @@ def apply_primary_agent_io(trace, detail):
             trace["input"] = value
             derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
     if needed["output"]:
-        value = _extract_output(_field_attribute(attrs, "output"))
+        value = final_assistant_text(_field_attribute(attrs, "output"))
         if value is not None:
             trace["output"] = value
             derived["output"] = {"spanId": agent["id"], "rule": _RULES["output"]}

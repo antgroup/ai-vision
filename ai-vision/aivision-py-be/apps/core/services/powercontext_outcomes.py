@@ -15,7 +15,10 @@ from apps.core.telemetry_import.contracts import (
 )
 from apps.core.telemetry_import.outbound_guard import GuardedHttpClient
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
-from apps.core.trace_query.semantics.primary_agent_io import visible_message_text
+from apps.core.trace_query.semantics.primary_agent_io import (
+    final_assistant_text,
+    visible_message_text,
+)
 
 
 class OutcomeError(Exception):
@@ -253,6 +256,8 @@ def visible_text(value, role=None):
         ).strip()
     if isinstance(value, list):
         if any(isinstance(item, dict) and "role" in item for item in value):
+            if role == "assistant":
+                return visible_text(final_assistant_text(value), role)
             for item in reversed(value):
                 if isinstance(item, dict) and item.get("role") == role:
                     content = visible_text(item, role)
@@ -302,8 +307,16 @@ def render_outcome(detail, space, agent):
     if not question:
         raise OutcomeError("No user question was recorded for this trace", 422)
     reply = visible_text(detail.get("output"), "assistant")
-    if not reply and generations:
-        reply = visible_text(generations[-1].get("output"), "assistant")
+    # A non-final turn or an unresolved agent subtree must not be replaced
+    # with an intermediate model response. Keep the model-only fallback.
+    if detail.get("output") is None and generations and not any(
+        s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans
+    ):
+        # A new user turn can arrive before its first model call is recorded.
+        last = generations[-1]
+        model_question = visible_text(last.get("input"), "user")
+        if not model_question or model_question == question:
+            reply = visible_text(last.get("output"), "assistant")
 
     tools = [s for s in spans if s.get("type") == "TOOL"]
     root = next((s for s in spans if not s.get("parentObservationId")), {})
@@ -366,7 +379,7 @@ def preview(space, agent, trace_id, target, scope):
         space=space, agent=agent, user=agent.observation_subject_binding.user
     )
     try:
-        detail = service.traces({}, trace_id)
+        detail = service.native_trace(trace_id)
     except requests.RequestException:
         raise OutcomeError("Trace storage is unavailable", 503) from None
     if detail.get("id") != trace_id:
