@@ -100,14 +100,14 @@ def test_conditional_release_does_not_clear_a_later_seal(session):
     with pytest.raises(Conflict):
         lock_space_write(session, "admission-space")
     assert unseal_space(session, "admission-space", "attempt-a")["released"] is True
-    assert seal_space(session, "admission-space", "attempt-b")["sealed"] is True
+    assert seal_space(session, "admission-space", "attempt-c")["sealed"] is True
     assert unseal_space(session, "admission-space", "attempt-a") == {
         "released": False,
         "sealed": True,
     }
     with pytest.raises(Conflict):
         lock_space_write(session, "admission-space")
-    assert unseal_space(session, "admission-space", "attempt-b")["released"] is True
+    assert unseal_space(session, "admission-space", "attempt-c")["released"] is True
     lock_space_write(session, "admission-space")
 
 
