@@ -462,7 +462,6 @@ jobs:
       contents: read
     outputs:
       platform_images: ${{ steps.qualify.outputs.platform_images }}
-      deployment_images: ${{ steps.qualify.outputs.deployment_images }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -476,9 +475,7 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/public_registry.py verify --manifest release/release-manifest.json
           fixtures=$(python3 scripts/ci/public_registry.py source-fixtures --manifest release/release-manifest.json)
-          deployment=$(python3 scripts/ci/public_registry.py source-fixtures --manifest release/release-manifest.json --use-data-backend)
           echo "platform_images=$fixtures" >> "$GITHUB_OUTPUT"
-          echo "deployment_images=$deployment" >> "$GITHUB_OUTPUT"
 
   public-source-checks:
     needs: [prepare, public-registry]
@@ -491,8 +488,7 @@ jobs:
       skip_macos_source_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}
       sdk_coverage: ${{ needs.prepare.outputs.sdk_coverage || 'full' }}
       public_platform_images: ${{ needs.public-registry.outputs.platform_images }}
-      public_deploy_images: ${{ needs.public-registry.outputs.deployment_images }}
-      sdk_use_data_backend: ${{ needs.prepare.outputs.channel == 'daily' }}
+      require_candidate_images: true
     permissions:
       contents: read
       packages: read

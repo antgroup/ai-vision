@@ -1,0 +1,941 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import {
+  answerLocally,
+  topics,
+} from "../src/components/traces/assistant/local.ts"
+import {
+  analyze,
+  localTopic,
+  modelRows,
+} from "../src/components/traces/assistant/analysis.ts"
+import {
+  nativeSpans,
+  type EvidenceRow,
+} from "../src/components/traces/assistant/evidence.ts"
+
+const empty: EvidenceRow = {
+  id: "raw",
+  name: "run",
+  status: "unknown",
+  startMs: null,
+  durationMs: null,
+  tokens: null,
+  model: null,
+  parentId: null,
+}
+const run = (rows: EvidenceRow[]) => analyze(rows, new AbortController().signal)
+
+test("AVA preserves zero, ignores missing measurements and uses nearest rank", async () => {
+  const unknown = await run([empty])
+  assert.equal(unknown.summary.duration_p95_ms, null)
+  assert.equal(unknown.meanMs, null)
+  assert.deepEqual(unknown.latency, [])
+  const analysis = await run([
+    empty,
+    ...Array.from({ length: 20 }, (_, i) => ({
+      ...empty,
+      durationMs: i,
+      tokens: i === 0 ? 0 : null,
+      status: i === 1 ? ("error" as const) : ("unknown" as const),
+    })),
+  ])
+  assert.deepEqual(analysis.summary, {
+    duration_count: 20,
+    duration_p95_ms: 18,
+    tokens_count: 1,
+    media_count: 0,
+    skill_count: 0,
+    status_count: 1,
+    error_count: 1,
+  })
+  assert.equal(analysis.meanMs, 9.5)
+  assert.deepEqual(analysis.latency, [21, 20, 19, 18, 17])
+  assert.deepEqual(analysis.errors, [3])
+  assert.deepEqual(analysis.tokens, [2])
+})
+
+test("large traces retain sparse, stable source references without leaking IDs", async () => {
+  const data = Array.from({ length: 500 }, (_, i) => ({
+    ...empty,
+    name: "a".repeat(200),
+    id: `raw-${i}`,
+    durationMs: i,
+    parentId: i ? "raw-0" : null,
+    startMs: i,
+  }))
+  data[324].status = "error"
+  const stats = await run(data)
+  const rows = modelRows(data, stats)
+  assert.equal(rows.length, 100)
+  assert.equal(rows.at(-1)?.ref, 500)
+  assert.equal(rows.find((r) => r.ref === 325)?.parent_ref, 1)
+  assert.equal(rows[0].name.length, 120)
+  assert.doesNotMatch(JSON.stringify(rows), /raw-/)
+  assert.equal(stats.summary.duration_count, 500)
+  assert.deepEqual(stats.sequence, [1, 2, 3, 4, 5])
+})
+
+test("AVA follows the precise call order across epoch and RFC3339 timestamps", async () => {
+  const call = (id: string, start?: string) => ({
+    trace_id: "trace",
+    span_id: id,
+    name: id,
+    start_time_unix_nano: start,
+  })
+  const rows = nativeSpans([
+    call("invalid", "not-a-time"),
+    call("late", "2026-10-16T14:36:12.021429Z"),
+    call("second", "1792161372021374002"),
+    call("first", "1792161372021374001"),
+    call("same", "2026-10-16T22:36:12.021374001+08:00"),
+  ])
+  const stats = await run(rows)
+  assert.equal(stats.timed, 4)
+  assert.deepEqual(stats.sequence, [1, 2, 3, 4])
+  assert.deepEqual(
+    stats.sequence.map((ref) => rows[ref - 1].id),
+    ["first", "same", "second", "late"]
+  )
+})
+
+test("local questions cover supported topics and refuse unknown requests", () => {
+  assert.equal(localTopic("哪些调用最耗时？", "spans"), "latency")
+  assert.equal(localTopic("Which steps failed?", "spans"), "errors")
+  assert.equal(localTopic("トークンの使用量", "traces"), "tokens")
+  assert.equal(localTopic("调用顺序", "spans"), "sequence")
+  assert.equal(localTopic("what caused this?", "traces"), null)
+})
+
+test("type-specific failures use all calls before capping citations and preserve unknown kinds", async () => {
+  const rows = nativeSpans(
+    Array.from({ length: 6 }, (_, i) => ({
+      trace_id: "trace",
+      span_id: String(i + 1),
+      name: i === 5 ? "lookup" : "chat",
+      status_code: i === 5 ? 1 : 2,
+      attributes:
+        i === 5
+          ? {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.call.result": {
+                status: "error",
+                message: "private",
+              },
+            }
+          : { "gen_ai.span.kind": "LLM" },
+    }))
+  )
+  const stats = await run(rows)
+  const ask = (question: string, snapshot = stats) =>
+    answerLocally({
+      question,
+      rows,
+      stats: snapshot,
+      scope: "spans",
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  assert.equal(stats.summary.error_count, 6)
+  assert.deepEqual(ask("Which calls failed?").refs, [1, 2, 3, 4, 5])
+  assert.deepEqual(ask("哪些模型调用失败了？").refs, [1, 2, 3, 4, 5])
+  for (const question of [
+    "Which tool failed?",
+    "哪个工具出错了？",
+    "失敗したツールは？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [6])
+    assert.match(result.text, /"total":1,"measured":1,"errors":1/)
+    assert.equal(result.supported, true)
+  }
+  assert.equal(ask("Did tool [1] fail?").supported, false)
+  const sample = modelRows(rows, stats, "Which tool failed?")
+  assert.equal(sample[0].call_type, "model")
+  assert.equal(sample[5].call_type, "tool")
+  assert.equal(sample[5].status, "error")
+  assert.doesNotMatch(JSON.stringify(sample), /private/)
+  rows[5].callType = "unknown"
+  const unknown = ask("Which tool failed?", await run(rows))
+  assert.equal(unknown.supported, false)
+  assert.deepEqual(unknown.refs, [])
+  assert.match(unknown.text, /unknownCallTypes.*"unknown":1/)
+})
+
+test("duration follow-ups keep a single failed call and never expand an ambiguous reference", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "error", durationMs: 9000 },
+    { ...empty, callType: "model", status: "error", durationMs: 4000 },
+    { ...empty, callType: "tool", status: "ok", durationMs: 100 },
+    { ...empty, callType: "tool", status: "error", durationMs: 2000 },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      previous,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  const tool = ask("Which tool failed?")
+  assert.deepEqual(tool.refs, [4])
+  const all = ask("Which calls failed?")
+  for (const [question, duration] of [
+    ["How many milliseconds did it take?", "2000ms"],
+    ["What was its latency?", "2.00s"],
+    ["它用了多少毫秒？", "2000ms"],
+  ]) {
+    const result = ask(question, tool)
+    assert.deepEqual(result.refs, [4])
+    assert.equal(result.supported, true)
+    assert.ok(result.text.includes('"duration":"' + duration + '"'))
+    for (const previous of [all, undefined]) {
+      const ambiguous = ask(question, previous)
+      assert.equal(ambiguous.supported, false)
+      assert.deepEqual(ambiguous.refs, [])
+      assert.match(ambiguous.text, /ambiguous/)
+    }
+  }
+})
+
+test("a question selecting a failed call resolves its own subject before the previous turn", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "ok", durationMs: 7000 },
+    { ...empty, callType: "tool", status: "ok", durationMs: 4000 },
+    { ...empty, callType: "tool", status: "error", durationMs: 2000 },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      previous,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  const success = ask("Status of [2]?")
+  assert.deepEqual(success.refs, [2])
+  for (const followUp of [
+    "What was its latency?",
+    "What error did it report?",
+    "Which status did it report?",
+    "Did it fail, and what was its latency?",
+    "它失败了吗？",
+    "そのツールは失敗しましたか？",
+  ]) {
+    const result = ask(followUp, success)
+    assert.deepEqual(result.refs, [2], followUp)
+    assert.match(result.text, /4\.00s/)
+  }
+  for (const question of [
+    "Which tool failed and what was its latency?",
+    "Which of the tools failed and what was its latency?",
+    "What one of the available tools failed and how long did it take?",
+    "Which one failed and what was its latency?",
+    "Which failed and how long did it take?",
+    "Identify the failed tool and give its latency.",
+    "The failed tool — what was its latency?",
+    "Which tool failed and how long did it take?",
+    "哪个工具失败了？它的延迟是多少？",
+    "哪几个工具失败了？它们的延迟是多少？",
+    "哪一个工具失败了？它用了多久？",
+    "どのツールが失敗し、その呼び出しの所要時間は？",
+    "失敗したツールはどちらですか？その呼び出しの所要時間は？",
+    "どれが失敗しましたか？それに何秒かかりましたか？",
+  ]) {
+    for (const previous of [success, undefined]) {
+      const result = ask(question, previous)
+      assert.deepEqual(result.refs, [3], question)
+      assert.match(result.text, /2\.00s/)
+      assert.equal(result.supported, true)
+    }
+  }
+  assert.deepEqual(
+    ask("Which of the tools failed and what was its latency? [2]", success)
+      .refs,
+    [2]
+  )
+  const question = "Which of the tools failed and what was its latency?"
+  for (const [failures, refs, supported] of [
+    [[], [], true],
+    [[{ ...rows[2], durationMs: null }], [3], false],
+    [[rows[2], { ...rows[2], id: "other failure" }], [3, 4], true],
+  ] as const) {
+    const sample = [...rows.slice(0, 2), ...failures]
+    const answer = answerLocally({
+      question,
+      rows: sample,
+      stats: await run(sample),
+      scope: "spans",
+      previous: success,
+      t: (key) => key,
+    })
+    assert.deepEqual(answer.refs, refs)
+    assert.equal(answer.supported, supported)
+  }
+})
+
+test("rank before checking status, preserving the winning record even if status is unknown", async () => {
+  const rows: EvidenceRow[] = [
+    {
+      ...empty,
+      callType: "other",
+      status: "error",
+      durationMs: 9000,
+      tokens: 900,
+    },
+    { ...empty, callType: "tool", status: "ok", durationMs: 4000, tokens: 12 },
+    {
+      ...empty,
+      callType: "tool",
+      status: "error",
+      durationMs: 2000,
+      tokens: 8,
+    },
+    { ...empty, callType: "tool", status: "ok", durationMs: 100, tokens: 235 },
+  ]
+  const ask = async (question: string, sample = rows) =>
+    answerLocally({
+      question,
+      rows: sample,
+      scope: "spans",
+      stats: await run(sample),
+      previous: {
+        question: "Status of [3]?",
+        topic: null,
+        refs: [3],
+        text: "",
+      },
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  for (const [question, ref] of [
+    ["Which tool was slowest and did it fail?", 2],
+    ["Did the slowest tool fail?", 2],
+    ["Which tool took the longest and did it succeed?", 2],
+    ["Which tool used the most tokens and did it fail?", 4],
+    ["哪个工具耗时最长？它失败了吗？", 2],
+    ["消耗 Token 最多的工具有没有报错？", 4],
+    ["最も遅いツールは失敗しましたか？", 2],
+    ["トークンを最も多く使ったツールは失敗しましたか？", 4],
+  ] as const) {
+    const answer = await ask(question)
+    assert.deepEqual(answer.refs, [ref], question)
+    assert.match(answer.text, /status\.ok/)
+    assert.equal(answer.supported, true)
+  }
+  const question = "Which tool was slowest and did it fail?"
+  const unknown = await ask(
+    question,
+    rows.map((r, i) => (i === 1 ? { ...r, status: "unknown" } : r))
+  )
+  assert.deepEqual(unknown.refs, [2])
+  assert.equal(unknown.supported, false)
+  const missing = await ask(
+    question,
+    rows.map((r) => ({ ...r, durationMs: null }))
+  )
+  assert.deepEqual(missing.refs, [])
+  assert.equal(missing.supported, false)
+  const tie = await ask(question, [
+    ...rows,
+    { ...rows[1], id: "tie", status: "error" },
+  ])
+  assert.deepEqual(tie.refs, [])
+  assert.equal(tie.supported, false)
+  assert.deepEqual((await ask("Which failed tool was slowest?")).refs, [3])
+  for (const question of [
+    "Did the slowest tool succeed?",
+    "最慢的工具成功了吗？",
+    "最も遅いツールは成功しましたか？",
+  ]) {
+    const answer = await ask(question, [
+      ...rows,
+      { ...rows[2], durationMs: 8000 },
+    ])
+    assert.deepEqual(answer.refs, [5], question)
+    assert.match(answer.text, /status\.error/)
+  }
+  const moreFailures = [
+    ...rows,
+    { ...rows[2], id: "later", durationMs: 3000, tokens: 5 },
+  ]
+  assert.deepEqual(
+    (await ask("Which failed tool was slowest?", moreFailures)).refs,
+    [5]
+  )
+  assert.deepEqual(
+    (await ask("Which failed tool used the most tokens?", moreFailures)).refs,
+    [3]
+  )
+  assert.deepEqual(
+    (await ask("Which tool failed and how long did it take?")).refs,
+    [3]
+  )
+})
+
+test("successful rankings use explicit statuses before the citation and model sample limits", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "tool",
+    status: i < 5 ? "unknown" : "error",
+    durationMs: 2000,
+    tokens: 50,
+  }))
+  Object.assign(rows[5], { callType: "model", status: "ok" })
+  Object.assign(rows[106], { status: "ok", durationMs: 1500, tokens: 0 })
+  Object.assign(rows[110], { status: "ok", durationMs: 0, tokens: 25 })
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({ question, rows, stats, scope: "spans", t: (k) => k })
+  for (const [question, ref] of [
+    ["Which successful tool was slowest?", 107],
+    ["Which tool that succeeded took the longest?", 107],
+    ["成功的工具里哪个最慢？", 107],
+    ["成功したツールで最も遅いのは？", 107],
+    ["Which successful tool used the most tokens?", 111],
+    ["成功的工具调用中，哪个消耗 Token 最多？", 111],
+    ["成功したツールでトークンを最も多く使ったのは？", 111],
+  ] as const) {
+    const answer = ask(question)
+    assert.equal(answer.supported, true, question)
+    assert.deepEqual(answer.refs, [ref], question)
+    const sample = modelRows(rows, stats, question)
+    assert.equal(sample.length, 100)
+    assert.equal(sample.find((r) => r.ref === ref)?.status, "ok", question)
+  }
+  for (const subset of [rows.slice(0, 105), [...rows, rows[106]]]) {
+    const answer = answerLocally({
+      question: "Which successful tool was slowest?",
+      rows: subset,
+      stats: await run(subset),
+      scope: "spans",
+      t: (k) => k,
+    })
+    assert.equal(answer.supported, false)
+    assert.deepEqual(answer.refs, [])
+  }
+})
+
+test("media and outcome criteria select the same calls before limiting citations or sampling", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    status: i < 5 ? "ok" : "error",
+    callType: "tool",
+    media: i < 5 ? ["image"] : undefined,
+  }))
+  Object.assign(rows[5], { media: ["image"], callType: "model" })
+  Object.assign(rows[7], { media: ["audio"] })
+  Object.assign(rows[108], { media: ["image"], status: "unknown" })
+  Object.assign(rows[111], { media: ["image"] })
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  for (const question of [
+    "Which tool calls with images failed?",
+    "哪些带图片的工具调用失败了？",
+    "画像付きのツール呼び出しのうち失敗したのは？",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(answer.refs, [112], question)
+    assert.equal(answer.supported, true)
+    assert.match(answer.text, /"matched":1/)
+    assert.match(answer.text, /status.error/)
+    assert.equal(
+      modelRows(rows, stats, question).find((r) => r.ref === 112)?.status,
+      "error"
+    )
+  }
+  assert.deepEqual(
+    ask("Which tool calls with images succeeded?").refs,
+    [1, 2, 3, 4, 5]
+  )
+  assert.deepEqual(ask("哪些带附件的工具调用失败了？").refs, [8, 112])
+  assert.deepEqual(
+    ask("Which tools with images or audio failed?").refs,
+    [8, 112]
+  )
+  for (const q of [
+    "Which tool calls with videos failed?",
+    "Which failed tool with images was slowest?",
+    "Which tool calls with images succeeded or failed?",
+    "Which tool calls with images did not fail?",
+    "Which tool calls with images didn't fail?",
+    "Which tools with audio weren’t successful?",
+    "Which tools handled images without errors?",
+    "哪些带图片的工具调用没有失败？",
+    "哪些带图片的工具调用未成功？",
+    "画像付きのツール呼び出しのうち失敗しなかったのは？",
+    "画像付きのツール呼び出しのうち成功していないのは？",
+  ]) {
+    const missing = ask(q)
+    assert.deepEqual(missing.refs, [], q)
+    assert.equal(missing.supported, false, q)
+  }
+})
+
+test("failed Skill reads stay separate from successful loads and unrelated tool failures", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "tool",
+    status: i === 1 ? "ok" : "error",
+    skill: i === 1 ? "code-review" : null,
+    failedSkillRead: i === 106,
+  }))
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({ question, rows, stats, scope: "spans", t: (key) => key })
+  for (const question of [
+    "Which SKILL.md read failed?",
+    "哪个技能文件读取失败？",
+    "SKILL.md の読み取りに失敗したのは？",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(answer.refs, [107], question)
+    assert.equal(answer.supported, true)
+    const sample = modelRows(rows, stats, question)
+    assert.equal(sample.find((r) => r.ref === 107)?.status, "error")
+    assert.doesNotMatch(JSON.stringify(sample), /failedSkillRead/)
+  }
+  assert.deepEqual(ask("Which skills were loaded?").refs, [2])
+  assert.equal(stats.summary.skill_count, 1)
+  const noReads = rows.slice(0, 10)
+  const none = answerLocally({
+    question: "Which SKILL.md read failed?",
+    scope: "spans",
+    rows: noReads,
+    stats: await run(noReads),
+    t: (key) => key,
+  })
+  assert.deepEqual(none.refs, [])
+  assert.equal(none.supported, false)
+})
+
+test("success context alone does not turn a failure lookup into a comparison", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "ok", durationMs: 3000 },
+    { ...empty, callType: "tool", status: "error", durationMs: 2000 },
+  ]
+  const stats = await run(rows)
+  for (const question of [
+    "根调用正常，哪些工具报错了？",
+    "根调用正常，哪些工具报错了？平均耗时是多少？",
+    "The root succeeded. Which tools failed?",
+    "ルートは成功。失敗したツールは？",
+  ]) {
+    const result = answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      t: (key) => key,
+    })
+    assert.equal(result.topic, "errors", question)
+    assert.deepEqual(result.refs, [2])
+    assert.equal(result.supported, true)
+  }
+  for (const question of [
+    "Compare latency for successful and failed records",
+    "Were failed calls slower than successful calls?",
+    "Mean duration of successful and failed calls?",
+    "对比成功和失败的平均耗时",
+    "成功和失败调用哪个更慢？",
+    "成功と失敗の平均所要時間を比較",
+  ]) {
+    assert.equal(localTopic(question, "spans"), "compare", question)
+  }
+})
+
+test("combined tool and model questions exclude root, other and unknown calls", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "error", durationMs: 9000 },
+    { ...empty, callType: "model", status: "error", durationMs: 2000 },
+    { ...empty, callType: "tool", status: "error", durationMs: 3000 },
+    { ...empty, callType: "unknown", status: "error", durationMs: 8000 },
+    { ...empty, callType: "model", status: "ok" },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, scope: "spans" | "session" = "spans") =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope,
+      t: (key, v) => key + JSON.stringify(v),
+    })
+  for (const question of [
+    "Which tool and model calls failed?",
+    "哪些工具和模型调用失败了？",
+    "失敗したツールとモデルは？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [2, 3])
+    assert.match(result.text, /"total":3,"measured":3,"errors":2/)
+    assert.match(result.text, /unknownCallTypes.*"unknown":1/)
+    assert.equal(ask(question, "session").supported, false)
+  }
+  assert.deepEqual(ask("Which tools and LLMs were slowest?").refs, [3, 2])
+  assert.equal(ask("Did tool or model [1] fail?").supported, false)
+  assert.equal(ask("Did tool or model [2] fail?").supported, true)
+  assert.deepEqual(ask("Which calls failed?").refs, [1, 2, 3, 4])
+})
+
+test("typed rankings use matching measurements before the citation limit", async () => {
+  const rows: EvidenceRow[] = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      ...empty,
+      callType: "other" as const,
+      durationMs: 9000 + i,
+      tokens: 900 + i,
+    })),
+    { ...empty, callType: "tool", durationMs: 0 },
+    { ...empty, callType: "model", durationMs: 7000, tokens: 20 },
+    { ...empty, callType: "tool", durationMs: 2000, tokens: 80 },
+    { ...empty, callType: "model", tokens: 0 },
+    { ...empty, callType: "unknown", durationMs: 8000, tokens: 500 },
+    { ...empty, callType: "tool" },
+    { ...empty, callType: "model" },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      previous,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  assert.deepEqual(ask("Which calls were slowest?").refs, [5, 4, 3, 2, 1])
+  const tools = ask("Which tool was slowest?")
+  assert.deepEqual(tools.refs, [8, 6])
+  assert.match(tools.text, /"measured":2,"total":3/)
+  assert.match(tools.text, /"p95":"2.00s","mean":"1.00s"/)
+  assert.match(tools.text, /unknownCallTypes.*"unknown":1/)
+  const models = ask("Which model used the most tokens?")
+  assert.deepEqual(models.refs, [7, 9])
+  assert.match(models.text, /"measured":2,"total":3/)
+  assert.match(models.text, /unknownCallTypes.*"unknown":1/)
+  assert.deepEqual(ask("哪个模型耗时最长？").refs, [7])
+  assert.deepEqual(ask("ツールのトークン数は？").refs, [8])
+  assert.deepEqual(ask("How long did tool [8] take?").refs, [8])
+  assert.equal(ask("Tokens for LLM [9]?").supported, true)
+  for (const question of [
+    "How long did tool [7] take?",
+    "Tokens for model [8]?",
+    "Status of tool [7]?",
+    "Details for model [10]",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(answer.refs, [])
+    assert.equal(answer.supported, false)
+    assert.match(answer.text, /callTypeMismatch/)
+  }
+  assert.equal(
+    ask("Was it a slow tool?", ask("Slowest model?")).supported,
+    false
+  )
+})
+
+test("comparison, order, overview and evidence use the same typed calls", async () => {
+  const event = {
+    ...empty,
+    startMs: 0,
+    media: ["audio" as const],
+    skill: "review",
+  }
+  const rows: EvidenceRow[] = [
+    { ...event, callType: "model", status: "error", durationMs: 9000 },
+    { ...event, callType: "tool", status: "error", durationMs: 150 },
+    { ...event, callType: "tool", status: "ok", durationMs: 200 },
+    { ...event, callType: "unknown", status: "ok", durationMs: 7000 },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({
+      question,
+      scope: "spans",
+      rows,
+      stats,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  const comparison = ask("Compare successful and failed tool calls")
+  assert.deepEqual(comparison.refs, [2, 3])
+  assert.match(
+    comparison.text,
+    /"ok":1,"failed":1,"okMean":"200ms","failedMean":"150ms"/
+  )
+  const missing = ask("Compare successful and failed models")
+  assert.equal(missing.supported, false)
+  assert.deepEqual(missing.refs, [])
+  assert.deepEqual(ask("工具调用顺序").refs, [2, 3])
+  assert.deepEqual(ask("Which model calls read a skill?").refs, [1])
+  assert.match(ask("Tool call overview").text, /"p95":"200ms","mean":"175ms"/)
+  const audio = ask("Which tool calls have audio?")
+  assert.deepEqual(audio.refs, [2, 3])
+  assert.match(audio.text, /"matched":2/)
+  assert.match(audio.text, /unknownCallTypes.*"unknown":1/)
+})
+
+test("unmeasured calls never borrow another type's metrics", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "tool" },
+    { ...empty, callType: "model", durationMs: 100, tokens: 70 },
+    { ...empty, durationMs: 500, tokens: 90 },
+  ]
+  const stats = await run(rows)
+  for (const question of ["Slowest tool?", "Tool tokens?"]) {
+    for (const scope of ["spans", "traces", "session"] as const) {
+      const answer = answerLocally({
+        question,
+        scope,
+        rows,
+        stats,
+        t: (key) => key,
+      })
+      assert.equal(answer.supported, false)
+      assert.deepEqual(answer.refs, [])
+      if (scope === "spans") assert.match(answer.text, /unknownCallTypes/)
+    }
+  }
+})
+
+test("long model samples retain the requested type's extremes and original refs", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "other",
+    durationMs: 6000,
+    tokens: 400,
+  }))
+  Object.assign(rows[106], { callType: "tool", durationMs: 100, tokens: null })
+  Object.assign(rows[107], { callType: "model", durationMs: null, tokens: 0 })
+  for (const i of [1, 2, 3, 4, 5, 111]) rows[i].media = ["audio"]
+  rows[111].callType = "tool"
+  const stats = await run(rows)
+  for (const [question, ref] of [
+    ["Which tool was slowest?", 107],
+    ["Which model used the most tokens?", 108],
+    ["Which tool calls have audio?", 112],
+  ] as const) {
+    const sample = modelRows(rows, stats, question, [], "spans")
+    assert.equal(sample.length, 100)
+    assert.ok(sample.some((row) => row.ref === ref))
+  }
+  assert.equal(stats.summary.duration_count, 119)
+  assert.equal(stats.summary.tokens_count, 119)
+})
+
+test("requested media and tool errors survive unrelated early matches in a 100-row model sample", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i + 1),
+    status: "error",
+    callType: i === 110 ? "tool" : "model",
+    media: i >= 1 && i <= 5 ? ["image"] : i === 106 ? ["audio"] : undefined,
+  }))
+  const stats = await run(rows)
+  assert.deepEqual(stats.media, [2, 3, 4, 5, 6])
+  const question = "Which call included audio?"
+  const answer = answerLocally({
+    question,
+    rows,
+    stats,
+    scope: "spans",
+    t: (k) => k,
+  })
+  assert.deepEqual(answer.refs, [107])
+  for (const prompt of [
+    question,
+    "哪些调用包含图片或音频？",
+    "音声のある呼び出しは？",
+  ]) {
+    const sample = modelRows(rows, stats, prompt)
+    assert.equal(sample.length, 100)
+    assert.deepEqual(sample.find((r) => r.ref === 107)?.media, ["audio"])
+  }
+  for (const prompt of [
+    "Which tool failed?",
+    "Which tool and model calls failed?",
+  ]) {
+    const tools = modelRows(rows, stats, prompt)
+    assert.equal(tools.length, 100)
+    assert.equal(tools.find((r) => r.ref === 111)?.call_type, "tool")
+  }
+})
+
+test("session status, latency cohorts and follow-ups do not conflate unknown and zero", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, id: "a", durationMs: 6000, startMs: 0, status: "error" },
+    { ...empty, id: "b", durationMs: 92000, startMs: 10 },
+    {
+      ...empty,
+      id: "c",
+      durationMs: 1000,
+      startMs: 20,
+      tokens: 0,
+      status: "ok",
+    },
+    { ...empty, id: "d", startMs: 30, status: "ok" },
+    { ...empty, id: "e", durationMs: 3000, startMs: 40, status: "ok" },
+  ]
+  const stats = await run(rows)
+  assert.equal(stats.okMean, 2000)
+  assert.equal(stats.errorMean, 6000)
+  assert.deepEqual(stats.recovery, [1, 3])
+  assert.deepEqual(stats.compare, [1, 5, 3])
+  assert.equal(stats.okMeasured, 2)
+  assert.equal(stats.errorMeasured, 1)
+  const scope = "session" as const
+  const t = (key: string, args?: Record<string, unknown>) =>
+    key + JSON.stringify(args ?? {})
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({ question, rows, scope, stats, previous, t })
+  const failure = ask("哪一轮失败了？")
+  assert.deepEqual(failure.refs, [1])
+  const follow = ask("它耗时多久？", failure)
+  assert.deepEqual(follow.refs, [1])
+  assert.match(follow.text, /6.00s/)
+  assert.equal(ask("它用了多少 Token？", failure).supported, false)
+  const zero = ask("第 3 轮用了多少 Token？")
+  assert.equal(zero.supported, true)
+  assert.match(zero.text, /"tokens":"0"/)
+  assert.deepEqual(ask("Which turn recovered after failure?").refs, [1, 3])
+  assert.deepEqual(ask("3ターン目の所要時間は？").refs, [3])
+  assert.deepEqual(
+    ask("How long did it take?", ask("Which were slow?")).refs,
+    []
+  )
+  assert.equal(ask("第 21 轮耗时？").supported, false)
+  assert.equal(ask("[3] 的结论正确吗？").supported, false)
+  assert.equal(ask("第 2 轮的状态如何？").supported, false)
+  assert.equal(ask("比较第 1 轮与 [2] 的耗时").supported, false)
+  assert.deepEqual(ask("第 3 轮 [3] 的状态如何？").refs, [3])
+})
+
+test("unknown status, missing times and equal starts do not establish recovery", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, id: "p", startMs: 12, status: "error", durationMs: 30 },
+    { ...empty, id: "q", startMs: 12, status: "ok" },
+    { ...empty, id: "r", durationMs: 1 },
+  ]
+  const stats = await run(rows)
+  assert.deepEqual(stats.recovery, [])
+  assert.ok(!topics(rows, "session").includes("compare"))
+  const result = answerLocally({
+    question: "对比成功和失败的平均耗时",
+    scope: "session",
+    rows,
+    stats,
+    t: (k) => k,
+  })
+  assert.equal(result.supported, false)
+  assert.deepEqual(result.refs, [])
+})
+
+test("500-call sample retains cited late rows, skills, media and previous anchors", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 500 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    startMs: i,
+  }))
+  rows[425].skill = "check"
+  rows[426].media = ["document", "video"]
+  const stats = await run(rows)
+  assert.deepEqual(stats.media, [427])
+  assert.deepEqual(stats.skills, [426])
+  assert.equal(stats.summary.media_count, 1)
+  const sample = modelRows(rows, stats, "[450] and [460]", [439])
+  assert.equal(sample.length, 100)
+  for (const ref of [426, 427, 439, 450, 460, 500])
+    assert.ok(sample.some((r) => r.ref === ref))
+  assert.ok(!topics(rows, "spans").includes("latency"))
+  assert.equal(localTopic("读取了哪些技能？", "spans"), "skills")
+  assert.equal(localTopic("Where was the PDF attached?", "spans"), "media")
+  assert.equal(
+    localTopic("Compare failed and successful calls", "spans"),
+    "compare"
+  )
+  assert.equal(localTopic("どの呼び出しに画像がありますか？", "spans"), "media")
+})
+
+test("sparse session follow-ups keep original neighbors and measured P95", async () => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    startMs: i * 20,
+    durationMs: i + 1,
+  }))
+  const sample = modelRows(
+    rows,
+    await run(rows),
+    "After turn 275?",
+    [350],
+    "session"
+  )
+  assert.equal(sample.length, 100)
+  assert.deepEqual(
+    sample.filter((r) => r.ref >= 274 && r.ref <= 351).map((r) => r.ref),
+    [274, 275, 276, 349, 350, 351]
+  )
+  assert.ok(sample.some((r) => r.ref === 475 && r.duration_ms === 475))
+})
+
+test("explicit late session turns in all supported languages keep both neighbors", async () => {
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i + 1),
+    startMs: i,
+    durationMs: i + 1,
+  }))
+  const stats = await run(rows)
+  for (const question of [
+    "110ターン目の所要時間は？",
+    "第 110 轮耗时？",
+    "Duration of turn #110?",
+    "Latency of [110]?",
+  ]) {
+    const local = answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "session",
+      t: (key) => key,
+    })
+    assert.deepEqual(local.refs, [110])
+    const sample = modelRows(rows, stats, question, [], "session")
+    assert.equal(sample.length, 100)
+    assert.deepEqual(
+      sample.filter((r) => r.ref >= 109 && r.ref <= 111).map((r) => r.ref),
+      [109, 110, 111]
+    )
+  }
+})
+
+test("type-specific media questions and causal follow-ups stay within the evidence", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, id: "image", media: ["image"] },
+    { ...empty, id: "audio", media: ["audio", "document"], status: "error" },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({ question, rows, stats, scope: "spans", t: (key) => key })
+  assert.deepEqual(ask("哪些调用有音频？").refs, [2])
+  assert.deepEqual(ask("which calls contain photos?").refs, [1])
+  assert.equal(ask("動画はありますか？").supported, false)
+  assert.equal(ask("为什么失败了？").supported, false)
+  assert.equal(ask("为什么 [2] 失败了？").supported, false)
+  assert.equal(ask("调用 [1] 有 PDF 吗？").supported, false)
+  assert.equal(ask("[1] のスキルは？").supported, false)
+  assert.deepEqual(ask("Compare the latency of [1] and [2]").refs, [])
+})

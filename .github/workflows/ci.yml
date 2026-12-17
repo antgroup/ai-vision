@@ -35,16 +35,12 @@ on:
         description: SDK Docker acceptance coverage selected from the previous release
         type: string
         default: full
-      sdk_use_data_backend:
-        description: Require the candidate data-backend for SDK acceptance
+      require_candidate_images:
+        description: Require the verified platform images from this release attempt
         type: boolean
         default: false
       public_platform_images:
         description: Pinned public candidate images from the current release attempt
-        type: string
-        default: ''
-      public_deploy_images:
-        description: Exact candidate images including the data-backend mirror for strict deployment
         type: string
         default: ''
       tier:
@@ -84,10 +80,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require candidate deployment images for the Daily SDK matrix
-        if: inputs.sdk_use_data_backend && !inputs.public_deploy_images
+      - name: Require candidate images for release qualification
+        if: inputs.require_candidate_images && !inputs.public_platform_images
         run: |
-          echo '::error::Daily SDK acceptance requires the candidate deployment images.'
+          echo '::error::Release qualification requires the verified candidate images.'
           exit 1
       - id: plan
         env:
@@ -144,7 +140,6 @@ jobs:
     uses: ./.github/workflows/framework-e2e.yml
     with:
       browser_only: ${{ inputs.browser_only == true }}
-      sdk_candidate_images: ${{ inputs.sdk_use_data_backend && inputs.public_deploy_images || '' }}
       sdk_coverage: ${{ needs.scope.outputs.tier == 'daily' && inputs.sdk_coverage || 'full' }}
       public_platform_images: ${{ inputs.public_platform_images }}
       tier: ${{ needs.scope.outputs.tier }}
@@ -243,7 +238,7 @@ jobs:
     if: needs.scope.outputs.deployment == 'true'
     uses: ./.github/workflows/seekdb-deploy-smoke.yml
     with:
-      public_platform_images: ${{ inputs.public_deploy_images }}
+      public_platform_images: ${{ inputs.public_platform_images }}
 
   ci-gate:
     name: ${{ inputs.profile == 'integration' && 'Integration plan guard' || 'ci-gate' }}

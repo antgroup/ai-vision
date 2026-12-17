@@ -63,16 +63,25 @@ function canonicalUsageSummary(
 
 const MODEL_OBSERVATION_KINDS = new Set(["GENERATION", "EMBEDDING"])
 const NATIVE_DECISION_TYPES = new Set(["model_routing", "tool_approval"])
+const SDK_MODEL_KEYS = ["langfuse.observation.model.name", "llm.model_name"]
 const DECISION_MODEL_KEYS = [
   "gen_ai.request.model",
   "gen_ai.response.model",
-  "langfuse.observation.model.name",
-  "llm.model_name",
+  ...SDK_MODEL_KEYS,
   "agentic.decision.model",
 ]
 
 function attrText(value: unknown): string {
   return typeof value === "string" ? value.trim() : ""
+}
+
+/** SDK aliases in observations.py order, after the standard model fields. */
+export function resolveNativeSdkModel(attrs: Record<string, unknown>) {
+  for (const key of SDK_MODEL_KEYS) {
+    const model = attrText(attrs[key])
+    if (model && model.toLowerCase() !== "unknown") return model
+  }
+  return null
 }
 
 function attrObject(rawValue: unknown): Record<string, unknown> {
@@ -92,6 +101,28 @@ function attrObject(rawValue: unknown): Record<string, unknown> {
 function normalizeParentSpanId(value: unknown): string | null {
   const parent = attrText(value)
   return parent && !/^0+$/.test(parent) ? parent : null
+}
+
+// Match observations.py: a policy decision or a wrapper with descendant
+// totals is not a model call. A directly measured zero is still evidence.
+export function resolveNativeDecisionModel(
+  attrs: Record<string, unknown>,
+  usage: ReportedSpanUsage,
+  kind: string
+): string | null {
+  if (
+    (kind !== "SPAN" && kind !== "DECISION") ||
+    !NATIVE_DECISION_TYPES.has(attrText(attrs["agentic.decision.type"])) ||
+    (usage.inputTokens === null &&
+      usage.outputTokens === null &&
+      usage.totalTokens === null)
+  )
+    return null
+  for (const key of DECISION_MODEL_KEYS) {
+    const model = attrText(attrs[key])
+    if (model) return model
+  }
+  return null
 }
 
 function isLegacyModelCallSpan(
@@ -115,19 +146,9 @@ function isLegacyModelCallSpan(
   if (kind === "LLM") kind = "GENERATION"
   else if (kind === "CHAT") kind = "AGENT"
 
-  if (MODEL_OBSERVATION_KINDS.has(kind)) return true
-
-  // Match backend observations.py: only explicit model-backed native decisions
-  // are calls; policy decisions, ordinary spans, and unattributed rollups
-  // are not promoted to model calls.
-  const decisionType = attrText(attrs["agentic.decision.type"])
   return (
-    (kind === "SPAN" || kind === "DECISION") &&
-    NATIVE_DECISION_TYPES.has(decisionType) &&
-    (usage.inputTokens !== null ||
-      usage.outputTokens !== null ||
-      usage.totalTokens !== null) &&
-    DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
+    MODEL_OBSERVATION_KINDS.has(kind) ||
+    resolveNativeDecisionModel(attrs, usage, kind) !== null
   )
 }
 
@@ -219,6 +240,16 @@ export function getLegacyTraceDetailUsageSummary(
     modelCalls: reported.length,
     unknownReason: hasNestedCalls ? "ambiguous_nested_generations" : null,
   }
+}
+
+/** Session rows can predate canonical usage. An explicit unknown in the
+ * current contract takes precedence over legacy fields, including zeroes. */
+export function getSessionTurnTokens(trace: NativeTraceListItem) {
+  if (trace.usage)
+    return getCanonicalTraceUsageSummary(trace)?.totalTokens ?? null
+  return measurementNumber(
+    trace.total_tokens ?? trace["attributes.gen_ai.usage.total_tokens"]
+  )
 }
 
 export function getTraceListUsageSummary(

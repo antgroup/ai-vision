@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from .adapters.langfuse_v3 import LangfuseImportAdapter
 from .contracts import TelemetryImportAdapter, UnsupportedSourceTypeError
@@ -60,6 +61,10 @@ default_registry = build_default_registry()
 
 def get_adapter(source_type: str) -> TelemetryImportAdapter:
     return default_registry.get(source_type)
+
+
+def get_default_registry() -> TelemetryImportAdapterRegistry:
+    return default_registry
 
 
 def create_source_http_client(

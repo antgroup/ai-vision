@@ -104,6 +104,9 @@ test("one session view control switches every turn IO while preserving typed str
     },
     "@/components/ui/button": { Button: shellButton },
     "@/components/ui/badge": { Badge: shellBadge },
+    "@/components/traces/assistant/TraceAssistant": {
+      TraceListWorkspace: passthrough,
+    },
     "@/components/ui/tooltip": {
       Tooltip: passthrough,
       TooltipTrigger: passthrough,

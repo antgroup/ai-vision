@@ -46,7 +46,7 @@ PR 按改动路径选择 Linux 基础检查，包括版本和 release PR。集�
 2. 发起手动候选前，确认所选源码通过基础 CI。工作流构建插件及配套普通 CLI。
 3. 在 Linux amd64／arm64 构建器上构建变化的自有镜像，或验证从已发布 Release 复用的两个架构。记录实际构建身份和 digest，使用唯一候选 tag。
 4. 生成带校验和的 CLI／制品、`release-manifest.json` 和两份固定变量文件。manifest 绑定 `source_repository`、`release_tag`、`product_version`、源码 SHA 和原始 build ID。
-5. 验证五个公开候选镜像引用均可匿名读取。Daily 的 SDK 矩阵直接部署本次候选的 data-backend 镜像，并在写入数据前核对运行容器的镜像 ID。浏览器、诊断和原生插件源码测试沿用各自的精度测试镜像。制品验收使用打包后的 Linux amd64 CLI 和准确发布镜像，分别部署 OceanBase CE 和 seekdb，验证健康、认证、OTLP 写入和 API 回读（含原生记忆操作）、重新部署后的数据持久性、镜像身份及清理。
+5. 验证五个公开候选镜像引用均可匿名读取。SDK、浏览器、诊断和原生 Agent 测试使用同一份候选清单，在写入数据前核对运行容器的镜像 ID，验证当前后端源码与候选 data-backend 镜像的兼容性。制品验收使用打包后的 Linux amd64 CLI 和准确发布镜像，分别部署 OceanBase CE 和 seekdb，验证健康、认证、OTLP 写入和 API 回读（含原生记忆操作）、重新部署后的数据持久性、镜像身份及清理。
 6. 将准确的制品大小、哈希及两份脱敏后的成功 smoke 回执冻结到 `candidate-acceptance.json`。包含个人版的运行还会验收双架构制品，并在最终验收记录中加入回执。仅构建候选的运行在验收后结束。
 7. 发布时，校验候选来源及当前远端状态，为五个公开镜像添加版本标签，再发布带版本号的 Release。下载并比较实际附件字节后移动滚动标签。正式版和 RC 另需已审阅的说明和受保护审批。
 
@@ -125,7 +125,7 @@ Agent 测试由独立手动工作流 [Intel macOS Docker](../../../.github/workf
 待工作流进入默认分支后，从候选源码检出目录执行。将 `SOURCE_REF` 设为指向清单中
 `source_sha` 的分支或标签，将 `MANIFEST` 设为 **Release images** 工作流中已核验的候选
 `release-manifest.json`。传入完整清单后，工作流会核对清单记录的源码 SHA 与实际检出提交，
-并生成与正式 CI 相同的源码测试镜像列表，其中包含按摘要固定的 SigNoz 精度 fixture。
+并使用与正式 CI 相同的固定镜像，包括已核验的 data-backend 镜像。
 
 ```bash
 SOURCE_REF=...
@@ -236,7 +236,7 @@ aiv logs --namespace aivision -n 80 backend
 
 默认复用基线是最近发布的带版本号产品 Release，`reuse_release` 可明确指定。CI 校验 manifest、校验和和源码 tag。构建上下文未变时可保留镜像 digest 与真实原始身份；元数据缺失或输入改变时重新构建。`force_rebuild=true` 用于刷新构建／基础镜像。源码测试和部署验收结论始终重新获取。
 
-源码检查独立于发布准备。缺少 SigNoz 配置或镜像仓库权限会阻止制品生产，源码回归仍运行。源码 fixture 的 SigNoz v1 回读不等于候选的原生 Langfuse v1 回读。
+发布流程中的源码检查依赖镜像仓库校验任务输出的候选镜像列表。如果准备或校验失败，先修复对应步骤再重新验收。制品部署冒烟测试会在不挂载源码的环境下单独验证 Langfuse v1 回读。
 
 候选验收失败后使用 **Re-run all jobs**，确保 CLI、镜像和检查属于同一 attempt。Daily 保留快照日期及修订号。已接受内容改变时使用下一个修订号。失败后唯一候选镜像 tag 可能保留。
 

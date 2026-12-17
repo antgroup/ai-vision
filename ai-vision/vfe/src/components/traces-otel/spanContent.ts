@@ -22,7 +22,7 @@ export interface RecordedChange {
 export type SpanContentModel =
   | {
       kind: "conversation"
-      user: ContentMessage & { content: unknown }
+      user: (ContentMessage & { content: unknown }) | null
       inputHistory: ContentMessage[]
       latestOutput: ContentMessage | null
       outputHistory: ContentMessage[]
@@ -406,7 +406,6 @@ export function resolveSpanContent(
     { id: span.span_id, name: span.name, attributes: attrs, input },
   ])[0]
   const user = source?.messages.at(-1)
-  if (!user) return null
   const inputs = sequence(input) ?? []
   // A derived message array can differ from its original source. Only attach
   // indices/history when the displayed payload itself carries the same user.
@@ -414,28 +413,34 @@ export function resolveSpanContent(
     { id: span.span_id, name: span.name, input },
   ])[0]?.messages.at(-1)
   if (
-    !displayed ||
-    !Object.hasOwn(inputs, user.index) ||
-    displayed.index !== user.index ||
-    JSON.stringify(displayed.content) !== JSON.stringify(user.content)
+    user &&
+    (!displayed ||
+      !Object.hasOwn(inputs, user.index) ||
+      displayed.index !== user.index ||
+      JSON.stringify(displayed.content) !== JSON.stringify(user.content))
   )
     return null
   const candidateOutputs = sequence(output)
   const outputs =
-    candidateOutputs && isRecordedMessageSequence(candidateOutputs)
+    candidateOutputs && isOutputMessageSequence(candidateOutputs)
       ? candidateOutputs
       : null
+  if (!user && !outputs?.length) return null
   const latest = outputs?.at(-1)
   return {
     kind: "conversation",
-    user: {
-      index: user.index,
-      content: user.content,
-      value: inputs[user.index],
-    },
-    inputHistory: inputs.flatMap((value, index) =>
-      index === user.index ? [] : [{ index, value }]
-    ),
+    user: user
+      ? {
+          index: user.index,
+          content: user.content,
+          value: inputs[user.index],
+        }
+      : null,
+    inputHistory: user
+      ? inputs.flatMap((value, index) =>
+          index === user.index ? [] : [{ index, value }]
+        )
+      : [],
     latestOutput: outputs?.length
       ? { index: outputs.length - 1, value: latest }
       : output !== undefined
@@ -463,6 +468,24 @@ function messageBody(value: Record<string, unknown>) {
       : value
 }
 
+function emptyMessageContent(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  )
+}
+
+function hasMessageParts(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    value !== "" &&
+    (!Array.isArray(value) || value.length > 0)
+  )
+}
+
 /** Extract presentation content while leaving the full message available on expansion. */
 export function messageContent(
   value: unknown,
@@ -470,9 +493,12 @@ export function messageContent(
 ): unknown {
   if (!record(value)) return value
   const message = messageBody(value)
-  const content = Object.hasOwn(message, "content")
-    ? message.content
-    : message.parts
+  const hasContent = Object.hasOwn(message, "content")
+  const content = !hasContent
+    ? message.parts
+    : emptyMessageContent(message.content) && hasMessageParts(message.parts)
+      ? message.parts
+      : message.content
   const calls =
     message.tool_calls ??
     (record(message.additional_kwargs)
@@ -483,11 +509,122 @@ export function messageContent(
   return content === undefined ? value : content
 }
 
+function recordedText(value: unknown): string | null {
+  if (typeof value === "string") return value
+  const parts = record(value) ? [value] : Array.isArray(value) ? value : null
+  if (!parts?.length) return null
+  const text: string[] = []
+  for (const part of parts) {
+    if (typeof part === "string") {
+      text.push(part)
+      continue
+    }
+    if (!record(part)) continue
+    const kind = part.type
+    if (
+      kind !== undefined &&
+      kind !== null &&
+      !["text", "input_text", "output_text"].includes(String(kind))
+    )
+      continue
+    const body =
+      typeof part.text === "string"
+        ? part.text
+        : typeof part.content === "string"
+          ? part.content
+          : null
+    if (body !== null) text.push(body)
+  }
+  return text.length ? text.join("\n") : null
+}
+
+/** Normalize supported message text with the same content used for presentation. */
+export function messageText(value: unknown): string | null {
+  return recordedText(messageContent(value, { includeToolCalls: false }))
+}
+
+const LANGCHAIN_MESSAGE_ROLES = new Set([
+  "human",
+  "chat",
+  "ai",
+  "tool",
+  "function",
+  "system",
+  "developer",
+  "user",
+  "assistant",
+])
+
+function isEligibleMessageRecord(value: unknown): boolean {
+  if (!record(value)) return false
+  const message = messageBody(value)
+  const type = message.type ?? value.type
+  if (type === undefined || type === null || type === "message") return true
+  return (
+    typeof type === "string" &&
+    LANGCHAIN_MESSAGE_ROLES.has(type.trim().toLowerCase())
+  )
+}
+
+function isOutputMessageSequence(value: readonly unknown[]): boolean {
+  return (
+    isRecordedMessageSequence(value) ||
+    value.some(
+      (item) =>
+        record(item) &&
+        isEligibleMessageRecord(item) &&
+        replyMessageRole(item) !== null &&
+        (messageContent(item) !== item ||
+          typeof messageBody(item).reasoning_content === "string")
+    )
+  )
+}
+
+/** Locate the recorded assistant message that supplied a canonical trace output. */
+export function findAssistantOutputMessage(
+  messages: readonly ContentMessage[],
+  output: unknown
+): ContentMessage | undefined {
+  if (typeof output !== "string") return undefined
+  for (let position = messages.length - 1; position >= 0; position--) {
+    const message = messages[position]
+    if (
+      isEligibleMessageRecord(message.value) &&
+      replyMessageRole(message.value) === "assistant" &&
+      messageText(message.value) === output
+    )
+      return message
+  }
+  return undefined
+}
+
+const PROTOCOL_ROLES = new Set([
+  "system",
+  "developer",
+  "user",
+  "assistant",
+  "tool",
+])
+
+function normalizeMessageRole(role: string): string {
+  const normalized = role.trim().toLowerCase()
+  return PROTOCOL_ROLES.has(normalized) ? normalized : role
+}
+
 /** Known protocol roles share the existing message labels; custom roles stay raw. */
-export function messageRole(value: unknown): string | null {
+function recordedMessageRole(
+  value: unknown,
+  includeNestedRole: boolean
+): string | null {
   if (!record(value)) return null
-  if (typeof value.role === "string") return value.role
-  const message = record(value.data) ? value.data : value
+  const message = messageBody(value)
+  const reportedRole =
+    typeof value.role === "string"
+      ? value.role
+      : includeNestedRole && typeof message.role === "string"
+        ? message.role
+        : null
+  if (reportedRole !== null) return normalizeMessageRole(reportedRole)
   let type = message.type ?? value.type
   if (
     type === "constructor" &&
@@ -499,15 +636,25 @@ export function messageRole(value: unknown): string | null {
     type = value.id.at(-1)
   const roles: Record<string, string> = {
     human: "user",
-    HumanMessage: "user",
+    humanmessage: "user",
     ai: "assistant",
-    AIMessage: "assistant",
+    aimessage: "assistant",
     system: "system",
-    SystemMessage: "system",
+    systemmessage: "system",
     tool: "tool",
-    ToolMessage: "tool",
+    toolmessage: "tool",
   }
-  return typeof type === "string" ? (roles[type] ?? null) : null
+  const normalizedType =
+    typeof type === "string" ? type.trim().toLowerCase() : ""
+  return normalizedType ? (roles[normalizedType] ?? null) : null
+}
+
+export function messageRole(value: unknown): string | null {
+  return recordedMessageRole(value, false)
+}
+
+function replyMessageRole(value: unknown): string | null {
+  return recordedMessageRole(value, true)
 }
 
 export function isRecordedMessageSequence(value: readonly unknown[]): boolean {
