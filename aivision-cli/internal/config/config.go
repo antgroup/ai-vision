@@ -466,8 +466,7 @@ func InstallShellBlock() (string, error) {
 	return rc, nil
 }
 
-// RemoveShellBlock strips the managed block from the rc (used by logout). It is
-// a no-op when the rc or the block is absent.
+// RemoveShellBlock returns the rc path only when it removes this configuration's block.
 func RemoveShellBlock() (string, error) {
 	rc := ShellRCPath()
 	if rc == "" {
@@ -475,14 +474,14 @@ func RemoveShellBlock() (string, error) {
 	}
 	existing, err := os.ReadFile(rc)
 	if os.IsNotExist(err) {
-		return rc, nil
+		return "", nil
 	}
 	if err != nil {
 		return rc, err
 	}
 	updated := replaceBlock(string(existing), "")
 	if updated == string(existing) {
-		return rc, nil
+		return "", nil
 	}
 	if err := os.WriteFile(rc, []byte(updated), 0o644); err != nil {
 		return rc, err
@@ -491,11 +490,14 @@ func RemoveShellBlock() (string, error) {
 }
 
 // replaceBlock swaps the region between the markers (inclusive) with block, or
-// appends block when no markers exist. An empty block removes the region.
+// appends block when no markers exist. An empty block removes only a matching export.
 func replaceBlock(content, block string) string {
 	i := strings.Index(content, shellBlockBegin)
 	j := strings.Index(content, shellBlockEnd)
 	if i >= 0 && j > i {
+		if block == "" && !strings.Contains(content[i:j], "\n"+shellSourceLine()+"\n") {
+			return content
+		}
 		rest := strings.TrimPrefix(content[j+len(shellBlockEnd):], "\n")
 		before := strings.TrimRight(content[:i], "\n")
 		if block == "" {

@@ -5,6 +5,39 @@ import (
 	"testing"
 )
 
+func TestSyncEnvFilePreservesOtherConfigShellBlock(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("SHELL", shell)
+			t.Setenv(EnvConfigDir, "")
+			rc, err := InstallShellBlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(rc)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Setenv(EnvConfigDir, t.TempDir())
+			_, _, removedRC, err := SyncEnvFile(&File{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(rc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(before) || removedRC != "" {
+				t.Fatalf("logout changed another configuration's shell block or reported removal: %q", removedRC)
+			}
+		})
+	}
+}
+
 func TestDeleteActiveProfileSelectsValidRemainingProfile(t *testing.T) {
 	f := &File{
 		Profiles: map[string]Profile{
