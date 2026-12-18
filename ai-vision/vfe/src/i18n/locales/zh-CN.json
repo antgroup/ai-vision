@@ -757,6 +757,7 @@
       "emptyDesc": "未判定和执行失败请查看该批次检查范围。",
       "emptyFilterTitle": "未找到匹配的异常案例",
       "emptyFilterDesc": "请尝试调整筛选条件",
+      "jobsLoadFailed": "无法加载诊断任务列表。",
       "loadFailed": "异常案例列表加载失败，请重试或调整筛选条件",
       "resetFilters": "重置筛选",
       "viewTrace": "查看轨迹",

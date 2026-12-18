@@ -753,6 +753,7 @@
       "colExperimentGroup": "Experiment Group",
       "emptyTitle": "No BadCase Records",
       "emptyFilterTitle": "No Matching BadCase",
+      "jobsLoadFailed": "Could not load diagnosis jobs.",
       "loadFailed": "Failed to load the BadCase list. Retry or adjust the filters.",
       "resetFilters": "Reset Filters",
       "viewTrace": "View Trace",

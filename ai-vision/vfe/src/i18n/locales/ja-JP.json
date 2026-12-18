@@ -732,6 +732,7 @@
       "colExperimentGroup": "実験グループ",
       "emptyTitle": "BadCase の記録はありません",
       "emptyFilterTitle": "条件に一致する BadCase はありません",
+      "jobsLoadFailed": "診断ジョブの一覧を読み込めませんでした。",
       "loadFailed": "BadCase 一覧を読み込めませんでした。再試行するか、フィルターを変更してください。",
       "resetFilters": "フィルターをリセット",
       "viewTrace": "トレースを表示",
