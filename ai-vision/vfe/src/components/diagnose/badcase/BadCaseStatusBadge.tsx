@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next"
 
-import type { ReviewStatus } from "../types"
+import type { DiagnosisVerdict, ReviewStatus } from "../types"
 
 /** 状态 pill 标签 — 对齐原型 demo StatusBadge:h-5 全圆角 + 底色 + 圆点 + 文字。 */
 const STATUS_CONFIG: Record<
@@ -48,15 +48,18 @@ const NO_ACTION_CONFIG = {
 
 interface BadCaseStatusBadgeProps {
   status: ReviewStatus
-  tone?: "review" | "noAction"
+  verdict: DiagnosisVerdict
 }
 
 export function BadCaseStatusBadge({
   status,
-  tone = "review",
+  verdict,
 }: BadCaseStatusBadgeProps) {
   const { t } = useTranslation()
-  const config = tone === "noAction" ? NO_ACTION_CONFIG : STATUS_CONFIG[status]
+  const config =
+    verdict === "good" && status === "pending"
+      ? NO_ACTION_CONFIG
+      : STATUS_CONFIG[status]
 
   return (
     <span

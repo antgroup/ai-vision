@@ -938,10 +938,7 @@ function BadCaseRow({
         </td>
       ) : null}
       <td className="px-3 py-3 align-top whitespace-nowrap">
-        <BadCaseStatusBadge
-          status={item.reviewStatus}
-          tone={item.verdict === "good" ? "noAction" : "review"}
-        />
+        <BadCaseStatusBadge status={item.reviewStatus} verdict={item.verdict} />
       </td>
       <td className="px-3 py-3 align-top text-xs whitespace-nowrap text-muted-foreground">
         {item.diagnoserName}

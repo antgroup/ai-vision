@@ -5,6 +5,78 @@ import { trace, uiText } from "./traceLabs.fixtures"
 const sessionId = "checkout-conversation"
 const traceTime = trace.spans[0].start_time_unix_nano
 
+const passingRecord = {
+  uuid: "record-pass",
+  job_uuid: "job",
+  task_uuid: "batch",
+  target_type: "trace",
+  target_id: trace.traceId,
+  target_created_at: traceTime,
+  verdict: "good",
+  review_status: "pending",
+  metrics: [],
+  execution: { status: "succeeded" },
+  trace_snapshot: {},
+}
+
+for (const [language, verdict, review, status] of [
+  ["zh-CN", "good", "pending", "statusNoAction"],
+  ["en-US", "good", "skipped", "statusSkipped"],
+  ["ja-JP", "bad", "pending", "statusPending"],
+  ["en-US", "failed", "pending", "statusPending"],
+] as const) {
+  test(`Quality Board keeps the verdict and review status distinct (${verdict}, ${review})`, async ({
+    page,
+  }, info) => {
+    await qualityPage(page, language, "list")
+    const record = {
+      ...passingRecord,
+      verdict,
+      review_status: review,
+      can_feedback: true,
+      diagnoser_uuid: "response-check",
+      diagnosed_at: traceTime,
+      metrics: [{ name: "response", verdict }],
+      execution: { status: verdict === "failed" ? "failed" : "succeeded" },
+      trace_snapshot: { user_query: "Review checkout", agent_output: "Done" },
+    }
+    await page.route("**/diagnose/records?*", (route) =>
+      route.fulfill({ json: { code: 0, data: { items: [record], total: 1 } } })
+    )
+    await page.route(`**/diagnose/records/${record.uuid}`, (route) =>
+      route.fulfill({ json: { code: 0, data: record } })
+    )
+    const url = new URL(page.url())
+    url.searchParams.set("verdict", verdict)
+    await page.goto(url.href)
+
+    const row = page.getByRole("row").filter({ hasText: trace.traceId })
+    const statusText = uiText(language, `diagnose.badcase.${status}`)
+    await expect(row.getByText(statusText, { exact: true })).toBeVisible()
+    await row.click()
+    const drawer = page.getByRole("dialog", {
+      name: uiText(language, "diagnose.detail.title"),
+    })
+    await expect(drawer.getByText(statusText, { exact: true })).toBeVisible()
+    const outcome = uiText(
+      language,
+      `traceDetail.diagnosisHistory.outcomes.${verdict}`
+    )
+    await expect(drawer.getByText(outcome, { exact: true })).toHaveCount(2)
+    if (verdict === "good" && review === "pending") {
+      await expect(
+        drawer.getByRole("button", {
+          name: uiText(language, "diagnose.badcase.feedbackConfirm"),
+        })
+      ).toBeEnabled()
+    }
+    await page.screenshot({
+      path: info.outputPath("diagnosis-review.png"),
+      animations: "disabled",
+    })
+  })
+}
+
 for (const period of [
   "in range",
   "historical",
@@ -15,19 +87,7 @@ for (const period of [
     page,
   }, info) => {
     await qualityPage(page, "en-US", "list")
-    const record = {
-      uuid: "record-pass",
-      job_uuid: "job",
-      task_uuid: "batch",
-      target_type: "trace",
-      target_id: trace.traceId,
-      target_created_at: traceTime,
-      verdict: "good",
-      review_status: "pending",
-      metrics: [],
-      execution: { status: "succeeded" },
-      trace_snapshot: {},
-    }
+    const record = passingRecord
     await page.route("**/diagnose/records/record-pass", (route) =>
       route.fulfill({ json: { code: 0, data: record } })
     )
