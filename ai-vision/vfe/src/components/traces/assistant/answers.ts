@@ -3,6 +3,12 @@ import type { AssistantTrace, TraceReceipt } from "./execution"
 import { modelRows, type Analysis, type Topic, type Scope } from "./analysis"
 import type { Breakdown } from "./insights"
 import type { EvidenceRow } from "./evidence"
+import { buildModelCharts } from "./visualization/analysisTable"
+import type {
+  AnalysisTable,
+  AnswerVisualization,
+  LocalChart,
+} from "./visualization/types"
 
 export type Excerpts = Partial<Record<"input" | "output", string>>
 
@@ -19,7 +25,11 @@ export type Answer = {
   model?: string
   sampled?: number
   supported?: boolean
+  analysis?: AnalysisTable
+  citationChart?: LocalChart
 }
+
+export type AnswerTurn = Answer & { visualization: AnswerVisualization }
 
 export async function askModel({
   spaceId,
@@ -85,12 +95,13 @@ export async function askModel({
   const result: {
     code: number
     message: string
-    data: { answer: string; supported: boolean }
+    data: { answer: string; supported: boolean; analysis?: unknown }
   } = await response.json()
-  const { answer, supported } = throwOnApiError(result).data
+  const { answer, supported, analysis } = throwOnApiError(result).data
   if (!answer?.trim()) throw new Error("Missing trace answer")
   const valid = new Set(sample.map((row) => row.ref))
   const cited = Array.from(answer.matchAll(/\[(\d+)\]/g), (m) => Number(m[1]))
+  const refs = [...new Set(cited.filter((ref) => valid.has(ref)))]
   return {
     question,
     text: answer,
@@ -98,7 +109,10 @@ export async function askModel({
     topic: null,
     model: connection.modelName,
     connection: connection.uuid,
-    refs: [...new Set(cited.filter((ref) => valid.has(ref)))],
+    refs,
+    ...(supported === true
+      ? buildModelCharts(question, sample, scope, refs, analysis, rows)
+      : {}),
     sampled: sample.length,
     supported,
   }

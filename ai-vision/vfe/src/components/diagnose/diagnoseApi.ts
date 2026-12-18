@@ -17,13 +17,14 @@ export async function runLlmTrial(
     name: string
     spec: Record<string, unknown>
     test_input: Record<string, unknown>
-  }
+  },
+  signal?: AbortSignal
 ): Promise<LlmTrialResponse> {
   const res = await api.post<{
     code: number
     message: string
     data: LlmTrialResponse
-  }>(`${base(spaceId)}/diagnosers/llm/trial`, payload)
+  }>(`${base(spaceId)}/diagnosers/llm/trial`, payload, { signal })
   return res.data
 }
 

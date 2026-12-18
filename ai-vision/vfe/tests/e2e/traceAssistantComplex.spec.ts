@@ -490,42 +490,227 @@ test("late tool errors and requested audio stay discoverable after five unrelate
   expect(fixture.unexpected).toEqual([])
 })
 
-test("typed questions chart measured citations, never model text, and open the selected call", async ({
+async function recommend(
+  page: Page,
+  type: "bar" | "column" | "pie",
+  values: number[]
+) {
+  const data = values.map((value, i) => ({ category: "r" + (i + 1), value }))
+  const prompts: string[] = []
+  await page.route(
+    "**/spaces/space-a/diagnose/diagnosers/llm/trial",
+    (route) => {
+      prompts.push(route.request().postDataJSON().test_input.spans[0].request)
+      const reason = prompts.length % 2 ? type : JSON.stringify({ type, data })
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            execution: { status: "succeeded" },
+            metrics: [
+              { name: "chart_recommendation", verdict: "good", reason },
+            ],
+          },
+        },
+      })
+    }
+  )
+  return prompts
+}
+
+const horizontal =
+  "only. Show a horizontal bar chart of their durations in milliseconds."
+for (const [scenario, first, second, third, selection, type] of [
+  [
+    "two dotted names",
+    "cache.lookup",
+    "github.search",
+    "unrelated.tool",
+    "cache.lookup and github.search tools only",
+    "column",
+  ],
+  [
+    "plain names",
+    "Read",
+    "Bash",
+    "Write",
+    `Read and Bash ${horizontal}`,
+    "bar",
+  ],
+  [
+    "quoted names",
+    "Read",
+    "Bash",
+    "Write",
+    `"Read" and "Bash" ${horizontal}`,
+    "bar",
+  ],
+  [
+    "mixed names",
+    "cache.lookup",
+    "Bash",
+    "Write",
+    "cache.lookup and Bash tools only",
+    "bar",
+  ],
+] as const) {
+  test(`a named tool comparison excludes unrelated calls for ${scenario}`, async ({
+    page,
+  }, info) => {
+    const tool = { "gen_ai.span.kind": "TOOL" }
+    const { panel, connection, ask } = await openAssistant(
+      page,
+      [
+        call("first", undefined, first, 0, 2000, tool),
+        call("second", undefined, second, 10, 110, tool),
+        call("third", undefined, third, 20, 9020, tool),
+      ],
+      "[1] took 2 seconds and [2] took 100 ms.",
+      "en-US"
+    )
+    const prompts = await recommend(page, type, [2000, 100])
+    await panel
+      .getByTestId("trace-assistant-model")
+      .selectOption(connection.uuid)
+    const charts = panel.getByTestId("ava-recommended-chart")
+    await ask("Compare the latency of " + selection)
+    const named = charts.first()
+    await expect(
+      named.getByTestId("ava-plot-" + type).locator("canvas")
+    ).toBeVisible()
+    // AVA first selects a chart using the row count, then receives the actual rows.
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toMatch(/^Rows: 2$/m)
+    expect(prompts[1]).toContain(
+      JSON.stringify([
+        { key: "r1", value: 2000 },
+        { key: "r2", value: 100 },
+      ])
+    )
+    const pair = [`[1] ${first} · 2.00s`, `[2] ${second} · 100ms`]
+    await expect(named.getByRole("listitem")).toHaveText(pair)
+    await expect(named).toContainText("2 of 3 records")
+    await named.screenshot({
+      path: info.outputPath("named-tools.png"),
+      animations: "disabled",
+    })
+
+    await ask("Compare the latency of all tools")
+    await expect(charts).toHaveCount(2)
+    const all = charts.last()
+    await expect(all.locator("canvas")).toBeVisible()
+    await expect(all.getByRole("listitem")).toHaveText([
+      ...pair,
+      `[3] ${third} · 9.00s`,
+    ])
+    await expect(all).toContainText("3 of 3 records")
+  })
+}
+
+for (const parent of ["parent", "missing-wrapper"]) {
+  test(`a pie recommendation for overlapping span tokens shows columns with ${parent}`, async ({
+    page,
+  }, info) => {
+    const usage = { "gen_ai.usage.total_tokens": 100 }
+    const { panel, connection, ask, citations } = await openAssistant(
+      page,
+      [
+        call("parent", undefined, "agent.run", 0, 2000, usage),
+        call("child", parent, "llm.call", 100, 500, {
+          ...usage,
+          "gen_ai.span.kind": "LLM",
+        }),
+      ],
+      "Both [1] and [2] reported 100 tokens.",
+      "en-US"
+    )
+    await recommend(page, "pie", [100, 100])
+    await panel
+      .getByTestId("trace-assistant-model")
+      .selectOption(connection.uuid)
+    await ask("Compare token usage in a pie chart")
+    const chart = panel.getByTestId("ava-recommended-chart")
+    await expect(
+      chart.getByTestId("ava-plot-column").locator("canvas")
+    ).toBeVisible()
+    await expect(chart.getByRole("listitem")).toHaveText([
+      /agent\.run.*100/,
+      /llm\.call.*100/,
+    ])
+    await expect(citations).toHaveText([
+      /\[1\].*agent\.run/,
+      /\[2\].*llm\.call/,
+    ])
+    await expect(chart).not.toContainText("%")
+    await chart.screenshot({
+      path: info.outputPath("nested-tokens.png"),
+      animations: "disabled",
+    })
+  })
+}
+
+test("model answers without an analysis plan retain measured tool citations on recommendation failure", async ({
   page,
 }, info) => {
   const { ask, panel, detail, connection, requests, fixture } =
-    await openAssistant(page, trace.spans, "999 seconds [4], [5], [999]. [4]")
+    await openAssistant(
+      page,
+      trace.spans,
+      "999 seconds [4], [5], [999]. [4] [3]"
+    )
   await ask("用图表对比工具调用耗时")
   const local = panel.getByTestId("ava-plot-column").first()
   await expect(local.locator("canvas")).toBeVisible()
-  await expect(local.getByRole("slider")).toHaveAttribute(
-    "aria-valuetext",
-    /\[4\].*github.search.*2/
-  )
+  await expect(local.getByRole("slider")).toHaveCount(0)
+  await expect(local.getByRole("listitem")).toHaveText([
+    /\[4\].*github.search.*2/,
+    /\[5\].*ordinary-tool.*100/,
+  ])
   expect(requests).toHaveLength(0)
   await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
-  await ask("Compare tool latency in a chart")
-  const chart = panel.getByTestId("ava-plot-column").nth(1)
-  await expect(chart.locator("canvas")).toBeVisible()
-  const slider = chart.getByRole("slider")
-  await expect(slider).toHaveAttribute("aria-valuemax", "2")
-  await expect(slider).toHaveAttribute(
-    "aria-valuetext",
-    /\[4\].*github.search.*2/
+  await ask("哪次调用的 Token 用量最多？")
+  await expect(panel.getByTestId("trace-evidence").last()).toContainText(
+    "15 Token"
   )
-  await expect(chart).not.toContainText("999")
-  await slider.press("End")
-  await expect(slider).toHaveAttribute(
-    "aria-valuetext",
-    /\[5\].*ordinary-tool.*100/
-  )
-  await slider.press("Home")
+  await expect(panel.getByTestId("ava-plot-column")).toHaveCount(1)
+  await expect(panel.getByTestId("ava-recommended-chart")).toHaveCount(0)
+  await expect(local).not.toContainText("999")
   expect(requests).toHaveLength(1)
+  let trials = 0
+  await page.route(
+    "**/spaces/space-a/diagnose/diagnosers/llm/trial",
+    (route) => {
+      trials++
+      return route.fulfill({ status: 503, json: { code: 503 } })
+    }
+  )
+  await ask("Compare tool latency in a chart")
+  const cited = panel.getByTestId("ava-plot-column").nth(1)
+  await expect(cited.locator("canvas")).toBeVisible()
+  await expect(cited.getByRole("listitem")).toHaveText([
+    /\[4\].*github.search.*2/,
+    /\[5\].*ordinary-tool.*100/,
+  ])
+  await expect(cited).not.toContainText("999")
+  expect(trials).toBe(1)
+  expect(requests).toHaveLength(2)
   await panel.screenshot({
     path: info.outputPath("citation-chart.png"),
     animations: "disabled",
   })
-  await chart.getByTestId("inspect-plot-point").click()
+  const canvas = local.locator("canvas")
+  const height = await canvas.evaluate((node) => node.clientHeight)
+  const initialTheme = await local.getAttribute("data-chart-theme")
+  await panel.getByTestId("trace-evidence").first().press("d")
+  await expect(local).toHaveAttribute(
+    "data-chart-theme",
+    initialTheme === "dark" ? "default" : "dark"
+  )
+  await expect(canvas).toBeVisible()
+  await expect
+    .poll(() => canvas.evaluate((node) => node.clientHeight))
+    .toBe(height)
+  await panel.getByTestId("trace-evidence").first().click()
   await expect(detail).toHaveAttribute(
     "data-guide-selected",
     trace.spans[3].span_id

@@ -8,7 +8,12 @@ const end = Date.parse(to)
 const environment = { field: "environment", op: "=", value: "production" }
 const model = "vendor/reasoning-long-model-identifier-2026-10-16"
 
-function metrics(current: boolean, filtered: boolean) {
+function metrics(
+  current: boolean,
+  filtered: boolean,
+  start: number,
+  end: number
+) {
   const traceCount = current ? 120 : 80
   const errorCount = current ? 30 : 8
   const knownTokens = current ? 14400 : 9600
@@ -44,13 +49,17 @@ async function openAssistant(
   {
     filtered = false,
     language = "en-US",
+    range = { from, to },
     reply = (data) => ({ code: 0, data }),
   }: {
     filtered?: boolean
     language?: string
+    range?: { from: string; to: string }
     reply?: (data: ReturnType<typeof metrics>) => unknown
   } = {}
 ) {
+  const start = Date.parse(range.from)
+  const end = Date.parse(range.to)
   await prepare(page, language)
   const fixture = await mcpPage(page, {
     traceDetail: true,
@@ -89,11 +98,16 @@ async function openAssistant(
     async (route) => {
       const params = new URL(route.request().url()).searchParams
       queries.push(params)
-      const data = metrics(Number(params.get("from")) === start, filtered)
+      const data = metrics(
+        Number(params.get("from")) === start,
+        filtered,
+        start,
+        end
+      )
       await route.fulfill({ json: await reply(data) })
     }
   )
-  const url = `/trace?spaceId=space-a&agent=Codex&from=${from}&to=${to}`
+  const url = `/trace?spaceId=space-a&agent=Codex&from=${range.from}&to=${range.to}`
   await page.goto(url + (filtered ? "&env=production" : ""))
   await page.getByTestId("trace-assistant-open").click()
   const panel = page.getByTestId("trace-assistant")
@@ -162,12 +176,11 @@ test("filtered full windows share two metrics reads across questions and preserv
   await expect(chart).toContainText(`1. ${model}`)
   await expect(chart).toContainText("2. small")
   await expect(values).toHaveText(["50", "96", "30", "24"])
+  await expect(chart.locator("canvas")).toBeVisible()
   const waterfall = panel.getByTestId("ava-plot-waterfall")
   await expect(waterfall.locator("canvas")).toBeVisible()
-  const slider = waterfall.getByRole("slider")
-  await expect(slider).toHaveAttribute("aria-valuetext", /vendor.*\+46/)
-  await slider.press("ArrowRight")
-  await expect(slider).toHaveAttribute("aria-valuetext", /small.*-6/)
+  await expect(waterfall).toContainText(/vendor.*\+46/)
+  await expect(waterfall).toContainText(/small.*-6/)
   await expect(panel.getByTestId("window-question-trend")).toHaveCount(0)
   expect(
     await result.evaluate((node) =>
@@ -196,6 +209,78 @@ test("filtered full windows share two metrics reads across questions and preserv
   await expect(panel.getByTestId("ask-latency")).toBeVisible()
   expect(queries).toHaveLength(2)
   checkRequests()
+})
+
+test.describe("hourly peak suggestion", () => {
+  test.use({ timezoneId: "UTC" })
+
+  test("identifies the peak date and lets keyboard users inspect every hour", async ({
+    page,
+  }, info) => {
+    const range = { from: "2026-12-15T00:00:00Z", to: "2026-12-17T00:00:00Z" }
+    const { open, panel, queries, checkRequests } = await openAssistant(page, {
+      range,
+      reply(data) {
+        if (data.meta.from !== Date.parse(range.from)) return { code: 0, data }
+        const timeseries = Array.from({ length: 48 }, (_, hour) => ({
+          timestamp: new Date(data.meta.from + hour * 3_600_000).toISOString(),
+          callCount: hour === 6 ? 189 : hour === 30 ? 199 : 10,
+        }))
+        const billableCalls = timeseries.reduce(
+          (n, row) => n + row.callCount,
+          0
+        )
+        return {
+          code: 0,
+          data: {
+            ...data,
+            timeseries,
+            coverage: {
+              ...data.coverage,
+              billableCalls,
+              knownUsageCalls: billableCalls,
+            },
+            groups: [
+              { dimension: "model", value: model, callCount: billableCalls },
+            ],
+          },
+        }
+      },
+    })
+    await open.click()
+    await panel.getByTestId("window-question-errors").click()
+    await panel.getByTestId("window-question-trend").click()
+    const chart = panel.getByTestId("ava-plot-line")
+    await expect(chart.locator("figcaption")).toBeVisible()
+    await expect(chart.locator("figcaption")).toHaveText(
+      /Dec 16.*06:00\s*–\s*07:00 UTC.*199 calls/
+    )
+    await expect(chart.locator("canvas")).toBeVisible()
+    const summary = chart.locator("summary")
+    const hours = chart.getByRole("list")
+    await expect(hours).toBeHidden()
+    await summary.press("Enter")
+    await page.keyboard.press("Tab")
+    await expect(hours).toBeFocused()
+    const entries = hours.getByRole("listitem")
+    await expect(entries).toHaveCount(48)
+    await expect(entries.nth(6)).toHaveText(
+      /Dec 15.*06:00\s*–\s*07:00 UTC.*Calls · 189/
+    )
+    await expect(entries.nth(30)).toHaveText(
+      /Dec 16.*06:00\s*–\s*07:00 UTC.*Calls · 199/
+    )
+    await page.keyboard.press("End")
+    await expect(entries.last()).toBeInViewport()
+    await summary.press("Enter")
+    await expect(hours).toBeHidden()
+    await chart.screenshot({
+      path: info.outputPath("hourly-peak.png"),
+      animations: "disabled",
+    })
+    expect(queries).toHaveLength(2)
+    checkRequests()
+  })
 })
 
 test("a failed or mismatched window requires explicit retry and never falls back to page data", async ({
@@ -323,7 +408,7 @@ test("typed full-window questions retain the metric and the model across turns",
   await expect(answer).toContainText(model)
   await ask("它增加了多少？")
   await expect(answer).toContainText("46")
-  await expect(latest.getByRole("slider")).toBeVisible()
+  await expect(latest.locator("canvas")).toBeVisible()
   await expect(field).toBeInViewport({ ratio: 0.99 })
   expect(await latest.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(
     true
@@ -363,18 +448,22 @@ test("initial and repeated refusals agree and a new conversation restarts the ex
   await composer.fill(initial)
   await composer.press("Enter")
   const field = panel.getByTestId("aggregate-input")
-  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(1)
+  const turns = panel.getByTestId("aggregate-turn")
+  await expect(turns).toHaveCount(1)
   await field.fill(initial)
   await field.press("Enter")
-  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(2)
-  await expect(panel.locator("canvas")).toHaveCount(0)
+  await expect(turns).toHaveCount(2)
+  await expect(
+    panel.getByTestId("window-chart").locator("canvas")
+  ).toBeVisible()
+  await expect(turns.locator("figure, canvas")).toHaveCount(0)
   await panel
     .getByRole("button", {
       name: uiText("en-US", "traceAssistant.clear"),
       exact: true,
     })
     .click()
-  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(0)
+  await expect(turns).toHaveCount(0)
   await field.fill("What was the error rate?")
   await field.press("Enter")
   await expect(panel.getByTestId("aggregate-answer")).toContainText("25%")
