@@ -475,11 +475,15 @@ test("local bill questions with excerpt consent use trace pricing and restart th
   await detail.getByTestId("trace-assistant-open").click()
   const panel = detail.getByTestId("trace-assistant")
   await panel.getByTestId("trace-assistant-model").selectOption("bill-check")
-  for (const [q, amount] of [
+  // A trace total cannot answer a single-call payment question.
+  const guidance = uiText("en-US", "traceAssistant.costQA.unsupported")
+  for (const [q, expected] of [
     ["What was the total bill for this trace?", "USD 1.25"],
     ["这条 Trace 总共花了多少？", "USD 1.25"],
     ["How much could we save with 20% less usage?", "USD 0.25"],
     ["这条 Trace 花费了 2 个小时，总共花了多少？", "USD 1.25"],
+    ["这次调用花了几个小时？实际付款是多少？", guidance],
+    ["这次调用花了几个小时？账户余额扣了多少？", guidance],
   ]) {
     await panel.getByTestId("trace-excerpts").click()
     await page
@@ -492,7 +496,9 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     await composer.click()
     await composer.fill(q)
     await composer.press("Enter")
-    await expect(panel.getByTestId("aggregate-answer")).toContainText(amount)
+    await expect(panel.getByTestId("aggregate-answer"), q).toContainText(
+      expected
+    )
     await panel.getByTestId("page-scope").click()
     await expect(panel.getByTestId("trace-excerpts")).toHaveText(
       uiText("en-US", "traceAssistant.attach")
@@ -517,9 +523,10 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     fixture.writes
       .filter((w) => w.path.endsWith("/project/traces"))
       .map((w) => w.body as { session_id: string })
-  await expect.poll(() => reports().length).toBe(6)
+  await expect.poll(() => reports().length).toBe(8)
   expect(asks).toEqual([])
-  const [first, second, savings, bill, unsupported, fresh] = reports()
+  const [first, second, savings, bill, payment, deduction, unsupported, fresh] =
+    reports()
   expect(first).toMatchObject({
     turn: 1,
     mode: "local",
@@ -540,7 +547,11 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     state: "answered",
     attached: false,
   })
-  expect(unsupported).toMatchObject({ turn: 5, state: "insufficient" })
+  expect([payment, deduction, unsupported]).toMatchObject([
+    { turn: 5, mode: "local", state: "insufficient", attached: false },
+    { turn: 6, mode: "local", state: "insufficient", attached: false },
+    { turn: 7, state: "insufficient" },
+  ])
   expect(fresh).toMatchObject({ turn: 1, state: "answered" })
   expect(fresh.session_id).not.toBe(first.session_id)
   expect(JSON.stringify(reports())).not.toMatch(

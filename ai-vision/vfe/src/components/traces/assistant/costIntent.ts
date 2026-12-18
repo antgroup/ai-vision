@@ -26,9 +26,12 @@ const chineseMeasuredSpend = new RegExp(
   "gi"
 )
 const chineseMixedBilling =
-  /(?:怎么|如何|按什么|是否)收费|收费(?:吗|标准|[了是为]?\s*多少)|(?:支付|耗资)[了是为]?\s*多少|(?:多少|几)\s*元(?=$|[\s\p{P}])/u
+  /(?:怎么|如何|按什么|是否)收费|收费(?:吗|标准|[了是为]?\s*多少)|(?:支付(?:金额)?|耗资)[了是为]?\s*多少|(?:多少|几)\s*元(?=$|[\s\p{P}])/u
 const chineseAmountQuestion =
   /(?:^|[\s\p{P}])(?:总|合计|计费|账单|结算|消费)?金额(?:[是为]?\s*多少|[？?])/u
+// Require an amount question so payment APIs and balance lookups stay ordinary.
+const chinesePaymentQuestion =
+  /(?:付款|实付|实际付|扣款|扣费|(?:账户|余额)[中里]?被?扣[除减]?)(?:金额)?(?:\s*[了是为])?\s*多少(?=$|[\s\p{P}元块呢啊呀])/u
 
 // Keep pricing questions and any pending excerpt consent on the local path.
 export function asksCost(question: string) {
@@ -52,7 +55,8 @@ export function asksCost(question: string) {
   if (
     remaining !== question &&
     (chineseMixedBilling.test(remaining) ||
-      chineseAmountQuestion.test(remaining))
+      chineseAmountQuestion.test(remaining) ||
+      chinesePaymentQuestion.test(remaining))
   )
     return true
   return (

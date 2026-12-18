@@ -146,12 +146,37 @@ test("business names and fields do not turn Chinese measurements into bills", ()
     "调用收费接口花费了两个小时吗？",
     "收费模块花费了多少个输入 Token？",
     "调用收费服务花了几个小时？",
+    "调用付款接口花了几个小时？",
+    "查询账户余额花了多少个 Token？",
+    "校验实付金额花费了两个小时吗？",
+    "这次调用花了几个小时？账户余额扣了多少次？",
+    "这次调用花了几个小时？余额扣了多少个 Token？",
     "校验订单金额花费了两个小时吗？",
     "计算订单总金额花了多少个 Token？",
     "为什么结算金额校验花了几个小时？",
     "这个矩阵有几元？",
   ]) {
     assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("a separate payment or balance deduction keeps a Chinese measurement local", () => {
+  for (const measurement of [
+    "这次调用花了几个小时？",
+    "这次调用花了多少个输入 Token？",
+  ]) {
+    assert.equal(asksCost(measurement), false, measurement)
+    for (const payment of [
+      "实际付款是多少？",
+      "账户余额扣了多少？",
+      "实付金额是多少？",
+      "实际付款 是多少啊？",
+      "实际支付金额是多少？",
+      "从余额中扣除了多少？",
+    ]) {
+      assert.equal(asksCost(measurement + payment), true, measurement + payment)
+      assert.equal(asksCost(payment + measurement), true, payment + measurement)
+    }
   }
 })
 
