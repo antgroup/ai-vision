@@ -499,15 +499,17 @@ def _only_tool_results(message):
     return found
 
 
+def user_turns(value):
+    """Only pure tool results continue a turn. Images and redactions start one."""
+    return [message for message in user_messages(value) if not _only_tool_results(message)]
+
+
 def _extract_input(value, *, allow_history=False):
+    if allow_history:
+        turns = user_turns(value)
+        return _message_text(turns[-1]) if turns else None
     users = user_messages(value)
-    if not allow_history:
-        return _message_text(users[0]) if len(users) == 1 else None
-    for user in reversed(users):
-        # An image or a redacted question still starts a new user turn.
-        if not _only_tool_results(user):
-            return _message_text(user)
-    return None
+    return _message_text(users[0]) if len(users) == 1 else None
 
 
 def final_assistant_text(value):

@@ -215,6 +215,87 @@ class OutcomeTests(TestCase):
             self.assertEqual(remote.call_args.kwargs["payload"]["outcome"], outcome)
             return outcome
 
+    @staticmethod
+    def chat_tree(inputs, reply):
+        attributes = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.input.messages": inputs,
+            "gen_ai.output.messages": [message("assistant", reply)],
+        }
+        return {"spans": [span("chat", attributes=attributes)]}
+
+    def test_latest_user_turn_without_text_blocks_preview_and_submit(self):
+        history = [message("user", "Closing time?"), message("assistant", "At 5.")]
+        image = {
+            "type": "image_url",
+            "image_url": {"url": "https://example.test/cat.png"},
+        }
+        reply = "A cat."
+        for latest in (
+            message("user", [image]),
+            message("user", "[REDACTED]"),
+            message("user", text="[MASKED]"),
+        ):
+            tree = self.chat_tree([*history, latest], reply)
+            for action, body in (("preview", {}), ("submit", {"source_id": "old"})):
+                with (
+                    self.subTest(latest=latest, action=action),
+                    self.mock_trace_reads(tree) as remote,
+                ):
+                    result = self.client.post(
+                        self.action + "/" + action, body, format="json"
+                    )
+                    self.assertEqual(result.status_code, 422, result.data)
+                    remote.assert_not_called()
+
+        caption = "What is in this picture?"
+        parts = [image, {"type": "text", "text": caption}]
+        tree = self.chat_tree([*history, message("user", parts)], reply)
+        self.assert_exported_turn(tree, caption, reply)
+
+    def test_hidden_turn_cannot_borrow_a_model_question_or_match_by_id(self):
+        hidden = message("user", "[REDACTED]", id="request-1")
+        question = message("user", "When?", id="request-1")
+        model = {
+            "id": "model",
+            "type": "GENERATION",
+            "input": [question],
+            "output": [message("assistant", "At 5.")],
+        }
+        self.detail.update(input=[hidden], output=None, observations=[model])
+        with self.assertRaises(pc.OutcomeError) as error:
+            pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(error.exception.status, 422)
+
+        self.detail["input"], model["input"] = [question], [hidden]
+        outcome = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(outcome["summary"], "No final reply recorded.")
+
+    def test_literal_json_question_changes_invalidate_confirmation(self):
+        def tree(question, projected):
+            inputs = [message("user", question)]
+            if projected:
+                return agent_tree(
+                    input_messages=inputs,
+                    output_messages=[message("assistant", "Done")],
+                )
+            return self.chat_tree(inputs, "Done")
+
+        for first, second in (
+            (
+                '{"role":"user","content":"Invoice","amount":100}',
+                '{"role":"user","content":"Invoice","amount":200}',
+            ),
+            ('{"question":"Q","answer":"A"}', '{"question":"Q","answer":"B"}'),
+        ):
+            for projected in (False, True):
+                with self.subTest(first=first, projected=projected):
+                    old, new = tree(first, projected), tree(second, projected)
+                    self.assert_stale_json_preview(
+                        old, new, "objective", first, second
+                    )
+                    self.assert_exported_turn(new, second, "Done")
+
     def test_projected_json_answer_changes_invalidate_confirmation(self):
         def tree(answer):
             return agent_tree(
@@ -222,17 +303,22 @@ class OutcomeTests(TestCase):
                 output_messages=[message("assistant", answer)],
             )
 
+        first = '{"content":"Alice","score":95}'
+        second = '{"content":"Alice","score":52}'
+        self.assert_stale_json_preview(
+            tree(first), tree(second), "summary", first, second
+        )
+
+    def assert_stale_json_preview(self, old, new, field, first, second):
         def preview():
             response = self.client.post(self.action + "/preview", {}, format="json")
             self.assertEqual(response.status_code, 200, response.data)
             return response.data["data"]
 
-        first = '{"content":"Alice","score":95}'
-        second = '{"content":"Alice","score":52}'
-        with self.mock_trace_reads(tree(first), tree(second), tree(second)) as remote:
+        with self.mock_trace_reads(old, new, new) as remote:
             previous, current = preview(), preview()
-            self.assertEqual(previous["outcome"]["summary"], first)
-            self.assertEqual(current["outcome"]["summary"], second)
+            self.assertEqual(previous["outcome"][field], first)
+            self.assertEqual(current["outcome"][field], second)
             self.assertNotEqual(previous["source_id"], current["source_id"])
             result = self.client.post(
                 self.action + "/submit",
@@ -779,6 +865,10 @@ class OutcomeTests(TestCase):
         self.assertEqual(data["summary"], "Final answer")
 
     def test_json_content_and_serialized_envelopes(self):
+        literal = '{"question":"Q","answer":"A"}'
+        for field in ("text", "question"):
+            msg = json.dumps({"role": "user", field: literal})
+            self.assertEqual(pc.visible_text(msg, "user"), literal)
         for content in ('{"status": "ok", "count": 42}', '[{"type":"invoice"}]', "[]"):
             for role in ("user", "assistant"):
                 with self.subTest(content=content, role=role):

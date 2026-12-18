@@ -17,7 +17,7 @@ from apps.core.telemetry_import.outbound_guard import GuardedHttpClient
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
 from apps.core.trace_query.semantics.primary_agent_io import (
     final_assistant_text,
-    user_messages,
+    user_turns,
     visible_message_text,
 )
 
@@ -251,7 +251,7 @@ def is_message_envelope(value):
 
 
 def _clean_text(text):
-    """Filter thinking tags without interpreting the answer as another message."""
+    """Filter thinking tags without interpreting literal text as another message."""
     return re.sub(
         r"<think(?:ing)?\b[^>]*>.*?(?:</think(?:ing)?>|$)",
         "",
@@ -274,6 +274,9 @@ def visible_text(value, role=None):
         return _clean_text(text)
     if isinstance(value, list):
         if any(isinstance(item, dict) and "role" in item for item in value):
+            if role == "user":
+                turns = user_turns(value)
+                return visible_text(turns[-1], role) if turns else ""
             if role == "assistant":
                 return visible_text(final_assistant_text(value), role)
             for item in reversed(value):
@@ -294,17 +297,15 @@ def visible_text(value, role=None):
             return ""
         if "messages" in value:
             return visible_text(value["messages"], role)
-        if role == "assistant" and "content" not in value and "parts" not in value:
-            # Some exporters put the visible text next to finish_reason.
-            value = {**value, "content": value.get("text", value.get("answer"))}
-        if "content" in value or "parts" in value:
-            return visible_text(visible_message_text(value, default_role=role), role)
-        for key in (
-            "text",
-            "question" if role == "user" else "answer",
-        ):
-            if key in value:
-                return visible_text(value[key], role)
+        if "content" not in value and "parts" not in value:
+            # Treat shorthand text fields as literal message content too.
+            key = "question" if role == "user" else "answer"
+            text = value.get("text", value.get(key))
+            if role is None or (role == "user" and not isinstance(text, str)):
+                return visible_text(text, role)
+            value = {**value, "content": text}
+        text = visible_message_text(value, default_role=role)
+        return _clean_text(text or "") if role == "user" else visible_text(text, role)
     return ""
 
 
@@ -324,6 +325,8 @@ class _QuestionHistory:
 
     def matches(self, other):
         """A shared message ID allows rewrites. Repeats need the earlier turns."""
+        if not self.questions[-1] or not other.questions[-1]:
+            return False
         if self.message_id and other.message_id:
             return self.message_id == other.message_id
         history, source = self.questions, other.questions
@@ -337,10 +340,10 @@ def _question_history(value, *, from_output=False):
     """Only explicit user messages in an output are evidence of its turn."""
     questions = []
     ids = []
-    for item in user_messages(value):
-        if text := visible_text(item, "user"):
-            questions.append(text)
-            ids.append(item.get("id"))
+    for item in user_turns(value):
+        # An empty question blocks fallback to an older turn or an internal model.
+        questions.append(visible_text(item, "user"))
+        ids.append(item.get("id"))
     if not questions:
         if from_output or not (text := visible_text(value, "user")):
             return None
@@ -368,11 +371,16 @@ def _model_fallback(detail, spans):
 
 def outcome_turn(detail, spans):
     """Select one reply, then check both sides of its span against the request."""
-    request = _question_history(detail.get("input"))
     output = raw_output = detail.get("output")
     sources = detail.get("ioSources") or {}
     by_id = {s["id"]: s for s in spans} if sources else {}
-    if input_source := sources.get("input"):
+    input_source = sources.get("input")
+    raw_input = detail.get("input")
+    if input_source and isinstance(raw_input, str):
+        # The projected question is already text, even if it looks like JSON.
+        raw_input = {"role": "user", "content": raw_input}
+    request = _question_history(raw_input)
+    if input_source:
         # Native projection can reduce a message to text. Restore its ID only
         # when the source contains the same question as the projected input.
         original = by_id.get(input_source["spanId"], {})
