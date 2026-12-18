@@ -40,6 +40,17 @@ export type FixtureState = {
   diagnoseModes?: ("rule" | "llm")[]
   submittedDiagnoser?: string
   creates?: number
+  agentRemovalAttempts?: number
+  agentRemovalFailures?: number
+  agentRemovalLostResponses?: number
+  agentRemovalFailureStatus?: number
+  agentRemovalFailureHtml?: boolean
+  agentRemovalStatusFailure?: boolean
+  agentRemovalStatusFailureAfterRead?: boolean
+  agentRemovalStatusAfterRead?: "active" | "removed"
+  agentRemovalStatusReads?: number
+  agentRemovalTeamSpaceRestricted?: boolean
+  agentRemoved?: boolean
   keyWrites?: number
   markWrites?: number
   savedFramework?: string | null
@@ -264,13 +275,20 @@ const record = {
   diagnosed_at: now,
   target_created_at: now,
 }
+type FixtureResult = {
+  status: number
+  body: unknown
+  networkError?: "connectionreset"
+  contentType?: string
+}
+
 export function guideFixture(
   path: string,
   method: string,
   body: Record<string, unknown> | null,
   state: FixtureState,
   query = new URLSearchParams()
-): { status: number; body: unknown } {
+): FixtureResult {
   const ok = (data: unknown) => ({
     status: 200,
     body: { code: 0, message: "success", data },
@@ -336,42 +354,59 @@ export function guideFixture(
         },
       ],
     })
-  if (path === `/api/v2/spaces/${guideSpace}/agents`)
+  if (path === `/api/v2/spaces/${guideSpace}/agents`) {
+    state.agentRemovalStatusReads = (state.agentRemovalStatusReads ?? 0) + 1
+    const statusRead = state.agentRemovalStatusReads
+    if (
+      state.agentRemovalStatusFailure ||
+      (state.agentRemovalStatusFailureAfterRead && statusRead > 1)
+    )
+      return {
+        status: 503,
+        body: { code: 5001, message: "Fixture Agent status unavailable" },
+      }
+    const inventoryRemoved =
+      statusRead > 1 && state.agentRemovalStatusAfterRead
+        ? state.agentRemovalStatusAfterRead === "removed"
+        : state.agentRemoved
     return ok({
-      agents: state.noAgent
-        ? []
-        : [
-            {
-              uuid: guideAgent,
-              agent_product: "langfuse",
-              agent_name: "Langfuse",
-              name: "EZsell（测试响应）",
-              runtime_type: "agent-framework",
-              category: "framework",
-              metadata: {
-                framework: state.savedFramework,
-                ...(state.demoWrites?.length
-                  ? { onboarding_demo: { sample_digest: "test-demo" } }
-                  : {}),
+      agents:
+        state.noAgent || inventoryRemoved
+          ? []
+          : [
+              {
+                uuid: guideAgent,
+                agent_product: "langfuse",
+                agent_name: "Langfuse",
+                name: "EZsell（测试响应）",
+                runtime_type: "agent-framework",
+                category: "framework",
+                metadata: {
+                  framework: state.savedFramework,
+                  ...(state.demoWrites?.length
+                    ? { onboarding_demo: { sample_digest: "test-demo" } }
+                    : {}),
+                },
+                status: 1,
               },
-              status: 1,
-            },
-            ...(state.secondApp
-              ? [
-                  {
-                    uuid: "22222222-2222-4222-8222-222222222222",
-                    agent_product: "langfuse",
-                    agent_name: "Langfuse",
-                    name: state.secondApp,
-                    runtime_type: "agent-framework",
-                    category: "framework",
-                    metadata: { framework: "langchain" },
-                    status: 2,
-                  },
-                ]
-              : []),
-          ],
-      disabled_agents: [],
+              ...(state.secondApp
+                ? [
+                    {
+                      uuid: "22222222-2222-4222-8222-222222222222",
+                      agent_product: "langfuse",
+                      agent_name: "Langfuse",
+                      name: state.secondApp,
+                      runtime_type: "agent-framework",
+                      category: "framework",
+                      metadata: { framework: "langchain" },
+                      status: 2,
+                    },
+                  ]
+                : []),
+            ],
+      disabled_agents: inventoryRemoved
+        ? [{ uuid: guideAgent, agent_product: "langfuse" }]
+        : [],
       agent_types: [
         {
           agent_product: "langfuse",
@@ -408,6 +443,7 @@ export function guideFixture(
         },
       ],
     })
+  }
   if (path.endsWith("/settings"))
     return ok({
       permissions: state.denied
@@ -522,6 +558,50 @@ export function guideFixture(
       if (framework === null || typeof framework === "string")
         state.savedFramework = framework
     }
+    return ok({})
+  }
+  if (
+    path === `/api/v1/spaces/${guideSpace}/agents/${guideAgent}/disable` &&
+    method === "POST"
+  ) {
+    state.agentRemovalAttempts = (state.agentRemovalAttempts ?? 0) + 1
+    if (state.agentRemovalTeamSpaceRestricted)
+      return {
+        status: 400,
+        body: {
+          code: 1010,
+          message: "团队空间仅支持移除市场接入的 Agent",
+        },
+      }
+    if (state.agentRemovalAttempts <= (state.agentRemovalLostResponses ?? 0)) {
+      state.agentRemoved = true
+      return {
+        status: 0,
+        body: null,
+        networkError: "connectionreset",
+      }
+    }
+    if (
+      state.agentRemovalAttempts - (state.agentRemovalLostResponses ?? 0) <=
+      (state.agentRemovalFailures ?? 0)
+    ) {
+      if (state.agentRemovalFailureHtml)
+        return {
+          status: state.agentRemovalFailureStatus ?? 502,
+          body: "<!doctype html><html><body>502 Bad Gateway</body></html>",
+          contentType: "text/html",
+        }
+      return {
+        status: state.agentRemovalFailureStatus ?? 503,
+        body: { code: 5001, message: "Fixture Agent removal failed" },
+      }
+    }
+    if (state.agentRemoved)
+      return {
+        status: 400,
+        body: { code: 1011, message: "Agent 已处于移除状态" },
+      }
+    state.agentRemoved = true
     return ok({})
   }
   if (path.endsWith("/datasource-config"))
