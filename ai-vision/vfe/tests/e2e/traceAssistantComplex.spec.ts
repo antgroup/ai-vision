@@ -982,3 +982,124 @@ for (const [name, prior, order, matches] of [
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+for (const particle of ["", "吗"]) {
+  const question = "最慢的图片工具真的成功了" + particle + "？"
+  test(
+    "local final review: Chinese ranked outcome " + question,
+    async ({ page }) => {
+      const { ask, panel, citations, remote, requests, fixture } =
+        await openAssistant(page, reviewSpans, "", "zh-CN")
+      await ask(question)
+      await expect(citations).toHaveText([/\[3\].*image\.publish/])
+      await expect(panel.getByRole("log")).toContainText(
+        "状态为失败，耗时 2.10s"
+      )
+      await expect(panel.getByTestId("call-filters")).toHaveCount(0)
+      expect(requests).toEqual([])
+      expect(remote).toEqual([])
+      expect(fixture.unexpected).toEqual([])
+    }
+  )
+}
+
+for (const [language, ranking, fullScope] of [
+  [
+    "zh-CN",
+    "哪些图片工具的 Token 用量最多？",
+    "显示所有带图片的调用，不限状态。",
+  ],
+  [
+    "en-US",
+    "Which image tool used the most tokens?",
+    "Show all the calls with images regardless of status.",
+  ],
+] as const) {
+  for (const prior of [false, true]) {
+    test(
+      "local final review: " +
+        language +
+        " complete scope " +
+        (prior ? "after ranking" : "on its own"),
+      async ({ page }) => {
+        const { ask, panel, citations, remote, requests, fixture } =
+          await openAssistant(page, reviewSpans, "", language)
+        const filters = panel.getByTestId("call-filters")
+        const type = filters.getByRole("combobox", {
+          name: uiText(language, "traceAssistant.filters.callType"),
+        })
+        const order = filters.getByRole("combobox", {
+          name: uiText(language, "traceAssistant.filters.sort"),
+        })
+        if (prior) {
+          await ask(ranking)
+          await expect(type).toHaveValue("tool")
+          await expect(order).toHaveValue("tokens")
+          await expect(citations).toHaveText(refsAre([3, 4]))
+        }
+        await ask(fullScope)
+        await expect(citations).toHaveText(
+          refsAre(prior ? [3, 4, 2, 3, 4, 5] : [2, 3, 4, 5])
+        )
+        await expect(type).toHaveValue("")
+        await expect(order).toHaveValue("")
+        await expect(
+          filters.getByRole("combobox", {
+            name: uiText(language, "traceAssistant.insights.field.status"),
+          })
+        ).toHaveValue("")
+        await expect(
+          filters.getByRole("combobox", {
+            name: uiText(language, "traceAssistant.insights.kind.media"),
+          })
+        ).toHaveValue("image")
+        await expect(panel.getByRole("log")).toContainText(
+          uiText(language, "traceAssistant.filters.shown")
+            .replace("{{shown}}", "4")
+            .replace("{{total}}", "4")
+        )
+        expect(requests).toEqual([])
+        expect(remote).toEqual([])
+        expect(fixture.unexpected).toEqual([])
+      }
+    )
+  }
+}
+
+test("local final review: a Chinese question clause does not filter by success", async ({
+  page,
+}) => {
+  const { ask, panel, citations, remote, requests, fixture } =
+    await openAssistant(page, reviewSpans, "", "zh-CN")
+  await ask("哪个图片工具耗时最长，那个真的成功了？")
+  await expect(citations).toHaveText([/\[3\].*image\.publish/])
+  await expect(panel.getByRole("log")).toContainText("状态为失败，耗时 2.10s")
+  await expect(panel.getByTestId("call-filters")).toHaveCount(0)
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("local final review: a reset with two media types does not inherit an old tool ranking", async ({
+  page,
+}) => {
+  const { ask, panel, citations, remote, requests, fixture } =
+    await openAssistant(page, reviewSpans, "", "en-US")
+  await ask("Which image tool used the most tokens?")
+  await expect(citations).toHaveText(refsAre([3, 4]))
+  await ask("Show all the image and audio calls regardless of status.")
+  await expect(citations).toHaveText(refsAre([3, 4, 2, 3, 4, 5, 6]))
+  const filters = panel.getByTestId("call-filters")
+  await expect(
+    filters.getByRole("combobox", { name: "Call type or tool" })
+  ).toHaveValue("")
+  await expect(
+    filters.getByRole("combobox", {
+      name: uiText("en-US", "traceAssistant.filters.sort"),
+    })
+  ).toHaveValue("")
+  await expect(panel.getByRole("log")).toContainText("Showing 5 of 5 matches")
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})

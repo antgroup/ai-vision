@@ -157,12 +157,23 @@ const unknownFollowUp =
   /^(?:(?:(?:what|how) about|and|(?:show|list)(?: only)?|only|just)\s+)?unknown(?: (?:(?:image|audio|video|photo|media|document|pdf) )*(?:ones?|tools?(?: calls?)?|models?(?: calls?)?|calls?|spans?))?\s*[?.!]*$|^(?:(?:只看|仅看)未知|不明だけ)\s*[？?！!。]*$/i
 const unrelatedUnknown = /\bunknown\b|未知|不明/i
 
-// "All successful image calls" and "all successful image tools" both
-// drop a selected tool name, but only the untyped request drops call type.
-const allCallScope =
-  /\b(?:all|any) (?:types of )?(?:(?:successful|failed|failing|unsuccessful|unknown|image|audio|video|photo|media|document|pdf) )*(?:calls?|tools?|models?|llms?)\b|(?:所有|全部)的?(?:(?:成功|失败)的?)?(?:图片|图像|音频|视频|媒体|文档)?(?:调用|工具|模型)|(?:すべて|全て)の(?:(?:成功|失敗)した)?(?:画像|音声|動画|メディア|文書)?(?:呼び出し|ツール|モデル)/i
+// A full scope can name multiple media types. Keep the quantified noun
+// separate from its modifiers so a determiner or conjunction is not
+// mistaken for an omitted scope and inherited from the previous answer.
+const scopeMediaZh = "(?:图片|图像|照片|音频|语音|视频|媒体|文档)"
+const allCallScopes = [
+  /\b(?:all(?: (?:of )?the)?|any) (?:types of )?(?:(?:successful|failed|failing|unsuccessful|unknown|images?|audio|videos?|photos?|media|documents?|pdfs?|and|or) )*(?:calls?|tools?|models?|llms?)\b/i,
+  new RegExp(
+    "(?:所有|全部)的?(?:(?:成功|失败)的?)?(?:(?:附?带有?|含有?|包含|有)?" +
+      scopeMediaZh +
+      "(?:(?:以及|和|与|或|、)" +
+      scopeMediaZh +
+      ")*的?)?(?:调用|工具|模型)"
+  ),
+  /(?:すべて|全て)の(?:(?:成功|失敗)した)?(?:画像|音声|動画|メディア|文書)?(?:呼び出し|ツール|モデル)/,
+]
 const clearOutcome =
-  /\b(?:regardless of (?:the |their )?(?:execution )?(?:status|outcome)|(?:all|any) (?:status(?:es)?|outcomes?))\b|不限状态|(?:无论|不论|不管|所有|全部)(?:执行)?状态|(?:状態|ステータス)(?:を|は)?問わず|(?:すべて|全て)の(?:状態|ステータス)/gi
+  /\b(?:regardless of (?:the |their )?(?:execution )?(?:status|outcome)|(?:all|any) (?:status(?:es)?|outcomes?))\b|不限(?:制)?(?:执行)?状态|(?:无论|不论|不管|所有|全部)(?:执行)?状态|(?:状態|ステータス)(?:を|は)?問わず|(?:すべて|全て)の(?:状態|ステータス)/gi
 
 const tokenField =
   "(?:(?:number|count|amount) of )?(?:(?:input|output|total) )?tokens?(?: (?:usage|counts?))?"
@@ -215,15 +226,47 @@ const unfinishedStatusChoice = new RegExp(
 const multipleRankedCalls =
   /^(?:the )?(?:(?:any|all|either|neither|some) of|both)\b|\b(?:two|three|four|\d+) (?:slowest|longest)\b/i
 
+const multipleChineseRankedCalls =
+  /哪些|哪几|(?:最慢的?|(?:耗时|时长|用时)最长的?)\s*(?:[两二三四五六七八九十百几]+|[2-9]|[1-9]\d+)\s*(?:个|条|次|项)|(?:工具|模型|调用|记录)(?:和|与|以及)[^，。！？?]{0,32}(?:工具|模型|调用|记录)|(?:都|均)$/
+
 function singleStatusSelector(selector: string) {
   return /\b(?:that|which|who|or)$/.test(selector) ||
     unfinishedStatusChoice.test(selector) ||
-    multipleRankedCalls.test(selector)
+    multipleRankedCalls.test(selector) ||
+    multipleChineseRankedCalls.test(selector)
     ? null
     : selector
 }
-// A Chinese suffix needs a question marker within the predicate itself:
-// "状态为成功？" is a success requirement, not "是否成功？".
+// With a ranked subject already separated, a Chinese outcome clause
+// can be a question without "吗". An unrecognized clause ending in an
+// outcome is not evidence of an explicit cohort requirement.
+const chineseCallSubject =
+  /(?:工具|模型|调用|记录|(?:那|这)(?:一)?(?:个|条|次|项))/g
+const chineseOutcomeVerb =
+  "(?:成功|失败|报错)(?:与否|(?:了|的)?(?:吗|么|没有|没)?)"
+const chineseOutcomeEnding = new RegExp(chineseOutcomeVerb + "$")
+const chineseOutcomeRequirement =
+  /状态(?:为|是)|(?:且|并且|同时)(?:为)?(?:成功|失败)|只(?:看|要)|仅(?:看|限)/
+const chineseStatusProbe = new RegExp(
+  "^(?:(?:它|(?:那|这)(?:一)?(?:个|条|次|项)(?:调用|工具|模型|记录)?)\\s*)?" +
+    "(?:(?:真(?:的)?|到底|究竟|确实|实际(?:上)?|最后|最终|已经?)\\s*)?" +
+    "(?:是否|有没有|是不是)?(?:执行|运行|是)?" +
+    chineseOutcomeVerb +
+    "$"
+)
+
+function chineseStatusClause(probe: string, hasQuestionMark: boolean) {
+  if (
+    !chineseOutcomeEnding.test(probe) ||
+    chineseOutcomeRequirement.test(probe)
+  )
+    return
+  return (hasQuestionMark || /(?:吗|么|与否|没有|没)$/.test(probe)) &&
+    chineseStatusProbe.test(probe)
+    ? true
+    : null
+}
+
 const localizedStatusTail =
   /(?:的?状态(?:如何|是什么|怎么样)|是否(?:有|未)?(?:成功|失败|报错)|(?:成功|失败|报错)(?:了)?(?:没有|吗)|(?:是)?(?:成功还是失败|失败还是成功)|(?:の?(?:状態|ステータス)(?:は|が))?(?:は|が)?(?:成功|失敗|不明)(?:しましたか|ですか|でしたか))$/
 
@@ -231,19 +274,22 @@ const localizedStatusTail =
 // qualifiers in the selector ("with unknown status", "that succeeded").
 // If the two cannot be separated, refuse rather than rank a different set.
 function rankedStatusSelector(question: string) {
-  const text = question.trim().replace(/[.?!。？！]+$/, "")
+  const trimmed = question.trim()
+  const text = trimmed.replace(/[.?!。？！]+$/, "")
+  const hasQuestionMark = /[?？]/.test(trimmed.slice(text.length))
   if (!requestedOrder(text) || !statusWords.test(text)) return
   for (const boundary of text.matchAll(statusClause)) {
     const selector = text.slice(0, boundary.index)
     const probe = text.slice(boundary.index + boundary[0].length)
-    if (
-      requestedOrder(selector) &&
-      statusAfterClause.test(probe) &&
-      statusWords.test(probe)
-    )
+    if (!requestedOrder(selector) || !statusWords.test(probe)) continue
+    if (statusWords.test(selector) && requestedOrder(probe)) return null
+    if (statusAfterClause.test(probe))
       return /\b(?:they|these|those) (?:all|both)\b/i.test(probe)
         ? null
         : singleStatusSelector(selector)
+    const chinese = chineseStatusClause(probe, hasQuestionMark)
+    if (chinese === true) return singleStatusSelector(selector)
+    if (chinese === null) return null
   }
   const direct = statusOf.exec(text)
   if (direct)
@@ -260,7 +306,22 @@ function rankedStatusSelector(question: string) {
     return singleStatusSelector(clause.slice(0, tail.index))
   }
   const tail = localizedStatusTail.exec(text)
-  return tail ? singleStatusSelector(text.slice(0, tail.index)) : undefined
+  if (tail) return singleStatusSelector(text.slice(0, tail.index))
+  const subject = Array.from(text.matchAll(chineseCallSubject)).at(-1)
+  const end = subject ? subject.index + subject[0].length : 0
+  const selector = text.slice(0, end)
+  if (!requestedOrder(selector)) {
+    // A bare ranked subject may not be separable from its status probe.
+    // Do not infer an outcome filter just because the sentence ends with one.
+    return chineseStatusClause(text, hasQuestionMark) === null
+      ? null
+      : undefined
+  }
+  const predicate = text.slice(end).trimStart()
+  // A punctuated clause was already considered above.
+  if (/^[,;:，；：。！？?!—–.]/.test(predicate)) return
+  const chinese = chineseStatusClause(predicate, hasQuestionMark)
+  return chinese === true ? singleStatusSelector(selector) : chinese
 }
 
 // A fresh question starts a fresh search. Only explicit refinements carry
@@ -276,13 +337,18 @@ function criteria(
 ): CallFilters | null | undefined {
   const withoutOutcomeReset = question.replace(clearOutcome, "")
   const outcomeReset = question !== withoutOutcomeReset
-  const allCalls = allCallScope.test(question)
+  const allCalls = allCallScopes.some((pattern) => pattern.test(question))
   const typeReset = !type && allCalls
   const contextualUnknown = !!previous && unknownFollowUp.test(question.trim())
-  // An explicit follow-up keeps its order. A fresh request for all calls
-  // starts in trace order unless it explicitly names a new metric.
+  // An all-matches request that names its media and clears the outcome
+  // specifies a fresh scope even with a follow-up lead-in. A refinement
+  // (e.g. "image tools regardless of status") can still inherit its order.
+  const completeScope = allCalls && topic === "media" && outcomeReset
   const prior =
-    followUp.test(question) || contextualUnknown || (outcomeReset && !allCalls)
+    !completeScope &&
+    (followUp.test(question) ||
+      contextualUnknown ||
+      (outcomeReset && !allCalls))
       ? previous
       : undefined
   if (topic === "compare" && requestedMedia(question).length) return null

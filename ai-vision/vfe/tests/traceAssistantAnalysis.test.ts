@@ -1456,3 +1456,151 @@ test("an independent all-calls request drops an old metric order but honors a ne
   assert.deepEqual(explicit.refs, [5, 3, 4])
   assert.equal(explicit.selection?.filters.order, "tokens")
 })
+
+for (const particle of ["", "吗"]) {
+  const question = "最慢的图片工具真的成功了" + particle + "？"
+  test(
+    "a Chinese question particle does not change the ranked call: " + question,
+    async () => {
+      const { ask } = await traceFromReview()
+      const result = ask(question)
+      assert.deepEqual(result.refs, [3])
+      assert.equal(result.selection, undefined)
+      assert.match(result.text, /traceAssistant\.status\.error/)
+      assert.match(result.text, /2\.10s/)
+    }
+  )
+}
+
+test("ranked Chinese questions still distinguish an outcome from a success requirement", async () => {
+  const { ask } = await traceFromReview()
+  const filter = ask("哪个图片工具耗时最长且状态为成功？")
+  assert.deepEqual(filter.refs, [2])
+  assert.equal(filter.selection?.filters.outcome, "ok")
+  assert.equal(filter.selection?.filters.order, "durationMs")
+  const winner = ask("最慢的图片工具，真的失败了？")
+  assert.deepEqual(winner.refs, [3])
+  assert.equal(winner.selection, undefined)
+  const tie = await traceFromReview(true)
+  const ambiguous = tie.ask("最慢的图片工具真的成功了？")
+  assert.deepEqual(ambiguous.refs, [])
+  assert.match(ambiguous.text, /traceAssistant\.ambiguous/)
+})
+
+for (const [ranking, completeScope, refinement] of [
+  [
+    "Which image tool used the most tokens?",
+    "Show all the calls with images regardless of status.",
+    "What about image tools regardless of status?",
+  ],
+  [
+    "哪些图片工具的 Token 用量最多？",
+    "显示所有带图片的调用，不限状态。",
+    "那图片工具不限状态呢？",
+  ],
+]) {
+  test(
+    "a complete image-call scope does not inherit filters: " + completeScope,
+    async () => {
+      const { ask } = await traceFromReview()
+      const ordered = ask(ranking)
+      assert.deepEqual(ordered.refs, [3, 4])
+      assert.equal(ordered.selection?.filters.order, "tokens")
+      for (const previous of [undefined, ordered]) {
+        const full = ask(completeScope, previous)
+        assert.deepEqual(full.refs, [2, 3, 4, 5])
+        assert.deepEqual(full.selection, {
+          total: 4,
+          filters: {
+            type: null,
+            tool: undefined,
+            outcome: undefined,
+            media: ["image"],
+            order: undefined,
+          },
+        })
+      }
+      const reduced = ask(refinement, ordered)
+      assert.deepEqual(reduced.refs, [3, 4])
+      assert.equal(reduced.selection?.filters.type, "tool")
+      assert.equal(reduced.selection?.filters.order, "tokens")
+    }
+  )
+}
+
+test("a complete scope stays complete even with a follow-up lead-in", async () => {
+  const { ask } = await traceFromReview()
+  const ordered = ask("Which image tool used the most tokens?")
+  assert.deepEqual(
+    ask("What about all the image calls regardless of their status?", ordered)
+      .refs,
+    [2, 3, 4, 5]
+  )
+  assert.deepEqual(
+    ask(
+      "What about all the image calls regardless of status, sorted by tokens?",
+      ordered
+    ).refs,
+    [5, 3, 4]
+  )
+})
+
+test("a ranked Chinese outcome stays a lookup across clause shapes", async () => {
+  const { ask } = await traceFromReview()
+  for (const question of [
+    "最慢的图片工具最后成功了？",
+    "最慢的图片工具实际执行成功了？",
+    "哪个图片工具耗时最长，那个真的成功了？",
+    "图片工具里最慢的那个真的成功了？",
+    "最慢的图片工具到底成功与否？",
+    "最慢的图片工具成功了没",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [3], question)
+    assert.equal(result.selection, undefined, question)
+    assert.match(result.text, /traceAssistant\.status\.error/, question)
+  }
+})
+
+test("an ambiguous Chinese status question does not cite a different call", async () => {
+  const { ask } = await traceFromReview()
+  for (const question of [
+    "最慢的图片工具真的成功了",
+    "图片工具里最慢的成功了？",
+    "最慢的两个图片工具都成功了吗？",
+    "最慢的图片工具和最慢的图片模型都成功了吗？",
+    "最慢的图片工具成功了？最慢的图片模型失败了？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [], question)
+    assert.match(result.text, /traceAssistant\.ambiguous/, question)
+  }
+})
+
+test("full scopes do not depend on a media modifier or the number of named media types", async () => {
+  const { ask } = await traceFromReview()
+  const ranked = ask("Which image tool used the most tokens?")
+  for (const [question, refs, media] of [
+    ["显示所有附带图片的调用，不限状态。", [2, 3, 4, 5], ["image"]],
+    ["显示所有有图片的调用，不限状态。", [2, 3, 4, 5], ["image"]],
+    [
+      "显示所有包含图片或音频的调用，不限状态。",
+      [2, 3, 4, 5, 6],
+      ["image", "audio"],
+    ],
+    [
+      "Show all the image and audio calls regardless of status.",
+      [2, 3, 4, 5, 6],
+      ["image", "audio"],
+    ],
+  ] as const) {
+    for (const prior of [undefined, ranked]) {
+      const result = ask(question, prior)
+      assert.deepEqual(result.refs, refs, question)
+      assert.deepEqual(result.selection?.filters.media, media, question)
+      assert.equal(result.selection?.filters.type, null, question)
+      assert.equal(result.selection?.filters.order, undefined, question)
+      assert.equal(result.selection?.filters.outcome, undefined, question)
+    }
+  }
+})
