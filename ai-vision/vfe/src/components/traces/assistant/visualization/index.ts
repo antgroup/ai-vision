@@ -1,5 +1,4 @@
 export { useChartRecommendation } from "./useChartRecommendation"
-export { buildAnalysisTable } from "./analysisTable"
 export type {
   AnalysisTable,
   AnswerVisualization,

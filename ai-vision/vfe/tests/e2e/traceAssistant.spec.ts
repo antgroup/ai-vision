@@ -825,9 +825,9 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
   expect(requests).toHaveLength(measurements.length)
 })
 
-test("AVA charts keyed scatter points independently of citations and keeps answers on recommendation failure", async ({
+test("AVA charts keyed scatter points from Django answers without an analysis field", async ({
   page,
-}) => {
+}, info) => {
   await page.emulateMedia({ colorScheme: "light" })
   await prepare(page)
   await mcpPage(page, {
@@ -868,7 +868,6 @@ test("AVA charts keyed scatter points independently of citations and keeps answe
           answer:
             ++turns === 1 ? "See [1] and [2]." : "Fewer tokens took longer.",
           supported: true,
-          analysis: { dimension: "record", metric: "tokensDuration" },
         },
       },
     })
@@ -935,11 +934,21 @@ test("AVA charts keyed scatter points independently of citations and keeps answe
   await expect(panel.getByTestId("trace-evidence")).toHaveCount(2)
   await expect(panel.locator("figure")).toHaveCount(0)
   expect(calls).toBe(2)
-  await panel.locator("textarea").fill("How does latency vary with tokens?")
+  await panel
+    .locator("textarea")
+    .fill("How does token usage relate to latency?")
   await panel.locator("textarea").press("Enter")
   const scatter = panel.getByTestId("ava-scatter")
   await expect(scatter.locator("canvas")).toBeVisible()
   await expect(scatter.getByRole("listitem")).toHaveCount(2)
+  await expect(scatter.getByRole("listitem")).toHaveText([
+    /400 tokens.*3\.00s/,
+    /800 tokens.*1\.00s/,
+  ])
+  await scatter.screenshot({
+    path: info.outputPath("measured-scatter.png"),
+    animations: "disabled",
+  })
   await expect(scatter.locator("button, [role=slider]")).toHaveCount(0)
   await expect(
     panel

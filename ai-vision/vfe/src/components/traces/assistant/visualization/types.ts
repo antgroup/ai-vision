@@ -9,7 +9,10 @@ export type LocalChart = Series & { kind: "column" }
 
 export type AnswerVisualization =
   | { source: "rules"; chart?: LocalChart }
-  | { source: "model"; chart?: Promise<ChartRecommendation | null> }
+  | {
+      source: "model"
+      chart?: Promise<ChartRecommendation | LocalChart | null>
+    }
 
 export type ChartConfig = Exclude<GPTVisConfig, string>
 // Fixed aggregate views have their own chart builder, independent of AVA.

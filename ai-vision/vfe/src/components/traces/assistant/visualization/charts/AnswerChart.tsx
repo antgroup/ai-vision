@@ -22,15 +22,8 @@ export function AnswerChart({
 }: Props & { visualization: AnswerVisualization }) {
   const { t } = useTranslation()
   if (!visualization.chart) return null
-  if (visualization.source === "rules") {
-    return (
-      <AnalysisChart
-        {...props}
-        chart={visualization.chart}
-        title={t("traceAssistant.plots." + visualization.chart.metric)}
-      />
-    )
-  }
+  if (visualization.source === "rules")
+    return <AnalysisChart {...props} chart={visualization.chart} />
   return (
     <Suspense
       fallback={
@@ -47,10 +40,11 @@ export function AnswerChart({
 function RecommendedChart({
   result,
   ...props
-}: Props & { result: Promise<ChartRecommendation | null> }) {
+}: Props & { result: Promise<ChartRecommendation | LocalChart | null> }) {
   const { t } = useTranslation()
   const chart = use(result)
   if (!chart) return null
+  if ("kind" in chart) return <AnalysisChart {...props} chart={chart} />
   return (
     <div data-testid="ava-recommended-chart" className="space-y-1">
       <AnalysisChart {...props} chart={chart} />
@@ -67,23 +61,26 @@ function RecommendedChart({
 function AnalysisChart({
   chart,
   rows,
-  title,
 }: Props & {
   chart: ChartRecommendation | LocalChart
-  title?: string
 }) {
   const { t, i18n } = useTranslation()
   const { metric, dimension } = chart
   const paired = metric === "tokensDuration"
-  const heading = paired
-    ? t("traceAssistant.autoChart.title")
-    : (title ??
-      t("traceAssistant.autoChart.metrics." + metric) +
-        " · " +
-        t("traceAssistant.autoChart.dimensions." + dimension))
   const series = buildChartSeries(chart, rows, t, i18n.language)
   if ("kind" in chart)
-    return <AssistantChart kind={chart.kind} title={heading} rows={series} />
+    return (
+      <AssistantChart
+        kind={chart.kind}
+        title={t("traceAssistant.plots." + metric)}
+        rows={series}
+      />
+    )
+  const heading = paired
+    ? t("traceAssistant.autoChart.title")
+    : t("traceAssistant.autoChart.metrics." + metric) +
+      " · " +
+      t("traceAssistant.autoChart.dimensions." + dimension)
   return (
     <AssistantChart
       config={localizeChartConfig(chart, series, t)}
@@ -108,7 +105,7 @@ function localizeChartConfig(
   const tokens = t("traceAssistant.autoChart.tokens")
   labels.set("tokens", tokens)
   labels.set("durationMs", elapsed)
-  // Localize only verified identifiers, retaining AVA's row and series order.
+  // Match local table keys to the ticks shown in the accessible list.
   const display = { ...config }
   if (display.type === "dual-axes") {
     display.categories = display.categories.map((key) => labels.get(key) ?? key)

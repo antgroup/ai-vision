@@ -1,9 +1,9 @@
-import type { ChartSpec } from "@antv/ava/browser"
+import { recordChart } from "./analysisTable.ts"
+import { measuredConfig } from "./measuredConfig.ts"
 import type { Answer } from "../answers"
 import type { EvidenceRow } from "../evidence"
 import type {
   AnalysisTable,
-  ChartConfig,
   AnswerVisualization,
   ChartRecommendation,
 } from "./types"
@@ -22,15 +22,15 @@ export function resolveAnswerChart(
 ): AnswerVisualization {
   const { connection, analysis, question, supported } = answer
 
-  // Model answers use the validated analysis table. Never substitute citations
-  // or infer a chart from keywords if the table is missing.
   if (connection || answer.model) {
+    if (supported !== true) return { source: "model" }
+    const fallback = answer.citationChart
+    if (!connection || !analysis) return { source: "rules", chart: fallback }
     return {
       source: "model",
-      chart:
-        connection && supported === true && analysis
-          ? withModel(connection, question, analysis)
-          : undefined,
+      chart: withModel(connection, question, analysis).then(
+        (chart) => chart ?? fallback ?? null
+      ),
     }
   }
 
@@ -46,14 +46,7 @@ export function resolveAnswerChart(
     if (value === null || value === undefined) return []
     return [{ key: "r" + ref, value }]
   })
-  if (data.length < 2 || !data.some((point) => point.value > 0)) return result
-  result.chart = {
-    kind: "column",
-    dimension: "record",
-    metric,
-    data,
-    covered: data.length,
-  }
+  result.chart = recordChart(metric, data)
   return result
 }
 
@@ -80,51 +73,9 @@ export async function recommendChartWithAVA(
   try {
     const spec = await ava.recommend({ query, data: analysis.data }, signal)
     if (!spec || typeof spec.config === "string") return null
-    return { ...analysis, config: chartConfig(spec.config, analysis.metric) }
+    const config = measuredConfig(spec.config, analysis)
+    return config ? { ...analysis, config } : null
   } finally {
     await ava.dispose()
   }
-}
-
-function chartConfig(
-  config: Exclude<ChartSpec["config"], string>,
-  metric: AnalysisTable["metric"]
-): ChartConfig {
-  if (config.type === "dual-axes") {
-    return {
-      type: config.type,
-      categories: config.categories,
-      series: config.series.map(({ type, data, axisYTitle }) => ({
-        type,
-        data,
-        axisYTitle,
-      })),
-    }
-  }
-  if (config.type === "boxplot" || config.type === "violin") {
-    return {
-      type: config.type,
-      data: config.data.map(({ value }) => ({ category: metric, value })),
-    }
-  }
-  if (config.type === "histogram") {
-    // GPT-Vis orders bins by first occurrence.
-    return {
-      type: config.type,
-      data: [...config.data].sort((a, b) => a - b),
-      binNumber: config.binNumber,
-    }
-  }
-  const options = [
-    "type",
-    "data",
-    "label",
-    "group",
-    "stack",
-    "align",
-    "innerRadius",
-  ]
-  return Object.fromEntries(
-    Object.entries(config).filter(([key]) => options.includes(key))
-  ) as ChartConfig
 }

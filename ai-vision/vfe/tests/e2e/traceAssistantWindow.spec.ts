@@ -362,18 +362,22 @@ test("initial and repeated refusals agree and a new conversation restarts the ex
   await composer.fill(initial)
   await composer.press("Enter")
   const field = panel.getByTestId("aggregate-input")
-  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(1)
+  const turns = panel.getByTestId("aggregate-turn")
+  await expect(turns).toHaveCount(1)
   await field.fill(initial)
   await field.press("Enter")
-  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(2)
-  await expect(panel.locator("canvas")).toHaveCount(0)
+  await expect(turns).toHaveCount(2)
+  await expect(
+    panel.getByTestId("window-chart").locator("canvas")
+  ).toBeVisible()
+  await expect(turns.locator("figure, canvas")).toHaveCount(0)
   await panel
     .getByRole("button", {
       name: uiText("en-US", "traceAssistant.clear"),
       exact: true,
     })
     .click()
-  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(0)
+  await expect(turns).toHaveCount(0)
   await field.fill("What was the error rate?")
   await field.press("Enter")
   await expect(panel.getByTestId("aggregate-answer")).toContainText("25%")

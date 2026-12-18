@@ -1,4 +1,8 @@
-import { buildAnalysisTable } from "../src/components/traces/assistant/visualization/analysisTable.ts"
+import {
+  buildAnalysisTable,
+  buildModelCharts,
+} from "../src/components/traces/assistant/visualization/analysisTable.ts"
+import { measuredConfig } from "../src/components/traces/assistant/visualization/measuredConfig.ts"
 import { resolveAnswerChart } from "../src/components/traces/assistant/visualization/chartRecommendation.ts"
 import { buildFixedChartConfig } from "../src/components/traces/assistant/visualization/charts/fixedChartConfig.ts"
 import assert from "node:assert/strict"
@@ -192,6 +196,94 @@ test("only measured pairs and matching calls contribute, without exposing model 
   )
 })
 
+test("uncited token and latency questions use complete pairs even without a server plan", () => {
+  const sample = [
+    row(1, { tokens: 400, duration_ms: 3000 }),
+    row(2, { tokens: 800, duration_ms: 1000 }),
+    row(3, { tokens: 0 }),
+  ]
+  for (const question of [
+    "How does token usage relate to latency?",
+    "How does latency vary with tokens?",
+    "Token 使用量和耗时有什么关系？",
+    "トークン数とレイテンシの関係は？",
+  ]) {
+    const { analysis, citationChart } = buildModelCharts(
+      question,
+      sample,
+      "traces",
+      []
+    )
+    assert.equal(analysis?.metric, "tokensDuration")
+    assert.equal(analysis.covered, 2)
+    assert.equal(citationChart, undefined)
+  }
+})
+
+test("reordered scatter points, altered coordinates and swapped axes use the same measured pairs", () => {
+  const table = buildAnalysisTable(
+    { dimension: "record", metric: "tokensDuration" },
+    [
+      row(1, { tokens: 400, duration_ms: 3000 }),
+      row(2, { tokens: 800, duration_ms: 1000 }),
+    ],
+    "traces"
+  )!
+  for (const y of [1000, 9000]) {
+    const { config } = vizInputSchema.parse({
+      chartType: "scatter",
+      config: {
+        data: [
+          { x: 800, y, key: "r2" },
+          { x: 400, y: 3000, key: "r1" },
+        ],
+      },
+    })
+    assert.ok(typeof config !== "string")
+    assert.deepEqual(measuredConfig(config, table), {
+      type: "scatter",
+      data: [
+        { key: "r1", x: 400, y: 3000 },
+        { key: "r2", x: 800, y: 1000 },
+      ],
+    })
+  }
+  assert.deepEqual(
+    measuredConfig(
+      {
+        type: "dual-axes",
+        categories: ["r1", "r2"],
+        series: [
+          { type: "column", axisYTitle: "tokens", data: [3000, 1000] },
+          { type: "line", axisYTitle: "durationMs", data: [400, 800] },
+        ],
+      },
+      table
+    ),
+    {
+      type: "dual-axes",
+      categories: ["r1", "r2"],
+      series: [
+        { type: "column", axisYTitle: "tokens", data: [400, 800] },
+        { type: "line", axisYTitle: "durationMs", data: [3000, 1000] },
+      ],
+    }
+  )
+})
+
+test("distributions retain measured duplicates and zero, incompatible axes are omitted", () => {
+  const table = buildAnalysisTable(
+    { dimension: "record", metric: "durationMs" },
+    [8, 0, null, 8].map((duration_ms, i) => row(i + 1, { duration_ms })),
+    "spans"
+  )!
+  assert.deepEqual(
+    measuredConfig({ type: "histogram", data: [9, 9], binNumber: 2 }, table),
+    { type: "histogram", data: [0, 8, 8], binNumber: 2 }
+  )
+  assert.equal(measuredConfig({ type: "scatter", data: [] }, table), null)
+})
+
 test("known statuses and measured durations determine coverage separately", () => {
   const sample = Array.from({ length: 20 }, (_, i) =>
     row(i + 1, { model: "a", duration_ms: 20 - i })
@@ -232,7 +324,7 @@ test("invalid plans, model-supplied points and insufficient data never produce a
     assert.equal(buildAnalysisTable(invalid, sample, "traces"), undefined)
 })
 
-test("only local answers can chart a ranking, even with identical questions and references", async () => {
+test("local and cited model rankings preserve measured zeros without extra requests", async () => {
   const rows = [0, 12].map((tokens, i) => ({
     id: String(i),
     name: "private",
@@ -256,16 +348,26 @@ test("only local answers can chart a ranking, even with identical questions and 
     { key: "r2", value: 12 },
     { key: "r1", value: 0 },
   ])
-  const model = { ...answer, connection: "space-model" }
-  assert.equal(resolveAnswerChart(model, rows, forbidden).chart, undefined)
+  const sample = [row(1, { tokens: 0 }), row(2, { tokens: 12 })]
+  const model = { ...answer, topic: null, connection: "space-model" }
+  const charts = buildModelCharts(
+    answer.question,
+    sample,
+    "traces",
+    answer.refs
+  )
+  assert.deepEqual(
+    resolveAnswerChart({ ...model, ...charts }, rows, forbidden).chart,
+    local.chart
+  )
   const analysis = buildAnalysisTable(
     { dimension: "record", metric: "tokens" },
-    [row(1, { tokens: 0 }), row(2, { tokens: 12 })],
+    sample,
     "traces"
   )!
   assert.equal(
     resolveAnswerChart(
-      { ...model, analysis, supported: false },
+      { ...model, ...charts, analysis, supported: false },
       rows,
       forbidden
     ).chart,
@@ -283,4 +385,45 @@ test("only local answers can chart a ranking, even with identical questions and 
     }
   )
   assert.equal(await result.chart, null)
+})
+
+test("Django answers use the submitted tool sample and fall back to measured citations", async () => {
+  const question = "Compare tool latency in a chart"
+  const sample = [
+    row(1, { call_type: "tool", duration_ms: 2000 }),
+    row(2, { call_type: "tool", duration_ms: 100 }),
+    row(3, { call_type: "model", duration_ms: 500 }),
+    row(4, { call_type: "tool" }),
+    row(8, { call_type: "tool", duration_ms: 0 }),
+  ]
+  const refs = [2, 3, 4, 1]
+  const model = {
+    question,
+    refs,
+    topic: null,
+    connection: "space-model",
+    text: "[2] 100 ms, [1] 2 s",
+    supported: true,
+    ...buildModelCharts(question, sample, "spans", refs),
+  }
+  let calls = 0
+  const result = resolveAnswerChart(model, [], async (_, query, table) => {
+    calls++
+    assert.equal(query, question)
+    assert.deepEqual(table.data, [
+      { key: "r1", value: 2000 },
+      { key: "r2", value: 100 },
+      { key: "r8", value: 0 },
+    ])
+    return null
+  })
+  assert.deepEqual((await result.chart)?.data, [
+    { key: "r2", value: 100 },
+    { key: "r1", value: 2000 },
+  ])
+  assert.equal(calls, 1)
+  assert.equal(
+    buildModelCharts(question, sample, "spans", refs, { data: [] }).analysis,
+    undefined
+  )
 })

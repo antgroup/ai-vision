@@ -1,5 +1,14 @@
 import { z } from "zod"
-import type { modelRows, Scope } from "../analysis"
+import {
+  asksForLatency,
+  localTopic,
+  mediaOutcome,
+  requestedCallType,
+  requestedRefs,
+  type modelRows,
+  type Scope,
+} from "../analysis.ts"
+import type { LocalChart } from "./types"
 
 const filters = {
   call_type: z.enum(["tool", "model"]).optional(),
@@ -33,6 +42,92 @@ type Pairs = {
 }
 export type AnalysisTable = (Series | Pairs) & {
   covered: number
+}
+
+type RecordMetric = "tokens" | "durationMs"
+
+export function recordChart(
+  metric: RecordMetric,
+  data: Series["data"]
+): LocalChart | undefined {
+  if (data.length < 2 || !data.some((point) => point.value > 0)) return
+  return {
+    kind: "column",
+    dimension: "record",
+    metric,
+    data,
+    covered: data.length,
+  }
+}
+
+const comparison =
+  /\b(?:compar\w+|vs|versus|distributions?|histograms?|box\s*plots?|violin\s*plots?)\b|对比|比较|分布|直方图|箱线图|比較|比べ|ヒストグラム|箱ひげ/i
+const relationship =
+  /\b(?:correlat\w+|relat(?:es?|ed|ion|ionship)|vary with|scatter\s*plots?|take longer)\b|相关|关联|关系|散点|相関|関係|散布図/i
+const aggregate =
+  /\b(?:by|per|each|daily|hourly|average|mean|p\d+|total|grouped)\b|按|分组|平均|总计|合計|ごと|別/i
+
+// Django returns text and a support flag. Infer only explicit record-level
+// requests over the submitted sample. A supplied plan always takes precedence.
+export function buildModelCharts(
+  question: string,
+  sample: Row[],
+  scope: Scope,
+  refs: number[],
+  input?: unknown
+) {
+  const topic = localTopic(question, scope)
+  const provided =
+    input === undefined ? undefined : buildAnalysisTable(input, sample, scope)
+  if (input !== undefined && !provided) return { analysis: undefined }
+  const callType = requestedCallType(question)
+  const status = mediaOutcome(question)
+  if (
+    (topic !== "tokens" && topic !== "latency") ||
+    (callType && scope !== "spans") ||
+    status === null
+  )
+    return { analysis: provided }
+  const paired =
+    topic === "tokens" &&
+    (asksForLatency(question) || /\btake longer\b/i.test(question))
+  const metric = paired
+    ? "tokensDuration"
+    : topic === "tokens"
+      ? "tokens"
+      : "durationMs"
+  const matching = sample.filter((row) => {
+    if (status && row.status !== status) return false
+    if (callType === "both")
+      return row.call_type === "tool" || row.call_type === "model"
+    return !callType || row.call_type === callType
+  })
+  const table =
+    provided ??
+    buildAnalysisTable({ dimension: "record", metric }, matching, scope)
+  const infer =
+    !requestedRefs(question, scope).size &&
+    !aggregate.test(question) &&
+    (comparison.test(question) || (paired && relationship.test(question)))
+  const analysis = provided ?? (infer ? table : undefined)
+  // A fallback may show only cited records from the same measured series.
+  if (
+    !table ||
+    table.dimension !== "record" ||
+    table.metric !== metric ||
+    table.metric === "tokensDuration"
+  )
+    return { analysis }
+  const byKey = new Map(table.data.map((point) => [point.key, point]))
+  const allowed = new Set(matching.map((row) => row.ref))
+  const data = refs.flatMap((ref) => {
+    const point = byKey.get("r" + ref)
+    return point && allowed.has(ref) ? [point] : []
+  })
+  return {
+    analysis,
+    citationChart: recordChart(table.metric, data.slice(0, 5)),
+  }
 }
 
 function groupKey(dimension: GroupPlan["dimension"], row: Row) {

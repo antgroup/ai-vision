@@ -490,7 +490,7 @@ test("late tool errors and requested audio stay discoverable after five unrelate
   expect(fixture.unexpected).toEqual([])
 })
 
-test("only local rankings chart citations when the model returns no analysis plan", async ({
+test("model answers without an analysis plan retain measured tool citations on recommendation failure", async ({
   page,
 }, info) => {
   const { ask, panel, detail, connection, requests, fixture } =
@@ -517,6 +517,24 @@ test("only local rankings chart citations when the model returns no analysis pla
   await expect(panel.getByTestId("ava-recommended-chart")).toHaveCount(0)
   await expect(local).not.toContainText("999")
   expect(requests).toHaveLength(1)
+  let trials = 0
+  await page.route(
+    "**/spaces/space-a/diagnose/diagnosers/llm/trial",
+    (route) => {
+      trials++
+      return route.fulfill({ status: 503, json: { code: 503 } })
+    }
+  )
+  await ask("Compare tool latency in a chart")
+  const cited = panel.getByTestId("ava-plot-column").nth(1)
+  await expect(cited.locator("canvas")).toBeVisible()
+  await expect(cited.getByRole("listitem")).toHaveText([
+    /\[4\].*github.search.*2/,
+    /\[5\].*ordinary-tool.*100/,
+  ])
+  await expect(cited).not.toContainText("999")
+  expect(trials).toBe(1)
+  expect(requests).toHaveLength(2)
   await panel.screenshot({
     path: info.outputPath("citation-chart.png"),
     animations: "disabled",

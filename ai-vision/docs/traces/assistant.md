@@ -75,18 +75,22 @@ uses the answer's original model connection to choose between AVA and local rank
 Both paths save a result for [AnswerChart](../../vfe/src/components/traces/assistant/visualization/charts/AnswerChart.tsx)
 to render. Fixed cost and time window plots reuse the renderer directly.
 
-Ask “Show daily token usage” or “Do traces with more tokens take longer?”
-A supported model answer can include an analysis plan even when the text
-contains no citations. The assistant shows the text immediately and calls
-`ava.recommend()` once if the plan yields at least two points.
-Reopening a detail or switching models does not send the
-question again. Local answers and historical entries never request a model recommendation.
+Ask “Compare tool latency in a chart” in trace detail or “Do traces with
+more tokens take longer?” on a trace list. The [Django endpoint](../../aivision-py-be/apps/core/services/trace_assistant.py)
+returns the answer text and a support flag. For supported answers the
+[browser](../../vfe/src/components/traces/assistant/visualization/analysisTable.ts)
+recognizes explicit record comparisons, distributions and token–latency
+relationships. It builds the chart table from the same sample of up to 100
+rows submitted with the question, including uncited records that match the
+requested filters. A scatter plot requires both measurements on each record.
 
-The model identifies a dimension, a metric and optional call type or status
-filters. The [server](../../aivision-py-be/apps/core/services/trace_assistant.py)
-validates these selectors. The [browser](../../vfe/src/components/traces/assistant/visualization/analysisTable.ts)
-checks that the plan applies to the current scope and calculates the table
-from the exact sample of up to 100 rows submitted with the question.
+The browser also accepts an optional `analysis` plan from compatible servers.
+It validates the dimension, metric, filters and scope before computing any
+measurements. An invalid plan produces no chart. Grouped plans require a
+server that supplies this field. The assistant displays the answer immediately
+and calls `ava.recommend()` once when the plan yields at least two points.
+Reopening a detail or switching models does not send the question again.
+Local answers and historical entries never request a model recommendation.
 The coverage label counts contributing rows against the loaded snapshot.
 Sampling can bias totals and trends. Full-time-range queries use the separate
 aggregate workflow described below.
@@ -108,11 +112,11 @@ They use the question and structured table, with no additional history,
 excerpts or raw trace IDs. Credentials stay on the server.
 
 AVA selects the chart type and validates the configuration schema. The
-[client](../../vfe/src/components/traces/assistant/visualization/chartRecommendation.ts)
-uses the recommended data without a second row comparison. Extra fields such
-as a scatter point's record key are accepted. Model-generated values can
-differ from the measurements. Coverage and the accessible list describe the
-source table.
+[client](../../vfe/src/components/traces/assistant/visualization/measuredConfig.ts)
+builds the plotted series, coordinates and axis mappings from the same measured
+table used for coverage and accessible values. Reordered records, extra keys
+and model-generated coordinates cannot change the measurements. The client
+skips recommendations that require data the table cannot supply.
 
 The [GPT-Vis renderer](../../vfe/src/components/traces/assistant/visualization/charts/ChartFrame.tsx)
 applies local labels and native tooltips.
@@ -123,9 +127,11 @@ Switching themes reuses the recommendation without a
 model request. Model groups have a numbered key below the chart. Screen
 readers can access values as a list. Evidence links open the cited records.
 
-When a table is missing or a recommendation fails validation, the model
-answer retains its text and evidence links without a chart. Neither citations
-nor keywords in a model question select a fallback chart.
+When a supported single-metric answer has no recommendation or the request
+fails, the assistant can plot up to five matching duration or token citations
+in citation order. This requires at least two measurements and one positive
+value. Paired and grouped analyses never fall back to a single-metric ranking.
+Text and evidence links remain available even when the chart is omitted.
 [Local analysis](../../vfe/src/components/traces/assistant/local.ts) independently
 ranks up to five measured records for duration or tokens. Switching modes
 leaves the source and presentation of each existing turn unchanged.
@@ -512,11 +518,9 @@ samples can include a skill and media index. For session follow-ups, it links
 only consecutive turn numbers actually present. For a follow-up on a single
 trace or call, it resolves a unique prior citation against the current rows.
 These fields are server-derived. The client cannot submit its own indexes.
-Success returns `{code: 0, message: "success", data: {answer, supported, analysis?}}`.
-The optional `analysis` contains only `dimension`, `metric` and optional
-`call_type` and `status` filters from the judge metric's `evidence.analysis`.
-The server omits it for unsupported answers or invalid plans. Raw metric
-evidence and execution details stay private. The browser computes both the
+Success returns `{code: 0, message: "success", data: {answer, supported}}`.
+Django keeps the judge metric's evidence and execution details private,
+including any `evidence.analysis` field. The browser computes both the
 measurements and the count of contributing rows. Only spans allow a
 `call_type` filter, and only traces and sessions allow grouped token sums.
 `supported` is the model's assessment of evidence sufficiency. The server checks
