@@ -172,6 +172,9 @@ func TestProcessTraces_TrustedOverridesClient(t *testing.T) {
 	if v, ok := gotRes.Get(ingestidentity.TrustedUserIDKey); !ok || v.AsString() != "100001" {
 		t.Fatalf("trusted user id not stamped: ok=%v", ok)
 	}
+	if v, ok := gotRes.Get(ingestidentity.TrustedOrgIDKey); !ok || v.AsString() != "org-authoritative" {
+		t.Fatal("the trace resource must carry the authenticated organization")
+	}
 	// Span-level client space key must be scrubbed too.
 	if _, ok := out.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().Get("space.id"); ok {
 		t.Fatal("client space.id should have been stripped from span attributes")
