@@ -14,6 +14,7 @@ import {
   type AggregateRequest,
   type InitialTurn,
 } from "./AggregateChat"
+import { initialAggregateTurn } from "./aggregateTypes"
 import { answerWindow } from "./windowQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
@@ -343,16 +344,9 @@ export default function WindowInsights(props: Props) {
     (data: WindowAnalysis): InitialTurn | undefined => {
       const initial = request.initialQuestion
       if (!initial) return
-      return {
-        question: initial.text,
-        reply: answerWindow(
-          data,
-          initial.text,
-          initial.context,
-          t,
-          i18n.language
-        ),
-      }
+      return initialAggregateTurn(initial, data.current.traceCount, t, () =>
+        answerWindow(data, initial.text, initial.context, t, i18n.language)
+      )
     }
   )
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { AggregateComposer } from "./AggregateComposer"
-import type { AggregateReply } from "./aggregateTypes"
+import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import { AssistantPlot } from "./AssistantPlot"
 import { ExecutionLink } from "./ExecutionLink"
@@ -20,7 +20,7 @@ export type AggregateRequest = {
   setDraft: (text: string) => void
   onReset: () => void
   route?: (question: string, context?: AggregateReply) => boolean
-  initialQuestion?: { text: string; context?: AggregateReply }
+  initialQuestion?: AggregateQuestion
   startQuestion: (total: number) => AssistantTrace | undefined
 }
 

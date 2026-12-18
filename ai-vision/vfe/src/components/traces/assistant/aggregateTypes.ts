@@ -15,6 +15,33 @@ export type AggregateReply = {
   choices?: { label: string; question: string; reset?: boolean }[]
 }
 
+export type AggregateQuestion = {
+  text: string
+  context?: AggregateReply
+  confirmedText?: string
+}
+
+// Parse the time-stripped question, but show what the user confirmed.
+// Only the validated target window can establish that there are no matches.
+export function initialAggregateTurn(
+  initial: AggregateQuestion,
+  currentTraceCount: number | undefined,
+  t: Translate,
+  answer: () => AggregateReply
+) {
+  return {
+    question: initial.confirmedText ?? initial.text,
+    reply:
+      initial.confirmedText && currentTraceCount === 0
+        ? {
+            topic: "unsupported",
+            supported: false,
+            text: t("traceAssistant.clarify.noMatches"),
+          }
+        : answer(),
+  }
+}
+
 // The database read covers only the selected and preceding equal windows.
 // Never silently reinterpret an explicit calendar period as one of them.
 // Check after masking any matched model ID (IDs can contain release dates).

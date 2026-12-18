@@ -9,6 +9,7 @@ import {
   type AggregateRequest,
   type InitialTurn,
 } from "./AggregateChat"
+import { initialAggregateTurn } from "./aggregateTypes"
 import { answerCost } from "./costQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
@@ -260,17 +261,16 @@ export default function CostInsights(props: Props) {
     (data: CostAnalysis): InitialTurn | undefined => {
       const initial = question
       if (!initial) return
-      return {
-        question: initial.text,
-        reply: answerCost(
+      return initialAggregateTurn(initial, data.currentTraceCount, t, () =>
+        answerCost(
           data,
           initial.text,
           initial.context,
           t,
           i18n.language,
           pricing.format
-        ),
-      }
+        )
+      )
     }
   )
   useEffect(() => {

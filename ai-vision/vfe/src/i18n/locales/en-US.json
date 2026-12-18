@@ -4775,6 +4775,7 @@
     "clarify": {
       "model": "Which model did you mean by “{{model}}”?",
       "missing": "{{period}} · {{percentile}} was requested. Only P95 is available for this range.",
+      "noMatches": "No matching traces in the selected time range with the current filters.",
       "noSamples": "{{period}} · No measured durations for {{percentile}}.",
       "modelLatency": "{{period}} · No per-model latency distribution is available for {{percentile}}.",
       "useP95": "View P95 for all matching traces · {{period}}",

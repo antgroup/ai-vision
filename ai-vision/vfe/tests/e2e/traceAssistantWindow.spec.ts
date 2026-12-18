@@ -404,20 +404,21 @@ test("initial and repeated refusals agree and a new conversation restarts the ex
   checkRequests()
 })
 
+function emptyMetrics(data: ReturnType<typeof metrics>) {
+  return {
+    ...data,
+    traceCount: 0,
+    errorCount: 0,
+    errorRate: null,
+    latencyMs: { count: 0, p95: null },
+    coverage: { billableCalls: 0, knownUsageCalls: 0, knownTokens: 0 },
+    groups: [],
+  }
+}
+
 test("empty windows do not offer unrecorded follow-ups", async ({ page }) => {
   const { panel, open, reports, checkRequests } = await openAssistant(page, {
-    reply: (data) => ({
-      code: 0,
-      data: {
-        ...data,
-        traceCount: 0,
-        errorCount: 0,
-        errorRate: null,
-        latencyMs: { count: 0, p95: null },
-        coverage: { billableCalls: 0, knownUsageCalls: 0, knownTokens: 0 },
-        groups: [],
-      },
-    }),
+    reply: (data) => ({ code: 0, data: emptyMetrics(data) }),
   })
   await open.click()
   await expect(panel).toContainText(
@@ -576,3 +577,67 @@ test("calendar confirmation preserves the list filters and resumes the question 
   }
   expect(lists.at(-1)?.filters).toEqual([environment])
 })
+
+for (const totalItems of [0, 120]) {
+  test(`confirmed empty page keeps the question with ${totalItems} matching traces`, async ({
+    page,
+  }) => {
+    const { panel, queries, lists } = await openAssistant(page, {
+      filtered: true,
+    })
+    await expect(panel.getByTestId("page-scope")).toContainText("20")
+    const question = "Error rate in November 2026?"
+    const field = panel.locator("textarea")
+    await field.fill(question)
+    await field.press("Enter")
+    const preview = panel.getByTestId("assistant-range")
+    await expect(preview).toBeVisible()
+    const november = await page.evaluate(() => new Date(2026, 10, 1).getTime())
+    await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
+      lists.push(route.request().postDataJSON())
+      const meta = {
+        page: 1,
+        limit: 20,
+        totalItems,
+        totalPages: totalItems / 20,
+        complete: true,
+      }
+      return route.fulfill({ json: { code: 0, data: { data: [], meta } } })
+    })
+    await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+      const params = new URL(route.request().url()).searchParams
+      queries.push(params)
+      const current = Number(params.get("from")) === november
+      const data = metrics(current, true)
+      data.meta.from = Number(params.get("from"))
+      data.meta.to = Number(params.get("to"))
+      // The previous period always has traces. It must not supply the answer.
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: current && !totalItems ? emptyMetrics(data) : data,
+        },
+      })
+    })
+    await preview.getByRole("button", { name: "Apply and query" }).click()
+    await expect(preview).toHaveCount(0)
+    const turn = panel.getByTestId("aggregate-turn")
+    await expect(panel.getByTestId("page-scope")).toContainText("This page · 0")
+    await expect(turn).toContainText(question)
+    const answer = turn.getByTestId("aggregate-answer")
+    if (totalItems) {
+      await expect(answer).toContainText("25%")
+    } else {
+      await expect(answer).toContainText("No matching traces")
+      await expect(answer).not.toContainText("%")
+    }
+    const url = new URL(page.url())
+    expect(Date.parse(url.searchParams.get("from")!)).toBe(november)
+    expect(lists.at(-1)?.filters).toEqual([environment])
+    expect(queries).toHaveLength(2)
+    for (const query of queries) {
+      expect(JSON.parse(query.get("filters")!)).toEqual([environment])
+      expect(query.get("agent_uuid")).toBe("agent")
+    }
+  })
+}

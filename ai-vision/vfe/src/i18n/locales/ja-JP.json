@@ -4775,6 +4775,7 @@
     "clarify": {
       "model": "「{{model}}」に該当するモデルを選んでください。",
       "missing": "{{period}} · {{percentile}} が指定されました。この期間で利用できるのは P95 のみです。",
+      "noMatches": "選択した期間に現在のフィルター条件に一致するトレースはありません。",
       "noSamples": "{{period}} · {{percentile}} の計測サンプルがありません。",
       "modelLatency": "{{period}} · モデル別の所要時間の分布がないため、{{percentile}} は表示できません。",
       "useP95": "一致する全トレースの P95 を表示 · {{period}}",

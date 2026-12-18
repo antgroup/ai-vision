@@ -82,7 +82,7 @@ import { periodWindow } from "./period"
 import { asksCost } from "./costIntent"
 import { AggregateComposer, type AggregateDraft } from "./AggregateComposer"
 import type { AggregateRequest } from "./AggregateChat"
-import type { AggregateReply } from "./aggregateTypes"
+import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
 import type { CostEvidence, CostSource } from "./costAnalysis"
 import { TraceAnswer } from "./TraceAnswer"
 
@@ -167,7 +167,7 @@ type Source =
     }
   | { source: "langfuseSpans"; items: LangfuseObservation[] }
 
-type Query = { tab: "cost" | "window"; text: string; context?: AggregateReply }
+type Query = AggregateQuestion & { tab: "cost" | "window" }
 type Transfer = {
   query: Query
   target: Bounds
@@ -323,7 +323,7 @@ function AssistantSession({
       setTransfer({ ...transfer, delivered: snapshotKey })
     }
   }
-  const resume = ready && props.rows.length ? transfer?.query : undefined
+  const resume = ready ? transfer.query : undefined
   return (
     <ExecutionPanel.Provider value={props.traceSource ? panel : null}>
       <Conversation
@@ -976,7 +976,11 @@ function Conversation({
           onChoose={(target) => {
             setPreviewRange(undefined)
             setAggregateDraft()
-            transfer(previewRange.query, target)
+            const { query, display, alternative } = previewRange
+            transfer(
+              { ...query, confirmedText: alternative ? query.text : display },
+              target
+            )
           }}
         />
       )}
