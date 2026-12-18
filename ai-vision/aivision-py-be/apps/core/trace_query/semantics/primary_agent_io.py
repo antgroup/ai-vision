@@ -475,11 +475,11 @@ def user_messages(value):
     ]
 
 
-def _extract_input(value):
+def _extract_input(value, *, allow_history=False):
     users = user_messages(value)
-    if len(users) != 1:
+    if not users or (len(users) > 1 and not allow_history):
         return None
-    return _message_text(users[0])
+    return _message_text(users[-1])
 
 
 def final_assistant_text(value):
@@ -504,7 +504,7 @@ def final_assistant_text(value):
     return None
 
 
-def apply_primary_agent_io(trace, detail):
+def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
     """Fill absent native trace IO from one unambiguous primary agent Span.
 
     Explicit trace values, root values and earlier Hermes projections are
@@ -546,15 +546,20 @@ def apply_primary_agent_io(trace, detail):
         return
     derived = {"input": None, "output": None}
     attrs = agent["attributes"]
-    if needed["input"]:
-        value = _extract_input(_field_attribute(attrs, "input"))
-        if value is not None:
-            trace["input"] = value
-            derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
     if needed["output"]:
         value = final_assistant_text(_field_attribute(attrs, "output"))
         if value is not None:
             trace["output"] = value
             derived["output"] = {"spanId": agent["id"], "rule": _RULES["output"]}
+    if needed["input"]:
+        # Outcome export can retain the last unanswered turn of a completed
+        # Agent. Native previews still require a single unambiguous question.
+        value = _extract_input(
+            _field_attribute(attrs, "input"),
+            allow_history=include_unanswered_input and trace.get("output") is None,
+        )
+        if value is not None:
+            trace["input"] = value
+            derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
     if any(derived.values()):
         trace["ioSources"] = derived

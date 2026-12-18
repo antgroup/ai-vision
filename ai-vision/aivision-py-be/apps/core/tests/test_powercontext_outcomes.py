@@ -1,5 +1,6 @@
 import json
 import socket
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -132,7 +133,7 @@ class OutcomeTests(TestCase):
         ):
             with self.subTest(change=change):
 
-                def during_read(*args, change=change):
+                def during_read(*args, change=change, **kwargs):
                     if change:
                         PowerContextConnection.objects.filter(pk=target.pk).update(
                             **change
@@ -166,7 +167,8 @@ class OutcomeTests(TestCase):
         self.assertNotEqual(auto, source({"id": "two", "automatic": True}))
         self.assertNotEqual(auto, source(None))
 
-    def assert_exported_turn(self, tree, question, reply):
+    @contextmanager
+    def mock_trace_reads(self, *trees):
         PowerContextConnection.objects.get_or_create(
             space=self.space,
             defaults={
@@ -174,22 +176,28 @@ class OutcomeTests(TestCase):
                 "agent_scopes": {str(self.agent.uuid): {"id": "scope-qa"}},
             },
         )
-        tree["traceId"] = self.trace
-        for item in tree["spans"]:
-            item["trace_id"] = self.trace
-        # The root and the finished agent can be read in separate windows.
-        spans = tree["spans"]
-        windows = [
-            {"data": [{**tree, "spans": part}], "meta": {"complete": True}}
-            for part in (spans[:1], spans[1:])
-        ]
+        windows = []
+        for tree in trees:
+            tree["traceId"] = self.trace
+            spans = tree["spans"]
+            for item in spans:
+                item["trace_id"] = self.trace
+            # The root and the finished agent can be read in separate windows.
+            for part in (spans[:1], spans[1:]):
+                windows.append(
+                    {"data": [{**tree, "spans": part}], "meta": {"complete": True}}
+                )
         with (
             patch.object(
                 pc.NativeLangfuseService, "_windows", return_value=[(0, 1), (1, 2)]
             ),
-            patch.object(SignozTraceProvider, "collect_traces", side_effect=windows * 2),
+            patch.object(SignozTraceProvider, "collect_traces", side_effect=windows),
             patch.object(pc, "server_request") as remote,
         ):
+            yield remote
+
+    def assert_exported_turn(self, tree, question, reply):
+        with self.mock_trace_reads(tree, tree) as remote:
             response = self.client.post(self.action + "/preview", {}, format="json")
             self.assertEqual(response.status_code, 200, response.data)
             outcome = response.data["data"]["outcome"]
@@ -204,6 +212,110 @@ class OutcomeTests(TestCase):
             result = self.client.post(self.action + "/submit", confirm, format="json")
             self.assertEqual(result.status_code, 200, result.data)
             self.assertEqual(remote.call_args.kwargs["payload"]["outcome"], outcome)
+            return outcome
+
+    def test_projected_json_answer_changes_invalidate_confirmation(self):
+        def tree(answer):
+            return agent_tree(
+                input_messages=[message("user", "Who?")],
+                output_messages=[message("assistant", answer)],
+            )
+
+        def preview():
+            response = self.client.post(self.action + "/preview", {}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            return response.data["data"]
+
+        first = '{"content":"Alice","score":95}'
+        second = '{"content":"Alice","score":52}'
+        with self.mock_trace_reads(tree(first), tree(second), tree(second)) as remote:
+            previous, current = preview(), preview()
+            self.assertEqual(previous["outcome"]["summary"], first)
+            self.assertEqual(current["outcome"]["summary"], second)
+            self.assertNotEqual(previous["source_id"], current["source_id"])
+            result = self.client.post(
+                self.action + "/submit",
+                {"source_id": previous["source_id"]},
+                format="json",
+            )
+            self.assertEqual(result.status_code, 409, result.data)
+            remote.assert_not_called()
+
+    def test_json_looking_like_a_message_is_literal_answer_text(self):
+        answer = '{"role":"assistant","content":"Alice","score":95}'
+        for source in ("root", "agent", "model"):
+            with self.subTest(source=source):
+                tree = agent_tree()
+                root, agent, model = tree["spans"]
+                target = {"root": root, "agent": agent, "model": model}[source]
+                target["attributes"]["gen_ai.input.messages"] = [
+                    message("user", "Who?")
+                ]
+                target["attributes"]["gen_ai.output.messages"] = [
+                    message("assistant", answer)
+                ]
+                tree["spans"] = [root]
+                if target is not root:
+                    target["parent_span_id"] = "root"
+                    tree["spans"].append(target)
+                self.assert_exported_turn(tree, "Who?", answer)
+
+    def test_failed_primary_agent_exports_latest_unanswered_question(self):
+        for fmt in ("otel", "langchain"):
+            for with_model in (False, True):
+                with self.subTest(fmt=fmt, with_model=with_model):
+                    tree = agent_tree()
+                    root, agent, model = tree["spans"]
+                    for item in (root, agent):
+                        item["attributes"]["langfuse.observation.level"] = "ERROR"
+                    if fmt == "otel":
+                        agent["attributes"]["gen_ai.input.messages"] = [
+                            message("user", "Old Q"),
+                            message("assistant", "Old A"),
+                            message("user", "New Q"),
+                        ]
+                    else:
+                        agent["attributes"]["input.value"] = json.dumps(
+                            {
+                                "messages": [
+                                    {"type": "human", "data": {"content": "Old Q"}},
+                                    {"type": "ai", "data": {"content": "Old A"}},
+                                    {"type": "human", "data": {"content": "New Q"}},
+                                ]
+                            }
+                        )
+                    if not with_model:
+                        tree["spans"] = [root, agent]
+                    model["attributes"]["gen_ai.output.messages"] = [
+                        message("assistant", "Internal answer")
+                    ]
+                    native = project_native_trace(tree, project_id=self.space.uuid)
+                    self.assertIsNone(native["input"])
+                    outcome = self.assert_exported_turn(
+                        tree, "New Q", "No final reply recorded."
+                    )
+                    self.assertEqual(outcome["status"], "failed")
+
+    def test_unanswered_question_requires_an_unambiguous_primary_agent(self):
+        for case in ("ambiguous", "subagent", "explicit null", "unfinished"):
+            with self.subTest(case=case):
+                tree = agent_tree(
+                    input_messages=[message("user", "Old Q"), message("user", "New Q")]
+                )
+                root, agent, _ = tree["spans"]
+                if case == "ambiguous":
+                    tree["_sourcePrimaryAgentAmbiguous"] = True
+                elif case == "subagent":
+                    agent["attributes"]["agentic.tool.type"] = "subagent"
+                elif case == "explicit null":
+                    root["attributes"]["langfuse.trace.input"] = None
+                else:
+                    agent.pop("end_time_unix_nano")
+                with self.mock_trace_reads(tree):
+                    response = self.client.post(
+                        self.action + "/preview", {}, format="json"
+                    )
+                self.assertEqual(response.status_code, 422, response.data)
 
     def test_preview_uses_native_agent_io(self):
         question = [message("user", parts=[{"type": "text", "content": "When?"}])]
@@ -639,7 +751,7 @@ class OutcomeTests(TestCase):
         action = f"{self.path}/traces/{self.trace.upper()}"
         preview = self.client.post(action + "/preview", {}, format="json")
         self.assertEqual(preview.status_code, 200)
-        traces.assert_called_with(self.trace)
+        traces.assert_called_with(self.trace, include_unanswered_input=True)
         submission = {"source_id": preview.data["data"]["source_id"]}
         response = self.client.post(action + "/submit", submission, format="json")
         self.assertEqual(response.status_code, 409)

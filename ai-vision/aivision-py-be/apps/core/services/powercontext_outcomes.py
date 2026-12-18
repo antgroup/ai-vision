@@ -250,6 +250,16 @@ def is_message_envelope(value):
     )
 
 
+def _clean_text(text):
+    """Filter thinking tags without interpreting the answer as another message."""
+    return re.sub(
+        r"<think(?:ing)?\b[^>]*>.*?(?:</think(?:ing)?>|$)",
+        "",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    ).strip()
+
+
 def visible_text(value, role=None):
     """Extract visible message parts; exclude system, tool-call and reasoning fields."""
     if isinstance(value, str):
@@ -261,12 +271,7 @@ def visible_text(value, role=None):
                     return visible_text(parsed, role)
             except (ValueError, RecursionError):
                 pass
-        return re.sub(
-            r"<think(?:ing)?\b[^>]*>.*?(?:</think(?:ing)?>|$)",
-            "",
-            text,
-            flags=re.IGNORECASE | re.DOTALL,
-        ).strip()
+        return _clean_text(text)
     if isinstance(value, list):
         if any(isinstance(item, dict) and "role" in item for item in value):
             if role == "assistant":
@@ -412,10 +417,12 @@ def outcome_turn(detail, spans):
     ):
         return question, ""
 
-    # Native message parsing also handles LangChain and Responses envelopes.
-    # Plain strings and legacy text/answer objects use the display fallback.
-    answer = final_assistant_text(output)
-    return question, visible_text(answer if answer is not None else output, "assistant")
+    # Projected text and extracted message content are already final. JSON in
+    # either is part of the answer, even when it contains message-like keys.
+    answer = output if source else final_assistant_text(output)
+    if isinstance(answer, str):
+        return question, _clean_text(answer)
+    return question, visible_text(output, "assistant")
 
 
 def render_outcome(detail, space, agent):
@@ -487,7 +494,7 @@ def preview(space, agent, trace_id, target, scope):
         space=space, agent=agent, user=agent.observation_subject_binding.user
     )
     try:
-        detail = service.native_trace(trace_id)
+        detail = service.native_trace(trace_id, include_unanswered_input=True)
     except requests.RequestException:
         raise OutcomeError("Trace storage is unavailable", 503) from None
     if detail.get("id") != trace_id:

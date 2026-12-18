@@ -457,7 +457,7 @@ def project_trace(detail, *, project_id, prices=None):
     return trace
 
 
-def project_native_trace(detail, *, project_id, prices=None):
+def project_native_trace(detail, *, project_id, prices=None, include_unanswered_input=False):
     """Add native summaries without changing the public Langfuse v1 facade.
 
     Environment belongs to the selected root. Children resolve their own
@@ -467,7 +467,7 @@ def project_native_trace(detail, *, project_id, prices=None):
     trace = project_trace(detail, project_id=project_id, prices=prices)
     from .primary_agent_io import apply_primary_agent_io
 
-    apply_primary_agent_io(trace, detail)
+    apply_primary_agent_io(trace, detail, include_unanswered_input=include_unanswered_input)
     unknown_environments = {
         span.get("span_id") for span in detail.get("spans", [])
         if span.get("outline_environment_evidence") != "complete"

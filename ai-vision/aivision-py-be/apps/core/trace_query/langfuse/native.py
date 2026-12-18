@@ -661,12 +661,17 @@ class NativeLangfuseService:
             for detail in self._trace_details(trace_id, session_id).values()
         ]
 
-    def native_trace(self, trace_id):
+    def native_trace(self, trace_id, *, include_unanswered_input=False):
         """Project the full scoped tree for internal readers, preserving v1 wire semantics."""
         detail = self._trace_details(trace_id).get(trace_id)
         if detail is None:
             raise TraceQueryServiceError("Trace not found", 3019)
-        return project_native_trace(detail, project_id=self.project_id, prices=self.prices)
+        return project_native_trace(
+            detail,
+            project_id=self.project_id,
+            prices=self.prices,
+            include_unanswered_input=include_unanswered_input,
+        )
 
     def traces(self, params, trace_id=None):
         fields = _fields(params)
