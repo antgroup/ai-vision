@@ -1,0 +1,41 @@
+aivision-cli/internal/config/config_test.go
+  s_07dc25da4dfbd9::t_baaf8a1337e661 5-6,43-81
+  s_4ccb9ad4789b00::t_bf2265cda904a5 82-85
+aivision-cli/internal/config/config.go
+  s_07dc25da4dfbd9::t_218597928bc2c4 498,523-582
+  s_4ccb9ad4789b00::t_985366c91d11c3 583
+aivision-cli/internal/cli/profile_logout_test.go
+  s_07dc25da4dfbd9::t_3250acddc5abe8 267-291
+aivision-cli/internal/cli/auth.go
+  s_07dc25da4dfbd9::t_abaf2b44fda61b 317,339,343,348-349,351-362,365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c2c04d86fa9424cc7e81a809505695557689fbc3",
+  "prompts": {},
+  "sessions": {
+    "s_07dc25da4dfbd9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28295-8f75-7002-9523-2d4a727b20be",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_4ccb9ad4789b00": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282f9-1259-73f3-a665-c60003d6aa3b",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_218597928bc2c4": 5,
+    "t_3250acddc5abe8": 5,
+    "t_abaf2b44fda61b": 5,
+    "t_baaf8a1337e661": 5
+  }
+}

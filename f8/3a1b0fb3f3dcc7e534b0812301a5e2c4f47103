@@ -1,0 +1,51 @@
+ai-vision/agent-plugins/scripts/connect
+  s_f52a4337e589c7::t_da387d023a9fae 225-226,942,1295
+  s_f52a4337e589c7::t_bb8aba9c72fee6 1294
+  s_f52a4337e589c7::t_e70ef64c63fcee 941,949,954-956,995-999,1092-1095
+  s_f52a4337e589c7::t_0799b5767de7b9 938-940,950-953,957-958
+ai-vision/agent-plugins/scripts/native_config.py
+  s_f52a4337e589c7::t_49828263616eba 38-42,92-93,194-197,199,231-233
+  s_f52a4337e589c7::t_0799b5767de7b9 260-262
+  s_f52a4337e589c7::t_6a73babd04bc2b 90-91,137-152,169,198,200-215
+  s_f52a4337e589c7::t_da387d023a9fae 248,257-258
+  s_f50bc790837192::t_36b847e7f94580 216
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_3740154abda094 125-126,154-155,177-193,195-197,522-527,537-538,597
+  s_f52a4337e589c7::t_4c8cf465480645 128-129,194
+ai-vision/agent-plugins/scripts/tests/test_onboarding_status.py
+  s_f52a4337e589c7::t_bb8aba9c72fee6 119,123-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f83a1b0fb3f3dcc7e534b0812301a5e2c4f47103",
+  "prompts": {},
+  "sessions": {
+    "s_f50bc790837192": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25463-600f-7291-a04c-5623a5481437",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    },
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0799b5767de7b9": 23,
+    "t_3740154abda094": 1,
+    "t_49828263616eba": 22,
+    "t_4c8cf465480645": 1,
+    "t_6a73babd04bc2b": 23,
+    "t_bb8aba9c72fee6": 23,
+    "t_da387d023a9fae": 23,
+    "t_e70ef64c63fcee": 23
+  }
+}

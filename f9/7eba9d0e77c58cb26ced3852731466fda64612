@@ -1,0 +1,31 @@
+ai-vision/vfe/src/agents/traces/TraceListFilters.tsx
+  s_44239678e911df::t_5391b0aa799a4c 208,293
+  s_44239678e911df::t_fcdc1bdfea64f7 209-224
+  s_44239678e911df::t_a6067fc0ebab79 201-207,294
+ai-vision/vfe/tests/e2e/nativeEnvironmentFilter.spec.ts
+  s_44239678e911df::t_a6067fc0ebab79 437-458,464
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_44239678e911df::t_a6067fc0ebab79 884
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f97eba9d0e77c58cb26ced3852731466fda64612",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5391b0aa799a4c": 12,
+    "t_78c3c91f347cd7": 12,
+    "t_a6067fc0ebab79": 12,
+    "t_fcdc1bdfea64f7": 12
+  }
+}

@@ -1,0 +1,23 @@
+ai-vision/vfe/src/pages/traces-otel/TraceComparePage.tsx
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 30,1543,1627-1635,1720
+ai-vision/vfe/tests/e2e/traceCompareLinkage.spec.ts
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 125-149
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 1909-1910
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "bc3dba4655308fec88254ef59f716af4a1a2b163",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

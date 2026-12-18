@@ -1,0 +1,35 @@
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_onboarding.py
+  s_5409f507a00737::t_2a755cf8836adb 614-622
+ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py
+  s_5409f507a00737::t_55d07cb32f2a96 411,497-498
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_5409f507a00737::t_7661f9932b1a37 6415
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_5409f507a00737::t_d6f375df85dbce 6415
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_5409f507a00737::t_f7a3716b314737 6402
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_5409f507a00737::t_b8bdef2ac2884f 114,116-117,148-149,160-161,205,217-225,325,488,751
+ai-vision/vfe/src/pages/onboarding/pilotSetup.ts
+  s_5409f507a00737::t_ee940215990f1d 102,110,130-136
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_5409f507a00737::t_4dcb277c9e862c 487-489,508-509,515,521-529,531-533,540-544,746,748
+ai-vision/vfe/tests/pilotSetup.test.ts
+  s_5409f507a00737::t_76f4eec661a14e 90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9572a592872e7f7c75cc075be462d6920ee98194",
+  "prompts": {},
+  "sessions": {
+    "s_5409f507a00737": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a50-e544-7ed0-a4f5-2379c64ab0ef",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

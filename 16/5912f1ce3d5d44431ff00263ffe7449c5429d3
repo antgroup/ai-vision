@@ -1,0 +1,26 @@
+README.ja.md
+  s_f52a4337e589c7::t_1dc82b4d10d38e 18
+README.md
+  s_f52a4337e589c7::t_1dc82b4d10d38e 18
+README.zh-CN.md
+  s_f52a4337e589c7::t_1dc82b4d10d38e 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "165912f1ce3d5d44431ff00263ffe7449c5429d3",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1dc82b4d10d38e": 11
+  }
+}

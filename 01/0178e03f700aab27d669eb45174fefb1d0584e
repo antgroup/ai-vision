@@ -1,0 +1,19 @@
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_5409f507a00737::t_f881c89b961d16 781-782,791-807,810-816,1381-1387,1810-1835,3024-3028
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "010178e03f700aab27d669eb45174fefb1d0584e",
+  "prompts": {},
+  "sessions": {
+    "s_5409f507a00737": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a50-e544-7ed0-a4f5-2379c64ab0ef",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

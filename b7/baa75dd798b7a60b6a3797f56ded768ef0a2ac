@@ -1,0 +1,24 @@
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_e5225aa329b3fd::t_907b6906533b11 1,89-92,94-95,98-123,130,162
+  s_e5225aa329b3fd::t_e3e86b85afcc85 22-23,76-78,148-149,156,169-172,175-179
+  s_e5225aa329b3fd::t_c0454261058afb 160,163-164,168
+  s_e5225aa329b3fd::t_2c268224e57a0e 20-21
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_8b9dc3bcd1dee1 46-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7baa75dd798b7a60b6a3797f56ded768ef0a2ac",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

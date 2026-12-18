@@ -1,0 +1,28 @@
+ai-vision/vfe/src/pages/diagnose/JobPage.tsx
+  s_68f3f4759d36d1::t_964ef97b82a7a3 183-195,372
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_68f3f4759d36d1::t_964ef97b82a7a3 1265-1266
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_68f3f4759d36d1::t_964ef97b82a7a3 1245-1246
+ai-vision/vfe/tests/e2e/personalBuiltinDiagnoser.spec.ts
+  s_68f3f4759d36d1::t_d1285269fd521e 2,40-44,46-47,57-58,72,86,155,256-280,282-301,303-306,308-357,359-362,364-373,375-383,385-387
+  s_68f3f4759d36d1::t_2b959707c441ee 281,302,307,358,363,374,384
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_68f3f4759d36d1::t_964ef97b82a7a3 1262-1263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "b47834a6ecd3ad47109c67ad3508078e76dba86a",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

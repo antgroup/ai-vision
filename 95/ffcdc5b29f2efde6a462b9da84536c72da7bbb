@@ -1,0 +1,27 @@
+ai-vision/vfe/src/pages/about/upgradePreflight.ts
+  s_045c954dc08e15::t_9baef89b1f53cb 745,750,781-782,785-786,788-790,861,864-870,873-883,885-892,894
+  s_045c954dc08e15::t_d7512260886b98 783-784,787,860,862-863,884,932-937
+ai-vision/vfe/tests/fixtures/upgrade-host.py
+  s_045c954dc08e15::t_730d96e97d3cff 281
+  s_045c954dc08e15::t_a17d3fec580f03 1187-1188
+  s_045c954dc08e15::t_db20d0acbd4ebd 35-36,234,574
+  s_045c954dc08e15::t_381b1b9ae5a5cf 64-68,461-467,470-471,474-475,1185-1186,1191
+  s_045c954dc08e15::t_3270e548ab6c21 69,486-490
+  s_045c954dc08e15::t_d76e1134cda21c 1181-1182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "95ffcdc5b29f2efde6a462b9da84536c72da7bbb",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

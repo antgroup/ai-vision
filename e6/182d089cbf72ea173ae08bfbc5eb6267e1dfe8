@@ -1,0 +1,26 @@
+README.zh-CN.md
+  s_64732d5dafa99b::t_0e949eb250ffdb 51
+README.md
+  s_64732d5dafa99b::t_0e949eb250ffdb 47
+README.ja.md
+  s_64732d5dafa99b::t_0e949eb250ffdb 47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e6182d089cbf72ea173ae08bfbc5eb6267e1dfe8",
+  "prompts": {},
+  "sessions": {
+    "s_64732d5dafa99b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282c7-d77d-7380-9d90-e56724978af9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0e949eb250ffdb": 10
+  }
+}

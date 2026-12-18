@@ -1,0 +1,21 @@
+ai-vision/vfe/tests/e2e/productGuide.spec.ts
+  s_91e649b5b306e4::t_24f1836b88c792 1486,1537-1540,1542,1547-1555
+ai-vision/vfe/src/components/product-guide/ProductGuide.tsx
+  s_91e649b5b306e4::t_8bee36d022996f 1115,1117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "10ccfa385116f59ea0148e9221b625a80120d05f",
+  "prompts": {},
+  "sessions": {
+    "s_91e649b5b306e4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21276-2e4d-7fa1-90dc-ef05e22c0ab7",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

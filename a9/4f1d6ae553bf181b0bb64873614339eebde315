@@ -1,0 +1,27 @@
+antcollector/README.md
+  s_0764602e863f85::t_bc74ef5f35b16b 106-111
+antcollector/scripts/test/receiver/otlphttp_test.go
+  s_0764602e863f85::t_bc74ef5f35b16b 18,153,157-158,160,162-167
+antcollector/vendor/go.opentelemetry.io/collector/config/configgrpc/configgrpc.go
+  s_0764602e863f85::t_cf92514099f9f6 343-345
+antcollector/vendor/go.opentelemetry.io/collector/config/configgrpc/internal/zstd.go
+  s_0764602e863f85::t_b16c0d2aebc76f 10,18-19,21-22,26-39,65-69,71,76-81,84-86,88-90
+antcollector/vendor/go.opentelemetry.io/collector/config/confighttp/compression.go
+  s_0764602e863f85::t_b8570b12529f59 86-88,113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a94f1d6ae553bf181b0bb64873614339eebde315",
+  "prompts": {},
+  "sessions": {
+    "s_0764602e863f85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f4-9255-72f3-8a3e-91074446213f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

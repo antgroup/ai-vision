@@ -1,0 +1,30 @@
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_f52a4337e589c7::t_90f3748cb62095 644-650
+  s_f52a4337e589c7::t_418048a644a443 351,609-612,616-624
+  s_f52a4337e589c7::t_5f5d037d937511 613-615
+  s_f52a4337e589c7::t_7be9a2b014423e 625-629
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_f52a4337e589c7::t_42f22ca79e1c16 673
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6b64009bed5e8725a7c02b31dd9cc2219b4e40d6",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_418048a644a443": 3,
+    "t_42f22ca79e1c16": 3,
+    "t_5f5d037d937511": 3,
+    "t_90f3748cb62095": 3
+  }
+}

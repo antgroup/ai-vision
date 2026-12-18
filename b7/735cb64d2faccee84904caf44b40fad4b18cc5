@@ -1,0 +1,42 @@
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b7735cb64d2faccee84904caf44b40fad4b18cc5",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00cd55eea0e267": 1,
+    "t_12d35824546cba": 1,
+    "t_28fec067200dce": 11,
+    "t_3a4142121a853a": 1,
+    "t_4d1db5df42b53b": 1,
+    "t_515b8f4eed0fcf": 11,
+    "t_547e31c09da438": 1,
+    "t_69b4e7691b7dd2": 1,
+    "t_8570884e7c1a02": 1,
+    "t_8c6b7ac1c1e94c": 1,
+    "t_8f563007f9b717": 1,
+    "t_971d8661e10b5e": 11,
+    "t_a1d0403df77d93": 1,
+    "t_a223e11dbb3522": 11,
+    "t_af4f642123bbbb": 1,
+    "t_b53d109501c9d4": 11,
+    "t_c090309b4f441e": 11,
+    "t_cc82ad5ac06f0c": 11,
+    "t_ced4b7ceb0ee26": 1,
+    "t_d402acde167d14": 1,
+    "t_e6b93ce51d80d3": 11,
+    "t_f534aa56cf2866": 1,
+    "t_f6dcdf5e50a42f": 1
+  }
+}

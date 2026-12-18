@@ -1,0 +1,21 @@
+ai-vision/vfe/src/components/traces/shared/TraceMedia.tsx
+  s_a666501686550d::t_7328b0ce3755d4 6-14,155-158,161,165
+ai-vision/vfe/tests/e2e/traceMediaCollections.spec.ts
+  s_a666501686550d::t_f5e81c5154d781 482-494,496
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5c582f7df2bc345331df42c4ec62008fd99bcfc8",
+  "prompts": {},
+  "sessions": {
+    "s_a666501686550d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2315c-b064-7ac2-929d-aa79197480f4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

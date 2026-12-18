@@ -1,0 +1,25 @@
+aivision-cli/internal/config/config_test.go
+  s_07dc25da4dfbd9::t_b6f0a0a2060ebd 8-40
+aivision-cli/internal/config/config.go
+  s_07dc25da4dfbd9::t_094f1911b74370 469,477,484,493,498-500
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "48e3463f6be671c7688ee11ce07cf5a685314844",
+  "prompts": {},
+  "sessions": {
+    "s_07dc25da4dfbd9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28295-8f75-7002-9523-2d4a727b20be",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_094f1911b74370": 2,
+    "t_b6f0a0a2060ebd": 2
+  }
+}

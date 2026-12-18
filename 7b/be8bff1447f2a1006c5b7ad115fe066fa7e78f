@@ -1,0 +1,18 @@
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  h_84b25c2fba2fa1 440-443,478-482,484-486,496-497,499-503
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  h_84b25c2fba2fa1 134-189
+ai-vision/vfe/tests/traceContentSources.test.ts
+  h_84b25c2fba2fa1 33-36,44-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7bbe8bff1447f2a1006c5b7ad115fe066fa7e78f",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

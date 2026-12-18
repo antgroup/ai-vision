@@ -1,0 +1,78 @@
+ai-vision/vfe/tests/traceAssistantCostQuestions.test.ts
+  s_25eddfee2590f0::t_6a814838fc61d0 406-408,419
+ai-vision/vfe/src/components/traces/assistant/costQuestions.ts
+  s_25eddfee2590f0::t_6a1c432136352b 90-91
+ai-vision/vfe/tests/traceAssistantAnalysis.test.ts
+  s_25eddfee2590f0::t_f01396857e384a 471-478
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_dcc331f9cd5281 4832
+  s_25eddfee2590f0::t_aaba2e22d38f78 4833
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_aaba2e22d38f78 4833
+  s_25eddfee2590f0::t_dcc331f9cd5281 4832
+ai-vision/vfe/tests/e2e/traceAssistantComplex.spec.ts
+  s_25eddfee2590f0::t_f24d57e8b282d1 413
+  s_25eddfee2590f0::t_f01396857e384a 411-412,414-415
+ai-vision/vfe/tests/traceAssistantWindowQuestions.test.ts
+  s_25eddfee2590f0::t_2552f6019bba06 330-334,341-346
+  s_25eddfee2590f0::t_a9598d8710790d 354
+  s_25eddfee2590f0::t_69101c19275016 4-5,83,315-329,335-340,347-353,355-361
+  s_25eddfee2590f0::t_befc1697151a22 362
+ai-vision/vfe/src/components/traces/assistant/aggregateTypes.ts
+  s_25eddfee2590f0::t_16c27178dd068c 37-42,44-47,63
+  s_25eddfee2590f0::t_9dbf3a15419bf8 43
+ai-vision/vfe/src/components/traces/assistant/windowQuestions.ts
+  s_25eddfee2590f0::t_16c27178dd068c 7,109
+ai-vision/vfe/tests/e2e/traceAssistantWindow.spec.ts
+  s_25eddfee2590f0::t_862542d5854bec 69-71,430,435,441,450-501
+ai-vision/vfe/tests/e2e/traceAssistantCosts.spec.ts
+  s_25eddfee2590f0::t_dcc331f9cd5281 367-368
+  s_25eddfee2590f0::t_f24d57e8b282d1 478-481,494,519,521,535-536
+ai-vision/vfe/src/components/traces/assistant/local.ts
+  s_25eddfee2590f0::t_f24d57e8b282d1 273-274
+  s_25eddfee2590f0::t_16c27178dd068c 2,162-171
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_f3756bd0f3e495 469-480,488,784,905
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_aaba2e22d38f78 45-47,49-53,254-255,268-270
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_dcc331f9cd5281 4819
+  s_25eddfee2590f0::t_aaba2e22d38f78 4820
+ai-vision/vfe/src/components/traces/assistant/analysis.ts
+  s_25eddfee2590f0::t_54bac57e9ed519 347-350,352
+ai-vision/vfe/src/components/traces/assistant/costIntent.ts
+  s_25eddfee2590f0::t_f24d57e8b282d1 16-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7bcb1a70aab51300cc6f59121bf2d5c94b837dc4",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16c27178dd068c": 4,
+    "t_2552f6019bba06": 4,
+    "t_54bac57e9ed519": 4,
+    "t_69101c19275016": 4,
+    "t_6a1c432136352b": 4,
+    "t_6a814838fc61d0": 4,
+    "t_862542d5854bec": 21,
+    "t_9dbf3a15419bf8": 4,
+    "t_a9598d8710790d": 4,
+    "t_aaba2e22d38f78": 21,
+    "t_dcc331f9cd5281": 21,
+    "t_e6ac0152e20af4": 4,
+    "t_f01396857e384a": 4,
+    "t_f24d57e8b282d1": 21,
+    "t_f3756bd0f3e495": 21
+  }
+}

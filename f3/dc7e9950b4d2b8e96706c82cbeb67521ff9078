@@ -1,0 +1,63 @@
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_44239678e911df::t_e6a44877ef0a95 1412-1422
+  s_44239678e911df::t_f8aa3693dd3f09 1410-1411
+ai-vision/vfe/src/pages/SharePage.tsx
+  s_44239678e911df::t_d8e02eb04c96fd 2,17,19,85-88,92-97,110-112,121-128,144,149-150,152,157-159,353,369
+  s_44239678e911df::t_1cbe7bab789141 145-148,153-156
+ai-vision/vfe/tests/e2e/signedLinkRecovery.spec.ts
+  s_44239678e911df::t_2e386a96f99938 185-213,227-239,344-375,385,387-389,393-394,402-407,411-413,417,421,425-426
+  s_44239678e911df::t_ca1d0f250b8294 214-226,376-384,386,390-392,395-401,408-410,414-416,418-420,422-424
+ai-vision/vfe/src/pages/TraceLinkPage.tsx
+  s_44239678e911df::t_d8e02eb04c96fd 3,11,77-80,95-97
+agentlens/src/agentlens/infra/signoz/trace_deletion.py
+  s_44239678e911df::t_52ad871df44135 45-50
+agentlens/src/agentlens/service/trace_deletion.py
+  s_44239678e911df::t_9e1b2511cb1d3e 412,415-420
+  s_44239678e911df::t_8d3c0a118ffea0 410,525,542
+  s_44239678e911df::t_d39829f1457eaa 256,261,530,534
+  s_44239678e911df::t_506028aff07980 6,44,51-57
+  s_44239678e911df::t_52ad871df44135 273-282,312,335-388,485-491,493,513,516-518,528,541,543-546,549
+  s_44239678e911df::t_bfde974485fb30 58-59,389-390
+agentlens/tests/unit/web/routes/test_internal_routes.py
+  s_44239678e911df::t_209c42a3e3b8ee 6-7,10-11,138-180
+agentlens/tests/unit/service/test_trace_deletion.py
+  s_44239678e911df::t_45ab27de143d9b 523-539
+  s_44239678e911df::t_ec73893845b8f0 319
+  s_44239678e911df::t_8d3c0a118ffea0 504,550,650
+  s_44239678e911df::t_39f18534bb5b79 418-419
+  s_44239678e911df::t_16df6d83b02ed5 2,4,7,15-16,30,35,44,195-196,204,210,214-240,283-287,291-311,315-318,320-321,334,346-347,354-359,366,375,413-415,417,420-423,439-451
+  s_44239678e911df::t_f5d0d919953561 36,436
+  s_44239678e911df::t_40338ba03335c9 241-282,288-290,312-314,322-333,335-345,348-353,360-365,367-374,376-412,416,424-435,437-438
+  s_44239678e911df::t_962e15446c7952 39-43,452-453,540-541
+ai-vision/vfe/src/components/traces/shared/signedLink.ts
+  s_44239678e911df::t_d8e02eb04c96fd 1-2,9-25,27-32,64-72
+  s_44239678e911df::t_0e52135fabae39 73
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_deletion.py
+  s_44239678e911df::t_209c42a3e3b8ee 309-321
+ai-vision/aivision-py-be/apps/core/services/trace_deletion.py
+  s_44239678e911df::t_5d0b8cc64abd5c 195-197,201,304-305,309-336
+  s_44239678e911df::t_61130930add812 337-338
+agentlens/docs/api.md
+  s_44239678e911df::t_5d0b8cc64abd5c 1292-1295
+agentlens/src/agentlens/web/routes/internal.py
+  s_44239678e911df::t_5d0b8cc64abd5c 24-27,60-68,76-78,105-106,113-117,121,125-127
+  s_44239678e911df::t_d53d5864f8adba 122-124
+ai-vision/vfe/src/pages/ObservationLinkPage.tsx
+  s_44239678e911df::t_d8e02eb04c96fd 3,9,52-55,69-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f3dc7e9950b4d2b8e96706c82cbeb67521ff9078",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

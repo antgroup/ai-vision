@@ -1,0 +1,39 @@
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_045c954dc08e15::t_887a79b789b4ef 153-155
+  s_045c954dc08e15::t_c7f7cc967cce85 235
+  s_045c954dc08e15::t_727d891c3020cd 58,63-64,69-70,101,156-177,326-328
+  s_045c954dc08e15::t_31594c15d1c98a 178-179
+ai-vision/vfe/src/pages/about/ReleaseHistory.tsx
+  s_045c954dc08e15::t_113198d93c90b2 87
+docs/version-info.md
+  s_045c954dc08e15::t_8ad60edcbc27eb 11,40
+ai-vision/vfe/tests/releaseUpdates.test.ts
+  s_045c954dc08e15::t_a12d5f0985ee37 134-138,156-159,166-167
+  s_045c954dc08e15::t_c5cda9efb40058 139-155
+ai-vision/vfe/src/pages/about/UpgradeGuide.tsx
+  s_045c954dc08e15::t_42fa7ee67c7436 390,452
+  s_045c954dc08e15::t_0922c9db43894c 393-394
+ai-vision/aivision-py-be/apps/core/tests/test_releases.py
+  s_045c954dc08e15::t_cd0b9e49b4eaf2 441-446
+  s_045c954dc08e15::t_0359f503475cc0 436-440,447-454
+ai-vision/aivision-py-be/aivision_backend/releases.py
+  s_045c954dc08e15::t_0e0a467d508a82 37,40,42,70-71,74-83
+ai-vision/vfe/src/features/version-updates/releaseInfo.ts
+  s_045c954dc08e15::t_8ad60edcbc27eb 48-50,147-148,150,153-162,164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0273f9426cae04f3ff2e8347ac13ad3902246d41",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

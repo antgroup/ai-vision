@@ -1,0 +1,19 @@
+docs/testing/evidence/trace-content-ui-20261210/perf-500.json
+  s_48a008667905cd::t_7dc6356f3c5928 1-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7fca5db6b264d4788d2bb536959d54dbcd817d8a",
+  "prompts": {},
+  "sessions": {
+    "s_48a008667905cd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ede-892d-7c80-ac8e-9f678d06c20e",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
