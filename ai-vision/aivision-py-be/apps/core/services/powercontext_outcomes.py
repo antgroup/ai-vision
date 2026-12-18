@@ -359,11 +359,39 @@ def _question_history(value, *, from_output=False):
     return _QuestionHistory(tuple(questions), message_id)
 
 
+def _outcome_branch(detail):
+    """Follow the native task root, which can be nested inside a wrapper."""
+    root_id = detail.get("rootObservationId")
+    root = None
+    children = {}
+    for span in detail["observations"]:
+        if span["id"] == root_id:
+            root = span
+        children.setdefault(span.get("parentObservationId"), []).append(span)
+    if root is None:
+        raise OutcomeError("The selected trace root is missing", 422)
+
+    branch = {}
+    pending = [root]
+    while pending:
+        span = pending.pop()
+        if span["id"] in branch:
+            raise OutcomeError("The selected trace branch contains a cycle", 422)
+        branch[span["id"]] = span
+        pending.extend(children.get(span["id"], ()))
+    return root, sorted(
+        branch.values(), key=lambda s: (s.get("startTime") or "", s["id"])
+    )
+
+
 def _model_fallback(detail, spans):
     """Use the last generation only when no Agent or trace reply takes precedence."""
     if detail.get("output") is not None or "ioSources" in detail:
         return None
-    if any(s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans):
+    if any(
+        s.get("type") == "AGENT" and s["id"] != detail["rootObservationId"]
+        for s in spans
+    ):
         return None
     generations = [s for s in spans if s.get("type") == "GENERATION"]
     return (generations[-1], len(generations) == 1) if generations else None
@@ -434,15 +462,12 @@ def outcome_turn(detail, spans):
 
 
 def render_outcome(detail, space, agent):
-    spans = sorted(
-        detail["observations"], key=lambda s: (s.get("startTime") or "", s["id"])
-    )
+    root, spans = _outcome_branch(detail)
     question, reply = outcome_turn(detail, spans)
     if not question:
         raise OutcomeError("No user question was recorded for this trace", 422)
 
     tools = [s for s in spans if s.get("type") == "TOOL"]
-    root = next((s for s in spans if not s.get("parentObservationId")), {})
     # An error in a child tool can be recovered. A normal root does not grade the answer.
     status = "failed" if root.get("level") == "ERROR" else "unknown"
     observations = []

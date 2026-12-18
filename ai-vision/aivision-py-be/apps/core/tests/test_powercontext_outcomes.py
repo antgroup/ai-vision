@@ -47,6 +47,7 @@ class OutcomeTests(TestCase):
                     "reasoning_content": "hidden",
                 }
             ],
+            "rootObservationId": "root",
             "observations": [{"id": "root", "type": "AGENT"}],
         }
         self.path = f"/api/v1/spaces/{self.space.uuid}/integrations/powercontext/agents/{self.agent.uuid}"
@@ -262,7 +263,9 @@ class OutcomeTests(TestCase):
             "input": [question],
             "output": [message("assistant", "At 5.")],
         }
-        self.detail.update(input=[hidden], output=None, observations=[model])
+        self.detail.update(
+            input=[hidden], output=None, rootObservationId="model", observations=[model]
+        )
         with self.assertRaises(pc.OutcomeError) as error:
             pc.render_outcome(self.detail, self.space, self.agent)
         self.assertEqual(error.exception.status, 422)
@@ -346,6 +349,87 @@ class OutcomeTests(TestCase):
                     target["parent_span_id"] = "root"
                     tree["spans"].append(target)
                 self.assert_exported_turn(tree, "Who?", answer)
+
+    def test_explicit_agent_root_controls_outcome_failure(self):
+        for failed, status in (("wrapper", "unknown"), ("agent", "failed")):
+            with self.subTest(failed=failed):
+                tree = agent_tree(
+                    input_messages=[message("user", "When?")],
+                    output_messages=[message("assistant", "At 5.")],
+                    agent_extra={"langfuse.internal.as_root": True},
+                )
+                wrapper, agent, _ = tree["spans"]
+                tree["spans"] = [wrapper, agent]
+                error = agent if failed == "agent" else wrapper
+                error["attributes"]["langfuse.observation.level"] = "ERROR"
+                error["attributes"]["langfuse.observation.status_message"] = (
+                    f"{failed} failure"
+                )
+                outcome = self.assert_exported_turn(tree, "When?", "At 5.")
+                self.assertEqual(outcome["status"], status)
+                notes = [item["text"] for item in outcome["observations"]]
+                self.assertNotIn("Root error: wrapper failure", notes)
+                if failed == "agent":
+                    self.assertIn("Root error: agent failure", notes)
+
+    def test_model_reply_and_tools_stay_in_explicit_root_branch(self):
+        question = "订单发货了吗？"
+        inputs = [message("user", question)]
+        tool = {"gen_ai.operation.name": "execute_tool"}
+        for parent, reply in (
+            ("wrapper", "No final reply recorded."),
+            ("step", "已发货"),
+        ):
+            with self.subTest(model_parent=parent):
+                model = self.chat_tree(inputs, "已发货")["spans"][0]
+                model["parent_span_id"] = parent
+                tree = {
+                    "spans": [
+                        span("wrapper"),
+                        span(
+                            "selected",
+                            parent="wrapper",
+                            attributes={
+                                "langfuse.internal.as_root": True,
+                                "gen_ai.input.messages": inputs,
+                            },
+                        ),
+                        span("step", parent="selected"),
+                        model,
+                        span("outside-tool", parent="wrapper", attributes=tool),
+                        span("inside-tool", parent="step", attributes=tool),
+                    ]
+                }
+                outcome = self.assert_exported_turn(tree, question, reply)
+                notes = "\n".join(item["text"] for item in outcome["observations"])
+                self.assertNotIn("outside-tool", notes)
+                self.assertIn("inside-tool", notes)
+
+    def test_selected_agent_can_use_its_own_model_despite_later_sibling(self):
+        inputs = [message("user", "When?")]
+        tree = agent_tree(
+            input_messages=inputs,
+            agent_extra={"langfuse.internal.as_root": True},
+        )
+        model = tree["spans"][2]
+        model["attributes"]["gen_ai.input.messages"] = inputs
+        model["attributes"]["gen_ai.output.messages"] = [message("assistant", "At 5.")]
+        other = self.chat_tree(inputs, "At 9.")["spans"][0]
+        tree["spans"].append(
+            span("other", parent="root", start=8, end=9, attributes=other["attributes"])
+        )
+        self.assert_exported_turn(tree, "When?", "At 5.")
+
+    def test_invalid_selected_root_cannot_supply_an_outcome(self):
+        self.detail["observations"].append(
+            {"id": "loop", "parentObservationId": "loop", "type": "SPAN"}
+        )
+        for root_id in ("missing", "loop"):
+            with self.subTest(root=root_id):
+                self.detail["rootObservationId"] = root_id
+                with self.assertRaises(pc.OutcomeError) as error:
+                    pc.render_outcome(self.detail, self.space, self.agent)
+                self.assertEqual(error.exception.status, 422)
 
     def test_failed_primary_agent_exports_latest_unanswered_question(self):
         for fmt in ("otel", "langchain"):
@@ -711,6 +795,7 @@ class OutcomeTests(TestCase):
         self.detail["observations"].extend(
             {
                 "id": str(index),
+                "parentObservationId": "root",
                 "type": "GENERATION",
                 "input": [message("user", f"{turn} Q")],
                 "output": [message("assistant", f"{turn} A")],
@@ -752,7 +837,12 @@ class OutcomeTests(TestCase):
             message("user", "New Q"),
         ]
         self.detail["observations"].append(
-            {"id": "model", "type": "GENERATION", "output": "Intermediate answer"}
+            {
+                "id": "model",
+                "parentObservationId": "root",
+                "type": "GENERATION",
+                "output": "Intermediate answer",
+            }
         )
         for tail in (
             [],
@@ -777,6 +867,7 @@ class OutcomeTests(TestCase):
         )
         model = {
             "id": "model",
+            "parentObservationId": "root",
             "type": "GENERATION",
             "input": [message("user", "Old Q")],
             "output": [message("assistant", "Old A")],
