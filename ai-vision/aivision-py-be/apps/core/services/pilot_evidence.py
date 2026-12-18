@@ -15,6 +15,7 @@ _CORRELATION_TTL = timedelta(minutes=30)
 _LONG_LIVED_OUTCOMES = frozenset({"cancelled", "blocked"})
 _DEFAULT_LONG_LIVED_RETENTION_DAYS = 15
 _OPPORTUNISTIC_CLEANUP_BATCH = 128
+_EVIDENCE_READ_BATCH = 500
 
 
 def _key(project, scope, kind, name, call_id=""):
@@ -107,13 +108,12 @@ def _merge_declaration(current, value):
     )
 
 
-def stored_tool_evidence(project, scope, name, call_id):
-    """Read the canonical cross-delivery outcome for one verified Pilot call."""
+def _evidence_key(project, scope, name, call_id):
     if (
         not project
         or len(project) != 2
         or not all(project)
-        or not isinstance(scope, (list, tuple))
+        or not isinstance(scope, list | tuple)
         or len(scope) != 4
         or not scope[0]
         or not scope[1]
@@ -124,10 +124,16 @@ def stored_tool_evidence(project, scope, name, call_id):
         or not call_id
     ):
         return None
+    return _key(project, scope, "outcome", name, call_id)
+
+
+def _stored_evidence_by_key(key):
+    if not key:
+        return None
     try:
         row = (
             PilotToolEvidence.objects.filter(
-                pk=_key(project, scope, "outcome", name, call_id),
+                pk=key,
                 expires_at__gt=timezone.now(),
             )
             .values_list("value", "observed_ns")
@@ -136,6 +142,11 @@ def stored_tool_evidence(project, scope, name, call_id):
     except DatabaseError:
         return None
     return row
+
+
+def stored_tool_evidence(project, scope, name, call_id):
+    """Read the canonical cross-delivery outcome for one verified Pilot call."""
+    return _stored_evidence_by_key(_evidence_key(project, scope, name, call_id))
 
 
 def _span_resource(span):
@@ -155,20 +166,19 @@ def _span_resource(span):
     return resource
 
 
-def reconcile_tool_outcome(span, outcome):
-    """Merge stored cross-delivery evidence into a span-derived tool outcome."""
-    if not isinstance(span, dict) or not isinstance(outcome, str):
-        return outcome
+def _span_evidence_key(span):
+    if not isinstance(span, dict):
+        return None
     attributes = span.get("attributes")
     if not isinstance(attributes, dict):
-        return outcome
+        return None
     resource = _span_resource(span)
     trace_id = str(span.get("trace_id") or "")
     try:
         trace = bytes.fromhex(trace_id) if len(trace_id) == 32 else b""
     except ValueError:
         trace = b""
-    stored = stored_tool_evidence(
+    return _evidence_key(
         (
             str(resource.get("aivision.space.id") or ""),
             str(resource.get("aivision.agent.id") or ""),
@@ -179,9 +189,53 @@ def reconcile_tool_outcome(span, outcome):
             attributes.get("gen_ai.turn.id"),
             attributes.get("gen_ai.agent.id") or "",
         ),
-        attributes.get("gen_ai.tool.name")
-        or attributes.get("agentic.tool.raw_name"),
+        attributes.get("gen_ai.tool.name") or attributes.get("agentic.tool.raw_name"),
         attributes.get("gen_ai.tool.call.id"),
+    )
+
+
+def prefetch_tool_evidence(spans, *, batch_size=None):
+    """Fetch current evidence for many spans in bounded key batches.
+
+    The returned mapping is authoritative for the supplied spans: keys with no
+    current row are present with a ``None`` value so callers do not fall back
+    to one SELECT per miss. Keys include the authenticated Space and Agent, so
+    spans with the same trace and tool identity cannot reuse another project's
+    evidence.
+    """
+    limit = _EVIDENCE_READ_BATCH if batch_size is None else int(batch_size)
+    if limit < 1:
+        raise ValueError("batch_size must be positive")
+    keys = {key for span in spans if (key := _span_evidence_key(span)) is not None}
+    cache = dict.fromkeys(keys)
+    if not keys:
+        return cache
+    now = timezone.now()
+    ordered = sorted(keys)
+    manager = PilotToolEvidence.objects
+    try:
+        for offset in range(0, len(ordered), limit):
+            batch = ordered[offset : offset + limit]
+            for key, value, observed_ns in manager.filter(
+                pk__in=batch, expires_at__gt=now
+            ).values_list("pk", "value", "observed_ns"):
+                cache[key] = (value, observed_ns)
+    except DatabaseError:
+        logger.warning("Pilot evidence store unavailable; batch lookup skipped")
+    return cache
+
+
+def reconcile_tool_outcome(span, outcome, *, evidence_cache=None):
+    """Merge stored cross-delivery evidence into a span-derived tool outcome."""
+    if not isinstance(span, dict) or not isinstance(outcome, str):
+        return outcome
+    key = _span_evidence_key(span)
+    if key is None:
+        return outcome
+    stored = (
+        evidence_cache.get(key)
+        if evidence_cache is not None
+        else _stored_evidence_by_key(key)
     )
     if not stored:
         return outcome

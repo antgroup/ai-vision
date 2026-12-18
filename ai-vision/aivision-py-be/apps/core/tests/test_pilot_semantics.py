@@ -5,14 +5,21 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
 
 from apps.core.models.observation import PilotToolEvidence
-from apps.core.services.pilot_evidence import _key, stored_tool_evidence
+from apps.core.services.pilot_evidence import (
+    _key,
+    prefetch_tool_evidence,
+    reconcile_tool_outcome,
+    stored_tool_evidence,
+)
 from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
 from apps.core.trace_query.semantics.usage import normalize_usage
 from apps.core.views.labs_mcp import (
@@ -640,6 +647,83 @@ class PilotDeliveryTests(TestCase):
                 self.assertEqual(
                     _scan_memory_window([flat], declared)["overview"]["calls"], 0
                 )
+
+    def test_memory_scan_batches_evidence_reads_and_preserves_isolation(self):
+        declared = {"powercontext": {"searchTools": ["search_memory"]}}
+        tool_name = "mcp__powercontext__search_memory"
+        self.http_tool_result("cancelled", call_id="hit", tool_name=tool_name)
+        hit = self.unresolved_span(
+            self.normalize_pilot_tool(call_id="hit", tool_name=tool_name)
+        )
+        miss = self.unresolved_span(
+            self.normalize_pilot_tool(call_id="miss", tool_name=tool_name)
+        )
+        foreign_space = {
+            **hit,
+            "resource": {
+                **hit["resource"],
+                "aivision.space.id": "other-space",
+            },
+        }
+        foreign_agent = {
+            **hit,
+            "resource": {
+                **hit["resource"],
+                "aivision.agent.id": "other-agent",
+            },
+        }
+        spans = [hit, miss, foreign_space, foreign_agent]
+        with CaptureQueriesContext(connection) as queries:
+            result = _scan_memory_window(spans, declared)
+        evidence_queries = [
+            entry["sql"]
+            for entry in queries
+            if "aivision_pilot_tool_evidence" in entry["sql"].lower()
+        ]
+        self.assertEqual(len(evidence_queries), 1, evidence_queries)
+        self.assertIn(" IN ", evidence_queries[0].upper())
+        self.assertEqual(result["overview"]["calls"], 3)
+        self.assertEqual(result["overview"]["reportedStatusCalls"], 0)
+        self.assertEqual(result["overview"]["unknownStatusCalls"], 3)
+
+    def test_prefetch_tool_evidence_batches_reads_and_caches_misses(self):
+        tool_name = "mcp__powercontext__search_memory"
+        self.http_tool_result("cancelled", call_id="hit-1", tool_name=tool_name)
+        self.http_tool_result("blocked", call_id="hit-2", tool_name=tool_name)
+        call_ids = ["hit-1", "hit-2", "miss-1", "miss-2", "miss-3"]
+        spans = [
+            self.unresolved_span(
+                self.normalize_pilot_tool(call_id=call_id, tool_name=tool_name)
+            )
+            for call_id in call_ids
+        ]
+        with CaptureQueriesContext(connection) as queries:
+            cache = prefetch_tool_evidence(spans, batch_size=2)
+        evidence_queries = [
+            entry["sql"]
+            for entry in queries
+            if "aivision_pilot_tool_evidence" in entry["sql"].lower()
+        ]
+        self.assertEqual(len(evidence_queries), 3, evidence_queries)
+        self.assertIn(" IN ", evidence_queries[0].upper())
+        self.assertEqual(len(cache), len(call_ids))
+        self.assertEqual(sum(value is not None for value in cache.values()), 2)
+
+        with CaptureQueriesContext(connection) as queries:
+            outcomes = [
+                reconcile_tool_outcome(span, "unknown", evidence_cache=cache)
+                for span in spans
+            ]
+        evidence_queries = [
+            entry["sql"]
+            for entry in queries
+            if "aivision_pilot_tool_evidence" in entry["sql"].lower()
+        ]
+        self.assertEqual(evidence_queries, [])
+        self.assertEqual(
+            outcomes,
+            ["cancelled", "blocked", "unknown", "unknown", "unknown"],
+        )
 
 
 class PilotSemanticsTests(SimpleTestCase):
