@@ -137,15 +137,21 @@ Pilot HTTP `tool.result` events and OTLP `execute_tool` spans may arrive in
 any order or be replayed. `PilotToolEvidence` correlates them by project,
 trace, session, turn, agent instance, tool name, and call ID. Normal
 `ok`/`error` outcomes and server declarations remain for 30 minutes of delivery
-skew. Late `cancelled` and `blocked` outcomes are retained for
-`AIVISION_PILOT_TOOL_EVIDENCE_RETENTION_DAYS` (default 15 days) so a cancelled
-or blocked attempt stays excluded for the lifetime of its trace. Keep this
-setting at least as long as SigNoz trace and log retention.
+skew. Explicit `cancelled` and `blocked` outcomes have no time cutoff. When
+native storage confirms deletion, Django removes evidence for the confirmed
+Space/Agent/trace keys and keeps a hashed deletion marker to prevent replay.
+Absent IDs are not marked. Out-of-band storage expiry does not notify Django;
+budget for retained evidence until coordinated deletion, and for one persistent
+marker per deleted trace.
 
-Expired rows are removed opportunistically in bounded batches during
-correlation writes. Changing this setting affects newly written or refreshed
-records; untouched existing rows keep their stored expiry. Operators can drain
-expired rows with:
+Drain Pilot writers and pending deletions before applying `core.0056`, then
+upgrade all readers and writers before resuming. Older fingerprints cannot
+be mapped back to traces; untouched legacy rows retain their original expiry.
+Replay available terminal events for retained traces to populate scoped rows.
+Do not roll back to readers that require a non-null expiry with durable rows.
+
+Expired temporary rows are removed in bounded batches during correlation
+writes. Operators can also drain them with:
 
 ```bash
 python manage.py prune_pilot_tool_evidence --batch-size 1000 --max-batches 10

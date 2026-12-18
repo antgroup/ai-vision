@@ -3,17 +3,16 @@ import json
 import logging
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from apps.core.models.observation import PilotToolEvidence
+from apps.core.models.observation import DeletedPilotTrace, PilotToolEvidence
 
 logger = logging.getLogger(__name__)
 
 _CORRELATION_TTL = timedelta(minutes=30)
 _LONG_LIVED_OUTCOMES = frozenset({"cancelled", "blocked"})
-_DEFAULT_LONG_LIVED_RETENTION_DAYS = 15
 _OPPORTUNISTIC_CLEANUP_BATCH = 128
 _EVIDENCE_READ_BATCH = 500
 
@@ -29,23 +28,29 @@ def _key(project, scope, kind, name, call_id=""):
 _OUTCOME_PRIORITY = {"ok": 1, "error": 2, "cancelled": 3, "blocked": 4}
 
 
-def _long_lived_retention():
-    try:
-        days = int(
-            getattr(
-                settings,
-                "AIVISION_PILOT_TOOL_EVIDENCE_RETENTION_DAYS",
-                _DEFAULT_LONG_LIVED_RETENTION_DAYS,
-            )
+def _trace_key(project, trace):
+    return _key(project, (trace, "", "", ""), "trace", "")
+
+
+@transaction.atomic
+def retire_pilot_traces(project, trace_ids):
+    """Fence delayed writes and remove evidence for confirmed native deletions."""
+    keys = sorted({_trace_key(project, bytes.fromhex(item)) for item in trace_ids})
+    for offset in range(0, len(keys), _EVIDENCE_READ_BATCH):
+        batch = keys[offset : offset + _EVIDENCE_READ_BATCH]
+        DeletedPilotTrace.objects.bulk_create(
+            [DeletedPilotTrace(pk=key) for key in batch], ignore_conflicts=True
         )
-        return timedelta(days=max(1, days))
-    except (TypeError, ValueError, OverflowError):
-        return timedelta(days=_DEFAULT_LONG_LIVED_RETENTION_DAYS)
+        PilotToolEvidence.objects.filter(trace_key__in=batch).delete()
+
+
+def _current(now):
+    return Q(expires_at__isnull=True) | Q(expires_at__gt=now)
 
 
 def _expiry_for(now, value, *, is_declaration):
     if not is_declaration and value in _LONG_LIVED_OUTCOMES:
-        return now + _long_lived_retention()
+        return None
     return now + _CORRELATION_TTL
 
 
@@ -132,10 +137,7 @@ def _stored_evidence_by_key(key):
         return None
     try:
         row = (
-            PilotToolEvidence.objects.filter(
-                pk=key,
-                expires_at__gt=timezone.now(),
-            )
+            PilotToolEvidence.objects.filter(_current(timezone.now()), pk=key)
             .values_list("value", "observed_ns")
             .first()
         )
@@ -217,7 +219,7 @@ def prefetch_tool_evidence(spans, *, batch_size=None):
         for offset in range(0, len(ordered), limit):
             batch = ordered[offset : offset + limit]
             for key, value, observed_ns in manager.filter(
-                pk__in=batch, expires_at__gt=now
+                _current(now), pk__in=batch
             ).values_list("pk", "value", "observed_ns"):
                 cache[key] = (value, observed_ns)
     except DatabaseError:
@@ -255,11 +257,13 @@ def correlate_tools(project, tools, declarations, outcomes):
         return
     keys = {}
     updates = {}
+    trace_keys = {}
     declaration_keys = set()
     for (scope, name), value in declarations.items():
         if len(scope) == 4 and scope[0] and scope[1] and scope[2]:
             key = _key(project, scope, "server", name)
             declaration_keys.add(key)
+            trace_keys[key] = _trace_key(project, scope[0])
             updates[key] = (
                 _merge_declaration(updates[key], value)
                 if key in updates
@@ -282,6 +286,7 @@ def correlate_tools(project, tools, declarations, outcomes):
             if tool.failed and outcome not in ("blocked", "cancelled"):
                 outcome = "error"
             if outcome != "unknown":
+                trace_keys[key] = _trace_key(project, scope[0])
                 incoming = (outcome, tool.end)
                 updates[key] = (
                     merge_tool_outcome(updates[key], incoming)
@@ -300,6 +305,7 @@ def correlate_tools(project, tools, declarations, outcomes):
                     [
                         PilotToolEvidence(
                             pk=key,
+                            trace_key=trace_keys[key],
                             value=value,
                             observed_ns=stamp,
                             expires_at=_expiry_for(
@@ -317,25 +323,35 @@ def correlate_tools(project, tools, declarations, outcomes):
                     manager.select_for_update().filter(pk__in=updates).order_by("pk")
                 ):
                     current = (
-                        (row.value, row.observed_ns) if row.expires_at > now else None
+                        (row.value, row.observed_ns)
+                        if row.expires_at is None or row.expires_at > now
+                        else None
                     )
                     merged = (
                         _merge_declaration(current, updates[row.pk])
                         if row.pk in declaration_keys
                         else merge_tool_outcome(current, updates[row.pk])
                     )
-                    if current != merged:
+                    if current != merged or row.trace_key is None:
+                        row.trace_key = trace_keys[row.pk]
                         row.value, row.observed_ns = merged
-                        expiry = _expiry_for(
-                            now,
-                            merged[0],
-                            is_declaration=row.pk in declaration_keys,
-                        )
-                        row.expires_at = max(row.expires_at, expiry)
+                        if current != merged or (
+                            row.pk not in declaration_keys and row.value in _LONG_LIVED_OUTCOMES
+                        ):
+                            row.expires_at = _expiry_for(
+                                now, merged[0], is_declaration=row.pk in declaration_keys
+                            )
                         changed.append(row)
                 if changed:
-                    manager.bulk_update(changed, ["value", "observed_ns", "expires_at"])
-            saved = manager.filter(expires_at__gt=now).in_bulk(keys)
+                    manager.bulk_update(
+                        changed, ["value", "observed_ns", "expires_at", "trace_key"]
+                    )
+                retired = DeletedPilotTrace.objects.select_for_update().in_bulk(
+                    sorted(set(trace_keys.values()))
+                )
+                if retired:
+                    manager.filter(trace_key__in=retired).delete()
+            saved = manager.filter(_current(now)).in_bulk(keys)
     except DatabaseError:
         logger.warning("Pilot evidence store unavailable; using this delivery only")
         return

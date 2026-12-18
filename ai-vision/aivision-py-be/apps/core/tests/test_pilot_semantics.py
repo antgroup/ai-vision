@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -18,6 +18,7 @@ from apps.core.services.pilot_evidence import (
     _key,
     prefetch_tool_evidence,
     reconcile_tool_outcome,
+    retire_pilot_traces,
     stored_tool_evidence,
 )
 from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
@@ -292,7 +293,7 @@ class PilotDeliveryTests(TestCase):
 
                         row = PilotToolEvidence.objects.get()
                         self.assertEqual(row.value, outcome)
-                        self.assertGreater(row.expires_at, now + timedelta(days=14))
+                        self.assertIsNone(row.expires_at)
                         expires_before_replay = row.expires_at
 
                         now += timedelta(minutes=31)
@@ -391,7 +392,7 @@ class PilotDeliveryTests(TestCase):
                         self.assertEqual(self.mcp_call_count(span), 0)
                         row = PilotToolEvidence.objects.get()
                         self.assertEqual(row.value, outcome)
-                        self.assertGreater(row.expires_at, now + timedelta(days=14))
+                        self.assertIsNone(row.expires_at)
 
                         replayed = self.normalize_pilot_tool(
                             status_code=2, end_ns=1_500_000_000
@@ -404,7 +405,49 @@ class PilotDeliveryTests(TestCase):
                         self.assertIsNone(_mcp_call(span, "Codex"))
                         self.assertEqual(self.mcp_call_count(span), 0)
 
-    @override_settings(AIVISION_PILOT_TOOL_EVIDENCE_RETENTION_DAYS=2)
+    def test_retained_trace_after_pruning_and_replay(self):
+        for outcome in ("cancelled", "blocked"):
+            for http_first in (True, False):
+                with self.subTest(outcome=outcome, http_first=http_first):
+                    PilotToolEvidence.objects.all().delete()
+                    if http_first:
+                        self.http_tool_result(outcome)
+                    span = self.unresolved_span(self.normalize_pilot_tool())
+                    if not http_first:
+                        self.http_tool_result(outcome)
+                    with patch(
+                        "apps.core.services.pilot_evidence.timezone.now",
+                        return_value=timezone.now() + timedelta(days=16),
+                    ):
+                        call_command("prune_pilot_tool_evidence", stdout=StringIO())
+                        for replay in (False, True):
+                            if replay:
+                                replayed = self.normalize_pilot_tool()
+                                self.assertEqual(
+                                    replayed["attributes"]["pilot.tool.outcome"], outcome
+                                )
+                            for code in (0, 2):
+                                projected = {**span, "status": {"code": code}}
+                                self.assertEqual(self.mcp_call_count(projected), 0)
+                                result = _scan_memory_window([projected], {"notes": {}})
+                                self.assertEqual(result["overview"]["calls"], 0)
+
+    def test_retirement_is_scoped_idempotent_and_fences_replay(self):
+        self.http_tool_result("cancelled")
+        self.http_tool_result("success", call_id="normal")
+        with patch.object(self, "trace_hex", "cd" * 16):
+            self.http_tool_result("blocked")
+        with patch.object(self, "project", ("space", "other")):
+            self.http_tool_result("cancelled")
+        for _ in range(2):
+            retire_pilot_traces(self.project, [self.trace_hex])
+        self.http_tool_result("blocked")
+        self.assertNotIn("pilot.tool.outcome", self.normalize_pilot_tool()["attributes"])
+        self.assertCountEqual(
+            PilotToolEvidence.objects.values_list("value", flat=True),
+            ["blocked", "cancelled"],
+        )
+
     def test_terminal_retention_boundary_and_bounded_pruning(self):
         start = timezone.now()
         now = start
@@ -428,17 +471,9 @@ class PilotDeliveryTests(TestCase):
                 pk=_key(self.project, scope, "outcome", name, "upgraded")
             )
             normal = PilotToolEvidence.objects.get(value="ok")
-            self.assertAlmostEqual(
-                (terminal.expires_at - (start + timedelta(days=2))).total_seconds(),
-                0,
-                delta=1,
-            )
+            self.assertIsNone(terminal.expires_at)
             self.assertEqual(upgraded.value, "cancelled")
-            self.assertAlmostEqual(
-                (upgraded.expires_at - (start + timedelta(days=2))).total_seconds(),
-                0,
-                delta=1,
-            )
+            self.assertIsNone(upgraded.expires_at)
             self.assertAlmostEqual(
                 (normal.expires_at - (start + timedelta(minutes=30))).total_seconds(),
                 0,
@@ -456,9 +491,10 @@ class PilotDeliveryTests(TestCase):
                 terminal.expires_at,
             )
 
-            now = start + timedelta(days=2, seconds=1)
-            self.assertIsNone(
-                stored_tool_evidence(self.project, scope, name, "terminal")
+            now = start + timedelta(days=365)
+            self.assertEqual(
+                stored_tool_evidence(self.project, scope, name, "terminal"),
+                ("cancelled", 1250000000),
             )
             self.http_tool_result("blocked", call_id="live")
             self.assertTrue(
@@ -466,7 +502,7 @@ class PilotDeliveryTests(TestCase):
                     pk=_key(self.project, scope, "outcome", name, "live")
                 ).exists()
             )
-            self.assertEqual(PilotToolEvidence.objects.count(), 1)
+            self.assertEqual(PilotToolEvidence.objects.count(), 3)
 
             for index in range(3):
                 PilotToolEvidence.objects.create(
@@ -494,7 +530,7 @@ class PilotDeliveryTests(TestCase):
                 stdout=output,
             )
             self.assertIn("Deleted 1", output.getvalue())
-            self.assertEqual(PilotToolEvidence.objects.count(), 1)
+            self.assertEqual(PilotToolEvidence.objects.count(), 3)
 
     def test_memory_observation_reconciles_late_terminal_mcp_outcomes(self):
         declared = {"powercontext": {"searchTools": ["search_memory"]}}
@@ -616,9 +652,9 @@ class PilotDeliveryTests(TestCase):
                             )
                             self.http_tool_result(delivered, tool_name=tool_name)
 
-                        for elapsed in (0, 31):
+                        for elapsed in (0, 31, 16 * 24 * 60):
                             if elapsed:
-                                now += timedelta(minutes=31)
+                                now += timedelta(minutes=elapsed)
                             result = _scan_memory_window([span], declared)
                             self.assertEqual(result["overview"]["calls"], 1)
                             self.assertEqual(
