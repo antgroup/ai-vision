@@ -44,10 +44,12 @@ async function openAssistant(
   {
     filtered = false,
     language = "en-US",
+    multipleScopes,
     reply = (data) => ({ code: 0, data }),
   }: {
     filtered?: boolean
     language?: string
+    multipleScopes?: boolean
     reply?: (data: ReturnType<typeof metrics>) => unknown
   } = {}
 ) {
@@ -56,6 +58,7 @@ async function openAssistant(
     traceDetail: true,
     navigate: false,
     spacePermissions: ["telemetry.trace.read"],
+    multipleScopes,
   })
   const lists: Record<string, unknown>[] = []
   const queries: URLSearchParams[] = []
@@ -642,73 +645,118 @@ for (const totalItems of [0, 120]) {
   })
 }
 
+async function calendarAssistant(
+  page: Page,
+  previousCount: number,
+  multipleScopes?: boolean
+) {
+  await page.clock.setFixedTime(new Date("2026-12-18T12:00:00Z"))
+  const { panel, queries, lists } = await openAssistant(page, {
+    filtered: true,
+    multipleScopes,
+  })
+  const [august, september, november] = await page.evaluate(() =>
+    [7, 8, 10].map((month) => new Date(2026, month, 1).getTime())
+  )
+  const preview = panel.getByTestId("assistant-range")
+  const turn = panel.getByTestId("aggregate-turn")
+  const answer = turn.getByTestId("aggregate-answer")
+  const input = panel.locator("textarea")
+  const pageScope = panel.getByTestId("page-scope")
+  await expect(pageScope).toContainText("20")
+  let target = september
+  await page.route("**/spaces/*/signoz/traces/list", (route) => {
+    if (target === november) return route.fallback()
+    lists.push(route.request().postDataJSON())
+    const meta = {
+      page: 1,
+      limit: 20,
+      totalItems: 0,
+      totalPages: 0,
+      complete: true,
+    }
+    return route.fulfill({ json: { code: 0, data: { data: [], meta } } })
+  })
+  await page.route("**/spaces/*/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params)
+    const from = Number(params.get("from"))
+    const to = Number(params.get("to"))
+    const data = metrics(from === november, true)
+    Object.assign(data.meta, {
+      from,
+      to,
+      filters: JSON.parse(params.get("filters") ?? "[]"),
+      agent_product:
+        params.get("agent_uuid") === "claude" ? "ClaudeCode" : "Codex",
+      agent_uuid: params.get("agent_uuid"),
+    })
+    const empty =
+      from === september ||
+      from === august ||
+      (!previousCount && to === september)
+    return route.fulfill({
+      json: { code: 0, data: empty ? emptyMetrics(data) : data },
+    })
+  })
+  async function confirm(question: string, month: number) {
+    const before = page.url()
+    const calls = queries.length
+    const reads = lists.length
+    await expect(input).toBeEnabled()
+    await input.fill(question)
+    await input.press("Enter")
+    await expect(preview).toContainText(question)
+    expect(page.url()).toBe(before)
+    expect(queries).toHaveLength(calls)
+    expect(lists).toHaveLength(reads)
+    target = month
+    await preview.getByRole("button", { name: "Apply and query" }).click()
+    await expect(preview).toHaveCount(0)
+    await expect(turn).toContainText(question)
+    const url = new URL(page.url())
+    expect(Date.parse(url.searchParams.get("from")!)).toBe(month)
+    expect(url.searchParams.get("env")).toBe("production")
+    expect(lists.at(-1)?.filters).toEqual([environment])
+    expect(queries).toHaveLength(calls + 2)
+    for (const params of queries.slice(calls)) {
+      expect(params.get("agent_uuid")).toBe("agent")
+      expect(JSON.parse(params.get("filters")!)).toEqual([environment])
+    }
+  }
+
+  return {
+    panel,
+    queries,
+    lists,
+    confirm,
+    answer,
+    input,
+    pageScope,
+    preview,
+    turn,
+    august,
+    september,
+    november,
+  }
+}
+
 for (const previousCount of [80, 0]) {
   test(`month-only follow-up preserves error rate after empty September with ${previousCount} prior traces`, async ({
     page,
   }) => {
-    await page.clock.setFixedTime(new Date("2026-12-18T12:00:00Z"))
-    const { panel, queries, lists } = await openAssistant(page, {
-      filtered: true,
-    })
-    const [september, november] = await page.evaluate(() =>
-      [8, 10].map((month) => new Date(2026, month, 1).getTime())
-    )
-    const preview = panel.getByTestId("assistant-range")
-    const turn = panel.getByTestId("aggregate-turn")
-    const answer = turn.getByTestId("aggregate-answer")
-    const input = panel.locator("textarea")
-    const pageScope = panel.getByTestId("page-scope")
-    await expect(pageScope).toContainText("20")
-    let target = september
-    await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
-      if (target !== september) return route.fallback()
-      lists.push(route.request().postDataJSON())
-      const meta = {
-        page: 1,
-        limit: 20,
-        totalItems: 0,
-        totalPages: 0,
-        complete: true,
-      }
-      return route.fulfill({ json: { code: 0, data: { data: [], meta } } })
-    })
-    await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
-      const params = new URL(route.request().url()).searchParams
-      queries.push(params)
-      const from = Number(params.get("from"))
-      const to = Number(params.get("to"))
-      const data = metrics(from === november, true)
-      Object.assign(data.meta, { from, to })
-      const empty = from === september || (to === september && !previousCount)
-      return route.fulfill({
-        json: { code: 0, data: empty ? emptyMetrics(data) : data },
-      })
-    })
-    async function confirm(question: string, month: number) {
-      const before = page.url()
-      const calls = queries.length
-      const reads = lists.length
-      await expect(input).toBeEnabled()
-      await input.fill(question)
-      await input.press("Enter")
-      await expect(preview).toContainText(question)
-      expect(page.url()).toBe(before)
-      expect(queries).toHaveLength(calls)
-      expect(lists).toHaveLength(reads)
-      target = month
-      await preview.getByRole("button", { name: "Apply and query" }).click()
-      await expect(preview).toHaveCount(0)
-      await expect(turn).toContainText(question)
-      const url = new URL(page.url())
-      expect(Date.parse(url.searchParams.get("from")!)).toBe(month)
-      expect(url.searchParams.get("env")).toBe("production")
-      expect(lists.at(-1)?.filters).toEqual([environment])
-      expect(queries).toHaveLength(calls + 2)
-      for (const params of queries.slice(calls)) {
-        expect(params.get("agent_uuid")).toBe("agent")
-        expect(JSON.parse(params.get("filters")!)).toEqual([environment])
-      }
-    }
+    const {
+      panel,
+      queries,
+      confirm,
+      answer,
+      input,
+      pageScope,
+      preview,
+      turn,
+      september,
+      november,
+    } = await calendarAssistant(page, previousCount)
     async function compare(question: string) {
       await confirm("What was the error rate in September?", september)
       await expect(answer).toContainText("No matching traces")
@@ -739,5 +787,228 @@ for (const previousCount of [80, 0]) {
     }
     const short = await compare("What about November?")
     expect(short).toEqual(await compare("What was the error rate in November?"))
+  })
+}
+
+for (const previous of [0, 80]) {
+  test(`confirmed question survives tab changes with ${previous} previous traces`, async ({
+    page,
+  }) => {
+    const {
+      panel,
+      queries,
+      confirm,
+      answer,
+      input,
+      pageScope,
+      preview,
+      turn,
+      august,
+      september,
+      november,
+    } = await calendarAssistant(page, previous)
+    const question = "What was the error rate in September?"
+    await confirm(question, september)
+    await expect(answer).toContainText("No matching traces")
+    await input.fill("What about October?")
+    await input.press("Enter")
+    await expect(preview).toBeVisible()
+    for (let i = 0; i < 2; i++) {
+      const before = queries.length
+      await pageScope.click()
+      await expect(preview).toHaveCount(0)
+      await expect(input).toBeDisabled()
+      await panel.getByTestId("ask-period").click()
+      await expect(answer).toContainText("No matching traces")
+      await expect(turn).toContainText(question)
+      await expect(input).toBeEnabled()
+      expect(queries).toHaveLength(before + 2)
+    }
+    const calls = queries.length
+    await input.fill("What about error rate and P95 latency in August?")
+    await input.press("Enter")
+    await expect(panel).toContainText("Which metric would you like to see?")
+    await expect(preview).toHaveCount(0)
+    expect(queries).toHaveLength(calls)
+    await confirm("And August?", august)
+    await expect(answer).toContainText("No matching traces")
+    await confirm("那 11 月份呢？", november)
+    await expect(answer).toContainText("Root error rate 25%")
+    const chart = turn.locator("figure")
+    const result = [await answer.innerText(), await chart.innerText()]
+    await confirm(question, september)
+    await confirm("What was the error rate in November?", november)
+    expect([await answer.innerText(), await chart.innerText()]).toEqual(result)
+  })
+}
+test("confirmed question revalidates on refresh and clears on new conversation", async ({
+  page,
+}) => {
+  const {
+    panel,
+    confirm,
+    answer,
+    input,
+    queries,
+    lists,
+    pageScope,
+    september,
+  } = await calendarAssistant(page, 0)
+  await confirm("What was the P95 latency in September?", september)
+  await page.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect.poll(() => lists.length).toBe(3)
+  await expect.poll(() => queries.length).toBe(4)
+  await expect(answer).toContainText("No matching traces")
+  await expect(input).toBeEnabled()
+  await panel
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.clear"),
+      exact: true,
+    })
+    .click()
+  await expect(answer).toHaveCount(0)
+  await pageScope.click()
+  await panel.getByTestId("ask-period").click()
+  await expect(panel.getByTestId("aggregate-input")).toBeDisabled()
+  await expect(answer).toHaveCount(0)
+})
+for (const question of [
+  "那11月份呢？",
+  "换成11月呢？",
+  "And November?",
+  "11月はどうですか？",
+]) {
+  test(`time-only follow-up: ${question}`, async ({ page }) => {
+    const { confirm, answer, september, november } = await calendarAssistant(
+      page,
+      0
+    )
+    await confirm("What was the error rate in September?", september)
+    await confirm(question, november)
+    await expect(answer).toContainText("Root error rate 25%")
+  })
+}
+
+for (const [metric, value] of [
+  ["P95 latency", "1,600"],
+  ["trace volume", "120"],
+  ["token coverage", "75%"],
+]) {
+  test(`a new ${metric} supersedes an empty error-rate request`, async ({
+    page,
+  }) => {
+    const { confirm, answer, turn, september, november, august } =
+      await calendarAssistant(page, 80)
+    await confirm("What was the error rate in September?", september)
+    await confirm(`What was the ${metric} in August?`, august)
+    await confirm("And November?", november)
+    await expect(answer).toContainText(value)
+    const chart = turn.locator("figure")
+    const result = [await answer.innerText(), await chart.innerText()]
+    await confirm("What was the error rate in September?", september)
+    await confirm(`What was the ${metric} in November?`, november)
+    expect([await answer.innerText(), await chart.innerText()]).toEqual(result)
+  })
+}
+
+test("an empty request revalidates on retry and ignores late responses after leaving the tab", async ({
+  page,
+}) => {
+  const { panel, pageScope, confirm, answer, september, november } =
+    await calendarAssistant(page, 0)
+  await confirm("What was the error rate in September?", september)
+  const gate = Promise.withResolvers<void>()
+  let attempts = 0
+  await page.route("**/signoz/traces/metrics?*", async (route) => {
+    const from = Number(new URL(route.request().url()).searchParams.get("from"))
+    if (from === september) {
+      attempts++
+      if (attempts === 1) await gate.promise
+      if (attempts === 2)
+        return route.fulfill({ json: { code: 3012, message: "Unavailable" } })
+    }
+    return route.fallback()
+  })
+  const tab = panel.getByTestId("ask-period")
+  await pageScope.click()
+  await tab.click()
+  try {
+    await expect.poll(() => attempts).toBe(1)
+    await pageScope.click()
+  } finally {
+    gate.resolve()
+  }
+  await tab.click()
+  await panel.getByTestId("window-retry").click()
+  await expect(answer).toContainText("No matching traces")
+  await confirm("And November?", november)
+  await expect(answer).toContainText("Root error rate 25%")
+})
+
+test("fresh data resolves an empty request without replaying it again", async ({
+  page,
+}) => {
+  const { panel, confirm, answer, pageScope, september } =
+    await calendarAssistant(page, 0)
+  await confirm("What was the error rate in September?", september)
+  await page.route("**/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const from = Number(params.get("from")),
+      to = Number(params.get("to"))
+    const data = metrics(true, true)
+    Object.assign(data.meta, { from, to })
+    return route.fulfill({
+      json: { code: 0, data: from === september ? data : emptyMetrics(data) },
+    })
+  })
+  await page.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect(answer).toContainText("Root error rate 25%")
+  await expect(answer).toContainText("lacks comparable data")
+  await expect(
+    panel.getByTestId("aggregate-turn").locator("figure")
+  ).toHaveCount(0)
+  await pageScope.click()
+  await panel.getByTestId("ask-period").click()
+  await expect(panel.getByTestId("aggregate-input")).toBeEnabled()
+  await expect(answer).toHaveCount(0)
+})
+
+for (const change of ["filter", "agent", "space", "close"]) {
+  test(`scope change clears a confirmed question: ${change}`, async ({
+    page,
+  }) => {
+    const { panel, confirm, answer, september, lists } =
+      await calendarAssistant(page, 0, true)
+    await confirm("What was the error rate in September?", september)
+    if (change === "close") {
+      await panel.getByRole("button", { name: "Close", exact: true }).click()
+      await expect(panel).toHaveCount(0)
+    } else {
+      if (change === "filter")
+        await page
+          .getByRole("button", { name: "Clear Deployment environment filter" })
+          .click()
+      else {
+        const agent = change === "agent"
+        await page
+          .getByRole("button", {
+            name: agent ? "Select Agent: Codex" : "Review space",
+            exact: true,
+          })
+          .click()
+        await page
+          .getByRole("menuitem", { name: agent ? /ClaudeCode/ : "Other space" })
+          .click()
+        await expect(page).toHaveURL(
+          agent ? /agent_uuid=claude/ : /spaceId=space-b/
+        )
+      }
+      await expect.poll(() => lists.length).toBeGreaterThan(2)
+    }
+    if (!(await panel.isVisible()))
+      await page.getByTestId("trace-assistant-open").click()
+    await panel.getByTestId("ask-period").click()
+    await expect(panel.getByTestId("aggregate-input")).toBeDisabled()
+    await expect(answer).toHaveCount(0)
   })
 }

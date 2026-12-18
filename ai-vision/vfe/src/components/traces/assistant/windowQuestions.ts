@@ -1,4 +1,3 @@
-import { asksForLatency, errorTerms } from "./analysis.ts"
 import {
   byModel,
   callWords,
@@ -12,7 +11,7 @@ import {
   type AggregateReply,
   type Translate,
 } from "./aggregateTypes.ts"
-import { requestedPercentiles } from "./questionParts.ts"
+import { requestedPercentiles, windowMeasures } from "./questionParts.ts"
 import type { WindowAnalysis } from "./windowAnalysis.ts"
 
 const hourly =
@@ -35,15 +34,13 @@ const coverage =
 // Match only the populations and dimensions in the validated window pair.
 // In particular, model and hour buckets do not contain trace-level outcomes.
 function intent(q: string, prior: AggregateReply | undefined, named?: string) {
-  const errors = errorTerms.test(q)
-  const latency = asksForLatency(q)
-  const tokens = /tokens?|令牌|トークン|覆盖率|記録率|coverage/i.test(q)
+  const { errors, latency, tokens, volume, ambiguous } = windowMeasures(q)
   const target = !!named || (!!prior?.model && pronoun.test(q))
   const group = modelWords.test(q)
   const calls = callWords.test(q)
   const ranked = byModel(q)
   if (ranked && relativeRank.test(q)) return "limited"
-  if (Number(errors) + Number(latency) + Number(tokens) > 1) return "limited"
+  if (ambiguous) return "limited"
   if (errors || latency || tokens) {
     const allCalls = tokens && calls && !ranked
     if (superlative.test(q) || (calls && !tokens)) return "limited"
@@ -69,7 +66,7 @@ function intent(q: string, prior: AggregateReply | undefined, named?: string) {
   if (target) return "model"
   if (calls) return "calls"
   if (group) return "limited"
-  if (/轨迹|トレース|trace|volume/i.test(q)) return "volume"
+  if (volume) return "volume"
   if (!prior?.supported) return "limited"
   if (change.test(q) || increase.test(q) || decrease.test(q) || why.test(q))
     return prior.model ? "model" : prior.topic

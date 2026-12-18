@@ -1,3 +1,20 @@
+import { asksForLatency, errorTerms } from "./analysis.ts"
+
+// The router and the window answer must agree on explicit measurements.
+// "Trace" also qualifies other measures, as in "trace error rate".
+export function windowMeasures(q: string) {
+  const errors = errorTerms.test(q)
+  const latency = asksForLatency(q)
+  const tokens = /tokens?|令牌|トークン|覆盖率|記録率|coverage/i.test(q)
+  return {
+    errors,
+    latency,
+    tokens,
+    volume: /轨迹|トレース|trace|volume/i.test(q),
+    ambiguous: Number(errors) + Number(latency) + Number(tokens) > 1,
+  }
+}
+
 // Identify percentile values without treating e.g. P99 as an unknown model.
 const percentile =
   /(?:\bp[ -]?(\d+(?:\.\d+)?)\b|(?<![\d.])(\d+(?:\.\d+)?)(?:st|nd|rd|th)?\s*(?:percentiles?\b|百分位|分位|パーセンタイル))/gi

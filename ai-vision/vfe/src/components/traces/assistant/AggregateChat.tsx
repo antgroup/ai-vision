@@ -25,11 +25,12 @@ export type AggregateRequest = {
     context?: AggregateReply,
     unanswered?: AggregateQuestion
   ) => boolean
+  onValidated: (question: AggregateQuestion, empty: boolean) => void
   initialQuestion?: AggregateQuestion
   startQuestion: (total: number) => AssistantTrace | undefined
 }
 
-type Props = Omit<AggregateRequest, "initialQuestion"> & {
+type Props = Omit<AggregateRequest, "initialQuestion" | "onValidated"> & {
   initialTurn?: InitialTurn
   scope: "window" | "cost"
   total: number

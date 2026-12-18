@@ -24,13 +24,40 @@ const months = [
 const monthName =
   /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s+(?:i|you|we)\b)|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?(?:\s+(\d{4})\b)?/gi
 const numberedMonth =
-  /(?:(\d{4})\s*年\s*)?(\d{1,2}|[一二三四五六七八九十]{1,3})\s*月/g
+  /(?:(\d{4})\s*年\s*)?(\d{1,2}|[一二三四五六七八九十]{1,3})\s*月份?/g
 const relativeMonth =
   /上个?月|本月|这个月|先月|今月|\b(?:last|previous|this) month\b/gi
 const day = /昨天|昨日|今天|今日|\b(?:yesterday|today)\b/gi
 const week = /上周|本周|这周|先週|今週|\b(?:last|previous|this) week\b/gi
 const rolling =
   /(?:过去|最近|近|直近|過去|\b(?:past|last)\s+)\s*(\d+|[一二两三四五六七八九十]+)\s*(分钟|分|小时|時間|天|日|周|週|(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\b)/gi
+
+const rangePrefixes = new Set([
+  "",
+  "那",
+  "那么",
+  "换成",
+  "换到",
+  "切换到",
+  "改成",
+  "改为",
+  "and",
+  "what about",
+  "how about",
+  "switch to",
+  "では",
+  "じゃあ",
+])
+const rangeSuffixes = new Set(["", "呢", "的", "は", "の", "はどうですか"])
+function rangeOnly(before: string, after: string) {
+  const prefix = before
+    .toLowerCase()
+    .replace(/[、，,]$/, "")
+    .trim()
+  const suffix = after.replace(/[?？。!！.]+$/, "").trim()
+  return rangePrefixes.has(prefix) && rangeSuffixes.has(suffix)
+}
+
 function quantity(text: string) {
   if (/^\d+$/.test(text)) return Number(text)
   const digit = (s: string) =>
@@ -71,11 +98,13 @@ export function questionTime(
     /^\s*\d/.test(rest)
   )
     return invalid
-  const question = (
-    raw.slice(0, m.index) +
-    " " +
-    raw.slice(m.index + m[0].length)
-  ).trim()
+  const before = raw.slice(0, m.index).trim()
+  const after = raw.slice(m.index + m[0].length).trim()
+  // Only discard conversational framing when nothing else qualifies the date.
+  // Keep explicit metrics and model IDs intact for the destination parser.
+  const question = rangeOnly(before, after)
+    ? ""
+    : [before, after].join(" ").trim()
   if (pattern === rolling) {
     const n = quantity(m[1])
     const unit = m[2]

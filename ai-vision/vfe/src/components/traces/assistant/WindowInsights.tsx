@@ -344,6 +344,8 @@ export default function WindowInsights(props: Props) {
     (data: WindowAnalysis): InitialTurn | undefined => {
       const initial = request.initialQuestion
       if (!initial) return
+      if (initial.confirmedText)
+        props.onValidated(initial, data.current.traceCount === 0)
       return initialAggregateTurn(initial, data.current.traceCount, t, () =>
         answerWindow(data, initial.text, initial.context, t, i18n.language)
       )

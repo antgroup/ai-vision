@@ -77,7 +77,11 @@ import { LocalSuggestions } from "./LocalSuggestions"
 import { archivedMeasures } from "./insights"
 import { RangePreview } from "./RangePreview"
 import { questionTime, type Bounds, type Proposal } from "./questionTime"
-import { modelCorrection, requestedPercentiles } from "./questionParts"
+import {
+  modelCorrection,
+  requestedPercentiles,
+  windowMeasures,
+} from "./questionParts"
 import { periodWindow } from "./period"
 import { asksCost } from "./costIntent"
 import { AggregateComposer, type AggregateDraft } from "./AggregateComposer"
@@ -169,7 +173,8 @@ type Source =
 
 type Query = AggregateQuestion & { tab: "cost" | "window" }
 type Transfer = {
-  query: Query
+  query?: Query
+  empty?: boolean
   target: Bounds
   scope: string
   source: string
@@ -287,6 +292,8 @@ function AssistantSession({
   ComponentProps<typeof Conversation>,
   | "transfer"
   | "resume"
+  | "onValidated"
+  | "clearTransfer"
   | "draft"
   | "setDraft"
   | "selected"
@@ -315,21 +322,40 @@ function AssistantSession({
       !selection ||
       selection.failed ||
       selection.scope !== transfer.scope ||
-      (!arrived && key !== transfer.source) ||
-      (transfer.delivered && transfer.delivered !== snapshotKey)
+      (!arrived && (transfer.delivered || key !== transfer.source)) ||
+      (transfer.delivered &&
+        transfer.delivered !== snapshotKey &&
+        !transfer.empty)
     ) {
       setTransfer(undefined)
-    } else if (ready && !transfer.delivered) {
+    } else if (ready && transfer.delivered !== snapshotKey) {
       setTransfer({ ...transfer, delivered: snapshotKey })
     }
   }
-  const resume = ready ? transfer.query : undefined
+  // Keep the mounted conversation stable when a confirmed request is
+  // consumed. Only an empty, validated request may survive a list refresh.
+  const delivered = transfer?.delivered === snapshotKey
+  function clearTransfer() {
+    setTransfer((current) =>
+      current?.delivered
+        ? { ...current, query: undefined, empty: false }
+        : undefined
+    )
+  }
   return (
     <ExecutionPanel.Provider value={props.traceSource ? panel : null}>
       <Conversation
-        key={snapshotKey + (resume ? "-confirmed" : "")}
+        key={snapshotKey + (delivered ? "-confirmed" : "")}
         {...props}
-        resume={resume}
+        resume={delivered ? transfer.query : undefined}
+        clearTransfer={clearTransfer}
+        onValidated={(question, empty) => {
+          setTransfer((current) =>
+            current?.query === question
+              ? { ...current, empty, query: empty ? current.query : undefined }
+              : current
+          )
+        }}
         transfer={(query, target) => {
           if (!selection || !key || (transfer && !transfer.delivered)) return
           setTransfer({ query, target, scope: selection.scope, source: key })
@@ -349,6 +375,8 @@ function AssistantSession({
 function Conversation({
   selection,
   resume,
+  clearTransfer,
+  onValidated,
   transfer,
   selected,
   setSelected,
@@ -371,6 +399,8 @@ function Conversation({
   onClose,
 }: Actions & {
   resume?: Query
+  clearTransfer: () => void
+  onValidated: AggregateRequest["onValidated"]
   transfer: (query: Query, target: Bounds) => void
   selected: string
   setSelected: (uuid: string) => void
@@ -539,7 +569,7 @@ function Conversation({
     setRangeNotice(undefined)
     setRestored(false)
     setAggregateDraft()
-    setAggregateQuestion(initial)
+    setAggregateQuestion(initial ?? (tab === resume?.tab ? resume : undefined))
     setView(tab)
   }
 
@@ -588,24 +618,26 @@ function Conversation({
       setRangeNotice("askRange")
       return true
     }
-    const tab = asksCost(text)
-      ? "cost"
-      : percentile || view !== "cost" || localTopic(text, scope) === "errors"
-        ? "window"
-        : "cost"
+    const remaining = time?.question ?? text
+    const cost = asksCost(remaining)
+    const { errors, latency, tokens, volume, ambiguous } =
+      windowMeasures(remaining)
+    if (time && !cost && ambiguous) {
+      setPreviewRange(undefined)
+      setRangeNotice("askMetric")
+      return true
+    }
+    const explicitWindow =
+      percentile || errors || (time && (latency || tokens || volume))
+    const tab = cost || (view === "cost" && !explicitWindow) ? "cost" : "window"
     if (!time && tab === view && !restored) return false
     if (!metrics || (tab === "cost" && !costSource)) {
       setRangeNotice("unavailable")
       return true
     }
-    const remaining = time?.question ?? text
     const previous = context?.supported || context?.period ? context : undefined
     const topic = previous?.topic
-    const onlyRange =
-      !!time &&
-      /^(?:那么|那|what about|how about|では|じゃあ)?[、,\s]*(?:呢|は|の)?[?？]?$/i.test(
-        remaining
-      )
+    const onlyRange = time?.question === ""
     const repeat = onlyRange ? unanswered : undefined
     // The empty reply has no measured topic. Reuse the original request
     // verbatim (minus its date), including any resolved model reference.
@@ -858,6 +890,8 @@ function Conversation({
     )
   }
   function resetConversation() {
+    clearTransfer()
+    setAggregateQuestion(undefined)
     setPreviewRange(undefined)
     setRangeNotice(undefined)
     setAnswers([])
@@ -874,6 +908,7 @@ function Conversation({
         text && view !== "page" ? { scope: view, text } : undefined
       ),
     onReset: resetConversation,
+    onValidated,
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
@@ -1034,7 +1069,11 @@ function Conversation({
               text={controls.draft}
               setText={controls.setDraft}
               onSubmit={(question) =>
-                checkQuestion(question) ||
+                checkQuestion(
+                  question,
+                  undefined,
+                  view === resume?.tab ? resume : undefined
+                ) ||
                 openAggregate(
                   costSource && asksCost(question) ? "cost" : view,
                   question
