@@ -1,0 +1,54 @@
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_aa787af2dc3a38::t_af9f8d99ad69df 2961,7046-7047
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_aa787af2dc3a38::t_af9f8d99ad69df 259,408-411,495,533,535-539
+ai-vision/vfe/tests/e2e/pilotSharedConfig.spec.ts
+  s_aa787af2dc3a38::t_a9b0a50f892935 1-44,46-52,54-112,115-130,132-259,261-279
+  s_aa787af2dc3a38::t_ecc4985f547136 45,53,113-114,131,260
+ai-vision/vfe/tests/pilotSetup.test.ts
+  s_aa787af2dc3a38::t_ee76fe6574c7be 7,148-251
+  s_aa787af2dc3a38::t_0cd2ea9d140aee 252-253
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_aa787af2dc3a38::t_af9f8d99ad69df 2921,7046-7047
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_aa787af2dc3a38::t_af9f8d99ad69df 2953,7033-7034
+ai-vision/vfe/src/pages/onboarding/pilotSetup.ts
+  s_aa787af2dc3a38::t_af9f8d99ad69df 95,103-111,121-126,128-138,148,163-189
+  s_aa787af2dc3a38::t_d84c7c8fdabc29 190
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_aa787af2dc3a38::t_af9f8d99ad69df 15,156-167,171-175,263-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "72b21927d76c9762a826679f19c3c98a74ca6bfc",
+  "prompts": {},
+  "sessions": {
+    "s_aa787af2dc3a38": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28489-185e-7321-ac21-08f03966c0b9",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_38929d66782f4f": 9,
+    "t_4fda082221dabc": 9,
+    "t_52b375fae8a2c6": 3,
+    "t_5b77b8a3dcddcb": 3,
+    "t_62e9cf2cf2fa84": 9,
+    "t_7ccbc38da5f02e": 3,
+    "t_907205b39a29f0": 10,
+    "t_9a792a259ffda7": 3,
+    "t_a9b0a50f892935": 10,
+    "t_af9f8d99ad69df": 10,
+    "t_b9d69769289896": 3,
+    "t_d65c3abe5cf319": 9,
+    "t_ecc4985f547136": 10,
+    "t_ee76fe6574c7be": 10,
+    "t_ee7b64d0825efe": 3,
+    "t_f4f23feb58ec19": 9
+  }
+}
