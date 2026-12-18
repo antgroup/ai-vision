@@ -1,0 +1,40 @@
+ai-vision/aivision-py-be/apps/core/models/observation.py
+  s_6b58982c112b22::t_233bef577d732c 10-11,17-21
+  s_6b58982c112b22::t_e9b6bede9df81b 22-23
+ai-vision/aivision-py-be/README.md
+  s_6b58982c112b22::t_5c66de6e06d392 140-154
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_deletion.py
+  s_6b58982c112b22::t_bdf86ff0ce3005 25
+  s_6b58982c112b22::t_5c66de6e06d392 22,261-266,363-364,366-367
+ai-vision/aivision-py-be/apps/core/services/pilot_evidence.py
+  s_6b58982c112b22::t_34a24b3fe4977c 7,10,31-42,44-48,53,140,222,260,266,289,308,326-328,335-336,338-343,346-354
+ai-vision/aivision-py-be/apps/core/services/trace_deletion.py
+  s_6b58982c112b22::t_34a24b3fe4977c 26,443-448
+ai-vision/aivision-py-be/apps/core/migrations/0056_pilot_trace_evidence.py
+  s_6b58982c112b22::t_233bef577d732c 1-27
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_semantics.py
+  s_6b58982c112b22::t_48c2ea7d4f9847 9,21,296,395,408-450,474,476,494-497,505,533,655,657
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b61a7056cc4edf057dca633a5aa447a927ae8a05",
+  "prompts": {},
+  "sessions": {
+    "s_6b58982c112b22": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28743-9df7-7503-9cd8-746d604da4cf",
+        "model": "coteam/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_233bef577d732c": 10,
+    "t_34a24b3fe4977c": 10,
+    "t_48c2ea7d4f9847": 10,
+    "t_5c66de6e06d392": 10,
+    "t_bdf86ff0ce3005": 10
+  }
+}
