@@ -157,21 +157,35 @@ const unknownFollowUp =
   /^(?:(?:(?:what|how) about|and|(?:show|list)(?: only)?|only|just)\s+)?unknown(?: (?:(?:image|audio|video|photo|media|document|pdf) )*(?:ones?|tools?(?: calls?)?|models?(?: calls?)?|calls?|spans?))?\s*[?.!]*$|^(?:(?:只看|仅看)未知|不明だけ)\s*[？?！!。]*$/i
 const unrelatedUnknown = /\bunknown\b|未知|不明/i
 
-// A full scope can name multiple media types. Keep the quantified noun
-// separate from its modifiers so a determiner or conjunction is not
-// mistaken for an omitted scope and inherited from the previous answer.
-const scopeMediaZh = "(?:图片|图像|照片|音频|语音|视频|媒体|文档)"
-const allCallScopes = [
-  /\b(?:all(?: (?:of )?the)?|any) (?:types of )?(?:(?:successful|failed|failing|unsuccessful|unknown|images?|audio|videos?|photos?|media|documents?|pdfs?|and|or) )*(?:calls?|tools?|models?|llms?)\b/i,
-  new RegExp(
-    "(?:所有|全部)的?(?:(?:成功|失败)的?)?(?:(?:附?带有?|含有?|包含|有)?" +
-      scopeMediaZh +
-      "(?:(?:以及|和|与|或|、)" +
-      scopeMediaZh +
-      ")*的?)?(?:调用|工具|模型)"
-  ),
-  /(?:すべて|全て)の(?:(?:成功|失敗)した)?(?:画像|音声|動画|メディア|文書)?(?:呼び出し|ツール|モデル)/,
-]
+const scopeQuantifier =
+  /\b(?:all|any|every|each)\b|所有|全部|每(?:一)?(?:个|条|次|项)|すべて|全て/i
+const scopeHead =
+  /\b(?:calls?|tools?|models?|llms?)\b|调用|工具|模型|呼び出し|ツール|モデル/i
+const scopeClauseBreak = /[,;:。！？?!，；：.\n]/
+const detachedQuantifier = /\b(?:among|between|in|within|for|from)\b|其中|之中/i
+
+const scopeReference =
+  /^(?:(?:of|the)\s+)*(?:(?:those|these|them|same)\b|previously (?:shown|listed|displayed|selected)\b|这些|那些|刚才|前述|此前|上一轮|その)/i
+
+// Resolve the quantified object, not the vocabulary of its modifiers.
+// An anaphoric object ("all those calls") still refers to a selection;
+// an absolute quantifier names its own cohort.
+function quantifiedCallScope(question: string) {
+  let absolute = false
+  for (const clause of question.split(scopeClauseBreak)) {
+    const quantifier = scopeQuantifier.exec(clause)
+    if (!quantifier) continue
+    const object = clause
+      .slice(quantifier.index + quantifier[0].length)
+      .trimStart()
+    if (scopeReference.test(object)) return "relative"
+    const head = scopeHead.exec(object)
+    if (head && !detachedQuantifier.test(object.slice(0, head.index)))
+      absolute = true
+  }
+  return absolute ? "absolute" : undefined
+}
+
 const clearOutcome =
   /\b(?:regardless of (?:the |their )?(?:execution )?(?:status|outcome)|(?:all|any) (?:status(?:es)?|outcomes?))\b|不限(?:制)?(?:执行)?状态|(?:无论|不论|不管|所有|全部)(?:执行)?状态|(?:状態|ステータス)(?:を|は)?問わず|(?:すべて|全て)の(?:状態|ステータス)/gi
 
@@ -249,7 +263,7 @@ const chineseOutcomeRequirement =
   /状态(?:为|是)|(?:且|并且|同时)(?:为)?(?:成功|失败)|只(?:看|要)|仅(?:看|限)/
 const chineseStatusProbe = new RegExp(
   "^(?:(?:它|(?:那|这)(?:一)?(?:个|条|次|项)(?:调用|工具|模型|记录)?)\\s*)?" +
-    "(?:(?:真(?:的)?|到底|究竟|确实|实际(?:上)?|最后|最终|已经?)\\s*)?" +
+    "(?:(?:真(?:的)?|到底|究竟|确实|实际(?:上)?|最后|最终|已经?|又)\\s*)?" +
     "(?:是否|有没有|是不是)?(?:执行|运行|是)?" +
     chineseOutcomeVerb +
     "$"
@@ -267,6 +281,60 @@ function chineseStatusClause(probe: string, hasQuestionMark: boolean) {
     : null
 }
 
+const chineseConjunction =
+  /而且|并且|同时|但是|且|并(?!发|行)|而(?!非|不是)|但|又|、/g
+const chineseOutcomeInterrogative =
+  /是否|有没有|是不是|(?:吗|么|与否|没有|没)$|^(?:它|(?:那|这)(?:一)?(?:个|条|次|项))/
+const chineseRankEnding = /(?:最慢|最长|最高|最多|最大)$/
+
+function endsChineseCondition(clause: string) {
+  const subject = Array.from(clause.matchAll(chineseCallSubject)).at(-1)
+  const start = subject ? subject.index + subject[0].length : 0
+  const predicate = clause.slice(start).trim()
+  return (
+    (chineseRankEnding.test(predicate) && !!requestedOrder(predicate)) ||
+    (chineseOutcomeEnding.test(predicate) &&
+      !chineseOutcomeInterrogative.test(predicate))
+  )
+}
+
+function chineseConjuncts(clause: string) {
+  let start = 0
+  const conditions: string[] = []
+  for (const connector of clause.matchAll(chineseConjunction)) {
+    const left = clause.slice(start, connector.index).trim()
+    // After a nominal subject, 又 and 而 may instead belong to the
+    // outcome's adverb (e.g. 又 / 反而), not connect two requirements.
+    if (
+      (connector[0] === "又" || connector[0] === "而") &&
+      !endsChineseCondition(left)
+    )
+      continue
+    conditions.push(left)
+    start = connector.index + connector[0].length
+  }
+  conditions.push(clause.slice(start).trim())
+  return conditions
+}
+
+// A declarative outcome joined to a rank criterion is a
+// constraint regardless of word order. Inspect whole conjuncts; a noun
+// such as "调用" inside the outcome conjunct is not a subject boundary.
+function hasCoordinatedOutcomeRequirement(question: string) {
+  return question.split(/[。！？?!；;\n]/).some((clause) => {
+    const conditions = chineseConjuncts(clause)
+    return (
+      conditions.some(requestedOrder) &&
+      conditions.some(
+        (part) =>
+          !requestedOrder(part) &&
+          /成功|失败|报错/.test(part) &&
+          !chineseOutcomeInterrogative.test(part)
+      )
+    )
+  })
+}
+
 const localizedStatusTail =
   /(?:的?状态(?:如何|是什么|怎么样)|是否(?:有|未)?(?:成功|失败|报错)|(?:成功|失败|报错)(?:了)?(?:没有|吗)|(?:是)?(?:成功还是失败|失败还是成功)|(?:の?(?:状態|ステータス)(?:は|が))?(?:は|が)?(?:成功|失敗|不明)(?:しましたか|ですか|でしたか))$/
 
@@ -278,6 +346,7 @@ function rankedStatusSelector(question: string) {
   const text = trimmed.replace(/[.?!。？！]+$/, "")
   const hasQuestionMark = /[?？]/.test(trimmed.slice(text.length))
   if (!requestedOrder(text) || !statusWords.test(text)) return
+  const coordinatedRequirement = hasCoordinatedOutcomeRequirement(text)
   for (const boundary of text.matchAll(statusClause)) {
     const selector = text.slice(0, boundary.index)
     const probe = text.slice(boundary.index + boundary[0].length)
@@ -289,8 +358,11 @@ function rankedStatusSelector(question: string) {
         : singleStatusSelector(selector)
     const chinese = chineseStatusClause(probe, hasQuestionMark)
     if (chinese === true) return singleStatusSelector(selector)
-    if (chinese === null) return null
+    if (chinese === null && !coordinatedRequirement) return null
   }
+  // A separate outcome query above may still use a qualified winner.
+  // Otherwise the outcome belongs to the cohort, not a status lookup.
+  if (coordinatedRequirement) return
   const direct = statusOf.exec(text)
   if (direct)
     return singleStatusSelector(
@@ -329,37 +401,105 @@ function rankedStatusSelector(question: string) {
 const followUp =
   /^(?:(?:what|how) about\b|and\b|(?:(?:show|list) )?(?:only|just)\b|now\b|(?:sort|order)\b|其中|这些|那|只(?:看|显示|要)|仅(?:限|看|显示)|改[为成]|换成|そのうち|では|じゃあ)|\b(?:ones?|(?:among|of) (?:those|these|them|the above)|instead)\b|呢[？?]?$|だけ|は[？?]$/i
 
+const callRequestLead =
+  /^(?:(?:(?:please|now)\s+)?(?:show|list|display|find)(?:\s+me)?\s+|(?:请(?:帮我)?|帮我)?(?:显示|列出|查看|找出))/i
+const focusCallObject = /^(?:only|just)\s+|^(?:仅|只)(?:看|显示)?/i
+const priorCallReference =
+  /\b(?:among|of|from) (?:those|these|them|the above)\b|其中|上述|这些(?:调用|结果)|那些(?:调用|结果)|そのうち/i
+
+type CallFilterIntent = {
+  outcomeText: string
+  outcomeReset: boolean
+  unknownOutcome: boolean
+  outcome: CallFilters["outcome"] | null
+  allCalls: boolean
+  requiresPrior: boolean
+  unknownRefinement: boolean
+  refinement: boolean
+}
+
+function callFilterIntent(
+  question: string,
+  topic: Topic | null
+): CallFilterIntent {
+  const withoutOutcomeReset = question.replace(clearOutcome, "")
+  const outcomeReset = question !== withoutOutcomeReset
+  const outcomeText = withoutOutcomeReset.replace(unknownStatus, "")
+  const unknownOutcome = outcomeText !== withoutOutcomeReset
+  const outcome = mediaOutcome(outcomeText)
+  const lead = callRequestLead.exec(question)
+  const object = question.slice(lead?.[0].length ?? 0).trimStart()
+  const quantified = quantifiedCallScope(withoutOutcomeReset)
+  const requiresPrior =
+    quantified === "relative" ||
+    scopeReference.test(object.replace(focusCallObject, "")) ||
+    priorCallReference.test(question)
+  const refersBack = requiresPrior || focusCallObject.test(object)
+  const allCalls = !refersBack && quantified === "absolute"
+  const unknownRefinement = unknownFollowUp.test(question.trim())
+  const namedScope = withoutOutcomeReset
+    .trim()
+    .replace(/[.?!。？！]+$/, "")
+    .trimEnd()
+  // A bare reset (or a fragment left ending in the Japanese linking
+  // particle) refers to the current selection, not an independently
+  // specified query. The reset itself isn't a reference to history.
+  const scopeOmitted =
+    outcomeReset && (!namedScope || namedScope.endsWith("の"))
+  // A self-contained result request starts from its own scope. A
+  // quantified media request with its own outcome criteria isn't a
+  // refinement merely because it starts with "What about".
+  const complete =
+    !refersBack &&
+    ((allCalls &&
+      topic === "media" &&
+      (outcomeReset || unknownOutcome || outcome !== undefined)) ||
+      (!!lead && scopeHead.test(withoutOutcomeReset)))
+  return {
+    outcomeText,
+    outcomeReset,
+    unknownOutcome,
+    outcome,
+    allCalls,
+    requiresPrior,
+    unknownRefinement,
+    refinement:
+      !complete &&
+      (refersBack ||
+        followUp.test(question) ||
+        unknownRefinement ||
+        scopeOmitted),
+  }
+}
+
 function criteria(
   question: string,
   topic: Topic | null,
   type: CallFilters["type"],
-  previous?: CallFilters
+  previous?: CallFilters,
+  intent = callFilterIntent(question, topic)
 ): CallFilters | null | undefined {
-  const withoutOutcomeReset = question.replace(clearOutcome, "")
-  const outcomeReset = question !== withoutOutcomeReset
-  const allCalls = allCallScopes.some((pattern) => pattern.test(question))
+  const {
+    outcomeText,
+    outcomeReset,
+    unknownOutcome,
+    outcome: requestedOutcome,
+    allCalls,
+    requiresPrior,
+    unknownRefinement,
+    refinement,
+  } = intent
+  if (requiresPrior && !previous) return null
   const typeReset = !type && allCalls
-  const contextualUnknown = !!previous && unknownFollowUp.test(question.trim())
-  // An all-matches request that names its media and clears the outcome
-  // specifies a fresh scope even with a follow-up lead-in. A refinement
-  // (e.g. "image tools regardless of status") can still inherit its order.
-  const completeScope = allCalls && topic === "media" && outcomeReset
-  const prior =
-    !completeScope &&
-    (followUp.test(question) ||
-      contextualUnknown ||
-      (outcomeReset && !allCalls))
-      ? previous
-      : undefined
+  const prior = refinement ? previous : undefined
+  const contextualUnknown = !!prior && unknownRefinement
   if (topic === "compare" && requestedMedia(question).length) return null
   // Bare "unknown" is an outcome only in a short call-filter refinement;
   // fields such as usage or duration must not silently become statuses.
-  const rest = contextualUnknown
-    ? ""
-    : withoutOutcomeReset.replace(unknownStatus, "")
+  const rest = contextualUnknown ? "" : outcomeText
   if (unrelatedUnknown.test(rest)) return null
-  const result = mediaOutcome(rest)
-  const unknown = rest !== withoutOutcomeReset
+  const result = contextualUnknown ? undefined : requestedOutcome
+  const unknown = contextualUnknown || unknownOutcome
   if (
     (unknown && result !== undefined) ||
     (outcomeReset && (unknown || result))
@@ -583,7 +723,9 @@ export function answerLocally({
         }
       }
       if (target !== "previous") {
-        const filters = criteria(question, topic, callType, prior)
+        const intent = callFilterIntent(question, topic)
+        if (intent.requiresPrior && !prior) return missing("ambiguous")
+        const filters = criteria(question, topic, callType, prior, intent)
         if (filters === null) return missing("unsupportedMediaOutcome")
         if (filters) return filteredAnswer(question, rows, filters, t)
       }

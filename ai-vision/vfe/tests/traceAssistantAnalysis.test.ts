@@ -1604,3 +1604,209 @@ test("full scopes do not depend on a media modifier or the number of named media
     }
   }
 })
+
+test("rank and outcome conditions commute before selecting eligible calls", async () => {
+  const { ask } = await traceFromReview()
+  for (const [scope, outcome, outcomeControl, expected] of [
+    ["图片", "成功", "ok", [2]],
+    ["图片", "失败", "error", [3]],
+    ["音频", "成功", "ok", [6]],
+    ["音频", "失败", "error", []],
+  ] as const) {
+    for (const [open, join] of [
+      ["", "且"],
+      ["", "并且"],
+      ["", "而"],
+      ["既", "又"],
+      ["", "又"],
+    ] as const) {
+      for (const conditions of [
+        open + "耗时最长" + join + "调用" + outcome,
+        open + "调用" + outcome + join + "耗时最长",
+      ]) {
+        const question = "哪个" + scope + "工具" + conditions + "？"
+        const result = ask(question)
+        assert.deepEqual(result.refs, expected, question)
+        assert.equal(
+          result.selection?.filters.outcome,
+          outcomeControl,
+          question
+        )
+        assert.equal(result.selection?.filters.order, "durationMs", question)
+        assert.equal(result.selection?.total, expected.length, question)
+      }
+    }
+  }
+  for (const question of [
+    "在图片工具里找出耗时最长并调用成功的。",
+    "图片工具里耗时最长并调用成功的有谁？",
+    "耗时最长、调用成功的图片工具是哪一个？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [2], question)
+    assert.equal(result.selection?.filters.outcome, "ok", question)
+  }
+  for (const question of [
+    "最慢的图片工具真的成功了？",
+    "最慢的图片工具真的成功了吗？",
+    "哪个图片工具耗时最长，调用成功了吗？",
+    "最慢的图片工具又调用成功了？",
+    "最慢的图片工具又成功了？",
+    "最慢的图片工具反而调用成功了？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [3], question)
+    assert.equal(result.selection, undefined, question)
+    assert.match(result.text, /traceAssistant\.status\.error/, question)
+  }
+})
+
+test("quantified call scopes use their own criteria regardless of modifier or history", async () => {
+  const { ask, rows, t } = await traceFromReview()
+  const prior = [
+    ask("哪些图片工具的 Token 用量最多？"),
+    ask("Which image model used the most tokens?"),
+    filteredAnswer(
+      "Previous selected tool",
+      rows,
+      {
+        type: "tool",
+        tool: "audio.play",
+        outcome: "ok",
+        media: ["audio"],
+        order: "tokens",
+      },
+      t
+    ),
+  ]
+  for (const question of [
+    ...["带", "携带", "附有", "内嵌", "包含了", "附带"].map(
+      (modifier) => "显示所有" + modifier + "图片的调用，不限状态。"
+    ),
+    "显示携带图片的调用，不限状态。",
+    "能否返回带图片的调用，不限状态？",
+    "Could you show the image calls regardless of status?",
+    "Every call with images regardless of status.",
+    "What about every call with images regardless of status?",
+    "Show all of the image-bearing calls regardless of status.",
+    "List all calls that contained an image, regardless of status.",
+  ]) {
+    const fresh = ask(question)
+    assert.deepEqual(fresh.refs, [2, 3, 4, 5], question)
+    assert.deepEqual(
+      fresh.selection,
+      {
+        total: 4,
+        filters: {
+          type: null,
+          tool: undefined,
+          outcome: undefined,
+          media: ["image"],
+          order: undefined,
+        },
+      },
+      question
+    )
+    for (const earlier of prior) {
+      const after = ask(question, earlier)
+      assert.deepEqual(after.refs, fresh.refs, question)
+      assert.deepEqual(after.selection, fresh.selection, question)
+    }
+  }
+
+  for (const earlier of prior) {
+    for (const question of [
+      "What about all successful image calls?",
+      "What about all successful calls containing images?",
+    ]) {
+      const successful = ask(question, earlier)
+      assert.deepEqual(successful.refs, [2, 5], question)
+      assert.equal(successful.selection?.filters.outcome, "ok", question)
+      assert.equal(successful.selection?.filters.order, undefined, question)
+    }
+    const typed = ask("显示所有携带图片的模型调用，不限状态。", earlier)
+    assert.deepEqual(typed.refs, [5])
+    assert.equal(typed.selection?.filters.type, "model")
+    assert.equal(typed.selection?.filters.order, undefined)
+  }
+})
+
+test("a refinement still preserves the selected tool, attachment and order", async () => {
+  const { ask, rows, t } = await traceFromReview()
+  const earlier = filteredAnswer(
+    "Previous selected tool",
+    rows,
+    {
+      type: "tool",
+      tool: "image.publish",
+      outcome: "error",
+      media: ["image"],
+      order: "tokens",
+    },
+    t
+  )
+  for (const question of [
+    "What about image tools regardless of status?",
+    "What about all outcomes?",
+    "Regardless of status.",
+    "Show me only image tools regardless of status.",
+    "那图片工具不限状态呢？",
+  ]) {
+    const result = ask(question, earlier)
+    assert.deepEqual(result.refs, [3], question)
+    assert.deepEqual(
+      result.selection?.filters,
+      {
+        type: "tool",
+        tool: "image.publish",
+        outcome: undefined,
+        media: ["image"],
+        order: "tokens",
+      },
+      question
+    )
+  }
+})
+
+test("a reference is resolved inside the previous selection with or without a quantifier", async () => {
+  const { ask, rows, t } = await traceFromReview()
+  const named = filteredAnswer(
+    "previous selection",
+    rows,
+    {
+      type: "tool",
+      tool: "image.publish",
+      outcome: "error",
+      media: ["image"],
+      order: "tokens",
+    },
+    t
+  )
+  for (const question of [
+    "Show all those calls with images regardless of status.",
+    "Show all of these calls with images regardless of status.",
+    "Show those image calls regardless of status.",
+    "List the previously selected image calls regardless of status.",
+    "Show the same image calls regardless of status.",
+    "显示所有这些带图片的调用，不限状态。",
+    "显示所有刚才带图片的调用，不限状态。",
+    "显示刚才的图片工具，不限状态。",
+  ]) {
+    const result = ask(question, named)
+    assert.deepEqual(result.refs, [3], question)
+    assert.deepEqual(
+      result.selection?.filters,
+      {
+        type: "tool",
+        tool: "image.publish",
+        outcome: undefined,
+        media: ["image"],
+        order: "tokens",
+      },
+      question
+    )
+    const withoutSelection = ask(question)
+    assert.deepEqual(withoutSelection.refs, [], question)
+    assert.match(withoutSelection.text, /traceAssistant\.ambiguous/, question)
+  }
+})
