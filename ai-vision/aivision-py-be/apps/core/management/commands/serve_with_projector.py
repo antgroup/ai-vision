@@ -5,7 +5,9 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -17,6 +19,7 @@ from apps.core.telemetry_import.worker import worker_topology_supported
 # children before the container's 60-second termination grace expires.
 SHUTDOWN_TIMEOUT_SECONDS = 50
 CATALOG_BOOTSTRAP_TIMEOUT_SECONDS = 60
+PILOT_SYNC_TIMEOUT_SECONDS = 120
 IMPORTER_WAKE_POLL_SECONDS = 1.0
 IMPORTER_CRASH_COOLDOWN_SECONDS = 30.0
 IMPORTER_RETENTION_WAKE_SECONDS = 3600.0
@@ -27,6 +30,11 @@ def _wake_mtime(path):
         return os.stat(path).st_mtime_ns
     except (OSError, ValueError):
         return None
+
+
+def next_pilot_refresh(now):
+    scheduled = now.replace(hour=4, minute=0, second=0, microsecond=0)
+    return scheduled if now < scheduled else scheduled + timedelta(days=1)
 
 
 def management_command(backend):
@@ -51,6 +59,10 @@ class Command(BaseCommand):
         catalog = None
         importer = None
         wake_path = None
+        pilot_sync = None
+        pilot_deadline = 0.0
+        pilot_timezone = ZoneInfo(settings.TIME_ZONE)
+        next_pilot_sync = next_pilot_refresh(datetime.now(pilot_timezone)).timestamp()
         shutdown_signal = None
 
         def terminate(signum, _frame):
@@ -127,8 +139,31 @@ class Command(BaseCommand):
                         self.stderr.write(
                             "Bundled models.dev catalog import timed out."
                         )
+                now = time.monotonic()
+                if pilot_sync is not None:
+                    if pilot_sync.poll() is not None:
+                        pilot_sync = None
+                    elif now >= pilot_deadline:
+                        pilot_sync.kill()
+                        pilot_sync.wait()
+                        pilot_sync = None
+                        self.stderr.write("Pilot Agent catalog refresh timed out.")
+                if (
+                    settings.AIVISION_PILOT_CATALOG_REFRESH_ENABLED
+                    and pilot_sync is None
+                    and time.time() >= next_pilot_sync
+                ):
+                    next_pilot_sync = next_pilot_refresh(
+                        datetime.now(pilot_timezone)
+                    ).timestamp()
+                    try:
+                        pilot_sync = subprocess.Popen([*manage, "sync_pilot_catalog"])
+                        pilot_deadline = now + PILOT_SYNC_TIMEOUT_SECONDS
+                    except OSError:
+                        self.stderr.write(
+                            "Pilot Agent catalog refresh could not start."
+                        )
                 if wake_path is not None:
-                    now = time.monotonic()
                     if importer is not None and (status := importer.poll()) is not None:
                         importer = None
                         restart_after = 0
@@ -169,28 +204,30 @@ class Command(BaseCommand):
                 time.sleep(0.2)
         finally:
             try:
-                shutdown_children = [
-                    *children,
-                    *(child for child in (catalog, importer) if child is not None),
-                ]
-                for child in shutdown_children:
+                if catalog is not None:
+                    children.append(catalog)
+                if pilot_sync is not None:
+                    children.append(pilot_sync)
+                if importer is not None:
+                    children.append(importer)
+                for child in children:
                     if child.poll() is None:
                         try:
                             child.send_signal(shutdown_signal or signal.SIGTERM)
                         except ProcessLookupError:
                             pass
                 deadline = time.monotonic() + SHUTDOWN_TIMEOUT_SECONDS
-                for child in shutdown_children:
+                for child in children:
                     try:
                         child.wait(timeout=max(0, deadline - time.monotonic()))
                     except subprocess.TimeoutExpired:
                         pass
                 # Signal every survivor before reaping, so one stuck child
                 # cannot add another shutdown budget for its peer.
-                for child in shutdown_children:
+                for child in children:
                     if child.poll() is None:
                         child.kill()
-                for child in shutdown_children:
+                for child in children:
                     child.wait()
             finally:
                 for signum, handler in previous.items():

@@ -88,6 +88,26 @@ type UseOnboardingDetectionOptions = {
   projectUuid: string | null
 }
 
+export function useOnboardingPublicUrl() {
+  return useQuery({
+    queryKey: ["onboarding-public-url"],
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/public/onboarding/catalog.json", {
+        credentials: "omit",
+        signal,
+      })
+      if (!response.ok) throw new Error("Onboarding catalog unavailable")
+      const catalog: { code: number; data?: { cdn_base?: string } } =
+        await response.json()
+      if (catalog.code !== 0 || !catalog.data?.cdn_base)
+        throw new Error("Onboarding catalog has no deployment URL")
+      return catalog.data.cdn_base
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+}
+
 export function useOnboardingCopy() {
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
   const [copyErrorLabel, setCopyErrorLabel] = useState<string | null>(null)
@@ -207,7 +227,8 @@ export function useOnboardingCredentials({
 export function useProjectOnboardingCredential(
   projectUuid: string | null,
   oneTimeKeyName?: string,
-  isPendingProject = false
+  isPendingProject = false,
+  connectionDetails = false
 ) {
   const { currentSpace } = useSpace()
   const spaceId = currentSpace?.id ?? ""
@@ -216,8 +237,14 @@ export function useProjectOnboardingCredential(
   )
   const queryClient = useQueryClient()
   const scope = useMemo(
-    () => ({ spaceId, projectUuid, canReveal, oneTimeKeyName }),
-    [spaceId, projectUuid, canReveal, oneTimeKeyName]
+    () => ({
+      spaceId,
+      projectUuid,
+      canReveal,
+      oneTimeKeyName,
+      connectionDetails,
+    }),
+    [spaceId, projectUuid, canReveal, oneTimeKeyName, connectionDetails]
   )
   const activeScope = useRef<{
     scope: typeof scope
@@ -258,12 +285,13 @@ export function useProjectOnboardingCredential(
         const response = throwOnApiError(
           await api.post<{ code: number; data?: { key: string } }>(
             `/spaces/${target.spaceId}/agents/${target.projectUuid}/onboarding-credential`,
-            {}
+            target.connectionDetails ? { connection_details: true } : {}
           )
         )
         rawKey = response.data?.key
       } catch (error) {
         if (
+          target.connectionDetails ||
           !target.oneTimeKeyName ||
           !(error instanceof ApiBusinessError) ||
           error.statusCode !== 503 ||
@@ -459,12 +487,14 @@ export function useOnboardingTraceVerification({
   frameworkUpdate,
   verificationFramework = frameworkUpdate,
   onFrameworkSaved,
+  markProjectConnected = true,
 }: {
   product: string
   projectUuid: string | null
   frameworkUpdate?: string | null
   verificationFramework?: string | null
   onFrameworkSaved?: (framework: string | null) => void
+  markProjectConnected?: boolean
 }) {
   const { currentSpace } = useSpace()
   const { refreshAgents } = useAgent()
@@ -588,6 +618,10 @@ export function useOnboardingTraceVerification({
         (response.data.view === "preview" || report.readState !== "complete")
       ) {
         throw new Error("Trace outline is incomplete in the selected project")
+      }
+      if (!markProjectConnected) {
+        setAttempt({ key, status: "verified", report })
+        return
       }
       try {
         await markConnected({

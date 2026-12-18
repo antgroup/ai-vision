@@ -40,6 +40,7 @@ from ..services.agent_routing import (
 )
 from ..services.observation_subject_service import require_agent_subject
 from ..trace_query.config import resolve_configured_agent_product
+from ..trace_query.rate_limit import retry_after_header
 from ..trace_query.types import TraceQueryServiceError
 from .common import check_space_access_or_error, error_response, success_response
 
@@ -680,8 +681,23 @@ class AgentDashboardQueryView(APIView):
                 details = {**exc.details, "trace_query_code": exc.code}
                 if exc.reason:
                     details['reason'] = exc.reason
-                raise error_type(message=exc.message, details=details) from exc
-            raise AgentQueryExecutionFailedError(message=str(exc)) from exc
+                retry_after = exc.public_retry_after()
+                if retry_after:
+                    details["retry_after"] = retry_after
+                kwargs = {"message": exc.message, "details": details}
+                if retry_after and error_type is AgentQueryBusyError:
+                    kwargs["retry_after"] = retry_after
+                raise error_type(**kwargs) from exc
+            logger.error(
+                "AgentDashboardQueryView trace query failed: "
+                "space_id=%s agent_product=%s queryKey=%s code=%s detail=%s",
+                space_id,
+                agent_product,
+                prepared["query_key"],
+                exc.code,
+                exc.message,
+            )
+            raise AgentQueryExecutionFailedError(message=exc.message) from exc
         except Exception as exc:
             logger.error(
                 "AgentDashboardQueryView query execution failed: "
@@ -727,6 +743,8 @@ class AgentDashboardQueryView(APIView):
         headers = {"Content-Type": "application/json", **_get_trace_id_header()}
         if access_token:
             headers["SIGNOZ-API-KEY"] = access_token
+        if query_key.endswith(".overview.event_stream"):
+            params = {"limit": 1000, **(params or {})}
         body = {
             "queryKey": query_key,
             "scope": scope,
@@ -737,14 +755,65 @@ class AgentDashboardQueryView(APIView):
             "agent_product": agent_product,
             "params": params or {},
         }
-        response = requests.post(
-            f"{endpoint.rstrip('/')}/api/v1/ai-vision/dashboard/query",
-            json=body,
-            headers=headers,
-            timeout=30,
-        )
-        response.raise_for_status()
-        result = response.json()
+        try:
+            response = requests.post(
+                f"{endpoint.rstrip('/')}/api/v1/ai-vision/dashboard/query",
+                json=body,
+                headers=headers,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            logger.error(
+                "SigNoz dashboard query request failed: query_key=%s error=%s",
+                query_key,
+                str(exc),
+            )
+            raise AgentQueryExecutionFailedError() from exc
+        status = getattr(response, "status_code", 0) or 0
+        if status == 413:
+            raise AgentQueryResourceLimitError()
+        if status == 429:
+            raise AgentQueryBusyError(
+                retry_after=retry_after_header(getattr(response, "headers", None))
+            )
+        if status >= 400:
+            try:
+                body_text = response.text
+            except Exception:
+                body_text = ""
+            if not isinstance(body_text, str):
+                body_text = ""
+            if status == 400 and re.search(
+                r"invalid datatype|error\s+5874|\bhy000\b",
+                body_text,
+                flags=re.IGNORECASE,
+            ):
+                logger.error(
+                    "SigNoz dashboard query failed with database datatype error: "
+                    "query_key=%s status=%s body=%s",
+                    query_key,
+                    status,
+                    body_text[:500],
+                )
+                raise AgentQueryExecutionFailedError()
+            if status == 400:
+                logger.warning(
+                    "SigNoz dashboard query rejected parameters: query_key=%s body=%s",
+                    query_key,
+                    body_text[:500],
+                )
+                raise AgentQueryInvalidPayloadError("Invalid query request")
+            logger.error(
+                "SigNoz dashboard query failed: query_key=%s status=%s body=%s",
+                query_key,
+                status,
+                body_text[:500],
+            )
+            raise AgentQueryExecutionFailedError()
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise AgentQueryExecutionFailedError() from exc
         if (
             isinstance(result, dict)
             and result.get("status") == "success"
@@ -967,10 +1036,14 @@ class AgentDashboardBatchQueryView(AgentDashboardQueryView):
 
     @staticmethod
     def _serialize_query_error(exc):
+        details = dict(exc.details)
+        retry_after = getattr(exc, "retry_after", None)
+        if exc.http_status == 429 and isinstance(retry_after, str) and retry_after.strip():
+            details["retry_after"] = retry_after.strip()
         return {
             "type": exc.type_str,
             "message": exc.message,
-            "details": exc.details,
+            "details": details,
             "status": exc.http_status,
         }
 

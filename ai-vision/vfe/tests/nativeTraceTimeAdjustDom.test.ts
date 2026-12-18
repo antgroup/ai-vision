@@ -88,7 +88,10 @@ async function setup(
         enabled?: boolean
         queryFn: (context: { signal?: AbortSignal }) => Promise<unknown>
       }) => {
-        if (query.queryKey[0] === "nativeTraceDetail") {
+        if (
+          query.queryKey[0] === "nativeTraceDetail" &&
+          query.enabled !== false
+        ) {
           if (
             options.successRange &&
             options.successTrace &&
@@ -105,12 +108,10 @@ async function setup(
               refetch() {},
             }
           }
-          if (query.enabled !== false) {
-            const key = JSON.stringify(query.queryKey)
-            if (!requestedQueries.has(key)) {
-              requestedQueries.add(key)
-              void query.queryFn({})
-            }
+          const key = JSON.stringify(query.queryKey)
+          if (!requestedQueries.has(key)) {
+            requestedQueries.add(key)
+            void query.queryFn({})
           }
           return {
             data: { code: 3019, message: "Telemetry record not found" },

@@ -101,10 +101,6 @@ def _nano(row, field):
     return int(value) if value is not None else None
 
 
-def _sum_complete(values):
-    return sum(values) if values and all(value is not None for value in values) else None
-
-
 ROOT_STATUSES = ("unset", "ok", "error", "unknown")
 ROOT_STATUS_CODES = {"unset": 0, "unknown": 0, "ok": 1, "error": 2}
 
@@ -154,9 +150,20 @@ def _root_evidence_counts(traces):
 def aggregate_trace_usage(traces):
     """Disjoint Trace totals are already deduplicated; preserve their unknowns."""
     usages = [row["usage"] for row in traces if row.get("coverage", {}).get("billableCalls", 0) > 0]
-    result = {field: _sum_complete([usage.get(field) for usage in usages]) for field in USAGE_FIELDS}
+    result = {}
+    sources = {}
+    for field in USAGE_FIELDS:
+        reported = [usage[field] for usage in usages if usage.get(field) is not None]
+        if not reported:
+            result[field] = None
+            continue
+        if len(reported) != len(usages):
+            result[field] = None
+            continue
+        result[field] = sum(reported)
+        sources[field] = "aggregate_canonical_traces"
     result.update(inputIncludesCache=True if result["input"] is not None else None,
-                  source={field: "aggregate_canonical_traces" for field in USAGE_FIELDS if result[field] is not None},
+                  source=sources,
                   raw={}, observationCount=sum(usage.get("observationCount", 0) for usage in usages),
                   unknownReason=None if result["total"] is not None else "usage_missing")
     if any(usage.get("unknownReason") == "ambiguous_nested_generations" for usage in usages):

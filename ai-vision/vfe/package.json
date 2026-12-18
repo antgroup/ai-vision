@@ -43,7 +43,7 @@
     "test:platform-contract": "node --experimental-strip-types --test tests/platformAssertions.test.ts",
     "test:e2e": "npm run build:fixture && playwright test",
     "test:e2e:platform": "playwright test --config playwright.platform.config.ts",
-    "test:onboarding": "node --experimental-strip-types --test tests/agentIntegrations.test.ts tests/agentIntegrationsDom.test.ts tests/hermesOnboarding.test.ts tests/hermesDashboardIdentity.test.ts tests/hermesDashboardIdentityDom.test.ts tests/onboardingVerification.test.ts tests/onboardingPagesDom.test.ts tests/highlightedCode.test.ts tests/onboardingTraceReport.test.ts tests/productGuide.test.ts",
+    "test:onboarding": "node --experimental-strip-types --test tests/agentIntegrations.test.ts tests/agentIntegrationsDom.test.ts tests/hermesOnboarding.test.ts tests/hermesDashboardIdentity.test.ts tests/hermesDashboardIdentityDom.test.ts tests/pilotSetup.test.ts tests/onboardingVerification.test.ts tests/onboardingPagesDom.test.ts tests/highlightedCode.test.ts tests/onboardingTraceReport.test.ts tests/productGuide.test.ts",
     "test:build-info": "node --experimental-strip-types --test tests/buildInfoConfig.test.ts",
     "test:traceCompare": "node --experimental-strip-types --test tests/traceCompareData.test.ts tests/traceCompareTimelineLayout.test.ts",
     "test:version-info": "node --experimental-strip-types --test tests/versionInfoDom.test.ts tests/releaseUpdates.test.ts tests/upgradeVerification.test.ts",
@@ -118,7 +118,7 @@
     "rollup": "npm:@rollup/wasm-node@4.60.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.57.1",
-    "vite": "^7.3.7"
+    "vite": "^7.3.8"
   },
   "repository": {
     "type": "git",

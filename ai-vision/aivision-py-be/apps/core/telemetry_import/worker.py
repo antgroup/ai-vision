@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Max, Min, Q
 from django.utils import timezone
 from google.protobuf.message import DecodeError
 
@@ -105,6 +105,7 @@ RECONCILABLE = (Delivery.ACCEPTED_UNVERIFIED, Delivery.DELIVERY_UNCERTAIN)
 SUCCESS = (Delivery.VERIFIED, Delivery.ALREADY_PRESENT)
 FETCHABLE = (Delivery.DISCOVERED, Delivery.PENDING_DISPATCH)
 CLAIM_LOCK = "telemetry_import_worker"
+RETENTION_CURSOR = "retention_prune_after_pk"
 NON_RETRYABLE_MISMATCHES = _NON_RETRYABLE_MISMATCH_CATEGORIES | {
     "root_mismatch",
     "session_mismatch",
@@ -270,6 +271,26 @@ def _persist_retention_report(job_id):
         )
 
 
+def _get_retention_cursor():
+    config = (
+        PlatformConfig.objects.filter(platform_code=CLAIM_LOCK)
+        .values_list("config", flat=True)
+        .first()
+    )
+    cursor = config.get(RETENTION_CURSOR) if isinstance(config, dict) else None
+    return cursor if type(cursor) is int and cursor > 0 else 0
+
+
+@transaction.atomic
+def _save_retention_cursor(cursor):
+    lock, _ = PlatformConfig.objects.select_for_update().get_or_create(
+        platform_code=CLAIM_LOCK, defaults={"platform_name": "Telemetry import worker"}
+    )
+    config = lock.config if isinstance(lock.config, dict) else {}
+    lock.config = {**config, RETENTION_CURSOR: cursor}
+    lock.save(update_fields=["config", "gmt_modified"])
+
+
 def sweep_retention(now):
     """Close one page of jobs and prune at most one page of journal rows."""
     old = TelemetryImportJob.objects.filter(
@@ -305,13 +326,26 @@ def sweep_retention(now):
         closed_at__lte=now - timedelta(days=30),
         journal_pruned_at__isnull=True,
     )
+    cursor = _get_retention_cursor()
+    candidates = list(expired.filter(pk__gt=cursor).order_by("pk")[:JOURNAL_CHUNK_SIZE])
+    remaining = JOURNAL_CHUNK_SIZE - len(candidates)
+    if cursor and remaining:
+        candidates.extend(expired.filter(pk__lte=cursor).order_by("pk")[:remaining])
+
+    last_checked_pk = cursor
     snapshot_attempts = 0
-    for candidate in expired.order_by("pk")[:JOURNAL_CHUNK_SIZE]:
+    skipped_snapshot = pruned = False
+    for candidate in candidates:
         if not _has_compact_report(candidate) and has_execution_evidence(candidate):
             if snapshot_attempts >= MAX_RETENTION_SNAPSHOT_ATTEMPTS:
+                # Still allow a ready journal to be pruned, but resume at the
+                # first unattempted snapshot even if a later prune succeeds.
+                skipped_snapshot = True
                 continue
             snapshot_attempts += 1
             _persist_retention_report(candidate.pk)
+        if not skipped_snapshot:
+            last_checked_pk = candidate.pk
         with transaction.atomic():
             job = expired.select_for_update().filter(pk=candidate.pk).first()
             if job is None or (
@@ -327,8 +361,11 @@ def sweep_retention(now):
             if not job.traces.exists():
                 job.journal_pruned_at = now
                 job.save(update_fields=["journal_pruned_at", "gmt_modified"])
-        return True
-    return closed
+        pruned = True
+        break
+    if last_checked_pk != cursor:
+        _save_retention_cursor(last_checked_pk)
+    return pruned or closed
 
 
 def _add_counters(job, changes):
@@ -374,10 +411,29 @@ def _needs_readback(trace):
     )
 
 
-def _previous_bounds(trace):
-    if trace.observed_start_ns is not None and trace.observed_end_ns is not None:
-        return (trace.observed_start_ns, trace.observed_end_ns)
-    return None
+def _previous_bounds(job, trace):
+    # Observations fetched by Trace ID can predate the configured inventory
+    # horizon. Include frozen bounds even when a prior dispatch lost its readback.
+    prior = (
+        TelemetryImportTrace.objects.filter(
+            job__space_id=job.space_id,
+            job__target_agent_id=job.target_agent_id,
+            mapped_trace_id=trace.mapped_trace_id,
+        )
+        .exclude(pk=trace.pk)
+        .exclude(delivery_state=Delivery.ID_COLLISION)
+        .aggregate(
+            observed_start=Min("observed_start_ns"),
+            expected_start=Min("expected_start_ns"),
+            observed_end=Max("observed_end_ns"),
+            expected_end=Max("expected_end_ns"),
+        )
+    )
+    starts = (trace.observed_start_ns, prior["observed_start"], prior["expected_start"])
+    ends = (trace.observed_end_ns, prior["observed_end"], prior["expected_end"])
+    start = min((v for v in starts if v is not None), default=None)
+    end = max((v for v in ends if v is not None), default=None)
+    return (start, end) if start is not None and end is not None else None
 
 
 def _non_retryable_mismatch(result):
@@ -388,7 +444,7 @@ def _non_retryable_mismatch(result):
     )
 
 
-def _trace_delivery(trace):
+def _trace_delivery(job, trace):
     parts = trace.part_manifest
     metadata = parts[0] if parts else {}
     accepted = {
@@ -414,7 +470,7 @@ def _trace_delivery(trace):
         ever_clean_accepted=metadata.get(
             "ever_clean_accepted", bool(parts) and len(accepted) == len(parts)
         ),
-        previous_bounds_ns=_previous_bounds(trace),
+        previous_bounds_ns=_previous_bounds(job, trace),
         check_full_inventory=True,
         attempts=trace.attempts,
         accepted_parts=accepted,
@@ -1174,7 +1230,7 @@ class TelemetryImportWorker:
                 job.space,
                 job.target_agent,
                 expectation,
-                previous_bounds_ns=_previous_bounds(trace),
+                previous_bounds_ns=_previous_bounds(job, trace),
                 check_full_inventory=True,
                 on_step=lambda: self._boundary(job),
             ),
@@ -1256,6 +1312,7 @@ class TelemetryImportWorker:
         deadline = self.clock() + self.settling_timeout_seconds
         poll_attempt = capacity_attempt = 0
         while True:
+            read_started = self.clock()
             result = self._readback(job, delivery)
             state = _verification_state(result)
             if state == Delivery.VERIFY_MISMATCH:
@@ -1296,6 +1353,10 @@ class TelemetryImportWorker:
                 poll_attempt += 1
             remaining = deadline - self.clock()
             if remaining <= 0:
+                # The detail read can predate a slow outside-window scan. Confirm
+                # missing or stale spans once after the deadline before resending.
+                if state == Delivery.VERIFY_MISMATCH and read_started < deadline:
+                    continue
                 return result
             self._sleep(job, min(delay, remaining), self.sleeper)
 
@@ -1322,7 +1383,7 @@ class TelemetryImportWorker:
             trace.delivery_state in (*RECONCILABLE, Delivery.PENDING_DISPATCH)
             and trace.verification_expectation
         ):
-            delivery = _trace_delivery(trace)
+            delivery = _trace_delivery(job, trace)
             result = self._settle(job, delivery, reconciler)
             if (
                 result.delivery_state == Delivery.VERIFY_MISMATCH
@@ -1501,7 +1562,7 @@ class TelemetryImportWorker:
             try:
                 if trace.verification_expectation:
                     result = self._readback(
-                        job, _trace_delivery(trace), cancelling=True
+                        job, _trace_delivery(job, trace), cancelling=True
                     )
             except _WorkerStopped:
                 break

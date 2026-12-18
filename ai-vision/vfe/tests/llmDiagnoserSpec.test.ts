@@ -87,6 +87,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       },
     },
     "../types": { SCENARIO_LABEL_KEYS },
+    "./PromptSection": { PromptSection: "PromptSection" },
     "./LazyCodeMirrorEditor": { LazyCodeMirrorEditor: "prompt-editor" },
     "./DiagnoserFormSection": { DiagnoserFormSection: "section" },
     "./ManagementFields": { ManagementFields: "management-fields" },
@@ -202,6 +203,38 @@ test("new LLM diagnosers retain the default quality metric and unit weight", () 
   assert.equal(spec.scenario, "common")
   assert.equal(spec.status, "调试中")
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
+  assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+  assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+})
+
+test("disabling saved attribution removes both prompts from the update", () => {
+  const original = {
+    prompt: "Review {{trace_id}}",
+    metrics,
+    classification_enabled: true,
+    classification_system_prompt: "Instructions",
+    classification_user_prompt: "Classify {{trace_id}}",
+  }
+  const modal = modalPayload({
+    uuid: "judge",
+    name: "Code quality",
+    description: "",
+    spec: original,
+  })
+  const toggle = uiElements(
+    uiElements(modal.render(), "PromptSection")[1].props.toggle,
+    "input"
+  )[0]
+  assert.ok(toggle)
+  ;(toggle.props.onChange as (event: { target: { checked: boolean } }) => void)(
+    { target: { checked: false } }
+  )
+  modal.render()
+  const { spec } = modal.save()
+  assert.equal(spec.classification_enabled, false)
+  assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+  assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+  assert.equal(original.classification_user_prompt, "Classify {{trace_id}}")
 })
 
 test("removing an LLM model binding leaves the existing scoring definition intact", () => {
@@ -265,12 +298,12 @@ function metricRows(tree: unknown) {
     editor.props
   )
   const fields = uiElements(rendered, "Input")
-  assert.ok(fields.every((field) => field.props.disabled === true))
+  assert.ok(fields.every((field) => !field.props.disabled))
   assert.equal(uiElements(rendered, "Button").length, 0)
   return fields.map((field) => field.props.value)
 }
 
-test("editing a multi-metric LLM diagnoser renders every existing name and description read-only", () => {
+test("editing a multi-metric LLM diagnoser renders every existing name and description for editing", () => {
   const modal = modalPayload({
     uuid: "judge",
     name: "Code quality",
@@ -293,11 +326,21 @@ test("editing a multi-metric LLM diagnoser renders every existing name and descr
   ])
 })
 
-test("creating an LLM diagnoser renders only its default quality metric read-only", () => {
+test("creating an LLM diagnoser renders only its default quality metric", () => {
   const fields = metricRows(modalPayload().render())
   assert.equal(fields.length, 2)
   assert.equal(fields[0], "quality")
 })
+
+for (const field of ["name", "desc"] as const) {
+  test(`LLM metric ${field} accepts 512 Unicode characters and rejects 513`, () => {
+    const metric = metricModel.createDefaultMetricDefinitionDraft()
+    metric[field] = "🧪".repeat(512)
+    assert.equal(metricModel.areMetricDefinitionsValid([metric], "llm"), true)
+    metric[field] += "x"
+    assert.equal(metricModel.areMetricDefinitionsValid([metric], "llm"), false)
+  })
+}
 
 const rawSpanPrompt =
   "Judge only {{spans[0].attributes.answer}} from {{trace_id}}."
@@ -511,6 +554,7 @@ for (const scenario of [
       "../types": { SCENARIO_LABEL_KEYS },
       "./metricDefinitionModel": metricModel,
       "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
+      "./PromptSection": { PromptSection: wrap },
       "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
       "./LazyCodeMirrorEditor": {
         LazyCodeMirrorEditor: ({
@@ -911,22 +955,39 @@ async function llmTrialDOM() {
     "../types": { SCENARIO_LABEL_KEYS },
     "./metricDefinitionModel": metricModel,
     "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
-    "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
+    "./PromptSection": {
+      PromptSection: ({
+        toggle,
+        enabled = true,
+        children,
+      }: {
+        toggle?: React.ReactNode
+        enabled?: boolean
+        children?: React.ReactNode
+      }) => React.createElement("section", null, toggle, enabled && children),
+    },
+    "./DiagnoserFormSection": rawHarness.load(
+      "components/diagnose/diagnoser/DiagnoserFormSection.tsx"
+    ),
     "./LazyCodeMirrorEditor": {
       LazyCodeMirrorEditor: ({
         value,
         onChange,
         onBrowseTraceVariables,
+        title,
       }: {
         value: string
         onChange: (value: string) => void
-        onBrowseTraceVariables: () => void
+        title: string
+        onBrowseTraceVariables: (insert: (token: string) => void) => void
       }) =>
         React.createElement(
           React.Fragment,
           null,
           React.createElement("textarea", {
-            "aria-label": "Prompt",
+            "aria-label": title.endsWith(".attributionUser")
+              ? "Attribution"
+              : "Prompt",
             value,
             onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
               onChange(event.target.value),
@@ -934,7 +995,7 @@ async function llmTrialDOM() {
           React.createElement("button", {
             type: "button",
             "aria-label": "Browse Trace",
-            onClick: onBrowseTraceVariables,
+            onClick: () => onBrowseTraceVariables(() => {}),
           })
         ),
     },
@@ -1068,6 +1129,111 @@ async function llmTrialDOM() {
     },
   }
 }
+
+test("Trial excludes disabled attribution drafts and restores them on re-enable", async () => {
+  const page = await llmTrialDOM()
+  try {
+    const toggle = page.dom.window.document.querySelector<HTMLInputElement>(
+      'input[role="switch"]'
+    )
+    assert.ok(toggle)
+    await React.act(async () => toggle.click())
+    await page.change(
+      'textarea[aria-label="Attribution"]',
+      "Classify {{invalid_variable}}"
+    )
+    await React.act(async () => toggle.click())
+    await page.run()
+    const { spec } = page.calls[0].payload
+    assert.equal(spec.classification_enabled, undefined)
+    assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+    assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+    await React.act(async () => toggle.click())
+    await page.run()
+    assert.equal(page.calls[1].payload.spec.classification_enabled, true)
+    assert.equal(
+      page.calls[1].payload.spec.classification_user_prompt,
+      "Classify {{invalid_variable}}"
+    )
+  } finally {
+    await page.close()
+  }
+})
+
+test("LLM Trial distinguishes attribution failures from a validated primary result", async () => {
+  const page = await llmTrialDOM()
+  try {
+    const document = page.dom.window.document
+    const toggle = document.querySelector<HTMLInputElement>(
+      'input[role="switch"]'
+    )
+    assert.ok(toggle)
+    await React.act(async () => toggle.click())
+    await page.change(
+      'textarea[aria-label="Attribution"]',
+      "Classify {{ spans[0].answer }}"
+    )
+    for (const status of [
+      "invalid_input",
+      "invalid_response",
+      "judge_unavailable",
+      "budget_exhausted",
+      "succeeded",
+    ]) {
+      await page.run()
+      const success = status === "succeeded"
+      await React.act(async () =>
+        page.calls.at(-1)!.resolve({
+          verdict: "bad",
+          summary: "",
+          metrics: [
+            { name: "quality", verdict: "bad", reason: "Primary finding" },
+          ],
+          execution: {
+            status: "succeeded",
+            evidence: {
+              classification: {
+                metrics: {
+                  quality: {
+                    status,
+                    classification: success ? "Missing topic" : "unknown",
+                    classification_reason: success
+                      ? "Omitted a question"
+                      : null,
+                  },
+                },
+              },
+            },
+          },
+        })
+      )
+      assert.equal(
+        document.querySelector('[role="status"]')?.textContent,
+        success
+          ? "diagnose.diagnoser.form.validated"
+          : "diagnose.diagnoser.llmExecution.attributionFailed"
+      )
+      const text = document.body.textContent!
+      assert.match(text, /Primary finding/)
+      assert.match(text, /diagnose.diagnoser.form.badResult/)
+      assert.ok(
+        text.includes(
+          success
+            ? "Missing topic"
+            : `diagnose.diagnoser.llmExecution.attributionErrors.${status}`
+        )
+      )
+      assert.doesNotMatch(text, /diagnose.diagnoser.llmExecution.unknown/)
+      const save = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === "common.save"
+      )
+      assert.equal(save?.disabled, false)
+    }
+    assert.deepEqual(page.errors, [])
+  } finally {
+    await page.close()
+  }
+})
 
 test("LLM Trial keeps late Trace A results out of Trace B and preserves the newer pending request", async () => {
   const page = await llmTrialDOM()

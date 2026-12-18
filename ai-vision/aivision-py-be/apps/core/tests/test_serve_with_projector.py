@@ -8,9 +8,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.management.base import CommandError
@@ -57,6 +59,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 import django
 from django.conf import settings
 from django.core.management.base import CommandError
@@ -67,8 +70,12 @@ from apps.core.management.commands import serve_with_projector as supervisor
 
 directory = Path(sys.argv[1])
 api_mode, projector_mode, catalog_mode, recovery_mode, admission, epoch, importing, importer_mode = sys.argv[2:]
-settings.AIVISION_NATIVE_TRACE_DELETE_ENABLED = admission == 'on'
-settings.AIVISION_TRACE_DELETION_EPOCH = epoch
+supervisor.settings = SimpleNamespace(
+    AIVISION_NATIVE_TRACE_DELETE_ENABLED=admission == 'on',
+    AIVISION_TRACE_DELETION_EPOCH=epoch,
+    AIVISION_PILOT_CATALOG_REFRESH_ENABLED=False,
+    TIME_ZONE='Asia/Shanghai',
+)
 settings.AIVISION_TELEMETRY_IMPORT_ENABLED = importing == 'on'
 settings.AIVISION_TELEMETRY_IMPORT_WORKER_MODE = 'embedded'
 settings.AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS = 1
@@ -118,6 +125,7 @@ except CommandError as exc:
 
 
 @override_settings(
+    AIVISION_PILOT_CATALOG_REFRESH_ENABLED=False,
     AIVISION_NATIVE_TRACE_DELETE_ENABLED=False,
     AIVISION_TRACE_DELETION_EPOCH="",
     AIVISION_TELEMETRY_IMPORT_ENABLED=True,
@@ -245,11 +253,21 @@ class ImporterScheduleTests(SimpleTestCase):
 
 
 @override_settings(
+    AIVISION_PILOT_CATALOG_REFRESH_ENABLED=False,
     AIVISION_NATIVE_TRACE_DELETE_ENABLED=False,
     AIVISION_TRACE_DELETION_EPOCH="",
     AIVISION_TELEMETRY_IMPORT_ENABLED=False,
 )
 class SupervisorLifecycleTests(SimpleTestCase):
+    def test_pilot_refresh_is_scheduled_for_next_local_four_am(self):
+        before = datetime(2026, 12, 10, 3, 59, tzinfo=ZoneInfo("Asia/Shanghai"))
+        scheduled = before.replace(hour=4, minute=0)
+        self.assertEqual(serve_with_projector.next_pilot_refresh(before), scheduled)
+        self.assertEqual(
+            serve_with_projector.next_pilot_refresh(scheduled),
+            scheduled.replace(day=11),
+        )
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

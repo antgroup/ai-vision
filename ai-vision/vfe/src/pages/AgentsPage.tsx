@@ -1,11 +1,21 @@
 import { writeClipboardText } from "@/lib/clipboard"
 import { toast } from "sonner"
-import { type CSSProperties, useCallback, useRef, useState } from "react"
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import type { TFunction } from "i18next"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useAgent, type AgentType } from "@/contexts/AgentContext"
+import {
+  getSpaceAgents,
+  type V2SpaceAgentsResponse,
+} from "@/agents/lib/observabilityV2Api"
 import {
   BadgeCheck,
   Bot,
@@ -14,6 +24,7 @@ import {
   CircleMinus,
   Copy,
   Info,
+  Layers,
   Loader2,
   Plus,
   Store,
@@ -63,6 +74,11 @@ import {
 } from "@/components/agents/guidance/localizeGuideSections"
 import { HermesRelayGuide } from "./onboarding/HermesRelayGuide"
 import { MiniMaxDesktopGuide } from "./onboarding/MiniMaxDesktopGuide"
+import { InlinePilotSetupGuide } from "./onboarding/PilotSetupGuide"
+import {
+  detectPilotEnvironment,
+  type PilotGuidePlatform,
+} from "./onboarding/pilotSetup"
 import { isHermesRelayOnboarding } from "./onboarding/hermesRelayConfiguration"
 import { ApplicationConnectionDetails } from "./onboarding/ApplicationConnectionDetails"
 import { EnableSteps, Fireworks } from "@/components/agents/celebration"
@@ -105,9 +121,69 @@ type AccessTab = "fleet" | "market"
 
 const ACCESS_TAB_QUERY_KEY = "tab"
 const DEFAULT_ACCESS_TAB: AccessTab = "fleet"
+const AGENT_TEAM_SPACE_REMOVAL_RESTRICTED_CODE = 1010
+const AGENT_ALREADY_REMOVED_CODE = 1011
+type AgentRemovalStatus = "active" | "removed" | "unknown"
 
 function isAccessTab(value: string | null): value is AccessTab {
   return value === "fleet" || value === "market"
+}
+
+function isGatewayTimeoutError(error: unknown) {
+  return (
+    (error instanceof ApiBusinessError && error.statusCode === 504) ||
+    (typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      error.statusCode === 504)
+  )
+}
+
+function getApiBusinessCode(error: unknown) {
+  if (error instanceof ApiBusinessError) return Number(error.code)
+  if (typeof error === "object" && error !== null && "code" in error)
+    return Number(error.code)
+  return undefined
+}
+
+function isAgentRemovalTeamSpaceRestricted(error: unknown) {
+  return getApiBusinessCode(error) === AGENT_TEAM_SPACE_REMOVAL_RESTRICTED_CODE
+}
+
+function getAgentRemovalErrorKey(
+  error: unknown,
+  previouslyUnconfirmed = false
+) {
+  if (isAgentRemovalTeamSpaceRestricted(error))
+    return "agentAccess.removeTeamSpaceRestricted"
+  if (previouslyUnconfirmed || isGatewayTimeoutError(error))
+    return "agentAccess.removeOutcomeUnknown"
+  if (error instanceof ApiBusinessError) return "agentAccess.removeFailed"
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    typeof error.statusCode === "number"
+  )
+    return "agentAccess.removeFailed"
+  return "agentAccess.removeOutcomeUnknown"
+}
+
+function getAgentRemovalStatus(
+  inventory: V2SpaceAgentsResponse,
+  agentUuid: string
+): AgentRemovalStatus {
+  if (
+    inventory.agents.some(
+      (agent) => agent.uuid === agentUuid && agent.status !== 0
+    )
+  )
+    return "active"
+  if (
+    (inventory.disabled_agents ?? []).some((agent) => agent.uuid === agentUuid)
+  )
+    return "removed"
+  return "unknown"
 }
 
 function MarketLogo({ src, alt = "" }: { src: string; alt?: string }) {
@@ -148,6 +224,32 @@ interface ModalAgent {
   disabledAgentUuid?: string
   agentUuid?: string
   readOnly?: boolean
+  fromMarket?: boolean
+  pilotVariants?: ModalAgent[]
+}
+
+// Group market cards only; each variant retains its own catalog and project identity.
+const pilotMarketFamilies = new Map([
+  ["AntigravityCLI", "Antigravity"],
+  ["CodeBuddyIDEIntl", "CodeBuddyIDE"],
+  ["DoubaoWork", "Doubao"],
+  ["QoderCN", "Qoder"],
+  ["QoderWork", "Qoder"],
+  ["QoderWorkCN", "Qoder"],
+  ["QwenWorkCN", "QwenCodeCLI"],
+  ["TraeCN", "TraeAgent"],
+  ["WorkBuddyAI", "WorkBuddy"],
+])
+const pilotFamilyTitles = new Map([
+  ["Doubao", "doubao"],
+  ["QwenCodeCLI", "qwen"],
+  ["TraeAgent", "trae"],
+])
+
+function marketPilotFamily(agent: AgentTypeData) {
+  return isConfigGuideV2(agent.config_guide) && agent.config_guide.pilot
+    ? (pilotMarketFamilies.get(agent.agent_product) ?? agent.agent_product)
+    : agent.agent_product
 }
 
 // ── Helpers ──
@@ -163,6 +265,7 @@ function getAgentDescription(
     isConfigGuideV2(configGuide) &&
     description === t("agentAccess.pluginDescription", { lng: "zh-CN" })
   ) {
+    if (configGuide.pilot) return t("pilotOnboarding.marketDescription")
     if (configGuide.native_relay_onboarding?.enabled)
       return t("hermesOnboarding.marketDescription")
     return t("agentAccess.pluginDescription")
@@ -203,7 +306,7 @@ function AgentFleetContent({
   agents: FleetAgent[]
   agentTypes: AgentTypeData[]
   onGoToMarket?: () => void
-  onRefresh: () => void
+  onRefresh: (inventory?: V2SpaceAgentsResponse) => Promise<unknown> | void
   onViewGuide: (agent: ModalAgent, trigger: HTMLButtonElement) => void
 }) {
   const { currentSpace } = useSpace()
@@ -211,32 +314,136 @@ function AgentFleetContent({
   const spaceId = currentSpace?.id ?? ""
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
 
   const [removeTarget, setRemoveTarget] = useState<{
     uuid: string
     name: string
     product: string
     isBuiltin: boolean
+    pilotAppId?: string
   } | null>(null)
+  const [removalOutcomeUnconfirmed, setRemovalOutcomeUnconfirmed] =
+    useState(false)
+  const [removalStillInChannel, setRemovalStillInChannel] = useState(false)
+  const removalToastIdRef = useRef<string | null>(null)
+
+  const showAgentRemovalToast = (message: string) => {
+    removalToastIdRef.current ??= `agent-removal-outcome:${spaceId}:${removeTarget?.uuid ?? ""}`
+    toast.error(message, { id: removalToastIdRef.current })
+  }
+
+  const dismissAgentRemovalToast = () => {
+    if (!removalToastIdRef.current) return
+    toast.dismiss(removalToastIdRef.current)
+    removalToastIdRef.current = null
+  }
+
+  const refreshAfterRemoval = useCallback(async () => {
+    await Promise.allSettled([
+      queryClient.invalidateQueries({ queryKey: ["agents", spaceId] }),
+      queryClient.invalidateQueries({ queryKey: ["agentTypes"] }),
+    ])
+    await onRefresh()
+  }, [onRefresh, queryClient, spaceId])
+
+  const applyRemovalInventory = useCallback(
+    async (inventory: V2SpaceAgentsResponse) => {
+      queryClient.setQueryData(["agents", spaceId], inventory)
+      await onRefresh(inventory)
+    },
+    [onRefresh, queryClient, spaceId]
+  )
 
   const removeMutation = useMutation({
     mutationFn: async (agentUuid: string) => {
-      return throwOnApiError(
-        await api.post<{ code: number; message: string }>(
-          `/spaces/${spaceId}/agents/${agentUuid}/disable`
+      try {
+        throwOnApiError(
+          await api.post<{ code: number; message: string }>(
+            `/spaces/${spaceId}/agents/${agentUuid}/disable`
+          )
         )
+      } catch (error) {
+        if (
+          error instanceof ApiBusinessError &&
+          Number(error.code) === AGENT_ALREADY_REMOVED_CODE
+        )
+          return
+        throw error
+      }
+    },
+    networkMode: "always",
+    onError: (error) => {
+      setRemovalStillInChannel(false)
+      const errorKey = getAgentRemovalErrorKey(error, removalOutcomeUnconfirmed)
+      if (
+        errorKey === "agentAccess.removeOutcomeUnknown" &&
+        !removalOutcomeUnconfirmed
+      )
+        setRemovalOutcomeUnconfirmed(true)
+      showAgentRemovalToast(
+        t(errorKey, {
+          name: removeTarget?.name ?? "",
+        })
       )
     },
     onSuccess: async () => {
+      dismissAgentRemovalToast()
+      setRemovalOutcomeUnconfirmed(false)
+      setRemovalStillInChannel(false)
       setRemoveTarget(null)
-      await Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: ["agents", spaceId] }),
-        queryClient.invalidateQueries({ queryKey: ["agentTypes"] }),
-      ])
-      onRefresh()
+      await refreshAfterRemoval()
     },
   })
-  const { t } = useTranslation()
+  const checkRemovalStatusMutation = useMutation({
+    mutationFn: async (agentUuid: string) => ({
+      agentUuid,
+      inventory: await getSpaceAgents(spaceId),
+    }),
+    networkMode: "always",
+    onSuccess: async ({ agentUuid, inventory }) => {
+      const status = getAgentRemovalStatus(inventory, agentUuid)
+      if (status === "active") {
+        dismissAgentRemovalToast()
+        setRemovalOutcomeUnconfirmed(false)
+        setRemovalStillInChannel(true)
+        removeMutation.reset()
+        await applyRemovalInventory(inventory)
+        return
+      }
+      if (status === "removed") {
+        dismissAgentRemovalToast()
+        setRemovalOutcomeUnconfirmed(false)
+        setRemovalStillInChannel(false)
+        removeMutation.reset()
+        const inventoryApplied = applyRemovalInventory(inventory)
+        setRemoveTarget(null)
+        await inventoryApplied
+        return
+      }
+      setRemovalOutcomeUnconfirmed(true)
+      showAgentRemovalToast(
+        t("agentAccess.removeOutcomeUnknown", {
+          name: removeTarget?.name ?? "",
+        })
+      )
+    },
+    onError: () => {
+      setRemovalStillInChannel(false)
+      setRemovalOutcomeUnconfirmed(true)
+      showAgentRemovalToast(
+        t("agentAccess.removeOutcomeUnknown", {
+          name: removeTarget?.name ?? "",
+        })
+      )
+    },
+  })
+  const removalPending =
+    removeMutation.isPending || checkRemovalStatusMutation.isPending
+  const removalTeamSpaceRestricted =
+    removeMutation.isError &&
+    isAgentRemovalTeamSpaceRestricted(removeMutation.error)
+  const removalCloseOnly = removalTeamSpaceRestricted || removalStillInChannel
   const agentTypeNameMap = new Map(
     agentTypes.flatMap((agentType) => {
       const label = resolveAgentDisplayName(agentType.agent_product, [
@@ -365,6 +572,10 @@ function AgentFleetContent({
             const agentType = isApplication
               ? agentTypeByProductOrName.get(agent.agent_product)
               : undefined
+            const configGuide = agentType?.config_guide
+            const pilotAppId = isConfigGuideV2(configGuide)
+              ? configGuide.pilot?.agent_id
+              : undefined
             return (
               <AgentCard
                 key={agent.id}
@@ -441,14 +652,20 @@ function AgentFleetContent({
                 }
                 onRemove={
                   canManage
-                    ? () =>
+                    ? () => {
+                        setRemovalOutcomeUnconfirmed(false)
+                        setRemovalStillInChannel(false)
+                        removeMutation.reset()
+                        checkRemovalStatusMutation.reset()
                         setRemoveTarget({
                           uuid: agent.uuid,
                           name: displayName,
                           product: agent.agent_product,
                           isBuiltin:
                             !!identity || isBuiltIn(agent.agent_product),
+                          pilotAppId,
                         })
+                      }
                     : undefined
                 }
               />
@@ -471,7 +688,15 @@ function AgentFleetContent({
       {/* Remove confirmation dialog */}
       <AlertDialog
         open={!!removeTarget}
-        onOpenChange={(open) => !open && setRemoveTarget(null)}
+        onOpenChange={(open) => {
+          if (!open && !removalPending) {
+            setRemovalOutcomeUnconfirmed(false)
+            setRemovalStillInChannel(false)
+            removeMutation.reset()
+            checkRemovalStatusMutation.reset()
+            setRemoveTarget(null)
+          }
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -485,28 +710,75 @@ function AgentFleetContent({
                     name: removeTarget?.name,
                   })}
                 </p>
-                {!removeTarget?.isBuiltin && (
+                {removeTarget && !removeTarget.isBuiltin && (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {t("agentAccess.removeCollectionHint")}
+                    {removeTarget.pilotAppId
+                      ? t("agentAccess.removePilotCollectionHint", {
+                          appId: removeTarget.pilotAppId,
+                        })
+                      : t("agentAccess.removeCollectionHint")}
                   </p>
                 )}
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (removeTarget) removeMutation.mutate(removeTarget.uuid)
-              }}
-              disabled={removeMutation.isPending}
-              className="text-destructive-foreground bg-destructive hover:bg-destructive/90"
+          {removalStillInChannel && (
+            <p
+              role="status"
+              className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
             >
-              {removeMutation.isPending && (
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+              {t("agentAccess.removeStillInChannel", {
+                name: removeTarget?.name ?? "",
+              })}
+            </p>
+          )}
+          {removeMutation.isError && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              {t(
+                getAgentRemovalErrorKey(
+                  removeMutation.error,
+                  removalOutcomeUnconfirmed
+                ),
+                {
+                  name: removeTarget?.name ?? "",
+                }
               )}
-              {t("agentAccess.confirmRemove")}
-            </AlertDialogAction>
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removalPending}>
+              {t(removalCloseOnly ? "common.close" : "common.cancel")}
+            </AlertDialogCancel>
+            {!removalCloseOnly && (
+              <AlertDialogAction
+                onClick={(event) => {
+                  event.preventDefault()
+                  if (!removeTarget || removalPending) return
+                  if (removalOutcomeUnconfirmed) {
+                    checkRemovalStatusMutation.mutate(removeTarget.uuid)
+                    return
+                  }
+                  setRemovalStillInChannel(false)
+                  removeMutation.mutate(removeTarget.uuid)
+                }}
+                disabled={removalPending}
+                className="text-destructive-foreground bg-destructive hover:bg-destructive/90"
+              >
+                {removalPending && (
+                  <Loader2 className="mr-1 size-3.5 animate-spin" />
+                )}
+                {t(
+                  removalOutcomeUnconfirmed
+                    ? "agentAccess.checkRemovalStatus"
+                    : removeMutation.isError
+                      ? "agentAccess.retryRemove"
+                      : "agentAccess.confirmRemove"
+                )}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -515,6 +787,11 @@ function AgentFleetContent({
 }
 
 // ── Agent Market Content ──
+
+const variantPlatforms = (agent: ModalAgent) =>
+  isConfigGuideV2(agent.configGuide)
+    ? (agent.configGuide.pilot?.platforms ?? [])
+    : []
 
 function AgentMarketContent({
   agentTypes,
@@ -531,13 +808,53 @@ function AgentMarketContent({
   onViewGuide: (agent: ModalAgent, trigger: HTMLButtonElement) => void
   isLoading: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const { compare } = new Intl.Collator(i18n?.resolvedLanguage, {
+    numeric: true,
+    sensitivity: "base",
+  })
   const {
     integrations,
     builtInAgents,
     pluginAgents: customAgents,
   } = getAgentMarketGroups(agentTypes)
+  const pilotFamilies = new Map<string, AgentTypeData[]>()
+  for (const agent of customAgents) {
+    const family = marketPilotFamily(agent)
+    const members = pilotFamilies.get(family) ?? []
+    members.push(agent)
+    pilotFamilies.set(family, members)
+  }
+  const marketCardName = (agent: AgentTypeData, grouped = false) => {
+    const familyTitle = grouped && pilotFamilyTitles.get(agent.agent_product)
+    if (familyTitle) return t(`pilotOnboarding.family.${familyTitle}`)
+    if (grouped && agent.agent_product === "Qoder") return "Qoder"
+    return resolveAgentDisplayName(agent.agent_product, [agent])
+  }
+  const integrationName = (integration: AgentIntegration) =>
+    integration.marketTitleKey
+      ? t(integration.marketTitleKey)
+      : integration.displayName
+  integrations.sort((left, right) =>
+    compare(integrationName(left), integrationName(right))
+  )
+  builtInAgents.sort((left, right) =>
+    compare(marketCardName(left), marketCardName(right))
+  )
+  const sortedCustomCards = Array.from(pilotFamilies, ([family, members]) => {
+    const agentType =
+      members.find((member) => member.agent_product === family) ?? members[0]
+    const variants =
+      members.length > 1
+        ? [agentType, ...members.filter((member) => member !== agentType)]
+        : undefined
+    return {
+      agentType,
+      variants,
+      displayName: marketCardName(agentType, Boolean(variants)),
+    }
+  }).sort((left, right) => compare(left.displayName, right.displayName))
   const builtInThemes = getCardThemes(
     builtInAgents.map((agentType) => agentType.agent_product)
   )
@@ -646,9 +963,7 @@ function AgentMarketContent({
     renderProductFrameworkCard({
       testId: integration.marketTestId,
       iconSrc: integration.icon,
-      title: integration.marketTitleKey
-        ? t(integration.marketTitleKey)
-        : integration.displayName,
+      title: integrationName(integration),
       description: integration.marketDescriptionKey
         ? t(integration.marketDescriptionKey)
         : integration.description,
@@ -667,24 +982,52 @@ function AgentMarketContent({
       gradientCss: getMarketTheme(integration.product, index).gradientCss,
     })
 
+  const marketGuide = (agentType: AgentTypeData): ModalAgent => {
+    const status = connectedAgentMap.get(agentType.agent_product)
+    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
+    return {
+      name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
+      product: agentType.agent_product,
+      setupMode: agentType.setup_mode || "AUTO",
+      status: disabledAgentUuid
+        ? "disabled"
+        : status === 1
+          ? "connected"
+          : status === 2
+            ? "pending"
+            : "available",
+      desc: agentType.description,
+      cliCommand: agentType.cli_command || undefined,
+      disabledAgentUuid,
+      agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
+      configGuide: agentType.config_guide || undefined,
+      capabilities: agentType.capabilities,
+      fromMarket: true,
+    }
+  }
+
   const renderMarketCard = (
     agentType: AgentTypeData,
-    gradientStyle: CSSProperties
+    gradientStyle: CSSProperties,
+    displayName: string,
+    variants?: AgentTypeData[]
   ) => {
-    const status = connectedAgentMap.get(agentType.agent_product)
-    const isConnected = status === 1
-    const isPending = status === 2
-    const isDisabled = disabledAgentMap.has(agentType.agent_product)
-    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
-    const agentUuid = connectedAgentUuidMap.get(agentType.agent_product)
-    const displayName = resolveAgentDisplayName(agentType.agent_product, [
-      agentType,
-    ])
-    const description = getAgentDescription(
-      agentType.description,
-      agentType.config_guide,
-      t
+    const primary = marketGuide(agentType)
+    const pilotVariants = variants?.map(marketGuide)
+    const statuses = (pilotVariants ?? [primary]).map((agent) => agent.status)
+    const isConnected = statuses.includes("connected")
+    const partiallyConnected =
+      isConnected && statuses.some((status) => status !== "connected")
+    const isPending = !isConnected && statuses.includes("pending")
+    const isDisabled = statuses.every((status) => status === "disabled")
+    const platforms = new Set(
+      (pilotVariants ?? [primary]).flatMap(variantPlatforms)
     )
+    const description = platforms.size
+      ? `LoongSuite Pilot · ${Array.from(platforms)
+          .map((platform) => t(`pilotOnboarding.environments.${platform}`))
+          .join(" / ")}`
+      : getAgentDescription(agentType.description, agentType.config_guide, t)
 
     return (
       <article
@@ -716,7 +1059,9 @@ function AgentMarketContent({
               <span className="inline-block size-2 shrink-0 rounded-full bg-current" />
               {isPending
                 ? t("agentAccess.pending")
-                : t("agentAccess.connected")}
+                : partiallyConnected
+                  ? t("pilotOnboarding.partiallyConnected")
+                  : t("agentAccess.connected")}
             </span>
           </div>
         ) : null}
@@ -755,24 +1100,7 @@ function AgentMarketContent({
             aria-haspopup="dialog"
             onClick={(event) =>
               onViewGuide(
-                {
-                  name: displayName,
-                  product: agentType.agent_product,
-                  setupMode: agentType.setup_mode || "AUTO",
-                  status: isDisabled
-                    ? "disabled"
-                    : isConnected
-                      ? "connected"
-                      : isPending
-                        ? "pending"
-                        : "available",
-                  desc: agentType.description,
-                  cliCommand: agentType.cli_command || undefined,
-                  disabledAgentUuid,
-                  agentUuid,
-                  configGuide: agentType.config_guide || undefined,
-                  capabilities: agentType.capabilities,
-                },
+                { ...primary, name: displayName, pilotVariants },
                 event.currentTarget
               )
             }
@@ -812,11 +1140,15 @@ function AgentMarketContent({
           <h3 className="text-sm font-medium text-foreground">
             {t("agentAccess.builtInGroup")}
           </h3>
-          <div className={CARD_GRID}>
+          <div className={cn(CARD_GRID, "auto-rows-fr")}>
             {builtInAgents.map((agentType, index) =>
-              renderMarketCard(agentType, {
-                background: builtInThemes[index].gradientCss,
-              })
+              renderMarketCard(
+                agentType,
+                {
+                  background: builtInThemes[index].gradientCss,
+                },
+                marketCardName(agentType)
+              )
             )}
           </div>
         </div>
@@ -832,13 +1164,18 @@ function AgentMarketContent({
               {t("agentAccess.manualCli")}
             </p>
           </div>
-          <div className={CARD_GRID}>
-            {customAgents.map((agentType, index) => {
-              const theme = getMarketTheme(agentType.agent_product, index)
-              return renderMarketCard(agentType, {
-                background: theme.gradientCss,
-              })
-            })}
+          <div className={cn(CARD_GRID, "auto-rows-fr")}>
+            {sortedCustomCards.map(
+              ({ agentType, displayName, variants }, index) => {
+                const theme = getMarketTheme(agentType.agent_product, index)
+                return renderMarketCard(
+                  agentType,
+                  { background: theme.gradientCss },
+                  displayName,
+                  variants
+                )
+              }
+            )}
           </div>
         </div>
       )}
@@ -849,7 +1186,7 @@ function AgentMarketContent({
 // ── Onboarding Guide Dialog ──
 
 function OnboardingDialog({
-  modalAgent,
+  modalAgent: primaryAgent,
   onClose,
   onReturnFocus,
   onRefresh,
@@ -863,17 +1200,94 @@ function OnboardingDialog({
   const navigate = useNavigate()
   const { currentSpace } = useSpace()
   const { user } = useUser()
-  const { refreshAgents } = useAgent()
+  const { agents: liveAgents, refreshAgents } = useAgent()
   const spaceId = currentSpace?.id ?? ""
   const queryClient = useQueryClient()
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
+  const pilotVariants = primaryAgent.pilotVariants ?? [primaryAgent]
+  const pilotPlatforms = Array.from(
+    new Set(pilotVariants.flatMap(variantPlatforms))
+  )
+  const mac = pilotPlatforms.includes("macos")
+  const linux = pilotPlatforms.includes("linux")
+  const splitUnix =
+    mac &&
+    linux &&
+    pilotVariants.some((agent) => {
+      const platforms = variantPlatforms(agent)
+      return platforms.includes("macos") !== platforms.includes("linux")
+    })
+  const pilotPlatformOptions: PilotGuidePlatform[] = []
+  if (splitUnix) pilotPlatformOptions.push("macos", "linux")
+  else if (mac || linux) pilotPlatformOptions.push("unix")
+  if (pilotPlatforms.includes("windows")) pilotPlatformOptions.push("windows")
+  const [pilotPlatform, setPilotPlatform] = useState<PilotGuidePlatform | "">(
+    () => {
+      const detected = detectPilotEnvironment(navigator)
+      return detected && pilotPlatformOptions.includes(detected)
+        ? detected
+        : (pilotPlatformOptions[0] ?? "")
+    }
+  )
+  const [selectedPilotProduct, setSelectedPilotProduct] = useState(
+    primaryAgent.product
+  )
+  const availableVariants = pilotVariants.filter((agent) =>
+    variantPlatforms(agent).some((platform) =>
+      pilotPlatform === "unix"
+        ? platform === "macos" || platform === "linux"
+        : platform === pilotPlatform
+    )
+  )
+  const selectedAgent =
+    availableVariants.find((agent) => agent.product === selectedPilotProduct) ??
+    availableVariants[0] ??
+    primaryAgent
+  const liveVariant =
+    primaryAgent.pilotVariants &&
+    liveAgents.find(
+      (agent) =>
+        agent.agent_product === selectedAgent.product &&
+        (agent.status === 1 || agent.status === 2)
+    )
+  const modalAgent: ModalAgent = liveVariant
+    ? {
+        ...selectedAgent,
+        agentUuid: liveVariant.uuid,
+        status: liveVariant.status === 1 ? "connected" : "pending",
+      }
+    : selectedAgent
   const v2Guide = isConfigGuideV2(modalAgent.configGuide)
     ? modalAgent.configGuide
     : undefined
   const [installPlatform, setInstallPlatform] = useState(() =>
     detectPlatform(onboardingPlatforms(v2Guide))
   )
-  const [agentUuid, setAgentUuid] = useState(modalAgent.agentUuid)
+  const [createdProjects, setCreatedProjects] = useState<
+    Record<string, string>
+  >({})
+  const agentUuid =
+    liveVariant?.uuid ??
+    createdProjects[modalAgent.product] ??
+    modalAgent.agentUuid
+  const canCreatePilotProject =
+    !agentUuid &&
+    modalAgent.status !== "connected" &&
+    modalAgent.status !== "pending"
+  const pilot = v2Guide?.pilot
+  const pilotId =
+    modalAgent.fromMarket || (modalAgent.readOnly && modalAgent.agentUuid)
+      ? pilot?.agent_id
+      : undefined
+  const usesCodexPilot = Boolean(pilotId) && modalAgent.product === "Codex"
+  const nativeRelayConfig = v2Guide?.native_relay_onboarding
+  const isNativeHermes = isHermesRelayOnboarding(
+    modalAgent.product,
+    nativeRelayConfig
+  )
+  const hermesOnboardingUnavailable =
+    modalAgent.product === "Hermes" && !isNativeHermes
+  const guideContent = useRef<HTMLDivElement>(null)
   const [issuedAuthorization, setIssuedAuthorization] = useState<{
     surface: "desktop" | "cli"
     installation_token: string
@@ -909,13 +1323,6 @@ function OnboardingDialog({
     modalAgent.setupMode,
     modalAgent.configGuide
   )
-  const nativeRelayConfig = v2Guide?.native_relay_onboarding
-  const isNativeHermes = isHermesRelayOnboarding(
-    modalAgent.product,
-    nativeRelayConfig
-  )
-  const hermesOnboardingUnavailable =
-    modalAgent.product === "Hermes" && !isNativeHermes
   const manualOnboarding = isManualPlugin || isNativeHermes
   const manualPending =
     manualOnboarding &&
@@ -941,8 +1348,10 @@ function OnboardingDialog({
   )
 
   const enableMutation = useMutation({
-    mutationFn: async (surface: "desktop" | "cli") => {
+    mutationFn: async (surface: "desktop" | "cli" | "pilot") => {
       if (!spaceId) throw new Error("Space not initialized")
+      if (surface === "pilot" && !canCreatePilotProject)
+        throw new Error(t("pilotOnboarding.variantAlreadyRegistered"))
       const response = throwOnApiError(
         await api.post<{
           code: number
@@ -960,7 +1369,7 @@ function OnboardingDialog({
       )
       if (!response.data.agent_uuid)
         throw new Error(t("agentAccess.missingAgentId"))
-      if (isPlugin) {
+      if (isPlugin && surface !== "pilot") {
         const authorization = throwOnApiError(
           await api.post<{
             code: number
@@ -978,9 +1387,13 @@ function OnboardingDialog({
         if (surface === "desktop" && !authorization.data.base_url) {
           throw new Error("Missing desktop authorization base URL")
         }
-        return { ...response.data, ...authorization.data }
+        return {
+          ...response.data,
+          ...authorization.data,
+          product: modalAgent.product,
+        }
       }
-      return response.data
+      return { ...response.data, product: modalAgent.product }
     },
     onError: (error, surface) => {
       if (
@@ -995,8 +1408,11 @@ function OnboardingDialog({
       }
     },
     onSuccess: async (agent, surface) => {
-      setAgentUuid(agent.agent_uuid)
-      if (agent.installation_token && agent.expires_at) {
+      setCreatedProjects((projects) => ({
+        ...projects,
+        [agent.product]: agent.agent_uuid,
+      }))
+      if (surface !== "pilot" && agent.installation_token && agent.expires_at) {
         setIssuedAuthorization({
           surface,
           installation_token: agent.installation_token,
@@ -1013,7 +1429,8 @@ function OnboardingDialog({
         }),
         refreshAgents({ silent: true }),
       ])
-      if (!isPlugin && !manualOnboarding) setEnablePhase("steps")
+      if (surface !== "pilot" && !isPlugin && !manualOnboarding)
+        setEnablePhase("steps")
     },
   })
 
@@ -1064,18 +1481,23 @@ function OnboardingDialog({
     },
   })
 
-  const description = getAgentDescription(
-    modalAgent.desc,
-    modalAgent.configGuide,
-    t
-  )
+  const description =
+    usesCodexPilot && !modalAgent.readOnly
+      ? t("pilotOnboarding.codex.dialogDescription")
+      : pilotId
+        ? t("pilotOnboarding.marketDescription")
+        : getAgentDescription(modalAgent.desc, modalAgent.configGuide, t)
   let actionError = enableBackMutation.error?.message
   if (enableMutation.error) {
     if (enableMutation.variables === "desktop") {
       if (desktopSelected && !unavailableFields) {
         actionError = t("agentAccess.minimaxDesktop.grantFailed")
       }
-    } else if (!desktopSelected) {
+    } else if (
+      enableMutation.variables === "pilot"
+        ? Boolean(pilotId)
+        : !pilotId && !desktopSelected
+    ) {
       actionError = enableMutation.error.message
     }
   }
@@ -1091,14 +1513,228 @@ function OnboardingDialog({
         : modalAgent.status === "connected"
           ? "agentAccess.connectedTitle"
           : "agentAccess.connectTitle",
-    { name: modalAgent.name }
+    { name: primaryAgent.pilotVariants ? primaryAgent.name : modalAgent.name }
   )
+  const pilotGuide = pilotId && (
+    <div className="min-w-0 rounded-lg border border-border bg-muted/20 p-4">
+      <InlinePilotSetupGuide
+        agentName={modalAgent.name}
+        host={v2Guide?.host}
+        pilotCliCommand={pilot?.cli_command}
+        platform={pilotPlatform}
+        platformOptions={pilotPlatformOptions}
+        supportedPlatforms={pilotPlatforms}
+        variants={
+          primaryAgent.pilotVariants &&
+          availableVariants.map((agent) => ({
+            product: agent.product,
+            label:
+              agent.product === "Antigravity"
+                ? t("pilotOnboarding.antigravityApp")
+                : agent.product === "Qoder"
+                  ? "Qoder"
+                  : agent.name,
+          }))
+        }
+        onVariantChange={(product) => {
+          if (product !== modalAgent.product) enableMutation.reset()
+          setSelectedPilotProduct(product)
+        }}
+        isPendingProject={modalAgent.status !== "connected"}
+        showVariantStatus={Boolean(primaryAgent.pilotVariants)}
+        canCreateProject={canCreatePilotProject}
+        onPlatformChange={(platform) => {
+          if (platform !== pilotPlatform) enableMutation.reset()
+          setPilotPlatform(platform)
+        }}
+        product={modalAgent.product}
+        appId={pilotId}
+        projectUuid={agentUuid}
+        preparing={enableMutation.isPending}
+        canManage={canManage && !modalAgent.readOnly}
+        onPrepareProject={() => enableMutation.mutate("pilot")}
+        readOnly={modalAgent.readOnly}
+      />
+    </div>
+  )
+  const hermesRelayGuide =
+    isNativeHermes && nativeRelayConfig ? (
+      <HermesRelayGuide
+        key={`${spaceId}:${agentUuid ?? ""}`}
+        config={{
+          ...nativeRelayConfig,
+          otlp_endpoint: isConfigGuideV2(configGuide)
+            ? configGuide.native_relay_onboarding?.otlp_endpoint
+            : nativeRelayConfig.otlp_endpoint,
+        }}
+        agentUuid={agentUuid}
+        disabled={modalAgent.status === "disabled"}
+      />
+    ) : undefined
+  const nativeSetup = isConfigGuideV2(configGuide) ? (
+    <>
+      <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
+        {desktopDownload && (
+          <Tabs value={installSurface} onValueChange={setInstallSurface}>
+            <TabsList>
+              <TabsTrigger value="cli" ref={terminalTab}>
+                {t("agentAccess.minimaxDesktop.terminal")}
+              </TabsTrigger>
+              <TabsTrigger value="desktop">
+                {t("agentAccess.minimaxDesktop.desktop")}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+        {desktopDownload && desktopSelected ? (
+          <MiniMaxDesktopGuide
+            key={installationAuthorization?.expires_at}
+            download={desktopDownload}
+            spaceName={currentSpace?.name || spaceId}
+            expiresAt={installationAuthorization?.expires_at}
+            canManage={canManage}
+            pending={enableMutation.isPending}
+            unavailableFields={unavailableFields}
+            onUseTerminal={() => {
+              setInstallSurface("cli")
+              terminalTab.current?.focus()
+            }}
+            onGenerate={handleEnable}
+            grant={
+              installationAuthorization?.base_url && agentUuid
+                ? {
+                    base_url: installationAuthorization.base_url,
+                    space_id: spaceId,
+                    agent_uuid: agentUuid,
+                    installation_token:
+                      installationAuthorization.installation_token,
+                  }
+                : undefined
+            }
+          />
+        ) : hermesRelayGuide ? (
+          hermesRelayGuide
+        ) : (
+          <OnboardingGuideSections
+            guide={configGuide}
+            hasInstallationCommand={hasInstallationCommand}
+            platform={installPlatform}
+            onPlatformChange={setInstallPlatform}
+            agentName={modalAgent.name}
+            agentProduct={modalAgent.product}
+          />
+        )}
+        {canInstallPlugin && !desktopSelected && !hasInstallationCommand && (
+          <p className="text-sm text-muted-foreground">
+            {canManage
+              ? t("agentAccess.generateHint", {
+                  name: modalAgent.name,
+                  space: currentSpace?.name,
+                })
+              : t("agentAccess.contactAdmin")}
+          </p>
+        )}
+        {canInstallPlugin &&
+          !desktopSelected &&
+          installationAuthorization && (
+            <p className="text-sm text-muted-foreground">
+              {t("agentAccess.expiresAt", {
+                time: new Date(
+                  installationAuthorization.expires_at
+                ).toLocaleTimeString(),
+              })}
+            </p>
+          )}
+        {manualPending && !isNativeHermes && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("agentAccess.manualPendingHint")}
+          </p>
+        )}
+        {configGuide.warnings && configGuide.warnings.length > 0 && (
+          <WarningsBar warnings={configGuide.warnings} />
+        )}
+      </div>
+
+      {modalAgent.product !== "Hermes" && (
+        <CapabilityBadges
+          agentProduct={modalAgent.product}
+          capabilities={modalAgent.capabilities}
+        />
+      )}
+
+      <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
+        <Button
+          variant="outline"
+          className="font-normal"
+          onClick={handleClose}
+        >
+          {t("common.close")}
+        </Button>
+        {isPlugin ? (
+          canInstallPlugin &&
+          !desktopSelected && (
+            <Button
+              onClick={handleEnable}
+              disabled={enableMutation.isPending || !canManage}
+            >
+              {enableMutation.isPending && (
+                <Loader2 className="size-4 animate-spin" />
+              )}
+              {modalAgent.status === "disabled"
+                ? t("agentAccess.reconnectGenerate")
+                : hasInstallationCommand
+                  ? t("agentAccess.regenerate")
+                  : t("agentAccess.generate")}
+            </Button>
+          )
+        ) : modalAgent.status === "disabled" ? (
+          <Button
+            className="font-normal"
+            onClick={() => enableBackMutation.mutate()}
+            disabled={enableBackMutation.isPending || !canManage}
+          >
+            {enableBackMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <BadgeCheck className="size-4" />
+            )}
+            {enableBackMutation.isPending
+              ? t("agentAccess.addingBack")
+              : t("agentAccess.addBack")}
+          </Button>
+        ) : manualPending ? (
+          <Button disabled>{t("agentAccess.pending")}</Button>
+        ) : modalAgent.status !== "connected" ? (
+          <Button
+            className="font-normal"
+            onClick={handleEnable}
+            disabled={enableMutation.isPending || !canManage}
+          >
+            {enableMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Plus className="size-4" />
+            )}
+            {enableMutation.isPending
+              ? t("agentAccess.enabling")
+              : manualOnboarding
+                ? t("agentAccess.createManualProject")
+                : t("agentAccess.enable")}
+          </Button>
+        ) : null}
+      </div>
+    </>
+  ) : null
 
   return (
     <Dialog open onOpenChange={(open) => !open && handleClose()}>
       <DialogContent
         size="detail"
-        className="flex flex-col overflow-hidden bg-card px-0 text-card-foreground"
+        fillHeight={Boolean(pilotId)}
+        className={cn(
+          "flex flex-col overflow-hidden bg-card px-0 text-card-foreground",
+          pilotId && "gap-0 pb-0"
+        )}
         showCloseButton={false}
         {...(!description ? { "aria-describedby": undefined } : {})}
         onCloseAutoFocus={(event) => {
@@ -1128,23 +1764,39 @@ function OnboardingDialog({
               </div>
             </div>
             {!modalAgent.readOnly && (
-              <DialogClose asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0"
-                  aria-label={t("common.close")}
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              </DialogClose>
+              <div className="flex min-w-0 shrink-0 items-center gap-2">
+                {pilotId && currentSpace && (
+                  <span
+                    className="hidden max-w-36 items-center gap-1.5 text-xs text-muted-foreground sm:flex"
+                    title={currentSpace.name}
+                  >
+                    <Layers className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{currentSpace.name}</span>
+                  </span>
+                )}
+                <DialogClose asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0"
+                    aria-label={t("common.close")}
+                  >
+                    <X className="size-4" aria-hidden="true" />
+                  </Button>
+                </DialogClose>
+              </div>
             )}
           </div>
         </CardHeader>
 
         <CardContent
+          ref={modalAgent.readOnly ? undefined : guideContent}
           data-product-guide="plugin-setup"
-          className="flex min-h-0 flex-col gap-4 overflow-y-auto"
+          className={cn(
+            "flex min-h-0 flex-col gap-4 overflow-y-auto",
+            pilotId && "grow overscroll-contain py-4",
+            modalAgent.readOnly && "overflow-hidden"
+          )}
         >
           {actionError && (
             <p role="alert" className="text-sm text-destructive">
@@ -1153,32 +1805,41 @@ function OnboardingDialog({
           )}
           {modalAgent.readOnly ? (
             <>
-              <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
+              <div
+                ref={guideContent}
+                className="min-h-0 space-y-5 overflow-y-auto pr-1"
+              >
                 <ApplicationConnectionDetails
                   spaceId={spaceId}
                   agentUuid={modalAgent.agentUuid}
                 />
-                {isConfigGuideV2(configGuide) &&
-                  !isServiceIdentity(modalAgent.capabilities) && (
-                  <OnboardingGuideSections
-                    guide={configGuide}
-                    hasInstallationCommand={false}
-                    platform={installPlatform}
-                    onPlatformChange={setInstallPlatform}
-                    agentName={modalAgent.name}
-                    agentProduct={modalAgent.product}
-                    readOnly
-                  />
+                {pilotGuide ? (
+                  pilotGuide
+                ) : (
+                  <>
+                    {isConfigGuideV2(configGuide) &&
+                      !isServiceIdentity(modalAgent.capabilities) && (
+                        <OnboardingGuideSections
+                          guide={configGuide}
+                          hasInstallationCommand={false}
+                          platform={installPlatform}
+                          onPlatformChange={setInstallPlatform}
+                          agentName={modalAgent.name}
+                          agentProduct={modalAgent.product}
+                          readOnly
+                        />
+                      )}
+                    {isPlugin && (
+                      <p className="text-sm text-muted-foreground">
+                        {t("agentAccess.connection.installHint")}
+                      </p>
+                    )}
+                    {isConfigGuideV2(configGuide) &&
+                      !!configGuide.warnings?.length && (
+                        <WarningsBar warnings={configGuide.warnings} />
+                      )}
+                  </>
                 )}
-                {isPlugin && (
-                  <p className="text-sm text-muted-foreground">
-                    {t("agentAccess.connection.installHint")}
-                  </p>
-                )}
-                {isConfigGuideV2(configGuide) &&
-                  !!configGuide.warnings?.length && (
-                    <WarningsBar warnings={configGuide.warnings} />
-                  )}
               </div>
               <CapabilityBadges
                 agentProduct={modalAgent.product}
@@ -1205,9 +1866,9 @@ function OnboardingDialog({
                 </Button>
               </div>
             </>
-          ) : enablePhase === "steps" ? (
+          ) : !pilotId && enablePhase === "steps" ? (
             <EnableSteps onComplete={() => setEnablePhase("celebrate")} />
-          ) : enablePhase === "celebrate" ? (
+          ) : !pilotId && enablePhase === "celebrate" ? (
             <div className="flex flex-col items-center py-2">
               <div className="relative">
                 <Fireworks width={400} height={180} />
@@ -1244,173 +1905,10 @@ function OnboardingDialog({
                 </Button>
               </div>
             </div>
+          ) : pilotGuide ? (
+            pilotGuide
           ) : isConfigGuideV2(configGuide) ? (
-            <>
-              <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
-                {desktopDownload && (
-                  <Tabs
-                    value={installSurface}
-                    onValueChange={setInstallSurface}
-                  >
-                    <TabsList>
-                      <TabsTrigger value="cli" ref={terminalTab}>
-                        {t("agentAccess.minimaxDesktop.terminal")}
-                      </TabsTrigger>
-                      <TabsTrigger value="desktop">
-                        {t("agentAccess.minimaxDesktop.desktop")}
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
-                {desktopDownload && desktopSelected ? (
-                  <MiniMaxDesktopGuide
-                    key={installationAuthorization?.expires_at}
-                    download={desktopDownload}
-                    spaceName={currentSpace?.name || spaceId}
-                    expiresAt={installationAuthorization?.expires_at}
-                    canManage={canManage}
-                    pending={enableMutation.isPending}
-                    unavailableFields={unavailableFields}
-                    onUseTerminal={() => {
-                      setInstallSurface("cli")
-                      terminalTab.current?.focus()
-                    }}
-                    onGenerate={handleEnable}
-                    grant={
-                      installationAuthorization?.base_url && agentUuid
-                        ? {
-                            base_url: installationAuthorization.base_url,
-                            space_id: spaceId,
-                            agent_uuid: agentUuid,
-                            installation_token:
-                              installationAuthorization.installation_token,
-                          }
-                        : undefined
-                    }
-                  />
-                ) : isNativeHermes && nativeRelayConfig ? (
-                  <HermesRelayGuide
-                    key={`${spaceId}:${agentUuid ?? ""}`}
-                    config={{
-                      ...nativeRelayConfig,
-                      otlp_endpoint:
-                        configGuide.native_relay_onboarding?.otlp_endpoint,
-                    }}
-                    agentUuid={agentUuid}
-                    disabled={modalAgent.status === "disabled"}
-                  />
-                ) : (
-                  <OnboardingGuideSections
-                    guide={configGuide}
-                    hasInstallationCommand={hasInstallationCommand}
-                    platform={installPlatform}
-                    onPlatformChange={setInstallPlatform}
-                    agentName={modalAgent.name}
-                    agentProduct={modalAgent.product}
-                  />
-                )}
-                {canInstallPlugin &&
-                  !desktopSelected &&
-                  !hasInstallationCommand && (
-                    <p className="text-sm text-muted-foreground">
-                      {canManage
-                        ? t("agentAccess.generateHint", {
-                            name: modalAgent.name,
-                            space: currentSpace?.name,
-                          })
-                        : t("agentAccess.contactAdmin")}
-                    </p>
-                  )}
-                {canInstallPlugin &&
-                  !desktopSelected &&
-                  installationAuthorization && (
-                    <p className="text-sm text-muted-foreground">
-                      {t("agentAccess.expiresAt", {
-                        time: new Date(
-                          installationAuthorization.expires_at
-                        ).toLocaleTimeString(),
-                      })}
-                    </p>
-                  )}
-                {manualPending && !isNativeHermes && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {t("agentAccess.manualPendingHint")}
-                  </p>
-                )}
-                {configGuide.warnings && configGuide.warnings.length > 0 && (
-                  <WarningsBar warnings={configGuide.warnings} />
-                )}
-              </div>
-
-              {modalAgent.product !== "Hermes" && (
-                <CapabilityBadges
-                  agentProduct={modalAgent.product}
-                  capabilities={modalAgent.capabilities}
-                />
-              )}
-
-              <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
-                <Button
-                  variant="outline"
-                  className="font-normal"
-                  onClick={handleClose}
-                >
-                  {t("common.close")}
-                </Button>
-                {isPlugin ? (
-                  canInstallPlugin &&
-                  !desktopSelected && (
-                    <Button
-                      onClick={handleEnable}
-                      disabled={enableMutation.isPending || !canManage}
-                    >
-                      {enableMutation.isPending && (
-                        <Loader2 className="size-4 animate-spin" />
-                      )}
-                      {modalAgent.status === "disabled"
-                        ? t("agentAccess.reconnectGenerate")
-                        : hasInstallationCommand
-                          ? t("agentAccess.regenerate")
-                          : t("agentAccess.generate")}
-                    </Button>
-                  )
-                ) : modalAgent.status === "disabled" ? (
-                  <Button
-                    className="font-normal"
-                    onClick={() => enableBackMutation.mutate()}
-                    disabled={enableBackMutation.isPending || !canManage}
-                  >
-                    {enableBackMutation.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <BadgeCheck className="size-4" />
-                    )}
-                    {enableBackMutation.isPending
-                      ? t("agentAccess.addingBack")
-                      : t("agentAccess.addBack")}
-                  </Button>
-                ) : manualPending ? (
-                  <Button disabled>{t("agentAccess.pending")}</Button>
-                ) : modalAgent.status !== "connected" ? (
-                  <Button
-                    className="font-normal"
-                    onClick={handleEnable}
-                    disabled={enableMutation.isPending || !canManage}
-                  >
-                    {enableMutation.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Plus className="size-4" />
-                    )}
-                    {enableMutation.isPending
-                      ? t("agentAccess.enabling")
-                      : manualOnboarding
-                        ? t("agentAccess.createManualProject")
-                        : t("agentAccess.enable")}
-                  </Button>
-                ) : null}
-              </div>
-            </>
+            nativeSetup
           ) : (
             <>
               {modalAgent.setupMode === "AUTO" ? (
@@ -1645,9 +2143,34 @@ function SpaceAgentsPage() {
     disabledAgentMap.set(da.agent_product, da.uuid)
   }
 
-  const handleRefresh = useCallback(() => {
-    refreshAgents({ silent: true })
-  }, [refreshAgents])
+  const handleRefresh = useCallback(
+    (inventory?: V2SpaceAgentsResponse) =>
+      refreshAgents({ silent: true, inventory }),
+    [refreshAgents]
+  )
+
+  const hasPendingAgents = contextAgents.some((agent) => agent.status === 2)
+  useEffect(() => {
+    if (agentContextLoading || (!hasPendingAgents && activeTab !== "market"))
+      return
+
+    const controller = new AbortController()
+    const refreshDelay = hasPendingAgents ? 2_000 : 60_000
+    let timer: number
+    const refreshCatalogAndAgents = async () => {
+      if (!document.hidden) {
+        await refreshAgents({ silent: true, signal: controller.signal })
+      }
+      if (!controller.signal.aborted) {
+        timer = window.setTimeout(refreshCatalogAndAgents, refreshDelay)
+      }
+    }
+    timer = window.setTimeout(refreshCatalogAndAgents, refreshDelay)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [activeTab, agentContextLoading, hasPendingAgents, refreshAgents])
 
   const tabs: { key: AccessTab; label: string }[] = [
     { key: "fleet", label: t("agentAccess.fleetTab") },

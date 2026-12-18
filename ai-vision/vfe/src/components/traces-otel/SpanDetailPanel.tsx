@@ -13,11 +13,11 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
-  HERMES_SKILL_RELATION_BATCH_SIZE,
-  hermesSkillRelationCandidates,
+  SKILL_RELATION_BATCH_SIZE,
+  skillRelationCandidates,
   isOpenCodeSkillCommandWithoutResult,
   resolveSkillReadEvidence,
-  resolveSkillSpanDetail,
+  resolveSkillCardDetail,
 } from "@/labs/skill/skillDisplay"
 import {
   isStructuredTraceValue,
@@ -251,7 +251,7 @@ export function SpanDetailPanel({
     : formatMode !== "json"
   const relationCandidates =
     direct && !contentLimited && enhanced && span && traceSpans
-      ? hermesSkillRelationCandidates(span, traceSpans)
+      ? skillRelationCandidates(span, traceSpans)
       : []
   const { data: relations, error: relationError } = useQuery({
     queryKey: [
@@ -273,11 +273,11 @@ export function SpanDetailPanel({
       for (
         let offset = 0;
         offset < relationCandidates.length;
-        offset += HERMES_SKILL_RELATION_BATCH_SIZE
+        offset += SKILL_RELATION_BATCH_SIZE
       ) {
         const batch = relationCandidates.slice(
           offset,
-          offset + HERMES_SKILL_RELATION_BATCH_SIZE
+          offset + SKILL_RELATION_BATCH_SIZE
         )
         const response = await fetchNativeSpanBatch(
           spaceId,
@@ -384,7 +384,10 @@ export function SpanDetailPanel({
   }
 
   const skillTraceSpans = relations
-    ? traceSpans?.map((item) => relations.get(item.span_id) ?? item)
+    ? traceSpans?.map((item) => {
+        const related = relations.get(item.span_id)
+        return related ? { ...item, ...related } : item
+      })
     : traceSpans
 
   // Legacy JSON-format callers still expect one SDK-envelope decode. Only
@@ -424,7 +427,7 @@ export function SpanDetailPanel({
   const presentation = getModelSpanPresentation(span)
   const decisionInfo = resolveDecisionSpanInfo(attrs)
   const mcpInfo = resolveMcpSpanInfo(attrs)
-  const skillDetails = resolveSkillSpanDetail(span, traceSpans)
+  const skillDetails = resolveSkillCardDetail(span, traceSpans)
   const skillInfo = skillDetails?.info
   const noStandaloneSkillResult =
     enhanced &&
@@ -503,7 +506,7 @@ export function SpanDetailPanel({
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome = skillInfo
+    const outcome = skillInfo && !skillDetails.association
       ? resolveSkillReadEvidence(span).call
       : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit

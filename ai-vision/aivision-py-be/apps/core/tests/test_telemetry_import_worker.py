@@ -26,6 +26,7 @@ from apps.core.models import (
     Agent,
     AgentTypeConfig,
     DataSource,
+    PlatformConfig,
     Space,
     SpaceOperationLog,
     TelemetryImportJob,
@@ -1927,6 +1928,14 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.job.report_summary = {"execution_outcome": State.COMPLETED}
         self.job.save()
         self.add_unchanged_trace(self.job)
+        deferred = self.create_job(
+            state=State.CLOSED,
+            closed_at=self.job.closed_at,
+            finished_at=self.job.finished_at,
+            credentials_ciphertext="",
+            report_summary=self.job.report_summary,
+        )
+        self.add_unchanged_trace(deferred)
         later = self.create_job(
             state=State.CLOSED,
             closed_at=now - timedelta(days=29),
@@ -1940,6 +1949,7 @@ class RetentionReportTests(JobFixtures, TestCase):
             closed_at=self.job.closed_at
         )
         with (
+            patch.object(worker, "MAX_RETENTION_SNAPSHOT_ATTEMPTS", 1),
             patch.object(
                 worker, "persist_closed_report", side_effect=OperationalError
             ) as persist,
@@ -1955,6 +1965,11 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.assertEqual(later.journal_pruned_at, now)
         self.assertFalse(later.traces.exists())
 
+        # Pruning a ready job must not move the cursor past the skipped snapshot.
+        self.assertEqual(deferred.traces.count(), 1)
+        self.assertTrue(worker.sweep_retention(now))
+        self.assert_frozen_report(deferred)
+        self.assertEqual(deferred.journal_pruned_at, now)
         with patch.object(
             worker, "persist_closed_report", wraps=worker.persist_closed_report
         ) as persist:
@@ -1966,6 +1981,61 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.assertEqual(
             self.job.report_summary["compact_report"]["delivery"]["already_present"], 1
         )
+
+    def test_retention_rotates_past_failed_snapshots_and_wraps_after_recovery(self):
+        now = timezone.now()
+        jobs = [
+            self.create_job(
+                state=State.CLOSED,
+                closed_at=now - timedelta(days=31),
+                finished_at=now - timedelta(days=38),
+                credentials_ciphertext="",
+                report_summary={"execution_outcome": State.COMPLETED},
+            )
+            for _ in range(9)
+        ]
+        for job in jobs:
+            self.add_unchanged_trace(job)
+        failed = [job.pk for job in jobs[:-1]]
+        attempts = []
+        persist = worker.persist_closed_report
+
+        def fail_first_eight(job_id):
+            attempts.append(job_id)
+            if job_id in failed:
+                raise OperationalError
+            return persist(job_id)
+
+        with patch.object(
+            worker, "persist_closed_report", side_effect=fail_first_eight
+        ):
+            with self.assertLogs(worker.logger, level="WARNING"):
+                self.assertFalse(worker.sweep_retention(now))
+            self.assertEqual(attempts, failed)
+            lock = PlatformConfig.objects.get(platform_code=worker.CLAIM_LOCK)
+            self.assertEqual(lock.config["retention_prune_after_pk"], failed[-1])
+            lock.config["other"] = "preserved"
+            lock.save(update_fields=["config"])
+            self.assertTrue(worker.sweep_retention(now))
+            self.assertEqual(attempts, [job.pk for job in jobs])
+
+        lock.refresh_from_db()
+        self.assertEqual(lock.config["other"], "preserved")
+        self.assertEqual(lock.config["retention_prune_after_pk"], jobs[-1].pk)
+        self.assert_frozen_report(jobs[-1])
+        self.assertEqual(jobs[-1].journal_pruned_at, now)
+        self.assertFalse(jobs[-1].traces.exists())
+        for job in jobs[:-1]:
+            job.refresh_from_db()
+            self.assertIsNone(job.journal_pruned_at)
+            self.assertNotIn("compact_report", job.report_summary)
+            self.assertEqual(job.traces.count(), 1)
+        for job in jobs[:-1]:
+            self.assertTrue(worker.sweep_retention(now))
+            self.assert_frozen_report(job)
+            self.assertEqual(job.journal_pruned_at, now)
+            self.assertFalse(job.traces.exists())
+        self.assertFalse(worker.sweep_retention(now))
 
     def test_auto_close_erases_credentials_even_if_snapshot_persistence_fails(self):
         now = timezone.now()
@@ -2085,6 +2155,70 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
         start = timezone.now()
         self.wall_clock = lambda: start + timedelta(seconds=self.clock.now())
         return dataset, server, credentials
+
+    def test_replays_include_earlier_child_before_history_origin(self):
+        start = self.job.window_from.replace(hour=8, minute=0, second=0, microsecond=0)
+        self.job.window_from = start
+        dataset, _, _ = self.start_source(observations=2)
+        self.enterContext(
+            self.settings(AIVISION_NATIVE_TRACE_HISTORY_START=start.isoformat())
+        )
+        self.job.window_to = start + timedelta(hours=2)
+        self.job.save(update_fields=["window_to"])
+        root = (start + timedelta(hours=1)).isoformat()
+        child = (start - timedelta(hours=1)).isoformat()
+        dataset.traces[0]["timestamp"] = root
+        dataset.observations[0].update(startTime=root, endTime=root)
+        dataset.observations[1].update(startTime=child, endTime=child)
+        provider = StoredTraceProvider(self.job, self.clock)
+        events = []
+        provider.read_fault = lambda: events.append("read")
+        provider.count_fault = lambda: events.append("count")
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append("write")
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(LangfuseImportAdapter(), provider=provider, now=self.wall_clock)
+        first = self.job
+        trace = first.traces.get()
+        self.assertEqual(trace.delivery_state, Delivery.VERIFIED)
+        self.assertEqual(trace.expected_span_count, 2)
+        bounds = (timestamp_ns(child), timestamp_ns(root))
+        self.assertEqual((trace.observed_start_ns, trace.observed_end_ns), bounds)
+        dataset.observations.pop()
+        for name in ("span-0", "renamed"):
+            with self.subTest(name=name):
+                events.clear()
+                dataset.observations[0]["name"] = name
+                self.job = provider.job = self.create_job(
+                    source_host=first.source_host,
+                    source_project_id=first.source_project_id,
+                    source_namespace=first.source_namespace,
+                    source_config=first.source_config,
+                    credentials_ciphertext=first.credentials_ciphertext,
+                    window_from=start,
+                    window_to=first.window_to,
+                )
+                self.run_job(
+                    LangfuseImportAdapter(), provider=provider, now=self.wall_clock
+                )
+                trace = self.job.traces.get()
+                self.assertEqual(trace.delivery_state, Delivery.VERIFY_MISMATCH)
+                self.assertEqual(trace.error_category, "unexpected_span_ids")
+                self.assertIsNone(trace.verified_at)
+                self.assertEqual(trace.expected_span_count, 1)
+                self.assertEqual(
+                    (trace.observed_start_ns, trace.observed_end_ns), bounds
+                )
+                self.assertEqual(events, ["read", "count", "write", "read", "count"])
+                self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+                self.assertEqual(
+                    self.job.report_summary["delivery_breakdown"],
+                    {Delivery.VERIFY_MISMATCH: 1},
+                )
 
     def test_low_rate_observations_and_scores_complete_across_lease_periods(self):
         _, server, _ = self.start_source(observations=1300, scores=1300)
@@ -2337,7 +2471,10 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         return trace
 
     def assert_narrower_replay_is_mismatched(self, *, update=False):
+        first = self.job
         self.queue_replay(MultiSpanAdapter(count=2, span_spacing_ns=3_600_000_000_000))
+        # After journal pruning, only the outside-window inventory can find the extra Span.
+        first.traces.all().delete()
         events = []
         self.provider.read_fault = lambda: events.append("read")
         forward = self.forward.side_effect
@@ -2380,6 +2517,49 @@ class ProductionReadbackTests(JobFixtures, TestCase):
 
     def test_narrower_updated_replay_cannot_be_verified(self):
         self.assert_narrower_replay_is_mismatched(update=True)
+
+    def test_cancel_readback_includes_frozen_bounds_after_inconclusive_import(self):
+        first = self.job
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=first.window_from.isoformat()
+            )
+        )
+        events = []
+        self.provider.read_fault = lambda: events.append("read")
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append("write")
+            self.provider.store(payload)
+            if self.job == first:
+                self.provider.count_trace_spans = None
+            else:
+                self.clock.sleep(5)
+                transition_job(self.space, self.user, self.job.uuid, "cancel")
+            return response()
+
+        self.forward.side_effect = forward
+        # The old write is invisible until after the replay dispatch. Its only
+        # recorded bounds are the frozen expectation from the first job.
+        self.provider.visibility_delay = 5
+        self.run_job(MultiSpanAdapter(count=2, span_spacing_ns=-3_600_000_000_000))
+        prior = self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "full_inventory_unavailable"
+        )
+        self.assertIsNone(prior.observed_start_ns)
+        del self.provider.count_trace_spans
+        self.job = self.provider.job = self.create_job(
+            window_from=first.window_from, window_to=first.window_to
+        )
+        self.run_job(MultiSpanAdapter(count=1))
+        self.assertEqual(events, ["read", "write", "read"] * 2)
+        trace = self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "unexpected_span_ids"
+        )
+        self.assertIsNone(trace.verified_at)
+        self.assertEqual(trace.observed_start_ns, prior.expected_start_ns)
+        self.assertEqual(self.job.state, State.CANCELLED)
+        self.assertEqual(self.job.credentials_ciphertext, "")
 
     def test_unavailable_inventory_keeps_replay_unverified(self):
         adapter = MultiSpanAdapter(count=1)
@@ -2455,6 +2635,67 @@ class ProductionReadbackTests(JobFixtures, TestCase):
 
         self.provider.read_fault = record_read
         self.provider.count_fault = record_count
+
+    @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="2021-01-01T00:00:00Z")
+    def assert_slow_inventory_rechecks_before_retry(self, *, fail_refetch):
+        start = timezone.now()
+        events = []
+        adapter = MultiSpanAdapter(count=1)
+        fetch = adapter.fetch_and_build_trace
+        self.provider.visibility_delay = 5
+        self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
+
+        def fetch_trace(*args, **kwargs):
+            if fail_refetch and source.call_count > 1:
+                raise SourceFetchError("source_timeout")
+            events.append(("fetch", self.clock.now()))
+            return fetch(*args, **kwargs)
+
+        def slow_count():
+            events.append(("count", self.clock.now()))
+            self.clock.sleep(2)
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append(("write", self.clock.now()))
+            self.provider.store(payload)
+            self.provider.count_fault = slow_count
+            return response()
+
+        self.forward.side_effect = forward
+        with patch.object(
+            adapter, "fetch_and_build_trace", side_effect=fetch_trace
+        ) as source:
+            self.run_job(
+                adapter, now=lambda: start + timedelta(seconds=self.clock.now())
+            )
+        trace = self.assert_trace_report(Delivery.VERIFIED)
+        self.assertEqual(trace.attempts, 1)
+        self.assertIsNotNone(trace.verified_at)
+        source.assert_called_once()
+        self.forward.assert_called_once()
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.counters.get("trace_retries", 0), 0)
+        self.assertEqual(
+            self.job.heartbeat_at, start + timedelta(seconds=self.clock.now())
+        )
+        self.assertEqual(self.job.lease_owner, "")
+        self.assertEqual(
+            events[:4], [("fetch", 0), ("read", 0), ("write", 0), ("read", 0)]
+        )
+        actions = [action for action, _ in events[4:]]
+        scan_size = actions.index("read")
+        self.assertEqual(
+            actions, ["count"] * scan_size + ["read"] + ["count"] * scan_size
+        )
+        second_read = events[4 + scan_size][1]
+        self.assertEqual(second_read, 2 * scan_size)
+        self.assertGreater(second_read, worker.LEASE_DURATION.total_seconds())
+
+    def test_slow_inventory_rechecks_visible_write_before_retry(self):
+        self.assert_slow_inventory_rechecks_before_retry(fail_refetch=False)
+
+    def test_slow_inventory_rechecks_visible_write_before_source_failure(self):
+        self.assert_slow_inventory_rechecks_before_retry(fail_refetch=True)
 
     def test_full_inventory_recovery_renews_the_lease_across_windows(self):
         engine, events = self.setup_long_inventory()

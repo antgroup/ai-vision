@@ -323,3 +323,10 @@ export function spanKindLabel(kind: string | undefined): string {
   }
   return map[normalized] ?? normalized
 }
+export function isCodexEntry(name: unknown, product: unknown): boolean {
+  return isGenericAgentEntry(name) && product === "Codex"
+}
+
+export function isGenericAgentEntry(name: unknown): boolean {
+  return name === "enter_ai_application_system"
+}

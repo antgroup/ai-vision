@@ -326,7 +326,7 @@ function McpServerDrawerContent({
                   scan.truncated
                     ? "labs.mcp.topic.scanPartial"
                     : "labs.mcp.topic.scanComplete",
-                  { scanned: scan.scanned, total: scan.availableTraces }
+                  { scanned: scan.scanned, traces: scan.availableTraces }
                 )}
               </span>
             ) : null}
@@ -896,8 +896,16 @@ function RecentCalls({
       status,
       sort,
     ],
-    queryFn: () =>
-      listMcpCallHistory(queryParams!, serverId, page, status, sort),
+    queryFn: ({ signal }) =>
+      listMcpCallHistory(
+        queryParams!,
+        serverId,
+        page,
+        status,
+        sort,
+        undefined,
+        signal
+      ),
     enabled: canFetchHistory,
     retry: false,
   })

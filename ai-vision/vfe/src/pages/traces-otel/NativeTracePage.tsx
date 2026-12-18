@@ -86,6 +86,7 @@ import {
   extractMessageContent,
   isVisibleTraceTag,
   parseTags,
+  isGenericAgentEntry,
 } from "@/components/traces-otel/format"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
 import { NativeSessionDetailPanel } from "@/components/traces-otel/NativeSessionDetailPanel"
@@ -2452,6 +2453,7 @@ export default function NativeTracePage({
                             trace={trace}
                             io={io}
                             markerLabels={markerLabels}
+                            agentProduct={agentProduct}
                             onOpenSession={
                               showSessionColumn
                                 ? (sessionId) =>
@@ -2929,6 +2931,7 @@ function TraceRow({
   trace,
   io,
   markerLabels,
+  agentProduct,
   sortField,
   isSelected,
   onClick,
@@ -2943,6 +2946,7 @@ function TraceRow({
   trace: NativeTraceListItem
   io?: NativeListIO
   markerLabels: MarkerLabels
+  agentProduct?: string
   sortField: SortField
   isSelected: boolean
   onClick: () => void
@@ -3034,7 +3038,12 @@ function TraceRow({
             )}
             title={trace.name || traceId}
           >
-            {trace.name || traceId?.slice(0, 16) || "-"}
+            {agentProduct && traceId && isGenericAgentEntry(trace.name)
+              ? t("traceLabels.agentTask", {
+                  agent: agentProduct,
+                  id: traceId.slice(0, 8),
+                })
+              : trace.name || traceId?.slice(0, 16) || "-"}
           </span>
           {isError && (
             <span className="shrink-0 rounded bg-destructive/10 px-1 text-xs font-medium text-destructive">

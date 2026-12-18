@@ -82,13 +82,26 @@ export function metricDefinitionsFromSpec(
   return metrics.length > 0 ? metrics : [createDefaultMetricDefinitionDraft()]
 }
 
+export const METRIC_FIELD_LIMIT = 512
+
+export function isMetricFieldTooLong(value: string): boolean {
+  // Count Unicode code points like Python's len(), including non-BMP characters.
+  return Array.from(value).length > METRIC_FIELD_LIMIT
+}
+
 export function areMetricDefinitionsValid(
-  metrics: MetricDefinitionDraft[]
+  metrics: MetricDefinitionDraft[],
+  mode: "llm" | "rule" = "rule"
 ): boolean {
   const names = metrics.map((metric) => metric.name.trim())
   return (
     names.length > 0 &&
     names.every(Boolean) &&
+    (mode !== "llm" ||
+      metrics.every(
+        ({ name, desc }) =>
+          !isMetricFieldTooLong(name) && !isMetricFieldTooLong(desc)
+      )) &&
     new Set(names).size === names.length
   )
 }

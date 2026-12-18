@@ -1086,7 +1086,9 @@ test("outline disposal releases node and preview caches without disrupting anoth
           ...options,
           enabled: node && options.enabled,
         })
-        return node || options.queryKey.includes("small-preview")
+        return node ||
+          !options.enabled ||
+          options.queryKey.includes("small-preview")
           ? result
           : { data: { code: 0, data: outline }, dataUpdatedAt: generation }
       },

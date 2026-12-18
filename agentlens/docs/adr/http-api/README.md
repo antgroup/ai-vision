@@ -23,6 +23,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 |---|---|---|
 | Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
 | Diagnoser → HTTP API | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
+| Diagnoser → HTTP API | [diagnoser/custom-prompt-stages@20261208-1751](../diagnoser/custom-prompt-stages.md#diagnoser-custom-prompt-stages20261208-1751) | Custom LLM prompt stages |
 | Diagnoser → HTTP API | [diagnoser/directory@20261208-1751](../diagnoser/directory.md#diagnoser-directory20261208-1751) | Directory paths and management status |
 | Diagnoser → HTTP API | [diagnoser/directory@20261209-1543](../diagnoser/directory.md#diagnoser-directory20261209-1543) | Use the category string for the diagnoser directory |
 | Diagnoser → HTTP API | [diagnoser/directory@20261210-1120](../diagnoser/directory.md#diagnoser-directory20261210-1120) | Preserve scoring categories when editing directories |

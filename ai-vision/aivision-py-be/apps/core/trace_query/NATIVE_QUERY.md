@@ -97,7 +97,7 @@ does not promise that every physical column is publicly queryable.
   previews (`native-session-preview-v2`) use the first Trace's input and the
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Stored summaries use projection semantics
-  `native-trace-summary-v28-responses-final-output`; older projection contexts are
+  `native-trace-summary-v29-pilot-semantics`; older projection contexts are
   invalidated and rebuilt. The public Langfuse v1 facade and observation IO
   remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
@@ -328,7 +328,7 @@ a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
 redaction; root evidence and primary-agent IO advance the projection context
-to `native-trace-summary-v28-responses-final-output`, so managed maintenance
+to `native-trace-summary-v29-pilot-semantics`, so managed maintenance
 rebuilds older summaries before reuse.
 
 Prepared list pages and facets share an identity bound to media visibility.

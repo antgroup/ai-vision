@@ -570,8 +570,14 @@ function queryTraceUi(
         getQueryData: () => undefined,
         removeQueries: () => {},
       }),
-      useQuery: ({ queryKey }: { queryKey: unknown[] }) =>
-        queryKey[0] === "nativeTraceDetail"
+      useQuery: ({
+        queryKey,
+        enabled,
+      }: {
+        queryKey: unknown[]
+        enabled?: boolean
+      }) =>
+        queryKey[0] === "nativeTraceDetail" && enabled !== false
           ? {
               data: response
                 ? { code: 0, message: "success", data: response }
@@ -632,6 +638,62 @@ const canonical = {
   environment: null,
   outputState: "unknown",
 }
+
+test("outline preview shows only backend-confirmed terminal output", () => {
+  const root = evidenceSpan("root", {
+    parent_span_id: undefined,
+    attributes: {},
+  })
+  const agent = evidenceSpan("agent", {
+    parent_span_id: "root",
+    name: "invoke_agent Codex",
+    attributes: {
+      "gen_ai.span.kind": "AGENT",
+      "gen_ai.output.messages": [
+        { role: "assistant", content: "Confirmed answer" },
+      ],
+    },
+  })
+  const outlinePreview = (semantics: Record<string, unknown>) => {
+    const tree = queryTraceUi({
+      traceId: "trace",
+      view: "outline",
+      spans: [root, agent],
+      meta: { complete: true, expectedSpanCount: 2 },
+      semantics: semantics as NonNullable<
+        NativeTraceDetailResponse["semantics"]
+      >,
+    })
+    const node = uiElements(tree, "TracePreview")[0]
+    return (node.type as Component)(node.props)
+  }
+  const confirmed = outlinePreview({
+    ...canonical,
+    output: "Confirmed answer",
+    outputState: "available",
+    ioSources: {
+      output: { spanId: "agent", rule: "pilot_assistant_message" },
+    },
+  })
+  const overview = uiElements(confirmed, "TraceOverviewValue")[0]
+  assert.equal(overview.props.value, "Confirmed answer")
+  assert.equal(typeof overview.props.onViewSource, "function")
+
+  const unconfirmed = outlinePreview({
+    ...canonical,
+    output: null,
+    outputState: "unknown",
+  })
+  assert.equal(uiElements(unconfirmed, "TraceOverviewValue").length, 0)
+
+  const cancelled = outlinePreview({
+    ...canonical,
+    output: null,
+    outputState: "cancelled",
+    ioSources: { output: null },
+  })
+  assert.equal(uiElements(cancelled, "TraceOverviewValue").length, 0)
+})
 
 test("trace preview validator rejects missing, malformed, or unprovenanced sources", () => {
   const valid = {

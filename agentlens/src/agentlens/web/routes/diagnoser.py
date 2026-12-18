@@ -52,7 +52,7 @@ from agentlens.domain.diagnosis_record import (
 from agentlens.domain.enums import DatasetType, DiagnoserMode, DiagnoserType, Verdict
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.llm_options import llm_runtime_options
-from agentlens.domain.metric_definition import metric_definitions
+from agentlens.domain.metric_definition import METRIC_FIELD_MAX_LENGTH, metric_definitions
 from agentlens.domain.sandbox import SandboxError, SandboxExecutionContext, validate_sandbox_policy
 from agentlens.domain.scope import SHARED_SPACE_UUIDS, is_concrete_scope, visible_space_uuids
 from agentlens.domain.secrets import redact_spec
@@ -74,6 +74,7 @@ from agentlens.service.datasource.trace import Trace
 from agentlens.service.datasource.variables import (
     available_image_vars_for,
     available_vars_for,
+    is_unsupported_trace_subpath,
     resolve_prompt_vars,
 )
 from agentlens.service.diagnoser_deletion import delete_diagnoser as delete_diagnoser_with_bindings
@@ -129,10 +130,17 @@ def _prompt_var_root(expression: str) -> str | None:
     return match.group(1) if match else ""
 
 
-def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
+def _validate_prompt_vars(
+    prompt: str, runtime_type: str = "other", *, system_prompt: bool = False
+) -> None:
     """校验 prompt 里的 {{var}} 变量名在该 runtime_type 投影器的可用变量集内。"""
     available = available_vars_for(runtime_type)
     for _, _, expression in iter_template_expressions(prompt):
+        if system_prompt and is_unsupported_trace_subpath(expression):
+            raise Validation(
+                "system_prompt requires whole Trace fields for trace_id, runtime_type, "
+                "source_type and source_meta"
+            )
         root = _prompt_var_root(expression)
         if root is not None and root not in available:
             raise Validation(
@@ -197,8 +205,28 @@ def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
     """Validate custom LLM fields beyond the shared metrics contract."""
     if not spec.get("prompt"):
         raise Validation("custom LLM diagnoser spec 缺必填字段：prompt")
-    _validate_prompt_vars(spec.get("prompt", ""), runtime_type)
+    if not isinstance(spec["prompt"], str):
+        raise Validation("prompt must be text")
+    _validate_prompt_vars(spec["prompt"], runtime_type)
+    if "classification_enabled" in spec and not isinstance(spec["classification_enabled"], bool):
+        raise Validation("classification_enabled must be boolean")
     normalized = dict(spec)
+    if not normalized.get("classification_enabled"):
+        normalized.pop("classification_system_prompt", None)
+        normalized.pop("classification_user_prompt", None)
+    for key in ("system_prompt", "classification_system_prompt", "classification_user_prompt"):
+        template = normalized.get(key)
+        if template is not None:
+            if not isinstance(template, str):
+                raise Validation(f"{key} must be text")
+            _validate_prompt_vars(template, runtime_type, system_prompt=key == "system_prompt")
+    if (
+        spec.get("classification_enabled")
+        and not (spec.get("classification_user_prompt") or "").strip()
+    ):
+        raise Validation("Attribution requires a user prompt")
+    if spec.get("logprobs") is not None and not isinstance(spec["logprobs"], bool):
+        raise Validation("logprobs must be boolean or null")
     _validate_image_vars(normalized, runtime_type)
     return normalized
 
@@ -266,6 +294,17 @@ def _validate_executor_spec(
     """
     normalized = dict(spec or {})
     _reject_rule_source(normalized)
+    if not (diagnoser_type == DiagnoserType.CUSTOM and mode == DiagnoserMode.LLM) and any(
+        key in normalized
+        for key in (
+            "system_prompt",
+            "classification_enabled",
+            "classification_user_prompt",
+            "classification_system_prompt",
+            "logprobs",
+        )
+    ):
+        raise Validation("Custom LLM settings require a custom LLM diagnoser")
     _validate_directory_metadata(normalized, previous_spec)
     if "sandbox" in normalized:
         if diagnoser_type != DiagnoserType.CUSTOM or mode != DiagnoserMode.RULE:
@@ -328,6 +367,13 @@ def _validate_executor_spec(
             raise Validation(str(exc)) from exc
     _validate_metric_shape(normalized, executor)
     normalized["metrics"] = [definition.to_dict() for definition in metric_definitions(normalized)]
+    if executor == "llm_custom":
+        for metric in normalized["metrics"]:
+            for field in ("name", "desc"):
+                if len(metric[field]) > METRIC_FIELD_MAX_LENGTH:
+                    raise Validation(
+                        f"metrics.{field} must not exceed {METRIC_FIELD_MAX_LENGTH} characters"
+                    )
     if executor in _LLM_EXECUTORS:
         prompt = normalized.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
@@ -622,6 +668,7 @@ def update_diagnoser(
     elif "name" in fields and fields["name"] is None:
         raise Validation("diagnoser name must not be null")
     modifier = fields.pop("modifier", None)
+    next_spec = fields.get("spec")
     if "spec_patch" in fields:
         patch = fields.pop("spec_patch")
         if not isinstance(patch, dict) or "spec" in fields:
@@ -629,14 +676,22 @@ def update_diagnoser(
         if existing.type != DiagnoserType.CUSTOM or is_copied_rule_spec(existing.spec):
             raise Validation("spec_patch requires a custom LLM or Python Rule")
         _reject_rule_source(patch)
-        _validate_management_status(patch)
-        if patch:
-            merged = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
-            merged.update(patch)
-            if patch.get("model_connection_uuid", "") is None:
-                merged.pop("model_connection_uuid", None)
+        if (
+            patch
+            and existing.mode == DiagnoserMode.LLM
+            and patch.keys() <= {"status", "category_path"}
+        ):
+            # Keep legacy definitions manageable without rewriting their execution fields.
+            _validate_directory_metadata(patch)
+            merged = dict(existing.spec)
+            _apply_directory_fields(merged, patch)
             fields["spec"] = merged
-    next_spec = fields.get("spec")
+        elif patch:
+            _validate_management_status(patch)
+            next_spec = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
+            next_spec.update(patch)
+            if patch.get("model_connection_uuid", "") is None:
+                next_spec.pop("model_connection_uuid", None)
     copied_rule = is_copied_rule_spec(existing.spec)
     if copied_rule:
         fields.pop("version", None)
@@ -1388,7 +1443,7 @@ def _sample_custom_input(rows: list[dict[str, Any]], runtime_type: str) -> dict[
             source_type=DatasetType.SIGNOZ,
         )
     )
-    return trace.to_python_value()
+    return {**trace.to_python_value(), "source_type": DatasetType.SIGNOZ.value}
 
 
 def _sample_trace_query_spec(
@@ -1750,7 +1805,7 @@ def llm_trial(
             _trial_failure(spec, ExecutorFailure("model_unavailable", "模型配置不完整"))
         )
     executor = ExecutorRegistry.create("llm", executor_name, runtime_spec)
-    if trusted_core:
+    if trusted_core or spec.get("classification_enabled"):
         from agentlens.infra.llm_judge.attempts import TrialAttempts
 
         attempts = TrialAttempts()
