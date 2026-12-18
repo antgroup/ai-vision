@@ -84,8 +84,10 @@ relationships. It builds the chart table from the same sample of up to 100
 rows submitted with the question, including uncited records that match the
 requested filters. A scatter plot requires both measurements on each record.
 
-In trace detail, “Compare the latency of cache.lookup and github.search
-tools only” limits the table to calls of those tools before chart selection.
+In trace detail, “Compare the latency of Read and Bash only” and “Compare
+the latency of cache.lookup and Bash tools only” match complete tool names
+with or without quotes. Chart selection and rendering use the same matching
+calls, including repeated calls to either tool.
 “Compare the latency of all tools” includes other measured tools in the
 sample. If a requested subset cannot be identified reliably, the assistant
 can still show the measured citations. Matching happens in the browser and
@@ -109,9 +111,10 @@ aggregate workflow described below.
 
 Missing measurements and empty time buckets are omitted. Measured zeros
 are preserved. Nested spans can overlap, so token totals across spans are
-unavailable. When parent and child spans both report tokens or the sampled
-ancestry is incomplete, a pie or treemap recommendation displays columns
-with each reported value. Model names stay local during chart selection.
+unavailable. When an ancestor and descendant both report tokens, or a
+declared parent is missing from the trace or sample, a pie or treemap
+recommendation displays columns with each reported value. Independent
+siblings can still show shares. Model names stay local during chart selection.
 Only opaque keys, status codes or UTC buckets identify rows in the table.
 
 With at least two result points, `ava.recommend()` may issue two additional

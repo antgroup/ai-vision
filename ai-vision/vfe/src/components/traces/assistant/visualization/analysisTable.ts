@@ -69,44 +69,69 @@ const relationship =
 const aggregate =
   /\b(?:by|per|each|daily|hourly|average|mean|p\d+|total|grouped)\b|按|分组|平均|总计|合計|ごと|別/i
 
-type ToolEvidence = Pick<EvidenceRow, "tool" | "name">
+type ChartEvidence = Pick<EvidenceRow, "tool" | "name"> &
+  Partial<Pick<EvidenceRow, "parentId">>
 
-// Resolve only quoted names or complete identifiers. Never interpret a tool
-// name as a pattern, or expand a partially recognized list to every tool.
+// Resolve complete names against the sampled calls. Never interpret telemetry
+// as a pattern, or expand a partially recognized list to every tool.
 function requestedTools(
   question: string,
   sample: Row[],
   explicit: boolean,
-  evidence?: ToolEvidence[]
+  evidence?: ChartEvidence[]
 ) {
-  const identifier =
-    /[`"'“「]([^`"'”」]+)[`"'”」]|[a-zA-Z0-9]+(?:[_.:/-]+[a-zA-Z0-9]+)+/g
-  const names = new Set(
-    Array.from(question.matchAll(identifier), (m) => m[1] ?? m[0])
-  )
   const tools = sample.filter((row) => row.call_type === "tool")
-  if (!names.size) {
-    if (!explicit) return sample
-    const all = /\ball tools?\b|所有工具|全部工具|すべてのツール|全ツール/i
+  if (!tools.length && !explicit) return sample
+  if (
+    /\ball tools?\b|所有工具|全部工具|すべてのツール|全ツール/i.test(question)
+  )
+    return tools
+  const nameOf = (row: Row) => {
+    const local = evidence?.[row.ref - 1]
+    return (local?.tool ?? local?.name ?? row.name).trim()
+  }
+  const available = new Set(tools.map(nameOf))
+  const identifier =
+    /[`"'“「]([^`"'”」]+)[`"'”」]|\w+(?:[.:/-]+\w+)*|[,，、&和与と]/g
+  const names = new Set<string>()
+  const words = Array.from(question.matchAll(identifier), ([word, quoted]) => {
+    if (quoted || /[_.:/-]/.test(word)) names.add(quoted ?? word)
+    return quoted ?? word
+  })
+  // A plain name can also be ordinary prose. Match it in a list or beside
+  // a tool qualifier, never as part of a longer identifier.
+  const join = /^(?:and|or|vs|versus|[&和与と])$/i
+  const qualifier = /^(?:only|tools?|[,，、])$/i
+  for (const [i, word] of words.entries()) {
+    const previous = words[i - 1]
+    const next = words[i + 1]
+    if (
+      available.has(word) &&
+      (qualifier.test(previous) || qualifier.test(next))
+    )
+      names.add(word)
+    if (!join.test(word) || !previous || !next) continue
+    if (available.has(previous) || available.has(next)) {
+      names.add(previous)
+      names.add(next)
+    }
+  }
+  const selected = tools.filter((row) => names.has(nameOf(row)))
+  if (!selected.length) {
+    if (!explicit)
+      return /\bonly\b|仅|だけ|のみ/i.test(question) &&
+        words.some((word) => join.test(word))
+        ? null
+        : sample
     const subset =
       /\b(?:only|just|these|those|selected|specific|named|between|first|last|two)\b|仅|只|指定|这些|这两|だけ|のみ|選択|この/i
     const aliases =
       /\b(?:and|vs|versus) \w+ tools?\b|\b(?:of|for) (?:the )?(?!successful\b|failed\b)\w+ (?:tools?|and|vs|versus)\b/i
-    return !all.test(question) &&
-      (subset.test(question) || aliases.test(question))
+    return names.size || subset.test(question) || aliases.test(question)
       ? null
       : tools
   }
-  const found = new Set<string>()
-  const selected = tools.filter((row) => {
-    const local = evidence?.[row.ref - 1]
-    const name = (local?.tool ?? local?.name ?? row.name).trim()
-    if (!names.has(name)) return false
-    found.add(name)
-    return true
-  })
-  if (!explicit && !found.size) return sample
-  return found.size === names.size ? selected : null
+  return [...names].every((name) => available.has(name)) ? selected : null
 }
 
 // Django returns text and a support flag. Infer only explicit record-level
@@ -117,7 +142,7 @@ export function buildModelCharts(
   scope: Scope,
   refs: number[],
   input?: unknown,
-  evidence?: ToolEvidence[]
+  evidence?: ChartEvidence[]
 ) {
   const topic = localTopic(question, scope)
   const callType = requestedCallType(question)
@@ -132,7 +157,7 @@ export function buildModelCharts(
   const provided =
     input === undefined
       ? undefined
-      : buildAnalysisTable(input, population, scope)
+      : buildAnalysisTable(input, population, scope, evidence)
   if (input !== undefined && !provided) return { analysis: undefined }
   if (
     (topic !== "tokens" && topic !== "latency") ||
@@ -156,7 +181,12 @@ export function buildModelCharts(
   })
   const table =
     provided ??
-    buildAnalysisTable({ dimension: "record", metric }, matching, scope)
+    buildAnalysisTable(
+      { dimension: "record", metric },
+      matching,
+      scope,
+      evidence
+    )
   const infer =
     !requestedRefs(question, scope).size &&
     !aggregate.test(question) &&
@@ -203,7 +233,8 @@ function groupKey(dimension: GroupPlan["dimension"], row: Row) {
 export function buildAnalysisTable(
   input: unknown,
   sample: Row[],
-  scope: Scope
+  scope: Scope,
+  evidence?: ChartEvidence[]
 ): AnalysisTable | undefined {
   const parsed = plan.safeParse(input)
   if (!parsed.success) return
@@ -239,7 +270,12 @@ export function buildAnalysisTable(
     if (scope === "spans" && metric === "tokens") {
       // A parent can include a child's tokens. A sparse or filtered sample
       // may omit intermediate spans, so only trust complete ancestor chains.
-      const parents = new Map(sample.map((r) => [r.ref, r.parent_ref]))
+      const parents = new Map<number, number | null>()
+      for (const { ref, parent_ref } of sample) {
+        // The request uses null for both roots and parents missing from the trace.
+        if (parent_ref === null && evidence?.[ref - 1]?.parentId) continue
+        parents.set(ref, parent_ref)
+      }
       const reporters = new Set(
         rows.flatMap((r) => (r.tokens === null ? [] : [r.ref]))
       )

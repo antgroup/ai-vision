@@ -1,4 +1,9 @@
 import {
+  analyze,
+  modelRows,
+} from "../src/components/traces/assistant/analysis.ts"
+import { nativeSpans } from "../src/components/traces/assistant/evidence.ts"
+import {
   buildAnalysisTable,
   buildModelCharts,
 } from "../src/components/traces/assistant/visualization/analysisTable.ts"
@@ -463,6 +468,83 @@ test("a named comparison keeps sparse references and an ambiguous subset falls b
       { key: "r3", value: 300 },
       { key: "r1", value: 100 },
     ])
+  }
+})
+
+test("plain tool names use complete local labels and keep every matching call", () => {
+  const evidence = ["Read", "ReadFile", "Bash", "Read", "bar"].map((tool) => ({
+    name: "execute_tool",
+    tool,
+  }))
+  const sample = evidence.map(({ name }, i) =>
+    row(i + 1, { name, call_type: "tool", duration_ms: 100 * i })
+  )
+  const compare = (names: string) =>
+    buildModelCharts(
+      `Compare the latency of ${names} only. Show a bar chart.`,
+      sample,
+      "spans",
+      [1, 3],
+      { dimension: "record", metric: "durationMs" },
+      evidence
+    )
+  for (const names of ["Read and Bash", 'Read and "Bash"', '"Read" vs Bash']) {
+    assert.deepEqual(compare(names).analysis?.data, [
+      { key: "r1", value: 0 },
+      { key: "r3", value: 200 },
+      { key: "r4", value: 300 },
+    ])
+  }
+  for (const names of ["Read and BashExtra", "ReadExtra and BashExtra"]) {
+    const unknown = compare(names)
+    assert.equal(unknown.analysis, undefined)
+    assert.deepEqual(unknown.citationChart?.data, [
+      { key: "r1", value: 0 },
+      { key: "r3", value: 200 },
+    ])
+  }
+})
+
+test("a missing parent in the loaded trace does not turn a token reporter into a root", async () => {
+  const span = (span_id: string, parent_span_id?: string, tokens?: number) => ({
+    trace_id: "trace",
+    span_id,
+    parent_span_id,
+    name: "call",
+    attributes:
+      tokens === undefined ? {} : { "gen_ai.usage.total_tokens": tokens },
+  })
+  const root = span("root", undefined, 100)
+  const wrapper = span("wrapper", "root")
+  const child = span("child", "wrapper", 100)
+  const question = "Compare tokens"
+  for (const { calls, independent } of [
+    { calls: [root, wrapper, child], independent: false },
+    { calls: [root, child], independent: false },
+    {
+      calls: [span("wrapper"), span("sibling", "wrapper", 100), child],
+      independent: true,
+    },
+  ]) {
+    const rows = nativeSpans(calls)
+    const stats = await analyze(rows, new AbortController().signal)
+    const sample = modelRows(rows, stats, question, [], "spans")
+    assert.doesNotMatch(JSON.stringify(sample), /wrapper/)
+    for (const plan of [undefined, { dimension: "record", metric: "tokens" }]) {
+      const { analysis } = buildModelCharts(
+        question,
+        sample,
+        "spans",
+        [],
+        plan,
+        rows
+      )
+      assert.ok(analysis)
+      for (const type of ["pie", "treemap"] as const) {
+        const chart = measuredConfig({ type, data: [] }, analysis)
+        assert.equal(chart?.type, independent ? type : "column")
+      }
+    }
   }
 })
 

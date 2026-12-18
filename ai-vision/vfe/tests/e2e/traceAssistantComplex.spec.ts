@@ -490,13 +490,18 @@ test("late tool errors and requested audio stay discoverable after five unrelate
   expect(fixture.unexpected).toEqual([])
 })
 
-async function recommend(page: Page, type: "column" | "pie", values: number[]) {
+async function recommend(
+  page: Page,
+  type: "bar" | "column" | "pie",
+  values: number[]
+) {
   const data = values.map((value, i) => ({ category: "r" + (i + 1), value }))
-  let calls = 0
+  const prompts: string[] = []
   await page.route(
     "**/spaces/space-a/diagnose/diagnosers/llm/trial",
     (route) => {
-      const reason = ++calls % 2 ? type : JSON.stringify({ type, data })
+      prompts.push(route.request().postDataJSON().test_input.spans[0].request)
+      const reason = prompts.length % 2 ? type : JSON.stringify({ type, data })
       return route.fulfill({
         json: {
           code: 0,
@@ -510,81 +515,139 @@ async function recommend(page: Page, type: "column" | "pie", values: number[]) {
       })
     }
   )
+  return prompts
 }
 
-test("a named tool comparison excludes unrelated calls while all tools includes them", async ({
-  page,
-}, info) => {
-  const tool = { "gen_ai.span.kind": "TOOL" }
-  const { panel, connection, ask } = await openAssistant(
+const horizontal =
+  "only. Show a horizontal bar chart of their durations in milliseconds."
+for (const [scenario, first, second, third, selection, type] of [
+  [
+    "two dotted names",
+    "cache.lookup",
+    "github.search",
+    "unrelated.tool",
+    "cache.lookup and github.search tools only",
+    "column",
+  ],
+  [
+    "plain names",
+    "Read",
+    "Bash",
+    "Write",
+    `Read and Bash ${horizontal}`,
+    "bar",
+  ],
+  [
+    "quoted names",
+    "Read",
+    "Bash",
+    "Write",
+    `"Read" and "Bash" ${horizontal}`,
+    "bar",
+  ],
+  [
+    "mixed names",
+    "cache.lookup",
+    "Bash",
+    "Write",
+    "cache.lookup and Bash tools only",
+    "bar",
+  ],
+] as const) {
+  test(`a named tool comparison excludes unrelated calls for ${scenario}`, async ({
     page,
-    [
-      call("first", undefined, "cache.lookup", 0, 2000, tool),
-      call("second", undefined, "github.search", 10, 110, tool),
-      call("third", undefined, "unrelated.tool", 20, 9020, tool),
-    ],
-    "[1] took 2 seconds and [2] took 100 ms.",
-    "en-US"
-  )
-  await recommend(page, "column", [2000, 100])
-  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
-  const charts = panel.getByTestId("ava-recommended-chart")
-  await ask("Compare the latency of cache.lookup and github.search tools only")
-  const named = charts.first()
-  await expect(named.locator("canvas")).toBeVisible()
-  const pair = [/cache\.lookup.*2\.00s/, /github\.search.*100ms/]
-  await expect(named.getByRole("listitem")).toHaveText(pair)
-  await expect(named).toContainText("2 of 3 records")
-  await named.screenshot({
-    path: info.outputPath("named-tools.png"),
-    animations: "disabled",
+  }, info) => {
+    const tool = { "gen_ai.span.kind": "TOOL" }
+    const { panel, connection, ask } = await openAssistant(
+      page,
+      [
+        call("first", undefined, first, 0, 2000, tool),
+        call("second", undefined, second, 10, 110, tool),
+        call("third", undefined, third, 20, 9020, tool),
+      ],
+      "[1] took 2 seconds and [2] took 100 ms.",
+      "en-US"
+    )
+    const prompts = await recommend(page, type, [2000, 100])
+    await panel
+      .getByTestId("trace-assistant-model")
+      .selectOption(connection.uuid)
+    const charts = panel.getByTestId("ava-recommended-chart")
+    await ask("Compare the latency of " + selection)
+    const named = charts.first()
+    await expect(
+      named.getByTestId("ava-plot-" + type).locator("canvas")
+    ).toBeVisible()
+    // AVA first selects a chart using the row count, then receives the actual rows.
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toMatch(/^Rows: 2$/m)
+    expect(prompts[1]).toContain(
+      JSON.stringify([
+        { key: "r1", value: 2000 },
+        { key: "r2", value: 100 },
+      ])
+    )
+    const pair = [`[1] ${first} · 2.00s`, `[2] ${second} · 100ms`]
+    await expect(named.getByRole("listitem")).toHaveText(pair)
+    await expect(named).toContainText("2 of 3 records")
+    await named.screenshot({
+      path: info.outputPath("named-tools.png"),
+      animations: "disabled",
+    })
+
+    await ask("Compare the latency of all tools")
+    await expect(charts).toHaveCount(2)
+    const all = charts.last()
+    await expect(all.locator("canvas")).toBeVisible()
+    await expect(all.getByRole("listitem")).toHaveText([
+      ...pair,
+      `[3] ${third} · 9.00s`,
+    ])
+    await expect(all).toContainText("3 of 3 records")
   })
+}
 
-  await ask("Compare the latency of all tools")
-  await expect(charts).toHaveCount(2)
-  const all = charts.last()
-  await expect(all.locator("canvas")).toBeVisible()
-  await expect(all.getByRole("listitem")).toHaveText([
-    ...pair,
-    /unrelated\.tool.*9\.00s/,
-  ])
-  await expect(all).toContainText("3 of 3 records")
-})
-
-test("a pie recommendation for overlapping span tokens shows both reported counts as columns", async ({
-  page,
-}, info) => {
-  const usage = { "gen_ai.usage.total_tokens": 100 }
-  const { panel, connection, ask, citations } = await openAssistant(
+for (const parent of ["parent", "missing-wrapper"]) {
+  test(`a pie recommendation for overlapping span tokens shows columns with ${parent}`, async ({
     page,
-    [
-      call("parent", undefined, "agent.run", 0, 2000, usage),
-      call("child", "parent", "llm.call", 100, 500, {
-        ...usage,
-        "gen_ai.span.kind": "LLM",
-      }),
-    ],
-    "The parent [1] includes the 100 tokens of its only child [2].",
-    "en-US"
-  )
-  await recommend(page, "pie", [100, 100])
-  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
-  await ask("Compare token usage in a pie chart")
-  const chart = panel.getByTestId("ava-recommended-chart")
-  await expect(
-    chart.getByTestId("ava-plot-column").locator("canvas")
-  ).toBeVisible()
-  await expect(chart.getByRole("listitem")).toHaveText([
-    /agent\.run.*100/,
-    /llm\.call.*100/,
-  ])
-  await expect(citations).toHaveCount(2)
-  await expect(chart).not.toContainText("%")
-  await chart.screenshot({
-    path: info.outputPath("nested-tokens.png"),
-    animations: "disabled",
+  }, info) => {
+    const usage = { "gen_ai.usage.total_tokens": 100 }
+    const { panel, connection, ask, citations } = await openAssistant(
+      page,
+      [
+        call("parent", undefined, "agent.run", 0, 2000, usage),
+        call("child", parent, "llm.call", 100, 500, {
+          ...usage,
+          "gen_ai.span.kind": "LLM",
+        }),
+      ],
+      "Both [1] and [2] reported 100 tokens.",
+      "en-US"
+    )
+    await recommend(page, "pie", [100, 100])
+    await panel
+      .getByTestId("trace-assistant-model")
+      .selectOption(connection.uuid)
+    await ask("Compare token usage in a pie chart")
+    const chart = panel.getByTestId("ava-recommended-chart")
+    await expect(
+      chart.getByTestId("ava-plot-column").locator("canvas")
+    ).toBeVisible()
+    await expect(chart.getByRole("listitem")).toHaveText([
+      /agent\.run.*100/,
+      /llm\.call.*100/,
+    ])
+    await expect(citations).toHaveText([
+      /\[1\].*agent\.run/,
+      /\[2\].*llm\.call/,
+    ])
+    await expect(chart).not.toContainText("%")
+    await chart.screenshot({
+      path: info.outputPath("nested-tokens.png"),
+      animations: "disabled",
+    })
   })
-})
+}
 
 test("model answers without an analysis plan retain measured tool citations on recommendation failure", async ({
   page,
