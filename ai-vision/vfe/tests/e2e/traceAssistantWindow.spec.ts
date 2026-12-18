@@ -316,7 +316,13 @@ test("typed full-window questions retain the metric and the model across turns",
   await ask("上个时段呢？")
   await expect(answer).toContainText("10%")
   await expect(answer).toContainText("80")
-  await ask("那 P95 呢？")
+  await ask("那 P99 呢？")
+  await expect(answer).toContainText("P99")
+  await expect(answer).not.toContainText("800 ms")
+  await panel.getByTestId("assistant-options").getByRole("button").click()
+  await expect(answer).toContainText("800 ms")
+  await expect(answer).toContainText("80 条")
+  await ask("当前时段的 P95 呢？")
   await expect(answer).toContainText(/1,?600/)
   await expect(latest.locator("canvas")).toBeVisible()
   await ask("哪个模型调用最多？")
@@ -337,7 +343,7 @@ test("typed full-window questions retain the metric and the model across turns",
     uiText("zh-CN", "traceAssistant.rangeQA.scope")
   )
   await expect(latest.locator("canvas")).toHaveCount(0)
-  await expect.poll(() => reports().length).toBe(6)
+  await expect.poll(() => reports().length).toBe(8)
   expect(reports().at(-1)?.body).toMatchObject({
     state: "insufficient",
     mode: "local",
@@ -524,4 +530,49 @@ test("background refresh during execution inspection retains only the unsent agg
   await expect.poll(() => reports().length).toBe(2)
   expect(queries).toHaveLength(4)
   expect(JSON.stringify(reports())).not.toContain(draft)
+})
+
+test("calendar confirmation preserves the list filters and resumes the question only once", async ({
+  page,
+}) => {
+  const { panel, queries, lists } = await openAssistant(page, {
+    filtered: true,
+  })
+  const startURL = page.url()
+  const field = panel.locator("textarea")
+  const preview = panel.getByTestId("assistant-range")
+  const ask = async () => {
+    await field.fill("Error rate in November 2026?")
+    await field.press("Enter")
+    await expect(preview).toContainText("2026")
+  }
+  await ask()
+  await preview.getByRole("button", { name: "Cancel" }).click()
+  await expect(preview).toHaveCount(0)
+  expect(page.url()).toBe(startURL)
+  await ask()
+  expect(queries).toHaveLength(0)
+  await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params)
+    const data = metrics(true, true)
+    data.meta.from = Number(params.get("from"))
+    data.meta.to = Number(params.get("to"))
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  await preview.getByRole("button", { name: "Apply and query" }).click()
+  await expect(panel.getByTestId("aggregate-answer")).toContainText("25%")
+  const url = new URL(page.url())
+  expect(url.searchParams.get("env")).toBe("production")
+  const fromMs = await page.evaluate(() => new Date(2026, 10, 1).getTime())
+  const toMs = await page.evaluate(() => new Date(2026, 11, 1).getTime())
+  expect(Date.parse(url.searchParams.get("from")!)).toBe(fromMs)
+  expect(Date.parse(url.searchParams.get("to")!)).toBe(toMs)
+  expect(queries).toHaveLength(2)
+  expect(queries.map((p) => Number(p.get("from")))).toContain(fromMs)
+  for (const p of queries) {
+    expect(JSON.parse(p.get("filters")!)).toEqual([environment])
+    expect(p.get("agent_uuid")).toBe("agent")
+  }
+  expect(lists.at(-1)?.filters).toEqual([environment])
 })

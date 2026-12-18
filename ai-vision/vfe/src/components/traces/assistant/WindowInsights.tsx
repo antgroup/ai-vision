@@ -14,13 +14,11 @@ import {
   type AggregateRequest,
   type InitialTurn,
 } from "./AggregateChat"
-import type { AggregateReply } from "./aggregateTypes"
 import { answerWindow } from "./windowQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 
 type Props = AggregateRequest & {
-  route: (question: string, context?: AggregateReply) => boolean
   range: { from: string; to: string }
   metrics: WindowMetrics
   startTrace: (signal: AbortSignal) => AssistantTrace | undefined

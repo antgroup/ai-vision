@@ -541,3 +541,50 @@ test("local bill questions with excerpt consent use trace pricing and restart th
   )
   expect(fixture.unexpected).toEqual([])
 })
+
+test("a pending month accepts a model follow-up before looking up the new groups", async ({
+  page,
+}) => {
+  const { panel, queries } = await setup(page)
+  const field = panel.locator("textarea")
+  const ask = async (text: string) => {
+    await field.fill(text)
+    await field.press("Enter")
+  }
+  await ask("How much did we spend in November 2026?")
+  const proposal = panel.getByTestId("assistant-range")
+  await expect(proposal).toBeVisible()
+  await ask("那 o3 呢？")
+  await expect(proposal).toContainText("o3")
+  expect(queries).toHaveLength(0)
+  await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params)
+    const data = metrics(true, reported)
+    data.meta.from = Number(params.get("from"))
+    data.meta.to = Number(params.get("to"))
+    data.groups = ["a/o3", "b/o3"].map((value) => ({
+      ...data.groups[0],
+      value,
+      callCount: 5,
+      usage: {
+        ...data.usage,
+        costCoverage: {
+          ...reported,
+          billableCalls: 5,
+          knownCostCalls: 5,
+          reportedCalls: 5,
+        },
+      },
+    }))
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  await proposal.getByRole("button", { name: "Apply and query" }).click()
+  const choices = panel.getByTestId("assistant-options")
+  await expect(choices.getByRole("button")).toHaveCount(2)
+  await choices.getByText("b/o3").click()
+  await expect(panel.getByTestId("aggregate-answer").last()).toContainText(
+    "b/o3"
+  )
+  expect(queries).toHaveLength(2)
+})

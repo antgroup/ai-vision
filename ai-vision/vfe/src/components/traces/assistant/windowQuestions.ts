@@ -2,7 +2,7 @@ import { asksForLatency, errorTerms } from "./analysis.ts"
 import {
   byModel,
   callWords,
-  modelMention,
+  resolveModel,
   modelWords,
   normalizeP95,
   outOfRange,
@@ -12,6 +12,7 @@ import {
   type AggregateReply,
   type Translate,
 } from "./aggregateTypes.ts"
+import { requestedPercentiles } from "./questionParts.ts"
 import type { WindowAnalysis } from "./windowAnalysis.ts"
 
 const hourly =
@@ -102,16 +103,26 @@ export function answerWindow(
     t("traceAssistant.rangeQA." + key, values)
   const suggest = (topic: string) =>
     t("traceAssistant.window.questions." + topic)
-  const named = modelMention(question, labels)
-  const masked = named
-    ? question.toLowerCase().replaceAll(named.toLowerCase(), " ")
-    : question
-  const q = normalizeP95(masked)
-  const compare = change.test(q) || increase.test(q) || decrease.test(q)
+  const compare =
+    change.test(question) || increase.test(question) || decrease.test(question)
+  const requested = requestedPercentiles(question)
   const scope =
-    previousWindow.test(q) && !thisWindow.test(q) && !compare
+    (previousWindow.test(question) ||
+      (requested.length && previous?.period === "previous")) &&
+    !thisWindow.test(question) &&
+    !compare
       ? "previous"
       : "current"
+  const {
+    model: named,
+    masked,
+    clarification,
+  } = resolveModel(
+    question,
+    compare ? labels : [...result[scope].models.keys()],
+    t
+  )
+  const q = normalizeP95(masked)
   const period = t("traceAssistant.period." + scope)
   const snapshot = result[scope]
   const fallback = (key: string): AggregateReply => ({
@@ -122,6 +133,47 @@ export function answerWindow(
   })
   if (outOfRange(q) || /每分钟|minute|当前页|本页|this page/i.test(q))
     return fallback("scope")
+  if (clarification && !requested.length) return clarification
+  const perModel =
+    !!named ||
+    !!clarification ||
+    modelWords.test(masked) ||
+    (!!previous?.model &&
+      !compare &&
+      !/全体|全部|all traces|全トレース/i.test(masked)) ||
+    pronoun.test(masked)
+  if (
+    requested.length &&
+    (requested.some((p) => p !== "95") || perModel || !snapshot.latencyMs.count)
+  ) {
+    const key = perModel
+      ? "modelLatency"
+      : !snapshot.latencyMs.count
+        ? "noSamples"
+        : "missing"
+    return {
+      topic: "unsupported",
+      supported: false,
+      period: scope,
+      model: named ?? previous?.model,
+      text: t("traceAssistant.clarify." + key, {
+        period,
+        percentile: requested.map((p) => "P" + p).join(", "),
+      }),
+      choices: snapshot.latencyMs.count
+        ? [
+            {
+              label: t("traceAssistant.clarify.useP95", { period }),
+              question:
+                scope === "previous"
+                  ? "previous period P95"
+                  : "current period P95",
+              reset: true,
+            },
+          ]
+        : [],
+    }
+  }
   if (
     unsupportedDimension(q) ||
     /工具|技能|费用|成本|价格|按用户|会话|最慢|平均|中位|成功率|输入|输出|ツール|スキル|費用|料金|入力|出力|\b(?:tools?|skills?|costs?|price|sessions?|users?|mean|average|median|slowest|success|input|output)\b/i.test(

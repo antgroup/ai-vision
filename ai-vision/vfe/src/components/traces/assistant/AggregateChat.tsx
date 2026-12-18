@@ -19,6 +19,7 @@ export type AggregateRequest = {
   draft: string
   setDraft: (text: string) => void
   onReset: () => void
+  route?: (question: string, context?: AggregateReply) => boolean
   initialQuestion?: { text: string; context?: AggregateReply }
   startQuestion: (total: number) => AssistantTrace | undefined
 }
@@ -30,7 +31,6 @@ type Props = Omit<AggregateRequest, "initialQuestion"> & {
   receipt?: TraceReceipt
   prompts?: string[]
   answer: (question: string, previous?: AggregateReply) => AggregateReply
-  route?: (question: string, context?: AggregateReply) => boolean
   children: (select: (topic: string) => void) => ReactNode
 }
 
@@ -59,7 +59,9 @@ export function AggregateChat({
   const latest = useRef<HTMLDivElement>(null)
   const last = turns.at(-1)
   const promptsToShow =
-    selected || !total ? [] : (last?.reply.followUps ?? prompts)
+    selected || !total || last?.reply.choices
+      ? []
+      : (last?.reply.followUps ?? prompts)
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element) return
@@ -72,18 +74,25 @@ export function AggregateChat({
       : 0
   }, [last])
 
-  function ask(raw: string) {
+  function ask(raw: string, reset = false, display?: string) {
     const question = raw.trim()
-    const context = selected
-      ? { topic: selected, supported: true, text: "" }
-      : last?.reply
-    if (!total || !question || route?.(question, context)) return
+    const context = reset
+      ? undefined
+      : selected
+        ? { topic: selected, supported: true, text: "" }
+        : last?.reply
+    if (!total || !question) return
+    if (route?.(question, context)) {
+      setDraft("")
+      setSelected(undefined)
+      return
+    }
     const trace = startQuestion(total)
     const reply = answer(question, context)
     trace?.next("answer.local")
     const turn = {
       id: (last?.id ?? 0) + 1,
-      question,
+      question: display ?? question,
       reply,
       receipt: trace?.finish(reply.supported ? "answered" : "insufficient"),
     }
@@ -135,6 +144,23 @@ export function AggregateChat({
               </div>
             ))}
           </div>
+          {!!total && !!last?.reply.choices?.length && (
+            <div
+              data-testid="assistant-options"
+              className="flex flex-wrap gap-2"
+            >
+              {last.reply.choices.map(({ label, question, reset }) => (
+                <button
+                  type="button"
+                  key={label}
+                  className="max-w-full rounded-lg border px-3 py-2 text-left text-sm break-all text-primary hover:bg-muted"
+                  onClick={() => ask(question, reset, label)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {!!promptsToShow?.length && (
             <div
               className="flex flex-wrap gap-1.5"

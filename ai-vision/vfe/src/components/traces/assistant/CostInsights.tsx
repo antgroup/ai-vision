@@ -313,6 +313,7 @@ export default function CostInsights(props: Props) {
     return (
       <AggregateChat
         scope="cost"
+        route={props.route}
         total={data.totalRows}
         receipt={outcome.receipt}
         initialTurn={outcome.initialTurn}
