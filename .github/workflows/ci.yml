@@ -191,7 +191,7 @@ jobs:
            format('ci-collector-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
       queue: max
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 75 || 20 }}
     defaults:
       run:
         working-directory: antcollector
@@ -204,10 +204,40 @@ jobs:
           go-version-file: antcollector/go.mod
           cache: true
           cache-dependency-path: antcollector/go.sum
+      - uses: actions/setup-python@v5
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          python-version: '3.12'
+      - name: Reclaim unused Android SDK on the disposable hosted VM
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
+        working-directory: .
+        run: python scripts/ci/prepare_platform_disk.py
       - name: Test and compile the current gateway
         run: |
           go test -mod=vendor ./...
           go build -mod=vendor -o "${{ runner.temp }}/antcollector" ./cmd/app
+      - name: Run representative collector deployment smoke
+        id: collector-smoke
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python scripts/ci/collector_smoke.py \
+            --gateway-image "aivision-collector-smoke:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --backend-image "aivision-collector-smoke-backend:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --frontend-image "aivision-collector-smoke-frontend:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --runtime-base "$RUNNER_TEMP" \
+            --out "$RUNNER_TEMP/collector-smoke-evidence-${{ github.run_attempt }}"
+      - name: Preserve collector smoke evidence
+        if: always() && matrix.os == 'ubuntu-24.04' && steps.collector-smoke.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: collector-smoke-linux-amd64-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/collector-smoke-evidence-${{ github.run_attempt }}/*.json
+            ${{ runner.temp }}/collector-smoke-evidence-${{ github.run_attempt }}/*.log
+          if-no-files-found: error
+          retention-days: 7
 
   adr:
     needs: scope
