@@ -10,16 +10,21 @@ type Turn = {
   id: number
   question: string
   reply: AggregateReply
+  unanswered?: AggregateQuestion
   receipt?: TraceReceipt
 }
 
-export type InitialTurn = Pick<Turn, "question" | "reply">
+export type InitialTurn = Pick<Turn, "question" | "reply" | "unanswered">
 
 export type AggregateRequest = {
   draft: string
   setDraft: (text: string) => void
   onReset: () => void
-  route?: (question: string, context?: AggregateReply) => boolean
+  route?: (
+    question: string,
+    context?: AggregateReply,
+    unanswered?: AggregateQuestion
+  ) => boolean
   initialQuestion?: AggregateQuestion
   startQuestion: (total: number) => AssistantTrace | undefined
 }
@@ -58,8 +63,9 @@ export function AggregateChat({
   const viewport = useRef<HTMLDivElement>(null)
   const latest = useRef<HTMLDivElement>(null)
   const last = turns.at(-1)
+  const unanswered = last?.unanswered
   const promptsToShow =
-    selected || !total || last?.reply.choices
+    selected || !total || unanswered || last?.reply.choices
       ? []
       : (last?.reply.followUps ?? prompts)
   useLayoutEffect(() => {
@@ -81,12 +87,15 @@ export function AggregateChat({
       : selected
         ? { topic: selected, supported: true, text: "" }
         : last?.reply
-    if (!total || !question) return
-    if (route?.(question, context)) {
+    if (!question) return
+    if (
+      route?.(question, context, selected || reset ? undefined : unanswered)
+    ) {
       setDraft("")
       setSelected(undefined)
       return
     }
+    if (!total) return
     const trace = startQuestion(total)
     const reply = answer(question, context)
     trace?.next("answer.local")
@@ -184,7 +193,7 @@ export function AggregateChat({
         scope={scope}
         text={draft}
         setText={setDraft}
-        disabled={!total}
+        disabled={!total && !(unanswered && route)}
         onSubmit={ask}
         onClear={
           last

@@ -16,7 +16,7 @@ export function RangePreview({
   alternative?: string
   onChoose: (range: Bounds) => void
   onCancel: () => void
-  onCurrent: () => void
+  onCurrent?: () => void
 }) {
   const { t, i18n } = useTranslation()
   const tr = (key: string) => t("traceAssistant.clarify." + key)
@@ -82,7 +82,7 @@ export function RangePreview({
         )
       })}
       <div className="flex flex-wrap gap-1">
-        {valid && !alternative && (
+        {valid && !alternative && onCurrent && (
           <Button type="button" variant="outline" size="sm" onClick={onCurrent}>
             {tr("current")}
           </Button>

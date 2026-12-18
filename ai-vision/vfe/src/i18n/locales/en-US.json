@@ -4775,6 +4775,8 @@
     "clarify": {
       "model": "Which model did you mean by “{{model}}”?",
       "missing": "{{period}} · {{percentile}} was requested. Only P95 is available for this range.",
+      "askRange": "Please specify a different time range, for example “What about November?”",
+      "askMetric": "Which metric would you like to see? Include the range and metric, for example “What was the error rate in November?”",
       "noMatches": "No matching traces in the selected time range with the current filters.",
       "noSamples": "{{period}} · No measured durations for {{percentile}}.",
       "modelLatency": "{{period}} · No per-model latency distribution is available for {{percentile}}.",

@@ -414,9 +414,12 @@ function Conversation({
     query: Query
     display: string
     alternative?: string
+    canUseCurrent: boolean
   }>()
   const [queryId, setQueryId] = useState(0)
-  const [blocked, setBlocked] = useState(false)
+  const [rangeNotice, setRangeNotice] = useState<
+    "unavailable" | "askRange" | "askMetric"
+  >()
   const [notice, setNotice] = useState<
     "cost.unsupported" | "callScope" | "sessionScope"
   >()
@@ -533,7 +536,7 @@ function Conversation({
     initial?: AggregateRequest["initialQuestion"]
   ) {
     setPreviewRange(undefined)
-    setBlocked(false)
+    setRangeNotice(undefined)
     setRestored(false)
     setAggregateDraft()
     setAggregateQuestion(initial)
@@ -551,9 +554,13 @@ function Conversation({
     setDraft({ text: "" })
   }
 
-  function checkQuestion(text: string, context?: AggregateReply) {
+  function checkQuestion(
+    text: string,
+    context?: AggregateReply,
+    unanswered?: AggregateQuestion
+  ) {
     if (!selection || scope !== "traces") return false
-    setBlocked(false)
+    setRangeNotice(undefined)
     const time = questionTime(text, selection)
     const requested = requestedPercentiles(text)
     const percentile = requested.length > 0
@@ -577,6 +584,10 @@ function Conversation({
       }
       setPreviewRange(undefined)
     }
+    if (unanswered && !time) {
+      setRangeNotice("askRange")
+      return true
+    }
     const tab = asksCost(text)
       ? "cost"
       : percentile || view !== "cost" || localTopic(text, scope) === "errors"
@@ -584,34 +595,50 @@ function Conversation({
         : "cost"
     if (!time && tab === view && !restored) return false
     if (!metrics || (tab === "cost" && !costSource)) {
-      setBlocked(true)
+      setRangeNotice("unavailable")
       return true
     }
     const remaining = time?.question ?? text
     const previous = context?.supported || context?.period ? context : undefined
     const topic = previous?.topic
-    const base =
-      topic && ["errors", "volume", "tokens", "latency"].includes(topic)
-        ? t("traceAssistant.clarify." + topic)
-        : tab === "cost"
-          ? t("traceAssistant.costQA.askTotal")
-          : t("traceAssistant.clarify.volume")
-    const cleaned =
-      /^(?:那|呢|what about|how about|では|は|の|[?？\s])*$/i.test(remaining)
-        ? previous?.model && tab === "cost"
-          ? previous.model + " " + base
-          : base
-        : remaining
+    const onlyRange =
+      !!time &&
+      /^(?:那么|那|what about|how about|では|じゃあ)?[、,\s]*(?:呢|は|の)?[?？]?$/i.test(
+        remaining
+      )
+    const repeat = onlyRange ? unanswered : undefined
+    // The empty reply has no measured topic. Reuse the original request
+    // verbatim (minus its date), including any resolved model reference.
+    let cleaned = repeat?.text ?? remaining
+    if (onlyRange && !repeat) {
+      if (tab === "cost" && previous?.supported) {
+        cleaned = [previous.model, t("traceAssistant.costQA.askTotal")]
+          .filter(Boolean)
+          .join(" ")
+      } else if (
+        topic &&
+        ["errors", "volume", "tokens", "latency"].includes(topic)
+      ) {
+        cleaned = t("traceAssistant.clarify." + topic)
+      } else if (topic === "model" && previous?.model) {
+        cleaned = previous.model
+      } else {
+        setRangeNotice("askMetric")
+        return true
+      }
+    }
     const query: Query = {
       tab,
       text: cleaned,
-      context: previous && {
-        topic: previous.topic,
-        model: previous.model,
-        period: time ? "current" : previous.period,
-        text: "",
-        supported: true,
-      },
+      context:
+        repeat?.context ??
+        (previous && {
+          topic: previous.topic,
+          model: previous.model,
+          period: time ? "current" : previous.period,
+          text: "",
+          supported: true,
+        }),
     }
     if (time) {
       const bounds = time.options[0]
@@ -629,12 +656,17 @@ function Conversation({
           proposal: time,
           query: alternative ? { tab: "window", text: "P95" } : query,
           display: text,
+          canUseCurrent: !unanswered,
           alternative,
         })
-        setBlocked(false)
+        setRangeNotice(undefined)
         setDraft({ text: "" })
         return true
       }
+    }
+    if (unanswered) {
+      setRangeNotice("askRange")
+      return true
     }
     setQueryId((id) => id + 1)
     openAggregate(tab, query.text, query.context)
@@ -827,7 +859,7 @@ function Conversation({
   }
   function resetConversation() {
     setPreviewRange(undefined)
-    setBlocked(false)
+    setRangeNotice(undefined)
     setAnswers([])
     setConversation(createConversation())
     setExcerpts({})
@@ -957,9 +989,9 @@ function Conversation({
           })}
         </div>
       )}
-      {blocked && (
+      {rangeNotice && (
         <p role="status" className="p-3 text-sm">
-          {t("traceAssistant.clarify.unavailable")}
+          {t("traceAssistant.clarify." + rangeNotice)}
         </p>
       )}
       {previewRange && !inspecting && !browsing && (
@@ -968,11 +1000,15 @@ function Conversation({
           question={previewRange.display}
           alternative={previewRange.alternative}
           onCancel={() => setPreviewRange(undefined)}
-          onCurrent={() => {
-            const { tab, text, context } = previewRange.query
-            setQueryId((id) => id + 1)
-            openAggregate(tab, text, context)
-          }}
+          onCurrent={
+            !previewRange.canUseCurrent
+              ? undefined
+              : () => {
+                  const { tab, text, context } = previewRange.query
+                  setQueryId((id) => id + 1)
+                  openAggregate(tab, text, context)
+                }
+          }
           onChoose={(target) => {
             setPreviewRange(undefined)
             setAggregateDraft()

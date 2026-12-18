@@ -641,3 +641,103 @@ for (const totalItems of [0, 120]) {
     }
   })
 }
+
+for (const previousCount of [80, 0]) {
+  test(`month-only follow-up preserves error rate after empty September with ${previousCount} prior traces`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date("2026-12-18T12:00:00Z"))
+    const { panel, queries, lists } = await openAssistant(page, {
+      filtered: true,
+    })
+    const [september, november] = await page.evaluate(() =>
+      [8, 10].map((month) => new Date(2026, month, 1).getTime())
+    )
+    const preview = panel.getByTestId("assistant-range")
+    const turn = panel.getByTestId("aggregate-turn")
+    const answer = turn.getByTestId("aggregate-answer")
+    const input = panel.locator("textarea")
+    const pageScope = panel.getByTestId("page-scope")
+    await expect(pageScope).toContainText("20")
+    let target = september
+    await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
+      if (target !== september) return route.fallback()
+      lists.push(route.request().postDataJSON())
+      const meta = {
+        page: 1,
+        limit: 20,
+        totalItems: 0,
+        totalPages: 0,
+        complete: true,
+      }
+      return route.fulfill({ json: { code: 0, data: { data: [], meta } } })
+    })
+    await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+      const params = new URL(route.request().url()).searchParams
+      queries.push(params)
+      const from = Number(params.get("from"))
+      const to = Number(params.get("to"))
+      const data = metrics(from === november, true)
+      Object.assign(data.meta, { from, to })
+      const empty = from === september || (to === september && !previousCount)
+      return route.fulfill({
+        json: { code: 0, data: empty ? emptyMetrics(data) : data },
+      })
+    })
+    async function confirm(question: string, month: number) {
+      const before = page.url()
+      const calls = queries.length
+      const reads = lists.length
+      await expect(input).toBeEnabled()
+      await input.fill(question)
+      await input.press("Enter")
+      await expect(preview).toContainText(question)
+      expect(page.url()).toBe(before)
+      expect(queries).toHaveLength(calls)
+      expect(lists).toHaveLength(reads)
+      target = month
+      await preview.getByRole("button", { name: "Apply and query" }).click()
+      await expect(preview).toHaveCount(0)
+      await expect(turn).toContainText(question)
+      const url = new URL(page.url())
+      expect(Date.parse(url.searchParams.get("from")!)).toBe(month)
+      expect(url.searchParams.get("env")).toBe("production")
+      expect(lists.at(-1)?.filters).toEqual([environment])
+      expect(queries).toHaveLength(calls + 2)
+      for (const params of queries.slice(calls)) {
+        expect(params.get("agent_uuid")).toBe("agent")
+        expect(JSON.parse(params.get("filters")!)).toEqual([environment])
+      }
+    }
+    async function compare(question: string) {
+      await confirm("What was the error rate in September?", september)
+      await expect(answer).toContainText("No matching traces")
+      await expect(pageScope).toContainText("This page · 0")
+      // An unrelated question and a cancelled preview must not consume the intent.
+      if (!previousCount && question === "What about November?") {
+        const calls = queries.length
+        const atSeptember = page.url()
+        await input.fill("Show me the slowest trace")
+        await input.press("Enter")
+        await expect(panel).toContainText(
+          "Please specify a different time range"
+        )
+        await input.fill("What about October?")
+        await input.press("Enter")
+        await preview.getByRole("button", { name: "Cancel" }).click()
+        await expect(preview).toHaveCount(0)
+        expect(page.url()).toBe(atSeptember)
+        expect(queries).toHaveLength(calls)
+      }
+      await confirm(question, november)
+      await expect(answer).toContainText("Root error rate 25%")
+      await expect(answer).toContainText("30 of 120")
+      const chart = turn.locator("figure")
+      await expect(chart).toContainText("Root error rate")
+      await expect(chart).toContainText("25%")
+      return [await answer.innerText(), await chart.innerText()]
+    }
+    const short = await compare("What about November?")
+    expect(short).toEqual(await compare("What was the error rate in November?"))
+  })
+}

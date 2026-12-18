@@ -4762,6 +4762,8 @@
     "clarify": {
       "model": "「{{model}}」匹配到多个模型，请选择完整名称。",
       "missing": "{{period}} · 你询问了 {{percentile}}，该时段仅提供 P95。",
+      "askRange": "请指定其他时间范围，例如「那 11 月呢？」。",
+      "askMetric": "想查看哪个指标？请同时说明时间范围和指标，例如「11 月的错误率是多少？」。",
       "noMatches": "所选时段内没有符合当前筛选条件的轨迹。",
       "noSamples": "{{period}} · 没有可计算 {{percentile}} 的有效耗时样本。",
       "modelLatency": "{{period}} · 缺少单模型耗时分布，无法提供该模型的 {{percentile}}。",

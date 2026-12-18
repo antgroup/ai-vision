@@ -29,17 +29,20 @@ export function initialAggregateTurn(
   t: Translate,
   answer: () => AggregateReply
 ) {
-  return {
-    question: initial.confirmedText ?? initial.text,
-    reply:
-      initial.confirmedText && currentTraceCount === 0
-        ? {
-            topic: "unsupported",
-            supported: false,
-            text: t("traceAssistant.clarify.noMatches"),
-          }
-        : answer(),
+  if (initial.confirmedText && currentTraceCount === 0) {
+    return {
+      question: initial.confirmedText,
+      // Keep the range-independent request, never a result or model list.
+      // A different month must be evaluated against its own verified groups.
+      unanswered: { text: initial.text, context: initial.context },
+      reply: {
+        topic: "unsupported",
+        supported: false,
+        text: t("traceAssistant.clarify.noMatches"),
+      },
+    }
   }
+  return { question: initial.confirmedText ?? initial.text, reply: answer() }
 }
 
 // The database read covers only the selected and preceding equal windows.
