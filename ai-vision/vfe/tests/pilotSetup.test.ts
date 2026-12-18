@@ -4,9 +4,9 @@ import {
   detectCodexPilotPlatform,
   pilotConfigOrigin,
   pilotConfiguration,
-  pilotConfigurationMergeSnippet,
   pilotInstallCommands,
 } from "../src/pages/onboarding/pilotSetup.ts"
+import { mergePilotConfig } from "../src/pages/onboarding/pilotMerge.ts"
 
 const project = {
   agentId: "claude-code",
@@ -145,7 +145,7 @@ test("Pilot only generates configuration for valid Agent IDs and safe origins", 
   )
 })
 
-test("Pilot merge snippets keep shared configuration for other applications intact", () => {
+test("Pilot local merge keeps shared configuration for other applications intact", () => {
   const deploymentUrl = "https://aivision.example"
   const opencodeUuid = "22222222-2222-4222-8222-222222222222"
   const existing = {
@@ -170,85 +170,83 @@ test("Pilot merge snippets keep shared configuration for other applications inta
       captureMessageContent: false,
     },
   }
-  const codexSnippet = JSON.parse(
-    pilotConfigurationMergeSnippet({
-      ...project,
-      agentId: "codex",
-      deploymentUrl,
-    })!
-  )
-  assert.deepEqual(codexSnippet, {
-    agents: {
-      codex: { enabled: true, captureMessageContent: false },
-    },
-    otlpTrace: {
-      headers: {
-        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
-      },
-    },
+  const config = pilotConfiguration({
+    ...project,
+    agentId: "codex",
+    deploymentUrl,
+  })!
+  const { output: merged, kept } = mergePilotConfig(JSON.stringify(existing), config)
+  assert.deepEqual(kept, ["opencode"])
+  const output = JSON.parse(merged)
+  assert.deepEqual(output.agents.opencode, existing.agents.opencode)
+  assert.equal(output.agents.codex.enabled, true)
+  assert.deepEqual(output.http.headers, {
+    ...existing.http.headers,
+    ...JSON.parse(config).otlpTrace.headers,
   })
-  assert.deepEqual(
-    {
-      ...existing,
-      agents: { ...existing.agents, ...codexSnippet.agents },
-      otlpTrace: {
-        ...existing.otlpTrace,
-        ...codexSnippet.otlpTrace,
-        headers: {
-          ...existing.otlpTrace.headers,
-          ...codexSnippet.otlpTrace.headers,
-        },
-      },
-    },
-    {
-      ...existing,
-      agents: {
-        ...existing.agents,
-        codex: { enabled: true, captureMessageContent: false },
-      },
-      otlpTrace: {
-        ...existing.otlpTrace,
-        headers: {
-          ...existing.otlpTrace.headers,
-          "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
-        },
-      },
-    }
+  assert.deepEqual(output.otlpTrace.headers, output.http.headers)
+  const compact = JSON.stringify(output)
+  const repeated = mergePilotConfig(compact, config)
+  assert.equal(repeated.changed, false)
+  assert.equal(repeated.output, compact)
+  const disabled = {
+    ...existing,
+    http: { enabled: false },
+    custom: { keep: 42 },
+  }
+  const unchanged = JSON.parse(
+    mergePilotConfig(JSON.stringify(disabled), config).output
   )
-  const optedInSnippet = JSON.parse(
-    pilotConfigurationMergeSnippet({
-      ...project,
-      agentId: "codex",
-      deploymentUrl,
-      captureMessageContent: true,
-      supplementalHttp: true,
-    })!
+  assert.equal(unchanged.http.enabled, false)
+  assert.deepEqual(unchanged.custom, disabled.custom)
+  const optedIn = pilotConfiguration({
+    ...project,
+    agentId: "codex",
+    deploymentUrl,
+    supplementalHttp: true,
+  })!
+  const enabled = JSON.parse(
+    mergePilotConfig(JSON.stringify(disabled), optedIn).output
   )
-  assert.deepEqual(optedInSnippet, {
-    agents: {
-      codex: { enabled: true, captureMessageContent: true },
-    },
-    http: {
-      enabled: true,
-      url: `${deploymentUrl}/api/public/pilot/v1/events`,
-      headers: {
-        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
-      },
-    },
-    otlpTrace: {
-      captureMessageContent: true,
-      headers: {
-        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${project.projectUuid}:${project.projectKey}`).toString("base64")}`,
-      },
-    },
-  })
-  assert.equal(
-    pilotConfigurationMergeSnippet({
-      ...project,
-      deploymentUrl: "http://example.com",
-    }),
-    null
+  assert.deepEqual(enabled.http.headers, output.http.headers)
+  assert.throws(
+    () =>
+      mergePilotConfig(
+        merged,
+        pilotConfiguration({
+          ...project,
+          agentId: "codex",
+          projectUuid: opencodeUuid,
+          deploymentUrl,
+        })!
+      ),
+    /project/
   )
+  assert.throws(
+    () =>
+      mergePilotConfig(
+        merged,
+        pilotConfiguration({
+          ...project,
+          deploymentUrl: "https://other.example",
+        })!
+      ),
+    /destination/
+  )
+  assert.throws(
+    () => mergePilotConfig(' {"agents":{"other":{"enabled":true}}}', optedIn),
+    /binding/
+  )
+  for (const invalid of [
+    "{",
+    "[]",
+    "null",
+    '{"agents":{},"http":false}',
+    '{"unrelated":true}',
+    '{"agents":{},"id":9007199254740993}',
+    '{"agents":{},"agents":{}}',
+  ])
+    assert.throws(() => mergePilotConfig(invalid, config), /invalid/)
 })
 
 test("the Pilot installers and packages follow the latest GitHub release", () => {

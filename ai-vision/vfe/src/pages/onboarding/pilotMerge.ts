@@ -1,0 +1,169 @@
+type Section = Record<string, unknown>
+const prefix = "X-AIVision-Pilot-"
+
+export class PilotMergeError extends Error {}
+
+function object(value: unknown): Section {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new PilotMergeError("invalid")
+  return value as Section
+}
+
+function section(parent: Section, name: string) {
+  if (!Object.hasOwn(parent, name)) parent[name] = {}
+  return object(parent[name])
+}
+
+function headers(parent: Section) {
+  const entries = section(parent, "headers")
+  for (const [name, value] of Object.entries(entries)) {
+    if (typeof value !== "string") throw new PilotMergeError("invalid")
+    if (
+      /^authorization$/i.test(name) ||
+      (/^x-aivision-pilot-/i.test(name) && !name.startsWith(prefix))
+    )
+      throw new PilotMergeError("binding")
+  }
+  return entries
+}
+
+function project(value: unknown) {
+  if (typeof value === "string" && value.startsWith("Basic ")) {
+    try {
+      const match =
+        /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):[\x21-\x7e]+$/i.exec(
+          atob(value.slice(6))
+        )
+      if (match) return match[1].toLowerCase()
+    } catch {
+      throw new PilotMergeError("binding")
+    }
+  }
+  throw new PilotMergeError("binding")
+}
+
+function parseConfig(text: string) {
+  try {
+    const parsed = object(
+      JSON.parse(text, (_key, value) => {
+        if (
+          typeof value === "number" &&
+          (!Number.isFinite(value) ||
+            (Number.isInteger(value) && !Number.isSafeInteger(value)))
+        )
+          throw new PilotMergeError("invalid")
+        return value
+      })
+    )
+    if (
+      Object.keys(parsed).length &&
+      !["agents", "otlpTrace", "collectTrace", "collectLog", "cms"].some(
+        (key) => Object.hasOwn(parsed, key)
+      )
+    )
+      throw new PilotMergeError("invalid")
+    const tokens = (input: string) =>
+      input.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length
+    if (tokens(text) !== tokens(JSON.stringify(parsed)))
+      throw new PilotMergeError("invalid")
+    return parsed
+  } catch {
+    throw new PilotMergeError("invalid")
+  }
+}
+
+export function pilotSwitches(text: string, app: string) {
+  try {
+    const root = parseConfig(text)
+    const agents = section(root, "agents")
+    return {
+      capture: section(agents, app).captureMessageContent === true,
+      http: section(root, "http").enabled === true,
+    }
+  } catch {
+    return { capture: false, http: false }
+  }
+}
+
+export function mergePilotConfig(
+  text: string,
+  config: string,
+  replaceProject = false,
+  httpOverride?: boolean
+) {
+  const root = parseConfig(text)
+  const before = JSON.stringify(root)
+  const next = JSON.parse(config)
+  const [app] = Object.keys(next.agents)
+  const key = prefix + app
+  const credential = next.otlpTrace.headers[key]
+  const agents = section(root, "agents")
+  const trace = section(root, "otlpTrace")
+  const http = section(root, "http")
+  const endpoint = next.otlpTrace.endpoint
+  const url = new URL("/api/public/pilot/v1/events", endpoint).href
+  if (
+    (trace.endpoint !== undefined && trace.endpoint !== endpoint) ||
+    (http.url !== undefined && http.url !== url)
+  )
+    throw new PilotMergeError("destination")
+  if (root.collectTrace === false) throw new PilotMergeError("disabled")
+  for (const value of [
+    root.collectTrace,
+    http.enabled,
+    trace.captureMessageContent,
+  ]) {
+    if (value !== undefined && typeof value !== "boolean")
+      throw new PilotMergeError("invalid")
+  }
+  const otlp = headers(trace)
+  const routes = http.headers === undefined ? {} : headers(http)
+  for (const table of [otlp, routes]) {
+    if (
+      Object.hasOwn(table, key) &&
+      project(table[key]) !== project(credential) &&
+      !replaceProject
+    )
+      throw new PilotMergeError("project")
+  }
+  root.collectTrace = true
+  if (root.collectLog === undefined) root.collectLog = false
+  if (root.cms === undefined) root.cms = { enabled: false }
+  const target = section(agents, app)
+  Object.assign(target, next.agents[app])
+  trace.endpoint = endpoint
+  otlp[key] = credential
+  if (target.captureMessageContent) trace.captureMessageContent = true
+  else if (
+    Object.keys(agents).every(
+      (name) =>
+        name === app || object(agents[name]).captureMessageContent === false
+    )
+  ) {
+    trace.captureMessageContent = false
+  }
+  http.enabled = httpOverride ?? (http.enabled === true || next.http.enabled)
+  if (http.enabled) {
+    http.url = url
+    http.headers = routes
+  }
+  if (http.enabled || Object.hasOwn(routes, key)) routes[key] = credential
+  for (const [name, settings] of Object.entries(agents)) {
+    const enabled = object(settings).enabled
+    if (enabled !== undefined && typeof enabled !== "boolean")
+      throw new PilotMergeError("invalid")
+    if (!http.enabled || enabled === false) continue
+    const header = prefix + name
+    const binding = otlp[header]
+    if (routes[header] === undefined) routes[header] = binding
+    const id = project(routes[header])
+    if (binding !== undefined && project(binding) !== id)
+      throw new PilotMergeError("binding")
+  }
+  const changed = before !== JSON.stringify(root)
+  return {
+    changed,
+    output: changed ? JSON.stringify(root, null, 2) + "\n" : text,
+    kept: Object.keys(agents).filter((name) => name !== app),
+  }
+}

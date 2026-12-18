@@ -60,10 +60,8 @@ function platformGuide(plugin: string, pilotId?: string, platforms?: string[]) {
 
 test("a shared Pilot configuration keeps other applications when one app is removed and added back", async ({
   page,
-  context,
 }) => {
   await prepare(page)
-  await context.grantPermissions(["clipboard-read", "clipboard-write"])
   const activeAgents = [
     {
       id: 1,
@@ -235,27 +233,89 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   await guide
     .getByRole("button", { name: text("pilotOnboarding.codex.getCredential") })
     .click()
-  await guide
-    .getByRole("button", { name: text("pilotOnboarding.copyMergeSnippet") })
-    .click()
-
-  const mergeSnippet = JSON.parse(
-    await page.evaluate(() => navigator.clipboard.readText())
-  )
-  expect(mergeSnippet).toEqual({
+  const existing = {
     agents: {
-      codex: { enabled: true, captureMessageContent: false },
+      opencode: { enabled: true },
+      codex: { enabled: true, captureMessageContent: true },
     },
+    http: { enabled: true },
     otlpTrace: {
       headers: {
-        "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${codexUuid}:${spaceKey}`).toString("base64")}`,
+        "X-AIVision-Pilot-opencode": `Basic ${Buffer.from(`${opencodeUuid}:key`).toString("base64")}`,
       },
     },
+  }
+  await expect(
+    guide.getByRole("button", { name: text("pilotOnboarding.copyConfig") })
+  ).toHaveCount(1)
+  const chooser = page.waitForEvent("filechooser")
+  await guide.getByRole("button", { name: text("pilotMerge.choose") }).click()
+  await (
+    await chooser
+  ).setFiles({
+    name: "custom.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(existing)),
   })
-  expect(mergeSnippet.agents.opencode).toBeUndefined()
-  expect(mergeSnippet.http).toBeUndefined()
-  expect(mergeSnippet.otlpTrace.endpoint).toBeUndefined()
-
+  const preview = guide.locator("pre code").filter({ hasText: '"opencode"' })
+  await expect(preview).toBeHidden()
+  await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  const result = JSON.parse(await preview.innerText())
+  const http = guide.getByRole("checkbox", {
+    name: text("pilotOnboarding.supplementalHttp"),
+  })
+  const capture = guide.getByRole("checkbox", {
+    name: new RegExp(text("pilotOnboarding.codex.captureContent")),
+  })
+  await expect(http).toBeChecked()
+  await expect(capture).toBeChecked()
+  await http.uncheck()
+  await capture.uncheck()
+  const disabled = JSON.parse(await preview.innerText())
+  expect(disabled.http.enabled).toBe(false)
+  expect(disabled.agents.codex.captureMessageContent).toBe(false)
+  expect(disabled.agents.opencode).toEqual(existing.agents.opencode)
+  await http.check()
+  await capture.check()
+  expect(JSON.parse(await preview.innerText())).toEqual(result)
+  expect(result.agents.opencode).toEqual(existing.agents.opencode)
+  expect(result.http.headers).toEqual({
+    ...existing.otlpTrace.headers,
+    "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${codexUuid}:${spaceKey}`).toString("base64")}`,
+  })
+  expect(result.otlpTrace.headers).toEqual(result.http.headers)
+  const copy = guide.getByRole("button", {
+    name: text("pilotOnboarding.copyConfig"),
+  })
+  await copy.click()
+  await expect(guide).toContainText(text("common.copied"))
+  const oldBinding = `Basic ${Buffer.from(`${kimiUuid}:previous`).toString("base64")}`
+  const previous = structuredClone(result)
+  previous.http.headers["X-AIVision-Pilot-codex"] = oldBinding
+  previous.otlpTrace.headers["X-AIVision-Pilot-codex"] = oldBinding
+  const selectPrevious = () =>
+    guide.locator('input[type="file"]').setInputFiles({
+      name: "custom.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(previous)),
+    })
+  const confirmation = page.getByRole("alertdialog")
+  await selectPrevious()
+  const switchProject = guide.getByRole("button", {
+    name: new RegExp(text("pilotMerge.replace")),
+  })
+  await switchProject.click()
+  await confirmation
+    .getByRole("button", { name: text("common.cancel") })
+    .click()
+  await expect(preview).toHaveCount(0)
+  await switchProject.click()
+  await confirmation
+    .getByRole("button", { name: text("pilotMerge.replace") })
+    .click()
+  await expect(confirmation).toHaveCount(0)
+  await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  expect(JSON.parse(await preview.innerText())).toEqual(result)
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: text("agentAccess.fleetTab") }).click()
   await expect(fleetCard("Codex")).toContainText(text("agentAccess.pending"))

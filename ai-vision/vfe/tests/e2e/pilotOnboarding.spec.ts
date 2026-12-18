@@ -20,7 +20,8 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
       value: { platform: "Linux" },
     })
     Object.defineProperty(navigator, "userAgent", {
-      value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+      value:
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
     })
   })
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
@@ -143,7 +144,11 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
             pilotId: "codex",
           },
           { product: "KimiCLI", name: "Kimi CLI", plugin: "kimi-cli" },
-          { product: "MiniMaxCode", name: "MiniMax Code", plugin: "minimax-code" },
+          {
+            product: "MiniMaxCode",
+            name: "MiniMax Code",
+            plugin: "minimax-code",
+          },
           {
             product: "Pi",
             name: "Pi",
@@ -300,48 +305,53 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
                   sections: [],
                 }
               : platforms
-            ? {
-                schema: "v2",
-                sections: [],
-                pilot: { agent_id: plugin, platforms, cli_command: cliCommand },
-              }
-            : {
-                schema: "v2",
-                plugin_key: plugin,
-                ...(pilotId
-                  ? {
-                      pilot: {
-                        agent_id: pilotId,
-                        platforms:
-                          product === "Pi"
-                            ? ["macos", "linux"]
-                            : ["macos", "linux", "windows"],
-                      },
-                    }
-                  : {}),
-                ...(plugin === "claude-code" ? { host: "claude" } : {}),
-                sections: [
-                  {
-                    type: "setup_steps",
-                    title: "Existing installation",
-                    platforms: {
-                      "macOS/Linux": {
-                        modes: {
-                          cli: {
-                            label: "Plugin",
-                            steps: [
-                              {
-                                title: "Install existing plugin",
-                                command: "legacy-install {installationToken}",
+                ? {
+                    schema: "v2",
+                    sections: [],
+                    pilot: {
+                      agent_id: plugin,
+                      platforms,
+                      cli_command: cliCommand,
+                    },
+                  }
+                : {
+                    schema: "v2",
+                    plugin_key: plugin,
+                    ...(pilotId
+                      ? {
+                          pilot: {
+                            agent_id: pilotId,
+                            platforms:
+                              product === "Pi"
+                                ? ["macos", "linux"]
+                                : ["macos", "linux", "windows"],
+                          },
+                        }
+                      : {}),
+                    ...(plugin === "claude-code" ? { host: "claude" } : {}),
+                    sections: [
+                      {
+                        type: "setup_steps",
+                        title: "Existing installation",
+                        platforms: {
+                          "macOS/Linux": {
+                            modes: {
+                              cli: {
+                                label: "Plugin",
+                                steps: [
+                                  {
+                                    title: "Install existing plugin",
+                                    command:
+                                      "legacy-install {installationToken}",
+                                  },
+                                ],
                               },
-                            ],
+                            },
                           },
                         },
                       },
-                    },
+                    ],
                   },
-                ],
-              },
         })),
       })
     if (path === "/api/public/onboarding/catalog.json")
@@ -524,7 +534,8 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   const pilotHeader = "X-AIVision-Pilot-codex"
   const pilotCredential = `Basic ${Buffer.from(`${agentUuid}:${spaceKey}`).toString("base64")}`
   await expect(guide).toContainText(pilotCredential)
-  await expect(keySection).toHaveJSProperty("open", true)
+  await expect(keySection).toHaveJSProperty("open", false)
+  await keySection.locator("summary").click()
   await expect(keyField).toHaveValue(spaceKey)
   await expect(keyField).not.toBeEditable()
   await configCopyButton.click()
@@ -617,7 +628,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(guide).toContainText(text("agentAccess.projectCredentialFailed"))
   await expect(
     guide.getByRole("button", { name: text("pilotOnboarding.copyConfig") })
-  ).toBeDisabled()
+  ).toHaveCount(0)
   await verifyTrace()
   expect(traceScopes).toEqual([
     { agent_product: "Codex", agent_uuid: agentUuid, detail: "1" },
@@ -659,8 +670,9 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByRole("button", { name: text("agentAccess.viewGuide") })
     .click()
   await expect(guide).toBeVisible()
-  await expect(copyConfig).toBeDisabled()
+  await expect(copyConfig).toHaveCount(0)
   await viewCredential.click()
+  await keySection.locator("summary").click()
   await expect(keyField).toHaveValue(spaceKey)
   await page.keyboard.press("Escape")
   const mutationCount = mutations.length
@@ -669,6 +681,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByRole("button", { name: text("agentAccess.connection.title") })
     .click()
   await expect(dialog).toHaveAccessibleName("Codex · Connection details")
+  await expect(guide.getByText(text("pilotMerge.install"))).toBeVisible()
   await expect(guide).toBeVisible()
   await expect(dialog.getByText(deploymentUrl, { exact: true })).toBeVisible()
   await expect(reveal).toHaveCount(0)
@@ -676,7 +689,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(guide).toContainText(
     text("pilotOnboarding.projectCredentialHint")
   )
-  await expect(copyConfig).toBeDisabled()
+  await expect(copyConfig).toHaveCount(0)
   await expect(guide).toContainText(maskedCredential)
   expect(mutations).toHaveLength(mutationCount)
   await expect(
@@ -691,9 +704,29 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(cliGuideLink).toHaveCount(0)
   await viewCredential.click()
   await expect(guide).toContainText(pilotCredential)
+  await keySection.locator("summary").click()
   await expect(keyField).toHaveValue(spaceKey)
   await expect(copyConfig).toBeEnabled()
   await expect(viewCredential).toHaveCount(0)
+  await expect(guide.getByPlaceholder(text("pilotMerge.paste"))).toHaveCount(0)
+  await guide
+    .getByRole("button", { name: text("pilotMerge.pasteAction") })
+    .click()
+  await guide.getByPlaceholder(text("pilotMerge.paste")).fill("{")
+  await expect(copyConfig).toBeDisabled()
+  await guide
+    .getByPlaceholder(text("pilotMerge.paste"))
+    .fill('{"agents":{},"keep":42}')
+  await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  const saved = JSON.parse(
+    await guide.locator("pre code").filter({ hasText: '"keep"' }).innerText()
+  )
+  expect(saved.keep).toBe(42)
+  expect(saved.agents.codex.enabled).toBe(true)
+  await guide
+    .getByPlaceholder(text("pilotMerge.paste"))
+    .fill(JSON.stringify(saved))
+  await expect(guide).toContainText(text("pilotMerge.same"))
   expect(mutations.slice(mutationCount)).toEqual([
     [
       `/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`,
@@ -886,6 +919,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
       "/api/v1/spaces/space-a/agents/create",
       { agent_product: product },
     ])
+    await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
     await expect(
       guide.locator("pre").filter({ hasText: `"${appId}": {` })
     ).toBeVisible()

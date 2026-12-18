@@ -8,13 +8,13 @@ import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useSpace } from "@/contexts/SpaceContext"
 import { TraceVerification } from "./TraceVerification"
+import { PilotLocalMerge } from "./PilotLocalMerge"
+import { pilotSwitches } from "./pilotMerge"
 import {
   pilotCheckCommands,
   pilotConfigOrigin,
   pilotConfiguration,
-  pilotConfigurationMergeSnippet,
   pilotInstallCommands,
-  type CodexPilotPlatform,
   type PilotEnvironment,
   type PilotGuidePlatform,
 } from "./pilotSetup"
@@ -88,12 +88,14 @@ function PilotCommand({
 }
 
 function PilotConfiguration({
+  platform,
   appId,
   projectUuid,
   isPendingProject,
   readOnly,
   showCaptureOption,
 }: {
+  platform: PilotGuidePlatform
   appId: string
   projectUuid: string
   isPendingProject?: boolean
@@ -101,8 +103,11 @@ function PilotConfiguration({
   showCaptureOption: boolean
 }) {
   const { t } = useTranslation()
-  const [captureMessageContent, setCaptureMessageContent] = useState(false)
-  const [supplementalHttp, setSupplementalHttp] = useState(false)
+  const [imported, setImported] = useState({ capture: false, http: false })
+  const [captureChoice, setCaptureMessageContent] = useState<boolean>()
+  const [httpChoice, setSupplementalHttp] = useState<boolean>()
+  const captureMessageContent = captureChoice ?? imported.capture
+  const supplementalHttp = httpChoice ?? imported.http
   const deploymentUrl = useOnboardingPublicUrl()
   const allowSameOriginHttp = import.meta.env.DEV
   const configOrigin =
@@ -125,53 +130,35 @@ function PilotConfiguration({
   const previewOrigin = "https://example.invalid"
   const previewKey = "<PROJECT_KEY>"
   const { copy, copiedLabel, copyErrorLabel } = useOnboardingCopy()
+  const configOptions = {
+    agentId: appId,
+    projectUuid,
+    allowHttp: allowSameOriginHttp,
+    captureMessageContent: showCaptureOption && captureMessageContent,
+    supplementalHttp,
+  }
   const config =
     configOrigin && projectKey
       ? pilotConfiguration({
           deploymentUrl: configOrigin,
-          agentId: appId,
-          projectUuid,
+          ...configOptions,
           projectKey,
-          allowHttp: allowSameOriginHttp,
-          captureMessageContent: showCaptureOption && captureMessageContent,
-          supplementalHttp,
         })
       : null
   const configPreview =
     config ??
     pilotConfiguration({
       deploymentUrl: configOrigin || previewOrigin,
-      agentId: appId,
-      projectUuid,
+      ...configOptions,
       projectKey: previewKey,
-      allowHttp: allowSameOriginHttp,
-      captureMessageContent: showCaptureOption && captureMessageContent,
-      supplementalHttp,
     })
       ?.replaceAll(
         btoa(`${projectUuid}:${previewKey}`),
         "<BASE64_AGENT_UUID_AND_PROJECT_KEY>"
       )
       .replaceAll(previewOrigin, "<AI_VISION_ORIGIN>")
-  const mergeSnippet =
-    configOrigin && projectKey
-      ? pilotConfigurationMergeSnippet({
-          deploymentUrl: configOrigin,
-          agentId: appId,
-          projectUuid,
-          projectKey,
-          allowHttp: allowSameOriginHttp,
-          captureMessageContent: showCaptureOption && captureMessageContent,
-          supplementalHttp,
-        })
-      : null
   const copyLabel = t(
     copiedLabel === "config" ? "common.copied" : "pilotOnboarding.copyConfig"
-  )
-  const mergeCopyLabel = t(
-    copiedLabel === "merge"
-      ? "common.copied"
-      : "pilotOnboarding.copyMergeSnippet"
   )
   const credentialFeedback = (
     <>
@@ -236,50 +223,55 @@ function PilotConfiguration({
           {credentialFeedback}
         </div>
       )}
-      <div className="overflow-hidden rounded-md border">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
-          <span className="text-xs text-muted-foreground">config.json</span>
-          <div className="flex items-center gap-1">
-            {credentialButton}
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              disabled={!config}
-              aria-label={copyLabel}
-              title={copyLabel}
-              onClick={() => config && void copy("config", config)}
-            >
-              {copiedLabel === "config" ? (
-                <Check aria-hidden="true" />
+      <PilotLocalMerge
+        config={config}
+        platform={platform}
+        appId={appId}
+        http={supplementalHttp}
+        onSourceChange={(text) => setImported(pilotSwitches(text, appId))}
+      >
+        {(output, hasInput) => (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-sm font-medium">config.json</span>
+              {credentialButton && !config ? (
+                credentialButton
               ) : (
-                <Copy aria-hidden="true" />
+                <Button
+                  size="sm"
+                  disabled={!output}
+                  aria-label={copyLabel}
+                  title={copyLabel}
+                  onClick={() => output && void copy("config", output)}
+                >
+                  {copiedLabel === "config" ? (
+                    <Check aria-hidden="true" />
+                  ) : (
+                    <Copy aria-hidden="true" />
+                  )}
+                  {copyLabel}
+                </Button>
               )}
-            </Button>
-          </div>
-        </div>
-        <pre className="overflow-auto p-3 text-xs wrap-anywhere whitespace-pre-wrap">
-          <code>{configPreview}</code>
-        </pre>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-3 py-2">
-          <span className="text-xs text-muted-foreground">
-            {t("pilotOnboarding.mergeSnippetHelp")}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!mergeSnippet}
-            onClick={() => mergeSnippet && void copy("merge", mergeSnippet)}
-          >
-            {copiedLabel === "merge" ? (
-              <Check aria-hidden="true" />
-            ) : (
-              <Copy aria-hidden="true" />
+            </div>
+            {(output || !hasInput) && (
+              <details>
+                <summary className="cursor-pointer text-xs text-muted-foreground">
+                  {t("pilotMerge.preview")}
+                </summary>
+                <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs wrap-anywhere whitespace-pre-wrap">
+                  <code>{output ?? configPreview}</code>
+                </pre>
+              </details>
             )}
-            {mergeCopyLabel}
-          </Button>
-        </div>
-      </div>
-      <details className="text-sm" open={Boolean(revealedKey)}>
+            {output && !hasInput && (
+              <p className="text-xs text-muted-foreground">
+                {t("pilotMerge.first")}
+              </p>
+            )}
+          </div>
+        )}
+      </PilotLocalMerge>
+      <details className="text-sm">
         <summary className="w-fit cursor-pointer">SpaceKey</summary>
         <label className="mt-2 block space-y-1">
           <span>SpaceKey</span>
@@ -340,7 +332,7 @@ function PilotPreview({
   preparing: boolean
   canManage: boolean
   onPrepareProject: () => void
-  codexPlatform: CodexPilotPlatform
+  codexPlatform: PilotGuidePlatform
   isPendingProject?: boolean
   showVariantStatus: boolean
   canCreateProject: boolean
@@ -374,11 +366,14 @@ function PilotPreview({
         )}
         {projectUuid ? (
           <>
-            <p className="text-sm wrap-anywhere">
-              <span>Agent UUID: </span>
-              <code>{projectUuid}</code>
-            </p>
+            {!readOnly && (
+              <p className="text-sm wrap-anywhere">
+                <span>Agent UUID: </span>
+                <code>{projectUuid}</code>
+              </p>
+            )}
             <PilotConfiguration
+              platform={codexPlatform}
               key={`${appId}:${projectUuid}`}
               appId={appId}
               projectUuid={projectUuid}
@@ -663,103 +658,111 @@ export function InlinePilotSetupGuide({
           } else if (props.product === "Cursor" && client === "cli") {
             installResultKey = "pilotOnboarding.installSelection.cursorCli"
           }
+          const InstallSteps = props.readOnly ? "details" : "div"
           return (
             <TabsContent
               key={value}
               value={value}
               className="min-w-0 space-y-4 pt-2"
             >
-              <section className="space-y-2">
-                <h4 className="font-medium">
-                  {t("pilotOnboarding.checkPilotTitle")}
-                </h4>
-                <PilotCommand
-                  command={pilotCheckCommands[shellPlatform]}
-                  compact
-                />
-                <p className="text-muted-foreground">
-                  {t("pilotOnboarding.codex.checkResult")}
-                </p>
-              </section>
-              <section className="space-y-2 border-t pt-4">
-                <h4 className="font-medium">
-                  {variants
-                    ? t("pilotOnboarding.checkSelectedAgentTitle")
-                    : t("pilotOnboarding.checkAgentTitle", {
-                        name: checkedAgentName,
-                      })}
-                </h4>
-                {(variants || options.length > 1) && (
-                  <div
-                    role="group"
-                    aria-label={t(
-                      variants
-                        ? "pilotOnboarding.chooseIntegration"
-                        : "pilotOnboarding.chooseClient"
-                    )}
-                    className="flex flex-wrap gap-2"
-                  >
-                    {options.map(({ product, kind, label }) => (
-                      <Button
-                        key={kind ? `${product}:${kind}` : product}
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={props.preparing}
-                        className="aria-pressed:border-primary aria-pressed:bg-accent"
-                        aria-pressed={
-                          props.product === product &&
-                          (!kind || client === kind)
-                        }
-                        onClick={() => {
-                          if (kind) setSelectedClient(kind)
-                          if (variants) onVariantChange(product)
-                        }}
-                      >
-                        {label}
-                      </Button>
-                    ))}
-                  </div>
+              <InstallSteps className="space-y-4">
+                {props.readOnly && (
+                  <summary className="cursor-pointer text-sm font-medium">
+                    {t("pilotMerge.install")}
+                  </summary>
                 )}
-                <p className="text-sm text-muted-foreground">
-                  {t(checkHelpKey, { name: checkedAgentName })}
-                </p>
-                {(client === "cli" || sharedClientCommand) && cliCheck && (
-                  <PilotCommand command={cliCheck[shellPlatform]} compact />
-                )}
-              </section>
-              <section className="space-y-2">
-                <h4 className="font-medium">
-                  {t("pilotOnboarding.codex.installTitle")}
-                </h4>
-                <p className="text-muted-foreground">
-                  {t(`pilotOnboarding.inline.installHelp.${shellPlatform}`, {
-                    name: agentName,
-                  })}
-                </p>
-                <PilotCommand
-                  command={pilotInstallCommands[shellPlatform]}
-                  compact
-                />
-                <p className="text-muted-foreground">
-                  {t(installResultKey, {
-                    name: agentName,
-                  })}
-                </p>
-              </section>
-              <section className="space-y-2 border-t pt-4">
-                <h4 className="font-medium">
-                  {t("pilotOnboarding.codex.statusTitle")}
-                </h4>
-                <p className="text-muted-foreground">
-                  {t(`pilotOnboarding.codex.statusHelp.${shellPlatform}`)}
-                </p>
-                <PilotCommand
-                  command={"loongsuite-pilot status\nloongsuite-pilot info"}
-                  compact
-                />
-              </section>
-              <PilotPreview {...props} codexPlatform={shellPlatform} />
+                <section className="space-y-2">
+                  <h4 className="font-medium">
+                    {t("pilotOnboarding.checkPilotTitle")}
+                  </h4>
+                  <PilotCommand
+                    command={pilotCheckCommands[shellPlatform]}
+                    compact
+                  />
+                  <p className="text-muted-foreground">
+                    {t("pilotOnboarding.codex.checkResult")}
+                  </p>
+                </section>
+                <section className="space-y-2 border-t pt-4">
+                  <h4 className="font-medium">
+                    {variants
+                      ? t("pilotOnboarding.checkSelectedAgentTitle")
+                      : t("pilotOnboarding.checkAgentTitle", {
+                          name: checkedAgentName,
+                        })}
+                  </h4>
+                  {(variants || options.length > 1) && (
+                    <div
+                      role="group"
+                      aria-label={t(
+                        variants
+                          ? "pilotOnboarding.chooseIntegration"
+                          : "pilotOnboarding.chooseClient"
+                      )}
+                      className="flex flex-wrap gap-2"
+                    >
+                      {options.map(({ product, kind, label }) => (
+                        <Button
+                          key={kind ? `${product}:${kind}` : product}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={props.preparing}
+                          className="aria-pressed:border-primary aria-pressed:bg-accent"
+                          aria-pressed={
+                            props.product === product &&
+                            (!kind || client === kind)
+                          }
+                          onClick={() => {
+                            if (kind) setSelectedClient(kind)
+                            if (variants) onVariantChange(product)
+                          }}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-sm text-muted-foreground">
+                    {t(checkHelpKey, { name: checkedAgentName })}
+                  </p>
+                  {(client === "cli" || sharedClientCommand) && cliCheck && (
+                    <PilotCommand command={cliCheck[shellPlatform]} compact />
+                  )}
+                </section>
+                <section className="space-y-2">
+                  <h4 className="font-medium">
+                    {t("pilotOnboarding.codex.installTitle")}
+                  </h4>
+                  <p className="text-muted-foreground">
+                    {t(`pilotOnboarding.inline.installHelp.${shellPlatform}`, {
+                      name: agentName,
+                    })}
+                  </p>
+                  <PilotCommand
+                    command={pilotInstallCommands[shellPlatform]}
+                    compact
+                  />
+                  <p className="text-muted-foreground">
+                    {t(installResultKey, {
+                      name: agentName,
+                    })}
+                  </p>
+                </section>
+                <section className="space-y-2 border-t pt-4">
+                  <h4 className="font-medium">
+                    {t("pilotOnboarding.codex.statusTitle")}
+                  </h4>
+                  <p className="text-muted-foreground">
+                    {t(`pilotOnboarding.codex.statusHelp.${shellPlatform}`)}
+                  </p>
+                  <PilotCommand
+                    command={"loongsuite-pilot status\nloongsuite-pilot info"}
+                    compact
+                  />
+                </section>
+              </InstallSteps>
+              <PilotPreview {...props} codexPlatform={value} />
               {!codex && (
                 <p className="text-xs text-muted-foreground">
                   {t("pilotOnboarding.preview")}
