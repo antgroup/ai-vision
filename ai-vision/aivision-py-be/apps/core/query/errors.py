@@ -29,9 +29,12 @@ class AgentQueryError(Exception):
         self,
         message: str | None = None,
         details: dict[str, Any] | None = None,
+        *,
+        retry_after: str | None = None,
     ) -> None:
         self.message = message or self.default_message
         self.details = details or {}
+        self.retry_after = retry_after
         super().__init__(self.message)
 
     def to_response(self) -> Response:
@@ -43,7 +46,16 @@ class AgentQueryError(Exception):
                 "details": self.details,
             },
         }
-        return Response(body, status=self.http_status)
+        response = Response(body, status=self.http_status)
+        if (
+            self.http_status == 429
+            and isinstance(self.retry_after, str)
+            and self.retry_after.strip()
+            and "\r" not in self.retry_after
+            and "\n" not in self.retry_after
+        ):
+            response["Retry-After"] = self.retry_after.strip()
+        return response
 
 
 class AgentQueryConfigNotFoundError(AgentQueryError):

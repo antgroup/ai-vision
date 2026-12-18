@@ -35,6 +35,7 @@ export interface EventTableRow {
   model: ReactNode
   inputTokens: ReactNode
   cacheReadTokens: ReactNode
+  cacheWriteTokens?: ReactNode
   outputTokens: ReactNode
 }
 
@@ -127,7 +128,8 @@ function EventCell({
 
 function buildDefaultColumns(
   t: TFunction,
-  eventColorMap?: Record<string, string>
+  eventColorMap?: Record<string, string>,
+  includeCacheWrite = false
 ): EventTableColumn[] {
   return [
     {
@@ -173,6 +175,15 @@ function buildDefaultColumns(
       header: t("dashboard.columns.cache_read_tokens"),
       className: "min-w-[180px]",
     },
+    ...(includeCacheWrite
+      ? [
+          {
+            key: "cacheWriteTokens" as const,
+            header: t("metrics.tokensCacheCreation"),
+            className: "min-w-[160px]",
+          },
+        ]
+      : []),
     {
       key: "outputTokens",
       header: t("dashboard.columns.output_tokens"),
@@ -254,7 +265,13 @@ export function EventTable({
   onShowAllToggle,
 }: EventTableProps) {
   const { t } = useTranslation()
-  const resolvedColumns = columns ?? buildDefaultColumns(t, eventColorMap)
+  const resolvedColumns =
+    columns ??
+    buildDefaultColumns(
+      t,
+      eventColorMap,
+      rows.some((row) => row.cacheWriteTokens !== undefined)
+    )
   const bodyState = loading || Boolean(error) || rows.length === 0
   const bodyStateContent = loading
     ? t("common.loading")
@@ -275,7 +292,7 @@ export function EventTable({
           {toolbarActions}
           {typeof total === "number" ? (
             <span className="text-sm text-muted-foreground">
-              {t("dashboard.rowCount", { count: total })}
+              {t("dashboard.loadedEventCount", { count: total })}
             </span>
           ) : null}
           {!showAll && (
@@ -311,7 +328,7 @@ export function EventTable({
                   : "border-input bg-background text-foreground hover:bg-accent"
               )}
             >
-              {showAllLabel ?? t("common.all")}
+              {showAllLabel ?? t("dashboard.allLoadedEvents")}
             </button>
           )}
         </div>

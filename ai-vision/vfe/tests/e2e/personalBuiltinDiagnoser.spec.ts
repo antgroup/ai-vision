@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { DiagnoserDTO, JobDTO } from "../../src/components/diagnose/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
@@ -86,6 +86,255 @@ async function prepareSpace(
 }
 
 const routeUrl = "/diagnosers?spaceId=space-a&agent=Codex&agent_uuid=agent"
+
+async function promptGroup(
+  container: Locator,
+  kind: "diagnosis" | "attribution",
+  language = "zh-CN"
+) {
+  const key = "diagnose.diagnoser.llmExecution"
+  const name = uiText(
+    language,
+    kind === "diagnosis"
+      ? "diagnose.diagnoser.form.logic"
+      : `${key}.attributionTitle`
+  )
+  const section = container.getByRole("region", { name, exact: true })
+  const tabs = section.getByRole("tablist", { name, exact: true })
+  const tab = (role: "user" | "system") =>
+    tabs.getByRole("tab", {
+      name: uiText(language, `${key}.${role}`),
+      exact: true,
+    })
+  await expect(tabs.getByRole("tab")).toHaveCount(2)
+  await expect(tab("user")).toHaveAttribute("aria-selected", "true")
+  await expect(tab("system")).toBeVisible()
+  return {
+    tabs,
+    user: tab("user"),
+    system: tab("system"),
+    panel: section.getByRole("tabpanel"),
+    editor: section.locator(".cm-content[contenteditable=true]"),
+    browse: section.getByRole("button", {
+      name: uiText(language, "diagnose.diagnoser.form.browseTrace"),
+    }),
+  }
+}
+
+test("a manager saves LLM prompts, attribution and model settings", async ({
+  page,
+}, info) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  let saved: DiagnoserDTO | undefined
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const request = route.request()
+    const { pathname } = new URL(request.url())
+    if (pathname.endsWith("/trace-sample")) {
+      const trace_id = "a".repeat(32)
+      const test_input = { trace_id, spans: [{ name: "review" }] }
+      const samples = [{ trace_id, test_input }]
+      return route.fulfill({ json: { code: 0, data: { samples } } })
+    }
+    if (request.method() === "POST" && pathname.endsWith("/diagnosers")) {
+      saved = { ...latencyRule, ...request.postDataJSON(), uuid: "new-llm" }
+      return route.fulfill({ json: { code: 0, data: saved } })
+    }
+    const existing = {
+      ...latencyRule,
+      spec: latencyRule.spec,
+    }
+    const items = pathname.endsWith("/diagnosers")
+      ? saved
+        ? [existing, saved]
+        : [existing]
+      : []
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+  await page.goto(routeUrl)
+  await page.getByRole("button", { name: "新建诊断器", exact: true }).click()
+  const form = page.getByRole("dialog")
+  await form.getByPlaceholder("例如：回答相关性").fill("回答规范")
+  await form
+    .getByPlaceholder("可选，简述诊断目的")
+    .fill("检查回答是否符合表达规范。")
+  const submit = form.getByRole("button", { name: "创建诊断器", exact: true })
+  await form.getByRole("button", { name: "选择第一级分类" }).click()
+  await page.getByRole("option", { name: "系统性能", exact: true }).click()
+  const diagnosis = await promptGroup(form, "diagnosis")
+  await expect(diagnosis.browse).toBeVisible()
+  await diagnosis.editor.fill("检查 {{trace_id}}")
+  await diagnosis.system.click()
+  await diagnosis.editor.fill("遵循给定的判定标准")
+
+  const toggle = form.getByRole("switch", { name: "开启归因" })
+  await expect(toggle).not.toBeChecked()
+  await expect(submit).toBeEnabled()
+  for (const placeholder of ["例如：quality", "说明该指标判断的内容"]) {
+    const field = form.getByPlaceholder(placeholder)
+    const initial = await field.inputValue()
+    await field.fill("测".repeat(513))
+    await expect(field).toHaveAttribute("aria-invalid", "true")
+    await expect(form.getByText("最多输入 512 个字符")).toBeVisible()
+    await expect(submit).toBeDisabled()
+    await field.fill("测".repeat(512))
+    await expect(submit).toBeEnabled()
+    await field.fill(initial)
+  }
+  await toggle.check()
+  await expect(submit).toBeDisabled()
+  const attribution = await promptGroup(form, "attribution")
+  const markdown =
+    "## 任务\n\n依据指标给出分类。\n\n- 保留判定理由\n- 引用 `evidence`"
+  await attribution.system.click()
+  await attribution.editor.fill(markdown)
+  await expect(submit).toBeDisabled()
+  await attribution.user.click()
+  await attribution.editor.fill("归纳问题原因")
+  await attribution.editor.press("End")
+  await attribution.browse.click()
+  const picker = page.getByRole("dialog", { name: "查看轨迹结构" })
+  await picker.getByText("name", { exact: true }).click()
+  await expect(picker.locator("textarea")).toHaveValue(
+    "spans[name:review].name"
+  )
+  await picker.getByRole("button", { name: "插入变量" }).click()
+  await expect(picker).toBeHidden()
+  await expect(attribution.editor).toBeFocused()
+  const attributed = "归纳问题原因{{spans[name:review].name}}"
+  await expect(attribution.editor).toHaveText(attributed)
+  await expect(diagnosis.editor).toHaveText("遵循给定的判定标准")
+  await toggle.uncheck()
+  await expect(attribution.tabs).toBeHidden()
+  await expect(attribution.editor).toBeHidden()
+  await toggle.check()
+  await expect(attribution.editor).toHaveText(attributed)
+  await form.getByText("高级设置", { exact: true }).click()
+  await form.getByRole("spinbutton", { name: "温度" }).fill("0.3")
+  await form.getByRole("combobox", { name: "结论概率" }).selectOption("on")
+  await submit.click()
+  await expect(form).toBeHidden()
+  expect(saved?.spec).toMatchObject({
+    category_path: ["system"],
+    status: "调试中",
+    system_prompt: "遵循给定的判定标准",
+    prompt: "检查 {{trace_id}}",
+    classification_enabled: true,
+    classification_user_prompt: attributed,
+    classification_system_prompt: markdown,
+    temperature: 0.3,
+    logprobs: true,
+  })
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "回答规范" })).toBeVisible()
+  await page.getByRole("heading", { name: "回答规范" }).click()
+  const drawer = page.getByRole("dialog", { name: "回答规范" })
+  await expect(drawer.getByText(/温度 0.3.*结论概率开启/)).toBeVisible()
+  const detail = await promptGroup(drawer, "diagnosis")
+  const cause = await promptGroup(drawer, "attribution")
+  await expect(drawer.getByRole("tab")).toHaveCount(4)
+  await expect(detail.panel).toHaveText("检查 {{trace_id}}")
+  await expect(cause.panel).toHaveText(attributed)
+  await detail.system.click()
+  await expect(detail.panel).toHaveText("遵循给定的判定标准")
+  await expect(cause.panel).toHaveText(attributed)
+  await cause.system.click()
+  await expect(cause.panel.getByRole("heading", { name: "任务" })).toBeVisible()
+  await expect(cause.panel.getByRole("listitem")).toHaveCount(2)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(page.locator("html")).toHaveClass(/dark/)
+  await drawer.screenshot({
+    path: info.outputPath("diagnoser-prompt-details.png"),
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await cause.user.scrollIntoViewIfNeeded()
+  await expect(cause.user).toBeInViewport()
+  expect(
+    await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
+  ).toBe(true)
+
+  // Older custom definitions can contain only the user prompt.
+  expect(saved).toBeDefined()
+  saved = { ...saved!, spec: { prompt: "历史诊断要求" } }
+  await page.reload()
+  await expect(drawer.getByRole("tab")).toHaveCount(2)
+  await expect(cause.tabs).toBeHidden()
+  await expect(detail.panel).toHaveText("历史诊断要求")
+  await detail.system.click()
+  await expect(detail.panel).toHaveText("未配置此 Prompt")
+})
+
+for (const language of ["en-US", "ja-JP"]) {
+  test(`LLM prompt tabs and model settings fit the drawer in ${language}`, async ({
+    page,
+  }) => {
+    await prepareSpace(page, ["diagnosis.read"], { language })
+    const item: DiagnoserDTO = {
+      ...latencyRule,
+      uuid: "llm-detail",
+      name: "Quality",
+      description: "",
+      type: "custom",
+      mode: "llm",
+      spec: {
+        prompt: "Review {{trace_id}}",
+        classification_enabled: true,
+        classification_user_prompt: "Explain",
+        temperature: 0.1,
+        enable_thinking: null,
+      },
+    }
+    await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+      const items = new URL(route.request().url()).pathname.endsWith(
+        "/diagnosers"
+      )
+        ? [item]
+        : []
+      return route.fulfill({
+        json: { code: 0, data: { items, total: items.length } },
+      })
+    })
+    await page.goto(routeUrl)
+    await page.getByRole("heading", { name: item.name, exact: true }).click()
+    const drawer = page.getByRole("dialog", { name: item.name })
+    const detail = await promptGroup(drawer, "diagnosis", language)
+    const cause = await promptGroup(drawer, "attribution", language)
+    await expect(detail.panel).toHaveText("Review {{trace_id}}")
+    await expect(cause.panel).toHaveText("Explain")
+    const tabs = drawer.getByRole("tab")
+    const summary = drawer.getByText(
+      uiText(language, "diagnose.diagnoser.llmExecution.logprobs")
+    )
+    await expect(tabs).toHaveCount(4)
+    await expect(summary).toBeVisible()
+    for (const width of [1024, 375]) {
+      await page.setViewportSize({ width, height: 844 })
+      // A visible button or badge can still paint its text outside its bounds.
+      await expect
+        .poll(() =>
+          tabs.or(summary).evaluateAll((nodes) =>
+            nodes
+              .filter((node) => {
+                const box = node.getBoundingClientRect()
+                const range = document.createRange()
+                range.selectNodeContents(node)
+                return [...range.getClientRects()].some(
+                  (rect) =>
+                    rect.left < Math.max(0, box.left) - 1 ||
+                    rect.right > Math.min(innerWidth, box.right) + 1 ||
+                    rect.top < box.top - 1 ||
+                    rect.bottom > box.bottom + 1
+                )
+              })
+              .map((node) => node.textContent)
+          )
+        )
+        .toEqual([])
+    }
+  })
+}
 
 test("a business space without an agent directs managers to Agent Access in the same space", async ({
   page,
@@ -1129,7 +1378,11 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
 })
 
 for (const mode of ["rule", "llm"] as const) {
-  async function prepareDraft(page: Page, name = "原诊断器") {
+  async function prepareDraft(
+    page: Page,
+    name = "原诊断器",
+    metricDesc = "质量"
+  ) {
     await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
     await page.setViewportSize({ width: 1440, height: 960 })
     const source: DiagnoserDTO = {
@@ -1142,7 +1395,7 @@ for (const mode of ["rule", "llm"] as const) {
         status: "上线",
         category: "safety",
         category_path: ["On-call/Incident", "质量"],
-        metrics: [{ name: "quality", desc: "质量" }],
+        metrics: [{ name: "quality", desc: metricDesc }],
         ...(mode === "llm"
           ? {
               prompt: "Check {{trace_id}}",
@@ -1226,6 +1479,27 @@ for (const mode of ["rule", "llm"] as const) {
   })
 
   if (mode === "llm") {
+    test("an oversized legacy LLM metric permits a status change but blocks execution edits", async ({
+      page,
+    }) => {
+      const { source, patches, menu, dialog } = await prepareDraft(
+        page,
+        "Legacy",
+        "x".repeat(513)
+      )
+      await menu(source.name, "编辑")
+      await dialog.getByRole("combobox", { name: "状态", exact: true }).click()
+      await page.getByRole("option", { name: "已下线" }).click()
+      const save = dialog.getByRole("button", { name: "保存", exact: true })
+      const { editor } = await promptGroup(dialog, "diagnosis")
+      await editor.fill("Changed")
+      await expect(save).toBeDisabled()
+      await editor.fill("Check {{trace_id}}")
+      await save.click()
+      await expect(dialog).toBeHidden()
+      expect(patches).toEqual([{ spec_patch: { status: "下线" } }])
+    })
+
     test("legacy LLM edits and copies carry the agent runtime for Codex prompts", async ({
       page,
     }) => {
@@ -1260,6 +1534,32 @@ for (const mode of ["rule", "llm"] as const) {
         }
       }
     })
+
+    for (const [stage, role, field] of [
+      ["diagnosis", "system", "system_prompt"],
+      ["attribution", "system", "classification_system_prompt"],
+      ["attribution", "user", "classification_user_prompt"],
+    ] as const) {
+      test(`editing only ${field} includes the missing agent runtime`, async ({
+        page,
+      }) => {
+        const { source, patches, menu, dialog } = await prepareDraft(page)
+        await menu(source.name, "编辑")
+        const group = await promptGroup(dialog, stage)
+        await group[role].click()
+        await group.editor.fill("Check {{user_query}}")
+        await dialog.getByRole("button", { name: "保存", exact: true }).click()
+        await expect(dialog).toBeHidden()
+        expect(patches).toEqual([
+          {
+            spec_patch: {
+              [field]: "Check {{user_query}}",
+              runtime_type: "codex",
+            },
+          },
+        ])
+      })
+    }
   }
 
   test(`rapidly dismissing a ${mode} copy restores card interaction`, async ({
@@ -1638,11 +1938,12 @@ test("category search saves the raw key and distinguishes a literal folder with 
   }
   await openPicker("其他")
   const search = page.getByRole("combobox", { name: "搜索或输入分类名称" })
+  const options = page.getByRole("listbox").getByRole("option")
   for (const query of ["safety", "安全合规"]) {
     await search.fill(query)
-    await expect(page.getByRole("option")).toHaveText(["安全合规"])
+    await expect(options).toHaveText(["安全合规"])
   }
-  await page.getByRole("option").click()
+  await options.click()
   await dialog.getByRole("button", { name: "保存", exact: true }).click()
   await expect(dialog).toBeHidden()
   expect(patches).toEqual([{ spec_patch: { category_path: ["safety"] } }])
@@ -1667,11 +1968,8 @@ test("category search saves the raw key and distinguishes a literal folder with 
   await expect(page.getByRole("heading", { name: "旧分类" })).toBeVisible()
   await openPicker("安全合规 (safety)")
   await search.fill("安全合规")
-  await expect(page.getByRole("option")).toHaveText([
-    "安全合规 (safety)",
-    "安全合规",
-  ])
-  await page.getByRole("option", { name: "安全合规", exact: true }).click()
+  await expect(options).toHaveText(["安全合规 (safety)", "安全合规"])
+  await options.filter({ hasText: /^安全合规$/ }).click()
   await dialog.getByRole("button", { name: "保存", exact: true }).click()
   await expect(dialog).toBeHidden()
   expect(patches.at(-1)).toEqual({

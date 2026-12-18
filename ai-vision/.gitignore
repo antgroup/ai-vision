@@ -43,6 +43,8 @@ temp/
 
 # Screenshots and images (optional - remove if needed)
 *.png
+!vfe/public/assets/agents/hermes.png
+!vfe/public/assets/agents/wukong.png
 *.jpg
 *.jpeg
 *.gif

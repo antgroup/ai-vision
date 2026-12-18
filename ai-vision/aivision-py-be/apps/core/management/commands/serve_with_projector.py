@@ -4,7 +4,9 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -13,6 +15,12 @@ from django.core.management.base import BaseCommand, CommandError
 # children before the container's 60-second termination grace expires.
 SHUTDOWN_TIMEOUT_SECONDS = 50
 CATALOG_BOOTSTRAP_TIMEOUT_SECONDS = 60
+PILOT_SYNC_TIMEOUT_SECONDS = 120
+
+
+def next_pilot_refresh(now):
+    scheduled = now.replace(hour=4, minute=0, second=0, microsecond=0)
+    return scheduled if now < scheduled else scheduled + timedelta(days=1)
 
 
 def management_command(backend):
@@ -33,6 +41,9 @@ class Command(BaseCommand):
         manage = management_command(Path(__file__).resolve().parents[4])
         children = []
         catalog = None
+        pilot_sync = None
+        pilot_timezone = ZoneInfo(settings.TIME_ZONE)
+        next_pilot_sync = next_pilot_refresh(datetime.now(pilot_timezone)).timestamp()
         shutdown_signal = None
 
         def terminate(signum, _frame):
@@ -78,11 +89,32 @@ class Command(BaseCommand):
                         catalog.wait()
                         catalog = None
                         self.stderr.write('Bundled models.dev catalog import timed out.')
+                now = time.monotonic()
+                if pilot_sync is not None:
+                    if pilot_sync.poll() is not None:
+                        pilot_sync = None
+                    elif now >= pilot_deadline:
+                        pilot_sync.kill()
+                        pilot_sync.wait()
+                        pilot_sync = None
+                        self.stderr.write('Pilot Agent catalog refresh timed out.')
+                if (
+                    settings.AIVISION_PILOT_CATALOG_REFRESH_ENABLED
+                    and pilot_sync is None and time.time() >= next_pilot_sync
+                ):
+                    next_pilot_sync = next_pilot_refresh(datetime.now(pilot_timezone)).timestamp()
+                    try:
+                        pilot_sync = subprocess.Popen([*manage, 'sync_pilot_catalog'])
+                        pilot_deadline = now + PILOT_SYNC_TIMEOUT_SECONDS
+                    except OSError:
+                        self.stderr.write('Pilot Agent catalog refresh could not start.')
                 time.sleep(0.2)
         finally:
             try:
                 if catalog is not None:
                     children.append(catalog)
+                if pilot_sync is not None:
+                    children.append(pilot_sync)
                 for child in children:
                     if child.poll() is None:
                         try:

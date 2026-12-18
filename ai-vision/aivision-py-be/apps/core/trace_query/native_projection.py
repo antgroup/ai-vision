@@ -4,6 +4,7 @@ The cache is a Python attribute, never a wire field or cross-request cache.
 Only the verified-detail reader creates it; arbitrary telemetry cannot inject it.
 """
 import json
+import re
 
 from .semantics.observations import project_native_trace
 from .semantics.usage import model_prices_fingerprint
@@ -110,7 +111,75 @@ def message_content(raw):
     return raw
 
 
-def _display_preview(value, *, literal=False):
+_CODEX_AGENTS_INSTRUCTIONS = re.compile(
+    r'^\s*# AGENTS\.md instructions for [^\n]+\n\s*'
+    r'<INSTRUCTIONS>.*?</INSTRUCTIONS>\s*',
+    flags=re.S,
+)
+_CODEX_ENV_CONTEXT = re.compile(
+    r'^\s*<environment_context>(.*?)</environment_context>\s*',
+    flags=re.S,
+)
+_CODEX_ENV_CONTEXT_TAG = re.compile(
+    r'<(?:cwd|shell|current_date|timezone|filesystem)(?:\s|>)'
+)
+_CODEX_TRAILING_SKILL = re.compile(
+    r'(?:^|\n)[ \t]*<skill>\s*<name>[^<\n]+</name>\s*'
+    r'<path>([^<\n]+)</path>.*?</skill>\s*\Z',
+    flags=re.S,
+)
+
+
+def _codex_skill_path(path):
+    return path.strip().replace('\\', '/').rsplit('/', 1)[-1].casefold() == 'skill.md'
+
+
+def _strip_codex_wrappers(display):
+    text = display
+    changed = False
+    while True:
+        match = _CODEX_AGENTS_INSTRUCTIONS.match(text)
+        if match:
+            text = text[match.end():]
+            changed = True
+            continue
+        match = _CODEX_ENV_CONTEXT.match(text)
+        if match and _CODEX_ENV_CONTEXT_TAG.search(match.group(1)):
+            text = text[match.end():]
+            changed = True
+            continue
+        break
+    while True:
+        match = _CODEX_TRAILING_SKILL.search(text)
+        if not match or not _codex_skill_path(match.group(1)):
+            break
+        text = text[:match.start()].rstrip()
+        changed = True
+    return text if changed else display
+
+
+def _codex_producer(trace, field):
+    source_id = ((trace.get("ioSources") or {}).get(field) or {}).get("spanId") or trace.get("rootObservationId")
+    for item in trace.get("observations") or []:
+        if item.get("id") != source_id:
+            continue
+        attrs = item.get("attributes") or {}
+        resource = item.get("resourceAttributes") or {}
+        trusted = resource.get("aivision.agent.product")
+        if not isinstance(trusted, str) or not trusted.strip():
+            trusted = (
+                resource.get("ant.agent.product")
+                or attrs.get("ant.agent.product")
+                or resource.get("gen_ai.agent.type")
+                or attrs.get("gen_ai.agent.type")
+            )
+        return isinstance(trusted, str) and trusted.strip().casefold() == "codex"
+    return False
+
+
+def _display_preview(
+    value, *, user_input=False, literal=False, strip_codex_wrappers=False
+):
     from .media_visibility import redact_trace_media
 
     # Filter complete values before slicing: truncated serialized media cannot
@@ -119,6 +188,8 @@ def _display_preview(value, *, literal=False):
     if raw in (None, ""):
         return raw, False
     display = raw if literal else message_content(raw)
+    if user_input and strip_codex_wrappers:
+        display = _strip_codex_wrappers(display)
     if display == "":
         return "", False
     encode = lambda count: json.dumps({"content": display[:count]}, ensure_ascii=False, separators=(",", ":"))
@@ -148,7 +219,12 @@ def io_preview(trace):
 
     sources = {field: source(field) for field in ("input", "output")}
     values = {
-        field: _display_preview(trace[field], literal=sources[field] is not None)
+        field: _display_preview(
+            trace[field],
+            user_input=field == "input",
+            literal=sources[field] is not None,
+            strip_codex_wrappers=field == "input" and _codex_producer(trace, field),
+        )
         for field in ("input", "output")
     }
     return {"version": PREVIEW_VERSION, "format": "message-content-v1", "complete": True,

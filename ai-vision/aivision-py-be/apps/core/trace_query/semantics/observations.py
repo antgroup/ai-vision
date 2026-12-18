@@ -457,6 +457,244 @@ def project_trace(detail, *, project_id, prices=None):
     return trace
 
 
+_PILOT_REASONING_PARTS = {"reasoning", "thinking", "internal_reasoning", "reasoning_content"}
+PILOT_CANCELLED_FINISH_REASONS = {"cancelled", "canceled", "aborted"}
+PILOT_NON_FINAL_FINISH_REASONS = {
+    "tool_calls",
+    "tool_call",
+    "function_call",
+    "tool_use",
+    *PILOT_CANCELLED_FINISH_REASONS,
+}
+_CANCEL_EXCEPTION_TYPES = {
+    "cancellederror", "cancelederror",
+    "cancellationexception", "operationcanceledexception", "taskcanceledexception",
+    "aborterror", "messageabortederror",
+}
+_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
+_LEGACY_CANCEL_MESSAGES = {
+    "cancelled", "cancelled by user",
+    "request cancelled", "request cancelled by user", "request was cancelled",
+    "operation cancelled", "operation cancelled by user", "operation was cancelled",
+    "turn cancelled", "turn cancelled by user", "turn aborted or cancelled",
+}
+
+
+def pilot_terminal_finish_reason(messages):
+    if isinstance(messages, str):
+        try:
+            messages = json.loads(messages)
+        except (ValueError, RecursionError):
+            return None
+    if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
+        finish = messages[-1].get("finish_reason")
+        if isinstance(finish, str) and finish.strip():
+            return finish.strip().casefold()
+    return None
+
+
+def _value_state(value):
+    return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
+
+
+def trace_output_state(value, observation):
+    if observation is None:
+        return _value_state(value)
+
+    finish_reason = pilot_terminal_finish_reason(
+        observation["attributes"].get("gen_ai.output.messages")
+    )
+    if finish_reason in PILOT_CANCELLED_FINISH_REASONS:
+        return "cancelled"
+    if finish_reason in PILOT_NON_FINAL_FINISH_REASONS:
+        return "unknown"
+
+    status = observation["otelStatus"]
+    if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
+        error_type = observation["attributes"].get("error.type")
+        if isinstance(error_type, str) and error_type.strip():
+            # OTel error.type may contain a qualified exception name.
+            cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
+        else:
+            # Relay can report just the class, and Langfuse streaming can append
+            # its message. Check the exact leading class without reading the message as evidence.
+            message = str(status.get("message", "")).strip().casefold()
+            exception, separator, detail = message.partition(":")
+            legacy_message = " ".join(message.rstrip(".").split())
+            cancelled = (
+                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
+                or legacy_message in _CANCEL_ERROR_TYPES
+                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            )
+        if cancelled:
+            return "cancelled"
+
+    return "unfinished" if not observation["endTime"] else _value_state(value)
+
+
+def _pilot_text_parts(parts):
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict):
+            return None
+        kind = part.get("type")
+        if kind in ("text", "output_text"):
+            text = (
+                part.get("content")
+                if isinstance(part.get("content"), str)
+                else part.get("text")
+            )
+            if not isinstance(text, str):
+                return None
+            texts.append(text)
+        elif kind in _PILOT_REASONING_PARTS:
+            continue
+        else:
+            return None
+    return "\n".join(texts) if texts else None
+
+
+def pilot_terminal_text(messages, role):
+    """Return only the terminal visible text of a Pilot turn envelope.
+
+    Reasoning and thinking parts are internal and never surface as the final
+    answer. Tool requests, refusals and cancelled or unfinished turns stay
+    unavailable instead of promoting intermediate text or tool JSON.
+    """
+    if isinstance(messages, str):
+        try:
+            messages = json.loads(messages)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(messages, list) or not messages:
+        return None
+    message = messages[-1]
+    if not isinstance(message, dict) or message.get("role") != role:
+        return None
+    if role == "assistant":
+        if (
+            message.get("tool_calls")
+            or message.get("tool_call")
+            or message.get("function_call")
+            or pilot_terminal_finish_reason(messages) in PILOT_NON_FINAL_FINISH_REASONS
+        ):
+            return None
+        parts = message.get("parts")
+        if not isinstance(parts, list) or not parts:
+            content = message.get("content")
+            if isinstance(content, str):
+                return content if content else None
+            if not isinstance(content, list):
+                return None
+            parts = content
+        return _pilot_text_parts(parts)
+    parts = message.get("parts")
+    if not isinstance(parts, list) or not parts:
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if not isinstance(content, list):
+            return None
+        parts = content
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict) or part.get("type") != "text":
+            return None
+        text = (
+            part.get("content")
+            if isinstance(part.get("content"), str)
+            else part.get("text")
+        )
+        if not isinstance(text, str):
+            return None
+        texts.append(text)
+    return "\n".join(texts)
+
+
+def _pilot_direct_agents(observations, root):
+    agents = []
+    for item in observations:
+        if item.get("parentObservationId") != root["id"]:
+            continue
+        attrs = item.get("attributes") or {}
+        if str(attrs.get("agentic.tool.type") or "").strip().lower() == "subagent":
+            continue
+        if any(str(key).startswith("agentic.subagent.") for key in attrs):
+            continue
+        kind = str(attrs.get("gen_ai.span.kind") or item.get("type") or "").upper()
+        operation = attrs.get("gen_ai.operation.name")
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        if kind in ("AGENT", "CHAIN") or operation == "invoke_agent" or name.startswith("invoke_agent "):
+            agents.append(item)
+    return agents
+
+
+def _pilot_has_envelope(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return False
+    if isinstance(value, list):
+        return any(
+            isinstance(item, dict)
+            and any(key in item for key in ("role", "parts", "content", "messages"))
+            for item in value
+        )
+    if isinstance(value, dict):
+        return any(key in value for key in ("role", "parts", "content", "messages"))
+    return False
+
+
+def _pilot_turn_io(trace):
+    """Project the turn envelope Pilot records on the entry and direct agent span.
+
+    The envelope shape (`role` plus text `parts`) comes from Pilot's shared OTel
+    util, so it is keyed on the Pilot namespace and entry span, never on an
+    agent product name.
+    """
+    observations = trace["observations"]
+    root = next(item for item in observations if item["id"] == trace["rootObservationId"])
+    resource = root["resourceAttributes"]
+    if (
+        root["name"] != "enter_ai_application_system"
+        or resource.get("service.namespace") != "loongsuite-pilot"
+    ):
+        return
+
+    # Pilot repeats the turn envelope on the root and the direct agent.
+    # Model inputs carry entire histories, including tool and developer messages.
+    # Only the recorded turn envelopes are suitable for the trace summary.
+    agents = _pilot_direct_agents(observations, root)
+    for field, role in (("input", "user"), ("output", "assistant")):
+        if any(f"langfuse.trace.{field}" in item["attributes"] for item in observations):
+            continue
+        source = root
+        text = pilot_terminal_text(root[field], role)
+        if text is None and _pilot_has_envelope(root[field]):
+            # A recorded ENTRY envelope is authoritative even when it contains
+            # only an intermediate, cancelled or reasoning message.
+            trace[field] = None
+            trace.setdefault("ioSources", {})[field] = None
+            continue
+        if text is None and field == "output" and trace_output_state(None, root) == "cancelled":
+            # A cancelled ENTRY must not promote a child agent's answer.
+            trace["output"] = None
+            trace.setdefault("ioSources", {})["output"] = None
+            continue
+        if text is None and len(agents) == 1:
+            source = agents[0]
+            text = pilot_terminal_text(source[field], role)
+        if text is not None:
+            trace[field] = text
+            trace.setdefault("ioSources", {})[field] = {
+                "spanId": source["id"], "rule": f"pilot_{role}_message",
+            }
+        elif field == "output" and _pilot_has_envelope(source["output"]):
+            trace["output"] = None
+            trace.setdefault("ioSources", {})["output"] = None
+
+
 def project_native_trace(detail, *, project_id, prices=None, include_unanswered_input=False):
     """Add native summaries without changing the public Langfuse v1 facade.
 
@@ -465,6 +703,7 @@ def project_native_trace(detail, *, project_id, prices=None, include_unanswered_
     observation predicates and provenance remain inspectable.
     """
     trace = project_trace(detail, project_id=project_id, prices=prices)
+    _pilot_turn_io(trace)
     from .primary_agent_io import apply_primary_agent_io
 
     apply_primary_agent_io(trace, detail, include_unanswered_input=include_unanswered_input)

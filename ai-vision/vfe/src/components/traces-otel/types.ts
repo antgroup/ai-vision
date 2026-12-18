@@ -16,6 +16,12 @@ export interface OTelSpan {
   span_id: string
   /** Opaque storage revision shared by bounded outline and preview reads. */
   source_row_revision?: string
+  previewSkill?: {
+    name: string
+    derived: boolean
+    native: boolean
+    usage: "counted" | "failedRead"
+  }
   /** The node belongs in the tree, but its body cannot be read. */
   contentUnavailableReason?: "span_payload_limit"
   parent_span_id?: string
@@ -210,6 +216,7 @@ export interface NativeTraceDetailResponse {
     expectedSpanCount?: number
     fullPreviewAvailable?: boolean
     canReadSensitiveContent?: boolean
+    previewEvidenceSpanIds?: string[]
     from?: string | number
     to?: string | number
   }

@@ -28,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from ..models import McpServerConfig, Space, SpaceMember
+from ..services.pilot_evidence import merge_tool_outcome, stored_tool_evidence
 from ..services.trace_query_service import (
     TraceQueryServiceError,
     get_default_trace_query_service,
@@ -111,29 +112,52 @@ def _mcp_span_info(span: dict) -> tuple[str, str] | None:
     if not isinstance(attributes, dict):
         return None
 
+    def text(key: str) -> str:
+        value = attributes.get(key)
+        return value.strip() if isinstance(value, str) else ""
+
     tool_type = attributes.get("agentic.tool.type", "")
     tool_type = tool_type.strip().lower() if isinstance(tool_type, str) else ""
-    raw_name = attributes.get("agentic.tool.raw_name") or attributes.get(
-        "gen_ai.tool.name"
+    raw_name = text("agentic.tool.raw_name")
+    tool_name = text("gen_ai.tool.name")
+    normalized_name = text("agentic.tool.name")
+    namespace = text("gen_ai.tool.namespace")
+    server_id = (
+        text("mcp.server_id")
+        or text("mcp.server.name")
+        or text("gen_ai.mcp.server.name")
     )
-    raw_name = raw_name.strip() if isinstance(raw_name, str) else ""
-    normalized_name = attributes.get("agentic.tool.name")
-    normalized_name = (
-        normalized_name.strip() if isinstance(normalized_name, str) else ""
-    )
+    explicit_tool = text("mcp.tool_name")
     if (
         tool_type != "mcp"
         and str(attributes.get("gen_ai.span.kind", "")).upper() != "MCP"
         and not raw_name.startswith("mcp__")
+        and not tool_name.startswith("mcp__")
+        and not namespace.startswith("mcp__")
+        and not (server_id and (explicit_tool or tool_name or normalized_name))
     ):
         return None
 
-    parts = raw_name.split("__", 2)
-    if len(parts) == 3 and all(parts):
-        return parts[1], parts[2]
-    server_id, separator, tool_name = normalized_name.partition(".")
-    if separator and server_id and tool_name:
-        return server_id, tool_name
+    for qualified in (raw_name, tool_name):
+        if qualified.startswith("mcp__"):
+            parts = qualified.split("__", 2)
+            if len(parts) == 3 and all(parts):
+                return parts[1], parts[2]
+    if server_id:
+        server = server_id.removeprefix("mcp__")
+        tool = explicit_tool or tool_name
+        if not tool and "." in normalized_name:
+            tool = normalized_name.split(".", 1)[1]
+        if server and tool:
+            return server, tool
+    if namespace.startswith("mcp__"):
+        tool = tool_name or raw_name or explicit_tool
+        if namespace[5:] and tool:
+            return namespace[5:], tool
+    if "." in normalized_name:
+        server, tool = normalized_name.split(".", 1)
+        if server and tool:
+            return server, tool
     return None
 
 
@@ -165,10 +189,44 @@ def _mcp_call(span: dict, agent_product: str) -> dict | None:
     span_status = span.get("status") if isinstance(span.get("status"), dict) else {}
     status_message = str(span_status.get("message") or "")
     outcome = tool_span_outcome(span)
+    attributes = span.get("attributes") or {}
+    trace_id = str(span.get("trace_id") or "")
+    resource = span.get("resource") or {}
+    try:
+        trace = bytes.fromhex(trace_id) if len(trace_id) == 32 else b""
+    except ValueError:
+        trace = b""
+    stored = stored_tool_evidence(
+        (
+            str(resource.get("aivision.space.id") or ""),
+            str(resource.get("aivision.agent.id") or ""),
+        ),
+        (
+            trace,
+            attributes.get("gen_ai.session.id"),
+            attributes.get("gen_ai.turn.id"),
+            attributes.get("gen_ai.agent.id") or "",
+        ),
+        attributes.get("gen_ai.tool.name")
+        or attributes.get("agentic.tool.raw_name"),
+        attributes.get("gen_ai.tool.call.id"),
+    )
+    if stored:
+        try:
+            end_ns = int(span.get("end_time_unix_nano") or 0)
+        except (TypeError, ValueError):
+            end_ns = 0
+        merged = merge_tool_outcome(
+            (outcome, end_ns) if outcome != "unknown" else None,
+            stored,
+        )
+        if merged and merged[0]:
+            outcome = merged[0]
+    if outcome in ("cancelled", "blocked"):
+        return None
 
     start = _span_time(span.get("start_time_unix_nano"))
     end = _span_time(span.get("end_time_unix_nano"))
-    attributes = span.get("attributes") or {}
     reported_duration = attributes.get("agentic.tool.duration_ms")
     try:
         duration_ms = (
@@ -1166,8 +1224,6 @@ def _declared_memory_server_ids(space) -> frozenset[str]:
 
 def _serialize_scanned_observations(
     scans: list[dict],
-    available_traces: int = 0,
-    scan_count: int | None = None,
     excluded_server_ids: frozenset[str] = frozenset(),
     *,
     summary: bool = False,
@@ -1180,9 +1236,17 @@ def _serialize_scanned_observations(
     memory_server_ids = set(excluded_server_ids)
     aggregate: dict[str, dict] = {}
     tools_by_server: dict[str, dict[str, dict | None]] = {}
+    scanned = 0
+    trace_ids: set[str] = set()
     for scan in scans:
         agent_product = str(scan.get("agent_product") or "")
         for span in scan.get("spans", []):
+            if not isinstance(span, dict):
+                continue
+            scanned += 1
+            trace_id = span.get("trace_id")
+            if isinstance(trace_id, str) and trace_id:
+                trace_ids.add(trace_id)
             call = _mcp_call(span, agent_product)
             if call is None:
                 continue
@@ -1294,10 +1358,9 @@ def _serialize_scanned_observations(
                 ),
                 default=None,
             ),
-            "scanned": len(scans) if scan_count is None else scan_count,
-            "availableTraces": available_traces,
-            "truncated": available_traces
-            > (len(scans) if scan_count is None else scan_count),
+            "scanned": scanned,
+            "availableTraces": len(trace_ids),
+            "truncated": False,
         },
         "servers": (
             servers
@@ -1414,14 +1477,18 @@ def _mcp_spans_observability(
             "complete": True,
             "scan": {
                 "scanned": len(spans),
-                "availableTraces": len(spans),
+                "availableTraces": len(
+                    {
+                        span["trace_id"]
+                        for span in spans
+                        if isinstance(span.get("trace_id"), str) and span["trace_id"]
+                    }
+                ),
                 "truncated": False,
             },
         }
     result = _serialize_scanned_observations(
         [{"agent_product": agent_product, "spans": spans}],
-        available_traces=len(spans),
-        scan_count=len(spans),
         excluded_server_ids=excluded_server_ids,
         summary=summary and detail_server is None,
         detail_server=detail_server,

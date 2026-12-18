@@ -16,6 +16,8 @@ import {
 import {
   createMetricDefinitionDraft,
   DEFAULT_METRIC_NAME,
+  isMetricFieldTooLong,
+  METRIC_FIELD_LIMIT,
 } from "./metricDefinitionModel"
 import type { MetricDefinitionDraft } from "./metricDefinitionModel"
 
@@ -45,24 +47,16 @@ export function MetricDefinitionEditor({
 }) {
   const { t } = useTranslation()
 
-  const updateMetric = (
-    index: number,
-    field: "name" | "desc",
-    value: string
-  ) => {
-    onChange?.(
-      metrics.map((metric, metricIndex) =>
-        metricIndex === index ? { ...metric, [field]: value } : metric
-      )
-    )
-  }
-
   const emptyMessage = t("diagnose.diagnoser.metrics.nameRequired", {
     defaultValue: "请输入指标名称",
   })
   const duplicateMessage = t("diagnose.diagnoser.metrics.nameDuplicate", {
     defaultValue: "指标名称不能重复",
   })
+  const lengthError = (value: string) =>
+    onChange && mode === "llm" && isMetricFieldTooLong(value)
+      ? t("diagnose.diagnoser.metrics.tooLong", { limit: METRIC_FIELD_LIMIT })
+      : null
   const displayedMetrics =
     mode === "llm" && metrics.length === 0
       ? [
@@ -73,6 +67,18 @@ export function MetricDefinitionEditor({
           },
         ]
       : metrics
+
+  const updateMetric = (
+    index: number,
+    field: "name" | "desc",
+    value: string
+  ) => {
+    onChange?.(
+      displayedMetrics.map((metric, metricIndex) =>
+        metricIndex === index ? { ...metric, [field]: value } : metric
+      )
+    )
+  }
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-page)]">
@@ -88,7 +94,7 @@ export function MetricDefinitionEditor({
               {t("diagnose.diagnoser.metrics.name", {
                 defaultValue: "指标名称",
               })}
-              {mode === "rule" ? (
+              {onChange ? (
                 <span className="ml-1 text-[var(--color-error)]">*</span>
               ) : null}
             </TableHead>
@@ -106,21 +112,22 @@ export function MetricDefinitionEditor({
         </TableHeader>
         <TableBody>
           {displayedMetrics.map((metric, index) => {
-            const error =
-              mode === "rule"
-                ? metricNameError(
-                    metrics,
-                    index,
-                    emptyMessage,
-                    duplicateMessage
-                  )
-                : null
+            const descError = lengthError(metric.desc)
+            const error = onChange
+              ? (lengthError(metric.name) ??
+                metricNameError(
+                  displayedMetrics,
+                  index,
+                  emptyMessage,
+                  duplicateMessage
+                ))
+              : null
             return (
               <TableRow key={metric.id} className="hover:bg-transparent">
                 <TableCell className="p-2 align-top">
                   <Input
                     value={metric.name}
-                    disabled={mode === "llm"}
+                    disabled={!onChange}
                     aria-invalid={!!error}
                     onChange={(event) =>
                       updateMetric(index, "name", event.target.value)
@@ -140,7 +147,8 @@ export function MetricDefinitionEditor({
                 <TableCell className="p-2 align-top">
                   <Input
                     value={metric.desc}
-                    disabled={mode === "llm"}
+                    aria-invalid={!!descError}
+                    disabled={!onChange}
                     onChange={(event) =>
                       updateMetric(index, "desc", event.target.value)
                     }
@@ -150,6 +158,9 @@ export function MetricDefinitionEditor({
                     )}
                     className="h-8 text-xs"
                   />
+                  {descError ? (
+                    <p className="mt-1 text-xs text-destructive">{descError}</p>
+                  ) : null}
                 </TableCell>
                 {mode === "rule" ? (
                   <TableCell className="p-2 text-center align-top">

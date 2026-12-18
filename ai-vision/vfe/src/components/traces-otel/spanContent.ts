@@ -184,19 +184,103 @@ function structuredToolOutcome(
   return failed ? "error" : succeeded ? "ok" : "unknown"
 }
 
+/**
+ * Harnesses that render a tool result as one tool-role text message append the
+ * process exit status as the last line, and prefix a failed MCP call with an
+ * "Error: Error executing tool <name>:" wrapper. Both are transport text, so
+ * only the closing line and the opening prefix are inspected.
+ */
+const TOOL_MESSAGE_EXIT = /(?:^|\r?\n)\[exit code: (-?[0-9]{1,20})\]$/
+const TOOL_TRANSPORT_ERROR =
+  /^Error: Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):/
+const CODEX_EXEC_FAILED = /^exec_command failed:/
+const MCP_TOOL_ERROR =
+  /^(?:Error:\s*)?Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):/
+const WALL_TIME_OUTPUT_HEADER =
+  /^Wall time: [0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?/
+const SCRIPT_OUTPUT_HEADER =
+  /^Script completed\r?\nWall time:?[ \t]+[0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?/
+
+function toolMessageText(result: unknown): string | null {
+  if (!Array.isArray(result) || result.length !== 1) return null
+  const message = result[0]
+  if (!record(message) || message.role !== "tool") return null
+  const parts = message.parts
+  if (
+    !Array.isArray(parts) ||
+    parts.length !== 1 ||
+    !record(parts[0]) ||
+    parts[0].type !== "text"
+  )
+    return null
+  return typeof parts[0].content === "string" ? parts[0].content : null
+}
+
+function transportTextOutcome(text: string): "error" | "ok" | "unknown" {
+  if (TOOL_TRANSPORT_ERROR.test(text) || CODEX_EXEC_FAILED.test(text))
+    return "error"
+  const match = TOOL_MESSAGE_EXIT.exec(text)
+  return match ? (Number(match[1]) ? "error" : "ok") : "unknown"
+}
+
+function transportArrayText(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 2) return null
+  const texts: string[] = []
+  for (const block of value) {
+    if (
+      !record(block) ||
+      (block.type !== "text" && block.type !== "output_text")
+    )
+      return null
+    const content =
+      typeof block.content === "string" ? block.content : block.text
+    if (typeof content !== "string") return null
+    texts.push(content)
+  }
+  if (texts.length === 2) {
+    if (
+      !WALL_TIME_OUTPUT_HEADER.test(texts[0]) &&
+      !SCRIPT_OUTPUT_HEADER.test(texts[0])
+    )
+      return null
+    return texts[1]
+  }
+  const text = texts[0]
+  for (const header of [WALL_TIME_OUTPUT_HEADER, SCRIPT_OUTPUT_HEADER]) {
+    const match = header.exec(text)
+    if (match) return text.slice(match[0].length)
+  }
+  return text
+}
+
 export function resolveToolOutcome(
   output: unknown,
   requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
   const result = decode(output)
+  const wrappedText = transportArrayText(result)
+  const transportFailure =
+    (typeof result === "string" && CODEX_EXEC_FAILED.test(result)) ||
+    (wrappedText !== null &&
+      (CODEX_EXEC_FAILED.test(wrappedText) ||
+        MCP_TOOL_ERROR.test(wrappedText)))
   const direct = structuredToolOutcome(result, requireExitForSuccess)
   const message = structuredToolOutcome(
     relayToolMessageData(result),
     requireExitForSuccess
   )
-  return direct === "error" || message === "error"
+  const transportText = toolMessageText(result)
+  const transport =
+    transportText === null ? "unknown" : transportTextOutcome(transportText)
+  const outcomes = [
+    direct,
+    message,
+    transport,
+    transportFailure ? "error" : "unknown",
+  ]
+  return outcomes.includes("error")
     ? "error"
-    : direct === "ok" || message === "ok"
+    : outcomes.includes("ok")
       ? "ok"
       : "unknown"
 }
@@ -228,6 +312,39 @@ export function resolveSdkToolMessageOutcome(
       : "unknown"
 }
 
+function completedFileRead(attrs: Record<string, unknown>, output: unknown) {
+  if (
+    !["read", "read_file", "readfile"].includes(
+      String(attrs["gen_ai.tool.name"])
+    )
+  )
+    return false
+  const result = decode(output)
+  if (
+    !Array.isArray(result) ||
+    result.length !== 1 ||
+    result[0]?.role !== "tool"
+  )
+    return false
+  const parts = result[0].parts
+  if (!Array.isArray(parts) || parts.length !== 1 || parts[0]?.type !== "text")
+    return false
+  const content = parts[0].content
+  if (typeof content !== "string") return false
+  const receipt =
+    /^<path>([^<>\r\n]+)<\/path>\r?\n<type>file<\/type>\r?\n<content>\r?\n[\s\S]+<\/content>$/.exec(
+      content
+    )
+  const args = decode(attrs["gen_ai.tool.call.arguments"])
+  if (!receipt || !record(args)) return false
+  const path = args.file_path || args.filePath || args.path
+  return (
+    typeof path === "string" &&
+    (receipt[1] === path ||
+      (path.startsWith("/var/") && receipt[1] === "/private" + path))
+  )
+}
+
 /** A missing error is not evidence of success; preserve explicit failures. */
 export function resolveToolSpanOutcome(
   span: Pick<OTelSpan, "attributes" | "status">,
@@ -235,11 +352,14 @@ export function resolveToolSpanOutcome(
   requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
   const code = String(span.status?.code ?? "").toUpperCase()
+  const reported = span.attributes?.["pilot.tool.outcome"]
   if (
     ["2", "ERROR", "STATUS_CODE_ERROR"].includes(code) ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR"
+    span.attributes?.["langfuse.observation.level"] === "ERROR" ||
+    reported === "error"
   )
     return "error"
+  if (reported === "blocked" || reported === "cancelled") return "unknown"
   const reportedExit = span.attributes?.["code.tool.exit_code"]
   const exitCode =
     typeof reportedExit === "string" &&
@@ -254,9 +374,12 @@ export function resolveToolSpanOutcome(
       exitCode !== 0)
   )
     return "error"
+  if (reported === "ok") return "ok"
   return exitCode === 0 ||
     outcome === "ok" ||
-    (!requireExitForSuccess && ["1", "OK", "STATUS_CODE_OK"].includes(code))
+    (!requireExitForSuccess &&
+      (["1", "OK", "STATUS_CODE_OK"].includes(code) ||
+        completedFileRead(span.attributes ?? {}, output)))
     ? "ok"
     : "unknown"
 }
@@ -333,14 +456,14 @@ export function resolveSpanContent(
     }
   }
   const source = collectTraceUserInput([
-    { id: span.span_id, name: span.name, attributes: attrs, input },
+    { id: span.span_id, name: span.name, attributes: attrs, resource: span.resource, input },
   ])[0]
   const user = source?.messages.at(-1)
   const inputs = sequence(input) ?? []
   // A derived message array can differ from its original source. Only attach
   // indices/history when the displayed payload itself carries the same user.
   const displayed = collectTraceUserInput([
-    { id: span.span_id, name: span.name, input },
+    { id: span.span_id, name: span.name, resource: span.resource, input },
   ])[0]?.messages.at(-1)
   if (
     user &&

@@ -183,6 +183,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "labs/privacy/relayPrivacyPolicy.ts",
     "@/agents/shared/dashboardSectionPresentation":
       "agents/shared/dashboardSectionPresentation.ts",
+    "@/agents/shared/hooks/useEventWindow":
+      "agents/shared/hooks/useEventWindow.tsx",
     "@/agents/lib/agentDashboardRoute": "agents/lib/agentDashboardRoute.ts",
     "@/components/bizcharts/QueryStateNotice":
       "components/bizcharts/QueryStateNotice.tsx",
@@ -193,6 +195,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./presentation": "features/model-pricing/presentation.ts",
     "../traces/shared/traceUserInput.ts":
       "components/traces/shared/traceUserInput.ts",
+    "../traces/shared/traceExport.ts":
+      "components/traces/shared/traceExport.ts",
     "../traces/shared/modelSpanPresentation.ts":
       "components/traces/shared/modelSpanPresentation.ts",
     "./traceProcess": "components/traces-otel/traceProcess.ts",

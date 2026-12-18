@@ -4,23 +4,31 @@ import gzip
 import hashlib
 import json
 import logging
+import re
 import zlib
 from io import BytesIO
 
 import requests
 from django.conf import settings
+from django.db import DatabaseError
 from django.http import HttpResponse
+from django.utils import timezone
+from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
+    ExportTraceServiceResponse,
 )
 from opentelemetry.proto.trace.v1.trace_pb2 import Status
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
+from apps.core.models import Agent
 from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.services.ingest_token import IngestTokenError, build_ingest_token
 from apps.core.services.key_cache import key_cache
+from apps.core.services.personal_diagnosis import sync_personal_diagnosis_after_commit
 from apps.core.services.signoz_integration import current_ingest_org_id
+from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
 from apps.core.trace_query.semantics.sdk_metadata import (
     OTLP_PROVENANCE_KEYS,
     OTLP_SCOPE_NAME,
@@ -43,6 +51,24 @@ _OUTPUT_ATTRIBUTE = "langfuse.observation.output"
 _TYPE_ATTRIBUTE = "langfuse.observation.type"
 _SESSION_ATTRIBUTE = "session.id"
 _USER_ATTRIBUTE = "user.id"
+_PILOT_CODEX_VIRTUAL_PARENT = bytes.fromhex("0000000000000001")
+_PILOT_HEADER_PREFIX = "x-aivision-pilot-"
+_PILOT_APP_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# Some Pilot input types have a different name from their configuration gate.
+_PILOT_APP_ALIASES = {
+    "codex-session": "codex",
+    "cursor-cli": "cursor",
+    "cursor-hook": "cursor",
+    "hermes": "hermes-agent",
+    "qoder-app": "qoder",
+    "qoder-cli": "qoder",
+    "qoder-cli-hook": "qoder",
+    "qoder-idea": "qoder",
+}
+# These inputs kept their own project routes before sharing a new project.
+# An explicit legacy header still wins for the corresponding input.
+_PILOT_SHARED_PROJECTS = {"antigravity-cli": "antigravity"}
+_SIGNOZ_PRODUCT_INDEX_ATTRIBUTE = "product"
 
 # openinference 标准属性（CrewAI / Google ADK / Google GenAI / OpenAI Agents / Pydantic AI 等插桩产生）
 _OI_INPUT_VALUE = "input.value"
@@ -124,7 +150,10 @@ def _json_response(message, status):
 
 
 def _basic_credentials(request):
-    header = request.headers.get("Authorization", "")
+    return _decode_basic(request.headers.get("Authorization", ""))
+
+
+def _decode_basic(header):
     if not header.startswith("Basic "):
         return None, None
     try:
@@ -880,9 +909,7 @@ def _normalize_langfuse_span(span, *, hermes_relay=False):
     _normalize_token_usage(span)
 
 
-def normalize_langfuse_otlp_payload(
-    payload, content_encoding, *, agent_product=None, agent=None
-):
+def _parse_otlp_payload(payload, content_encoding):
     encoding = (content_encoding or "identity").strip().lower()
     if encoding not in {"", "identity", "gzip"}:
         raise ValueError("unsupported content encoding")
@@ -905,29 +932,143 @@ def normalize_langfuse_otlp_payload(
         request.ParseFromString(decoded)
     except Exception as exc:
         raise ValueError("invalid OTLP payload") from exc
+    return request, encoding
 
+
+def _pilot_request_app(request):
+    resources = [resource.resource.attributes for resource in request.resource_spans]
+    namespaces = [
+        [attr.value.string_value for attr in attrs if attr.key == "service.namespace"]
+        for attrs in resources
+    ]
+    if not any("loongsuite-pilot" in values for values in namespaces):
+        return None
+
+    apps = set()
+    for attrs, values in zip(resources, namespaces):
+        types = [attr.value.string_value for attr in attrs if attr.key == "gen_ai.agent.type"]
+        if (
+            values != ["loongsuite-pilot"]
+            or len(types) != 1
+            or not _PILOT_APP_ID.fullmatch(types[0])
+        ):
+            raise ValueError("ambiguous Pilot trace resource")
+        app = types[0]
+        apps.add(_PILOT_APP_ALIASES.get(app, app))
+    if len(apps) != 1:
+        raise ValueError("mixed Pilot applications in trace batch")
+    return apps.pop()
+
+
+def _lookup_basic_space_key(authorization):
+    agent_uuid, secret_key = _decode_basic(authorization)
+    if not agent_uuid or not secret_key:
+        return None, None
+    return agent_uuid, key_cache.get_space_key(hashlib.sha256(secret_key.encode()).hexdigest())
+
+
+def pilot_project_route(headers, app):
+    authorization = headers.get(f"{_PILOT_HEADER_PREFIX}{app}")
+    if authorization is None and app in _PILOT_SHARED_PROJECTS:
+        app = _PILOT_SHARED_PROJECTS[app]
+        authorization = headers.get(f"{_PILOT_HEADER_PREFIX}{app}")
+    return app, authorization
+
+
+def native_agent_product_filter(agent):
+    datasource = get_trace_datasource(
+        agent.space,
+        agent_product=agent.agent_type.agent_product,
+        agent_uuid=agent.uuid,
+        source_system="signoz",
+    )
+    return resolve_configured_agent_product(dict(datasource.config or {})) if datasource else ""
+
+
+def normalize_langfuse_otlp_payload(
+    payload, content_encoding, *, agent_product=None, agent=None
+):
+    request, encoding = _parse_otlp_payload(payload, content_encoding)
+    return _normalize_otlp_request(request, encoding, agent_product=agent_product, agent=agent)
+
+
+def _agent_project(agent):
+    space = getattr(agent, "space", None)
+    space_uuid = getattr(space, "uuid", None)
+    agent_uuid = getattr(agent, "uuid", None)
+    return (str(space_uuid), str(agent_uuid)) if space_uuid and agent_uuid else None
+
+
+def _normalize_pilot_tools(resource_spans, project=None):
+    spans = []
+    tools = []
+    for scope in resource_spans.scope_spans:
+        for span in scope.spans:
+            if (
+                _string_attribute(span.attributes, "gen_ai.span.kind") not in ("TOOL", "MCP")
+                and _string_attribute(span.attributes, "gen_ai.operation.name") != "execute_tool"
+            ):
+                continue
+            spans.append(span)
+            tools.append(
+                PilotTool(
+                    _attribute_values(span.attributes),
+                    span.trace_id,
+                    span.start_time_unix_nano,
+                    span.end_time_unix_nano,
+                    failed=span.status.code == Status.STATUS_CODE_ERROR,
+                    status_code=span.status.code,
+                )
+            )
+    for span, tool, fields in zip(spans, tools, pilot_tool_fields(tools, project=project), strict=True):
+        for key, value in fields.items():
+            if key not in tool.attributes:
+                _set_attribute(span.attributes, key, string_value=value)
+
+
+def _normalize_otlp_request(request, encoding, *, agent_product=None, agent=None):
     if agent is not None:
-        datasource = get_trace_datasource(
-            agent.space,
-            agent_product=agent.agent_type.agent_product,
-            agent_uuid=agent.uuid,
-            source_system="signoz",
-        )
-        agent_product = (
-            resolve_configured_agent_product(dict(datasource.config or {}))
-            if datasource
-            else ""
-        )
+        agent_product = native_agent_product_filter(agent)
         if not agent_product:
             raise TraceQueryServiceError(
                 "Native OTLP ingestion requires a configured SigNoz agent_product_filter",
                 3038,
             )
 
+    pilot_codex_request = (
+        agent is not None
+        and agent.agent_product == "Codex"
+        and any(
+            _string_attribute(resource_spans.resource.attributes, "service.namespace") == "loongsuite-pilot"
+            and _string_attribute(resource_spans.resource.attributes, "gen_ai.agent.type") == "codex"
+            for resource_spans in request.resource_spans
+        )
+    )
+    virtual_parent_traces = {
+        span.trace_id
+        for resource in request.resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+        if span.span_id == _PILOT_CODEX_VIRTUAL_PARENT
+    } if pilot_codex_request else set()
     for resource_spans in request.resource_spans:
         resource_attributes = resource_spans.resource.attributes
         _remove_provenance(resource_attributes)
         sdk_language = _string_attribute(resource_attributes, "telemetry.sdk.language")
+        pilot_resource = (
+            agent is not None
+            and _string_attribute(resource_attributes, "service.namespace") == "loongsuite-pilot"
+        )
+        if pilot_resource:
+            _normalize_pilot_tools(
+                resource_spans,
+                _agent_project(agent),
+            )
+        pilot_codex = (
+            pilot_resource
+            and agent.agent_product == "Codex"
+            and _string_attribute(resource_attributes, "gen_ai.agent.type") == "codex"
+        )
         hermes_relay = (
             agent is not None
             and agent.agent_product.casefold() == "hermes"
@@ -944,7 +1085,24 @@ def normalize_langfuse_otlp_payload(
             _set_attribute(attributes, "ant.agent.product", string_value=agent_product)
         for scope_spans in resource_spans.scope_spans:
             for span in scope_spans.spans:
+                if (
+                    pilot_codex
+                    and scope_spans.scope.name == "@loongsuite/otel-util-genai"
+                    and span.parent_span_id == _PILOT_CODEX_VIRTUAL_PARENT
+                    and span.trace_id not in virtual_parent_traces
+                    and _string_attribute(span.attributes, "gen_ai.span.kind") == "ENTRY"
+                ):
+                    span.ClearField("parent_span_id")
                 _remove_provenance(span.attributes)
+                if pilot_resource:
+                    for index in range(len(span.attributes) - 1, -1, -1):
+                        if span.attributes[index].key == _SIGNOZ_PRODUCT_INDEX_ATTRIBUTE:
+                            del span.attributes[index]
+                    _set_attribute(
+                        span.attributes,
+                        _SIGNOZ_PRODUCT_INDEX_ATTRIBUTE,
+                        string_value=agent_product,
+                    )
                 for key, value in (
                     (OTLP_SCOPE_NAME, scope_spans.scope.name),
                     (OTLP_SCOPE_VERSION, scope_spans.scope.version),
@@ -959,7 +1117,7 @@ def normalize_langfuse_otlp_payload(
     return gzip.compress(normalized) if encoding == "gzip" else normalized
 
 
-def _upstream_endpoint():
+def _upstream_endpoint(signal="traces"):
     # Prefer the network-internal forward target; the public ingest endpoint is
     # only guaranteed reachable from outside the docker network, so falling back
     # to it keeps single-host deployments working without breaking containers.
@@ -970,7 +1128,9 @@ def _upstream_endpoint():
     ).rstrip("/")
     if not endpoint:
         return None
-    return endpoint if endpoint.endswith("/v1/traces") else f"{endpoint}/v1/traces"
+    if endpoint.endswith("/v1/traces"):
+        endpoint = endpoint.removesuffix("/v1/traces")
+    return f"{endpoint}/v1/{signal}"
 
 
 def forward_otlp_traces(
@@ -985,24 +1145,39 @@ def forward_otlp_traces(
     return requests.post(upstream, data=payload, headers=headers, timeout=30)
 
 
+def _collector_accepted_trace(request, response):
+    if not 200 <= response.status_code < 300:
+        return False
+    try:
+        receipt = ExportTraceServiceResponse.FromString(response.content)
+    except DecodeError:
+        return False
+    rejected_spans = receipt.partial_success.rejected_spans
+    valid_spans = sum(
+        len(span.trace_id) == 16 and any(span.trace_id)
+        and len(span.span_id) == 8 and any(span.span_id)
+        for resource in request.resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+    )
+    return valid_spans > rejected_spans >= 0
+
+
 class LangfuseOtelTraceView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
-        agent_uuid, secret_key = _basic_credentials(request)
-        if not agent_uuid or not secret_key:
-            return _json_response("invalid Basic credentials", 401)
-
-        key_hash = hashlib.sha256(secret_key.encode()).hexdigest()
-        space_key = key_cache.get_space_key(key_hash)
-        if space_key is None:
-            return _json_response("invalid Langfuse credentials", 401)
-        key_cache.mark_space_key_used(space_key.id)
-
-        agent = active_ingest_agents(space_key.space).filter(uuid=agent_uuid).first()
-        if agent is None:
-            return _json_response("agent not found", 404)
+        has_pilot_routes = any(
+            name.lower().startswith(_PILOT_HEADER_PREFIX) for name in request.headers
+        )
+        authorization = request.headers.get("Authorization", "")
+        if has_pilot_routes and authorization:
+            return _json_response("use either Pilot project routes or Authorization", 400)
+        if not has_pilot_routes:
+            agent_uuid, space_key = _lookup_basic_space_key(authorization)
+            if space_key is None:
+                return _json_response("invalid Langfuse credentials", 401)
 
         # Limit only this ingestion endpoint; do not relax Django's global
         # request budget for unrelated endpoints. Base64 expands file bytes.
@@ -1014,13 +1189,42 @@ class LangfuseOtelTraceView(APIView):
         if len(body) != int(length):
             return _json_response("incomplete OTLP request", 400)
         try:
-            payload = normalize_langfuse_otlp_payload(
-                body,
-                request.headers.get("Content-Encoding"),
-                agent=agent,
+            otlp_request, encoding = _parse_otlp_payload(
+                body, request.headers.get("Content-Encoding")
             )
+            pilot_app = _pilot_request_app(otlp_request)
         except ValueError:
             return _json_response("unsupported or invalid OTLP payload", 400)
+
+        route_app = pilot_app
+        if has_pilot_routes:
+            if not pilot_app:
+                return _json_response("Pilot routes require a Pilot trace batch", 400)
+            route_app, authorization = pilot_project_route(request.headers, pilot_app)
+            if not authorization:
+                return _json_response("no Pilot project route for this application", 403)
+
+            agent_uuid, space_key = _lookup_basic_space_key(authorization)
+            if space_key is None:
+                return _json_response("invalid Pilot project credential", 401)
+
+        agent = active_ingest_agents(space_key.space).filter(uuid=agent_uuid).first()
+        if agent is None or not space_key.permits_ingest_agent(agent):
+            return _json_response("agent not found", 404)
+        if pilot_app:
+            guide = agent.agent_type.config_guide
+            pilot = guide.get("pilot") if isinstance(guide, dict) else None
+            allowed_apps = (
+                (route_app,)
+                if has_pilot_routes
+                else (pilot_app, _PILOT_SHARED_PROJECTS.get(pilot_app, pilot_app))
+            )
+            if not isinstance(pilot, dict) or pilot.get("agent_id") not in allowed_apps:
+                return _json_response("Pilot trace does not match the target project", 403)
+
+        key_cache.mark_space_key_used(space_key.id)
+        try:
+            payload = _normalize_otlp_request(otlp_request, encoding, agent=agent)
         except TraceQueryServiceError as exc:
             return _json_response(exc.message, 503)
 
@@ -1035,6 +1239,7 @@ class LangfuseOtelTraceView(APIView):
                 agent_uuid=agent.uuid,
                 agent_product=agent.agent_product,
                 ttl_seconds=settings.AIVISION_INGEST_TOKEN_TTL_SECONDS,
+                forwarded_by_backend=True,
             )
         except IngestTokenError:
             logger.exception("Failed to mint Langfuse compatibility ingest token")
@@ -1057,6 +1262,17 @@ class LangfuseOtelTraceView(APIView):
         except requests.RequestException:
             logger.exception("Langfuse OTLP compatibility upstream request failed")
             return _json_response("OTLP upstream unavailable", 502)
+
+        if agent.status == 2 and _collector_accepted_trace(otlp_request, upstream_response):
+            try:
+                updated = Agent.objects.filter(
+                    pk=agent.pk, space_id=agent.space_id, status=2, gmt_deleted__isnull=True
+                ).update(status=1, gmt_modified=timezone.now())
+                if updated:
+                    sync_personal_diagnosis_after_commit(agent)
+            except DatabaseError:
+                # The collector has accepted the batch. Preserve its response to avoid a resend.
+                logger.exception("Could not mark Agent %s connected after Trace ingestion", agent.uuid)
 
         response = HttpResponse(
             upstream_response.content,

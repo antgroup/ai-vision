@@ -122,7 +122,7 @@ function renderPage(
         module: ts.ModuleKind.CommonJS,
         jsx: ts.JsxEmit.ReactJSX,
       },
-    }).outputText
+    }).outputText.replaceAll("import.meta.env.DEV", "false")
     const exports: Record<string, unknown> = {}
     cache.set(fullPath, exports)
     new Function("require", "exports", output)((name: string) => {

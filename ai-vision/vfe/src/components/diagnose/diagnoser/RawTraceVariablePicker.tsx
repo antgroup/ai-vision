@@ -76,6 +76,7 @@ interface RawTraceVariablePickerProps {
   traceLoading?: boolean
   traceLoadError?: string | null
   expressionMode?: "template" | "python"
+  onInsert?: (token: string) => void
 }
 
 interface SpanRow {
@@ -1371,6 +1372,7 @@ export function RawTraceVariablePicker({
   traceLoading = false,
   traceLoadError,
   expressionMode = "template",
+  onInsert,
 }: RawTraceVariablePickerProps) {
   const { t } = useTranslation()
   const traceSamples = useMemo(() => {
@@ -1426,6 +1428,7 @@ export function RawTraceVariablePicker({
   const [pythonExpression, setPythonExpression] = useState("")
   const [preview, setPreview] = useState<unknown>(undefined)
   const [copied, setCopied] = useState(false)
+  const [pendingInsertion, setPendingInsertion] = useState("")
   const [matchMode, setMatchMode] = useState<SpanMatchMode>("all")
 
   const selectedSpan = spans[selectedIndex]
@@ -1610,13 +1613,16 @@ export function RawTraceVariablePicker({
     setPreview(runTraceExpression(nextExpression, previewSourceSpans))
   }
 
+  const trimmed = displayedExpression.trim()
+  const token =
+    expressionMode === "python" ||
+    (trimmed.startsWith("{{") && trimmed.endsWith("}}"))
+      ? trimmed
+      : `{{${trimmed}}}`
   const copyExpression = async () => {
-    const value = displayedExpression.trim()
-    if (!value) return
+    if (!trimmed) return
     try {
-      await writeClipboardText(
-        expressionMode === "python" ? value : `{{${value}}}`
-      )
+      await writeClipboardText(token)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1200)
     } catch {
@@ -1631,6 +1637,15 @@ export function RawTraceVariablePicker({
         size="fullscreen"
         className="flex flex-col gap-0 overflow-hidden p-0"
         onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={
+          pendingInsertion
+            ? (event) => {
+                event.preventDefault()
+                onInsert?.(pendingInsertion)
+                setPendingInsertion("")
+              }
+            : undefined
+        }
       >
         <DialogHeader className="shrink-0 border-b px-6 py-3 pr-14">
           <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 pr-8">
@@ -1959,34 +1974,55 @@ export function RawTraceVariablePicker({
                         {t("rawTracePicker.tryValue")}
                       </Button>
                     </div>
-                    <div className="relative">
+                    <div className="flex flex-col gap-2">
                       <Textarea
+                        aria-label={t(
+                          expressionMode === "python"
+                            ? "rawTracePicker.pythonExpression"
+                            : "rawTracePicker.expression"
+                        )}
                         value={displayedExpression}
                         readOnly={expressionMode === "python"}
                         onChange={(event) => setExpression(event.target.value)}
                         spellCheck={false}
                         className={cn(
-                          "resize-none rounded-md pr-24 pb-8 font-mono text-xs leading-5",
+                          "resize-none rounded-md font-mono text-xs leading-5",
                           expressionMode === "python"
                             ? "h-[120px] min-h-[120px]"
                             : "h-[72px] min-h-[72px]"
                         )}
                       />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        className="absolute right-2 bottom-2 h-6 bg-background/95 px-2 shadow-sm"
-                        disabled={!displayedExpression.trim()}
-                        onClick={() => void copyExpression()}
-                      >
-                        {copied ? (
-                          <Check className="mr-1 size-3" />
-                        ) : (
-                          <Copy className="mr-1 size-3" />
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="h-7"
+                          disabled={!trimmed}
+                          onClick={() => void copyExpression()}
+                        >
+                          {copied ? (
+                            <Check className="mr-1 size-3" />
+                          ) : (
+                            <Copy className="mr-1 size-3" />
+                          )}
+                          {t(copied ? "common.copied" : "common.copy")}
+                        </Button>
+                        {onInsert && expressionMode === "template" && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            className="h-7"
+                            disabled={!trimmed}
+                            onClick={() => {
+                              setPendingInsertion(token)
+                              onOpenChange(false)
+                            }}
+                          >
+                            {t("rawTracePicker.insert")}
+                          </Button>
                         )}
-                        {t(copied ? "common.copied" : "common.copy")}
-                      </Button>
+                      </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">

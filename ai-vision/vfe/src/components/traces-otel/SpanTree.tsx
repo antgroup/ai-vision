@@ -30,7 +30,7 @@ import {
   decisionTypeLabel,
 } from "@/components/labs/decision/decisionText"
 import { isErrorSpan, resolveMcpSpanInfo } from "@/labs/mcp/mcpDisplay"
-import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import { resolveSpanSkill } from "@/labs/skill/skillDisplay"
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
@@ -690,9 +690,7 @@ export function SpanTree({
           const latencySec = durationMs !== null ? durationMs / 1000 : 0
 
           const isError = !!span && isErrorSpan(span)
-          const skillInfo = span?.attributes
-            ? resolveSkillSpanInfo(span.attributes)
-            : null
+          const skillInfo = span ? resolveSpanSkill(span) : null
           const skillName = skillInfo?.name ?? null
           const mcpInfo = span?.attributes
             ? resolveMcpSpanInfo(span.attributes)

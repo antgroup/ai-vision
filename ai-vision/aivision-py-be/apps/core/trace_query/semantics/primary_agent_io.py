@@ -371,6 +371,9 @@ def _message_list(value, depth):
             continue
         if not isinstance(item, dict):
             return []
+        if item.get("type") in _TOOL_CALL_PART_TYPES:
+            messages.append({"role": "assistant", "tool_calls": [item]})
+            continue
         converted = _langchain_message(item)
         messages.append(converted if converted is not None else item)
     return messages
@@ -539,8 +542,10 @@ def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
     if detail.get("_sourcePrimaryAgentAmbiguous") is True:
         return
     subtree = _complete_tree(trace, detail)
-    if "ioSources" in trace or not subtree:
+    if not subtree:
         return
+    existing_sources = trace.get("ioSources")
+    existing_sources = existing_sources if isinstance(existing_sources, dict) else {}
     observations = trace["observations"]
     root = next((item for item in observations if item["id"] == trace["rootObservationId"]), None)
     if root is None:
@@ -551,7 +556,8 @@ def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
     }
     needed = {
         field: (
-            trace.get(field) is None
+            field not in existing_sources
+            and trace.get(field) is None
             and not explicit[field]
             and not any(key in root["attributes"] for key in _ROOT_IO_KEYS[field])
         )
@@ -569,7 +575,10 @@ def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
     end_ns = timestamp_ns(agent.get("endTime"))
     if start_ns is None or end_ns is None or end_ns <= 0 or end_ns < start_ns:
         return
-    derived = {"input": None, "output": None}
+    derived = {
+        "input": existing_sources.get("input"),
+        "output": existing_sources.get("output"),
+    }
     attrs = agent["attributes"]
     if needed["output"]:
         value = final_assistant_text(_field_attribute(attrs, "output"))
@@ -587,4 +596,8 @@ def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
             trace["input"] = value
             derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
     if any(derived.values()):
-        trace["ioSources"] = derived
+        trace["ioSources"] = (
+            {**existing_sources, **{key: value for key, value in derived.items() if value is not None}}
+            if existing_sources
+            else derived
+        )

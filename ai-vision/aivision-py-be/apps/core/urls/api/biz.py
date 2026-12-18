@@ -42,7 +42,10 @@ from apps.core.views import (
     TopAgentsView,
 )
 from apps.core.views.agent_installation import AgentInstallationTokenView
-from apps.core.views.ingest_tokens import SpaceKeyIngestTokenView
+from apps.core.views.ingest_tokens import (
+    SpaceIngestGateView,
+    SpaceKeyIngestTokenView,
+)
 from apps.core.views.invitations import (
     InvitationAcceptView,
     InvitationCheckView,
@@ -51,6 +54,7 @@ from apps.core.views.invitations import (
     SpaceInvitationRevokeView,
 )
 from apps.core.views.langfuse_ingest import LangfuseOtelTraceView
+from apps.core.views.pilot_ingest import PilotHttpIngestView
 from apps.core.views.langfuse_public import (
     NativePublicObservationDetailView,
     NativePublicObservationListView,
@@ -78,7 +82,7 @@ from apps.core.views.onboarding import (
     PluginLatestVersionView,
 )
 from apps.core.views.onboarding_demo import OnboardingDemoView
-from apps.core.views.space import SpaceOwnerTransferView
+from apps.core.views.space import SpaceArchiveView, SpaceOwnerTransferView
 from apps.core.views.space_keys import SpaceKeyDetailView, SpaceKeyListCreateView
 from apps.core.views.trace_attachment import TraceAttachmentUploadView, TraceAttachmentContentView, TraceAttachmentLimitsView
 
@@ -96,6 +100,7 @@ urlpatterns = [
         LangfuseOtelTraceView.as_view(),
         name="langfuse_otel_traces",
     ),
+    path("public/pilot/v1/events", PilotHttpIngestView.as_view(), name="pilot_http_events"),
     path(
         "public/onboarding/catalog.json",
         PublicAgentDownloadLatestView.as_view(),
@@ -159,6 +164,16 @@ urlpatterns = [
     ),
     path("v1/spaces", SpaceListView.as_view(), name="space_list"),
     path("v1/spaces/<str:space_id>", SpaceDetailView.as_view(), name="space_detail"),
+    path(
+        "v1/spaces/<str:space_id>/archive",
+        SpaceArchiveView.as_view(),
+        name="space_archive",
+    ),
+    path(
+        "internal/ingest/space-state",
+        SpaceIngestGateView.as_view(),
+        name="ingest_space_state",
+    ),
     path(
         "v1/spaces/<str:space_id>/permissions",
         SpacePermissionsView.as_view(),

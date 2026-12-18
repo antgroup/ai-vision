@@ -32,7 +32,7 @@ from ..services.observation_subject_service import require_default_subject
 from ..services.onboarding_demo import DEMO_METADATA_KEY
 from ..services.operation_log_service import log_op
 from ..services.personal_diagnosis import sync_personal_diagnosis_after_commit
-from ..services.plugin_artifacts import market_display_fields, preview_plugin_available
+from ..services.plugin_artifacts import is_pilot_only_guide, market_display_fields, plugin_catalog, preview_plugin_available
 from ..services.space_key_policy import (
     atomic_space_key_creation,
     key_count_exceeded,
@@ -64,6 +64,19 @@ def _is_market_plugin(config):
     )
 
 
+def _is_pilot_project(config):
+    if not config or not isinstance(config.config_guide, dict):
+        return False
+    if config.agent_product == "Hermes" or is_pilot_only_guide(config.config_guide):
+        return _is_manual_plugin_guide(config)
+    return _is_market_plugin(config) and any(
+        item.get("pilot")
+        and item["product"] == config.agent_product
+        and item["key"] == config.config_guide["plugin_key"]
+        for item in plugin_catalog()
+    )
+
+
 def _is_manual_plugin_guide(config):
     if not config or config.category != "CUSTOM" or config.agent_name == "CUSTOM":
         return False
@@ -83,7 +96,7 @@ def _is_manual_plugin_guide(config):
             and isinstance(native.get("integrations"), list)
             and "hermes-relay" in native["integrations"]
         )
-    return bool(guide["sections"])
+    return bool(guide["sections"]) or is_pilot_only_guide(guide)
 
 
 def _is_self_built_integration(config):
@@ -402,13 +415,16 @@ class SpaceAgentDisableView(APIView):
 
 
 class ProjectOnboardingCredentialView(APIView):
-    """Return one reusable credential for the selected self-built project."""
+    """Return one reusable credential for an eligible onboarding project."""
 
     @log_op(category=SpaceOperationLog.CATEGORY_KEY_OPERATION, action="reveal_key")
     @atomic_space_key_creation
     def post(self, request, space_id, agent_uuid):
         ctx = require_space_permission(
             user=request.user, space_id=space_id, permission=AGENT_INGEST_TOKEN_MINT
+        )
+        connection_details = (
+            isinstance(request.data, dict) and request.data.get("connection_details") is True
         )
         lock_space_key_creation(ctx.space)
         agent = (
@@ -421,7 +437,10 @@ class ProjectOnboardingCredentialView(APIView):
             )
             .first()
         )
-        if agent is None or not _is_self_built_integration(agent.agent_type):
+        if agent is None or not (
+            (not connection_details and _is_self_built_integration(agent.agent_type))
+            or ((connection_details or agent.status == 2) and _is_pilot_project(agent.agent_type))
+        ):
             return error_response("Project not found", 1006, status=404)
 
         key = (

@@ -11,7 +11,15 @@ import {
   type SpanMessageEvidence,
 } from "./spanMessageProjection.ts"
 import { resolveModelCallRole, type ModelCallRole } from "./spanModelContext.ts"
-import { resolveReportedInputKind } from "../traces/shared/traceUserInput.ts"
+import {
+  isCodexProducer,
+  requestContent,
+  resolveReportedInputKind,
+} from "../traces/shared/traceUserInput.ts"
+import {
+  hasExplicitErrorMarker,
+  normalizedStatusCode,
+} from "./spanStatus.ts"
 import {
   isHermesRelayScope,
   stripHermesSkillsNotice,
@@ -37,7 +45,7 @@ export interface TraceProcessMessage {
 
 export interface TraceProcessEntry {
   id: string
-  kind: "message" | "tool"
+  kind: "message" | "tool" | "model"
   role?: string
   content?: unknown
   toolName?: string
@@ -69,6 +77,7 @@ export interface TraceProcessOptions {
   output?: unknown
   outputSourceSpanId?: string
   outputState?: string
+  includeModelCallsWithoutMessages?: boolean
 }
 
 type ObjectValue = Record<string, unknown>
@@ -261,12 +270,15 @@ function operationPayload(span: OTelSpan): boolean {
 }
 
 function error(span: OTelSpan): boolean {
-  const code = String(span.status?.code ?? "").toUpperCase()
-  return (
-    code === "2" ||
-    code.endsWith("ERROR") ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR"
-  )
+  return hasExplicitErrorMarker(span)
+}
+
+function reportedModelOutcome(span: OTelSpan): Outcome {
+  if (error(span)) return "error"
+  const code = normalizedStatusCode(span)
+  return code === "1" || code === "OK" || code === "STATUS_CODE_OK"
+    ? "ok"
+    : "unknown"
 }
 
 function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
@@ -564,9 +576,20 @@ export function buildTraceProcess(
         })
       }
     }
-    const conversation = indexed.filter(
-      ({ message }) => !toolDefinition(message)
-    )
+    const conversation = indexed.filter(({ message, index }) => {
+      if (toolDefinition(message)) return false
+      if (field !== "input" || message.role !== "user") return true
+      const content = requestContent(
+        message.content,
+        isCodexProducer(span.attributes, span.resource)
+      )
+      if (content === null && message.content !== null) {
+        context.push({ role: message.role, content: message.content, source: sourceFor(index) })
+        return false
+      }
+      message.content = content
+      return true
+    })
     const incoming = conversation.map(({ message }) => message)
     const hermesRelay = isHermesRelayScope(span.attributes ?? {})
     const hermesBranch = spans.some((span) =>
@@ -607,6 +630,16 @@ export function buildTraceProcess(
         )
       )
         matched = stream.history.slice(0, incoming.length)
+      if (!matched.length && incoming[0]?.role === "developer") {
+        let prefix = 0
+        while (prefix < incoming.length && prefix < stream.history.length &&
+          sameEvent(stream.history[prefix], prefix)) prefix++
+        if (incoming.slice(0, prefix).some((message) => message.role === "user") &&
+          incoming.slice(prefix).some((message) => message.calls.some((call) =>
+            call.id && calls.has(keyForCall(branchId, call.id))))) {
+          matched = stream.history.slice(0, prefix)
+        }
+      }
     }
     const lastUser = incoming.map((message) => message.role).lastIndexOf("user")
     const initialInput = field === "input" && !stream.initialized
@@ -815,6 +848,26 @@ export function buildTraceProcess(
   events.forEach(({ span, field, io, messages, evidence }) =>
     consume(span, field, io, messages, field === "input", evidence)
   )
+  if (options.includeModelCallsWithoutMessages) {
+    const visibleCalls = new Set(
+      entries.flatMap((entry) => entry.sources.map((source) => source.spanId))
+    )
+    for (const span of modelSpans) {
+      if (visibleCalls.has(span.span_id)) continue
+      register({
+        id: `process-${++serial}`,
+        kind: "model",
+        spanId: span.span_id,
+        sources: [],
+        model: getModelSpanPresentation(span).model ?? undefined,
+        outcome: reportedModelOutcome(span),
+        durationMs: nanoDurationMs(
+          span.start_time_unix_nano,
+          span.end_time_unix_nano
+        ),
+      })
+    }
+  }
 
   const toolSpans = spans.filter(declaredTool)
   const invocationId = (span: OTelSpan) =>
@@ -1004,16 +1057,23 @@ export function buildTraceProcess(
         })
     }
   }
-  if (!hasMessageCalls && toolSpans.length) {
+  if (
+    (!hasMessageCalls && toolSpans.length) ||
+    entries.some(({ kind }) => kind === "model")
+  ) {
     // Without recorded message requests, actual executions belong among the
     // message events at their own start times. Missing/invalid times sort last;
     // equal times retain the established event/source order. Keep nanoseconds.
     const times = new Map(
       entries.map((entry) => {
         const source = entry.sources[0]
-        const span = byId.get(entry.linkedToolSpanId ?? source?.spanId ?? "")
+        const span = byId.get(
+          entry.linkedToolSpanId ?? source?.spanId ?? entry.spanId
+        )
         const value =
-          entry.linkedToolSpanId || source?.field === "input"
+          entry.kind === "model" ||
+          entry.linkedToolSpanId ||
+          source?.field === "input"
             ? span?.start_time_unix_nano
             : span?.end_time_unix_nano
         return [entry, timestamp(value)] as const
@@ -1024,6 +1084,9 @@ export function buildTraceProcess(
     )
   }
   const represented = new Set([
+    ...entries
+      .filter((entry) => entry.kind === "model")
+      .map((entry) => entry.spanId),
     ...entries.flatMap((entry) => entry.sources.map((source) => source.spanId)),
     ...context.map((message) => message.source.spanId),
     ...unlinkedTools.flatMap((entry) =>
