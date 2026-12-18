@@ -475,11 +475,36 @@ def user_messages(value):
     ]
 
 
+def _only_tool_results(message):
+    """Some agents report tool results as user messages between calls."""
+    if any(message.get(key) for key in ("attachments", "artifacts", "files")):
+        return False
+    found = False
+    for key in ("content", "parts"):
+        parts = message.get(key)
+        if parts in (None, "", []):
+            continue
+        if isinstance(parts, dict):
+            parts = [parts]
+        if not isinstance(parts, list) or not all(
+            isinstance(part, dict)
+            and part.get("type") in ("tool_result", "tool_call_response")
+            for part in parts
+        ):
+            return False
+        found = True
+    return found
+
+
 def _extract_input(value, *, allow_history=False):
     users = user_messages(value)
-    if not users or (len(users) > 1 and not allow_history):
-        return None
-    return _message_text(users[-1])
+    if not allow_history:
+        return _message_text(users[0]) if len(users) == 1 else None
+    for user in reversed(users):
+        # An image or a redacted question still starts a new user turn.
+        if not _only_tool_results(user):
+            return _message_text(user)
+    return None
 
 
 def final_assistant_text(value):

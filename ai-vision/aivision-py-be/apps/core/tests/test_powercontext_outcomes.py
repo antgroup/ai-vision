@@ -296,6 +296,62 @@ class OutcomeTests(TestCase):
                     )
                     self.assertEqual(outcome["status"], "failed")
 
+    def test_failed_agent_skips_only_trailing_tool_results(self):
+        result = {"type": "tool_result", "content": "Internal result"}
+        response = {"type": "tool_call_response", "result": "Internal response"}
+        text = {"type": "text", "text": "New question"}
+        image = {"type": "image", "url": "file.png"}
+        for fmt in ("otel", "langchain"):
+            for label, tail, expected in (
+                ("tool result", [[result]], "Latest question"),
+                (
+                    "consecutive results",
+                    [[result], [response, result]],
+                    "Latest question",
+                ),
+                ("mixed text", [[result, text]], "New question"),
+                ("image", [[image], [result]], None),
+                ("mixed image", [[result, image]], None),
+                ("redacted", [[{"type": "text", "text": "[REDACTED]"}]], None),
+            ):
+                with self.subTest(fmt=fmt, label=label):
+                    call = [{"type": "tool_use", "id": "one"}]
+                    tree = agent_tree()
+                    root, agent, _ = tree["spans"]
+                    if fmt == "otel":
+                        agent["attributes"]["gen_ai.input.messages"] = [
+                            message("user", "Latest question"),
+                            message("assistant", parts=call),
+                            *(message("user", parts=parts) for parts in tail),
+                        ]
+                    else:
+                        history = [
+                            {"type": "human", "data": {"content": "Latest question"}},
+                            {"type": "ai", "data": {"content": call}},
+                        ]
+                        history.extend(
+                            {"type": "human", "data": {"content": parts}}
+                            for parts in tail
+                        )
+                        agent["attributes"]["input.value"] = json.dumps(
+                            {"messages": history}
+                        )
+                    for item in (root, agent):
+                        item["attributes"]["langfuse.observation.level"] = "ERROR"
+                    native = project_native_trace(tree, project_id=self.space.uuid)
+                    self.assertIsNone(native["input"])
+                    if expected is None:
+                        with self.mock_trace_reads(tree):
+                            preview = self.client.post(
+                                self.action + "/preview", {}, format="json"
+                            )
+                        self.assertEqual(preview.status_code, 422, preview.data)
+                    else:
+                        outcome = self.assert_exported_turn(
+                            tree, expected, "No final reply recorded."
+                        )
+                        self.assertEqual(outcome["status"], "failed")
+
     def test_unanswered_question_requires_an_unambiguous_primary_agent(self):
         for case in ("ambiguous", "subagent", "explicit null", "unfinished"):
             with self.subTest(case=case):
