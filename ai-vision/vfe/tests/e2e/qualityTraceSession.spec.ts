@@ -22,6 +22,7 @@ const passingRecord = {
 for (const [language, verdict, review, status] of [
   ["zh-CN", "good", "pending", "statusNoAction"],
   ["en-US", "good", "skipped", "statusSkipped"],
+  ["ja-JP", "good", "confirmed", "statusConfirmedGood"],
   ["ja-JP", "bad", "pending", "statusPending"],
   ["en-US", "failed", "pending", "statusPending"],
 ] as const) {
@@ -33,7 +34,7 @@ for (const [language, verdict, review, status] of [
       ...passingRecord,
       verdict,
       review_status: review,
-      can_feedback: true,
+      can_feedback: review !== "confirmed",
       diagnoser_uuid: "response-check",
       diagnosed_at: traceTime,
       metrics: [{ name: "response", verdict }],
@@ -63,19 +64,119 @@ for (const [language, verdict, review, status] of [
       `traceDetail.diagnosisHistory.outcomes.${verdict}`
     )
     await expect(drawer.getByText(outcome, { exact: true })).toHaveCount(2)
-    if (verdict === "good" && review === "pending") {
-      await expect(
-        drawer.getByRole("button", {
-          name: uiText(language, "diagnose.badcase.feedbackConfirm"),
-        })
-      ).toBeEnabled()
+    const action = (key: string) =>
+      drawer.getByRole("button", {
+        name: uiText(language, `diagnose.badcase.${key}`),
+        exact: true,
+      })
+    if (review === "confirmed") {
+      await expect(action("feedbackConfirmGood")).toHaveCount(0)
+    } else if (verdict === "good") {
+      await expect(action("feedbackConfirmGood")).toBeEnabled()
+      await expect(action("feedbackFalseNegative")).toBeEnabled()
+      await expect(action("feedbackFalsePositive")).toHaveCount(0)
+      await expect(action("feedbackConfirm")).toHaveCount(0)
+    } else if (verdict === "bad") {
+      await expect(action("feedbackConfirm")).toBeEnabled()
+      await expect(action("feedbackFalsePositive")).toBeEnabled()
+      await expect(action("feedbackFalseNegative")).toHaveCount(0)
     }
+
     await page.screenshot({
       path: info.outputPath("diagnosis-review.png"),
       animations: "disabled",
     })
   })
 }
+
+test("a missed issue stays a false negative after submitting and reopening a pass", async ({
+  page,
+}, info) => {
+  const language = "zh-CN"
+  const label = (key: string) => uiText(language, `diagnose.badcase.${key}`)
+  await qualityPage(page, language, "list")
+  const record = {
+    ...passingRecord,
+    can_feedback: true,
+    diagnoser_uuid: "response-check",
+    diagnosed_at: traceTime,
+    summary: "The response contains text.",
+    trace_snapshot: { user_query: "Review checkout", agent_output: " " },
+    feedback: { remark: "" },
+  }
+  await page.route("**/diagnose/records?*", (route) =>
+    route.fulfill({ json: { code: 0, data: { items: [record], total: 1 } } })
+  )
+  const path = `**/diagnose/records/${record.uuid}`
+  await page.route(path, (route) =>
+    route.fulfill({ json: { code: 0, data: record } })
+  )
+  await page.route(`${path}/feedback`, (route) => {
+    Object.assign(record, route.request().postDataJSON(), {
+      can_feedback: false,
+    })
+    return route.fulfill({ json: { code: 0, data: record } })
+  })
+  const url = new URL(page.url())
+  url.searchParams.set("verdict", "good")
+  await page.goto(url.href)
+  const row = page.getByRole("row").filter({ hasText: trace.traceId })
+  await row.click()
+  const drawer = page.getByRole("dialog")
+  await drawer
+    .getByRole("button", { name: label("feedbackFalseNegative") })
+    .click()
+  const remark = "Only whitespace was returned."
+  await drawer.getByPlaceholder(label("fnRemarkPlaceholder")).fill(remark)
+  await drawer.getByRole("button", { name: label("feedbackSubmit") }).click()
+  await expect(
+    drawer.getByText(label("statusFalseNegative"), { exact: true })
+  ).toBeVisible()
+  expect(record.review_status).toBe("falsePositive")
+  await page.goto(url.href)
+  await expect(
+    row.getByText(label("statusFalseNegative"), { exact: true })
+  ).toBeVisible()
+  await row.click()
+  await expect(drawer.getByText(remark)).toBeVisible()
+  await expect(
+    drawer.getByText(label("statusFalseNegative"), { exact: true })
+  ).toBeVisible()
+  await expect(
+    drawer.getByText(label("statusFalsePositive"), { exact: true })
+  ).toHaveCount(0)
+  await page.screenshot({
+    path: info.outputPath("reviewed-pass.png"),
+    animations: "disabled",
+  })
+})
+
+test("false positive and false negative filters scope record totals by verdict", async ({
+  page,
+}) => {
+  const { recordsRequests } = await qualityPage(page, "en-US", "list")
+  const url = new URL(page.url())
+  url.searchParams.set("verdict", "__all__")
+  for (const [key, verdict] of [
+    ["statusFalsePositive", "bad"],
+    ["statusFalseNegative", "good"],
+  ]) {
+    await page.goto(url.href)
+    const status = page
+      .getByRole("combobox")
+      .filter({ hasText: uiText("en-US", "diagnose.badcase.statusLabel") })
+    await status.click()
+    const name = uiText("en-US", `diagnose.badcase.${key}`)
+    await page.getByRole("option", { name, exact: true }).click()
+    await expect(status).toContainText(name)
+    await expect
+      .poll(() => {
+        const params = recordsRequests.at(-1)?.searchParams
+        return [params?.get("verdict"), params?.get("review_status")]
+      })
+      .toEqual([verdict, "falsePositive"])
+  }
+})
 
 for (const period of [
   "in range",

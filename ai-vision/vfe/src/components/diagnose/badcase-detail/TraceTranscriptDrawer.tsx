@@ -833,6 +833,7 @@ function TraceTranscriptDrawerContent({
         {effectiveRecordUuid &&
           (detail ? (
             <FeedbackBar
+              verdict={detail.verdict}
               status={detail.reviewStatus}
               feedback={recordQuery.data?.feedback}
               onSubmit={handleFeedback}

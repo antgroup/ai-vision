@@ -148,8 +148,14 @@ export function BadCaseListView({
       ? rawVerdict
       : "bad"
   const statusFilter = searchParams.get("status") ?? ALL_VALUE
+  // Scope terminal reviews before pagination. A disagreement on a pass is a
+  // missed issue, even though the feedback API also calls it falsePositive.
+  const isFinalReview =
+    statusFilter === "confirmed" || statusFilter === "falsePositive"
   const effectiveVerdictFilter =
-    statusFilter === "pending" ? "bad" : verdictFilter
+    statusFilter === "pending" || (verdictFilter === ALL_VALUE && isFinalReview)
+      ? "bad"
+      : verdictFilter
   const verdictParam: DiagnosisVerdict | undefined =
     effectiveVerdictFilter === ALL_VALUE ? undefined : effectiveVerdictFilter
   const jobFilterParam = searchParams.get("job")
@@ -357,6 +363,15 @@ export function BadCaseListView({
     const next = new URLSearchParams(searchParams)
     if (value === ALL_VALUE) {
       next.delete(key)
+    } else if (
+      key === "status" &&
+      (value === "confirmedGood" || value === "falseNegative")
+    ) {
+      next.set("verdict", "good")
+      next.set(
+        "status",
+        value === "confirmedGood" ? "confirmed" : "falsePositive"
+      )
     } else {
       next.set(key, value)
       if (key === "status" && value === "pending") {
@@ -595,11 +610,29 @@ export function BadCaseListView({
                 {t("diagnose.badcase.statusCannotJudge")}
               </SelectItem>
               <SelectItem value="confirmed">
-                {t("diagnose.badcase.statusConfirmed")}
+                {t(
+                  effectiveVerdictFilter === "good"
+                    ? "diagnose.badcase.statusConfirmedGood"
+                    : "diagnose.badcase.statusConfirmed"
+                )}
               </SelectItem>
               <SelectItem value="falsePositive">
-                {t("diagnose.badcase.statusFalsePositive")}
+                {t(
+                  effectiveVerdictFilter === "good"
+                    ? "diagnose.badcase.statusFalseNegative"
+                    : "diagnose.badcase.statusFalsePositive"
+                )}
               </SelectItem>
+              {effectiveVerdictFilter === ALL_VALUE && (
+                <>
+                  <SelectItem value="confirmedGood">
+                    {t("diagnose.badcase.statusConfirmedGood")}
+                  </SelectItem>
+                  <SelectItem value="falseNegative">
+                    {t("diagnose.badcase.statusFalseNegative")}
+                  </SelectItem>
+                </>
+              )}
             </SelectContent>
           </Select>
 
