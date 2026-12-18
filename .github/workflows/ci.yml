@@ -225,6 +225,7 @@ jobs:
           python scripts/ci/collector_smoke.py \
             --gateway-image "aivision-collector-smoke:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" \
             --backend-image "aivision-collector-smoke-backend:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --frontend-image "aivision-collector-smoke-frontend:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" \
             --runtime-base "$RUNNER_TEMP" \
             --out "$RUNNER_TEMP/collector-smoke-evidence-${{ github.run_attempt }}"
       - name: Preserve collector smoke evidence

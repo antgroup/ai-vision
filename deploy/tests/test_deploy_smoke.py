@@ -21,6 +21,23 @@ def pinned_images():
             for number, key in enumerate(deploy.IMAGE_VARS, 1)}
 
 
+def ingest_token(claims=None):
+    payload = {
+        'v': 2,
+        'sp': 'space',
+        'org': 'org-1',
+        'u': 'user-1',
+        'kid': 'key-1',
+        'aid': 'primary-agent',
+        'ap': 'langfuse',
+        'iat': 1,
+        'exp': 2,
+    }
+    payload.update(claims or {})
+    encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b'=').decode()
+    return encoded + '.signature'
+
+
 def smoke_values(backend):
     database, _ = deploy.database_config(backend, 'test')
     return {**database, 'NAMESPACE': 'test', 'OB_BACKEND': backend,
@@ -44,10 +61,19 @@ def trace_canary(*, legacy_source=False, verify_identity=False):
         'fixture',
         legacy_source=legacy_source,
         verify_identity=verify_identity,
+        organization_id='org-1' if verify_identity else None,
     )
     canary.space_id, canary.agent_uuid = 'space', 'agent'
     if verify_identity:
         canary.observer_agent_uuid = 'observer'
+        canary.expected_identity = {
+            'space_id': 'space',
+            'agent_id': 'agent',
+            'agent_product': 'langfuse',
+            'user_id': 'user-1',
+            'key_id': 'key-1',
+            'org_id': 'org-1',
+        }
     return canary
 
 
@@ -85,12 +111,12 @@ class DeploymentSmokeTests(unittest.TestCase):
         canary = trace_canary(verify_identity=True)
         responses = iter([
             {},
-            {'personal_space': {'space_id': 'space'}},
+            {'user': {'user_uuid': 'user-1'}, 'personal_space': {'space_id': 'space'}},
             {},
             {'key': 'sk-aiv-primary'},
             {'agent_uuid': 'primary-agent'},
             {'agent_uuid': 'primary-agent', 'agent_product': 'langfuse',
-             'token': 'payload.signature'},
+             'token': ingest_token(), 'key_id': 'key-1', 'space_id': 'space'},
             {},
             {'agent_uuid': 'observer-agent'},
             {'key': 'sk-aiv-observer'},
@@ -127,6 +153,14 @@ class DeploymentSmokeTests(unittest.TestCase):
         self.assertIn('sk-aiv-observer', canary.smoke.private)
         write_trace.assert_called_once_with(3)
         reject.assert_called_once_with()
+        self.assertEqual(canary.expected_identity, {
+            'space_id': 'space',
+            'agent_id': 'primary-agent',
+            'agent_product': 'langfuse',
+            'user_id': 'user-1',
+            'key_id': 'key-1',
+            'org_id': 'org-1',
+        })
 
     def test_candidate_ingest_skips_collector_only_checks_by_default(self):
         canary = trace_canary()
@@ -188,12 +222,12 @@ class DeploymentSmokeTests(unittest.TestCase):
         canary.require_backend_otlp = True
         responses = iter([
             {},
-            {'personal_space': {'space_id': 'space'}},
+            {'user': {'user_uuid': 'user-1'}, 'personal_space': {'space_id': 'space'}},
             {},
             {'key': 'sk-aiv-primary'},
             {'agent_uuid': 'primary-agent'},
             {'agent_uuid': 'primary-agent', 'agent_product': 'langfuse',
-             'token': 'payload.signature'},
+             'token': ingest_token(), 'key_id': 'key-1', 'space_id': 'space'},
             {},
             {'agent_uuid': 'observer-agent'},
             {'key': 'sk-aiv-observer'},
@@ -206,6 +240,51 @@ class DeploymentSmokeTests(unittest.TestCase):
              patch.object(canary, 'reject_invalid_tokens', side_effect=lambda: events.append('reject')):
             canary.ingest()
         self.assertEqual(events, ['gateway', 'backend', 'reject'])
+
+    def test_ingest_token_claims_must_match_authenticated_identity(self):
+        canary = trace_canary(verify_identity=True)
+        canary.space_id, canary.agent_uuid, canary.user_uuid = 'space', 'primary-agent', 'user-1'
+        minted = {
+            'token': ingest_token(),
+            'space_id': 'space',
+            'agent_uuid': 'primary-agent',
+            'agent_product': 'langfuse',
+            'key_id': 'key-1',
+        }
+        self.assertEqual(canary.authenticated_identity(minted), {
+            'space_id': 'space',
+            'agent_id': 'primary-agent',
+            'agent_product': 'langfuse',
+            'user_id': 'user-1',
+            'key_id': 'key-1',
+            'org_id': 'org-1',
+        })
+        for claim, value, message in (
+            ('sp', 'other-space', 'space_id'),
+            ('aid', 'other-agent', 'agent_id'),
+            ('ap', 'codex', 'agent_product'),
+            ('u', 'other-user', 'user_id'),
+            ('kid', 'space-key:other', 'key_id'),
+            ('org', 'other-org', 'org_id'),
+        ):
+            with self.subTest(claim=claim), self.assertRaisesRegex(AssertionError, message):
+                canary.authenticated_identity(dict(minted, token=ingest_token({claim: value})))
+        with self.assertRaisesRegex(AssertionError, 'missing authenticated identity claims'):
+            canary.authenticated_identity(dict(minted, token=ingest_token({'org': ''})))
+        with self.assertRaisesRegex(AssertionError, 'no signature'):
+            canary.authenticated_identity(dict(minted, token='unsigned'))
+        with self.assertRaisesRegex(AssertionError, 'token response does not match'):
+            canary.authenticated_identity(dict(minted, space_id='other-space'))
+        with self.assertRaisesRegex(AssertionError, 'key_id claim'):
+            canary.authenticated_identity(dict(minted, key_id='space-key:other'))
+        with self.assertRaisesRegex(AssertionError, 'missing the key id'):
+            canary.authenticated_identity(dict(minted, key_id=''))
+        with self.assertRaisesRegex(ValueError, 'organization id'):
+            deploy.TraceCanary(
+                types.SimpleNamespace(values={'FE_PORT': '18000'}, private=[]),
+                'fixture',
+                verify_identity=True,
+            )
 
     def test_forged_payload_exercises_every_client_identity_key(self):
         canary = trace_canary(verify_identity=True)
@@ -600,7 +679,7 @@ class DeploymentSmokeTests(unittest.TestCase):
         self.assertEqual(request_mock.call_count, 2)
 
     def test_stored_identity_verification_rejects_forged_attributes(self):
-        canary = trace_canary()
+        canary = trace_canary(verify_identity=True)
         canary.basic = 'primary-basic'
         canary.backend_trace_id = 'c' * 32
         canary.backend_span_id = 'd' * 16
@@ -611,6 +690,8 @@ class DeploymentSmokeTests(unittest.TestCase):
                 'aivision.agent.id': 'agent',
                 'aivision.agent.product': 'langfuse',
                 'aivision.user.id': 'user-1',
+                'aivision.ingest.key_id': 'key-1',
+                'aivision.org.id': 'org-1',
             }
             resource_attributes.update(resource or {})
             span_attributes = {'gen_ai.span.kind': 'CHAT'}
@@ -644,26 +725,34 @@ class DeploymentSmokeTests(unittest.TestCase):
 
         failure_cases = (
             ('authenticated Agent', {'resource': {'aivision.agent.id': 'observer'}}),
+            ('authenticated Agent', {'resource': {'aivision.agent.product': 'codex'}}),
+            ('authenticated observation subject',
+             {'resource': {'aivision.user.id': 'another-user'}}),
+            ('authenticated Space key',
+             {'resource': {'aivision.ingest.key_id': 'space-key:other'}}),
+            ('authenticated organization',
+             {'resource': {'aivision.org.id': 'another-org'}}),
+            ('authenticated observation subject',
+             {'resource': {'aivision.user.id': None}}),
             ('forged resource attribute space.id', {'resource': {'space.id': 'forged'}}),
             ('forged span attribute aivision.agent.id',
              {'attributes': {'aivision.agent.id': 'observer'}}),
         )
-        for message, overrides in failure_cases:
-            def failing_request(path, **kwargs):
-                trace_id = canary.trace_id if canary.trace_id in path else 'c' * 32
-                span_id = (
-                    canary.span_id
-                    if trace_id == canary.trace_id
-                    else canary.backend_span_id
-                )
-                return 200, detail(trace_id, span_id, **overrides)
+        for target in ('gateway', 'backend_compatibility'):
+            for message, overrides in failure_cases:
+                def failing_request(path, **kwargs):
+                    trace_id = canary.trace_id if canary.trace_id in path else 'c' * 32
+                    is_gateway = trace_id == canary.trace_id
+                    span_id = canary.span_id if is_gateway else canary.backend_span_id
+                    applied = overrides if is_gateway == (target == 'gateway') else {}
+                    return 200, detail(trace_id, span_id, **applied)
 
-            with self.subTest(message=message), patch.object(
-                canary,
-                'request',
-                side_effect=failing_request,
-            ), self.assertRaisesRegex(AssertionError, message):
-                canary.verify_stored_identity()
+                with self.subTest(target=target, message=message), patch.object(
+                    canary,
+                    'request',
+                    side_effect=failing_request,
+                ), self.assertRaisesRegex(AssertionError, message):
+                    canary.verify_stored_identity()
 
     def test_legacy_source_cannot_enable_candidate_only_checks(self):
         smoke = types.SimpleNamespace(values={'FE_PORT': '18000'}, private=[])
@@ -839,7 +928,8 @@ class DeploymentSmokeTests(unittest.TestCase):
                      patch.object(deploy.Smoke, 'images', return_value={'platforms': ['linux/amd64'] * 6}), \
                      patch.object(deploy.Smoke, 'healthy', return_value=True), \
                      patch.object(deploy.Smoke, 'sql', return_value={'canary': True}), \
-                     patch.object(deploy.Smoke, 'database_identity', return_value={'fixture': 'unchanged'}), \
+                     patch.object(deploy.Smoke, 'database_identity', return_value={
+                         'fixture': 'unchanged', 'organization_id': 'org-1'}), \
                      patch.object(deploy.Smoke, 'cleanup', return_value=[]) as cleanup, \
                      patch.object(deploy, 'TraceCanary', return_value=types.SimpleNamespace(ingest=lambda: None, read=lambda: {'trace_id': 'synthetic'}, version=lambda: {'fixture': 'matched'})), contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(deploy.main(), 0)
@@ -1027,7 +1117,8 @@ class DeploymentSmokeTests(unittest.TestCase):
                          patch.object(deploy.Smoke, 'run', new=run), \
                          patch.object(deploy.Smoke, 'healthy', return_value=True), \
                          patch.object(deploy.Smoke, 'sql', return_value={'canary': True}), \
-                         patch.object(deploy.Smoke, 'database_identity', return_value={'identity': 'same'}), \
+                         patch.object(deploy.Smoke, 'database_identity', return_value={
+                             'identity': 'same', 'organization_id': 'org-1'}), \
                          patch.object(deploy.Smoke, 'cleanup', return_value=[]) as cleanup, \
                          patch.object(deploy, 'TraceCanary', return_value=types.SimpleNamespace(
                              ingest=lambda: None, read=lambda: {'trace': 'fixture'})), \

@@ -1162,12 +1162,14 @@ class CallerContractTests(unittest.TestCase):
         for option in (
             "--gateway-image",
             "--backend-image",
+            "--frontend-image",
             "--runtime-base",
             "--out",
         ):
             self.assertIn(option, smoke["run"])
         self.assertIn("aivision-collector-smoke:", smoke["run"])
         self.assertIn("aivision-collector-smoke-backend:", smoke["run"])
+        self.assertIn("aivision-collector-smoke-frontend:", smoke["run"])
         artifact = next(
             step for step in steps if step.get("name") == "Preserve collector smoke evidence"
         )

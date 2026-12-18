@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build the current gateway/backend and prove one authenticated trace reaches its project."""
+"""Build the current gateway/backend and layered frontend, and prove one authenticated trace reaches its project."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -43,6 +44,7 @@ LOCAL_IMAGE_BUILDS = {
 }
 TARGET_PLATFORM = "linux/amd64"
 REVISION_LABEL = "org.opencontainers.image.revision"
+FRONTEND_TEMPLATE_RELATIVE = Path("ai-vision") / "vfe" / "docker" / "nginx.conf.template"
 PLATFORM_ALIASES = {
     "linux/aarch64": "linux/arm64",
     "linux/x86_64": "linux/amd64",
@@ -182,6 +184,10 @@ def build_local_image(repo, image, source_sha, *, component):
 def resolve_local_image(repo, image, source_sha, *, component, reuse_image=False):
     if not reuse_image:
         build_local_image(repo, image, source_sha, component=component)
+    return validate_local_image(image, source_sha, component=component)
+
+
+def validate_local_image(image, source_sha, *, component):
     measured = inspect_image(image)
     if measured["platform"] != TARGET_PLATFORM:
         raise RuntimeError(
@@ -193,6 +199,58 @@ def resolve_local_image(repo, image, source_sha, *, component, reuse_image=False
             f"{component} image revision does not match the tested checkout"
         )
     return measured["id"]
+
+
+def build_frontend_image(repo, image, base_reference, source_sha, *, runtime_base):
+    repo = Path(repo).resolve()
+    runtime_base = Path(runtime_base).resolve()
+    template_path = repo / FRONTEND_TEMPLATE_RELATIVE
+    if not template_path.is_file():
+        raise RuntimeError(
+            f"current frontend nginx template is missing: {FRONTEND_TEMPLATE_RELATIVE}"
+        )
+    if not runtime_base.is_dir():
+        raise ValueError("--runtime-base must be an existing directory")
+    with tempfile.TemporaryDirectory(
+        prefix="collector-smoke-frontend-", dir=runtime_base
+    ) as temporary:
+        context = Path(temporary)
+        (context / "nginx.conf.template").write_bytes(template_path.read_bytes())
+        dockerfile = context / "Dockerfile"
+        dockerfile.write_bytes(
+            (
+                f"FROM {base_reference}\n"
+                "COPY nginx.conf.template /etc/nginx/templates/default.conf.template\n"
+            ).encode("utf-8")
+        )
+        subprocess.run(
+            [
+                "docker",
+                "build",
+                "--platform",
+                TARGET_PLATFORM,
+                "--label",
+                f"{REVISION_LABEL}={source_sha}",
+                "-f",
+                str(dockerfile),
+                "-t",
+                image,
+                str(context),
+            ],
+            timeout=900,
+            check=True,
+        )
+
+
+def resolve_frontend_image(repo, image, base_reference, source_sha, *, runtime_base):
+    build_frontend_image(
+        repo,
+        image,
+        base_reference,
+        source_sha,
+        runtime_base=runtime_base,
+    )
+    return validate_local_image(image, source_sha, component="frontend")
 
 
 def build_cli(repo, output):
@@ -214,6 +272,9 @@ def write_evidence(
     baseline,
     status,
     *,
+    frontend_image=None,
+    frontend_id=None,
+    frontend_template_sha256=None,
     reuse_image=False,
     error=None,
 ):
@@ -239,6 +300,9 @@ def write_evidence(
         "gateway_image_id": gateway_id,
         "backend_image": backend_image,
         "backend_image_id": backend_id,
+        "frontend_image": frontend_image,
+        "frontend_image_id": frontend_id,
+        "frontend_template_sha256": frontend_template_sha256,
         "platform": TARGET_PLATFORM,
         "source_sha": source_sha,
         "reuse_existing_image": reuse_image,
@@ -265,6 +329,7 @@ def run_smoke(
     baseline_path=DOMAIN_BASELINE,
     *,
     reuse_image=False,
+    frontend_image=None,
 ):
     repo = Path(repo).resolve()
     runtime_base = Path(runtime_base).resolve()
@@ -281,6 +346,8 @@ def run_smoke(
     source_sha = None
     gateway_id = None
     backend_id = None
+    frontend_id = None
+    frontend_template_sha256 = None
     try:
         measured_platform = docker_server_platform()
         if measured_platform != TARGET_PLATFORM:
@@ -290,6 +357,18 @@ def run_smoke(
             )
         baseline = load_baseline(baseline_path, version_path=repo / "VERSION")
         source_sha = git_commit(repo)
+        frontend_image = frontend_image or (
+            f"aivision-collector-smoke-frontend:{source_sha}"
+        )
+        template_path = repo / FRONTEND_TEMPLATE_RELATIVE
+        if not template_path.is_file():
+            raise RuntimeError(
+                "current frontend nginx template is missing: "
+                f"{FRONTEND_TEMPLATE_RELATIVE}"
+            )
+        frontend_template_sha256 = hashlib.sha256(
+            template_path.read_bytes()
+        ).hexdigest()
         gateway_id = resolve_local_image(
             repo,
             gateway_image,
@@ -317,19 +396,27 @@ def run_smoke(
                 "collector smoke component inventory does not match the deployment harness"
             )
         local_ids = {"ingest-gateway": gateway_id, "backend": backend_id}
-        expected_ids = {
-            component: local_ids[component]
-            if component in local_ids
-            else ensure_image(component_refs[component])
-            for component in deploy_smoke.COMPONENTS
-        }
+        expected_ids = {}
+        for component in deploy_smoke.COMPONENTS:
+            if component in local_ids:
+                expected_ids[component] = local_ids[component]
+            else:
+                expected_ids[component] = ensure_image(component_refs[component])
+        frontend_id = resolve_frontend_image(
+            repo,
+            frontend_image,
+            baseline["services"]["frontend"],
+            source_sha,
+            runtime_base=runtime_base,
+        )
+        expected_ids["frontend"] = frontend_id
         refs = {
             "database": baseline["database"],
             "signoz": baseline["services"]["signoz"],
             "gateway": gateway_image,
             "backend": backend_image,
             "agentlens": baseline["services"]["agentlens"],
-            "frontend": baseline["services"]["frontend"],
+            "frontend": frontend_image,
         }
         with tempfile.TemporaryDirectory(prefix="collector-smoke-cli-", dir=runtime_base) as temporary:
             cli = Path(temporary) / "aiv"
@@ -363,6 +450,9 @@ def run_smoke(
         source_sha,
         baseline,
         status,
+        frontend_image=frontend_image,
+        frontend_id=frontend_id,
+        frontend_template_sha256=frontend_template_sha256,
         reuse_image=reuse_image,
         error=error_text,
     )
@@ -373,6 +463,10 @@ def main(argv=None):
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--gateway-image", required=True)
     parser.add_argument("--backend-image", required=True)
+    parser.add_argument(
+        "--frontend-image",
+        help="tag for the current-template frontend image built on the pinned baseline",
+    )
     parser.add_argument(
         "--reuse-image",
         action="store_true",
@@ -391,6 +485,7 @@ def main(argv=None):
             args.runtime_base,
             args.baseline,
             reuse_image=args.reuse_image,
+            frontend_image=args.frontend_image,
         )
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Collector deployment smoke failed: {error}", file=sys.stderr)

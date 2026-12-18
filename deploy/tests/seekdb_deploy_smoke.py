@@ -535,13 +535,19 @@ class TraceCanary:
         legacy_source=False,
         require_backend_otlp=False,
         verify_identity=False,
+        organization_id=None,
     ):
         if legacy_source and (require_backend_otlp or verify_identity):
             raise ValueError('legacy source smoke cannot require compatibility OTLP or identity verification')
+        if verify_identity and (not isinstance(organization_id, str) or not organization_id.strip()):
+            raise ValueError('identity verification requires the deployed organization id')
         self.smoke, self.name = smoke, namespace
         self.legacy_source = legacy_source
         self.require_backend_otlp = require_backend_otlp
         self.verify_identity = verify_identity
+        self.organization_id = organization_id.strip() if isinstance(organization_id, str) else None
+        self.expected_identity = None
+        self.user_uuid = None
         self.origin = 'http://127.0.0.1:' + smoke.values['FE_PORT']
         self.cookies = http.cookiejar.CookieJar()
         self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
@@ -634,7 +640,14 @@ class TraceCanary:
         account = self.management('/api/v1/auth/register', {
             'email': self.name + '@example.invalid', 'name': 'AI Vision deployment smoke',
             'password': password, 'password_confirm': password})
-        space = account['personal_space']['space_id']
+        user = account.get('user') if isinstance(account, dict) else None
+        self.user_uuid = user.get('user_uuid') if isinstance(user, dict) else None
+        personal_space = account.get('personal_space') if isinstance(account, dict) else None
+        space = personal_space.get('space_id') if isinstance(personal_space, dict) else None
+        if not isinstance(space, str) or not space:
+            raise AssertionError('registration returned no personal Space identity')
+        if self.verify_identity and (not isinstance(self.user_uuid, str) or not self.user_uuid):
+            raise AssertionError('registration returned no authenticated observation subject')
         self.space = space
         self.management('/api/v1/auth/csrf')
         key = self.management(f'/api/v1/spaces/{space}/space-keys', {'name': self.name})['key']
@@ -646,6 +659,8 @@ class TraceCanary:
                                  {'Authorization': 'Bearer ' + key})
         if minted.get('agent_uuid') != agent['agent_uuid'] or minted.get('agent_product') != 'langfuse':
             raise AssertionError('ingest token has unexpected Agent identity')
+        if self.verify_identity:
+            self.expected_identity = self.authenticated_identity(minted)
         self.ingest_token = minted['token']
         self.smoke.private.append(self.ingest_token)
         self.basic = base64.b64encode((agent['agent_uuid'] + ':' + key).encode()).decode()
@@ -696,6 +711,64 @@ class TraceCanary:
             'aivision.internal.evidence_publisher': 'true',
             'aivision.internal.source_refs': 'forged-source',
         }
+
+    @staticmethod
+    def _ingest_token_claims(token):
+        if not isinstance(token, str):
+            raise AssertionError('minted ingest token is missing')
+        payload_part, separator, signature = token.partition('.')
+        if not payload_part or not separator or not signature:
+            raise AssertionError('minted ingest token has no signature')
+        try:
+            padding = '=' * (-len(payload_part) % 4)
+            raw = base64.urlsafe_b64decode((payload_part + padding).encode('ascii'))
+            claims = json.loads(raw.decode('utf-8'))
+        except (ValueError, binascii.Error, UnicodeError):
+            raise AssertionError('minted ingest token claims are invalid') from None
+        if not isinstance(claims, dict):
+            raise AssertionError('minted ingest token claims are invalid')
+        return claims
+
+    def authenticated_identity(self, minted):
+        claims = self._ingest_token_claims(minted.get('token'))
+        identity = {
+            'space_id': claims.get('sp'),
+            'agent_id': claims.get('aid'),
+            'agent_product': claims.get('ap'),
+            'user_id': claims.get('u'),
+            'key_id': claims.get('kid'),
+            'org_id': claims.get('org'),
+        }
+        if claims.get('v') != 2 or any(
+            not isinstance(value, str) or not value for value in identity.values()
+        ):
+            raise AssertionError('minted ingest token is missing authenticated identity claims')
+        expected = {
+            'space_id': str(self.space_id),
+            'agent_id': str(self.agent_uuid),
+            'agent_product': 'langfuse',
+            'user_id': self.user_uuid,
+            'org_id': self.organization_id,
+        }
+        if any(minted.get(field) != value for field, value in (
+            ('space_id', expected['space_id']),
+            ('agent_uuid', expected['agent_id']),
+            ('agent_product', expected['agent_product']),
+        )):
+            raise AssertionError('ingest token response does not match the authenticated identity')
+        key_id = minted.get('key_id')
+        if not isinstance(key_id, str) or not key_id:
+            raise AssertionError('ingest token response is missing the key id')
+        for key, value in expected.items():
+            if identity[key] != value:
+                raise AssertionError(
+                    f'minted ingest token {key} claim does not match the authenticated identity'
+                )
+        if identity['key_id'] != key_id:
+            raise AssertionError(
+                'minted ingest token key_id claim does not match the authenticated identity'
+            )
+        return {**expected, 'key_id': key_id}
 
     def trace_payload(self, trace_id, span_id, span_count=1, *, forged=False):
         started = time.time_ns() - 2_000_000_000
@@ -901,11 +974,27 @@ class TraceCanary:
             time.sleep(1)
 
     def verify_stored_identity(self):
+        if not isinstance(self.expected_identity, dict):
+            raise RuntimeError('collector identity smoke has no authenticated identity')
         targets = [('gateway', self.trace_id, self.span_id)]
         if self.backend_trace_id:
             targets.append(
                 ('backend_compatibility', self.backend_trace_id, self.backend_span_id)
             )
+        identity_checks = (
+            ('aivision.space.id', self.expected_identity['space_id'],
+             'scope does not match its authenticated Space'),
+            ('aivision.agent.id', self.expected_identity['agent_id'],
+             'scope does not match its authenticated Agent'),
+            ('aivision.agent.product', self.expected_identity['agent_product'],
+             'product does not match its authenticated Agent'),
+            ('aivision.user.id', self.expected_identity['user_id'],
+             'subject does not match its authenticated observation subject'),
+            ('aivision.ingest.key_id', self.expected_identity['key_id'],
+             'ingest key id does not match its authenticated Space key'),
+            ('aivision.org.id', self.expected_identity['org_id'],
+             'organization does not match its authenticated organization'),
+        )
         forged_keys = set(self.forged_identity())
         non_trusted_keys = forged_keys - {
             'aivision.space.id',
@@ -923,26 +1012,9 @@ class TraceCanary:
                 raise AssertionError(f'{label} raw trace is missing the canary root span')
             for span in spans:
                 resource, attributes = self.span_identity_maps(span)
-                if str(resource.get('aivision.space.id')) != str(self.space_id):
-                    raise AssertionError(
-                        f'{label} trace scope does not match its authenticated Space'
-                    )
-                if str(resource.get('aivision.agent.id')) != str(self.agent_uuid):
-                    raise AssertionError(
-                        f'{label} trace scope does not match its authenticated Agent'
-                    )
-                if resource.get('aivision.agent.product') in (None, '', 'forged-product'):
-                    raise AssertionError(
-                        f'{label} trace product does not match its authenticated Agent'
-                    )
-                if resource.get('aivision.user.id') in (None, '', 'forged-user'):
-                    raise AssertionError(
-                        f'{label} trace user does not match its authenticated subject'
-                    )
-                if resource.get('aivision.org.id') == 'forged-org':
-                    raise AssertionError(f'{label} trace accepted a forged organization')
-                if resource.get('aivision.ingest.key_id') == 'forged-key':
-                    raise AssertionError(f'{label} trace accepted a forged ingest key id')
+                for key, expected_value, message in identity_checks:
+                    if str(resource.get(key)) != str(expected_value):
+                        raise AssertionError(f'{label} trace {message}')
                 if (
                     resource.get('aivision.internal.evidence_publisher')
                     or resource.get('aivision.internal.source_refs')
@@ -1550,6 +1622,7 @@ def main(argv=None, *, local_images=None, live_check=None):
             legacy_source=args.source_baseline_legacy_health,
             require_backend_otlp=args.require_backend_otlp,
             verify_identity=args.verify_ingest_identity,
+            organization_id=initial_identity['organization_id'],
         )
         trace.ingest()
         if metadata_values:

@@ -1,5 +1,6 @@
 """Offline coverage for the representative collector deployment smoke."""
 
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -13,6 +14,18 @@ import collector_smoke
 SOURCE_SHA = "a" * 40
 GATEWAY_IMAGE = "aivision-collector-smoke:test"
 BACKEND_IMAGE = "aivision-collector-smoke-backend:test"
+FRONTEND_IMAGE = "aivision-collector-smoke-frontend:test"
+FRONTEND_TEMPLATE = """server {
+    listen ${FE_PORT};
+
+    location = /api/public/otel/v1/traces {
+        proxy_pass ${BE_UPSTREAM};
+    }
+}
+"""
+FRONTEND_TEMPLATE_503 = FRONTEND_TEMPLATE.replace(
+    "proxy_pass ${BE_UPSTREAM};", "return 503;"
+)
 
 
 def component_ids():
@@ -278,11 +291,243 @@ class CollectorSmokeTests(unittest.TestCase):
                 Path("."), GATEWAY_IMAGE, SOURCE_SHA, component="gateway"
             )
 
+    def test_frontend_image_layers_current_template_onto_pinned_base(self):
+        base_reference = baseline_data()["services"]["frontend"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            runtime = root / "runtime"
+            runtime.mkdir()
+            template = repo / collector_smoke.FRONTEND_TEMPLATE_RELATIVE
+            template.parent.mkdir(parents=True)
+            observed = []
+
+            def fake_build(command, **kwargs):
+                context = Path(command[-1])
+                dockerfile = Path(command[command.index("-f") + 1])
+                observed.append(
+                    (
+                        list(command),
+                        dockerfile.read_text(encoding="utf-8"),
+                        (context / "nginx.conf.template").read_text(
+                            encoding="utf-8"
+                        ),
+                        context,
+                        dockerfile,
+                    )
+                )
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.object(
+                collector_smoke.subprocess, "run", side_effect=fake_build
+            ):
+                for content in (FRONTEND_TEMPLATE, FRONTEND_TEMPLATE_503):
+                    template.write_text(content, encoding="utf-8")
+                    collector_smoke.build_frontend_image(
+                        repo,
+                        FRONTEND_IMAGE,
+                        base_reference,
+                        SOURCE_SHA,
+                        runtime_base=runtime,
+                    )
+            self.assertEqual(len(observed), 2)
+            for (
+                command,
+                dockerfile,
+                copied_template,
+                context,
+                dockerfile_path,
+            ), expected_template in zip(
+                observed, (FRONTEND_TEMPLATE, FRONTEND_TEMPLATE_503)
+            ):
+                self.assertEqual(copied_template, expected_template)
+                self.assertEqual(
+                    dockerfile,
+                    f"FROM {base_reference}\n"
+                    "COPY nginx.conf.template "
+                    "/etc/nginx/templates/default.conf.template\n",
+                )
+                self.assertEqual(
+                    command,
+                    [
+                        "docker",
+                        "build",
+                        "--platform",
+                        "linux/amd64",
+                        "--label",
+                        f"{collector_smoke.REVISION_LABEL}={SOURCE_SHA}",
+                        "-f",
+                        str(dockerfile_path),
+                        "-t",
+                        FRONTEND_IMAGE,
+                        str(context),
+                    ],
+                )
+                self.assertTrue(context.is_relative_to(runtime.resolve()))
+                self.assertEqual(dockerfile_path.parent, context)
+                self.assertEqual(dockerfile_path.name, "Dockerfile")
+            self.assertNotEqual(observed[0][2], observed[1][2])
+            self.assertIn("return 503;", observed[1][2])
+            template.unlink()
+            with patch.object(collector_smoke.subprocess, "run") as run, \
+                 self.assertRaisesRegex(
+                     RuntimeError, "current frontend nginx template is missing"
+                 ):
+                collector_smoke.build_frontend_image(
+                    repo,
+                    FRONTEND_IMAGE,
+                    base_reference,
+                    SOURCE_SHA,
+                    runtime_base=runtime,
+                )
+            run.assert_not_called()
+            template.mkdir()
+            with patch.object(collector_smoke.subprocess, "run") as run, \
+                 self.assertRaisesRegex(
+                     RuntimeError, "current frontend nginx template is missing"
+                 ):
+                collector_smoke.build_frontend_image(
+                    repo,
+                    FRONTEND_IMAGE,
+                    base_reference,
+                    SOURCE_SHA,
+                    runtime_base=runtime,
+                )
+            run.assert_not_called()
+
+    def test_resolve_frontend_image_validates_the_layered_image(self):
+        measured = {
+            "id": "sha256:" + "f" * 64,
+            "platform": "linux/amd64",
+            "labels": {collector_smoke.REVISION_LABEL: SOURCE_SHA},
+        }
+        base_reference = baseline_data()["services"]["frontend"]
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            runtime = repo / "runtime"
+            runtime.mkdir()
+            with patch.object(
+                collector_smoke, "build_frontend_image"
+            ) as build, patch.object(
+                collector_smoke, "inspect_image", return_value=measured
+            ):
+                self.assertEqual(
+                    collector_smoke.resolve_frontend_image(
+                        repo,
+                        FRONTEND_IMAGE,
+                        base_reference,
+                        SOURCE_SHA,
+                        runtime_base=runtime,
+                    ),
+                    measured["id"],
+                )
+            build.assert_called_once_with(
+                repo,
+                FRONTEND_IMAGE,
+                base_reference,
+                SOURCE_SHA,
+                runtime_base=runtime,
+            )
+
+    def test_run_smoke_passes_distinct_template_variants_to_the_harness(self):
+        repo, runtime, out, baseline_path, baseline = self.smoke_fixture()
+        ids = component_ids()
+        template_file = repo / collector_smoke.FRONTEND_TEMPLATE_RELATIVE
+        built = {}
+        contexts = []
+        deployed = []
+
+        def fake_build(command, **kwargs):
+            context = Path(command[-1])
+            image = command[command.index("-t") + 1]
+            content = (context / "nginx.conf.template").read_bytes()
+            contexts.append(content)
+            built[image] = {
+                "id": "sha256:" + hashlib.sha256(content).hexdigest(),
+                "platform": "linux/amd64",
+                "labels": {collector_smoke.REVISION_LABEL: SOURCE_SHA},
+            }
+            return subprocess.CompletedProcess(command, 0)
+
+        def fake_main(argv, *, local_images):
+            deployed.append(local_images)
+            out_dir = Path(argv[argv.index("--out") + 1])
+            (out_dir / "summary.json").write_text(
+                json.dumps({"status": "passed"}), encoding="utf-8"
+            )
+            return 0
+
+        def ensure(reference):
+            return {
+                baseline["database"]: ids["database"],
+                baseline["services"]["signoz"]: ids["data-backend"],
+                baseline["services"]["agentlens"]: ids["diagnosis"],
+                baseline["services"]["frontend"]: ids["frontend"],
+            }[reference]
+
+        for index, content in enumerate((FRONTEND_TEMPLATE, FRONTEND_TEMPLATE_503)):
+            template_file.write_text(content, encoding="utf-8")
+            run_out = out if index == 0 else out.parent / "evidence-503"
+            with patch.object(
+                collector_smoke, "docker_server_platform", return_value="linux/amd64"
+            ), patch.object(
+                collector_smoke, "git_commit", return_value=SOURCE_SHA
+            ), patch.object(
+                collector_smoke,
+                "resolve_local_image",
+                side_effect=[ids["ingest-gateway"], ids["backend"]],
+            ), patch.object(
+                collector_smoke, "ensure_image", side_effect=ensure
+            ), patch.object(
+                collector_smoke, "inspect_image", side_effect=lambda image: built[image]
+            ), patch.object(
+                collector_smoke.subprocess, "run", side_effect=fake_build
+            ), patch.object(
+                collector_smoke, "build_cli"
+            ), patch.object(
+                collector_smoke.deploy_smoke, "main", side_effect=fake_main
+            ):
+                self.assertEqual(
+                    collector_smoke.run_smoke(
+                        repo,
+                        GATEWAY_IMAGE,
+                        BACKEND_IMAGE,
+                        run_out,
+                        runtime,
+                        baseline_path,
+                        frontend_image=FRONTEND_IMAGE,
+                    ),
+                    0,
+                )
+        self.assertEqual(
+            contexts,
+            [FRONTEND_TEMPLATE.encode(), FRONTEND_TEMPLATE_503.encode()],
+        )
+        first_refs, first_ids = deployed[0]
+        second_refs, second_ids = deployed[1]
+        self.assertEqual(first_refs["frontend"], FRONTEND_IMAGE)
+        self.assertEqual(second_refs["frontend"], FRONTEND_IMAGE)
+        self.assertEqual(
+            first_ids["frontend"],
+            "sha256:" + hashlib.sha256(FRONTEND_TEMPLATE.encode()).hexdigest(),
+        )
+        self.assertEqual(
+            second_ids["frontend"],
+            "sha256:" + hashlib.sha256(FRONTEND_TEMPLATE_503.encode()).hexdigest(),
+        )
+        self.assertNotEqual(first_ids["frontend"], second_ids["frontend"])
+        self.assertNotEqual(first_ids["frontend"], ids["frontend"])
+        self.assertNotEqual(second_ids["frontend"], ids["frontend"])
+
     def test_run_smoke_prepares_local_images_and_records_evidence(self):
         repo, runtime, out, baseline_path, baseline = self.smoke_fixture()
         ids = component_ids()
         gateway_id = ids["ingest-gateway"]
         backend_id = ids["backend"]
+        frontend_id = "sha256:" + "f" * 64
+        template_sha256 = hashlib.sha256(
+            FRONTEND_TEMPLATE.encode("utf-8")
+        ).hexdigest()
         expected_ensure = iter([
             ids["database"],
             ids["data-backend"],
@@ -314,6 +559,10 @@ class CollectorSmokeTests(unittest.TestCase):
             "resolve_local_image",
             side_effect=[gateway_id, backend_id],
         ) as resolve, patch.object(
+            collector_smoke,
+            "resolve_frontend_image",
+            return_value=frontend_id,
+        ) as resolve_frontend, patch.object(
             collector_smoke, "ensure_image", side_effect=ensure
         ), patch.object(
             collector_smoke, "build_cli"
@@ -327,6 +576,7 @@ class CollectorSmokeTests(unittest.TestCase):
                 out,
                 runtime,
                 baseline_path,
+                frontend_image=FRONTEND_IMAGE,
             )
         self.assertEqual(status, 0)
         git_commit.assert_called_once_with(repo.resolve())
@@ -348,6 +598,13 @@ class CollectorSmokeTests(unittest.TestCase):
                     reuse_image=False,
                 ),
             ],
+        )
+        resolve_frontend.assert_called_once_with(
+            repo.resolve(),
+            FRONTEND_IMAGE,
+            baseline["services"]["frontend"],
+            SOURCE_SHA,
+            runtime_base=runtime.resolve(),
         )
         self.assertEqual(ensured, [
             baseline["database"],
@@ -372,7 +629,7 @@ class CollectorSmokeTests(unittest.TestCase):
             "gateway": GATEWAY_IMAGE,
             "backend": BACKEND_IMAGE,
             "agentlens": baseline["services"]["agentlens"],
-            "frontend": baseline["services"]["frontend"],
+            "frontend": FRONTEND_IMAGE,
         })
         self.assertEqual(expected_ids, {
             "database": ids["database"],
@@ -380,8 +637,9 @@ class CollectorSmokeTests(unittest.TestCase):
             "ingest-gateway": gateway_id,
             "backend": backend_id,
             "diagnosis": ids["diagnosis"],
-            "frontend": ids["frontend"],
+            "frontend": frontend_id,
         })
+        self.assertNotEqual(expected_ids["frontend"], ids["frontend"])
         summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(summary["status"], "passed")
         self.assertEqual(summary["collector"], {
@@ -389,6 +647,9 @@ class CollectorSmokeTests(unittest.TestCase):
             "gateway_image_id": gateway_id,
             "backend_image": BACKEND_IMAGE,
             "backend_image_id": backend_id,
+            "frontend_image": FRONTEND_IMAGE,
+            "frontend_image_id": frontend_id,
+            "frontend_template_sha256": template_sha256,
             "platform": "linux/amd64",
             "source_sha": SOURCE_SHA,
             "reuse_existing_image": False,
@@ -414,10 +675,16 @@ class CollectorSmokeTests(unittest.TestCase):
         self.assertIn("got linux/arm64", summary["collector_smoke_error"])
         self.assertIsNone(summary["collector"]["gateway_image_id"])
         self.assertIsNone(summary["collector"]["backend_image_id"])
+        self.assertIsNone(summary["collector"]["frontend_image"])
+        self.assertIsNone(summary["collector"]["frontend_image_id"])
+        self.assertIsNone(summary["collector"]["frontend_template_sha256"])
         self.assertNotIn("baseline_release", summary["collector"])
 
     def test_failure_after_image_validation_still_records_evidence(self):
         repo, runtime, out, baseline_path, baseline = self.smoke_fixture()
+        template_sha256 = hashlib.sha256(
+            FRONTEND_TEMPLATE.encode("utf-8")
+        ).hexdigest()
         with patch.object(
             collector_smoke, "docker_server_platform", return_value="linux/amd64"
         ), patch.object(
@@ -438,8 +705,16 @@ class CollectorSmokeTests(unittest.TestCase):
         self.assertEqual(summary["collector"]["baseline_release"], baseline["baseline_release"])
         self.assertEqual(summary["collector"]["baseline_services"], baseline["services"])
         self.assertEqual(summary["collector"]["source_sha"], SOURCE_SHA)
+        self.assertEqual(
+            summary["collector"]["frontend_image"],
+            f"aivision-collector-smoke-frontend:{SOURCE_SHA}",
+        )
+        self.assertEqual(
+            summary["collector"]["frontend_template_sha256"], template_sha256
+        )
         self.assertIsNone(summary["collector"]["gateway_image_id"])
         self.assertIsNone(summary["collector"]["backend_image_id"])
+        self.assertIsNone(summary["collector"]["frontend_image_id"])
 
     def test_write_evidence_recovers_from_a_corrupt_deployment_summary(self):
         baseline = baseline_data()
@@ -476,6 +751,9 @@ class CollectorSmokeTests(unittest.TestCase):
         repo = root / "repo"
         repo.mkdir()
         (repo / "VERSION").write_text("0.7.1\n", encoding="utf-8")
+        template = repo / collector_smoke.FRONTEND_TEMPLATE_RELATIVE
+        template.parent.mkdir(parents=True)
+        template.write_text(FRONTEND_TEMPLATE, encoding="utf-8")
         baseline = baseline_data()
         baseline_path = root / "baseline.json"
         baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
