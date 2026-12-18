@@ -8,6 +8,7 @@ import {
   analyzeCosts,
   type CostAnalysis,
 } from "../src/components/traces/assistant/costAnalysis.ts"
+import { asksCost } from "../src/components/traces/assistant/costIntent.ts"
 import { answerCost } from "../src/components/traces/assistant/costQuestions.ts"
 import type { AggregateReply } from "../src/components/traces/assistant/aggregateTypes.ts"
 
@@ -106,6 +107,82 @@ async function conversation(result: CostAnalysis, locale = "zh-CN") {
     prompt: translation.traceAssistant.costQA,
   }
 }
+
+test("Chinese measure words and quantities keep durations and token counts out of Cost", () => {
+  for (const question of [
+    "这次调用花了几个小时？",
+    "这次调用花费了 2 个小时吗？",
+    "这次调用花费了两个小时吗？",
+    "这次调用花费了半个小时吗？",
+    "为什么花费了一个半小时？",
+    "这次调用花费了 1.5 个小时吗？",
+    "重试花费了好几个小时吗？",
+    "这次调用花费了 2 个多小时吗？",
+    "这次调用花费了两个多小时吗？",
+    "这项任务花费了半天吗？",
+    "这项任务花费了几个月时间？",
+    "这项任务花费了一个半月吗？",
+    "这项任务花费了三个多月吗？",
+    "这次调用花了多少个 Token？",
+    "这次调用花费了多少个输入 Token？",
+    "这次调用花了多少个输出Token？",
+    "这次调用花了多少枚令牌？",
+    "这次调用花了多少个词元？",
+    "这次调用花了上万个词元吗？",
+    "这次调用花了几千个 Token？",
+    "这次调用花费了两万个推理 Token 吗？",
+    "这次调用花费了两万多个缓存 Token 吗？",
+    "这次调用花费了 1,000 个输入 tokens 吗？",
+    "这次调用花了几个小时，花了多少个输入 Token？",
+    "支付接口为什么花费了两个小时？",
+  ]) {
+    assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("business names and fields do not turn Chinese measurements into bills", () => {
+  for (const question of [
+    "收费接口为什么报错了？",
+    "调用收费接口花费了两个小时吗？",
+    "收费模块花费了多少个输入 Token？",
+    "调用收费服务花了几个小时？",
+    "校验订单金额花费了两个小时吗？",
+    "计算订单总金额花了多少个 Token？",
+    "为什么结算金额校验花了几个小时？",
+    "这个矩阵有几元？",
+  ]) {
+    assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("Chinese billing questions stay local even when another phrase measures time or tokens", () => {
+  for (const question of [
+    "这次调用花费天价吗？",
+    "过去几个小时总共花了多少？",
+    "过去几个月的 Token 花费是多少？",
+    "这条 Trace 的花费周期是什么？",
+    "这次调用花了多少个 Token，折合多少钱？",
+    "这次调用花了多少个词元，折合多少元？",
+    "折合多少元？这次调用花了多少个词元？",
+    "这次调用花费了 2 个小时，费用是多少？",
+    "这条 Trace 花费了 2 个小时，总共花了多少？",
+    "这条 Trace 花费了两个小时，总花费是多少？",
+    "总共花了多少？这条 Trace 花费了几个小时？",
+    "这次调用花了多少个输入 Token，收费多少？",
+    "这次调用花了多少个输入 Token，金额是多少？",
+    "这次调用花了几千个 Token，是否收费？",
+    "这次调用花了多少个输入 Token，收费吗？",
+    "这次调用花了上万个词元，收费多少？",
+    "这次调用花了大约两千个词元，收费多少？",
+    "这次调用花了 1.5k 个词元，收费多少？",
+    "这条 Trace 花费了 2 个小时，how much did we spend?",
+    "这次调用花费了半个小时，要支付多少？",
+    "这次调用花了几千个 Token，怎么收费？",
+    "这次调用花费了两个小时，耗资多少？",
+  ]) {
+    assert.equal(asksCost(question), true, question)
+  }
+})
 
 test("changes compare full totals and a follow-up can address a growth driver outside the displayed top five", async () => {
   const result = await windowCosts()

@@ -479,6 +479,7 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     ["What was the total bill for this trace?", "USD 1.25"],
     ["这条 Trace 总共花了多少？", "USD 1.25"],
     ["How much could we save with 20% less usage?", "USD 0.25"],
+    ["这条 Trace 花费了 2 个小时，总共花了多少？", "USD 1.25"],
   ]) {
     await panel.getByTestId("trace-excerpts").click()
     await page
@@ -516,9 +517,9 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     fixture.writes
       .filter((w) => w.path.endsWith("/project/traces"))
       .map((w) => w.body as { session_id: string })
-  await expect.poll(() => reports().length).toBe(5)
+  await expect.poll(() => reports().length).toBe(6)
   expect(asks).toEqual([])
-  const [first, second, savings, unsupported, fresh] = reports()
+  const [first, second, savings, bill, unsupported, fresh] = reports()
   expect(first).toMatchObject({
     turn: 1,
     mode: "local",
@@ -533,7 +534,13 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     session_id: first.session_id,
   })
   expect(savings).toMatchObject({ turn: 3, state: "answered", attached: false })
-  expect(unsupported).toMatchObject({ turn: 4, state: "insufficient" })
+  expect(bill).toMatchObject({
+    turn: 4,
+    mode: "local",
+    state: "answered",
+    attached: false,
+  })
+  expect(unsupported).toMatchObject({ turn: 5, state: "insufficient" })
   expect(fresh).toMatchObject({ turn: 1, state: "answered" })
   expect(fresh.session_id).not.toBe(first.session_id)
   expect(JSON.stringify(reports())).not.toMatch(
