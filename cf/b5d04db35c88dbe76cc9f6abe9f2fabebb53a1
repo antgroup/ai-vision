@@ -1,0 +1,24 @@
+scripts/ci/codex_windows_app_server_probe.py
+  s_57e9aaef18c049::t_19acb4d300a238 282-307,309,311-324,327-341,396-410,413-416,454,478,517,524
+  s_57e9aaef18c049::t_f78653368fa285 308,310,325-326,411-412
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cfb5d04db35c88dbe76cc9f6abe9f2fabebb53a1",
+  "prompts": {},
+  "sessions": {
+    "s_57e9aaef18c049": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2508e-80b3-7e80-942f-11d654409975",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_19acb4d300a238": 40,
+    "t_f78653368fa285": 40
+  }
+}

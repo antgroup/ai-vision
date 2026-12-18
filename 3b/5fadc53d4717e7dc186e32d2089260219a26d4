@@ -1,0 +1,114 @@
+ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py
+  s_7a9926dd12ea45::t_971d8661e10b5e 4,9,51-79,296-310,318,409-420,592-626
+  s_7a9926dd12ea45::t_89e73a17f7381f 627
+ai-vision/vfe/src/pages/onboarding/useOnboarding.ts
+  s_7a9926dd12ea45::t_f6dcdf5e50a42f 448
+  s_7a9926dd12ea45::t_4d1db5df42b53b 20-21,422-427,434,440
+docs/deployment/zh-CN/trace-read-model.md
+  s_7a9926dd12ea45::t_cc82ad5ac06f0c 48,50-52
+  s_7a9926dd12ea45::t_515b8f4eed0fcf 49,53-55,136-137
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  s_7a9926dd12ea45::t_28fec067200dce 37-50,218-220
+docs/deployment/en/trace-read-model.md
+  s_7a9926dd12ea45::t_515b8f4eed0fcf 49,53-55,136-137
+  s_7a9926dd12ea45::t_cc82ad5ac06f0c 48,50-52
+ai-vision/vfe/tests/mcpDom.test.ts
+  s_7a9926dd12ea45::t_8c6b7ac1c1e94c 4065-4070,4110-4113,4131-4132
+  s_7a9926dd12ea45::t_12d35824546cba 4163-4166,4172-4175
+  s_7a9926dd12ea45::t_8f563007f9b717 4015,4024,4035,4038,4057-4064,4151-4162,4167-4171,4176
+  s_7a9926dd12ea45::t_d402acde167d14 601-602,607,3997-4014,4016-4023,4025-4028,4031,4040-4044,4052-4056,4071-4077,4079-4082,4084-4087,4098-4099,4102-4109,4116-4117,4125-4128,4135,4137,4145-4147,4149-4150,4177-4182
+  s_7a9926dd12ea45::t_a1d0403df77d93 4138-4144
+  s_7a9926dd12ea45::t_f6dcdf5e50a42f 4029-4030,4032-4034,4036-4037,4039,4045-4047,4078,4083,4088-4097,4100-4101,4114-4115,4118-4124,4129-4130,4133-4134,4136,4148
+  s_7a9926dd12ea45::t_f0645e0c4ca296 4048-4051,4183
+ai-vision/aivision-py-be/apps/core/tests/test_framework_snapshot.py
+  s_7a9926dd12ea45::t_28fec067200dce 305-325
+ai-vision/vfe/src/agents/shared/hooks/useFirstTraceQuery.ts
+  s_7a9926dd12ea45::t_3a4142121a853a 1,25-45,49-65,85-88,94
+  s_7a9926dd12ea45::t_4d1db5df42b53b 2-24,66-84,89-92,95-100,103,110-111
+  s_7a9926dd12ea45::t_f6dcdf5e50a42f 93,108-109
+  s_7a9926dd12ea45::t_8c6b7ac1c1e94c 104-107
+  s_7a9926dd12ea45::t_12d35824546cba 46-48
+  s_7a9926dd12ea45::t_f534aa56cf2866 101-102
+ai-vision/vfe/src/labs/memory/MemoryServiceSetup.tsx
+  s_7a9926dd12ea45::t_f6dcdf5e50a42f 266-267
+  s_7a9926dd12ea45::t_4d1db5df42b53b 3,16,35,114-121,123
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_7a9926dd12ea45::t_547e31c09da438 4704
+docs/testing/evidence/trace-list-review-20261214/paired.json
+  s_7a9926dd12ea45::t_a223e11dbb3522 1-734
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_7a9926dd12ea45::t_af4f642123bbbb 209-213
+  s_7a9926dd12ea45::t_547e31c09da438 153-159,208,214,813,1722,1730
+  s_7a9926dd12ea45::t_5fe40e24406e63 152
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_7a9926dd12ea45::t_69b4e7691b7dd2 318
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_7a9926dd12ea45::t_547e31c09da438 4691
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_7a9926dd12ea45::t_547e31c09da438 4704
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_7a9926dd12ea45::t_971d8661e10b5e 58-67
+ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts
+  s_7a9926dd12ea45::t_8570884e7c1a02 281-290
+  s_7a9926dd12ea45::t_af4f642123bbbb 46-51,291-293,298-300,305-307,321-323,332-334,347-354,356-357,362-364,366-368,373-375,378-380,387,389-391,394,397-399
+  s_7a9926dd12ea45::t_ced4b7ceb0ee26 57-73,83-86,138-139,161,278-280,294-297,301-304,308-320,324-331,335-342,358-361,365,369-372,376-377,381-385,392-393,395-396,400-404
+  s_7a9926dd12ea45::t_69b4e7691b7dd2 343-346,355,386,388
+  s_7a9926dd12ea45::t_3d4a6d40a3b899 405
+ai-vision/vfe/tests/onboardingVerification.test.ts
+  s_7a9926dd12ea45::t_00cd55eea0e267 131-149
+ai-vision/docs/openapi/query/3_traces.md
+  s_7a9926dd12ea45::t_c090309b4f441e 60-88,99
+docs/testing/evidence/trace-list-review-20261214/measurements.json
+  s_7a9926dd12ea45::t_e6b93ce51d80d3 1-2912
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py
+  s_7a9926dd12ea45::t_28fec067200dce 18,21,158-161,318-320,331-333,399
+ai-vision/vfe/src/agents/traces/tracePreparation.ts
+  s_7a9926dd12ea45::t_547e31c09da438 1-11,15-56,62-64,69-92
+  s_7a9926dd12ea45::t_af4f642123bbbb 12-14,57-61,65-68
+ai-vision/docs/openapi/query/openapi-external.yaml
+  s_7a9926dd12ea45::t_cc82ad5ac06f0c 391-393
+  s_7a9926dd12ea45::t_b53d109501c9d4 344-357,395-399,401-405,459-467,472-481,483-508,1298-1305
+docs/testing/trace-list-review-20261214.md
+  s_7a9926dd12ea45::t_65c5e10500abcb 1-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3b5fadc53d4717e7dc186e32d2089260219a26d4",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00cd55eea0e267": 1,
+    "t_12d35824546cba": 1,
+    "t_28fec067200dce": 11,
+    "t_3a4142121a853a": 1,
+    "t_4d1db5df42b53b": 1,
+    "t_515b8f4eed0fcf": 11,
+    "t_547e31c09da438": 1,
+    "t_69b4e7691b7dd2": 1,
+    "t_8570884e7c1a02": 1,
+    "t_8c6b7ac1c1e94c": 1,
+    "t_8f563007f9b717": 1,
+    "t_971d8661e10b5e": 11,
+    "t_a1d0403df77d93": 1,
+    "t_a223e11dbb3522": 11,
+    "t_af4f642123bbbb": 1,
+    "t_b53d109501c9d4": 11,
+    "t_c090309b4f441e": 11,
+    "t_cc82ad5ac06f0c": 11,
+    "t_ced4b7ceb0ee26": 1,
+    "t_d402acde167d14": 1,
+    "t_e6b93ce51d80d3": 11,
+    "t_f534aa56cf2866": 1,
+    "t_f6dcdf5e50a42f": 1
+  }
+}

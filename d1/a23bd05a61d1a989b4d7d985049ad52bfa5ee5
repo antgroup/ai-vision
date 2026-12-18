@@ -1,0 +1,28 @@
+antcollector/processor/modelbillingprocessor/processor.go
+  s_1396641bcd6528::t_799f1580d0bd8d 64,182-200,202,206
+antcollector/cmd/app/billing_test.go
+  s_1396641bcd6528::t_9b4d11015150ea 24-25,52
+  s_1396641bcd6528::t_9a5869d40c4d44 26,49-51,53-54,110-115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d1a23bd05a61d1a989b4d7d985049ad52bfa5ee5",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_799f1580d0bd8d": 39,
+    "t_9a5869d40c4d44": 39,
+    "t_9b4d11015150ea": 39,
+    "t_bae8d7c777f02d": 18
+  }
+}

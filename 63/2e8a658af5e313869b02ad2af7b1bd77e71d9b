@@ -1,0 +1,63 @@
+README.zh-CN.md
+  s_64732d5dafa99b::t_8ebea1d59c72a5 188-189
+  s_64732d5dafa99b::t_313d8533dd2370 198,203-205,207-212
+  s_64732d5dafa99b::t_ca1d14284dbae4 43,45,184-187
+  s_64732d5dafa99b::t_ab1804595fa0b1 46
+  s_64732d5dafa99b::t_b3c71f6e9ffefd 44
+  s_64732d5dafa99b::t_91307fda8979f1 47-48,62,66,74,162,166
+  s_64732d5dafa99b::t_498e236630722e 64-65
+  s_64732d5dafa99b::t_748044bd5a0376 75
+  s_64732d5dafa99b::t_a621a8623e0df9 49-60,63,68-73,173
+  s_64732d5dafa99b::t_0cf30842404032 190
+  s_64732d5dafa99b::t_bd72032f3a9839 206
+skills/README.md
+  s_64732d5dafa99b::t_1608141ed5be63 12-13,24,28,30
+  s_64732d5dafa99b::t_a133d1cd91e6be 1,16-18,22-23,26-27,32-37
+  s_64732d5dafa99b::t_099a4e2ca7a9a4 25
+  s_64732d5dafa99b::t_5df49fc4a6db8d 3-5,14-15,19-21,29,31
+README.ja.md
+  s_64732d5dafa99b::t_313d8533dd2370 188,193-202
+  s_64732d5dafa99b::t_498e236630722e 53,61
+  s_64732d5dafa99b::t_689ea3a1cae686 43-44,58,62,71,159,163
+  s_64732d5dafa99b::t_a621a8623e0df9 45-52,54-56,59-60,64-70,72,170
+README.md
+  s_64732d5dafa99b::t_58c85d4234850d 43-44,58,62,70,158,162
+  s_64732d5dafa99b::t_498e236630722e 60-61
+  s_64732d5dafa99b::t_748044bd5a0376 71
+  s_64732d5dafa99b::t_a621a8623e0df9 45-56,59,64-69,169
+  s_64732d5dafa99b::t_313d8533dd2370 187,192-194,196-201
+  s_64732d5dafa99b::t_bd72032f3a9839 195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "632e8a658af5e313869b02ad2af7b1bd77e71d9b",
+  "prompts": {},
+  "sessions": {
+    "s_64732d5dafa99b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282c7-d77d-7380-9d90-e56724978af9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_099a4e2ca7a9a4": 7,
+    "t_1608141ed5be63": 7,
+    "t_313d8533dd2370": 1,
+    "t_498e236630722e": 8,
+    "t_58c85d4234850d": 7,
+    "t_5df49fc4a6db8d": 7,
+    "t_689ea3a1cae686": 7,
+    "t_748044bd5a0376": 7,
+    "t_8ebea1d59c72a5": 4,
+    "t_91307fda8979f1": 7,
+    "t_a133d1cd91e6be": 7,
+    "t_a621a8623e0df9": 8,
+    "t_b3c71f6e9ffefd": 3,
+    "t_bd72032f3a9839": 1,
+    "t_ca1d14284dbae4": 2
+  }
+}

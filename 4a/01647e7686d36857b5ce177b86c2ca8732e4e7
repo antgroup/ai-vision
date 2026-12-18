@@ -1,0 +1,22 @@
+ai-vision/aivision-py-be/apps/core/tests/test_trace.py
+  s_68f3f4759d36d1::t_0000ca1e3b52d4 606,623,653
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4a01647e7686d36857b5ce177b86c2ca8732e4e7",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0000ca1e3b52d4": 1009
+  }
+}

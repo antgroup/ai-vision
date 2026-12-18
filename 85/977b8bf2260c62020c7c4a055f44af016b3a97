@@ -1,0 +1,31 @@
+ai-vision/vfe/tests/e2e/diagnosisExecutionLinks.spec.ts
+  s_a666501686550d::t_3eac89f26ba57e 621,655-657,664-669
+  s_a666501686550d::t_f8578724c0ff13 630-636
+  s_a666501686550d::t_b8d4bfd3c6696a 588-620,622-629,637-638,642,644-647,649-654,658-663,670-671,685-711,713,718-727,732-740
+  s_a666501686550d::t_5ede9a02990ea8 639-641,643,648,672-674,681,714-717,728-729
+  s_a666501686550d::t_4bfd0d253f06e6 675-680,682-684
+  s_a666501686550d::t_9184e945a079b7 712,730-731
+ai-vision/vfe/src/components/diagnose/badcase/BadCaseListView.tsx
+  s_a666501686550d::t_95d8b1637d673d 206-215,368,391-402,410,415-417,496,696
+  s_a666501686550d::t_8f6434ce4d26be 6,113,403-409
+ai-vision/vfe/tests/badCaseTaskScope.test.ts
+  s_a666501686550d::t_8f6434ce4d26be 53
+ai-vision/vfe/tests/specialistDiagnosisDom.test.ts
+  s_a666501686550d::t_8f6434ce4d26be 1424-1427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85977b8bf2260c62020c7c4a055f44af016b3a97",
+  "prompts": {},
+  "sessions": {
+    "s_a666501686550d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2315c-b064-7ac2-929d-aa79197480f4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

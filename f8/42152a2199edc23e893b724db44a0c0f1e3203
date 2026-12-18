@@ -1,0 +1,56 @@
+aivision-cli/blueprints/aivision-source.yaml
+  s_045c954dc08e15::t_76b0fa2a6df566 392-395
+ai-vision/aivision-py-be/apps/core/tests/test_build_info.py
+  s_045c954dc08e15::t_c9ecabd061ee34 1
+  s_045c954dc08e15::t_7f92607c4e7f7b 11-15,144,154,159
+  s_045c954dc08e15::t_7985cd98817fe3 145-153,155-158,160-192
+  s_045c954dc08e15::t_6a78d3f0bf0caf 193-194
+ai-vision/vfe/tests/versionInfoDom.test.ts
+  s_045c954dc08e15::t_a877b69f6bf8f4 323,1014
+  s_045c954dc08e15::t_3dad15ee655813 1000-1003
+ai-vision/vfe/src/pages/about/AboutPage.tsx
+  s_045c954dc08e15::t_a877b69f6bf8f4 81
+ai-vision/vfe/src/features/version-updates/versionInfo.ts
+  s_045c954dc08e15::t_a877b69f6bf8f4 216-217
+  s_045c954dc08e15::t_54e21c678bd0fc 218
+aivision-cli/deploy/assets-manifest.json
+  s_045c954dc08e15::t_76b0fa2a6df566 5
+deploy/blueprints/aivision-source.yaml
+  s_045c954dc08e15::t_a877b69f6bf8f4 392-395
+ai-vision/aivision-py-be/aivision_backend/build_info.py
+  s_045c954dc08e15::t_a877b69f6bf8f4 11,16-17,20,292,296-302,308-310,316-318,324,329
+  s_045c954dc08e15::t_54e21c678bd0fc 24,303,307,311-315
+aivision-cli/internal/cli/source_coordinates_test.go
+  s_045c954dc08e15::t_7f92607c4e7f7b 26,46,50,52-55,58
+  s_045c954dc08e15::t_a877b69f6bf8f4 51,56
+ai-vision/vfe/src/features/version-updates/useVersionObservation.ts
+  s_045c954dc08e15::t_a877b69f6bf8f4 4,20,41
+  s_045c954dc08e15::t_3dad15ee655813 16-19
+docs/version-info.md
+  s_045c954dc08e15::t_7f92607c4e7f7b 123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f842152a2199edc23e893b724db44a0c0f1e3203",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3dad15ee655813": 30,
+    "t_54e21c678bd0fc": 30,
+    "t_76b0fa2a6df566": 30,
+    "t_7985cd98817fe3": 30,
+    "t_7f92607c4e7f7b": 30,
+    "t_a877b69f6bf8f4": 30,
+    "t_c9ecabd061ee34": 30
+  }
+}

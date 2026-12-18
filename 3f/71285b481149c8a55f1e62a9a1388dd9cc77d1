@@ -1,0 +1,19 @@
+ai-vision/agent-plugins/codex/cdxhooks/tests/async_parent_integration.rs
+  s_5244640a5bdd6e::t_5af76989e8aec1 1097-1100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3f71285b481149c8a55f1e62a9a1388dd9cc77d1",
+  "prompts": {},
+  "sessions": {
+    "s_5244640a5bdd6e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28340-d292-79a0-b60c-2514b7a821e1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

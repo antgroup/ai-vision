@@ -1,0 +1,25 @@
+ai-vision/aivision-py-be/apps/core/views/labs_memory.py
+  s_44442941f48271::t_c6228afa1ac985 764-765,828-829
+ai-vision/vfe/src/labs/memory/MemoryServerCard.tsx
+  s_44442941f48271::t_c6228afa1ac985 50
+ai-vision/vfe/src/labs/memory/MemoryOverview.tsx
+  s_44442941f48271::t_c6228afa1ac985 87
+ai-vision/aivision-py-be/apps/core/tests/test_labs_memory.py
+  s_44442941f48271::t_517195d2434c17 745-746,748,765-766
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "315ad84da09d11103c3b0af2fd89393fc7aff8ec",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

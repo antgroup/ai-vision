@@ -1,0 +1,38 @@
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_7a9926dd12ea45::t_47728e45d80c82 119-130,132,134-138,140-146,160-162,165-168,247-249,262-268
+  s_7a9926dd12ea45::t_661179dc22b5d5 102-109,184-198,202-203,212-215,218-220,274-278
+  s_7a9926dd12ea45::t_f1c8413b73e125 172-181,199-201,204-211,216,222,224-227
+  s_7a9926dd12ea45::t_98536f1ae0fc9c 252-261,269-271,273,279-282
+  s_7a9926dd12ea45::t_a6f6028ee60a98 98-101,110-113,139,171,182-183,217,221,223,241,245,272,283
+  s_7a9926dd12ea45::t_6b4886fc043f9a 114-118,131,133,147-159,163-164,169-170,228-240,242-244,246,250-251,284-285
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_7a9926dd12ea45::t_47728e45d80c82 2216-2219,2447
+  s_7a9926dd12ea45::t_4f7c97bb9be93c 31,707,729,815-822,1896-1901,1906,2220-2221,2267-2290
+  s_7a9926dd12ea45::t_4ba7b95e5ee3a2 730-731,1510-1511,1514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2abe6aa2de8ef6786412b0aa3a67c9e09f74a72f",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_47728e45d80c82": 1,
+    "t_4ba7b95e5ee3a2": 2,
+    "t_4f7c97bb9be93c": 1,
+    "t_661179dc22b5d5": 2,
+    "t_6b4886fc043f9a": 1,
+    "t_98536f1ae0fc9c": 1,
+    "t_a6f6028ee60a98": 2,
+    "t_f1c8413b73e125": 2
+  }
+}

@@ -1,0 +1,121 @@
+ai-vision/vfe/src/components/traces/assistant/windowAnalysis.ts
+  s_25eddfee2590f0::t_ff2c4933d0dea6 68-69,74-76,88
+  s_25eddfee2590f0::t_a0139bb0bfa947 70-73,77,84-87,159,163-164,178,183,193-208
+ai-vision/vfe/tests/traceAssistantInsights.test.ts
+  s_25eddfee2590f0::t_5fc6d3d7c39627 99
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_f1978ef483476b 78,81,164-165,203,217,233,285-287,303,312-318,320-327,350,416-418,420-431,563,602,637-645,647-682,695,754,770,896,900-902
+  s_25eddfee2590f0::t_827f9e3ea82a8c 419
+  s_25eddfee2590f0::t_ecd6f1dd689c72 319,646,683-694,696-719,899,903
+ai-vision/vfe/tests/e2e/traceAssistantCosts.spec.ts
+  s_25eddfee2590f0::t_14c3a11e4d953e 213-216,236-238,242-244,246-249,251-254,257,259-261
+  s_25eddfee2590f0::t_e18440dee6c188 255-256,258
+  s_25eddfee2590f0::t_eb30ae576ee869 9,79,87,172,204,234-235,239-241,245,250,262-263
+  s_25eddfee2590f0::t_b5f051ee67cec4 1-8,10-67,74-76,84-86,88-101,107-110,127,129-140,144-147,156-157,161-162,167,175-177,182-185,189-190,201,211-212,217,229,233,264-265,269-277,286-290,294,298-301,305-308
+  s_25eddfee2590f0::t_ae788b34b0e6ab 68-73,77-78,80-83,102-106,111-126,128,141-143,148-155,158-160,163-166,168-171,173-174,178-181,186-188,191-200,202-203,205-210,218-228,230-232,266-268,278-285,291-293,295-297,302-304
+ai-vision/vfe/src/components/traces/assistant/CostGuidance.tsx
+  s_25eddfee2590f0::t_c495b1bdb816c5 1-39,43-44,50,55-60,62,65,74-77,91-113
+  s_25eddfee2590f0::t_b1b3331c4eeaa3 51-54,61,80-84,86-90
+  s_25eddfee2590f0::t_6cb965c714606e 40,63-64,71-73,78-79,85
+  s_25eddfee2590f0::t_e3839b83dacd00 41-42,45-49,66-70
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_25eddfee2590f0::t_f1978ef483476b 1523
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_25eddfee2590f0::t_f1978ef483476b 2318-2325,2327-2328
+  s_25eddfee2590f0::t_37db95d1c1283d 2326
+ai-vision/vfe/src/components/traces/assistant/WindowInsights.tsx
+  s_25eddfee2590f0::t_0ee95efcfd367d 119-121
+  s_25eddfee2590f0::t_87da7adfc1d283 122-127,135
+ai-vision/vfe/src/features/model-pricing/ModelPricingContent.tsx
+  s_25eddfee2590f0::t_c12548a0104f87 255-276
+ai-vision/vfe/src/components/traces/assistant/WindowChart.tsx
+  s_25eddfee2590f0::t_827f9e3ea82a8c 8,64
+  s_25eddfee2590f0::t_456374b160e5a1 65-66
+ai-vision/vfe/tests/traceAssistantPricing.test.ts
+  s_25eddfee2590f0::t_dfa95bd6b8984c 1-84,89-99,105-107,112-113
+  s_25eddfee2590f0::t_b1b3331c4eeaa3 85-88,100-104,108-111
+ai-vision/vfe/src/components/traces/assistant/costAnalysis.ts
+  s_25eddfee2590f0::t_a0139bb0bfa947 1-8,10-13,16-39,41-50,52-61,63-78,81-87,89-96,98-107,109-112,115-125,127-130,133,184-189,191-193,195-207,209-215,217,220-222
+  s_25eddfee2590f0::t_5f67450711782a 9,14-15,40,51,62,79-80,88,97,108,113-114,126,131-132,134-183,190,194,208,216,218-219
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_ff2c4933d0dea6 130-132
+  s_25eddfee2590f0::t_81f52c477175db 140-171,370
+ai-vision/vfe/tests/traceAssistantCosts.test.ts
+  s_25eddfee2590f0::t_018b01a8d04251 1-41
+  s_25eddfee2590f0::t_4e5d22c4195704 42-101
+ai-vision/vfe/src/components/traces/assistant/CostInsights.tsx
+  s_25eddfee2590f0::t_827f9e3ea82a8c 37,82,84,86,109-124,154-156
+  s_25eddfee2590f0::t_a7b391ca15adfd 1-12,14-27,29-36,38-39,41-47,49-51,55-63,65,67-69,72,75,77-81,83,104,179-192,194,219-221,223,225-228,230,232-242,244-247
+  s_25eddfee2590f0::t_8ad3b132defe53 13,28,40,48,52-54,64,66,70-71,73-74,76,85,87-103,105-108,125-153,157-178,193,195-218,222,224,229,231,243,248-259
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_6cb965c714606e 5748-5749
+  s_25eddfee2590f0::t_827f9e3ea82a8c 4835
+  s_25eddfee2590f0::t_a212cc7d3df8bb 5740-5747,5750-5752
+  s_25eddfee2590f0::t_ff2c4933d0dea6 4684,4883-4884
+  s_25eddfee2590f0::t_d8c2d8edc5e4c3 4834,4836-4853
+ai-vision/vfe/tests/e2e/traceAssistantWindow.spec.ts
+  s_25eddfee2590f0::t_ff2c4933d0dea6 257-272
+  s_25eddfee2590f0::t_dae310fcf4f06e 273-280
+ai-vision/vfe/package.json
+  s_25eddfee2590f0::t_d8c2d8edc5e4c3 26
+ai-vision/docs/traces/validation/trace-assistant.md
+  s_25eddfee2590f0::t_81f52c477175db 44-66
+ai-vision/vfe/tests/traceAssistantWindow.test.ts
+  s_25eddfee2590f0::t_5fc6d3d7c39627 149-166
+  s_25eddfee2590f0::t_c075f6692efe14 167-176
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_25eddfee2590f0::t_f1978ef483476b 889-891,893
+  s_25eddfee2590f0::t_fd628eaf6a5470 892
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_a212cc7d3df8bb 5753-5760,5763-5765
+  s_25eddfee2590f0::t_d8c2d8edc5e4c3 4847,4849-4866
+  s_25eddfee2590f0::t_6cb965c714606e 5761-5762
+  s_25eddfee2590f0::t_827f9e3ea82a8c 4848
+  s_25eddfee2590f0::t_ff2c4933d0dea6 4695,4896-4897
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_827f9e3ea82a8c 4848
+  s_25eddfee2590f0::t_ff2c4933d0dea6 4697,4896-4897
+  s_25eddfee2590f0::t_6cb965c714606e 5761-5762
+  s_25eddfee2590f0::t_a212cc7d3df8bb 5753-5760,5763-5765
+  s_25eddfee2590f0::t_d8c2d8edc5e4c3 4847,4849-4866
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fffe14503017ec0a0a70b65fb20f0b5f58fd6004",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_018b01a8d04251": 3,
+    "t_0ee95efcfd367d": 2,
+    "t_14c3a11e4d953e": 5,
+    "t_5fc6d3d7c39627": 2,
+    "t_6cb965c714606e": 5,
+    "t_81f52c477175db": 3,
+    "t_827f9e3ea82a8c": 3,
+    "t_a0139bb0bfa947": 3,
+    "t_a212cc7d3df8bb": 5,
+    "t_a7b391ca15adfd": 3,
+    "t_ae788b34b0e6ab": 5,
+    "t_b1b3331c4eeaa3": 5,
+    "t_b5f051ee67cec4": 5,
+    "t_c12548a0104f87": 5,
+    "t_c495b1bdb816c5": 5,
+    "t_d8c2d8edc5e4c3": 3,
+    "t_dfa95bd6b8984c": 5,
+    "t_e18440dee6c188": 3,
+    "t_e3839b83dacd00": 5,
+    "t_eb30ae576ee869": 5,
+    "t_f1978ef483476b": 3,
+    "t_ff2c4933d0dea6": 2
+  }
+}

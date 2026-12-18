@@ -1,0 +1,25 @@
+ai-vision/aivision-py-be/apps/core/tests/test_url_auth_boundaries.py
+  s_5409f507a00737::t_c4fbbc99162a35 65-68
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_5409f507a00737::t_f3e46568a9a178 1067-1069
+ai-vision/vfe/tests/nativeTraceTimeAdjustDom.test.ts
+  s_5409f507a00737::t_fdcf0ae5714d45 87-94
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_5409f507a00737::t_8bba2ca4bb4bef 554-561
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "55be336b5fec1362fe770670c4d4a13648c326dd",
+  "prompts": {},
+  "sessions": {
+    "s_5409f507a00737": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a50-e544-7ed0-a4f5-2379c64ab0ef",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

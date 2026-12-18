@@ -1,0 +1,34 @@
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_44442941f48271::t_2ac75543828950 7005
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_44442941f48271::t_2ac75543828950 7005
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_44442941f48271::t_2ac75543828950 6992
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_44442941f48271::t_3be2ea121fea87 185-196,790-796
+  s_44442941f48271::t_5cbdf80e3e556f 797-798,801-802,818
+ai-vision/vfe/src/components/agents/guidance/types.ts
+  s_44442941f48271::t_42202312a6440a 45
+ai-vision/vfe/src/pages/onboarding/pilotSetup.ts
+  s_44442941f48271::t_64cf3ad8f9c273 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8fe1777025a79ef7917128e3130b7dceea2a2bc0",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ac75543828950": 19,
+    "t_3be2ea121fea87": 19
+  }
+}

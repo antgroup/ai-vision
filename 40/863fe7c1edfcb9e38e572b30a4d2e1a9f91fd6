@@ -1,0 +1,36 @@
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  s_68f3f4759d36d1::t_de8d5170d55097 512-522,537-549,563-573,613,617
+  s_68f3f4759d36d1::t_f36ee32b869ddb 614-616
+ai-vision/vfe/tests/traceMediaProjection.test.ts
+  s_68f3f4759d36d1::t_309df2447693f5 288-325
+ai-vision/vfe/src/components/traces/shared/traceMediaProjection.ts
+  s_68f3f4759d36d1::t_ee40602d7dc0ba 133-162,167-175,182-190,225-231,255-256,264,285,326-328,337,417,430-435,513-514,517
+  s_68f3f4759d36d1::t_309df2447693f5 176
+  s_68f3f4759d36d1::t_f36ee32b869ddb 163-166,178-181,515-516
+  s_68f3f4759d36d1::t_03017d842dedb8 132,177
+ai-vision/vfe/src/components/traces/shared/TraceMedia.tsx
+  s_68f3f4759d36d1::t_ee40602d7dc0ba 37,188-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "40863fe7c1edfcb9e38e572b30a4d2e1a9f91fd6",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03017d842dedb8": 1022,
+    "t_309df2447693f5": 1022,
+    "t_de8d5170d55097": 1022,
+    "t_ee40602d7dc0ba": 1022,
+    "t_f36ee32b869ddb": 1022
+  }
+}

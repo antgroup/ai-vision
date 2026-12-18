@@ -1,0 +1,40 @@
+scripts/ci/test_collector_smoke.py
+  s_948451e1cb719e::t_98ec82590beb67 3,17-28,294-521,527-530,562-565,579,602-608,632,640,642,650-652,678-680,685-687,708-714,717,754-756
+scripts/ci/collector_smoke.py
+  s_948451e1cb719e::t_54fed55ee8205b 2,7,47,187-190,204-255,275-277,303-305,332,349-350,360-371,399-412,419,453-455,466-469,488
+scripts/ci/README.md
+  s_948451e1cb719e::t_08e0690ab4e991 92
+deploy/tests/test_seekdb_smoke.py
+  s_948451e1cb719e::t_08e0690ab4e991 382-383
+.github/workflows/ci.yml
+  s_948451e1cb719e::t_08e0690ab4e991 228
+scripts/ci/test_workflow_contracts.py
+  s_948451e1cb719e::t_08e0690ab4e991 1165,1172
+deploy/tests/seekdb_deploy_smoke.py
+  s_948451e1cb719e::t_331faeaaa6bb20 538,542-543,548-550,643-650,662-663,715-772,977-978,984-997,1015-1017,1625
+deploy/tests/test_deploy_smoke.py
+  s_948451e1cb719e::t_179bed4ae35d45 24-40,64,69-76,114,119,156-163,225,230,244-288,682,693-694,728-736,741-755,931-932,1120-1121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c76d989af4c6fca59c06e82dbdd4978c12261446",
+  "prompts": {},
+  "sessions": {
+    "s_948451e1cb719e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a286f7-417b-7982-bf5d-3143155fa864",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08e0690ab4e991": 4,
+    "t_179bed4ae35d45": 4,
+    "t_331faeaaa6bb20": 4,
+    "t_54fed55ee8205b": 4,
+    "t_98ec82590beb67": 4
+  }
+}
