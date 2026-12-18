@@ -2,6 +2,7 @@
 
 from django.urls import path
 from apps.core.views.powercontext import (
+    PowerContextBindingListView,
     PowerContextBindingView,
     PowerContextConnectionTestView,
     PowerContextOutcomeView,
@@ -34,6 +35,7 @@ _pc_agent = "v1/spaces/<str:space_id>/integrations/powercontext/agents/<str:agen
 urlpatterns += [
     path("v1/spaces/<str:space_id>/integrations/powercontext/connection", PowerContextBindingView.as_view()),
     path("v1/spaces/<str:space_id>/integrations/powercontext/connection/test", PowerContextConnectionTestView.as_view()),
+    path("v1/spaces/<str:space_id>/integrations/powercontext/bindings", PowerContextBindingListView.as_view()),
     path(_pc_agent + "saved-traces", PowerContextSavedTracesView.as_view()),
     path(_pc_agent + "binding", PowerContextBindingView.as_view()),
     path(_pc_agent + "traces/<str:trace_id>/<str:action>", PowerContextOutcomeView.as_view()),

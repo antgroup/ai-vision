@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from apps.core.models import AgentTypeConfig, PowerContextConnection, Space, SpaceMember
 from apps.core.services import powercontext_outcomes as pc
+from apps.core.services.credential_service import encrypt_secret
 from apps.core.telemetry_import.contracts import (
     SOURCE_UNREACHABLE,
     SourceConnectionError,
@@ -1294,6 +1295,75 @@ class OutcomeTests(TestCase):
         self.assertEqual(bindings[other.uuid]["id"], writes[2][0])
         self.assertTrue(bindings[other.uuid]["automatic"])
 
+    def mark_service_identity(self):
+        AgentTypeConfig.objects.filter(pk=self.agent.agent_type_id).update(
+            capabilities={"service_identity": True}
+        )
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
+    def test_service_identity_cannot_bind_or_use_a_legacy_binding(self, traces, remote):
+        self.mark_service_identity()
+        remote.return_value = {"scope_id": "scope-qa"}
+        traces.return_value = self.detail
+        target = PowerContextConnection.objects.create(space=self.space, url=self.url)
+        path = self.path + "/binding"
+        create = self.client.post(path, {"revision": 0}, format="json")
+        self.assertEqual(create.status_code, 422)
+        self.assertEqual(self.bind().status_code, 422)
+        target.refresh_from_db()
+        self.assertEqual(target.agent_scopes, {})
+
+        target.agent_scopes = {self.agent.uuid: {"id": "scope-qa"}}
+        target.save()
+        for action, body in (("preview", {}), ("submit", {"source_id": "old"})):
+            with self.subTest(action=action):
+                response = self.client.post(
+                    self.action + "/" + action, body, format="json"
+                )
+                self.assertEqual(response.status_code, 422)
+        listing = self.client.get(self.path + "/saved-traces", {"revision": 0})
+        self.assertEqual(listing.status_code, 422)
+        self.assertEqual(self.client.delete(path + "?revision=0").status_code, 200)
+        target.refresh_from_db()
+        self.assertEqual(target.agent_scopes, {})
+        traces.assert_not_called()
+        remote.assert_not_called()
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_agent_becomes_service_identity_during_scope_verification(self, remote):
+        def verify(*args, **kwargs):
+            self.mark_service_identity()
+            return {"scope_id": "scope-qa"}
+
+        remote.side_effect = verify
+        self.assertEqual(self.bind().status_code, 422)
+        remote.assert_called_once()
+        self.assertFalse(PowerContextConnection.objects.exists())
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.native_trace")
+    def test_agent_becomes_service_identity_during_submit(self, traces, remote):
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        remote.reset_mock()
+        traces.return_value = self.detail
+        preview = self.client.post(self.action + "/preview", {}, format="json")
+        self.assertEqual(preview.status_code, 200)
+
+        def during_read(*args, **kwargs):
+            self.mark_service_identity()
+            return self.detail
+
+        traces.side_effect = during_read
+        response = self.client.post(
+            self.action + "/submit",
+            {"source_id": preview.data["data"]["source_id"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 422)
+        remote.assert_not_called()
+
     @patch("apps.core.services.powercontext_outcomes.server_request")
     def test_dedicated_binding_only_uses_the_saved_connection(self, remote):
         target = PowerContextConnection.objects.create(space=self.space, url=self.url)
@@ -1344,6 +1414,72 @@ class OutcomeTests(TestCase):
         target.refresh_from_db()
         self.assertEqual(target.agent_scopes, winner)
         remote.assert_called_once()
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_browse_bindings_exposes_only_active_trace_destinations(self, remote):
+        base = self.path.split("/agents/")[0]
+        other = Space.objects.create(
+            name="Other", type=2, creator=self.owner, owner=self.owner
+        )
+        service_type = AgentTypeConfig.objects.create(
+            agent_name="Service",
+            agent_product="service",
+            capabilities={"service_identity": True},
+        )
+        service = create_test_agent(
+            space=self.space,
+            name="Service",
+            agent_type=service_type,
+            agent_product="service",
+        )
+        disabled = create_test_agent(
+            space=self.space, name="Disabled", agent_product="off", status=0
+        )
+        foreign = create_test_agent(space=other, name="Other", agent_product="other")
+        self.member.role = 2
+        self.member.save()
+        path = base + "/bindings"
+        self.assertEqual(
+            self.client.get(path).data["data"], {"revision": 0, "agent_scopes": {}}
+        )
+        PowerContextConnection.objects.create(
+            space=self.space,
+            url=self.url,
+            token_ciphertext=encrypt_secret("test-token"),
+            revision=5,
+            agent_scopes={
+                self.agent.uuid: {
+                    "id": "scope-a",
+                    "title": "private",
+                    "automatic": True,
+                },
+                service.uuid: {"id": "scope-service"},
+                disabled.uuid: {"id": "scope-off"},
+                foreign.uuid: {"id": "scope-other"},
+            },
+        )
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertEqual(
+            response.data["data"],
+            {"revision": 5, "agent_scopes": {self.agent.uuid: {"id": "scope-a"}}},
+        )
+        self.assertEqual(self.client.get(base + "/connection").status_code, 403)
+        self.assertEqual(self.client.get(self.path + "/binding").status_code, 403)
+        self.assertEqual(self.bind().status_code, 403)
+        remote.assert_not_called()
+
+        remote.return_value = {"items": []}
+        saved = self.path + "/saved-traces"
+        self.assertEqual(self.client.get(saved, {"revision": 5}).status_code, 200)
+        remote.reset_mock()
+        self.assertEqual(self.client.get(saved, {"revision": 4}).status_code, 409)
+        self.member.role = 3
+        self.member.save()
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.client.get(saved, {"revision": 5}).status_code, 403)
+        remote.assert_not_called()
 
     @patch("apps.core.services.powercontext_outcomes.server_request")
     def test_saved_trace_page_filters_sources_and_preserves_cursor(self, remote):

@@ -17,6 +17,11 @@ async function openFirstBinding(page: Page, admin: boolean) {
   const state = {
     scope: "",
     question: "How do I run the tests?",
+    reply: "Run npm test.",
+    observations: [] as { text: string }[],
+    sourceId: "bound-source",
+    previewFailed: false,
+    timeout: false,
     submissions: [] as string[],
     bindings: [] as string[],
   }
@@ -44,8 +49,13 @@ async function openFirstBinding(page: Page, admin: boolean) {
       json: { code: 0, data: { scope: { id: state.scope }, revision: 4 } },
     })
   })
-  await page.route(base + "/traces/labs-trace/preview", (route) =>
-    route.fulfill({
+  await page.route(base + "/traces/labs-trace/preview", (route) => {
+    if (state.previewFailed)
+      return route.fulfill({
+        status: 503,
+        json: { code: 503, message: "Preview unavailable" },
+      })
+    return route.fulfill({
       json: {
         code: 0,
         data: {
@@ -53,20 +63,26 @@ async function openFirstBinding(page: Page, admin: boolean) {
           agent: "Codex",
           revision: state.scope ? 4 : 3,
           scope: state.scope ? { id: state.scope } : null,
-          source_id: state.scope ? "bound-source" : "initial-source",
+          source_id: state.scope ? state.sourceId : "initial-source",
           outcome: {
             objective: state.question,
-            summary: "Run npm test.",
+            summary: state.reply,
             status: "unknown",
-            observations: [],
+            observations: state.observations,
           },
         },
       },
     })
-  )
+  })
   await page.route(base + "/traces/labs-trace/submit", (route) => {
     const { source_id } = route.request().postDataJSON()
     state.submissions.push(source_id)
+    if (state.timeout) return route.abort("timedout")
+    if (source_id !== state.sourceId)
+      return route.fulfill({
+        status: 409,
+        json: { code: 409, message: "Preview stale" },
+      })
     return route.fulfill({
       json: {
         code: 0,
@@ -172,4 +188,61 @@ test("cancel before binding makes no changes, cancel after binding keeps the Sco
   await save.click()
   await expectPreview("scp_prior")
   expect(state.bindings).toEqual(["scp_prior"])
+})
+
+test("a stale submission requires a fresh preview showing the new target and reply", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 760 })
+  const { state, dialog, bind, confirm, expectPreview } =
+    await openFirstBinding(page, false)
+  state.observations = Array.from({ length: 18 }, (_, i) => ({
+    text: "Tool step " + (i + 1),
+  }))
+  await bind.click()
+  await expectPreview("scp_new")
+  await dialog.getByText("Tool step 18").scrollIntoViewIfNeeded()
+  await expect(dialog.getByText(state.reply)).not.toBeInViewport()
+
+  state.scope = "scp_changed"
+  state.reply = "Run pnpm test instead."
+  state.sourceId = "changed-source"
+  await confirm.click()
+  await expect(dialog.getByRole("alert")).toHaveText(label("previewStale"))
+  await expect(confirm).toBeDisabled()
+  const reload = dialog.getByRole("button", { name: label("reload") })
+  state.previewFailed = true
+  await reload.click()
+  await expect(dialog.getByRole("alert")).toHaveText("Preview unavailable")
+  await expect(confirm).toBeDisabled()
+
+  state.previewFailed = false
+  await reload.click()
+  await expect(dialog.getByText(label("targetChanged"))).toBeInViewport()
+  await expect(
+    dialog.getByText("https://pc.example.test · scp_changed")
+  ).toBeInViewport()
+  await expect(dialog.getByText(state.reply)).toBeInViewport()
+  await expect(confirm).toBeEnabled()
+  expect(state.submissions).toEqual(["bound-source"])
+  await confirm.click()
+  await expect(dialog).toHaveAccessibleName(label("submitted"))
+  expect(state.submissions).toEqual(["bound-source", "changed-source"])
+})
+
+test("a transient timeout allows an identical retry without a refresh", async ({
+  page,
+}) => {
+  const { state, dialog, bind, confirm, expectPreview } =
+    await openFirstBinding(page, false)
+  await bind.click()
+  await expectPreview("scp_new")
+  state.timeout = true
+  await confirm.click()
+  await expect(dialog.getByRole("alert")).toBeVisible()
+  await expect(confirm).toBeEnabled()
+  state.timeout = false
+  await confirm.click()
+  await expect(dialog).toHaveAccessibleName(label("submitted"))
+  expect(state.submissions).toEqual(["bound-source", "bound-source"])
 })

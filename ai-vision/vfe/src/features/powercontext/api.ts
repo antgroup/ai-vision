@@ -34,6 +34,17 @@ export type SpaceConnectionSettings = Binding & {
   agent_scopes: Record<string, Scope>
 }
 
+export type TraceBindings = {
+  revision: number
+  agent_scopes: Record<string, Pick<Scope, "id">>
+}
+
+export async function loadTraceBindings(path: string, signal: AbortSignal) {
+  return throwOnApiError(
+    await api.get<Response<TraceBindings>>(path, { signal })
+  ).data
+}
+
 export async function loadConnection(path: string) {
   return throwOnApiError(await api.get<Response<SpaceConnectionSettings>>(path))
     .data

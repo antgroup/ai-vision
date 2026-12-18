@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
+import { isServiceIdentityAgent, useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { ApiBusinessError } from "@/lib/api"
 import {
@@ -35,9 +36,12 @@ export function SaveOutcome({
 }) {
   const { t } = useTranslation()
   const { currentSpace } = useSpace()
+  const { agents, agentTypes } = useAgent()
   const [open, setOpen] = useState(false)
+  const reportingAgent = agents.find((item) => item.uuid === agent)
   if (
     currentSpace?.id !== space ||
+    (reportingAgent && isServiceIdentityAgent(reportingAgent, agentTypes)) ||
     !currentSpace.permissions?.includes("telemetry.trace.read_sensitive")
   )
     return null
@@ -84,15 +88,37 @@ function SaveDialog({
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
   const data = preview.data
+  const [targetChanged, setTargetChanged] = useState(false)
   const submit = useMutation({
     mutationFn: (sourceId: string) =>
       outcomeAction<{ source_id: string; scope_id: string }>(path, "submit", {
         source_id: sourceId,
       }),
   })
-  const busy = submit.isPending || preview.isFetching
+  const busy = submit.isPending || preview.fetchStatus !== "idle"
+  const status =
+    submit.error && "statusCode" in submit.error
+      ? submit.error.statusCode
+      : undefined
+  const needsRefresh = status === 409 || status === 403 || status === 422
+  const stale =
+    status === 409 &&
+    !(submit.error instanceof ApiBusinessError && submit.error.data)
+
+  async function refreshPreview() {
+    const refreshed = await preview.refetch()
+    if (!refreshed.isSuccess) return
+    setTargetChanged(
+      !!refreshed.data.scope &&
+        (refreshed.data.server !== data?.server ||
+          refreshed.data.scope.id !== data?.scope?.id)
+    )
+    submit.reset()
+  }
+
   if (data && !data.scope && !preview.isError) {
     return (
       <FirstBindingDialog
@@ -173,8 +199,18 @@ function SaveDialog({
       ) : (
         data?.scope && (
           <>
-            <dl className="min-h-0 space-y-3 overflow-y-auto overscroll-contain text-sm">
-              <dt className="font-medium">{t("pcOutcome.target")}</dt>
+            <dl
+              key={data.source_id}
+              className="min-h-0 space-y-3 overflow-y-auto overscroll-contain text-sm"
+            >
+              <dt className="font-medium">
+                {targetChanged && (
+                  <p role="status" className="mb-3 rounded-lg bg-muted p-3">
+                    {t("pcOutcome.targetChanged")}
+                  </p>
+                )}
+                {t("pcOutcome.target")}
+              </dt>
               <dd className="break-all">
                 {data.server} · {data.scope.id}
               </dd>
@@ -203,7 +239,7 @@ function SaveDialog({
             </dl>
             {submit.error && !preview.error && (
               <p role="alert" className="text-sm text-destructive">
-                {submit.error.message}
+                {stale ? t("pcOutcome.previewStale") : submit.error.message}
               </p>
             )}
             <DialogFooter className="shrink-0 flex-row flex-wrap justify-end border-t pt-4">
@@ -216,16 +252,13 @@ function SaveDialog({
                 <Button
                   variant="outline"
                   disabled={busy}
-                  onClick={() => {
-                    submit.reset()
-                    void preview.refetch()
-                  }}
+                  onClick={refreshPreview}
                 >
                   {t("pcOutcome.reload")}
                 </Button>
               )}
               <Button
-                disabled={busy || preview.isError}
+                disabled={busy || preview.isError || needsRefresh}
                 onClick={() => submit.mutate(data.source_id)}
               >
                 {t("pcOutcome.confirm")}

@@ -32,16 +32,23 @@ class PowerContextView(APIView):
         return super().handle_exception(exc)
 
 
-def get_agent(space, agent_id):
-    agent = active_ingest_agents(space).filter(uuid=agent_id.lower()).first()
+def is_service_identity(agent):
+    capabilities = agent.agent_type.capabilities if agent.agent_type else None
+    return bool((capabilities or {}).get("service_identity"))
+
+
+def get_trace_agent(space, agent_id):
+    agent = (
+        active_ingest_agents(space)
+        .select_related("agent_type")
+        .filter(uuid=agent_id.lower())
+        .first()
+    )
     if not agent:
         raise pc.OutcomeError("Agent not found in this Space", 404)
-    return agent
-
-
-def require_trace_agent(agent):
-    if agent.agent_type and (agent.agent_type.capabilities or {}).get("service_identity"):
+    if is_service_identity(agent):
         raise pc.OutcomeError("Select the Agent that reported the task trace", 422)
+    return agent
 
 
 def stored_server_token(target):
@@ -75,6 +82,41 @@ class PowerContextConnectionTestView(PowerContextView):
         return success_response({"connected": True})
 
 
+class PowerContextBindingListView(PowerContextView):
+    """Expose only the destinations needed to browse saved traces."""
+
+    def get(self, request, space_id):
+        ctx = require_space_permission(
+            user=request.user,
+            space_id=space_id.lower(),
+            permission=TELEMETRY_TRACE_READ_SENSITIVE,
+        )
+        target = (
+            PowerContextConnection.objects.filter(space=ctx.space)
+            .only("agent_scopes", "revision")
+            .first()
+        )
+        scopes = target.agent_scopes if target else {}
+        agents = (
+            active_ingest_agents(ctx.space)
+            .select_related(None)
+            .select_related("agent_type")
+            .only("uuid", "agent_type__capabilities")
+            .filter(uuid__in=scopes.keys())
+        )
+        data = {
+            "revision": target.revision if target else 0,
+            "agent_scopes": {
+                str(agent.uuid): {"id": scopes[str(agent.uuid)]["id"]}
+                for agent in agents
+                if not is_service_identity(agent)
+            },
+        }
+        response = success_response(data)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
 class PowerContextBindingView(PowerContextView):
     def get(self, request, space_id, agent_id=None):
         ctx = require_space_permission(
@@ -82,7 +124,7 @@ class PowerContextBindingView(PowerContextView):
             space_id=space_id.lower(),
             permission=SPACE_SETTINGS_MANAGE,
         )
-        agent = get_agent(ctx.space, agent_id) if agent_id else None
+        agent = get_trace_agent(ctx.space, agent_id) if agent_id else None
         target = PowerContextConnection.objects.filter(space=ctx.space).first()
         servers, allow_public = pc.server_policy(ctx.space.uuid)
         data = {
@@ -108,9 +150,8 @@ class PowerContextBindingView(PowerContextView):
             space_id=space_id.lower(),
             permission=TELEMETRY_TRACE_READ_SENSITIVE,
         )
-        agent = get_agent(ctx.space, agent_id)
+        agent = get_trace_agent(ctx.space, agent_id)
         agent_id = str(agent.uuid)
-        require_trace_agent(agent)
         body = request.data
         if (
             not isinstance(body, dict)
@@ -135,7 +176,7 @@ class PowerContextBindingView(PowerContextView):
                 space_id=ctx.space.uuid,
                 permission=TELEMETRY_TRACE_READ_SENSITIVE,
             )
-            require_trace_agent(get_agent(ctx.space, agent_id))
+            get_trace_agent(ctx.space, agent_id)
             latest = PowerContextConnection.objects.select_for_update().filter(
                 pk=target.pk
             ).first()
@@ -159,7 +200,7 @@ class PowerContextBindingView(PowerContextView):
             permission=SPACE_SETTINGS_MANAGE,
         )
         if agent_id:
-            agent_id = str(get_agent(ctx.space, agent_id).uuid)
+            agent_id = str(get_trace_agent(ctx.space, agent_id).uuid)
         body = request.data
         if not isinstance(body, dict):
             raise pc.OutcomeError("Expected a JSON object")
@@ -208,7 +249,7 @@ class PowerContextBindingView(PowerContextView):
                 permission=SPACE_SETTINGS_MANAGE,
             )
             if agent_id:
-                get_agent(ctx.space, agent_id)
+                get_trace_agent(ctx.space, agent_id)
             target, _ = (
                 PowerContextConnection.objects.select_for_update().get_or_create(
                     space=ctx.space
@@ -272,7 +313,7 @@ class PowerContextSavedTracesView(PowerContextView):
             space_id=space_id.lower(),
             permission=TELEMETRY_TRACE_READ_SENSITIVE,
         )
-        agent = get_agent(ctx.space, agent_id)
+        agent = get_trace_agent(ctx.space, agent_id)
         target = PowerContextConnection.objects.filter(space=ctx.space).first()
         scope = target.agent_scopes.get(str(agent.uuid)) if target else None
         if not scope:
@@ -301,7 +342,7 @@ class PowerContextOutcomeView(PowerContextView):
             space_id=space_id.lower(),
             permission=TELEMETRY_TRACE_READ_SENSITIVE,
         )
-        agent = get_agent(ctx.space, agent_id)
+        agent = get_trace_agent(ctx.space, agent_id)
         trace_id = trace_id.lower()
         if not re.fullmatch(r"[0-9a-f]{32}", trace_id) or action not in (
             "preview",
@@ -315,10 +356,8 @@ class PowerContextOutcomeView(PowerContextView):
                 "Configure the PowerContext connection for this Space first", 409
             )
         server = pc.resolve_server(ctx.space.uuid, target.url, status=409)
-        if not scope:
-            require_trace_agent(agent)
-            if action == "submit":
-                raise pc.OutcomeError("Bind a Scope before submitting the trace.", 409)
+        if not scope and action == "submit":
+            raise pc.OutcomeError("Bind a Scope before submitting the trace.", 409)
         data = pc.preview(ctx.space, agent, trace_id, target, scope)
         if action == "preview":
             return success_response({**data, "revision": target.revision})
@@ -336,7 +375,7 @@ class PowerContextOutcomeView(PowerContextView):
             space_id=ctx.space.uuid,
             permission=TELEMETRY_TRACE_READ_SENSITIVE,
         )
-        active = get_agent(current.space, agent_id)
+        active = get_trace_agent(current.space, agent_id)
         latest = PowerContextConnection.objects.filter(
             pk=target.pk, space=current.space
         ).first()

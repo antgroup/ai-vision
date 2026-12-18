@@ -110,3 +110,148 @@ test("bind an existing Scope before the first trace and edit the binding", async
     { server, scope_id: "scp_changed", revision: 2 },
   ])
 })
+
+test("developers can browse a binding and reopen its trace without loading connection settings", async ({
+  page,
+}) => {
+  const language = "zh-CN"
+  const text = (key: string) => uiText(language, key)
+  await prepare(page, language)
+  await mcpPage(page, {
+    navigate: false,
+    traceDetail: true,
+    spaceRole: 2,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+    ],
+  })
+  const base = "**/api/v1/spaces/space-a/integrations/powercontext"
+  const requests: string[] = []
+  await page.route(base + "/**", (route) => {
+    const url = route.request().url().split("/powercontext/")[1]
+    requests.push(route.request().method() + " " + url)
+    if (url === "bindings")
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: { revision: 5, agent_scopes: { agent: { id: "scp_codex" } } },
+        },
+      })
+    if (url === "agents/agent/saved-traces?revision=5")
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            items: [
+              {
+                source_id: "saved-source",
+                trace_id: "labs-trace",
+                objective: "How do I run the tests?",
+                summary: "Run npm test.",
+                status: "unknown",
+                observations: ["Tool step 1"],
+              },
+            ],
+            next_cursor: null,
+          },
+        },
+      })
+    return route.abort()
+  })
+  await page.goto("/powercontext?spaceId=space-a")
+  const row = page.getByRole("row").filter({ hasText: "scp_codex" })
+  await expect(row).toContainText("Codex")
+  for (const key of [
+    "pcOutcome.configureConnection",
+    "pcOutcome.testConnection",
+    "pcOutcome.addBinding",
+    "common.edit",
+  ]) {
+    await expect(
+      page.getByRole("button", { name: text(key), exact: true })
+    ).toHaveCount(0)
+  }
+  await row.getByRole("button", { name: text("pcOutcome.viewSaved") }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByText("How do I run the tests?").click()
+  await expect(dialog.getByText("Run npm test.")).toBeVisible()
+  await dialog
+    .getByRole("link", { name: text("pcOutcome.originalTrace") })
+    .click()
+  await expect(page.getByTestId("native-trace-header")).toBeVisible()
+  const query = new URL(page.url()).searchParams
+  expect(query.get("traceId")).toBe("labs-trace")
+  expect(query.get("spaceId")).toBe("space-a")
+  expect(query.get("agent_uuid")).toBe("agent")
+  expect(requests).toEqual([
+    "GET bindings",
+    "GET agents/agent/saved-traces?revision=5",
+  ])
+})
+
+test("members without sensitive trace or management access do not load bindings", async ({
+  page,
+}) => {
+  await prepare(page, "en-US")
+  await mcpPage(page, {
+    navigate: false,
+    spaceRole: 3,
+    spacePermissions: ["telemetry.trace.read"],
+  })
+  const requests: string[] = []
+  await page.route("**/integrations/powercontext/**", (route) => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  await page.goto("/powercontext?spaceId=space-a")
+  await expect(
+    page.getByText(uiText("en-US", "pcOutcome.noAccess"))
+  ).toBeVisible()
+  expect(requests).toEqual([])
+})
+
+test("service identities do not offer to save a task trace", async ({
+  page,
+}) => {
+  await prepare(page, "ja-JP")
+  await mcpPage(page, {
+    navigate: false,
+    traceDetail: true,
+    spacePermissions: [
+      "space.settings.manage",
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+    ],
+  })
+  await page.route("**/api/v2/spaces/space-a/agents", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          agents: [
+            {
+              uuid: "agent",
+              agent_name: "Codex",
+              agent_product: "Codex",
+              runtime_type: "codex",
+            },
+          ],
+          agent_types: [
+            {
+              agent_name: "Codex",
+              agent_product: "Codex",
+              capabilities: { service_identity: true },
+            },
+          ],
+        },
+      },
+    })
+  )
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+  const header = page.getByTestId("native-trace-header")
+  await expect(header).toBeVisible()
+  await expect(
+    header.getByRole("button", { name: uiText("ja-JP", "pcOutcome.save") })
+  ).toHaveCount(0)
+})

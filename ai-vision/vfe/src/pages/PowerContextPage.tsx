@@ -55,6 +55,8 @@ import {
   integrationPath,
   spaceIntegrationPath,
   loadConnection,
+  loadTraceBindings,
+  type TraceBindings,
   saveBinding,
   testConnection,
   type SpaceConnectionSettings,
@@ -65,18 +67,51 @@ import { SavedTraces } from "@/features/powercontext/SavedTraces"
 export default function PowerContextPage() {
   const { t } = useTranslation()
   const { currentSpace } = useSpace()
+  const canManage = currentSpace?.permissions.includes("space.settings.manage")
+  const canView = currentSpace?.permissions.includes(
+    "telemetry.trace.read_sensitive"
+  )
   return (
     <section className="mx-auto w-full max-w-[100rem] min-w-0 space-y-7 px-4 py-7 sm:px-8 sm:py-8">
       <h1 className="text-2xl font-semibold tracking-tight">
-        {t("pcOutcome.settings")}
+        {t(canManage ? "pcOutcome.settings" : "pcOutcome.nav")}
       </h1>
-      {currentSpace?.permissions.includes("space.settings.manage") ? (
-        <SpaceConnection key={currentSpace.id} space={currentSpace.id} />
-      ) : (
-        <p>{t("pcOutcome.admin")}</p>
-      )}
+      {currentSpace &&
+        (canManage ? (
+          <SpaceConnection key={currentSpace.id} space={currentSpace.id} />
+        ) : canView ? (
+          <TraceBrowser key={currentSpace.id} space={currentSpace.id} />
+        ) : (
+          <p>{t("pcOutcome.noAccess")}</p>
+        ))}
     </section>
   )
+}
+
+function TraceBrowser({ space }: { space: string }) {
+  const { t } = useTranslation()
+  const path = spaceIntegrationPath(space) + "/bindings"
+  const query = useQuery({
+    queryKey: ["powercontext-binding", space, path],
+    queryFn: ({ signal }) => loadTraceBindings(path, signal),
+    retry: false,
+    gcTime: 0,
+  })
+  if (query.error)
+    return (
+      <div role="alert" className="space-y-3">
+        <p className="text-sm text-destructive">{query.error.message}</p>
+        <Button
+          variant="outline"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          {t("common.retry")}
+        </Button>
+      </div>
+    )
+  if (!query.data) return <p role="status">{t("pcOutcome.loading")}</p>
+  return <BindingList space={space} connection={query.data} />
 }
 
 function connectionErrorKey(error: Error) {
@@ -372,10 +407,15 @@ function BindingList({
   connection,
 }: {
   space: string
-  connection: SpaceConnectionSettings
+  connection: SpaceConnectionSettings | TraceBindings
 }) {
   const { t } = useTranslation()
   const { currentSpace } = useSpace()
+  const settings =
+    currentSpace?.permissions.includes("space.settings.manage") &&
+    "server" in connection
+      ? connection
+      : null
   const canView = currentSpace?.permissions.includes(
     "telemetry.trace.read_sensitive"
   )
@@ -400,7 +440,7 @@ function BindingList({
   const unbound = [...eligibleIds]
     .filter((id) => !connection.agent_scopes[id])
     .map((id) => ({ id, label: label(id) }))
-  const addDisabledReason = !connection.server
+  const addDisabledReason = !settings?.server
     ? t("pcOutcome.unconfigured")
     : loading
       ? t("pcOutcome.loading")
@@ -417,23 +457,25 @@ function BindingList({
           {t("pcOutcome.bindingList")}{" "}
           <Badge variant="secondary">{rows.length}</Badge>
         </h2>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={addDisabledReason ? 0 : undefined}>
-              <Button
-                size="sm"
-                disabled={!!addDisabledReason}
-                onClick={() => setEditor({})}
-              >
-                <Plus />
-                {t("pcOutcome.addBinding")}
-              </Button>
-            </span>
-          </TooltipTrigger>
-          {addDisabledReason && (
-            <TooltipContent>{addDisabledReason}</TooltipContent>
-          )}
-        </Tooltip>
+        {settings && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={addDisabledReason ? 0 : undefined}>
+                <Button
+                  size="sm"
+                  disabled={!!addDisabledReason}
+                  onClick={() => setEditor({})}
+                >
+                  <Plus />
+                  {t("pcOutcome.addBinding")}
+                </Button>
+              </span>
+            </TooltipTrigger>
+            {addDisabledReason && (
+              <TooltipContent>{addDisabledReason}</TooltipContent>
+            )}
+          </Tooltip>
+        )}
       </div>
       {rows.length ? (
         <div className="overflow-hidden rounded-xl border">
@@ -511,6 +553,7 @@ function BindingList({
                       <div className="flex flex-wrap justify-end gap-1">
                         {canView && agent && eligibleIds.has(id) && (
                           <SavedTraces
+                            key={connection.revision}
                             space={space}
                             agent={id}
                             name={label(id)}
@@ -519,7 +562,7 @@ function BindingList({
                             revision={connection.revision}
                           />
                         )}
-                        {eligibleIds.has(id) && (
+                        {settings && eligibleIds.has(id) && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -541,10 +584,15 @@ function BindingList({
       ) : (
         <div className="grid justify-items-center gap-3 rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
           <Link2 aria-hidden="true" className="size-6" />
-          <p>{t("pcOutcome.emptyBindings")}</p>
+          <p>
+            {t(
+              settings ? "pcOutcome.emptyBindings" : "pcOutcome.noTraceBindings"
+            )}
+          </p>
         </div>
       )}
-      {editor &&
+      {settings &&
+        editor &&
         (editing
           ? eligibleIds.has(editing) && connection.agent_scopes[editing]
           : !addDisabledReason) && (
@@ -572,7 +620,7 @@ function BindingList({
                 editing={editing}
                 unbound={unbound}
                 space={space}
-                binding={connection}
+                binding={settings}
                 onClose={() => setEditor(null)}
               />
             </DialogContent>
