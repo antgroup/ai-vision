@@ -67,6 +67,7 @@ import {
 import { isUserSharedSpace } from "../resourceScopes"
 
 const ALL_VALUE = "__all__"
+const NON_PASSING_VERDICTS: DiagnosisVerdict[] = ["bad", "failed"]
 const PAGE_SIZES = [10, 20, 50, 100]
 
 type SortField = "traceTime" | "detectedAt"
@@ -148,16 +149,18 @@ export function BadCaseListView({
       ? rawVerdict
       : "bad"
   const statusFilter = searchParams.get("status") ?? ALL_VALUE
-  // Scope terminal reviews before pagination. A disagreement on a pass is a
-  // missed issue, even though the feedback API also calls it falsePositive.
+  const effectiveVerdictFilter =
+    statusFilter === "pending" ? "bad" : verdictFilter
+  // Keep All selected. Confirmed and False Positive include execution failures,
+  // while passes reuse these API statuses for Confirmed Pass and False Negative.
   const isFinalReview =
     statusFilter === "confirmed" || statusFilter === "falsePositive"
-  const effectiveVerdictFilter =
-    statusFilter === "pending" || (verdictFilter === ALL_VALUE && isFinalReview)
-      ? "bad"
-      : verdictFilter
-  const verdictParam: DiagnosisVerdict | undefined =
-    effectiveVerdictFilter === ALL_VALUE ? undefined : effectiveVerdictFilter
+  const verdictParam =
+    effectiveVerdictFilter !== ALL_VALUE
+      ? effectiveVerdictFilter
+      : isFinalReview
+        ? NON_PASSING_VERDICTS
+        : undefined
   const jobFilterParam = searchParams.get("job")
   const selectedJobUuid = taskUuid
     ? jobUuid

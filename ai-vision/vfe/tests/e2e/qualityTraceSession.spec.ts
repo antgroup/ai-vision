@@ -151,32 +151,89 @@ test("a missed issue stays a false negative after submitting and reopening a pas
   })
 })
 
-test("false positive and false negative filters scope record totals by verdict", async ({
-  page,
-}) => {
-  const { recordsRequests } = await qualityPage(page, "en-US", "list")
-  const url = new URL(page.url())
-  url.searchParams.set("verdict", "__all__")
-  for (const [key, verdict] of [
-    ["statusFalsePositive", "bad"],
-    ["statusFalseNegative", "good"],
-  ]) {
-    await page.goto(url.href)
-    const status = page
-      .getByRole("combobox")
-      .filter({ hasText: uiText("en-US", "diagnose.badcase.statusLabel") })
-    await status.click()
-    const name = uiText("en-US", `diagnose.badcase.${key}`)
-    await page.getByRole("option", { name, exact: true }).click()
-    await expect(status).toContainText(name)
-    await expect
-      .poll(() => {
-        const params = recordsRequests.at(-1)?.searchParams
-        return [params?.get("verdict"), params?.get("review_status")]
+for (const [review, issueLabel, passLabel] of [
+  ["falsePositive", "statusFalsePositive", "statusFalseNegative"],
+  ["confirmed", "statusConfirmed", "statusConfirmedGood"],
+] as const) {
+  test(`All verdicts include reviewed execution failures across pages (${review})`, async ({
+    page,
+  }) => {
+    await qualityPage(page, "en-US", "list")
+    const records = ["falsePositive", "confirmed", "pending"].flatMap(
+      (status) =>
+        ["bad", "failed", "good"].map((verdict) => ({
+          ...passingRecord,
+          uuid: `${status}-${verdict}`,
+          target_id: `trace-${status}-${verdict}`,
+          verdict,
+          review_status: status,
+          execution: { status: verdict === "failed" ? "failed" : "succeeded" },
+        }))
+    )
+    await page.route("**/diagnose/records?*", (route) => {
+      const params = new URL(route.request().url()).searchParams
+      const verdicts = params.get("verdict")?.split(",")
+      const status = params.get("review_status")
+      const matches = records.filter(
+        (r) =>
+          (!verdicts || verdicts.includes(r.verdict)) &&
+          (!status || r.review_status === status)
+      )
+      const offset = Number(params.get("offset"))
+      const items = matches.slice(offset, offset + Number(params.get("limit")))
+      return route.fulfill({
+        json: { code: 0, data: { items, total: matches.length } },
       })
-      .toEqual([verdict, "falsePositive"])
-  }
-})
+    })
+    const url = new URL(page.url())
+    url.searchParams.set("verdict", "__all__")
+    url.searchParams.set("limit", "1")
+    await page.goto(url.href)
+
+    const label = (key: string) => uiText("en-US", `diagnose.badcase.${key}`)
+    const filter = (key: string) =>
+      page.getByRole("combobox").filter({ hasText: label(key) })
+    const select = async (key: string, option: string) => {
+      await filter(key).click()
+      await page
+        .getByRole("option", { name: label(option), exact: true })
+        .click()
+      await expect(filter(key)).toContainText(label(option))
+    }
+    const expectPage = async (verdict: string, total: number) => {
+      const rows = page.locator("tbody tr")
+      await expect(rows).toHaveCount(1)
+      await expect(
+        rows.getByText(`trace-${review}-${verdict}`, { exact: true })
+      ).toBeVisible()
+      const count = uiText("en-US", "common.total").replace(
+        "{{count}}",
+        String(total)
+      )
+      await expect(page.getByText(count, { exact: true })).toBeVisible()
+    }
+
+    await select("statusLabel", issueLabel)
+    await expectPage("bad", 2)
+    await expect(filter("verdictLabel")).toContainText(label("verdictAll"))
+    await page
+      .getByRole("link", { name: uiText("en-US", "common.next"), exact: true })
+      .click()
+    await expectPage("failed", 2)
+    await expect(filter("verdictLabel")).toContainText(label("verdictAll"))
+
+    await select("statusLabel", passLabel)
+    await expectPage("good", 1)
+    for (const [option, verdict] of [
+      ["verdictFailed", "failed"],
+      ["verdictBad", "bad"],
+    ]) {
+      await select("verdictLabel", option)
+      await select("statusLabel", issueLabel)
+      await expectPage(verdict, 1)
+    }
+  })
+}
 
 for (const period of [
   "in range",
