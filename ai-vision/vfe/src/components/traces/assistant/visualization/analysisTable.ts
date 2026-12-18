@@ -8,6 +8,7 @@ import {
   type modelRows,
   type Scope,
 } from "../analysis.ts"
+import type { EvidenceRow } from "../evidence"
 import type { LocalChart } from "./types"
 
 const filters = {
@@ -34,6 +35,7 @@ type Series = {
   dimension: Plan["dimension"]
   metric: Exclude<Plan["metric"], "tokensDuration">
   data: { key: string; value: number }[]
+  mayOverlap?: true
 }
 type Pairs = {
   dimension: "record"
@@ -67,27 +69,77 @@ const relationship =
 const aggregate =
   /\b(?:by|per|each|daily|hourly|average|mean|p\d+|total|grouped)\b|按|分组|平均|总计|合計|ごと|別/i
 
+type ToolEvidence = Pick<EvidenceRow, "tool" | "name">
+
+// Resolve only quoted names or complete identifiers. Never interpret a tool
+// name as a pattern, or expand a partially recognized list to every tool.
+function requestedTools(
+  question: string,
+  sample: Row[],
+  explicit: boolean,
+  evidence?: ToolEvidence[]
+) {
+  const identifier =
+    /[`"'“「]([^`"'”」]+)[`"'”」]|[a-zA-Z0-9]+(?:[_.:/-]+[a-zA-Z0-9]+)+/g
+  const names = new Set(
+    Array.from(question.matchAll(identifier), (m) => m[1] ?? m[0])
+  )
+  const tools = sample.filter((row) => row.call_type === "tool")
+  if (!names.size) {
+    if (!explicit) return sample
+    const all = /\ball tools?\b|所有工具|全部工具|すべてのツール|全ツール/i
+    const subset =
+      /\b(?:only|just|these|those|selected|specific|named|between|first|last|two)\b|仅|只|指定|这些|这两|だけ|のみ|選択|この/i
+    const aliases =
+      /\b(?:and|vs|versus) \w+ tools?\b|\b(?:of|for) (?:the )?(?!successful\b|failed\b)\w+ (?:tools?|and|vs|versus)\b/i
+    return !all.test(question) &&
+      (subset.test(question) || aliases.test(question))
+      ? null
+      : tools
+  }
+  const found = new Set<string>()
+  const selected = tools.filter((row) => {
+    const local = evidence?.[row.ref - 1]
+    const name = (local?.tool ?? local?.name ?? row.name).trim()
+    if (!names.has(name)) return false
+    found.add(name)
+    return true
+  })
+  if (!explicit && !found.size) return sample
+  return found.size === names.size ? selected : null
+}
+
 // Django returns text and a support flag. Infer only explicit record-level
-// requests over the submitted sample. A supplied plan always takes precedence.
+// requests. A supplied plan cannot expand the requested population.
 export function buildModelCharts(
   question: string,
   sample: Row[],
   scope: Scope,
   refs: number[],
-  input?: unknown
+  input?: unknown,
+  evidence?: ToolEvidence[]
 ) {
   const topic = localTopic(question, scope)
-  const provided =
-    input === undefined ? undefined : buildAnalysisTable(input, sample, scope)
-  if (input !== undefined && !provided) return { analysis: undefined }
   const callType = requestedCallType(question)
   const status = mediaOutcome(question)
+  const selected =
+    scope === "spans" && (!callType || callType === "tool")
+      ? requestedTools(question, sample, !!callType, evidence)
+      : sample
+  const population =
+    selected ??
+    sample.filter((row) => row.call_type === "tool" && refs.includes(row.ref))
+  const provided =
+    input === undefined
+      ? undefined
+      : buildAnalysisTable(input, population, scope)
+  if (input !== undefined && !provided) return { analysis: undefined }
   if (
     (topic !== "tokens" && topic !== "latency") ||
     (callType && scope !== "spans") ||
     status === null
   )
-    return { analysis: provided }
+    return { analysis: selected ? provided : undefined }
   const paired =
     topic === "tokens" &&
     (asksForLatency(question) || /\btake longer\b/i.test(question))
@@ -96,7 +148,7 @@ export function buildModelCharts(
     : topic === "tokens"
       ? "tokens"
       : "durationMs"
-  const matching = sample.filter((row) => {
+  const matching = population.filter((row) => {
     if (status && row.status !== status) return false
     if (callType === "both")
       return row.call_type === "tool" || row.call_type === "model"
@@ -109,7 +161,7 @@ export function buildModelCharts(
     !requestedRefs(question, scope).size &&
     !aggregate.test(question) &&
     (comparison.test(question) || (paired && relationship.test(question)))
-  const analysis = provided ?? (infer ? table : undefined)
+  const analysis = selected && (provided || infer) ? table : undefined
   // A fallback may show only cited records from the same measured series.
   if (
     !table ||
@@ -178,7 +230,31 @@ export function buildAnalysisTable(
       return value === null ? [] : [{ key: "r" + row.ref, value }]
     })
     if (data.length < 2) return
-    return { dimension, metric, data, covered: data.length }
+    const table: AnalysisTable = {
+      dimension,
+      metric,
+      data,
+      covered: data.length,
+    }
+    if (scope === "spans" && metric === "tokens") {
+      // A parent can include a child's tokens. A sparse or filtered sample
+      // may omit intermediate spans, so only trust complete ancestor chains.
+      const parents = new Map(sample.map((r) => [r.ref, r.parent_ref]))
+      const reporters = new Set(
+        rows.flatMap((r) => (r.tokens === null ? [] : [r.ref]))
+      )
+      for (const ref of reporters) {
+        const seen = new Set<number>()
+        let parent = parents.get(ref)
+        while (parent !== null) {
+          if (parent === undefined || reporters.has(parent) || seen.has(parent))
+            return { ...table, mayOverlap: true }
+          seen.add(parent)
+          parent = parents.get(parent)
+        }
+      }
+    }
+    return table
   }
 
   // Nested spans can report the same tokens more than once.

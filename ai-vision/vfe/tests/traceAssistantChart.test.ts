@@ -427,3 +427,76 @@ test("Django answers use the submitted tool sample and fall back to measured cit
     undefined
   )
 })
+
+test("a named comparison keeps sparse references and an ambiguous subset falls back to citations", () => {
+  const sample = [1, 3, 4].map((ref) =>
+    row(ref, {
+      call_type: "tool",
+      name: "execute_tool",
+      duration_ms: ref * 100,
+    })
+  )
+  const evidence = [
+    "cache.lookup",
+    "",
+    "github.search",
+    "github.search.more",
+  ].map((tool) => ({ name: "execute_tool", tool }))
+  const compare = (question: string, plan?: unknown) =>
+    buildModelCharts(question, sample, "spans", [3, 1], plan, evidence)
+  const requested =
+    "Compare the latency of cache.lookup and github.search tools only"
+  for (const plan of [
+    undefined,
+    { dimension: "record", metric: "durationMs" },
+  ]) {
+    assert.deepEqual(compare(requested, plan).analysis?.data, [
+      { key: "r1", value: 100 },
+      { key: "r3", value: 300 },
+    ])
+    const ambiguous = compare(
+      "Compare the latency of cache.lookup and unknown.tool only",
+      plan
+    )
+    assert.equal(ambiguous.analysis, undefined)
+    assert.deepEqual(ambiguous.citationChart?.data, [
+      { key: "r3", value: 300 },
+      { key: "r1", value: 100 },
+    ])
+  }
+})
+
+test("nested or incomplete token reports use measured columns instead of shares", () => {
+  const plan = { dimension: "record", metric: "tokens" }
+  for (const type of ["pie", "treemap"] as const) {
+    const config = { type, data: [] }
+    for (const parent_ref of [1, 2, 99]) {
+      const sample = [
+        row(1, { tokens: 120 }),
+        row(2, { parent_ref: 1 }),
+        row(5, { parent_ref, tokens: 80 }),
+        row(6, { tokens: 0 }),
+      ]
+      const table = buildAnalysisTable(plan, sample, "spans")!
+      assert.equal(table.covered, 3)
+      assert.deepEqual(measuredConfig(config, table), {
+        type: "column",
+        label: true,
+        data: [
+          { category: "r1", value: 120 },
+          { category: "r5", value: 80 },
+          { category: "r6", value: 0 },
+        ],
+      })
+    }
+    const siblings = [
+      row(1),
+      row(2, { parent_ref: 1, tokens: 80 }),
+      row(3, { parent_ref: 1, tokens: 40 }),
+    ]
+    for (const scope of ["spans", "traces"] as const) {
+      const table = buildAnalysisTable(plan, siblings, scope)!
+      assert.equal(measuredConfig(config, table)?.type, type)
+    }
+  }
+})

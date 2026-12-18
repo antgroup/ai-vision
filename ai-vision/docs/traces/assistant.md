@@ -84,6 +84,13 @@ relationships. It builds the chart table from the same sample of up to 100
 rows submitted with the question, including uncited records that match the
 requested filters. A scatter plot requires both measurements on each record.
 
+In trace detail, “Compare the latency of cache.lookup and github.search
+tools only” limits the table to calls of those tools before chart selection.
+“Compare the latency of all tools” includes other measured tools in the
+sample. If a requested subset cannot be identified reliably, the assistant
+can still show the measured citations. Matching happens in the browser and
+adds no tool labels to the recommendation table.
+
 The browser also accepts an optional `analysis` plan from compatible servers.
 It validates the dimension, metric, filters and scope before computing any
 measurements. An invalid plan produces no chart. Grouped plans require a
@@ -102,8 +109,10 @@ aggregate workflow described below.
 
 Missing measurements and empty time buckets are omitted. Measured zeros
 are preserved. Nested spans can overlap, so token totals across spans are
-unavailable. Model names stay local during chart selection. Only opaque keys,
-status codes or UTC buckets identify rows in the table.
+unavailable. When parent and child spans both report tokens or the sampled
+ancestry is incomplete, a pie or treemap recommendation displays columns
+with each reported value. Model names stay local during chart selection.
+Only opaque keys, status codes or UTC buckets identify rows in the table.
 
 With at least two result points, `ava.recommend()` may issue two additional
 requests through the same Space model's LLM trial API for selection and
@@ -253,7 +262,9 @@ The hourly line shows generation
 and embedding call starts for the current window. The [bucket checks](../../vfe/src/components/traces/assistant/callTrend.ts)
 reconcile all calls before removing partial boundary hours. Gaps, duplicate
 hours or fewer than three or more than 168 complete hours suppress the trend.
-The peak suggestion uses the highest observed hourly count. These buckets
+The peak suggestion shows the date, time interval, time zone and count for
+the busiest hour. Open the hourly details with Enter or Space, then press
+Tab to focus the list and use the arrow keys to scroll. These buckets
 cannot establish hourly P95 or error rates.
 
 When model call counts change, a waterfall starts with the previous total,

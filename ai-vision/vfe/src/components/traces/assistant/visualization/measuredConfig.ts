@@ -32,12 +32,17 @@ export function measuredConfig(
   }
 
   // A share needs additive measurements and a positive denominator.
-  if (
-    (type === "pie" || type === "treemap") &&
-    (!["count", "errors", "tokens"].includes(metric) ||
-      !data.some((p) => p.value > 0))
-  )
-    return null
+  const categories = () =>
+    data.map(({ key, value }) => ({ category: key, value }))
+  if (type === "pie" || type === "treemap") {
+    if (table.mayOverlap)
+      return { type: "column", data: categories(), label: data.length <= 8 }
+    if (
+      !["count", "errors", "tokens"].includes(metric) ||
+      !data.some((p) => p.value > 0)
+    )
+      return null
+  }
   switch (type) {
     case "histogram": {
       if (table.dimension !== "record") return null
@@ -68,16 +73,12 @@ export function measuredConfig(
     case "column":
       return {
         type,
-        data: data.map(({ key, value }) => ({ category: key, value })),
+        data: categories(),
         label:
           typeof config.label === "boolean" ? config.label : data.length <= 8,
       }
     case "pie":
-      return {
-        type,
-        data: data.map(({ key, value }) => ({ category: key, value })),
-        innerRadius: config.innerRadius,
-      }
+      return { type, data: categories(), innerRadius: config.innerRadius }
     case "treemap":
     case "radar":
       return {

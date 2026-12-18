@@ -124,6 +124,34 @@ function Results({
             label,
             value: i ? question.current : question.previous,
           }))
+  function hourly(peak: number) {
+    const interval = new Intl.DateTimeFormat(i18n.language, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    })
+    const hours = current.trend.map(({ time: start, value }) => ({
+      label: interval.formatRange(start, start + 3_600_000),
+      tick: time.format(start).slice(0, 5),
+      value,
+      display: t("traceAssistant.insights.calls", { n: count(value) }),
+    }))
+    return (
+      <AssistantChart
+        kind="line"
+        title={t("traceAssistant.rangeQA.peak", {
+          period: names[1],
+          time: hours[peak].label,
+          value: count(hours[peak].value),
+        })}
+        detailsLabel={t("traceAssistant.plots.hourly")}
+        rows={hours}
+      />
+    )
+  }
   function contribution() {
     if (
       question.topic !== "models" ||
@@ -247,21 +275,7 @@ function Results({
                 )}
             </h3>
             {question.topic === "trend" ? (
-              <AssistantChart
-                kind="line"
-                title={t("traceAssistant.plots.hourly")}
-                rows={current.trend.map(({ time: start, value }) => ({
-                  label:
-                    formatDate.format(start) +
-                    " – " +
-                    time.format(start + 3600000),
-                  tick: time.format(start).slice(0, 5),
-                  value,
-                  display: t("traceAssistant.insights.calls", {
-                    n: count(value),
-                  }),
-                }))}
-              />
+              hourly(question.peak)
             ) : (
               <>
                 {contribution()}

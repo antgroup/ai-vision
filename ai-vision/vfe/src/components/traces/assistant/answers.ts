@@ -111,7 +111,7 @@ export async function askModel({
     connection: connection.uuid,
     refs,
     ...(supported === true
-      ? buildModelCharts(question, sample, scope, refs, analysis)
+      ? buildModelCharts(question, sample, scope, refs, analysis, rows)
       : {}),
     sampled: sample.length,
     supported,
