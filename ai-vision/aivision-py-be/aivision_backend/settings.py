@@ -409,6 +409,14 @@ AIVISION_AGENT_PLUGINS_DIR = env.str("AIVISION_AGENT_PLUGINS_DIR", default="")
 AIVISION_PLUGIN_ARTIFACTS_DIR = env.str("AIVISION_PLUGIN_ARTIFACTS_DIR", default="")
 AIVISION_PUBLIC_BASE_URL = env.str("AIVISION_PUBLIC_BASE_URL", default="")
 AIVISION_PILOT_CATALOG_REFRESH_ENABLED = env.bool("AIVISION_PILOT_CATALOG_REFRESH_ENABLED", default=True)
+# Pilot tool evidence correlates HTTP tool.result events with OTLP execute_tool
+# spans. Normal ok/error and declaration evidence bridges 30 minutes of delivery
+# skew, while late cancelled/blocked outcomes stay effective for the lifetime
+# of the associated trace. The default 15 days matches SigNoz trace/log
+# retention; raise this setting when SigNoz retention is configured longer.
+AIVISION_PILOT_TOOL_EVIDENCE_RETENTION_DAYS = env.int(
+    "AIVISION_PILOT_TOOL_EVIDENCE_RETENTION_DAYS", default=15
+)
 
 # Logging
 AIVISION_LOG_DIR = os.environ.get("AIVISION_LOG_DIR", "/tmp")

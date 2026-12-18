@@ -19,6 +19,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from ..models import McpServerConfig, Space
+from ..services.pilot_evidence import reconcile_tool_outcome
 from ..services.trace_query_service import (
     TraceQueryServiceError,
     get_default_trace_query_service,
@@ -388,7 +389,11 @@ def _declared_category(declared: object, tool_name: str) -> str | None:
 
 
 def _memory_call(
-    span: dict, agent_product: str, declared_by_server: dict | None = None
+    span: dict,
+    agent_product: str,
+    declared_by_server: dict | None = None,
+    *,
+    outcome: str | None = None,
 ) -> dict | None:
     """One MCP span as a memory-candidate call, mirroring the MCP parser but
     keeping the argument/result payload the memory metrics need."""
@@ -404,7 +409,10 @@ def _memory_call(
     end = end_time.timestamp() * 1_000 if end_time else 0.0
     attributes = span.get("attributes") or {}
     result_error = _mcp_result_error(attributes.get("gen_ai.tool.call.result"))
-    outcome = tool_span_outcome(span)
+    if outcome is None:
+        outcome = reconcile_tool_outcome(span, tool_span_outcome(span))
+    if outcome in ("cancelled", "blocked"):
+        return None
     failed = outcome == "error"
     reported_duration = attributes.get("agentic.tool.duration_ms")
     try:

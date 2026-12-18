@@ -3,12 +3,18 @@ import json
 import logging
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from apps.core.models.observation import PilotToolEvidence
 
 logger = logging.getLogger(__name__)
+
+_CORRELATION_TTL = timedelta(minutes=30)
+_LONG_LIVED_OUTCOMES = frozenset({"cancelled", "blocked"})
+_DEFAULT_LONG_LIVED_RETENTION_DAYS = 15
+_OPPORTUNISTIC_CLEANUP_BATCH = 128
 
 
 def _key(project, scope, kind, name, call_id=""):
@@ -22,6 +28,50 @@ def _key(project, scope, kind, name, call_id=""):
 _OUTCOME_PRIORITY = {"ok": 1, "error": 2, "cancelled": 3, "blocked": 4}
 
 
+def _long_lived_retention():
+    try:
+        days = int(
+            getattr(
+                settings,
+                "AIVISION_PILOT_TOOL_EVIDENCE_RETENTION_DAYS",
+                _DEFAULT_LONG_LIVED_RETENTION_DAYS,
+            )
+        )
+        return timedelta(days=max(1, days))
+    except (TypeError, ValueError, OverflowError):
+        return timedelta(days=_DEFAULT_LONG_LIVED_RETENTION_DAYS)
+
+
+def _expiry_for(now, value, *, is_declaration):
+    if not is_declaration and value in _LONG_LIVED_OUTCOMES:
+        return now + _long_lived_retention()
+    return now + _CORRELATION_TTL
+
+
+def _prune_expired_evidence(now, *, batch_size):
+    manager = PilotToolEvidence.objects
+    expired = list(
+        manager.filter(expires_at__lte=now)
+        .order_by("expires_at")
+        .values_list("pk", flat=True)[:batch_size]
+    )
+    if not expired:
+        return 0
+    deleted, _ = manager.filter(pk__in=expired, expires_at__lte=now).delete()
+    return deleted
+
+
+def prune_expired_tool_evidence(*, batch_size=1000, max_batches=10):
+    """Delete expired correlation rows in bounded batches."""
+    total = 0
+    for _ in range(max_batches):
+        deleted = _prune_expired_evidence(timezone.now(), batch_size=batch_size)
+        total += deleted
+        if deleted < batch_size:
+            break
+    return total
+
+
 def merge_tool_outcome(current, value):
     if current is None:
         return value
@@ -32,11 +82,13 @@ def merge_tool_outcome(current, value):
     if current_value == value_value:
         return current_value, max(current_ns, value_ns)
     current_key = (
+        current_value in _LONG_LIVED_OUTCOMES,
         int(current_ns or 0),
         _OUTCOME_PRIORITY.get(current_value, 0),
         str(current_value),
     )
     value_key = (
+        value_value in _LONG_LIVED_OUTCOMES,
         int(value_ns or 0),
         _OUTCOME_PRIORITY.get(value_value, 0),
         str(value_value),
@@ -86,6 +138,64 @@ def stored_tool_evidence(project, scope, name, call_id):
     return row
 
 
+def _span_resource(span):
+    resource = span.get("resource")
+    nested = resource.get("attributes", resource) if isinstance(resource, dict) else {}
+    resource = dict(nested) if isinstance(nested, dict) else {}
+    extra_resource = span.get("resource_attributes")
+    if isinstance(extra_resource, dict):
+        resource.update(extra_resource)
+    resource.update(
+        {
+            key[len("resource.attributes.") :]: value
+            for key, value in span.items()
+            if key.startswith("resource.attributes.")
+        }
+    )
+    return resource
+
+
+def reconcile_tool_outcome(span, outcome):
+    """Merge stored cross-delivery evidence into a span-derived tool outcome."""
+    if not isinstance(span, dict) or not isinstance(outcome, str):
+        return outcome
+    attributes = span.get("attributes")
+    if not isinstance(attributes, dict):
+        return outcome
+    resource = _span_resource(span)
+    trace_id = str(span.get("trace_id") or "")
+    try:
+        trace = bytes.fromhex(trace_id) if len(trace_id) == 32 else b""
+    except ValueError:
+        trace = b""
+    stored = stored_tool_evidence(
+        (
+            str(resource.get("aivision.space.id") or ""),
+            str(resource.get("aivision.agent.id") or ""),
+        ),
+        (
+            trace,
+            attributes.get("gen_ai.session.id"),
+            attributes.get("gen_ai.turn.id"),
+            attributes.get("gen_ai.agent.id") or "",
+        ),
+        attributes.get("gen_ai.tool.name")
+        or attributes.get("agentic.tool.raw_name"),
+        attributes.get("gen_ai.tool.call.id"),
+    )
+    if not stored:
+        return outcome
+    try:
+        end_ns = int(span.get("end_time_unix_nano") or 0)
+    except (TypeError, ValueError):
+        end_ns = 0
+    merged = merge_tool_outcome(
+        (outcome, end_ns) if outcome != "unknown" else None,
+        stored,
+    )
+    return merged[0] if merged and merged[0] else outcome
+
+
 def correlate_tools(project, tools, declarations, outcomes):
     if not project or len(project) != 2 or not all(project):
         return
@@ -127,22 +237,22 @@ def correlate_tools(project, tools, declarations, outcomes):
     if not keys and not updates:
         return
     now = timezone.now()
-    expiry = now + timedelta(minutes=30)
     manager = PilotToolEvidence.objects
     try:
         with transaction.atomic():
             if updates:
-                expired = list(
-                    manager.filter(expires_at__lte=now).values_list("pk", flat=True)[
-                        :128
-                    ]
-                )
-                if expired:
-                    manager.filter(pk__in=expired, expires_at__lte=now).delete()
+                _prune_expired_evidence(now, batch_size=_OPPORTUNISTIC_CLEANUP_BATCH)
                 manager.bulk_create(
                     [
                         PilotToolEvidence(
-                            pk=key, value=value, observed_ns=stamp, expires_at=expiry
+                            pk=key,
+                            value=value,
+                            observed_ns=stamp,
+                            expires_at=_expiry_for(
+                                now,
+                                value,
+                                is_declaration=key in declaration_keys,
+                            ),
                         )
                         for key, (value, stamp) in sorted(updates.items())
                     ],
@@ -162,7 +272,12 @@ def correlate_tools(project, tools, declarations, outcomes):
                     )
                     if current != merged:
                         row.value, row.observed_ns = merged
-                        row.expires_at = expiry
+                        expiry = _expiry_for(
+                            now,
+                            merged[0],
+                            is_declaration=row.pk in declaration_keys,
+                        )
+                        row.expires_at = max(row.expires_at, expiry)
                         changed.append(row)
                 if changed:
                     manager.bulk_update(changed, ["value", "observed_ns", "expires_at"])
