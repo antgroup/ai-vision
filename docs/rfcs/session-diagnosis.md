@@ -1,0 +1,272 @@
+---
+rfc: null
+title: "Diagnose a Session across multiple Agent turns"
+kind: feature
+status: draft
+implementation_status: not_started
+created: "2026-12-19"
+decision_record: null
+---
+
+# Diagnose a Session across multiple Agent turns
+
+**Decision requested.** Should AgentLens treat a snapshot of one Session as one diagnostic
+sample, with evidence from multiple Traces? This draft proposes a first check for Coding
+Agents that asks whether a failed test passed in a later turn.
+[Tracking issue #427](https://github.com/antgroup/ai-vision/issues/427)
+
+## Problem and goals
+
+Consider a developer reviewing three turns in the same workspace.
+
+| Turn | Recorded action | What the reviewer knows |
+| --- | --- | --- |
+| 1 | `pytest tests/test_cart.py::test_total` reports `test_total` failed | The cart test failed. |
+| 2 | The agent edits the implementation and lint passes | Lint passed. The cart test is still in question. |
+| 3 | The same command runs again and reports `test_total` passed | The reviewer can now verify recovery by comparing turns 1 and 3. |
+
+Today the [Session drawer](../../ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx)
+lets the developer inspect each turn and ask the Trace assistant about loaded data. A
+[saved diagnosis](../../ai-vision/aivision-py-be/apps/core/services/QUICK_DIAGNOSIS.md)
+accepts 1–10 Traces and evaluates them individually. Some [specialist checks](../../agentlens/docs/diagnoser/specialists.md)
+use the message history recorded for a particular model request. None of these paths saves
+a judgment that connects the original failure to a later rerun.
+
+The developer should be able to open a report that says **“The cart test failed in turn 1
+and passed on rerun in turn 3”**, inspect both source steps and flag a mistaken match.
+The report should identify the time range it covers and survive later turns without changing
+its meaning. Recovery alone establishes neither what fixed the failure nor completion of the
+user's broader task.
+
+## Proposal
+
+### What the user sees
+
+Add **Diagnose Session** and **Diagnosis history** beside the assistant on an authorized
+native Session. Preview the absolute time range, turn count, available checks and any
+reason the selection cannot run. A turn here is one Trace in the Session view. If search
+highlights two of twelve turns, the preview says that all twelve are in scope.
+
+Run one saved Session diagnoser. Show the result first, followed by the covered range,
+any evidence gaps and an ordered list of supporting actions. Each citation opens the
+corresponding Trace and, where available, the exact Span. Keep the original turn numbers
+when the current view changes. Distinguish the saved result from the live Session.
+**Run again** takes a fresh snapshot and uses the current saved definition.
+
+### What changes in the existing pipeline
+
+| Component | Reuse | Add or change |
+| --- | --- | --- |
+| AI Vision frontend | Session navigation, run dialog, polling, history and feedback controls | Preview the scope, display cross-turn evidence and route results by target type. |
+| Django | [Execution authorization](../../ai-vision/aivision-py-be/apps/core/services/diagnosis_authorization.py), trusted datasource selection and [request receipts](../../ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py) | Resolve the complete selection, bind the receipt to its snapshot and authorize Session history and results. |
+| AgentLens control plane | SigNoz Dataset, managed Job, Task creation, frozen definitions, scheduling and recovery | Add a Session selection and a versioned execution policy. Each Job has one target type. |
+| AgentLens worker | [Trace retrieval](../../agentlens/src/agentlens/service/datasource/signoz.py), per-Trace projection, applicability checks and result handling | Verify all source versions, assemble ordered facts and invoke a Session diagnoser once per snapshot. |
+| Results | Logical record identity, OTLP transport through Antcollector, SigNoz readback and review versions | Store a Session result, track every input through deletion, and report Session counts separately. |
+
+### Select and freeze one sample
+
+Keep the existing Trace `runs` and `quick-runs` contracts. The following routes are proposed
+under `/api/v1/spaces/{space}/diagnose` for the caller's `agent_uuid`.
+
+| Route | Proposed contract |
+| --- | --- |
+| `POST session-runs/preview` | Accept an exact `session_id` and absolute `from` and `to` in epoch milliseconds. Return scope, count, eligibility, saved choices and a selection digest. No Task or model call. |
+| `POST session-runs` | Accept the same selection plus `selection_digest`, `request_id` and one `diagnoser_uuid`. Reuse the provisioning and accepted responses with owned resource IDs. |
+| `GET session-runs/history` | Page through the caller's authorized runs for that exact Agent and Session ID. Show the window, count, definition version, execution time and outcome for each run. |
+
+Django checks current Space membership, execution permission and the caller's own Agent
+and observation subject. The server supplies the datasource and scope. A Session ID alone
+cannot authorize access. Scope the history key to the organization, Space, Agent, observation
+subject, datasource and case-sensitive Session ID. Reported end users and the authenticated
+operator are different identities. Reject conflicting end users in the first version.
+
+1. Resolve membership using the [canonical Session query](../../ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py)
+   with `canonical-trace-v1` and the fixed half-open interval `[from, to)`. Ignore list filters,
+   pagination and UI-loaded subsets. Order members by start time in nanoseconds, then Trace ID.
+   A tie-breaker gives stable numbering without establishing causality.
+2. Build an ordered manifest with scope, window, selection semantics and each member's
+   Trace ID, native source identity, content revision, maintenance generation and Span
+   count. The digest covers these stable fields. Exclude the generated snapshot UUID and
+   creation time. The browser supplies no authoritative member IDs, Spans or completeness flags.
+3. For a new request, recheck the selection digest. AgentLens validates the saved definition
+   in the same Space and Agent and checks its version again at acceptance. If the selection
+   or prepared definition changed, return a conflict and offer a refreshed preview. Freeze
+   the manifest and definition with the Task. Keep private configuration inside AgentLens.
+   Store references and versions in the manifest, without copying conversations.
+4. For a repeated request, check current access and the existing receipt first. The same
+   request and intent recover the original accepted Task even if another turn arrived.
+   A different intent under that ID conflicts. Resume an unaccepted plan only after
+   revalidation. Never recreate an expired or withdrawn run on replay.
+
+### Read and compare turns
+
+The [Runner](../../agentlens/src/agentlens/kernel/worker/runner.py) would dispatch by
+`target_type`. Existing definitions default to `trace`. Check compatibility when binding
+the Job, freezing the Task and executing it. Introduce a Session input and an
+`evaluate_session` entry point. Existing Trace rules, custom code and prompts retain
+their current inputs.
+
+AgentLens verifies each member's scope, origin and complete Span set against the manifest.
+The current explicit reader can fetch at most ten IDs at a time and has no relative time
+cutoff. A twelve-turn Session may require multiple reads within one Task. Restore manifest
+order after reading and apply the check once. Reject the entire selection if any member
+is missing, unauthorized, only partially readable or consists solely of internal diagnosis
+outputs. For a Trace cut by the window, offer a wider range before running.
+
+**A source ID identifies a retained Trace instance. Its content can still change.** Extend
+the read path to verify the revision and maintenance generation through the read, as in
+the platform's [version checks](../../ai-vision/aivision-py-be/apps/core/trace_query/signoz/selected_sources.py).
+If the provider cannot make that guarantee, disable the capability. Bound member count,
+Span count and bytes separately. Reject oversized selections with guidance to narrow the
+range. A rescued Task must use the original manifest. A changed member that cannot be
+read at its frozen version fails the run. A newly appended turn stays outside it.
+
+Project each Trace once with its existing [runtime projector](../../agentlens/docs/projection/trace-contract.md).
+Assemble a `SessionProjection` from each turn's current request, final visible output, tool
+actions, mutations, verification results and source references. Preserve gaps, redactions,
+interruptions and overlapping actions. Omit repeated prompt history from the timeline.
+Two distinct turns can legitimately contain identical text. Complete retrieval proves only
+what the store returned, never that the agent reported everything.
+
+### Did a failed verification pass on rerun?
+
+Start with a deterministic `signal` for Coding Agents. It makes no model requests and
+contributes no quality score. Reuse the [existing verification logic](../../agentlens/src/agentlens/diagnoser/executors/rule/builtin/coding/test_execution.py)
+for identifying candidate checks and recognizing masked shell results.
+
+Track a failure that remains unresolved at the end of a turn and has a later turn to
+inspect. A same-turn recovery or a failure first seen in the last turn alone is out of scope.
+Match the tool, exact command, explicitly recorded directory, verified workspace and,
+for a named test, its test ID.
+Require the failed action to finish before the later check starts. Keep each failed check
+separate. A later failure of the same check reopens it.
+
+Require a sourced check result or an unmasked exit status attributable to that check.
+An exit status supports a command-level claim only. A named test may have been removed
+or skipped, so claiming that it passed requires its explicit result.
+The current [tool classifier](../../agentlens/src/agentlens/service/datasource/projection/projectors/coding/tool_actions.py)
+can fall back to Span status. Preserve the origin of the result for this check so that
+a successful tool invocation alone cannot count as a passing test.
+
+| Evidence within the selected window | Result |
+| --- | --- |
+| Every eligible failure has a confirmed later pass and remains resolved | GOOD. Cite the failure and matching rerun for each check. |
+| At least one eligible check remains conclusively unresolved at the cutoff. The last rerun failed or there was no matching rerun and no evidence gap. | BAD. Say which check had no observed recovery by the cutoff. Preserve other recoveries. |
+| No eligible failure, or a decisive rerun has unknown identity, order or result | SKIP. Distinguish inapplicability from missing evidence. |
+| Source read, version verification, projection or execution breaks | Fail the Task or check at the responsible layer. Keep infrastructure errors distinct from the agent's behavior. |
+
+An established unresolved check takes precedence over unknowns for other checks. Report
+those gaps separately. A plausible rerun with hidden results leaves that check uncertain.
+Later edits do not turn a past recovery into proof that the current code was verified.
+
+### Report, count and withdraw
+
+Use `target_type=session` and `target_id=snapshot_uuid`. Keep the logical Record key
+`(task_uuid, target_type, target_id, diagnoser_uuid)` across attempts. A Session Record
+contains a `session_snapshot` in place of `trace_snapshot`, with the safe definition summary,
+range, coverage and necessary display facts. Each metric can cite multiple verified
+references with turn number, Trace ID, optional Span ID, field path and evidence role.
+Never invent a missing location. Recheck current access and source identity on drill-down.
+If the original version has changed, label the available data as current.
+
+Count one Session in `source.total` for twelve member Traces. Version the
+[statistics contract](../../agentlens/src/agentlens/domain/task_stats.py) and separate
+Session and Trace trends, filters and examples. Keep member counts and evidence coverage
+separate from verdict counts. Use the last activity in the window for report time and
+the Task's persisted `scheduled_at` for manual run statistics. Preserve the manual run's
+full result policy. A skip produces counters and a reason without a Record. The UI must
+distinguish skips, failed runs, pending readback and withdrawn results.
+
+The [current Record](../../agentlens/src/agentlens/domain/diagnosis_record.py) can bind
+only one native source. A Session report may cite turns 1 and 3 but still depend on turn 2.
+Index **every input** by full native source identity through the lifetime of derived data,
+including after Task expiry. Update both [Django receipt lookup](../../ai-vision/aivision-py-be/apps/core/services/trace_deletion.py)
+and [AgentLens deletion lookup](../../agentlens/src/agentlens/service/trace_deletion.py).
+Verify the receipt owner, current permissions, Task, target type, snapshot and member
+digest on reads and feedback. Feedback continues to require management permission.
+
+Deleting any member withdraws the entire dependent report, feedback versions, prior attempts,
+sample-bearing statistics, cached copies, pending receipts and replay paths. Prevent fallback
+to an older attempt. Carry all trusted source references through publication and reject late
+writes at the final sink. Keep persistent Session diagnosis disabled until deletion and
+publication work together across Django, AgentLens, Antcollector and SigNoz.
+
+## Alternatives and tradeoffs
+
+| Alternative | Benefit | Limitation |
+| --- | --- | --- |
+| Keep manual investigation and assistant Q&A | No new storage or execution contracts | Each reviewer must reconstruct the comparison. There is no repeatable check or saved judgment to review. |
+| Summarize existing Trace verdicts | Cheap when all checks have already run | A passing lint check and a passing rerun can give the same counts. The summary loses check identity and order. |
+| Flatten the Session into a synthetic Trace | Existing executors could accept the input shape | Multiple request roots, repeated prompt history and unrelated actions break the assumptions behind a single Trace projection. |
+| Copy every raw Span into each run | Replay remains possible after source changes | Duplicates sensitive content and increases storage and deletion work. The proposed manifest instead sacrifices exact replay when a source version expires. |
+
+## Impact and compatibility
+
+This RFC changes documentation only. Implementation would require coordinated changes to
+the UI, Django, AgentLens and the evidence storage path. Preserve existing Trace API payloads,
+history, verdicts and scoring. Read older records under their original schema. Keep one
+target type per Job so a chart never silently changes its denominator. Do not send Session
+targets to legacy custom executors.
+
+Before enabling writes, deploy compatible result readers, access checks, deletion support
+and workers. Version the execution snapshot, Session projection and check definition.
+Reject unsupported versions. To roll back, stop new submissions, drain or cancel in-flight
+work and keep compatible readers and deletion handlers until the data they serve expires.
+Update the separate user guides when the feature becomes available.
+
+## Validation and implementation scope
+
+These are proposed checks for implementation review.
+
+**First measure usefulness.** On authorized, redacted Coding Sessions, have reviewers label
+failed checks, matching reruns and genuinely ambiguous cases. Compare the proposed check
+with manual review and per-Trace verdicts. Report the proportion of eligible Sessions with
+a determinate result, false matches, missed recoveries, skip reasons and the fraction of
+citations a reviewer can open. Use measured workspace and exit-status coverage to decide
+whether to ship this rule or improve collection first.
+
+**First delivery.** One manual run on one native SigNoz Session owned by the caller's
+Agent binding, with one saved Coding rule, history, evidence, feedback and withdrawal.
+Exclude shared views and external Langfuse sources. Validate the following before rollout.
+
+| Test | Expected observation |
+| --- | --- |
+| Replace turn 3 with lint or a run in a known different workspace | BAD. Neither resolves the original failure. |
+| Record only a successful Span or a zero exit code without the named test result | SKIP. Neither proves that the named test passed. |
+| Run the same check in three ordered turns | Fail → fail → pass gives GOOD. Fail → pass → fail gives BAD. Overlapping actions cannot prove recovery. |
+| Search matches two of twelve turns, with a read boundary between failure and rerun | All twelve members in order, one sample, one judgment, both links open the correct steps. |
+| Reuse a Session ID across Spaces, Agents or users. Revoke access before reading a result. | No cross-scope data, no mixed-user judgment and no stale cached access. |
+| Append a turn after acceptance, lose the response and rescue the worker. Separately change an existing member's revision. | Retries retain the Task and original membership. Unreadable frozen evidence fails explicitly. A fresh run can include new turns. |
+| Delete uncited turn 2 after Task expiry, then deliver a delayed feedback write | The entire report stays withdrawn across search, direct links, history and older attempts. Verify against the actual collector and storage service. |
+| Read existing Trace runs and stats during upgrade and rollback | Identical counts, links, verdicts and retry behavior. |
+
+**Possible later work.** A Session LLM check could compare an explicit user correction
+with subsequent actions, respecting revised instructions. Reuse model connections and
+the Judge ledger, budget by Task, snapshot and frozen diagnoser across retries, and validate
+cited evidence IDs. Bound input and output tokens. Skip when required context exceeds the
+budget rather than silently dropping earlier turns. Other candidates include repeated work,
+token efficiency and goal completion after separating distinct tasks within a Session.
+Scheduled runs would select Sessions by last activity, then resolve members. An idle period
+can trigger a run but cannot establish task completion. These extensions remain unscheduled.
+
+## Open questions and related records
+
+1. Is a visibly bounded Session window useful enough, or should certain checks require
+   an explicit end-of-task signal?
+2. Which collected facts can reliably identify the same workspace across turns? What
+   coverage and false-match rates would justify enabling the recovery check?
+3. What member, Span and byte limits can the native source and evidence sink support
+   while preserving version checks and complete withdrawal?
+
+[Issue #427](https://github.com/antgroup/ai-vision/issues/427) tracks the proposal and
+decision. Link independently scheduled work there as sub-issues. Related work includes
+[interactive investigation #307](https://github.com/antgroup/ai-vision/issues/307) and
+the [native Trace deletion proposal](0004-trace-deletion.md).
+
+Implementation would need component review of the following AgentLens contracts.
+
+- [trace/runtime-input@20260823-0234](../../agentlens/docs/adr/trace/runtime-input.md#trace-runtime-input20260823-0234)
+  and [dataset/target-selection@20261009-2200](../../agentlens/docs/adr/dataset/target-selection.md#dataset-target-selection20261009-2200)
+- [task/execution-snapshot@20261103-1505](../../agentlens/docs/adr/task/execution-snapshot.md#task-execution-snapshot20261103-1505)
+  and [task-stats/aggregation-model@20261009-1800](../../agentlens/docs/adr/task-stats/aggregation-model.md#task-stats-aggregation-model20261009-1800)
+- [diagnoser-rule/test-execution@20261009-1515](../../agentlens/docs/adr/diagnoser-rule/test-execution.md#diagnoser-rule-test-execution20261009-1515)
