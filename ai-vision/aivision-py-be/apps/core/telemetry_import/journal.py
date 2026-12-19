@@ -2,8 +2,8 @@
 
 from collections import Counter
 
-from django.db import OperationalError
-from django.db.models import Count, F
+from django.db import OperationalError, transaction
+from django.db.models import Count, F, Max, Min
 from django.utils import timezone
 
 from aivision_backend.build_info import read_build_info
@@ -19,6 +19,7 @@ from .report import (
     normalize_persisted_delivery_state,
 )
 
+_REPLAY_JOB_PAGE_SIZE = 64
 _ANOMALIES = (
     "end_time_missing",
     "end_time_before_start",
@@ -205,6 +206,78 @@ def persist_closed_report(job_id):
         _save_snapshot(job_id)
 
 
+def _no_dispatch(snapshot):
+    # A source failure can also follow a send. Require the frozen batch audit
+    # before ruling out writes from a legacy job with no journal left.
+    counts = snapshot.get("counts")
+    audit = snapshot.get("batch_audit")
+    return (
+        isinstance(counts, dict)
+        and isinstance(audit, dict)
+        and audit.get("batches_sent") == 0
+        and counts.get("fetched_traces") == 0
+        and counts.get("verified") == 0
+        and counts.get("accepted_unverified") == 0
+    )
+
+
+def _summarize_bounds(job, snapshot):
+    """Freeze private extrema while every journal row is still available."""
+    # Include frozen expectations even when a send lost its acknowledgement.
+    values = job.traces.aggregate(
+        rows=Count("pk"),
+        expected_start=Min("expected_start_ns"),
+        observed_start=Min("observed_start_ns"),
+        expected_end=Max("expected_end_ns"),
+        observed_end=Max("observed_end_ns"),
+    )
+    # An older worker may already have deleted the first page. Its remaining
+    # rows cannot reconstruct the extrema of the original journal.
+    counts = snapshot.get("counts")
+    if (
+        not isinstance(counts, dict)
+        or counts.get("discovered_traces") != values["rows"]
+    ):
+        if _no_dispatch(snapshot):
+            return {"version": 1, "empty": True}
+        return {"version": 1, "incomplete": True}
+    starts = (values["expected_start"], values["observed_start"])
+    ends = (values["expected_end"], values["observed_end"])
+    start = min((v for v in starts if v is not None), default=None)
+    end = max((v for v in ends if v is not None), default=None)
+    if (
+        start is None
+        and end is None
+        and not job.counters.get("write_requests")
+        and not counts.get("verified")
+    ):
+        return {"version": 1, "empty": True}
+    if start is None or end is None or start > end:
+        return {"version": 1, "incomplete": True}
+    return {"version": 1, "start_ns": start, "end_ns": end}
+
+
+def _valid_bounds(bounds):
+    if not isinstance(bounds, dict) or bounds.get("version") != 1:
+        return False
+    start, end = bounds.get("start_ns"), bounds.get("end_ns")
+    return type(start) is int and type(end) is int and 0 <= start <= end < 2**63
+
+
+def retention_snapshot_ready(job):
+    bounds = job.report_summary.get("replay_bounds")
+    snapshot = job.report_summary.get("compact_report")
+    return (
+        isinstance(snapshot, dict)
+        and snapshot.get("job_uuid") == job.uuid
+        and (
+            _valid_bounds(bounds)
+            or bounds
+            in ({"version": 1, "empty": True}, {"version": 1, "incomplete": True})
+        )
+    )
+
+
 def _save_snapshot(job_id):
     closed = TelemetryImportJob.objects.filter(
         pk=job_id,
@@ -212,9 +285,93 @@ def _save_snapshot(job_id):
         journal_pruned_at__isnull=True,
     )
     job = closed.select_related("space", "target_agent").first()
-    if job is None or "compact_report" in job.report_summary:
+    if job is None or retention_snapshot_ready(job) or not has_execution_evidence(job):
         return
-    if not has_execution_evidence(job):
-        return
-    snapshot = compact_report(job)
-    closed.update(report_summary={**job.report_summary, "compact_report": snapshot})
+    # Internal recovery may read an expired journal before the first prune.
+    # Public reads still enforce expiry in compact_report().
+    snapshot = job.report_summary.get("compact_report")
+    if not isinstance(snapshot, dict) or snapshot.get("job_uuid") != job.uuid:
+        snapshot = build_compact_report(report_metadata(job), DjangoJournalStore(job))
+    bounds = _summarize_bounds(job, snapshot)
+    with transaction.atomic():
+        current = closed.select_for_update().first()
+        if current is not None and not retention_snapshot_ready(current):
+            closed.update(
+                report_summary={
+                    **current.report_summary,
+                    "compact_report": snapshot,
+                    "replay_bounds": bounds,
+                }
+            )
+
+
+class ReplayBoundsUnavailable(Exception):
+    """An overlapping historical import lost its evidence before upgrade."""
+
+
+def _closed_bounds(peer, on_step):
+    summary = peer.report_summary
+    bounds = summary.get("replay_bounds")
+    if bounds is None:
+        snapshot = summary.get("compact_report")
+        if not snapshot:
+            # A missed close callback leaves the journal intact. Untouched
+            # cancellations never produce a snapshot or any replay evidence.
+            if peer.journal_pruned_at is None or not has_execution_evidence(peer):
+                return None
+            raise ReplayBoundsUnavailable
+        if not isinstance(snapshot, dict) or snapshot.get("job_uuid") != peer.uuid:
+            raise ReplayBoundsUnavailable
+        if peer.journal_pruned_at is not None:
+            if _no_dispatch(snapshot):
+                return None
+            raise ReplayBoundsUnavailable
+        on_step()
+        bounds = _summarize_bounds(peer, snapshot)
+    if bounds == {"version": 1, "empty": True}:
+        return None
+    if not _valid_bounds(bounds):
+        raise ReplayBoundsUnavailable
+    return bounds["start_ns"], bounds["end_ns"]
+
+
+def replay_inventory_bounds(job, stage_id, on_step):
+    """Collect only the inventory horizon. Detail reads remain Trace-scoped."""
+    start, end = job.window_from, job.window_to
+    if stage_id is not None:
+        start, end = job.stages.values_list("stage_from", "stage_to").get(pk=stage_id)
+    peers = TelemetryImportJob.objects.filter(
+        state=TelemetryImportJob.State.CLOSED,
+        space_id=job.space_id,
+        target_agent_id=job.target_agent_id,
+        source_type=job.source_type,
+        source_host=job.source_host,
+        source_project_id=job.source_project_id,
+        window_from__lt=end,
+        window_to__gt=start,
+    ).only(
+        "uuid",
+        "source_namespace",
+        "report_summary",
+        "journal_pruned_at",
+        "heartbeat_at",
+        "counters",
+    )
+    after = 0
+    inventory = None
+    while page := list(
+        peers.filter(pk__gt=after).order_by("pk")[:_REPLAY_JOB_PAGE_SIZE]
+    ):
+        on_step()
+        for peer in page:
+            if peer.source_namespace != job.source_namespace:
+                continue
+            bounds = _closed_bounds(peer, on_step)
+            if bounds is not None:
+                inventory = (
+                    bounds
+                    if inventory is None
+                    else (min(inventory[0], bounds[0]), max(inventory[1], bounds[1]))
+                )
+        after = page[-1].pk
+    return inventory

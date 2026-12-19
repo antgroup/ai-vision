@@ -225,7 +225,9 @@ def _span_slice_fingerprint(span: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(canonical)).hexdigest()
 
 
-def _resolve_history_horizon_ms(now_ms: int) -> tuple[int, int]:
+def _resolve_history_horizon_ms(
+    now_ms: int, inventory_bounds_ns: tuple[int, int] | None = None
+) -> tuple[int, int]:
     """Resolve deployment `[history_start_ms, now + future_skew)` matching NativeLangfuseService."""
     origin = getattr(settings, "AIVISION_NATIVE_TRACE_HISTORY_START", "")
     if hasattr(origin, "isoformat"):
@@ -252,7 +254,15 @@ def _resolve_history_horizon_ms(now_ms: int) -> tuple[int, int]:
         )
     start_ms = start_ns // _NS_PER_MS
     end_ms = now_ms + skew * 1000
-    if start_ms >= end_ms or math.ceil((end_ms - start_ms) / MAX_QUERY_WINDOW_MS) > maximum:
+    if inventory_bounds_ns is not None and start_ms < end_ms:
+        # Archived Job bounds widen only the count probes, never the initial
+        # detail fetch or the deployment's configured history origin.
+        lower, upper = bounds_ns_to_query_window_ms(*inventory_bounds_ns)
+        start_ms, end_ms = min(start_ms, lower), max(end_ms, upper)
+    if (
+        start_ms >= end_ms
+        or math.ceil((end_ms - start_ms) / MAX_QUERY_WINDOW_MS) > maximum
+    ):
         raise _InconclusiveReadError(
             "history_window_limit_exceeded",
             evidence_gap="full_inventory_unavailable",
@@ -347,6 +357,7 @@ class SignozTelemetryImportVerifier:
         *,
         previous_bounds_ns: tuple[int, int] | None = None,
         check_full_inventory: bool = False,
+        inventory_bounds_ns: tuple[int, int] | None = None,
         on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         """Prove before sending whether the exact expected Trace is already stored.
@@ -363,6 +374,7 @@ class SignozTelemetryImportVerifier:
             part_span_ids=None,
             previous_bounds_ns=previous_bounds_ns,
             check_full_inventory=check_full_inventory,
+            inventory_bounds_ns=inventory_bounds_ns,
             on_step=on_step,
         )
 
@@ -376,6 +388,7 @@ class SignozTelemetryImportVerifier:
         part_span_ids: Sequence[Sequence[str]] | None = None,
         previous_bounds_ns: tuple[int, int] | None = None,
         check_full_inventory: bool = False,
+        inventory_bounds_ns: tuple[int, int] | None = None,
         on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         """Prove post-write that every expected Span was stored by this job.
@@ -395,6 +408,7 @@ class SignozTelemetryImportVerifier:
             part_span_ids=part_span_ids,
             previous_bounds_ns=previous_bounds_ns,
             check_full_inventory=check_full_inventory,
+            inventory_bounds_ns=inventory_bounds_ns,
             on_step=on_step,
         )
 
@@ -408,6 +422,7 @@ class SignozTelemetryImportVerifier:
         part_span_ids: Sequence[Sequence[str]] | None,
         previous_bounds_ns: tuple[int, int] | None,
         check_full_inventory: bool,
+        inventory_bounds_ns: tuple[int, int] | None = None,
         on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         if not expectation.expected_span_ids:
@@ -434,7 +449,9 @@ class SignozTelemetryImportVerifier:
                 )
 
                 if check_full_inventory:
-                    horizon_ms = _resolve_history_horizon_ms(self._now_ms_fn())
+                    horizon_ms = _resolve_history_horizon_ms(
+                        self._now_ms_fn(), inventory_bounds_ns
+                    )
                     outside_intervals = subtract_intervals_ms(horizon_ms, intervals_ms)
                     outside_slices: list[tuple[int, int]] = []
                     for out_start, out_end in outside_intervals:

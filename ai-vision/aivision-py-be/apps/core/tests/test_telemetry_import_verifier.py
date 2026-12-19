@@ -14,7 +14,6 @@ from apps.core.telemetry_import.contracts import (
     AdapterContext,
     SourceNamespace,
     TelemetryImportVerifier,
-    VerificationExpectation,
 )
 from apps.core.telemetry_import.expectation import (
     build_verification_expectation_from_detail,
@@ -40,8 +39,8 @@ from apps.core.telemetry_import.verifier import (
     split_window_ms,
     subtract_intervals_ms,
 )
-from apps.core.trace_query.memory_budget import consume_bytes, query_memory_scope
-from apps.core.trace_query.types import TraceDetailQuery, TraceQueryServiceError
+from apps.core.trace_query.memory_budget import consume_bytes
+from apps.core.trace_query.types import TraceDetailQuery
 
 SPACE_UUID = "space-verify-test-uuid"
 AGENT_PRODUCT = "langfuse-agent"
@@ -497,6 +496,45 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
         # 1 expected detail call + 1 non-empty outside detail call (empty outside windows never fetched!)
         self.assertEqual(len(dirty_provider.detail_calls), 2)
         self.assertGreaterEqual(len(dirty_provider.count_calls), 3)
+
+    @override_settings(
+        AIVISION_NATIVE_TRACE_HISTORY_START="2026-11-10T00:00:00Z",
+        AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=0,
+        AIVISION_NATIVE_TRACE_MAX_WINDOWS=3,
+    )
+    def test_archived_bounds_extend_only_count_probes_within_the_window_budget(self):
+        space, agent = _make_space_and_agent()
+        detail = _stamp_detail(self.built_turn1.normalized_otlp_bytes)
+        provider = _FakeWindowedProvider({detail["traceId"]: detail["spans"]})
+        now_ms = int(PRIMARY_WINDOW_TO.timestamp() * 1000)
+        verifier = SignozTelemetryImportVerifier(provider, now_ms_fn=lambda: now_ms)
+        start = (now_ms - 65 * 86_400_000) * 1_000_000
+        end = now_ms * 1_000_000
+        steps = []
+        result = verifier.check_already_present(
+            space,
+            agent,
+            self.built_turn1.expectation,
+            check_full_inventory=True,
+            inventory_bounds_ns=(start, end),
+            on_step=lambda: steps.append(1),
+        )
+        self.assertEqual(result.delivery_state, "already_present")
+        self.assertEqual(len(provider.detail_calls), 1)
+        self.assertEqual(provider.count_calls[0].get_param("from"), start // 1_000_000)
+        self.assertEqual(provider.count_calls[-1].get_param("to"), now_ms + 1)
+        self.assertEqual(len(steps), len(provider.count_calls) + 1)
+        with self.settings(AIVISION_NATIVE_TRACE_MAX_WINDOWS=2):
+            result = verifier.verify_trace(
+                space,
+                agent,
+                JOB_KEY_B,
+                self.built_turn1.expectation,
+                check_full_inventory=True,
+                inventory_bounds_ns=(start, end),
+            )
+        self.assertEqual(result.delivery_state, "delivery_uncertain")
+        self.assertEqual(result.error_category, "history_window_limit_exceeded")
 
     @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="")
     def test_full_inventory_without_history_origin_returns_uncertain_never_passes(

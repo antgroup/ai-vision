@@ -1919,6 +1919,48 @@ class RetentionReportTests(JobFixtures, TestCase):
             self.assertFalse(job.traces.exists())
             self.assertEqual(job.report_summary["compact_report"], frozen)
 
+    def test_backfill_freezes_the_whole_journal_before_the_first_prune(self):
+        now = timezone.now()
+        job = self.create_job(state=State.CLOSED, closed_at=now - timedelta(days=31))
+        for i in range(3):
+            job.traces.create(
+                source_trace_id=str(i),
+                mapped_trace_id=f"{i + 1:032x}",
+                delivery_state=Delivery.DELIVERY_UNCERTAIN,
+                attempts=1,
+                expected_start_ns=100 + i,
+                expected_end_ns=200 + i,
+                observed_start_ns=150 if i else None,
+                observed_end_ns=300 if i else None,
+            )
+        worker.persist_closed_report(job.pk)
+        job.refresh_from_db()
+        snapshot = job.report_summary["compact_report"]
+        self.assertNotIn("replay_bounds", snapshot)
+        # Simulate a compact report written before replay bounds were introduced.
+        job.report_summary.pop("replay_bounds")
+        job.save(update_fields=["report_summary"])
+        with (
+            patch(
+                "apps.core.telemetry_import.journal._summarize_bounds",
+                side_effect=OperationalError,
+            ),
+            self.assertLogs(worker.logger, level="WARNING"),
+        ):
+            self.assertFalse(worker.sweep_retention(now))
+        self.assertEqual(job.traces.count(), 3)
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 2):
+            self.assertTrue(worker.sweep_retention(now))
+        self.assertEqual(job.traces.count(), 1)
+        job.refresh_from_db()
+        bounds = {"version": 1, "start_ns": 100, "end_ns": 300}
+        self.assertEqual(job.report_summary["replay_bounds"], bounds)
+        worker.persist_closed_report(job.pk)
+        self.assertTrue(worker.sweep_retention(now))
+        self.assert_frozen_report(job)
+        self.assertEqual(job.report_summary["replay_bounds"], bounds)
+        self.assertEqual(job.report_summary["compact_report"], snapshot)
+
     def test_expired_missing_snapshot_does_not_block_a_later_prune(self):
         now = timezone.now()
         self.job.state = State.CLOSED
@@ -2470,6 +2512,172 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assertEqual(self.job.report_summary["delivery_breakdown"], {state: 1})
         return trace
 
+    def close_and_prune(self, job):
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, job.uuid, "close")
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        job.refresh_from_db()
+        self.assertFalse(job.traces.exists())
+        self.assertIsNotNone(job.journal_pruned_at)
+
+    def check_pruned_replay(self, *, renamed=False, exact=False):
+        first = self.job
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=first.window_from.isoformat()
+            )
+        )
+        original = MultiSpanAdapter(count=2, span_spacing_ns=-3_600_000_000_000)
+        self.queue_replay(original)
+        self.close_and_prune(first)
+        replay = original if exact else MultiSpanAdapter(count=1)
+        if renamed:
+            replay.span_name = "Updated span"
+        self.run_job(replay)
+        if exact:
+            self.assert_trace_report(Delivery.ALREADY_PRESENT)
+            self.forward.assert_not_called()
+        else:
+            self.assert_trace_report(Delivery.VERIFY_MISMATCH, "unexpected_span_ids")
+            self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+
+    def test_pruned_replay_cannot_skip_a_pre_origin_child(self):
+        self.check_pruned_replay()
+
+    def test_pruned_replay_cannot_verify_an_update_with_an_extra_child(self):
+        self.check_pruned_replay(renamed=True)
+
+    def test_exact_replay_after_pruning_still_skips_the_write(self):
+        self.check_pruned_replay(exact=True)
+
+    def test_legacy_pruned_replay_is_inconclusive_even_with_matching_detail(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        self.run_job(adapter)
+        self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "replay_bounds_unavailable"
+        )
+        self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+        self.forward.assert_not_called()
+
+    def test_partial_legacy_journal_cannot_prove_full_coverage(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        first.traces.create(
+            source_trace_id="other",
+            mapped_trace_id="a" * 32,
+            expected_start_ns=1,
+            expected_end_ns=2,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        first.refresh_from_db()
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        first.traces.filter(source_trace_id="other").delete()
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        self.run_job(adapter)
+        self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "replay_bounds_unavailable"
+        )
+        self.forward.assert_not_called()
+
+    def test_legacy_gap_in_one_stage_allows_the_next_stage_to_import(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        self.job.window_to += timedelta(days=1)
+        self.job.save(update_fields=["window_to"])
+
+        def discover(ctx, start, end, cursor):
+            source = adapter.trace_ids[0] if start == first.window_from else "new"
+            return DiscoveryPage((source,), None)
+
+        with patch.object(adapter, "discover_stage", side_effect=discover):
+            self.run_job(adapter)
+        self.forward.assert_called_once()
+        self.assertEqual(
+            self.job.traces.get(source_trace_id="new").delivery_state, Delivery.VERIFIED
+        )
+        self.assertEqual(
+            self.job.traces.get(source_trace_id=adapter.trace_ids[0]).error_category,
+            "replay_bounds_unavailable",
+        )
+
+    def test_legacy_job_with_no_dispatched_traces_does_not_block_import(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        with patch.object(
+            adapter,
+            "fetch_and_build_trace",
+            side_effect=SourceFetchError("source_timeout"),
+        ):
+            self.run_job(adapter)
+        self.assertEqual(first.traces.get().delivery_state, Delivery.SOURCE_FAILED)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        self.job = self.provider.job = self.create_job(
+            window_from=first.window_from, window_to=first.window_to
+        )
+
+        def forward(upstream, payload, *args, **kwargs):
+            self.provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(MultiSpanAdapter(count=1))
+        self.assert_trace_report(Delivery.VERIFIED)
+        self.forward.assert_called_once()
+
+    def test_legacy_gaps_do_not_block_unrelated_imports(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        # Each legacy job lacks coverage, but none belongs to this replay.
+        start, end = self.job.window_from, self.job.window_to
+        for changes in (
+            {"window_from": start - timedelta(days=1), "window_to": start},
+            {"window_from": end, "window_to": end + timedelta(days=1)},
+            {
+                "source_namespace": {
+                    **first.source_namespace,
+                    "source_project_id": "other",
+                }
+            },
+            {"source_host": "https://different.test"},
+            {"source_project_id": "another-project"},
+            {"space": Space.objects.create(name="Other", type=2, creator=self.user)},
+            {
+                "target_agent": create_test_agent(
+                    space=self.space,
+                    agent_type=self.agent_type,
+                    agent_product="import",
+                    name="Other",
+                )
+            },
+        ):
+            self.create_job(
+                state=State.CLOSED,
+                closed_at=first.closed_at,
+                journal_pruned_at=first.journal_pruned_at,
+                report_summary=first.report_summary,
+                **changes,
+            )
+        self.run_job(adapter)
+        self.assert_trace_report(Delivery.ALREADY_PRESENT)
+        self.forward.assert_not_called()
+
     def assert_narrower_replay_is_mismatched(self, *, update=False):
         first = self.job
         self.queue_replay(MultiSpanAdapter(count=2, span_spacing_ns=3_600_000_000_000))
@@ -2519,6 +2727,12 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assert_narrower_replay_is_mismatched(update=True)
 
     def test_cancel_readback_includes_frozen_bounds_after_inconclusive_import(self):
+        self.check_cancel_readback(pruned=False)
+
+    def test_cancel_readback_uses_archived_bounds_after_inconclusive_import(self):
+        self.check_cancel_readback(pruned=True)
+
+    def check_cancel_readback(self, *, pruned):
         first = self.job
         self.enterContext(
             self.settings(
@@ -2547,12 +2761,18 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             Delivery.DELIVERY_UNCERTAIN, "full_inventory_unavailable"
         )
         self.assertIsNone(prior.observed_start_ns)
+        if pruned:
+            self.close_and_prune(first)
         del self.provider.count_trace_spans
         self.job = self.provider.job = self.create_job(
             window_from=first.window_from, window_to=first.window_to
         )
         self.run_job(MultiSpanAdapter(count=1))
-        self.assertEqual(events, ["read", "write", "read"] * 2)
+        # After pruning the count probe finds the child's separate detail slice.
+        expected = ["read", "write", "read"] * 2
+        if pruned:
+            expected.append("read")
+        self.assertEqual(events, expected)
         trace = self.assert_trace_report(
             Delivery.DELIVERY_UNCERTAIN, "unexpected_span_ids"
         )
