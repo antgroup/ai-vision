@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertTriangle, Database, FileJson, Loader2, Plug } from "lucide-react"
+import {
+  AlertTriangle,
+  Bookmark,
+  Database,
+  FileJson,
+  Loader2,
+  Plug,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 
@@ -59,6 +66,9 @@ import { isNativeMemoryUnsupported, listMemoryObservations } from "./memoryApi"
 import { declaredMemorySemantics } from "./memoryDisplay"
 import type { MemoryServer } from "./types"
 
+const setupServiceRow =
+  "flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-labs-tag)] px-3 py-2"
+
 type MemoryScope = "agent" | "space"
 type ConnectFlow = {
   spaceId: string
@@ -114,9 +124,14 @@ function MemoryCatalogue() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { currentSpace } = useSpace()
-  const canOpenPowerContext =
-    currentSpace?.permissions?.includes("space.settings.manage") ||
+  const canManageDestinations = currentSpace?.permissions?.includes(
+    "space.settings.manage"
+  )
+  const traceDestinations =
+    canManageDestinations ||
     currentSpace?.permissions?.includes("telemetry.trace.read_sensitive")
+      ? [{ name: t("pcOutcome.nav"), url: powerContextUrl(search) }]
+      : []
   const canManage = currentSpace?.role === 1
   const canManageServices =
     currentSpace?.role === 1 ||
@@ -195,8 +210,10 @@ function MemoryCatalogue() {
       }))
       .filter(({ agent }) => canManageServices || !!agent)
   }, [agents, agentTypes, canManageServices])
+  const showServiceSetup =
+    canManageServices && (canManage || memoryServiceSetups.length > 0)
   const canOpenSetup =
-    canManage || (canManageServices && memoryServiceSetups.length > 0)
+    canManage || showServiceSetup || traceDestinations.length > 0
   const agentProduct =
     scope === "space" ? "" : (currentAgent?.agent_product ?? "")
   const agentUuid = scope === "space" ? undefined : currentAgent?.uuid
@@ -455,18 +472,6 @@ function MemoryCatalogue() {
                 {t("labs.memory.scope.space")}
               </ToggleGroupItem>
             </ToggleGroup>
-            {canOpenPowerContext && (
-              <Button variant="outline" size="sm" asChild>
-                <Link to={powerContextUrl(search)}>
-                  <img
-                    src="/assets/agents/powercontext.png"
-                    className="size-4 object-contain"
-                    alt=""
-                  />
-                  {t("pcOutcome.nav")}
-                </Link>
-              </Button>
-            )}
             {canOpenSetup ? (
               <Button
                 variant="outline"
@@ -694,8 +699,14 @@ function MemoryCatalogue() {
           <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle>{t("labs.memory.setup.title")}</DialogTitle>
-              <DialogDescription>
-                {t("labs.memory.setup.description")}
+              <DialogDescription
+                className={traceDestinations.length > 0 ? "sr-only" : undefined}
+              >
+                {t(
+                  traceDestinations.length > 0
+                    ? "labs.memory.setup.destinationHint"
+                    : "labs.memory.setup.description"
+                )}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-3">
@@ -728,7 +739,7 @@ function MemoryCatalogue() {
                   </Button>
                 </div>
               ) : null}
-              {canManageServices ? (
+              {showServiceSetup ? (
                 <div
                   data-testid="memory-setup-service-option"
                   className="flex items-start gap-3 rounded-xl border border-[var(--color-border-labs)] bg-background p-4"
@@ -760,7 +771,7 @@ function MemoryCatalogue() {
                             <div
                               key={product}
                               data-testid={`memory-setup-service-${product}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-labs-tag)] px-3 py-2"
+                              className={setupServiceRow}
                             >
                               <span className="flex flex-wrap items-center gap-2 text-xs">
                                 <span className="font-medium text-foreground">
@@ -852,6 +863,52 @@ function MemoryCatalogue() {
                   </div>
                 </div>
               ) : null}
+              {traceDestinations.length > 0 && (
+                <div
+                  data-testid="memory-setup-destination-option"
+                  className="flex items-start gap-3 rounded-xl border border-[var(--color-border-labs)] bg-background p-4"
+                >
+                  <Bookmark
+                    className="mt-0.5 size-4 shrink-0 text-[var(--color-labs)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-medium text-foreground">
+                      {t(
+                        canManageDestinations
+                          ? "labs.memory.setup.destinationTitle"
+                          : "labs.memory.setup.savedTracesTitle"
+                      )}
+                    </h3>
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                      {t(
+                        canManageDestinations
+                          ? "labs.memory.setup.destinationDescription"
+                          : "labs.memory.setup.savedTracesDescription"
+                      )}
+                    </p>
+                    <div className="mt-3 flex flex-col gap-2">
+                      {traceDestinations.map(({ name, url }) => (
+                        <div className={setupServiceRow} key={url}>
+                          <span className="text-xs font-medium text-foreground">
+                            {name}
+                          </span>
+                          <Button size="sm" asChild>
+                            <Link to={url}>
+                              {t(
+                                canManageDestinations
+                                  ? "labs.memory.setup.manageDestination"
+                                  : "labs.memory.setup.browseDestination",
+                                { name }
+                              )}
+                            </Link>
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </DialogContent>
         </Dialog>
