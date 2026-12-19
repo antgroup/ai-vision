@@ -22,7 +22,8 @@ from apps.core.services.pilot_evidence import (
     stored_tool_evidence,
 )
 from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
-from apps.core.trace_query.semantics.usage import normalize_usage
+from apps.core.trace_query.semantics.observations import project_observation
+from apps.core.trace_query.semantics.usage import aggregate_usage, normalize_usage
 from apps.core.views.labs_mcp import (
     _mcp_call,
     _mcp_span_info,
@@ -820,7 +821,7 @@ class PilotSemanticsTests(SimpleTestCase):
         self.assertNotIn("http.response.status_code", matches["request"])
         payload = _export_batch(
             [request],
-            agent_id="agent",
+            project=("space", "agent"),
             product_filter="Codex",
             app="codex",
             topic=None,
@@ -835,6 +836,67 @@ class PilotSemanticsTests(SimpleTestCase):
             payload.resource_logs[0].scope_logs[0].log_records[0].attributes
         )
         self.assertEqual(fields["http.response.status_code"], 200)
+
+    def test_usage_aggregation_of_http_and_otlp_call_evidence_in_both_orders(self):
+        start = 1796969440028000000
+        spans = self.normalize([
+            {
+                "gen_ai.span.kind": kind,
+                "gen_ai.usage.input_tokens": inputs,
+                "gen_ai.usage.output_tokens": outputs,
+                "gen_ai.usage.cache_read.input_tokens": 10,
+                "gen_ai.usage.reasoning_tokens": 5,
+            }
+            for kind, inputs, outputs in (
+                ("AGENT", 300, 80), ("LLM", 100, 30), ("LLM", 200, 50),
+            )
+        ])
+        otlp = [
+            project_observation(
+                {
+                    **span,
+                    "start_time_unix_nano": start,
+                    "parent_span_id": spans[0]["span_id"] if index else None,
+                },
+                project_id="agent",
+            )
+            for index, span in enumerate(spans)
+        ]
+        self.assertEqual([item["type"] for item in otlp], ["AGENT", "GENERATION", "GENERATION"])
+        payload = _export_batch(
+            [
+                {
+                    "event.id": f"response-{index}",
+                    "event.name": "llm.response",
+                    "time_unix_nano": str(start + index),
+                    "trace_id": span["trace_id"],
+                    "span_id": span["span_id"],
+                    **{key: str(value) for key, value in span["attributes"].items()
+                       if key.startswith("gen_ai.usage.")},
+                }
+                for index, span in enumerate(spans[1:])
+            ],
+            project=("space", "agent"), product_filter="NewAgent", app="opencode",
+            topic=None, call_attributes={},
+        )
+        http = [
+            {
+                "traceId": record.trace_id.hex(),
+                "id": record.span_id.hex(),
+                "type": "GENERATION",
+                "attributes": _attribute_values(record.attributes),
+            }
+            for record in payload.resource_logs[0].scope_logs[0].log_records
+        ]
+        for order in ((otlp, http), (http, otlp)):
+            observations = []
+            for batch in order * 4:
+                observations.extend(batch)
+                usage = aggregate_usage(observations)
+                self.assertEqual(
+                    (usage["observationCount"], usage["input"], usage["output"], usage["total"]),
+                    (2, 300, 80, 380),
+                )
 
     def test_http_usage_matches_otlp_aliases_and_preserves_zero(self):
         cases = (
@@ -866,7 +928,7 @@ class PilotSemanticsTests(SimpleTestCase):
                     }
                     request = _export_batch(
                         [entry],
-                        agent_id="agent",
+                        project=("space", "agent"),
                         product_filter="Example",
                         app=app,
                         topic=None,
@@ -911,7 +973,7 @@ class PilotSemanticsTests(SimpleTestCase):
             fields = _attribute_values(
                 _export_batch(
                     [entry],
-                    agent_id="agent",
+                    project=("space", "agent"),
                     product_filter="Example",
                     app="codex",
                     topic=None,
@@ -1192,7 +1254,7 @@ class PilotSemanticsTests(SimpleTestCase):
         ]
         request = _export_batch(
             entries,
-            agent_id="agent",
+            project=("space", "agent"),
             product_filter="Example",
             app="example",
             topic=None,
