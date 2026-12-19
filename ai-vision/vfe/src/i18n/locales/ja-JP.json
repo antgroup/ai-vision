@@ -733,6 +733,7 @@
       "emptyTitle": "BadCase の記録はありません",
       "emptyFilterTitle": "条件に一致する BadCase はありません",
       "jobsLoadFailed": "診断ジョブの一覧を読み込めませんでした。",
+      "jobsWaitingForNetwork": "診断ジョブを読み込むためにネットワーク接続を待っています。",
       "loadFailed": "BadCase 一覧を読み込めませんでした。再試行するか、フィルターを変更してください。",
       "resetFilters": "フィルターをリセット",
       "viewTrace": "トレースを表示",

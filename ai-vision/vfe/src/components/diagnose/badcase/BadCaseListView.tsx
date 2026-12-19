@@ -486,6 +486,18 @@ export function BadCaseListView({
     )
   }
 
+  // A cold retry can pause offline without an error or a loading state.
+  if (jobsQuery.isPending && jobsQuery.isPaused) {
+    return (
+      <div
+        role="status"
+        className="px-4 py-16 text-center text-sm text-muted-foreground"
+      >
+        {t("diagnose.badcase.jobsWaitingForNetwork")}
+      </div>
+    )
+  }
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
