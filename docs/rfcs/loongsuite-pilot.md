@@ -85,7 +85,7 @@ During full-batch replay, an exact match for an unresolved entry supplies only r
 
 **Before rollout**, send a known event through the deployed gateway and verify that SigNoz can find the original `log.record.uid` in the correct project after batching and indexing. Gateway acceptance does not prove storage. Never mark an event `missing` solely because a query returns no results; require independent confirmation of non-delivery.
 
-Replay the unchanged original batch after reconciliation or when the response includes an `evidence_pending` count. For delivered entries the replay only repairs missing local evidence; it does not forward those entries again.
+While any delivery is unresolved, both initial requests and replays return HTTP 503 with `Retry-After` so Pilot does not advance its checkpoint. Replay the original batch after reconciliation or when the response includes an `evidence_pending` count. For ordinary events only, Pilot may regenerate `observed_time_unix_nano` on restart; this field is excluded from comparison. Source time (`time_unix_nano`), identity and business fields must remain unchanged. For delivered entries the replay only repairs missing local evidence; it does not forward those entries again.
 
 ### Deletion and deployment
 

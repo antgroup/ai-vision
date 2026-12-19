@@ -241,7 +241,7 @@ def _turn_call_attributes(entries):
     return intervals
 
 
-def _tool_call_attributes(entries, *, project=None):
+def _tool_call_attributes(entries, *, project=None, require_evidence=False):
     results = [entry for entry in entries if entry["event.name"] in _TOOL_RESULTS]
     if not results:
         return {}
@@ -252,9 +252,10 @@ def _tool_call_attributes(entries, *, project=None):
         duration = _uint(entry.get("gen_ai.tool.call.duration"))
         start = end - (duration or 0) * 1_000_000
         tools.append(PilotTool(entry, _hex_id(entry.get("trace_id"), 16), start, end))
+    tool_fields = pilot_tool_fields(tools, project=project, require_evidence=require_evidence)
     return {
         entry["event.id"]: fields
-        for entry, fields in zip(results, pilot_tool_fields(tools, project=project), strict=True)
+        for entry, fields in zip(results, tool_fields, strict=True)
         if counts[entry["event.id"]] == 1
     }
 
@@ -305,7 +306,10 @@ def _claim_events(group, project, app, topic, rejected):
     events = []
     for entry in group:
         uid = _uid(project, app, entry)
-        canonical = json.dumps([bool(topic), entry], sort_keys=True, separators=(",", ":"))
+        content = entry if topic else {
+            key: value for key, value in entry.items() if key != "observed_time_unix_nano"
+        }
+        canonical = json.dumps([bool(topic), content], sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         candidates.setdefault(uid, PilotHttpReceipt(uid=uid, digest=digest))
         events.append((uid, digest, entry))
@@ -606,7 +610,9 @@ def _repair_evidence(entries, project, topic):
             ).order_by("uid")
             pending = list(rows.values_list("pk", flat=True))
             if pending and not topic:
-                _tool_call_attributes([entries[uid] for uid in pending], project=project)
+                _tool_call_attributes(
+                    [entries[uid] for uid in pending], project=project, require_evidence=True
+                )
             if pending:
                 rows.update(evidence_pending=False)
     except DatabaseError:
@@ -801,5 +807,6 @@ class PilotHttpIngestView(APIView):
         if retryable:
             receipt["retryable"] = retryable
             logger.warning("Pilot HTTP collector did not confirm %s records", retryable)
+        if retryable or unresolved:
             return JsonResponse(receipt, status=503, headers={"Retry-After": "5"})
         return JsonResponse(receipt)

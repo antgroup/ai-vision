@@ -8,7 +8,7 @@ from uuid import UUID
 
 import requests
 from django.core.management import CommandError, call_command
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.test import TestCase, override_settings
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
@@ -826,6 +826,30 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
             self.assertEqual(post.call_count, 2)
 
     @patch("apps.core.views.pilot_ingest.requests.post")
+    def test_pilot_http_restart_after_rate_limit(self, post):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        event = {
+            "event.id": "restart", "event.name": "llm.response", "gen_ai.agent.type": "codex",
+            "time_unix_nano": "100", "gen_ai.usage.input_tokens": "12",
+        }
+        def send(observed, **changes):
+            return self._pilot_codex({"entries": [
+                {**event, "observed_time_unix_nano": observed, **changes}
+            ]})
+
+        post.return_value = SimpleNamespace(status_code=429)
+        self.assertEqual(send("101").status_code, 503)
+        self.assertEqual(post.call_count, 2)
+        post.return_value = SimpleNamespace(status_code=200, content=b"")
+        for observed in ("102", "103"):
+            self.assertEqual(send(observed).json(), {"accepted": 1})
+        for change in ({"time_unix_nano": "99"}, {"gen_ai.usage.input_tokens": "13"}):
+            result = send("104", **change)
+            self.assertEqual(result.json()["rejected"][0]["reason"], "event_id_conflict")
+        self.assertEqual(post.call_count, 3)
+
+    @patch("apps.core.views.pilot_ingest.requests.post")
     def test_pilot_http_mixed_collector_receipt_blocks_batch_and_subset_replays(self, post):
         self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
         self.agent_type.save(update_fields=["config_guide"])
@@ -845,7 +869,8 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         attempts = {}
         for entries in (events, events, events[:1], events[1:]):
             result = self._pilot_codex({"entries": entries})
-            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.status_code, 503)
+            self.assertEqual(result["Retry-After"], "5")
             post.assert_called_once()
             uids = forwarded_ids()
             body = result.json()
@@ -877,7 +902,10 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
         self.agent_type.save(update_fields=["config_guide"])
         event = {"topic": "usage", "event.id": "timeout"}
-        first = self._pilot_codex(event).json()
+        response = self._pilot_codex(event)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response["Retry-After"], "5")
+        first = response.json()
         self.assertEqual(first["accepted"], 0)
         self.assertEqual(first["rejected"], [
             {"app": "codex", "reason": "collector_partial_unknown", "count": 1},
@@ -888,14 +916,21 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         original, = first["unresolved"]
         command = ("reconcile_pilot_http", original["uid"], "--attempt", original["attempt"], "--result")
         call_command(*command, "missing")
-        second = self._pilot_codex(event).json()
+        post.side_effect = None
+        post.return_value = SimpleNamespace(status_code=503)
+        response = self._pilot_codex(event)
+        self.assertEqual(response.status_code, 503)
+        second = response.json()
         current, = second["unresolved"]
         self.assertEqual(current["uid"], original["uid"])
         self.assertNotEqual(UUID(current["attempt"]), UUID(original["attempt"]))
         for outcome in ("delivered", "missing"):
             with self.assertRaises(CommandError):
                 call_command(*command, outcome)
-            self.assertEqual(self._pilot_codex(event).json(), second)
+            replay = self._pilot_codex(event)
+            self.assertEqual(replay.status_code, 503)
+            self.assertEqual(replay["Retry-After"], "5")
+            self.assertEqual(replay.json(), second)
         self.assertEqual(post.call_count, 2)
 
     @patch("apps.core.views.pilot_ingest.requests.post")
@@ -911,11 +946,19 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
             "gen_ai.tool.name": "lookup", "gen_ai.tool.call.id": "one",
             "tool.result.status": "success",
         }]}
-        with patch("apps.core.views.pilot_ingest._tool_call_attributes",
-                   side_effect=[{}, OperationalError("evidence unavailable")]):
+        def fail_confirmed_insert(execute, sql, params, many, context):
+            if (sql.startswith("INSERT") and PilotToolEvidence._meta.db_table in sql
+                    and PilotHttpReceipt.objects.filter(delivered=True).exists()):
+                raise OperationalError("evidence unavailable")
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(fail_confirmed_insert):
             self.assertEqual(self._pilot_codex(payload).json(), {"accepted": 1, "evidence_pending": 1})
+        self.assertTrue(PilotHttpReceipt.objects.get().delivered)
+        self.assertTrue(PilotHttpReceipt.objects.get().evidence_pending)
         self.assertFalse(PilotToolEvidence.objects.exists())
         self.assertEqual(self._pilot_codex(payload).json(), {"accepted": 1})
+        self.assertFalse(PilotHttpReceipt.objects.get().evidence_pending)
         self.assertTrue(PilotToolEvidence.objects.exists())
         post.assert_called_once()
 
