@@ -106,7 +106,7 @@ operator are different identities. Reject conflicting end users in the first ver
    A different intent under that ID conflicts. Resume an unaccepted plan only after
    revalidation. Never recreate an expired or withdrawn run on replay.
 
-### Read and compare turns
+### Read the frozen members
 
 The [Runner](../../agentlens/src/agentlens/kernel/worker/runner.py) would dispatch by
 `target_type`. Existing definitions default to `trace`. Check compatibility when binding
@@ -129,12 +129,113 @@ Span count and bytes separately. Reject oversized selections with guidance to na
 range. A rescued Task must use the original manifest. A changed member that cannot be
 read at its frozen version fails the run. A newly appended turn stays outside it.
 
-Project each Trace once with its existing [runtime projector](../../agentlens/docs/projection/trace-contract.md).
-Assemble a `SessionProjection` from each turn's current request, final visible output, tool
-actions, mutations, verification results and source references. Preserve gaps, redactions,
-interruptions and overlapping actions. Omit repeated prompt history from the timeline.
-Two distinct turns can legitimately contain identical text. Complete retrieval proves only
-what the store returned, never that the agent reported everything.
+### Session trajectory structure
+
+The cart example needs three turns, two test results and one link between them. A reviewer
+should be able to follow that link without losing the intervening edit or mistaking lint
+for a rerun. Build one `SessionProjection` for the frozen snapshot. Manual and online
+diagnosis use the same structure.
+
+| Proposed object | Contents | Purpose |
+| --- | --- | --- |
+| `SessionProjection` | Snapshot UUID, projection version, ordered turns, relations and coverage | One diagnostic input. Coverage records observed facts and gaps by turn. |
+| `TurnProjection` | Manifest member, display position, runtime Projection and execution nodes | Keep each Trace's request, output, actions and local call structure together. |
+| `ExecutionNode` | Trace and Span IDs, local parent if known, start and end times, references to projected facts | Show nested and parallel work. Several facts can describe one invocation. |
+| `ActionRelation` | Kind, source and target fact references, supporting fields and matching rule version | Explain why two actions are related. The diagnoser decides what that means for the verdict. |
+
+#### Assemble the trajectory
+
+1. Restore manifest order after all read batches. For each verified Trace, use its
+   [runtime projector](../../agentlens/docs/projection/trace-contract.md) to extract
+   the current request, final visible output, interruptions and steps. Keep the original
+   Spans available for evidence checks. The [public serializer](../../agentlens/src/agentlens/service/datasource/projection/serialization.py)
+   truncates content. Previews and saved report summaries cannot reconstruct this input.
+2. Build each turn's execution tree from recorded parent Span IDs within that Trace.
+   Keep parallel branches and their intervals. Leave orphaned nodes unattached and
+   record the gap. Preserve the runtime's projection errors for invalid request roots.
+   Attach [Coding facts](../../agentlens/src/agentlens/service/datasource/projection/projectors/coding/models.py)
+   to the originating action. A file mutation or test result derived from a tool call
+   adds no second invocation.
+3. Add only the current exchange to the conversation timeline. Keep replayed history
+   separately as evidence of what a model saw. Two actual calls with identical text
+   remain two calls. Preserve redactions, truncation and unknown results. A successful
+   read cannot establish that the agent reported everything.
+
+Use the same nodes for conversation, execution and Coding views. A reviewer can expand
+a turn or follow a finding to its supporting steps. Resolve each [source reference](../../agentlens/src/agentlens/service/datasource/projection/models.py)
+against the frozen member using Trace ID, Span ID, field path and optional call ID.
+The [Coding adapter](../../agentlens/src/agentlens/service/datasource/projection/projectors/coding/adapter.py)
+can use a call ID or Span ID as its local action ID. Neither is unique across Traces.
+Turn numbers are display positions within a snapshot.
+
+#### Link actions across turns
+
+Start with `recheck_of`. Index verifications by verified workspace, recorded directory,
+tool, exact command and check identity. Distinguish a command from a named test. If a
+single invocation reports several tests, identify each endpoint by test ID and the exact
+result field or array item within its source Span. Record a gap if a result cannot be
+attributed to one test.
+
+Within each group, link a later check to its most recent unambiguous earlier execution
+in a different turn. Require the earlier action to finish before the later one starts.
+Keep every execution in a chain of reruns. An unresolved identity, overlapping intervals or missing
+timestamps leave a gap when they prevent a unique match. Never use display order to
+break such a tie. Keep unresolved candidates available to the check below.
+
+| Turn | Observed actions | Relation and interpretation |
+| --- | --- | --- |
+| 1 | `T1/S7` runs the cart test and reports failure. | Preserve the named failure and its result field. |
+| 2 | An edit and a passing lint run. The prompt repeats the failure. | Neither action matches the test. Replayed text adds no execution. |
+| 3 | `T3/S7` runs the same test and reports a pass. | `T3/S7 recheck_of T1/S7`. The two result fields establish recovery. Which edit fixed the test remains unknown. |
+
+The link survives a correction from pass to fail if the check identity and ordering
+still match. Its evidence and verdict change. This distinction also applies to future
+relations. Matching paths within one workspace can establish `modifies_same_file`.
+Claiming a revert requires the relevant before and after contents. A user correction
+followed by an edit needs separate semantic review.
+
+Keep a subagent invocation in its parent's execution tree. [OpenCode](../../ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/index.ts)
+can put the child's conversation ID on a Span in the parent Trace. This adds no turn.
+An [asynchronous Claude Code child](../../ai-vision/agent-plugins/claudecode/cchooks/src/common/otel.rs)
+can have its own conversation. A future `delegates_to` link requires a unique invocation
+mapping within the authorized snapshot. An external or ambiguous child stays unresolved.
+Delegation alone proves neither a return nor use of the result by the parent.
+
+#### Re-evaluate incrementally
+
+**Reuse verified work and judge the complete new snapshot.** A full rebuild is the
+reference behavior. Enable reuse only where it produces the same ordered actions,
+relations, gaps, evidence and deterministic verdict. A retry always uses its original
+snapshot. A new evaluation compares its manifest with the last compatible one.
+
+1. Recheck access, membership, completeness and every source version, including cache
+   hits. Reuse only immutable, successful per-Trace facts keyed by authorized scope,
+   effective redaction policy, Trace and native source IDs, revision, maintenance generation,
+   Span count, runtime and projector version. Create a fresh Trace for a changed member.
+   [project_trace](../../agentlens/src/agentlens/service/datasource/projection/service.py)
+   returns an existing projection or error unchanged. Keep cached facts in bounded
+   worker memory and apply the same deletion rules as for reports.
+2. Compare member identities and versions, ignoring display positions. For each added,
+   changed or removed member, collect the check identities from **both** its old and
+   new facts where present. Rebuild the ordered turn list and rescan each affected
+   group in full, replacing its links even if the group is now empty.
+   A late insertion can replace a link between two unchanged turns. Rebind retained
+   references to the new manifest and recompute coverage. If dependencies are ambiguous
+   or the matching rules change, rebuild all links. A cache miss falls back to verified
+   source data. If the frozen version is unavailable, fail the run.
+3. Run the diagnoser once on the resulting Session. If a rule changed, the next run
+   can reuse compatible facts but must judge them again. For automatic deduplication, `projection_version`
+   covers the projector, assembly and relation versions and the effective redaction policy
+   digest. A redaction change invalidates cached facts, links and citations. Enforce the
+   current policy before displaying history. Keep feedback on its original snapshot.
+   Revocation or deletion blocks reuse.
+
+| Independent change to the cart Session | Work required |
+| --- | --- |
+| Append turn 3 | Reuse turns 1–2, project turn 3, revisit the cart test and evaluate all three turns. |
+| Correct turn 3's result without changing the Trace count | Reproject turn 3 and refresh the link's evidence. The verdict changes from GOOD to BAD. |
+| Insert a delayed matching rerun between turns 1 and 3 | Rebuild the chain through the inserted action. Renumber only the new snapshot. |
+| Correct the command in turn 3 to lint | Remove the stale test link and reconsider both test and lint groups. The cart failure has no observed recovery. |
 
 ### Did a failed verification pass on rerun?
 
@@ -406,6 +507,10 @@ Exclude shared views and external Langfuse sources. Validate the following befor
 | Record only a successful Span or a zero exit code without the named test result | SKIP. Neither proves that the named test passed. |
 | Run the same check in three ordered turns | Fail → fail → pass gives GOOD. Fail → pass → fail gives BAD. Overlapping actions cannot prove recovery. |
 | Reuse a Span ID across Traces and replay the earlier failure in a later prompt | Both actions keep their original parents. The replay adds no failure. Each citation opens the correct Trace and Span. |
+| Report two named tests in one invocation, then reverse their outcomes on rerun | Separate links for each test. A pass for one cannot resolve the other. Each link opens the correct result field. |
+| Compare incremental assembly with a full rebuild for each cart change above, including out-of-order reads and an empty cache | Identical order, action counts, links, gaps, source fields and verdict. Earlier snapshots retain their numbering. |
+| Redact a previously visible result without changing Trace IDs | No prior unredacted fact, citation or verdict can satisfy the new run. A required missing result leaves the check uncertain. |
+| Run matching tests in parallel and reference a child outside the selected Session | No inferred recovery from overlapping actions and no extra member. The report identifies the evidence gaps. |
 | Search matches two of twelve turns, with a read boundary between failure and rerun | All twelve members in order, one sample, one judgment, both links open the correct steps. |
 | Reuse a Session ID across Spaces, Agents or users. Revoke access before reading a result. | No cross-scope data, no mixed-user judgment and no stale cached access. |
 | Append a turn after acceptance, lose the response and rescue the worker. Separately change an existing member's revision. | Retries retain the Task and original membership. Unreadable frozen evidence fails explicitly. A fresh run can include new turns. |
