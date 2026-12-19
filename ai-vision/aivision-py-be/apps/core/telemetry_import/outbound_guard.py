@@ -1,4 +1,4 @@
-"""SSRF-guarded, DNS-rebinding-resistant read-only HTTP client for telemetry imports.
+"""Pinned HTTP transport and the read-only telemetry import client.
 
 Enforces RFC 0005 §Security:
 - Per-adapter read-only HTTP method allowlist (e.g. GET-only for Langfuse v1).
@@ -26,8 +26,9 @@ import socket
 import ssl
 import time
 import zlib
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 from .contracts import (
@@ -424,7 +425,7 @@ def _read_bounded_body(
     return bytes(out)
 
 
-class GuardedSourceHttpClient:
+class GuardedHttpClient:
     """SSRF-guarded HTTP client that pins each request to its validated IP."""
 
     def __init__(
@@ -459,14 +460,7 @@ class GuardedSourceHttpClient:
         return self._allowed_http_methods
 
     def _current_rules(self) -> tuple[_AllowlistRule, ...]:
-        if self._explicit_allowed_hosts is not None:
-            return parse_allowlist(self._explicit_allowed_hosts)
-        from django.conf import settings
-
-        if not settings.configured:
-            return ()
-        configured = getattr(settings, "AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS", ())
-        return parse_allowlist(configured)
+        return parse_allowlist(self._explicit_allowed_hosts or ())
 
     def _validate_method(self, method: str) -> str:
         if not isinstance(method, str) or not method.strip():
@@ -669,10 +663,17 @@ class GuardedSourceHttpClient:
         *,
         params: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
+        body: bytes | None = None,
+        connect_timeout: float | None = None,
         timeout: float | None = None,
         max_response_bytes: int | None = None,
     ) -> SourceHttpResponse:
         current_method = self._validate_method(method)
+        if body is not None and (current_method != "POST" or self._max_redirects != 0):
+            raise SourceConnectionError(
+                SOURCE_ADDRESS_BLOCKED,
+                "Request bodies require POST with redirects disabled",
+            )
         # Validate base URL before appending query params so malformed or non-string
         # URLs always surface as SourceConnectionError(SOURCE_ADDRESS_BLOCKED).
         self._parse_and_validate_url(url)
@@ -702,9 +703,12 @@ class GuardedSourceHttpClient:
                 hostname=hostname,
                 port=port,
                 endpoints=endpoints,
-                timeout=effective_timeout,
+                timeout=connect_timeout or effective_timeout,
             )
             try:
+                if connect_timeout is not None:
+                    conn.connect()
+                    conn.sock.settimeout(effective_timeout)
                 conn.putrequest(
                     current_method,
                     target,
@@ -727,13 +731,13 @@ class GuardedSourceHttpClient:
                     conn.putheader("Accept-Encoding", "gzip, identity")
                 if not has_user_agent:
                     conn.putheader("User-Agent", "aivision-telemetry-import/1")
-                conn.endheaders()
+                if body is not None:
+                    conn.putheader("Content-Length", str(len(body)))
+                conn.endheaders(body)
 
                 raw_response = conn.getresponse()
                 status_code = int(raw_response.status)
-                response_headers = {
-                    key: value for key, value in raw_response.getheaders()
-                }
+                response_headers = dict(raw_response.getheaders())
                 location = raw_response.getheader("Location")
 
                 if status_code in _REDIRECT_STATUSES and location:
@@ -758,7 +762,7 @@ class GuardedSourceHttpClient:
                     current_url = next_url
                     continue
 
-                body = _read_bounded_body(
+                response_body = _read_bounded_body(
                     raw_response,
                     max_bytes=effective_max_bytes,
                     content_encoding=raw_response.getheader("Content-Encoding") or "",
@@ -767,7 +771,7 @@ class GuardedSourceHttpClient:
                 return SourceHttpResponse(
                     status_code=status_code,
                     headers=response_headers,
-                    body=body,
+                    body=response_body,
                     url=normalized_url,
                     rtt_ms=rtt_ms,
                 )
@@ -778,7 +782,7 @@ class GuardedSourceHttpClient:
                     SOURCE_ADDRESS_BLOCKED,
                     f"Invalid HTTP header or request parameter: {exc}",
                 ) from exc
-            except (TimeoutError, socket.timeout) as exc:
+            except TimeoutError as exc:
                 raise SourceConnectionError(
                     SOURCE_UNREACHABLE,
                     f"Request to {scheme}://{hostname}:{port} timed out: {exc}",
@@ -799,3 +803,17 @@ class GuardedSourceHttpClient:
             SOURCE_UNREACHABLE,
             f"Exceeded maximum redirects ({self._max_redirects})",
         )
+
+
+class GuardedSourceHttpClient(GuardedHttpClient):
+    """Use the deployment's telemetry import rules only for source adapters."""
+
+    def _current_rules(self) -> tuple[_AllowlistRule, ...]:
+        if self._explicit_allowed_hosts is not None:
+            return parse_allowlist(self._explicit_allowed_hosts)
+        from django.conf import settings
+
+        if not settings.configured:
+            return ()
+        configured = getattr(settings, "AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS", ())
+        return parse_allowlist(configured)

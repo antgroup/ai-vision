@@ -48,6 +48,7 @@ function shouldSyncSpaceUrl(pathname: string): boolean {
     pathname === "/diagnose-jobs" ||
     pathname === "/access" ||
     pathname === "/settings" ||
+    pathname === "/powercontext" ||
     pathname === "/model-pricing" ||
     pathname === "/sandbox-connections" ||
     isPluginsPath(pathname) ||
