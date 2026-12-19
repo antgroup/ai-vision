@@ -60,13 +60,17 @@ TERMINAL_STATES = (
     State.FAILED,
     State.CANCELLED,
 )
-RETRYABLE_OUTCOMES = (
-    Delivery.SOURCE_FAILED,
+_POST_DISPATCH_FAILURES = (
     Delivery.REJECTED,
     Delivery.PARTIALLY_REJECTED,
-    Delivery.DELIVERY_UNCERTAIN,
     Delivery.VERIFY_MISMATCH,
 )
+RETRYABLE_OUTCOMES = (
+    Delivery.SOURCE_FAILED,
+    Delivery.DELIVERY_UNCERTAIN,
+    *_POST_DISPATCH_FAILURES,
+)
+RETRY_RESET_CHUNK_SIZE = 250
 FAILED_OUTCOMES = frozenset(
     {
         Delivery.SOURCE_FAILED,
@@ -102,6 +106,13 @@ def from_contract_delivery_state(contract_state: str, *, fetched: bool = False) 
     if contract_state == "pending":
         return Delivery.PENDING_DISPATCH if fetched else Delivery.DISCOVERED
     return contract_state
+
+
+def has_dispatch_evidence(trace):
+    """Identify rows whose delivery may already have started."""
+    return trace.attempts > 0 or any(
+        part.get("state", "ready") != "ready" for part in trace.part_manifest
+    )
 
 
 class ImportJobError(Exception):
@@ -372,7 +383,6 @@ def _queue(job, *, preserve_audit=False):
     job.lease_owner = ""
     job.lease_expires_at = None
     # The last heartbeat remains evidence of prior work until the next claim.
-    job.finished_at = None
     fields = [
         "state",
         "lease_owner",
@@ -380,6 +390,7 @@ def _queue(job, *, preserve_audit=False):
         "finished_at",
     ]
     if not preserve_audit:
+        job.finished_at = None
         job.report_summary = {}
         job.last_error_code = ""
         job.last_error_message = ""
@@ -411,13 +422,33 @@ def reset_retryable_traces_on_claim(job, *, now=None):
     """Reset outcomes in the worker's transaction that claims the queued retry."""
     retryable = job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES)
     reset = {"attempts": 0, "error_category": "", "gmt_modified": now or timezone.now()}
-    # Reconcile previous writes before redispatch. Source failures need a fetch.
-    retryable.exclude(delivery_state=Delivery.SOURCE_FAILED).update(
-        delivery_state=Delivery.DELIVERY_UNCERTAIN, **reset
-    )
-    retryable.filter(delivery_state=Delivery.SOURCE_FAILED).update(
-        delivery_state=Delivery.DISCOVERED, **reset
-    )
+    # Classify before clearing the attempt count so source failures and
+    # pre-dispatch read failures resume from the correct side of the write.
+    last_pk = 0
+    while traces := list(
+        retryable.filter(pk__gt=last_pk)
+        .only("attempts", "part_manifest", "verification_expectation", "delivery_state")
+        .order_by("pk")[:RETRY_RESET_CHUNK_SIZE]
+    ):
+        dispatched, untouched = [], []
+        for trace in traces:
+            can_reconcile = trace.delivery_state != Delivery.SOURCE_FAILED or (
+                trace.verification_expectation.get("expected_span_ids")
+            )
+            # These outcomes already imply dispatch, including in older journals.
+            if trace.delivery_state in _POST_DISPATCH_FAILURES or (
+                can_reconcile and has_dispatch_evidence(trace)
+            ):
+                dispatched.append(trace.pk)
+            else:
+                untouched.append(trace.pk)
+        job.traces.filter(pk__in=dispatched).update(
+            delivery_state=Delivery.DELIVERY_UNCERTAIN, **reset
+        )
+        job.traces.filter(pk__in=untouched).update(
+            delivery_state=Delivery.DISCOVERED, **reset
+        )
+        last_pk = traces[-1].pk
 
     counts = Counter()
     stage_failures = Counter()
@@ -454,12 +485,18 @@ def reset_retryable_traces_on_claim(job, *, now=None):
             changed_stages.append(stage)
     job.stages.bulk_update(changed_stages, ["failed_count", "gmt_modified"])
 
+    job.finished_at = None
     job.report_summary = {}
     job.counters = counters
     job.last_error_code = ""
     job.last_error_message = ""
     _save_job(
-        job, "report_summary", "counters", "last_error_code", "last_error_message"
+        job,
+        "report_summary",
+        "counters",
+        "last_error_code",
+        "last_error_message",
+        "finished_at",
     )
 
 
@@ -515,6 +552,7 @@ def _transition_job(space, user, job_uuid, action):
         _block_queue(queue_blockers(job, user, lock_active=True))
         if not job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES).exists():
             raise InvalidJobStateError("no_retryable_traces")
+        job.finished_at = job.finished_at or timezone.now()
         _queue(job, preserve_audit=True)
     elif action == "pause":
         _require_state(job, (State.QUEUED, State.RUNNING))
@@ -523,12 +561,28 @@ def _transition_job(space, user, job_uuid, action):
     elif action == "cancel":
         _require_state(job, (*IDLE_CANCEL_STATES, State.RUNNING, State.PAUSING))
         if job.state in IDLE_CANCEL_STATES:
+            if job.state in (State.PAUSED, State.QUEUED):
+                pending = job.traces.filter(
+                    delivery_state=Delivery.PENDING_DISPATCH
+                ).only("attempts", "part_manifest")
+                for trace in pending.iterator():
+                    if has_dispatch_evidence(trace):
+                        trace.delivery_state = Delivery.DELIVERY_UNCERTAIN
+                        trace.error_category = "cancelled_partial_dispatch"
+                        trace.save(
+                            update_fields=[
+                                "delivery_state",
+                                "error_category",
+                                "gmt_modified",
+                            ]
+                        )
             job.state = State.CANCELLED
             job.finished_at = timezone.now()
             erase_job_credentials(job)
         else:
             require_enabled()
             job.state = State.CANCELLING
+            transaction.on_commit(_retouch_wake_file)
         _save_job(job, "state", "finished_at")
         _audit(job, user, "cancel")
     elif action == "close":
