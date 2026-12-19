@@ -103,11 +103,8 @@ function PilotConfiguration({
   showCaptureOption: boolean
 }) {
   const { t } = useTranslation()
-  const [imported, setImported] = useState({ capture: false, http: false })
-  const [captureChoice, setCaptureMessageContent] = useState<boolean>()
-  const [httpChoice, setSupplementalHttp] = useState<boolean>()
-  const captureMessageContent = captureChoice ?? imported.capture
-  const supplementalHttp = httpChoice ?? imported.http
+  const [captureMessageContent, setCaptureMessageContent] = useState(false)
+  const [supplementalHttp, setSupplementalHttp] = useState(false)
   const deploymentUrl = useOnboardingPublicUrl()
   const allowSameOriginHttp = import.meta.env.DEV
   const configOrigin =
@@ -228,7 +225,11 @@ function PilotConfiguration({
         platform={platform}
         appId={appId}
         http={supplementalHttp}
-        onSourceChange={(text) => setImported(pilotSwitches(text, appId))}
+        onSourceChange={(text) => {
+          const switches = pilotSwitches(text, appId)
+          setCaptureMessageContent(switches.capture)
+          setSupplementalHttp(switches.http)
+        }}
       >
         {(output, hasInput) => (
           <div className="space-y-2">

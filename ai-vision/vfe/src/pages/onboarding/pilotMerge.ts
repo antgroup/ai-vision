@@ -1,7 +1,14 @@
 type Section = Record<string, unknown>
 const prefix = "X-AIVision-Pilot-"
 
-export class PilotMergeError extends Error {}
+export class PilotMergeError extends Error {
+  readonly app?: string
+
+  constructor(message: string, app?: string) {
+    super(message)
+    this.app = app
+  }
+}
 
 function object(value: unknown): Section {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -72,13 +79,19 @@ function parseConfig(text: string) {
   }
 }
 
+function httpEnabled(http: Section) {
+  return http.enabled === undefined ? Boolean(http.url) : http.enabled === true
+}
+
 export function pilotSwitches(text: string, app: string) {
   try {
     const root = parseConfig(text)
     const agents = section(root, "agents")
     return {
-      capture: section(agents, app).captureMessageContent === true,
-      http: section(root, "http").enabled === true,
+      capture:
+        section(root, "otlpTrace").captureMessageContent !== false &&
+        section(agents, app).captureMessageContent === true,
+      http: httpEnabled(section(root, "http")),
     }
   } catch {
     return { capture: false, http: false }
@@ -100,9 +113,11 @@ export function mergePilotConfig(
   const agents = section(root, "agents")
   const trace = section(root, "otlpTrace")
   const http = section(root, "http")
+  const cms = root.cms === undefined ? undefined : object(root.cms)
   const endpoint = next.otlpTrace.endpoint
   const url = new URL("/api/public/pilot/v1/events", endpoint).href
   if (
+    (cms?.licenseKey && cms.endpoint && cms.endpoint !== endpoint) ||
     (trace.endpoint !== undefined && trace.endpoint !== endpoint) ||
     (http.url !== undefined && http.url !== url)
   )
@@ -127,14 +142,18 @@ export function mergePilotConfig(
       throw new PilotMergeError("project")
   }
   root.collectTrace = true
-  if (root.collectLog === undefined) root.collectLog = false
-  if (root.cms === undefined) root.cms = { enabled: false }
   const target = section(agents, app)
   Object.assign(target, next.agents[app])
   trace.endpoint = endpoint
   otlp[key] = credential
-  if (target.captureMessageContent) trace.captureMessageContent = true
-  else if (
+  if (target.captureMessageContent) {
+    if (trace.captureMessageContent === false) {
+      for (const [name, settings] of Object.entries(agents)) {
+        if (name !== app) object(settings).captureMessageContent = false
+      }
+    }
+    trace.captureMessageContent = true
+  } else if (
     Object.keys(agents).every(
       (name) =>
         name === app || object(agents[name]).captureMessageContent === false
@@ -142,23 +161,28 @@ export function mergePilotConfig(
   ) {
     trace.captureMessageContent = false
   }
-  http.enabled = httpOverride ?? (http.enabled === true || next.http.enabled)
-  if (http.enabled) {
-    http.url = url
-    http.headers = routes
-  }
+  http.enabled = httpOverride ?? httpEnabled(http)
   if (http.enabled || Object.hasOwn(routes, key)) routes[key] = credential
   for (const [name, settings] of Object.entries(agents)) {
     const enabled = object(settings).enabled
     if (enabled !== undefined && typeof enabled !== "boolean")
       throw new PilotMergeError("invalid")
-    if (!http.enabled || enabled === false) continue
+    if (enabled === false) continue
     const header = prefix + name
-    const binding = otlp[header]
-    if (routes[header] === undefined) routes[header] = binding
-    const id = project(routes[header])
-    if (binding !== undefined && project(binding) !== id)
-      throw new PilotMergeError("binding")
+    if (otlp[header] === undefined && http.url === url)
+      otlp[header] = routes[header]
+    try {
+      const id = project(otlp[header])
+      if (!http.enabled) continue
+      routes[header] ??= otlp[header]
+      if (project(routes[header]) !== id) throw new PilotMergeError("binding")
+    } catch {
+      throw new PilotMergeError("binding", name)
+    }
+  }
+  if (http.enabled) {
+    http.url = url
+    http.headers = routes
   }
   const changed = before !== JSON.stringify(root)
   return {

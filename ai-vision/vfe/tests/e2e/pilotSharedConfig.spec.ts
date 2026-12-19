@@ -62,6 +62,7 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   page,
 }) => {
   await prepare(page)
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
   const activeAgents = [
     {
       id: 1,
@@ -236,10 +237,10 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   const existing = {
     agents: {
       opencode: { enabled: true },
-      codex: { enabled: true, captureMessageContent: true },
     },
     http: { enabled: true },
     otlpTrace: {
+      captureMessageContent: false,
       headers: {
         "X-AIVision-Pilot-opencode": `Basic ${Buffer.from(`${opencodeUuid}:key`).toString("base64")}`,
       },
@@ -260,7 +261,6 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   const preview = guide.locator("pre code").filter({ hasText: '"opencode"' })
   await expect(preview).toBeHidden()
   await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
-  const result = JSON.parse(await preview.innerText())
   const http = guide.getByRole("checkbox", {
     name: text("pilotOnboarding.supplementalHttp"),
   })
@@ -268,17 +268,32 @@ test("a shared Pilot configuration keeps other applications when one app is remo
     name: new RegExp(text("pilotOnboarding.codex.captureContent")),
   })
   await expect(http).toBeChecked()
-  await expect(capture).toBeChecked()
+  await expect(capture).not.toBeChecked()
+  await capture.check()
+  const result = JSON.parse(await preview.innerText())
+  expect(result.agents.codex.captureMessageContent).toBe(true)
+  expect(result.otlpTrace.captureMessageContent).toBe(true)
+  expect(result.agents.opencode).toEqual({
+    enabled: true,
+    captureMessageContent: false,
+  })
   await http.uncheck()
   await capture.uncheck()
   const disabled = JSON.parse(await preview.innerText())
   expect(disabled.http.enabled).toBe(false)
   expect(disabled.agents.codex.captureMessageContent).toBe(false)
   expect(disabled.agents.opencode).toEqual(existing.agents.opencode)
-  await http.check()
-  await capture.check()
+  await guide.locator('input[type="file"]').setInputFiles({
+    name: "second.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(result)),
+  })
+  await expect(guide.getByText("second.json")).toBeVisible()
+  await expect(http).toBeChecked()
+  await expect(capture).toBeChecked()
+  await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  await expect(preview).toBeVisible()
   expect(JSON.parse(await preview.innerText())).toEqual(result)
-  expect(result.agents.opencode).toEqual(existing.agents.opencode)
   expect(result.http.headers).toEqual({
     ...existing.otlpTrace.headers,
     "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${codexUuid}:${spaceKey}`).toString("base64")}`,
@@ -289,6 +304,9 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   })
   await copy.click()
   await expect(guide).toContainText(text("common.copied"))
+  expect(
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  ).toEqual(result)
   const oldBinding = `Basic ${Buffer.from(`${kimiUuid}:previous`).toString("base64")}`
   const previous = structuredClone(result)
   previous.http.headers["X-AIVision-Pilot-codex"] = oldBinding

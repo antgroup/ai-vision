@@ -28,6 +28,7 @@ function preview(
   } catch (failure) {
     return {
       error: failure instanceof PilotMergeError ? failure.message : "invalid",
+      affectedApp: failure instanceof PilotMergeError ? failure.app : undefined,
     }
   }
 }
@@ -61,7 +62,7 @@ export function PilotLocalMerge({
     platform === "windows"
       ? String.raw`%USERPROFILE%\.loongsuite-pilot\config.json`
       : "~/.loongsuite-pilot/config.json"
-  const { result, error } =
+  const { result, error, affectedApp } =
     source.trim() && config ? preview(source, config, replace, http) : {}
   const hasInput = reading || failed || Boolean(source.trim())
   const output = hasInput ? (result?.output ?? null) : config
@@ -201,6 +202,7 @@ export function PilotLocalMerge({
       ) : (
         error && (
           <p role="alert" className="text-destructive">
+            {affectedApp && <strong>{affectedApp}: </strong>}
             {t(`pilotMerge.${error}`)}
           </p>
         )
