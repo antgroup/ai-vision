@@ -252,6 +252,16 @@ test("English token units in Chinese balance questions remain measurements", () 
   }
 })
 
+test("combined token counts with or without 和 stay distinct from payments", () => {
+  for (const unit of ["输入输出 Token", "输入和输出 Token"]) {
+    const debit = "这次调用花了几个小时？账户余额扣了多少" + unit + "？"
+    assert.equal(asksCost(debit), false, debit)
+    assert.equal(asksCost(debit + "实际付款是 20 元吗？"), true, unit)
+    assert.equal(asksCost("这次调用花费了多少" + unit + "？"), false, unit)
+    assert.equal(asksCost("这次调用花费了多少个" + unit + "？"), false, unit)
+  }
+})
+
 test("parentheses around a currency keep amounts and billing questions local", () => {
   const duration = "这次调用花了几个小时？"
   for (const unit of ["元", "（元）"]) {
