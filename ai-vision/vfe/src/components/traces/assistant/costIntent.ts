@@ -1,7 +1,7 @@
 // A billing period ("in the last 24 hours") or a billed item ("on input
 // tokens") doesn't say what was spent. Only exempt explicit measurements.
-const spendUnit =
-  "(?:time|hours?|minutes?|seconds?|milliseconds?|ms|(?:(?:input|output|reasoning) )?tokens?)"
+const englishTokens = "(?:(?:input|output|reasoning) )?tokens?"
+const spendUnit = `(?:time|hours?|minutes?|seconds?|milliseconds?|ms|${englishTokens})`
 const measuredSpend = new RegExp(
   [
     `\\bhow (?:long|(?:many|much) ${spendUnit})\\b`,
@@ -18,8 +18,10 @@ const numeral =
 const count = `(?:多长|半|点|这么多|那么多|好多|不少|上[百千万亿]|(?:多少|好几|几|数)[十百千万亿k]?|${numeral.source})多?`
 const leadingCount = new RegExp(`^${count}`, "i")
 const duration = /^(?:时间|多久|(?:个[半多]?)?(?:毫秒|秒|分钟|小时|钟头|星期))/
-const tokenCount =
-  /^(?:[个枚])?(?:输入(?:和输出)?|输出|推理|模型|总|缓存(?:命中|读取|写入)?)?(?:tokens?\b|令牌|词元)/i
+const tokenCount = new RegExp(
+  `^[个枚]?(?:输入(?:和输出)?|输出|推理|模型|总|缓存(?:命中|读取|写入)?)?(?:${englishTokens}\\b|令牌|词元)`,
+  "i"
+)
 const otherCount =
   /^(?:天|个[半多]?月|次|笔|条|元素|元数据|分(?!钱)|[个枚]?(?:百分点|积分|配额|字节|[kmgt]?b\b)|%)/i
 
@@ -35,12 +37,18 @@ const action = `(?:(?<payment>${transfer})|${spending}|${amountQuestion.source})
 const actions = new RegExp(action, "gm")
 const beforeAmount = new RegExp(action + "$")
 const currency = "人民币|[美欧日]元|美金|美分|港币|USD|RMB|CNY"
+const currencyUnit = `${currency}|[个块分角毛]?钱(?!包)|[元块毛角]`
 const amounts = new RegExp(
-  `(?:([¥$]|${currency})\\s*)?(${count})(?:\\s*(${currency}|[个块分角毛]?钱(?!包)|[元块毛角]))?`,
+  `(?:([¥$]|${currency})\\s*)?(${count})` +
+    `(?:\\s*(?:(${currencyUnit})|\\(\\s*(${currencyUnit})\\s*\\)))?`,
   "gi"
 )
 
-// A unit may be part of a longer non-monetary word (二元组, 两块 GPU).
+// 个 alone cannot distinguish 个钱 from 个字符. 元 and 块 can also start
+// non-monetary units such as 二元组 and 两块 GPU.
+const countedNoun =
+  /^(?:个(?:字符|商品)|元(?:素|数据|组|特征|索引|运算|分类|表达式)|块(?:[a-z]|磁盘|显卡|硬盘|显存|内存))/i
+
 // Bare 元 or 块 needs a price context when it could mean a count.
 function moneyUnit(
   unit: string,
@@ -48,12 +56,8 @@ function moneyUnit(
   after: string,
   context: boolean
 ) {
-  if (unit === "元") {
-    if (/^(?:素|数据|组|特征|索引|运算|分类|表达式)/.test(after)) return false
-    return context || !/^[一二三四五六七八九几点]$/.test(count)
-  }
-  if (unit === "块" && /^(?:[a-z]|磁盘|显卡|硬盘|显存|内存)/i.test(after))
-    return false
+  if (countedNoun.test(unit + after)) return false
+  if (unit === "元") return context || !/^[一二三四五六七八九几点]$/.test(count)
   return unit.length > 1 || unit === "钱" || context
 }
 
@@ -75,7 +79,8 @@ function standaloneAmount(before: string, unit: string, after: string) {
 }
 
 function isMoney(match: RegExpExecArray, paid: boolean) {
-  const [text, prefix, number, unit] = match
+  const [text, prefix, number, bareUnit, parenthesizedUnit] = match
+  const unit = bareUnit ?? parenthesizedUnit
   if (!prefix && !unit) return false
   const { input, index } = match
   const before = input.slice(input.lastIndexOf("\n", index) + 1, index)
@@ -101,28 +106,37 @@ function asksAmount(action: string, quantity: string, unit: string) {
   )
 }
 
-function isMeasurement(quantity: string, unit: string) {
-  const full = unit.includes("\n") ? compact(unit) : unit
-  if (duration.test(full) || tokenCount.test(full)) return true
-  return !!quantity && otherCount.test(full)
-}
-
 function compact(text: string) {
-  return text.replace(/\s+/g, " ").replace(/(?<![a-z]) | (?!\w)/gi, "")
+  // Keep the boundary in both 多少 Token and 多少 请给出明细.
+  return text.replace(/\s+/g, " ").replace(/(?<![a-z]|多少) /gi, "")
 }
 
-// Only a recognized unit can continue on the next line. In
-// "账户余额扣了多少\n请给出明细", the first line still asks for an amount.
+function followingUnit(suffix: string) {
+  // A unit can span lines or be enclosed in parentheses after NFKC.
+  const rest = suffix.trimStart()
+  const text = rest.includes("\n") ? compact(rest) : rest
+  const end = text.startsWith("(") ? text.indexOf(")") : -1
+  return end > 0 ? text.slice(1, end).trim() : text
+}
+
 function actionIntent(match: RegExpExecArray): SpendIntent {
   const action = match[0]
   const tail = match.input.slice(match.index + action.length).trimStart()
   const quantity = tail.match(leadingCount)?.[0] ?? ""
-  const unit = tail.slice(quantity.length)
-  if (isMeasurement(quantity, unit)) return "measurement"
+  const suffix = tail.slice(quantity.length)
+  const unit = followingUnit(suffix)
+  if (duration.test(unit) || tokenCount.test(unit)) return "measurement"
+  if (quantity && otherCount.test(unit)) return "measurement"
   if (/^钱(?!包)/.test(unit)) return "cost"
-  if (match.groups?.debit && !account.test(match.input)) return "unknown"
-  const line = unit.split("\n", 1)[0]
-  return asksAmount(action, quantity, line) ? "cost" : "unknown"
+  if (match.groups?.debit) {
+    if (!account.test(match.input)) return "unknown"
+    // A balance deduction asks for money unless the unit identifies a count.
+    if (quantity === "多少")
+      return countedNoun.test(unit) ? "measurement" : "cost"
+  }
+  // Only a recognized unit can continue an amount question across whitespace.
+  const attached = suffix.split(/\s/, 1)[0]
+  return asksAmount(action, quantity, attached) ? "cost" : "unknown"
 }
 
 // A bare verb in a field name such as 支付接口 is not a payment.

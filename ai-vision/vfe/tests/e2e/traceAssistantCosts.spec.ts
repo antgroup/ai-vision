@@ -497,17 +497,26 @@ async function traceCostAssistant(page: Page, pricing: boolean) {
 const chargeQuestions = [
   "这次调用花了几个小时，账户余额扣了 20 元吗？",
   "这次调用花了几个小时？账户余额扣了 20 元吗？",
+  "这次调用花了几个小时？账户余额扣了 20（元）吗？",
   "这次调用花了几个小时，账户余额扣了两块五吗？",
   "这次调用花了几个小时，总共两块五吗？",
   "这次调用花了几个小时，账户余额扣了一元后还剩多少？",
   "这次调用花了几个小时，这 20 块是从账户余额扣的吗？",
   "这次调用花了几个小时？账户余额扣了多少\n请给出明细",
+  "这次调用花了几个小时？账户余额扣了多少 请给出明细",
+  "这次调用花了几个小时？账户余额扣了多少元？",
+  "这次调用花了几个小时？账户余额扣了多少（元）？",
+  "这次调用花了多少个 Token？总共花了多少 请给出明细",
 ]
+const tokenFollowUp = "这次调用花了几个小时？账户余额扣了多少 Token 请给出明细"
+const inputTokens = "这次调用花了几小时？余额扣了多少 input tokens？"
 const tokenQuestions = [
   "这次调用花了几小时？余额扣了多少 Token？",
   "这次调用花了几小时？余额扣了多少Token？",
   "这次调用花了几小时？余额扣了多少个 Token？",
   "这次调用花了几小时？余额扣了多少\nToken？",
+  tokenFollowUp,
+  inputTokens,
 ]
 
 for (const pricing of [true, false]) {
@@ -561,6 +570,8 @@ for (const pricing of [true, false]) {
 for (const [question, includeCost] of [
   ...chargeQuestions.map((q) => [q, true] as const),
   [tokenQuestions[0], false] as const,
+  [tokenFollowUp, false] as const,
+  [inputTokens, false] as const,
 ]) {
   test(`confirmed November range uses include_cost=${includeCost}: ${question}`, async ({
     page,

@@ -234,16 +234,40 @@ test("code references, business fields and non-monetary deductions stay ordinary
   }
 })
 
+test("a follow-up preserves a separate billing question or token count", () => {
+  const debit = "这次调用花了几个小时？账户余额扣了多少"
+  const total = "这次调用花了多少个 Token？总共花了多少"
+  for (const separator of ["\n", "\r\n", " "]) {
+    assert.equal(asksCost(debit + separator + "请给出明细"), true)
+    assert.equal(asksCost(debit + separator + "Token 请给出明细"), false)
+    assert.equal(asksCost(total + separator + "请给出明细"), true)
+  }
+})
+
+test("English token units in Chinese balance questions remain measurements", () => {
+  for (const unit of ["input tokens", "output tokens", "reasoning tokens"]) {
+    const question = "这次调用花了几小时？余额扣了多少 " + unit
+    assert.equal(asksCost(question + "？"), false, unit)
+    assert.equal(asksCost(question + " 请给出明细"), false, unit)
+  }
+})
+
+test("parentheses around a currency keep amounts and billing questions local", () => {
+  const duration = "这次调用花了几个小时？"
+  for (const unit of ["元", "（元）"]) {
+    assert.equal(asksCost(duration + "账户余额扣了多少" + unit + "？"), true)
+    assert.equal(asksCost(duration + "总共花了多少" + unit + "？"), true)
+    assert.equal(asksCost(duration + "总共花了 20" + unit + "吗？"), true)
+  }
+})
+
 test("a line break ends a billing question unless the measurement continues", () => {
   for (const newline of ["\n", "\r\n"]) {
     const debit = "这次调用花了几个小时？账户余额扣了多少" + newline
-    assert.equal(asksCost(debit + "请给出明细"), true)
     assert.equal(asksCost(debit + "Token？"), false)
     assert.equal(asksCost(debit + "个输入 Token？"), false)
     assert.equal(asksCost("这次调用花费了" + newline + "几个小时？"), false)
     assert.equal(asksCost(debit + "元？"), true)
-    const total = "这次调用花了多少个 Token？总共花了多少" + newline
-    assert.equal(asksCost(total + "请给出明细"), true)
   }
 })
 
@@ -636,6 +660,10 @@ test("trace and session answers cannot borrow a window or a model breakdown", as
       "这条 Trace 花了 20 元，是从账户余额扣的吗？",
       "实际付款，20 元吗？",
       "20 美元是从账户余额扣的吗？",
+      "20（美元）是从账户余额扣的吗？",
+      "这条 Trace 花了几个小时？账户余额扣了 20（美元）吗？",
+      "这次调用花了几个小时？账户余额扣了 20（元）吗？",
+      "这次调用花了几个小时？账户余额扣了 20（块）吗？",
       "实际付款是 20 美元吗？",
       "花了几个小时，20 元是从账户余额扣的吗？",
       "实际付款金额是不是 20 元？",
