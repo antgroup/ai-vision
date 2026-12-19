@@ -1,0 +1,65 @@
+ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
+  s_68f3f4759d36d1::t_b781417eaeb03a 53-54,61-95,97-99,107-108
+ai-vision/vfe/package.json
+  s_68f3f4759d36d1::t_5a9249afe3cab0 14,17
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_68f3f4759d36d1::t_b781417eaeb03a 2526-2531
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_68f3f4759d36d1::t_5a9249afe3cab0 2505-2510
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  s_68f3f4759d36d1::t_802c6ba409c056 45-46
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_exact_content_trace.py
+  s_68f3f4759d36d1::t_802c6ba409c056 118-129
+docs/deployment/en/trace-read-model.md
+  s_68f3f4759d36d1::t_b781417eaeb03a 84,89
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  s_68f3f4759d36d1::t_b781417eaeb03a 12-16,723-1458
+docs/deployment/zh-CN/trace-read-model.md
+  s_68f3f4759d36d1::t_b781417eaeb03a 84,89
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_68f3f4759d36d1::t_5a9249afe3cab0 2518-2523
+ai-vision/vfe/src/pages/settings/UnifiedKeysSection.tsx
+  s_68f3f4759d36d1::t_5a9249afe3cab0 5-13,97-100,209-233,411-424,676-715
+  s_68f3f4759d36d1::t_4d52130efb89a4 716-719
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_c5ea5b6bfe223a 539-546
+  s_68f3f4759d36d1::t_b781417eaeb03a 515,558-567,585,587,593,601
+ai-vision/aivision-py-be/apps/core/views/share.py
+  s_68f3f4759d36d1::t_b781417eaeb03a 110
+ai-vision/vfe/tests/settingsCredentialsDom.test.ts
+  s_68f3f4759d36d1::t_5a9249afe3cab0 1-376
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_68f3f4759d36d1::t_b781417eaeb03a 522
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_68f3f4759d36d1::t_802c6ba409c056 83
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/pagination.py
+  s_68f3f4759d36d1::t_b781417eaeb03a 8,26,30-31,63,136-138,171,189-191,221-225,243,246-252,254-255,258-259,268-501
+  s_68f3f4759d36d1::t_802c6ba409c056 14,18,22-23
+ai-vision/vfe/src/components/traces-otel/api.ts
+  s_68f3f4759d36d1::t_b781417eaeb03a 69
+ai-vision/aivision-py-be/apps/core/tests/test_shared_native_session.py
+  s_68f3f4759d36d1::t_b781417eaeb03a 129
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/content_trace.py
+  s_68f3f4759d36d1::t_802c6ba409c056 29-31,147
+  s_68f3f4759d36d1::t_c5ea5b6bfe223a 10-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "17a9392734fd1589f0beab2f59598c1c47b8d61c",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_802c6ba409c056": 1012,
+    "t_c5ea5b6bfe223a": 1012
+  }
+}

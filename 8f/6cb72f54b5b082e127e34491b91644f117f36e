@@ -1,0 +1,86 @@
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_e5225aa329b3fd::t_0932cf4e328d7b 2702
+ai-vision/agent-plugins/agents.json
+  s_e5225aa329b3fd::t_d1355cca06aee2 101
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_e5225aa329b3fd::t_98480bca2b0447 258-264,266-268,270-273,278-279,285-287
+  s_e5225aa329b3fd::t_0932cf4e328d7b 21,100,134-139,265,269,274-277,280-284,288
+  s_e5225aa329b3fd::t_3c0b2fa7dcdd6d 306-307
+  s_e5225aa329b3fd::t_eefa025d7c5dad 289-290
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_e5225aa329b3fd::t_e3f1fbc0cea5ac 2719
+ai-vision/agent-plugins/minimax-code/run.mjs
+  s_e5225aa329b3fd::t_0f1852a1533281 14,100-107
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_e5225aa329b3fd::t_98480bca2b0447 1130-1133,1290-1293,1413-1416
+  s_e5225aa329b3fd::t_96463de06bd83a 1491-1492,1494-1496
+  s_e5225aa329b3fd::t_d1355cca06aee2 79,1480,1483,1486
+aivision-cli/README.md
+  s_e5225aa329b3fd::t_5721098fbf9008 95-97
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_e5225aa329b3fd::t_0932cf4e328d7b 660-662
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_e5225aa329b3fd::t_e3f1fbc0cea5ac 2719
+ai-vision/vfe/src/agents/registry/capabilities.ts
+  s_e5225aa329b3fd::t_d1355cca06aee2 18-22,26-27,37
+  s_e5225aa329b3fd::t_3c0b2fa7dcdd6d 6-7,23-25
+ai-vision/agent-plugins/minimax-code/miniapp/node/binding.mjs
+  s_e5225aa329b3fd::t_c8e5faaf4b8953 135-145,169,187
+ai-vision/agent-plugins/scripts/tests/test_onboarding_status.py
+  s_e5225aa329b3fd::t_629ea4ecfe2aca 32
+  s_e5225aa329b3fd::t_eb9d2febd7c037 7,19-31,33-55
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_e5225aa329b3fd::t_d1355cca06aee2 55,60,92,102,221-222
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_5721098fbf9008 33-39
+  s_e5225aa329b3fd::t_ff1f203a18f776 72-73
+ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
+  s_e5225aa329b3fd::t_1d782c054a15d0 100,118-119,121,125-135
+  s_e5225aa329b3fd::t_3a1759d73187c3 110-114,120
+  s_e5225aa329b3fd::t_27738e3300eec9 122-123,136-139
+ai-vision/agent-plugins/minimax-code/tests/run.test.mjs
+  s_e5225aa329b3fd::t_e35be138f9ea31 101-110,112-113,115-118
+  s_e5225aa329b3fd::t_dc8a4f7127bb88 35,46,51,66,69,73-89,93-95,97-100,111,114,119-121
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_e5225aa329b3fd::t_d1355cca06aee2 102,155-159
+  s_e5225aa329b3fd::t_6d034afcb2f2b0 160
+aivision-cli/internal/cli/agent.go
+  s_e5225aa329b3fd::t_c189f6bf247619 24,160-162,168-174
+  s_e5225aa329b3fd::t_4348a3ed4c0c87 52
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_e5225aa329b3fd::t_8d81eb44c9b442 178-184
+ai-vision/agent-plugins/minimax-code/tests/test_windows_minimax_console.py
+  s_e5225aa329b3fd::t_f71061e5e3ff12 106-107,118,133-134,154,192-209
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py
+  s_e5225aa329b3fd::t_86e011eca24fe5 186,196-207,278,280
+  s_e5225aa329b3fd::t_00bd18c08752b9 244-245,249,258,262-265
+ai-vision/vfe/src/components/agents/AgentCard.tsx
+  s_e5225aa329b3fd::t_d1355cca06aee2 22
+  s_e5225aa329b3fd::t_98480bca2b0447 206-221
+ai-vision/agent-plugins/scripts/connect
+  s_e5225aa329b3fd::t_09b27bf91771c0 738,740,744-745,750-755,761-773,775,1080-1084,1291
+  s_e5225aa329b3fd::t_a2936db5b858d3 466,468,739,741,756-760,1292
+  s_e5225aa329b3fd::t_27738e3300eec9 1103-1107,1262-1271
+  s_e5225aa329b3fd::t_fc090a108df877 530,548-553,906-914,919-924,1142,1260-1261
+ai-vision/agent-plugins/minimax-code/tests/desktop.test.mjs
+  s_e5225aa329b3fd::t_10b60479a1590a 3,22-23,199-215
+  s_e5225aa329b3fd::t_f26a01eba200f7 216-217
+ai-vision/aivision-py-be/apps/core/tests/test_third_party_onboarding.py
+  s_e5225aa329b3fd::t_0932cf4e328d7b 312-313,323-324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8f6cb72f54b5b082e127e34491b91644f117f36e",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+deploy/blueprints/aivision-source.yaml
+  s_22b6624d4aca96::t_5aaaa301a018db 425
+aivision-cli/deploy/assets-manifest.json
+  s_22b6624d4aca96::t_785196ae81616a 5
+aivision-cli/blueprints/aivision-source.yaml
+  s_22b6624d4aca96::t_785196ae81616a 425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "93c8d710abec2c40308525a130955de3b64fb747",
+  "prompts": {},
+  "sessions": {
+    "s_22b6624d4aca96": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25450-a572-7ae0-8fcd-5bc234d801a5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

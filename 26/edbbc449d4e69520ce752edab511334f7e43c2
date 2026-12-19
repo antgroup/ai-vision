@@ -1,0 +1,27 @@
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_28c4d7a852f39f::t_4a77e15c09c06c 813-828
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_28c4d7a852f39f::t_c7151a87b78d9f 91-94,115-121
+  s_28c4d7a852f39f::t_35be8432803edf 25-26,201-205,207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "26edbbc449d4e69520ce752edab511334f7e43c2",
+  "prompts": {},
+  "sessions": {
+    "s_28c4d7a852f39f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-0892-7cf2-958e-d6323d4bfc9e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_35be8432803edf": 6,
+    "t_4a77e15c09c06c": 6,
+    "t_c7151a87b78d9f": 6
+  }
+}

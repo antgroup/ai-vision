@@ -1,0 +1,25 @@
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_44442941f48271::t_b07e41affc8586 82-86
+ai-vision/aivision-py-be/apps/core/migrations/0053_merge_pilot_and_telemetry_import.py
+  s_44442941f48271::t_af7ec76b13a54f 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5f6c77d2f6225b75b0063e2d760634b0510ca162",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_af7ec76b13a54f": 5,
+    "t_b07e41affc8586": 6
+  }
+}

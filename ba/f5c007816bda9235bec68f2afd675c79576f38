@@ -1,0 +1,48 @@
+ai-vision/vfe/src/agents/traces/TraceListFilters.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 200-205
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_574776b8ef8b20::t_c527d7ae31b7e2 1288
+ai-vision/vfe/src/components/diagnose/diagnoser/ManagementFields.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 4-11,81-82,84,89-91,105-106,123-133,135-143,147-151,153-157,164-168,176,185-189,194-209,215,240-241,252,284,286,302-308,320,322-353,358-372
+  s_574776b8ef8b20::t_69ce2c1aab8d02 3,373
+ai-vision/vfe/src/index.css
+  s_574776b8ef8b20::t_c527d7ae31b7e2 419-440
+ai-vision/vfe/tests/e2e/personalBuiltinDiagnoser.spec.ts
+  s_574776b8ef8b20::t_c527d7ae31b7e2 83-86,111,200-203,663-675,687,721,826,855-865,1001,1020-1033,1035-1037,1039-1050,1104-1114,1116-1117,1119-1124,1126-1127,1168-1176,1178-1188
+ai-vision/vfe/src/pages/diagnose/DiagnoserPage.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 59,532,688,693-699
+ai-vision/vfe/src/components/diagnose/diagnoser/DiagnoserCard.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 1,3,12,20,31,175-187
+ai-vision/vfe/src/components/diagnose/diagnoser/DiagnoserStatusMenu.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 2-3,5,7-13,15,17-28,30,39-40,42,51-52,54-55,58-66,68-107
+ai-vision/vfe/src/pages/onboarding/OnboardingPageTemplate.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 362-368,392-393,395-400
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_574776b8ef8b20::t_c527d7ae31b7e2 1296
+ai-vision/vfe/src/features/model-connections/ModelConnectionSelect.tsx
+  s_574776b8ef8b20::t_c527d7ae31b7e2 42-47
+ai-vision/vfe/src/features/model-connections/ModelConnectionForm.tsx
+  s_574776b8ef8b20::t_6391ed55dc0830 399-403
+  s_574776b8ef8b20::t_c527d7ae31b7e2 391-392,394
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_574776b8ef8b20::t_c527d7ae31b7e2 1275
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "baf5c007816bda9235bec68f2afd675c79576f38",
+  "prompts": {},
+  "sessions": {
+    "s_574776b8ef8b20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2693a-b7a6-7c42-a4d8-2fc8cfc58fcc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c527d7ae31b7e2": 1
+  }
+}

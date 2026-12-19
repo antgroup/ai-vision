@@ -1,0 +1,138 @@
+docs/deployment/zh-CN/trace-read-model.md
+  s_7a9926dd12ea45::t_574c5fc36f56d8 42-46,133
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_7a9926dd12ea45::t_071ee12d159f3d 4686-4687,4689-4690
+  s_7a9926dd12ea45::t_5d704874a61462 4688
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  s_7a9926dd12ea45::t_16fd001d2d1aa5 256,261-262,270,285,306,428-442
+  s_7a9926dd12ea45::t_5f3c71120599df 255,257-260,263-269,272-284,286-305,307-362
+  s_7a9926dd12ea45::t_a04c816afc1bab 271
+  s_7a9926dd12ea45::t_18059b7f3c5aa4 443
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_7a9926dd12ea45::t_071ee12d159f3d 4699-4700,4702-4703
+  s_7a9926dd12ea45::t_5d704874a61462 4701
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py
+  s_7a9926dd12ea45::t_6548a9a6ac8175 7,19,29-30,95,171-173,379,390,395,430-450,503-504,507,520,529,532,535-536,538,541,571,589-606
+  s_7a9926dd12ea45::t_03b56dc3942c89 404-406
+  s_7a9926dd12ea45::t_4dcb5ca8f604fe 35-41,182,251,407
+  s_7a9926dd12ea45::t_803d968ef16104 31,396-397,401-403,415,419-428,460-463
+ai-vision/aivision-py-be/apps/core/management/commands/maintain_trace_read_model.py
+  s_7a9926dd12ea45::t_af0f673314799d 52
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_7a9926dd12ea45::t_071ee12d159f3d 4699-4700,4702-4703
+  s_7a9926dd12ea45::t_5d704874a61462 4701
+ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts
+  s_7a9926dd12ea45::t_86f14bc19f00ac 810-816,821-833,837,839-845,860-865,867-870,872-878,880-883,900-904
+  s_7a9926dd12ea45::t_4ac7bcefaa40d9 265-267
+  s_7a9926dd12ea45::t_213b95f3c0d0b5 223-225,234-236,238-240,260-264,588,616,736-738
+  s_7a9926dd12ea45::t_ae586ff14aed0a 187,871
+  s_7a9926dd12ea45::t_7f169984aec605 78,121-124,220-222,226-233,237,241-255,259,268-282,583-585,673,680-681,724-735,739-740
+  s_7a9926dd12ea45::t_88c59f58cdc59e 742-744,753-766,770-780
+  s_7a9926dd12ea45::t_9f618d7817afb7 87,586,649-651,660-663,667-669,674
+  s_7a9926dd12ea45::t_13a35379d0fc96 806-809,817-820,834-836,838,846-859,866,879,884-899,905-908
+  s_7a9926dd12ea45::t_267e610a96639a 587,589-611,617-648,652-659,664-666,670-672,675-679
+  s_7a9926dd12ea45::t_764159975403e5 745-752,767-769
+  s_7a9926dd12ea45::t_50e79f1a9a5113 741
+  s_7a9926dd12ea45::t_e91794474820d7 140-142,145,161-163,169-171,551-555
+  s_7a9926dd12ea45::t_1622ff9c8f2424 134-139,146-160,164-165,167-168,172-174,256-258,556,612-615
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_7a9926dd12ea45::t_4dcb5ca8f604fe 282-288,296
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_7a9926dd12ea45::t_6548a9a6ac8175 80-81,86-88,92,95-103,131-132,169-171
+  s_7a9926dd12ea45::t_4dcb5ca8f604fe 210-211
+  s_7a9926dd12ea45::t_8f1d3b7e1b913b 82-85,89-91,93-94
+ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts
+  s_7a9926dd12ea45::t_071ee12d159f3d 17,122-123,141
+  s_7a9926dd12ea45::t_213b95f3c0d0b5 94-96
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_7a9926dd12ea45::t_4ac7bcefaa40d9 8-13,197-201,850-856,861-868,877-878,912-913,996-998,1061,1163,1758-1772,1774-1787,1789-1790,1805-1811,1813
+  s_7a9926dd12ea45::t_213b95f3c0d0b5 876
+  s_7a9926dd12ea45::t_0e64b8fb9bade8 235,679,806,857,908-909,1788
+  s_7a9926dd12ea45::t_5d704874a61462 202-203,205,650-651,708,741,797,846,858-860,872,910-911,914,918,1070,1704,1757,1814-1815
+  s_7a9926dd12ea45::t_6122ec0d0cf029 204,206-208,213-216,224-225,233-234,845,1627
+  s_7a9926dd12ea45::t_267e610a96639a 209-212
+  s_7a9926dd12ea45::t_20d116ed387cf6 236
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py
+  s_7a9926dd12ea45::t_c9aeccef71ee74 9,14,76-77,97-112,114-115,120-125,138,140-158
+  s_7a9926dd12ea45::t_96bb24ec19758f 49,59-65,67
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_7a9926dd12ea45::t_4d352f5d77f9d4 226-246
+  s_7a9926dd12ea45::t_21da7cc5d25577 247-264
+ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py
+  s_7a9926dd12ea45::t_4dcb5ca8f604fe 93-100
+  s_7a9926dd12ea45::t_4d352f5d77f9d4 80-92,557-568,581-590,592-602,606-609,679-694
+  s_7a9926dd12ea45::t_03b56dc3942c89 591,603-605
+  s_7a9926dd12ea45::t_6b8aba4d16958a 647-665
+  s_7a9926dd12ea45::t_5fc24465400fd0 610-646,666-678
+  s_7a9926dd12ea45::t_c7650911c9ce20 695
+ai-vision/vfe/src/agents/traces/useTraceListRefresh.ts
+  s_7a9926dd12ea45::t_071ee12d159f3d 108,115
+  s_7a9926dd12ea45::t_6122ec0d0cf029 142-144
+  s_7a9926dd12ea45::t_213b95f3c0d0b5 158-166
+docs/deployment/en/trace-read-model.md
+  s_7a9926dd12ea45::t_574c5fc36f56d8 42-46,133
+docs/testing/trace-list-ux-performance-20261212.md
+  s_7a9926dd12ea45::t_0f8549a35b7ccf 3-81,85-86
+  s_7a9926dd12ea45::t_79fb28a8f5709b 1-2,87-90
+  s_7a9926dd12ea45::t_41ce92abaad854 82-84
+docs/testing/evidence/trace-list-ux-performance-20261212/chromium.txt
+  s_7a9926dd12ea45::t_dd9e8b8e1f373f 1-79
+docs/testing/evidence/trace-list-ux-performance-20261212/measurements.json
+  s_7a9926dd12ea45::t_d5ed9cf67329ba 1-2912
+docs/testing/evidence/trace-list-ux-performance-20261212/sources.json
+  s_7a9926dd12ea45::t_90220bf94739f9 1-19,23-37
+  s_7a9926dd12ea45::t_41ce92abaad854 20-22
+docs/testing/evidence/trace-list-ux-performance-20261212/warm-comparison.json
+  s_7a9926dd12ea45::t_382d9b98d2aa33 1-357
+docs/testing/evidence/trace-list-ux-performance-20261212/clock-regression.txt
+  s_7a9926dd12ea45::t_41ce92abaad854 1-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "19df3f781efa527f6b1daa3fd8a155a7d26c2f45",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03b56dc3942c89": 10,
+    "t_071ee12d159f3d": 1,
+    "t_0e64b8fb9bade8": 1,
+    "t_0f8549a35b7ccf": 10,
+    "t_13a35379d0fc96": 1,
+    "t_16fd001d2d1aa5": 1,
+    "t_213b95f3c0d0b5": 10,
+    "t_21da7cc5d25577": 10,
+    "t_267e610a96639a": 1,
+    "t_4ac7bcefaa40d9": 1,
+    "t_4d352f5d77f9d4": 10,
+    "t_4dcb5ca8f604fe": 10,
+    "t_574c5fc36f56d8": 10,
+    "t_5d704874a61462": 1,
+    "t_5f3c71120599df": 1,
+    "t_5fc24465400fd0": 10,
+    "t_6122ec0d0cf029": 1,
+    "t_6548a9a6ac8175": 10,
+    "t_6b8aba4d16958a": 10,
+    "t_764159975403e5": 1,
+    "t_7f169984aec605": 1,
+    "t_803d968ef16104": 10,
+    "t_86f14bc19f00ac": 1,
+    "t_88c59f58cdc59e": 1,
+    "t_8f1d3b7e1b913b": 1,
+    "t_96bb24ec19758f": 1,
+    "t_9f618d7817afb7": 1,
+    "t_a04c816afc1bab": 1,
+    "t_ae586ff14aed0a": 1,
+    "t_af0f673314799d": 1,
+    "t_c9aeccef71ee74": 1
+  }
+}

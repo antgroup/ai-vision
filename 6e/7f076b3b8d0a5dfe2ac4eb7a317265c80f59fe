@@ -1,0 +1,23 @@
+ai-vision/aivision-py-be/apps/core/tests/test_projection_memory_lifetime.py
+  s_60d6b35c840a77::t_83211f626de20b 202-205
+ai-vision/aivision-py-be/apps/core/tests/test_statistics_projection.py
+  s_60d6b35c840a77::t_1dc65e3cd5f668 55-77
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model_projection.py
+  s_60d6b35c840a77::t_09d0656f61e5cc 25-41,180-181,258-262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6e7f076b3b8d0a5dfe2ac4eb7a317265c80f59fe",
+  "prompts": {},
+  "sessions": {
+    "s_60d6b35c840a77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f80-8a5f-7652-980a-712946a6f798",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+ai-vision/aivision-py-be/apps/core/trace_query/langfuse/provider.py
+  s_68f3f4759d36d1::t_ffdda99cb5ff46 293,301
+ai-vision/aivision-py-be/apps/core/trace_query/content.py
+  s_68f3f4759d36d1::t_39a0b22ffa556b 372,377-378,380
+  s_68f3f4759d36d1::t_b0ed829f41e6fc 278,283,286,289-313,322,361,369-371,373,375
+ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
+  s_68f3f4759d36d1::t_39a0b22ffa556b 168-180,184-191
+  s_68f3f4759d36d1::t_49ad91f9b45eb4 181-183
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_68f3f4759d36d1::t_b0ed829f41e6fc 111,120,126,128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b6a27f54c1a5a740b1e3d64bd8e1f92b2132406f",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

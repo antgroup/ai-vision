@@ -1,0 +1,14 @@
+docs/contributing/finding-opportunities.md
+  h_84b25c2fba2fa1 123-124,128-133,142-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "868fbbde08ca4d561b8d3362faf69b1cb074da9e",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

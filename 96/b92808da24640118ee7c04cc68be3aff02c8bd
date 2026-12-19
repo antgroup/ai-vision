@@ -1,0 +1,49 @@
+ai-vision/vfe/src/components/traces-otel/sessionMessages.ts
+  s_3428f72bd46364::t_63d088cef476ee 127-130
+ai-vision/vfe/src/components/traces-otel/spanContent.ts
+  s_3428f72bd46364::t_863247693241ec 422-424,426
+  s_3428f72bd46364::t_80531d9e556efd 396-413,421,425,466-468,481,488-500,504-511,523,525,527,529,531-533
+ai-vision/vfe/tests/e2e/traceRootProcessReview.spec.ts
+  s_3428f72bd46364::t_c37b5cbbfb8b9b 81-113,239-373,376-389
+  s_3428f72bd46364::t_a9112db41bc967 374-375
+  s_3428f72bd46364::t_7ce04b93d7998b 390
+ai-vision/vfe/src/components/traces-otel/traceProcess.ts
+  s_3428f72bd46364::t_863247693241ec 3,310,857,863-868,870-880
+  s_3428f72bd46364::t_0cf38f7e13efe5 163-167,170-171,173-175,304-309,311-321,326,881-889,891,894
+ai-vision/vfe/tests/traceProcess.test.ts
+  s_3428f72bd46364::t_5064df21d07538 3-6,1718-1772,1774-1776
+  s_3428f72bd46364::t_863247693241ec 1773
+  s_3428f72bd46364::t_9640240af372eb 1777
+ai-vision/vfe/tests/spanContent.test.ts
+  s_3428f72bd46364::t_dd459974b7ab16 9,107-127,509-511,552-572
+  s_3428f72bd46364::t_031026fd5fa68a 573
+ai-vision/vfe/tests/sessionMessages.test.ts
+  s_3428f72bd46364::t_659dfdcdaac39f 226-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "96b92808da24640118ee7c04cc68be3aff02c8bd",
+  "prompts": {},
+  "sessions": {
+    "s_3428f72bd46364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d86-4ec0-79e3-9c00-c0d45efecea4",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0cf38f7e13efe5": 11,
+    "t_5064df21d07538": 11,
+    "t_63d088cef476ee": 11,
+    "t_659dfdcdaac39f": 11,
+    "t_80531d9e556efd": 11,
+    "t_863247693241ec": 11,
+    "t_a9112db41bc967": 11,
+    "t_c37b5cbbfb8b9b": 11,
+    "t_dd459974b7ab16": 11
+  }
+}

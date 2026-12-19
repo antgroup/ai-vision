@@ -1,0 +1,51 @@
+scripts/ci/test_workflow_contracts.py
+  s_3a9cad66530e89::t_e1b03f9f1d736e 130,137-138
+docs/deployment/zh-CN/dev-image-release.md
+  s_3a9cad66530e89::t_670389d1162742 21-23
+  s_3a9cad66530e89::t_8369719818eb3b 13
+.github/workflows/release-images.yml
+  s_3a9cad66530e89::t_7c5ec500d5eed4 10,88,90,112
+scripts/ci/test_native_workflow_scope.py
+  s_3a9cad66530e89::t_b2c8601254cfa0 52,277,282,285,311,327,350-355,367,387-390
+  s_3a9cad66530e89::t_3b720a475a78d3 82-83,338,356-366,370
+.github/workflows/windows-native-performance.yml
+  s_3a9cad66530e89::t_ed6b67269ad774 21
+scripts/ci/README.md
+  s_3a9cad66530e89::t_ed6b67269ad774 160-162
+  s_3a9cad66530e89::t_670389d1162742 159
+ai-vision/agent-plugins/codex/cdxhooks/tests/async_parent_integration.rs
+  s_3a9cad66530e89::t_ed6b67269ad774 1003,1040-1046
+scripts/ci/release_publish.py
+  s_3a9cad66530e89::t_7c5ec500d5eed4 32,463,470-474,484,489
+  s_3a9cad66530e89::t_8369719818eb3b 449
+docs/rfcs/0002-versioning-and-releases.md
+  s_3a9cad66530e89::t_8369719818eb3b 54
+scripts/ci/test_release.py
+  s_3a9cad66530e89::t_e1b03f9f1d736e 1218,1239-1240,1347,1356,1363,1367-1382,1389
+docs/version-info.md
+  s_3a9cad66530e89::t_8369719818eb3b 79
+docs/deployment/en/dev-image-release.md
+  s_3a9cad66530e89::t_8369719818eb3b 13
+  s_3a9cad66530e89::t_670389d1162742 21-23
+scripts/ci/test_candidate_workflow.py
+  s_3a9cad66530e89::t_e1b03f9f1d736e 129
+.github/workflows/native-agent-e2e.yml
+  s_3a9cad66530e89::t_ed6b67269ad774 118,138,168
+  s_3a9cad66530e89::t_7c5ec500d5eed4 112,114,155,166,180,196,285,287,294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c4d331f20bb920cf5c982fe96760c20049041101",
+  "prompts": {},
+  "sessions": {
+    "s_3a9cad66530e89": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f8f-e178-79b3-8919-74d95ded242b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

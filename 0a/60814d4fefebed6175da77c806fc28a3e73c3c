@@ -1,0 +1,67 @@
+ai-vision/aivision-py-be/apps/core/tests/test_canonical_sessions.py
+  s_5409f507a00737::t_49e55dcf4de7af 11,81-200,491-493,499-511,530-533
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_5409f507a00737::t_832cea51b4dc29 506,514-559
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_5409f507a00737::t_7a43eeead60148 290-293
+ai-vision/aivision-py-be/apps/core/trace_query/canonical_sessions.py
+  s_5409f507a00737::t_b28f714ec1279e 108-153,203,215,230-234
+ai-vision/aivision-py-be/apps/core/trace_query/metrics_projection.py
+  s_5409f507a00737::t_67070eb3d3feed 17
+ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
+  s_5409f507a00737::t_f92c8aba63288a 227-256,308-309,314-316
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py
+  s_5409f507a00737::t_642ae93c4aba58 35-36
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_5409f507a00737::t_e704b7d5702f08 32,80-104
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_recovery.py
+  s_5409f507a00737::t_34c6751c39c73c 31
+ai-vision/docs/traces/query-performance-contract.md
+  s_5409f507a00737::t_ef7d142c909ee4 13-15
+ai-vision/vfe/package.json
+  s_5409f507a00737::t_8ac8043f46a4d3 26
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_5409f507a00737::t_4cf387bbd791df 125,156-163,1406-1425,1820-1822,2974-2976,2998-3000,3054-3058,3242-3259
+ai-vision/vfe/src/components/traces-otel/SessionStatusLabel.tsx
+  s_5409f507a00737::t_eeee6b9916d862 4-7,46,53-56,58-77,84-96,98-106,120-122
+ai-vision/vfe/src/components/traces-otel/rootCompletion.ts
+  s_5409f507a00737::t_02cfb3f63e9286 1-342
+ai-vision/vfe/src/components/traces-otel/spanFilters.ts
+  s_5409f507a00737::t_591abc2416c2aa 6,61-78,87,90-92,100-101,104
+ai-vision/vfe/src/components/traces-otel/spanStatus.ts
+  s_5409f507a00737::t_83f076d6adaa18 1-30
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_5409f507a00737::t_c7e9acbce3328e 226-236
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_5409f507a00737::t_bbd1d79c4161a5 4714-4727,5476-5481,5487-5490
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_5409f507a00737::t_a0fa84f2b4db0b 4714-4727,5476-5481,5487-5490
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_5409f507a00737::t_6a248d3bf3fa41 4701-4714,5463-5468,5474-5477
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_5409f507a00737::t_3705f69f790f14 705-707,712-716,723-839
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_5409f507a00737::t_aa13c4680b3584 258-261
+ai-vision/vfe/tests/rootCompletion.test.ts
+  s_5409f507a00737::t_b6ffaf6208a3b6 1-636
+ai-vision/vfe/tests/spanFilters.test.ts
+  s_5409f507a00737::t_82882091ee34cc 215-253
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_5409f507a00737::t_473eec88906a17 34,511-512,537,544-605,617-811
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0a60814d4fefebed6175da77c806fc28a3e73c3c",
+  "prompts": {},
+  "sessions": {
+    "s_5409f507a00737": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a50-e544-7ed0-a4f5-2379c64ab0ef",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

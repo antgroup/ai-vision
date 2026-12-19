@@ -1,0 +1,24 @@
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py
+  s_509f4bcbae7d6b::t_15fb03448f67e8 1-105,123-141,144-161,164-166,169-172
+  s_509f4bcbae7d6b::t_5223849174fe07 106-116,118-122,142-143,162-163,167-168
+  s_509f4bcbae7d6b::t_dd0c7f4bfaf35a 117
+.github/workflows/minimax-code-candidate.yml
+  s_509f4bcbae7d6b::t_9da82fe1cca8cf 105-113,124,126
+  s_509f4bcbae7d6b::t_7050b1b1ed4f9f 1-104,114-123,125,127-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c288ee727c64211ab541887a9f816672e4c1a860",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

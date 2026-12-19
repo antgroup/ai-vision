@@ -1,0 +1,29 @@
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_0b72c3b92eca5d 7,203,425-431,488-489
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_68f3f4759d36d1::t_3ac1cfe1a8de70 3,202,204-207,209
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_68f3f4759d36d1::t_129ab18ec2263f 3-9,1302
+ai-vision/vfe/tests/e2e/traceLabs.fixtures.ts
+  s_68f3f4759d36d1::t_9e089268688bad 32-55
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_68f3f4759d36d1::t_00f8610b3ebc38 54,114
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_68f3f4759d36d1::t_c77c6f28585421 92-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c24ea2884f1bec736b94cfecc0116813722c8c71",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
