@@ -1,0 +1,29 @@
+ai-vision/docs/native-memory-observability.md
+  s_574776b8ef8b20::t_a0b177bf359907 20,28
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_574776b8ef8b20::t_19301f1a121ccd 4057-4063
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_574776b8ef8b20::t_ef72a455e51ce9 4057-4063
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_574776b8ef8b20::t_ee669e55d8fe99 4044-4050
+ai-vision/vfe/src/labs/memory/MemoryPage.tsx
+  s_574776b8ef8b20::t_128aed2ffc39d5 4-11,69-71,127-131,133-134,213-214,216,702-709,742,774,866-911
+ai-vision/vfe/tests/e2e/memoryPowerContextNav.spec.ts
+  s_574776b8ef8b20::t_19ffb9cdcfa614 40,67-89,121,123-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3a29f13e11ab524427d099b20ebbc96f6d0a0d3f",
+  "prompts": {},
+  "sessions": {
+    "s_574776b8ef8b20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2693a-b7a6-7c42-a4d8-2fc8cfc58fcc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
