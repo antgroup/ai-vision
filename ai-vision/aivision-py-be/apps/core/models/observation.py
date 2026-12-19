@@ -3,6 +3,19 @@ from django.db import models
 from .space import Space
 
 
+class PilotHttpReceipt(models.Model):
+    uid = models.CharField(max_length=64, primary_key=True)
+    digest = models.CharField(max_length=64)
+    delivered = models.BooleanField(default=False)
+    partial_unknown = models.BooleanField(default=False)
+    attempt = models.UUIDField(null=True)
+    evidence_pending = models.BooleanField(default=False)
+    lease_until = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "aivision_pilot_http_receipt"
+
+
 class PilotToolEvidence(models.Model):
     fingerprint = models.CharField(primary_key=True, max_length=64)
     value = models.CharField(max_length=256, null=True)
