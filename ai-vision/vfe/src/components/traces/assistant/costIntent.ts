@@ -22,6 +22,10 @@ const tokenCount = new RegExp(
   `^[个枚]?(?:输入(?:和?输出)?|输出|推理|模型|总|缓存(?:命中|读取|写入)?)?(?:${englishTokens}\\b|令牌|词元)`,
   "i"
 )
+// A token unit can qualify a charge (Token 的调用费). Only inspect the
+// adjacent noun, keeping verbs like 耗费 and 费时 out of the fee match.
+const tokenCharge =
+  /^的?(?:金额|款|钱(?!包)|(?:[a-z]+\s*)?\p{Script=Han}{0,3}(?<![免浪耗消])费(?![时力了]|接口|模块))/iu
 const otherCount =
   /^(?:天|个[半多]?月|次|笔|条|元素|元数据|分(?!钱)|[个枚]?(?:百分点|积分|配额|字节|[kmgt]?b\b)|%)/i
 
@@ -116,7 +120,9 @@ function followingUnit(suffix: string) {
   const rest = suffix.trimStart()
   const text = rest.includes("\n") ? compact(rest) : rest
   const end = text.startsWith("(") ? text.indexOf(")") : -1
-  return end > 0 ? text.slice(1, end).trim() : text
+  if (end < 0) return text
+  // Keep any fee noun after the closing parenthesis separate from the unit.
+  return text.slice(1, end).trim() + " " + text.slice(end + 1)
 }
 
 function actionIntent(match: RegExpExecArray): SpendIntent {
@@ -125,7 +131,12 @@ function actionIntent(match: RegExpExecArray): SpendIntent {
   const quantity = tail.match(leadingCount)?.[0] ?? ""
   const suffix = tail.slice(quantity.length)
   const unit = followingUnit(suffix)
-  if (duration.test(unit) || tokenCount.test(unit)) return "measurement"
+  const tokens = unit.match(tokenCount)?.[0]
+  if (tokens)
+    return tokenCharge.test(unit.slice(tokens.length).trimStart())
+      ? "cost"
+      : "measurement"
+  if (duration.test(unit)) return "measurement"
   if (quantity && otherCount.test(unit)) return "measurement"
   if (/^钱(?!包)/.test(unit)) return "cost"
   if (match.groups?.debit) {
