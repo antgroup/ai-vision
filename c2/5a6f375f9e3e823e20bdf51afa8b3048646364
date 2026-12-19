@@ -1,0 +1,63 @@
+ai-vision/vfe/src/pages/about/AboutPage.tsx
+  s_045c954dc08e15::t_ca137733b620ce 92-94
+  s_045c954dc08e15::t_89cb2f41348f20 90-91,95-96,98-99,259-273,278,296,393
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_045c954dc08e15::t_defe5318c64b3b 33,42,44,46,58,62,64,67-71,76
+  s_045c954dc08e15::t_b304c62a805af4 4330-4334,4365-4366
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_045c954dc08e15::t_5a6a8263fd608e 127-131,180,185-187,194-195,229-231,260-262,266,269-275,277,279,282-284,286-288
+  s_045c954dc08e15::t_e0f81d80bd51b2 29-31,40-41,45,54-57,59,65-68,77-78,100,183-184,188,191-193,197-198,226-227,232-233,238,242-246,263-265,267-268,280,289,293-296,325
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_045c954dc08e15::t_defe5318c64b3b 33,42,44,46,58,62,64,67-71,76
+  s_045c954dc08e15::t_75999c1637e651 4317-4321,4352-4353
+scripts/ci/release_publish.py
+  s_045c954dc08e15::t_aa1ff5f568b6ac 1034,1036-1037
+.github/RELEASE_TEMPLATE.md
+  s_045c954dc08e15::t_aa1ff5f568b6ac 23-24,43
+  s_045c954dc08e15::t_4a1b2d5f22e7d6 44
+ai-vision/vfe/tests/versionInfoDom.test.ts
+  s_045c954dc08e15::t_ca137733b620ce 1105-1112,1120-1123,1135-1137,1140-1142,1144-1147
+  s_045c954dc08e15::t_42afb914e06c1a 812,814,1101-1104,1113-1119,1124-1134,1138-1139,1143,1148-1162
+  s_045c954dc08e15::t_ad18a6c28a58f6 1163
+ai-vision/vfe/src/features/version-updates/releaseInfo.ts
+  s_045c954dc08e15::t_89cb2f41348f20 189,211,231
+scripts/ci/test_release.py
+  s_045c954dc08e15::t_144cb5c788abd6 857
+ai-vision/vfe/tests/upgradeVerification.test.ts
+  s_045c954dc08e15::t_efbb26096388ca 1-2,6-8,9-12,115
+  s_045c954dc08e15::t_35a72abaa0b516 13,19,22-23,25-30,58-59,65-70,72-73,75,81-83,102-103,106-108,116
+ai-vision/vfe/src/pages/about/UpgradeGuide.tsx
+  s_045c954dc08e15::t_5a6a8263fd608e 128,142-143,173-176,182-185,337-339,346-348,382-388,402,407-409,425-427,431-433,449,465-470,511-514,516-521,549-551,554-562,570-573,575-580,584-586
+  s_045c954dc08e15::t_ee155b5d6bd05d 381,391-392,395-398,400-401,410-411,413,424,428-430,434,439-443,471,473,510,515,522-526,547-548,552-553,563-564,569,574,581-583,587-588,610
+  s_045c954dc08e15::t_16a8e9338ca246 399,403-406,420-423
+  s_045c954dc08e15::t_08339db658049f 10,21,97,107-114
+  s_045c954dc08e15::t_5411c41a65524c 135-139,186-194,197-200,266,271,277-278,282-283,305,307,332,336
+docs/version-info.md
+  s_045c954dc08e15::t_aa1ff5f568b6ac 32-33,51,53-54,57-61,63-65,70,74-77
+ai-vision/vfe/src/pages/about/upgradeVerification.ts
+  s_045c954dc08e15::t_35a72abaa0b516 24-25
+  s_045c954dc08e15::t_c52a22e113af9c 8-9,16-17,31,35-38
+ai-vision/vfe/package.json
+  s_045c954dc08e15::t_efbb26096388ca 49
+ai-vision/vfe/tests/releaseUpdates.test.ts
+  s_045c954dc08e15::t_42afb914e06c1a 89,130,188
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_045c954dc08e15::t_b304c62a805af4 4330-4334,4365-4366
+  s_045c954dc08e15::t_defe5318c64b3b 33,42,44,46,58,62,64,67-71,76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c25a6f375f9e3e823e20bdf51afa8b3048646364",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

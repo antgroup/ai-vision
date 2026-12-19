@@ -1,0 +1,42 @@
+agentlens/src/agentlens/kernel/runtime.py
+  s_0764602e863f85::t_0ea05b9717e8f7 299
+agentlens/src/agentlens/kernel/master/dispatch_loop.py
+  s_0764602e863f85::t_0ea05b9717e8f7 3,9-11,14-27,62,68-70,74-75,78,93,201
+  s_0764602e863f85::t_ff77ea1f909241 12-13,79,86-92,94-113,115-148,168-174,188,197
+  s_0764602e863f85::t_53423056f80cc3 61,72-73,76-77,80-82
+agentlens/tests/unit/kernel/master/test_dispatch_loop.py
+  s_0764602e863f85::t_1998d3826a527b 1,3-4,7-8,63,66-86,88-89,91-92,94-99,101-117,122,128-140
+  s_0764602e863f85::t_ff77ea1f909241 87,90,93,100,145-147,149-150,170,175,190-193
+  s_0764602e863f85::t_01cb48af851f21 143-144,148,151-169,171-174,176-189,194-221
+  s_0764602e863f85::t_b64b6569714ba2 64-65,118-121,123-127
+  s_0764602e863f85::t_8837b6550a2045 141-142
+agentlens/docs/scheduling.md
+  s_0764602e863f85::t_53423056f80cc3 329
+  s_0764602e863f85::t_0ea05b9717e8f7 327-328
+  s_0764602e863f85::t_d8e8e4e7ccc1c5 181,190,195,203-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cd15f7544b165e5a171ef8c8022a0d36709ba04a",
+  "prompts": {},
+  "sessions": {
+    "s_0764602e863f85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f4-9255-72f3-8a3e-91074446213f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01cb48af851f21": 2,
+    "t_0ea05b9717e8f7": 1,
+    "t_1998d3826a527b": 1,
+    "t_53423056f80cc3": 1,
+    "t_b64b6569714ba2": 1,
+    "t_ebf5ad598ffba5": 1,
+    "t_ff77ea1f909241": 2
+  }
+}

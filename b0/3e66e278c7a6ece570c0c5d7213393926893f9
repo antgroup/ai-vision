@@ -1,0 +1,25 @@
+ai-vision/vfe/tests/e2e/traceRootProcessReview.spec.ts
+  s_3428f72bd46364::t_d7348ab9c973b7 208-224,230-232,248-249,252-253,259-260
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_3428f72bd46364::t_c9dee44a0930fc 1205,1809
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b03e66e278c7a6ece570c0c5d7213393926893f9",
+  "prompts": {},
+  "sessions": {
+    "s_3428f72bd46364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d86-4ec0-79e3-9c00-c0d45efecea4",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c9dee44a0930fc": 7,
+    "t_d7348ab9c973b7": 7
+  }
+}

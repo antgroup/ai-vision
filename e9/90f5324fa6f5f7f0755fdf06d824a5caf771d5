@@ -1,0 +1,74 @@
+docs/testing/evidence/trace-list-filter-performance-20261212/content-classification-red.log
+  s_7a9926dd12ea45::t_53f0130d7aaae0 3-8,10-15,17-22,24-29,31-36,38-43,45-50,52-56
+  s_7a9926dd12ea45::t_7f68567768c097 1-2,9,16,23,30,37,44,51,57-59
+docs/testing/evidence/trace-list-filter-performance-20261212/backend-seekdb-full.log
+  s_7a9926dd12ea45::t_7f68567768c097 1-16,18,20-1456
+  s_7a9926dd12ea45::t_53f0130d7aaae0 17,19
+docs/testing/evidence/trace-list-filter-performance-20261212/signoz-go-tests.log
+  s_7a9926dd12ea45::t_7f68567768c097 1-4
+docs/testing/evidence/trace-list-filter-performance-20261212/filter-16-confirmation.log
+  s_7a9926dd12ea45::t_53f0130d7aaae0 141
+  s_7a9926dd12ea45::t_dc043ccc7d3abb 1-140,142-145
+ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts
+  s_7a9926dd12ea45::t_8eca4661d907ff 16-20,93,97-99,207-260,263-321
+  s_7a9926dd12ea45::t_92458a693a4d25 261-262
+  s_7a9926dd12ea45::t_1f2ff84b30dbba 322
+docs/testing/evidence/trace-list-filter-performance-20261212/ci-targeted.log
+  s_7a9926dd12ea45::t_7f68567768c097 1-44
+docs/testing/evidence/trace-list-filter-performance-20261212/filter-canonical-validation.log
+  s_7a9926dd12ea45::t_dc043ccc7d3abb 1,8-11,22
+  s_7a9926dd12ea45::t_7f68567768c097 2-7,12-21
+docs/testing/trace-list-capacity-20261211.md
+  s_7a9926dd12ea45::t_14a6a156d42a1f 5-6,84
+docs/testing/evidence/trace-list-filter-performance-20261212/stress.log
+  s_7a9926dd12ea45::t_a40c040ec3a7b5 1-168,170-173
+  s_7a9926dd12ea45::t_53f0130d7aaae0 169
+docs/testing/trace-list-filter-performance-20261212.md
+  s_7a9926dd12ea45::t_51e2e8146787b2 47
+  s_7a9926dd12ea45::t_53f0130d7aaae0 19
+  s_7a9926dd12ea45::t_a40c040ec3a7b5 43-46,48-90
+  s_7a9926dd12ea45::t_dc043ccc7d3abb 33,35,37-38,41
+  s_7a9926dd12ea45::t_5b8b261762c719 1-18,20-32,34,36,39-40,42,91-104
+docs/testing/evidence/trace-list-filter-performance-20261212/browser.log
+  s_7a9926dd12ea45::t_7f68567768c097 1-25
+docs/testing/evidence/trace-list-filter-performance-20261212/initial-harness-validation.log
+  s_7a9926dd12ea45::t_53f0130d7aaae0 77-82
+  s_7a9926dd12ea45::t_7f68567768c097 1-76,83-86
+docs/testing/evidence/trace-list-filter-performance-20261212/review.md
+  s_7a9926dd12ea45::t_14a6a156d42a1f 1-25
+docs/testing/evidence/trace-list-filter-performance-20261212/metrics.json
+  s_7a9926dd12ea45::t_a40c040ec3a7b5 1-2494
+docs/testing/evidence/trace-list-filter-performance-20261212/signoz-lint-comparison.json
+  s_7a9926dd12ea45::t_7f68567768c097 1-9
+docs/testing/evidence/trace-list-filter-performance-20261212/content-classification-green.log
+  s_7a9926dd12ea45::t_7f68567768c097 1
+docs/testing/evidence/trace-list-filter-performance-20261212/source-manifest.json
+  s_7a9926dd12ea45::t_a40c040ec3a7b5 1-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e990f5324fa6f5f7f0755fdf06d824a5caf771d5",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_14a6a156d42a1f": 9,
+    "t_51e2e8146787b2": 9,
+    "t_53f0130d7aaae0": 9,
+    "t_5b8b261762c719": 9,
+    "t_7f68567768c097": 9,
+    "t_8eca4661d907ff": 2,
+    "t_92458a693a4d25": 2,
+    "t_a40c040ec3a7b5": 9,
+    "t_dc043ccc7d3abb": 9
+  }
+}

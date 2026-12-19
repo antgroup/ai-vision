@@ -1,0 +1,33 @@
+aivision-cli/README.md
+  s_045c954dc08e15::t_3f63f2133f2c93 70-82,443,845-846,852-868,871,874-881,935-936
+deploy/tests/release_upgrade_smoke.py
+  s_045c954dc08e15::t_3f63f2133f2c93 14,139
+aivision-cli/internal/cli/install-prepared-cli.sh
+  s_045c954dc08e15::t_3f63f2133f2c93 11,15,24-39,41-56,69,73
+aivision-cli/internal/cli/release.go
+  s_045c954dc08e15::t_3f63f2133f2c93 19,54,117-120,185-186,189-204
+aivision-cli/internal/cli/release_vars.go
+  s_045c954dc08e15::t_3f63f2133f2c93 6,27-28,40,44-49,51,55-60,62,94-95,98-99
+deploy/tests/seekdb_deploy_smoke.py
+  s_045c954dc08e15::t_3f63f2133f2c93 118-123,901
+deploy/tests/test_release_upgrade_smoke.py
+  s_045c954dc08e15::t_3f63f2133f2c93 1-47
+aivision-cli/internal/cli/release_test.go
+  s_045c954dc08e15::t_3f63f2133f2c93 23,69-70,86-91,112-119,138,214,227,233-262,304-323,344-355
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6e6ba88838e394c60e8aebd50d05264b4fe15238",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

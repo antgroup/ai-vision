@@ -1,0 +1,25 @@
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_5409f507a00737::t_29562a2c285066 709,737
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_5409f507a00737::t_bd8436f12c133e 1061-1062,1326
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "eac695b31500469f14af1671c5b02b5b1e29dc27",
+  "prompts": {},
+  "sessions": {
+    "s_5409f507a00737": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a50-e544-7ed0-a4f5-2379c64ab0ef",
+        "model": "coteam/glm-5.3"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_29562a2c285066": 47,
+    "t_bd8436f12c133e": 47
+  }
+}
