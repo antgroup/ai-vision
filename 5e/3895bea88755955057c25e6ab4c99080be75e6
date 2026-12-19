@@ -1,0 +1,26 @@
+ai-vision/aivision-py-be/apps/core/tests/test_third_party_onboarding.py
+  s_a1024c59a48ffe::t_af1776933d5e41 69,149,151-157,160,163
+  s_a1024c59a48ffe::t_e8d839bd855777 14,18,21,57-68,70-85
+ai-vision/aivision-py-be/apps/core/services/pilot_catalog.py
+  s_a1024c59a48ffe::t_af1776933d5e41 38-39,74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5e3895bea88755955057c25e6ab4c99080be75e6",
+  "prompts": {},
+  "sessions": {
+    "s_a1024c59a48ffe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c7c-71f1-72d3-891c-9c6c6ea99218",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_af1776933d5e41": 1,
+    "t_e8d839bd855777": 3
+  }
+}

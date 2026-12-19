@@ -1,0 +1,34 @@
+ai-vision/aivision-py-be/apps/core/services/pilot_evidence.py
+  s_6b58982c112b22::t_fb5c40de415508 18,111,127-132,136,147-151,169-171,174,181,195-208,210-238
+  s_6b58982c112b22::t_6ab661956e800a 116,192,209
+  s_6b58982c112b22::t_098cb3c490d1b2 239
+ai-vision/aivision-py-be/apps/core/views/labs_memory.py
+  s_6b58982c112b22::t_ba45e7e32e434e 22-25,400,417-421,523-527,541-542,544-549,1028,1033
+  s_6b58982c112b22::t_6ab661956e800a 539
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_semantics.py
+  s_6b58982c112b22::t_6ab661956e800a 654,691-692
+  s_6b58982c112b22::t_18089641060383 8,10,17-22,651-653,655-690,693-726
+  s_6b58982c112b22::t_e0eafe17625115 727
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bd0686d2cd43540b51c97e2ac8495c7fb3516d10",
+  "prompts": {},
+  "sessions": {
+    "s_6b58982c112b22": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28743-9df7-7503-9cd8-746d604da4cf",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18089641060383": 9,
+    "t_6ab661956e800a": 9,
+    "t_ba45e7e32e434e": 9,
+    "t_fb5c40de415508": 9
+  }
+}
