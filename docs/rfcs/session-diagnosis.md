@@ -12,7 +12,8 @@ decision_record: null
 
 **Decision requested.** Should AgentLens treat a snapshot of one Session as one diagnostic
 sample, with evidence from multiple Traces? This draft proposes a first check for Coding
-Agents that asks whether a failed test passed in a later turn.
+Agents that asks whether a failed test passed in a later turn. It proposes manual runs
+first, then opt-in online diagnosis. Both use the same evidence and verdict rules.
 [Tracking issue #427](https://github.com/antgroup/ai-vision/issues/427)
 
 ## Problem and goals
@@ -53,12 +54,18 @@ corresponding Trace and, where available, the exact Span. Keep the original turn
 when the current view changes. Distinguish the saved result from the live Session.
 **Run again** takes a fresh snapshot and uses the current saved definition.
 
+With **Automatic diagnosis** enabled, show when the Session will next be checked and why.
+If the developer resumes work, label the last report **Through turn 2** while waiting for
+turn 3. History shows each evaluated snapshot, its trigger, cutoff, rule version and any
+change in verdict. A pause alone cannot establish that the developer finished the task.
+
 ### What changes in the existing pipeline
 
 | Component | Reuse | Add or change |
 | --- | --- | --- |
 | AI Vision frontend | Session navigation, run dialog, polling, history and feedback controls | Preview the scope, display cross-turn evidence and route results by target type. |
-| Django | [Execution authorization](../../ai-vision/aivision-py-be/apps/core/services/diagnosis_authorization.py), trusted datasource selection and [request receipts](../../ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py) | Resolve the complete selection, bind the receipt to its snapshot and authorize Session history and results. |
+| Django | [Execution authorization](../../ai-vision/aivision-py-be/apps/core/services/diagnosis_authorization.py), trusted datasource selection and [request receipts](../../ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py) | Resolve the complete selection, own subscriptions and due times, bind receipts to snapshots and authorize history and results. |
+| Native source | Canonical Session membership and Trace version checks | Expose ordered, replayable changes and a consistent read position for online diagnosis. |
 | AgentLens control plane | SigNoz Dataset, managed Job, Task creation, frozen definitions, scheduling and recovery | Add a Session selection and a versioned execution policy. Each Job has one target type. |
 | AgentLens worker | [Trace retrieval](../../agentlens/src/agentlens/service/datasource/signoz.py), per-Trace projection, applicability checks and result handling | Verify all source versions, assemble ordered facts and invoke a Session diagnoser once per snapshot. |
 | Results | Logical record identity, OTLP transport through Antcollector, SigNoz readback and review versions | Store a Session result, track every input through deletion, and report Session counts separately. |
@@ -73,6 +80,7 @@ under `/api/v1/spaces/{space}/diagnose` for the caller's `agent_uuid`.
 | `POST session-runs/preview` | Accept an exact `session_id` and absolute `from` and `to` in epoch milliseconds. Return scope, count, eligibility, saved choices and a selection digest. No Task or model call. |
 | `POST session-runs` | Accept the same selection plus `selection_digest`, `request_id` and one `diagnoser_uuid`. Reuse the provisioning and accepted responses with owned resource IDs. |
 | `GET session-runs/history` | Page through the caller's authorized runs for that exact Agent and Session ID. Show the window, count, definition version, execution time and outcome for each run. |
+| `PUT session-policies/{diagnoser_uuid}` | Set enabled state, idle delay, end grace period, filters and sampling rate for this Agent. Return the effective settings, revision and eligibility. Require the previous revision for edits. |
 
 Django checks current Space membership, execution permission and the caller's own Agent
 and observation subject. The server supplies the datasource and scope. A Session ID alone
@@ -191,6 +199,140 @@ to an older attempt. Carry all trusted source references through publication and
 writes at the final sink. Keep persistent Session diagnosis disabled until deletion and
 publication work together across Django, AgentLens, Antcollector and SigNoz.
 
+### Online diagnosis
+
+#### When does a Session become due?
+
+Start disabled. The owner opts in for one Agent and saved Session diagnoser with
+`diagnosis.execute` and the same personal binding as a manual run. This grants no
+[general Job management rights](../../ai-vision/aivision-py-be/apps/core/permissions/space.py).
+Use one policy per owner, Agent and diagnoser. The stable key `S` combines the owner,
+full Session history scope above and diagnoser UUID. Editing a policy keeps this key.
+
+The [personal Trace Job](../../ai-vision/aivision-py-be/apps/core/services/personal_diagnosis.py)
+reads a delayed hourly window. [Session last activity](../../ai-vision/aivision-py-be/apps/core/trace_query/canonical_sessions.py)
+comes from Trace timestamps. Neither tells us when an older Trace gained a missing tool
+result. Use two clocks. **Server commit time** controls readiness. **Trace and Span times**
+order evidence and determine the displayed range.
+
+1. **Discover changes.** Add a durable native change cursor per source partition. Begin
+   at enablement. Only new live activity selects a Session. Ignore historical imports,
+   diagnosis outputs and duplicate deliveries. Resolve membership using the drawer's
+   [Session ID rules](../../ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py).
+   A new Trace or a change to any member's evidence advances the Session's input
+   revision, even if the last turn is unchanged. Record the
+   highest applied position per partition so replay cannot restart the idle clock.
+   If a Trace changes Session, invalidate both memberships and resolve each independently.
+   Persist the source position, server time and affected Session updates together in
+   Django before acknowledging a page. Resume after outages. If a cursor expires, suspend
+   admission for that partition and reconcile against a complete source snapshot.
+   A maintenance reset requires the same reconciliation. Rebuilding an index alone
+   must never schedule a historical sweep.
+2. **Select once per Session.** If sampling is enabled, use a stable bucket derived from
+   `S` across turns and retries. A matching turn can admit the Session. Keep tracking
+   subsequent activity even when the new turn does not match the filter. A failure filter
+   must still let the diagnoser see a later pass.
+3. **Wait for quiet.** For each `S`, persist the newest input revision, last change time,
+   optional end marker, policy revision, due time and active run. Apply the following
+   proposed defaults using the server clock. Persist deadlines across process restarts.
+
+| Event | Effect on the pending check |
+| --- | --- |
+| New or revised evidence committed at `t` | Replace the pending revision, clear any prior end marker and set `due = t + 10 min`. Continuous activity keeps postponing the check. |
+| Trusted task-end marker covering that exact revision, received at `e` | Advance the deadline to `min(due, e + 60 s)` to allow trailing writes. Ignore stale or duplicate markers. A marker alone never creates a sample. |
+| Ordinary turn end, repeated delivery or unchanged scan | Keep the deadline. [OpenCode](../../ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/session.ts) can emit a Session end on every idle turn. Only integrations with an explicit task-end contract qualify for the faster path. |
+| Timer fires | A new Django worker scans due rows in bounded batches, initially every 30 seconds. Recheck revision, policy, deadline, authorization and source visibility before reserving work. |
+
+At a due scan capture the source's committed position. This is the **input cutoff**.
+Catch up through that position and resolve consistent membership there. Later commits
+belong to the next revision even if they arrive before the reservation commits. Abandon
+the plan if a newer input is already known locally. If a turn is still open, the source
+is behind or the read is inconsistent, defer and recheck. Back off on transient errors
+and expose overdue checks. For the recovery rule, wait for at least two turns.
+Never treat a missing page as an empty Session. A superseded timer cannot claim a newer
+revision. Keep automatic diagnosis unavailable on sources without these guarantees.
+
+#### What happens when work resumes?
+
+At each due time resolve **all** authorized turns through that source position, including
+earlier turns needed for context, even if they predate policy activation. Disclose this
+scope at opt-in. Freeze the absolute evidence range and ordered manifest. Reject known
+truncation, mixed identities or over-limit input with a visible reason. Do not slide the
+start forward to make the sample fit. Whenever new input is observed, move the previous
+verdict out of current counts and show it in history. If too few turns remain, show
+insufficient evidence until the Session qualifies again.
+
+- **Before reservation**, coalesce known changes into the pending check.
+- **After reservation**, leave the accepted input immutable. Allow one active automatic
+  Task and one pending revision per `S`. Each change replaces the pending revision and
+  resets its timer. Once the active Task terminates, run the newest revision when due,
+  immediately if overdue. Delayed result delivery does not block the next Task.
+- **After a verdict**, a new turn or correction reopens the same Session. Re-evaluate
+  the full snapshot so a later failure can reverse an earlier recovery. Preserve feedback
+  on its original report. An unchanged verdict on different evidence is still a new report.
+- **On policy changes**, invalidate outstanding timers and recompute pending deadlines.
+  A definition edit alone never initiates a historical sweep. Use the current definition
+  at the next reservation. Pausing discards pending timers and lets authorized, reserved
+  work finish. Resume from new live activity. Recheck the binding at submission and
+  publication. Revocation blocks both. Deletion invalidates pending work and withdraws
+  every dependent version as described above.
+
+#### How do we prevent duplicate work and results?
+
+The [cron scanner](../../agentlens/src/agentlens/kernel/master/schedule_scanner.py)
+checks a Job and schedule time. Two timers for the same input can have different times,
+and two Sessions can be due simultaneously. Give online work a separate identity.
+
+```text
+input = ordered (trace_id, native_source_id, content_revision, maintenance_generation, span_count)
+run_key = digest(S, input, selection_semantics, projection_version, diagnoser_definition_digest)
+```
+
+Use a versioned canonical encoding. Include every field that changes the judgment. Exclude
+timer time, trigger reason, polling window, execution attempt, random IDs and timing-only
+policy edits. Keep the full selection digest for source verification. An end marker and
+an idle scan of the same input must converge. Manual runs keep their own request receipts
+and never replace automatic results.
+
+1. **Reserve once.** Lock the candidate and compare the observed input and policy revisions.
+   In one Django transaction insert a unique `run_key`, a monotonically increasing run
+   number within `S`, the frozen plan with its cutoff, owned IDs and a durable submission
+   request. Mark the slot occupied and consume the pending revision in that transaction.
+   Contenders reuse the receipt. Retry delivery with the same IDs after a lost response.
+   Following the [existing receipt pattern](../../agentlens/docs/adr/job/quick-request-receipt.md),
+   AgentLens atomically binds the key and verified plan to one Task. Reject a conflicting
+   plan. Reconcile uncertain submissions before releasing the active slot.
+2. **Publish once.** Reuse Task dispatch, rescue and [attempt ownership](../../agentlens/docs/adr/task/attempt-ownership.md).
+   Repeated physical writes are possible. For GOOD and BAD require the winning terminal
+   attempt and its matching logical Record. Apply the outcome once per `run_key`. A repeated
+   delivery cannot overwrite reviewer feedback. Persist SKIP and failure status
+   on the receipt even without a Record. Keep a minimal replay guard through Task cleanup
+   and withdrawal. Terminal failures do not reopen the key. A user may start a separate
+   manual run. Automatic work resumes on changed evidence.
+3. **Count once.** Publish through a conditional update for the current input and newest
+   reserved run number in `S`. A late older result can complete history only. Pending
+   readback, SKIP, failure or withdrawal cannot bring back an earlier BAD. Count at most
+   one current verdict per `S`. Track historical executions separately by `run_key` and
+   frozen `scheduled_at`. The [existing statistics reader](../../agentlens/src/agentlens/service/task_stats_store.py)
+   keeps one successful point per period within a Job and owner. Group by logical run
+   first for Sessions so simultaneous checks survive.
+4. **Keep one open finding per `S`.** In the same conditional update, a current BAD opens
+   a finding or refreshes its evidence. Pending, SKIP and failure leave recovery unknown
+   and keep the finding open. Only a current GOOD resolves it. A subsequent BAD can then
+   open a new finding. Withdrawal removes dependent findings without reviving older ones.
+
+#### Example with a resumed Session
+
+Times below are server times. Assume each scan runs on time and the source is caught up.
+
+| Time | Event | Expected result |
+| --- | --- | --- |
+| 09:00, 09:02 | The cart test fails, then lint passes. | The 09:10 timer is stale. At 09:12 reserve run 1 for turns 1–2. |
+| 09:13 | The test passes in turn 3 while run 1 is executing. | Queue a new check for 09:23. Run 1 finishes BAD at 09:13:30 for its original cutoff. |
+| 09:14 | A trusted end marker covers turn 3. | At 09:15 reserve run 2. It reports GOOD for turns 1–3. |
+| 09:23 | The old idle timer fires and a delayed BAD from run 1 arrives. | Two historical runs, one current GOOD, no third Task and no new finding. |
+| 09:25 | A late correction to turn 3 changes the named test result to failed. | Even with three turns and the same last activity, run 3 is due at 09:35. Its BAD can open a finding. |
+
 ## Alternatives and tradeoffs
 
 | Alternative | Benefit | Limitation |
@@ -222,12 +364,12 @@ still omits Session rules. We can reuse the design ideas independently. Check si
 reading content and key each action by both Trace and Span ID. An ID reused in another
 Trace must never connect a test to the wrong parent.
 
-For a future automatic run, an explicit end event or a period of inactivity could trigger
-the same snapshot flow as a manual run. Recheck the last ingestion time before accepting
-an idle trigger. Cancel stale triggers and deduplicate automatic submissions by authorized
-scope, ordered member revisions and rule version. New activity after acceptance can produce
-a fresh snapshot. Keep the earlier judgment tied to its original cutoff. A pause alone
-cannot establish that the developer finished the task.
+Langfuse's [proposed ingestion filter](https://github.com/langfuse/langfuse/pull/22404)
+also illustrates stable sampling by project and Session. We borrow this idea and
+LangSmith's idle trigger. The revision, resumption and publication rules above are
+AI Vision proposals. Running on every turn gives earlier feedback at the cost of repeatedly
+reading the same history. Waiting only for explicit completion would miss integrations
+without a reliable end event.
 
 ## Impact and compatibility
 
@@ -270,13 +412,31 @@ Exclude shared views and external Langfuse sources. Validate the following befor
 | Delete uncited turn 2 after Task expiry, then deliver a delayed feedback write | The entire report stays withdrawn across search, direct links, history and older attempts. Verify against the actual collector and storage service. |
 | Read existing Trace runs and stats during upgrade and rollback | Identical counts, links, verdicts and retry behavior. |
 
+**Second delivery, opt-in online diagnosis.** Start with the same deterministic check.
+First replay authorized change sequences without submitting Tasks. Measure cursor lag,
+delay beyond the deadline, duplicate reservations, re-evaluations per Session and cost
+per distinct snapshot. Compare the proposed idle and end delays with labeled pauses.
+Before enabling a limited rollout, exercise these cases with a controlled clock and
+concurrent workers, then verify restart and delayed publication against real storage.
+
+| Test | Expected observation |
+| --- | --- |
+| Replay the example above. Repeat with an ordinary turn-end event. | Three logical runs. The ordinary event leaves run 2 due at 09:23. |
+| Send new evidence during the end grace period, then repeat the old marker. | The fast deadline is invalid. Only the latest input runs after its own quiet period. |
+| Race two workers, lose the acceptance reply, restart and rescue the Task. | One reservation, one Task, one winning result and one statistical contribution. |
+| Resume twice during a slow run. Deliver its BAD after the successor skips. | Only the newest pending input runs. Current status is SKIP. No stale BAD appears. |
+| Move the only failing Trace from Session A to B. | Invalidate both memberships. If A no longer qualifies, it has no current verdict. Evaluate B from its own authorized evidence. |
+| Observe BAD → SKIP → BAD → GOOD → BAD on distinct inputs. | The first two BAD results share one finding. GOOD resolves it. The final BAD opens another. |
+| Process two Sessions in the same period. One stays BAD across two revisions. | Two current samples, three historical runs, one finding for the continuously failing Session. |
+| Lose the source cursor, revoke access or delete an uncited turn during dispatch. | Suspend and reconcile the gap, reject unauthorized work or withdraw dependent results respectively. No delayed write restores a report. |
+
 **Possible later work.** A Session LLM check could compare an explicit user correction
 with subsequent actions, respecting revised instructions. Reuse model connections and
 the Judge ledger, budget by Task, snapshot and frozen diagnoser across retries, and validate
 cited evidence IDs. Bound input and output tokens. Skip when required context exceeds the
 budget rather than silently dropping earlier turns. Other candidates include repeated work,
 token efficiency and goal completion after separating distinct tasks within a Session.
-Automatic triggers and model-based checks remain unscheduled.
+Neither delivery has a release commitment.
 
 ## Open questions and related records
 
@@ -286,6 +446,9 @@ Automatic triggers and model-based checks remain unscheduled.
    coverage and false-match rates would justify enabling the recovery check?
 3. What member, Span and byte limits can the native source and evidence sink support
    while preserving version checks and complete withdrawal?
+4. Which integrations can prove a task-end marker covers the current revision? How often
+   would a ten-minute pause split active work, and which sources can supply a replayable
+   change cursor and consistent membership at the same position?
 
 [Issue #427](https://github.com/antgroup/ai-vision/issues/427) tracks the proposal and
 decision. Link independently scheduled work there as sub-issues. Related work includes
