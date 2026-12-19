@@ -507,9 +507,14 @@ const chargeQuestions = [
   "这次调用花了几个小时？账户余额扣了多少元？",
   "这次调用花了几个小时？账户余额扣了多少（元）？",
   "这次调用花了多少个 Token？总共花了多少 请给出明细",
+  "这次调用花费了多少输入输出 Token？实际付款是 20 元吗？",
 ]
 const tokenFollowUp = "这次调用花了几个小时？账户余额扣了多少 Token 请给出明细"
 const inputTokens = "这次调用花了几小时？余额扣了多少 input tokens？"
+const combinedTokenQuestions = [
+  "这次调用花了几个小时？账户余额扣了多少输入输出 Token？",
+  "这次调用花了几个小时？账户余额扣了多少输入和输出 Token？",
+]
 const tokenQuestions = [
   "这次调用花了几小时？余额扣了多少 Token？",
   "这次调用花了几小时？余额扣了多少Token？",
@@ -517,6 +522,7 @@ const tokenQuestions = [
   "这次调用花了几小时？余额扣了多少\nToken？",
   tokenFollowUp,
   inputTokens,
+  ...combinedTokenQuestions,
 ]
 
 for (const pricing of [true, false]) {
@@ -572,6 +578,7 @@ for (const [question, includeCost] of [
   [tokenQuestions[0], false] as const,
   [tokenFollowUp, false] as const,
   [inputTokens, false] as const,
+  ...combinedTokenQuestions.map((q) => [q, false] as const),
 ]) {
   test(`confirmed November range uses include_cost=${includeCost}: ${question}`, async ({
     page,

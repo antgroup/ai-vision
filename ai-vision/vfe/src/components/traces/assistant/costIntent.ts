@@ -19,7 +19,7 @@ const count = `(?:多长|半|点|这么多|那么多|好多|不少|上[百千万
 const leadingCount = new RegExp(`^${count}`, "i")
 const duration = /^(?:时间|多久|(?:个[半多]?)?(?:毫秒|秒|分钟|小时|钟头|星期))/
 const tokenCount = new RegExp(
-  `^[个枚]?(?:输入(?:和输出)?|输出|推理|模型|总|缓存(?:命中|读取|写入)?)?(?:${englishTokens}\\b|令牌|词元)`,
+  `^[个枚]?(?:输入(?:和?输出)?|输出|推理|模型|总|缓存(?:命中|读取|写入)?)?(?:${englishTokens}\\b|令牌|词元)`,
   "i"
 )
 const otherCount =
