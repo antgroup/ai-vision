@@ -103,7 +103,10 @@ import {
   type NativeTraceSourceSystem,
 } from "./api"
 import { SpanTree } from "./SpanTree"
-import { SaveOutcome } from "@/features/powercontext/SaveOutcome"
+import {
+  SaveOutcome,
+  SaveOutcomeButton,
+} from "@/features/powercontext/SaveOutcome"
 import { TraceDetailLayout } from "./TraceDetailLayout"
 import { SpanFilterBar } from "./SpanFilterBar"
 import { TraceContentIndex } from "./TraceContentIndex"
@@ -868,6 +871,20 @@ export function NativeTraceDetail({
   const effectiveFormat = contentMode === "enhanced" ? "formatted" : formatMode
   const [copied, setCopied] = useState(false)
   const [globalCollapsed, setGlobalCollapsed] = useState(false)
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const [savingTrace, setSavingTrace] = useState<string | null>(null)
+  const saveTarget =
+    showHeaderActions &&
+    labsApi &&
+    !externalTraceData &&
+    !demoCost &&
+    sourceSystem === "signoz" &&
+    agentUuid &&
+    traceId &&
+    userUuid
+      ? JSON.stringify([userUuid, spaceId, agentUuid, traceId])
+      : null
+  const saveOpen = !!saveTarget && savingTrace === saveTarget
   const [assistantOpen, setAssistantOpen] = useState<boolean | null>(null)
   const [showTimingBars, setShowTimingBars] = useChainPreference(
     "trace-chain-timing-bars",
@@ -910,6 +927,7 @@ export function NativeTraceDetail({
   /* eslint-disable react-hooks/set-state-in-effect -- active conditions belong to the current trace, preferences do not */
   useEffect(() => {
     setAssistantOpen(null)
+    setSavingTrace(null)
     setFilters(createSpanFilters())
     setFiltersExpanded(false)
     setBranchSpanId(null)
@@ -948,6 +966,21 @@ export function NativeTraceDetail({
   }, [])
 
   const queryClient = useQueryClient()
+  const leaveSave = useCallback(
+    (restoreFocus = false) => {
+      if (!saveOpen) return true
+      if (
+        queryClient.isMutating({
+          mutationKey: ["powercontext-write", saveTarget],
+        })
+      )
+        return false
+      setSavingTrace(null)
+      if (restoreFocus) saveButton.current?.focus()
+      return true
+    },
+    [queryClient, saveOpen, saveTarget]
+  )
   const readId = useId()
   const traceDetailKey = useMemo(
     () => [
@@ -1617,7 +1650,7 @@ export function NativeTraceDetail({
   )
   const revealSpan = useCallback(
     (spanId: string) => {
-      if (!spanById.has(spanId)) return
+      if (!spanById.has(spanId) || !leaveSave()) return
       setAssistantOpen((open) => (open === null ? null : false))
       setContentSource(null)
       setSelectedIO(undefined)
@@ -1630,12 +1663,12 @@ export function NativeTraceDetail({
       setSelectedSpanId(spanId)
       setCallListOpen(false)
     },
-    [spanById, handleSearchChange, visibleSpanIds]
+    [spanById, handleSearchChange, visibleSpanIds, leaveSave]
   )
 
   const selectVisibleSpan = useCallback(
     (spanId: string) => {
-      if (!spanById.has(spanId)) return
+      if (!spanById.has(spanId) || !leaveSave()) return
       if (!selectedSpanId && document.activeElement instanceof HTMLElement)
         returnFocus.current = document.activeElement
       setSelectedIO(undefined)
@@ -1645,7 +1678,7 @@ export function NativeTraceDetail({
       setAssistantOpen((open) => (open === null ? null : false))
       setCallListOpen(false)
     },
-    [spanById, selectedSpanId]
+    [spanById, selectedSpanId, leaveSave]
   )
 
   const contentSourceHidden =
@@ -2335,6 +2368,7 @@ export function NativeTraceDetail({
   )
 
   function closeTrace() {
+    if (!leaveSave()) return
     setIsFullscreen(false)
     setSelectedSpanId(null)
     onClose()
@@ -2383,6 +2417,11 @@ export function NativeTraceDetail({
             event.target.ownerDocument.dispatchEvent(
               new CustomEvent("trace-media-close-preview")
             )
+            return
+          }
+          if (saveOpen) {
+            event.preventDefault()
+            leaveSave(true)
             return
           }
           if (assistantOpen) {
@@ -2800,7 +2839,9 @@ export function NativeTraceDetail({
                         type="button"
                         variant="secondary"
                         size="sm"
-                        onClick={() => navigateToSession(sessionId, traceId)}
+                        onClick={() => {
+                          if (leaveSave()) navigateToSession(sessionId, traceId)
+                        }}
                       >
                         {t("traceLabels.viewSession")}
                       </Button>
@@ -2815,24 +2856,11 @@ export function NativeTraceDetail({
                 )}
                 {showHeaderActions && (
                   <>
-                    {labsApi &&
-                      !externalTraceData &&
-                      !demoCost &&
-                      sourceSystem === "signoz" &&
-                      agentUuid &&
-                      traceId &&
-                      userUuid && (
-                        <SaveOutcome
-                          key={spaceId + agentUuid + traceId}
-                          space={spaceId}
-                          agent={agentUuid}
-                          trace={traceId}
-                        />
-                      )}
                     {!externalTraceData && (
                       <TraceAssistantButton
                         open={!!assistantOpen}
                         onClick={() => {
+                          if (!leaveSave()) return
                           setAssistantOpen((v) => !v)
                           if (
                             !assistantOpen &&
@@ -2848,7 +2876,9 @@ export function NativeTraceDetail({
                         variant="outline"
                         size="sm"
                         data-product-guide="open-check"
-                        onClick={onRunDiagnosis}
+                        onClick={() => {
+                          if (leaveSave()) onRunDiagnosis()
+                        }}
                       >
                         {t("diagnose.quick.open")}
                       </Button>
@@ -2874,6 +2904,25 @@ export function NativeTraceDetail({
                         }}
                       />
                     ) : null}
+                    {saveTarget && agentUuid && (
+                      <SaveOutcomeButton
+                        space={spaceId}
+                        agent={agentUuid}
+                        buttonRef={saveButton}
+                        open={saveOpen}
+                        onClick={() => {
+                          if (saveOpen) {
+                            leaveSave(true)
+                            return
+                          }
+                          setAssistantOpen((value) =>
+                            value === null ? null : false
+                          )
+                          setSavingTrace(saveTarget)
+                          setCallListOpen(false)
+                        }}
+                      />
+                    )}
                     <HeaderIconButton
                       label={t("share.title")}
                       onClick={() => setShareOpen(true)}
@@ -3380,7 +3429,18 @@ export function NativeTraceDetail({
                       }}
                     />
                   )}
-                {!assistantOpen && renderRightPanel()}
+                {saveOpen && agentUuid && traceId ? (
+                  <SaveOutcome
+                    key={saveTarget}
+                    targetKey={saveTarget}
+                    space={spaceId}
+                    agent={agentUuid}
+                    trace={traceId}
+                    onClose={() => leaveSave(true)}
+                  />
+                ) : (
+                  !assistantOpen && renderRightPanel()
+                )}
               </TraceDetailLayout>
             </div>
           </div>

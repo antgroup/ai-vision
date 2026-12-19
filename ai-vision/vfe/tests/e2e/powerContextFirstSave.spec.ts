@@ -95,44 +95,42 @@ async function openFirstBinding(page: Page, admin: boolean) {
     .getByTestId("native-trace-header")
     .getByRole("button", { name: label("save") })
   await save.click()
-  const dialog = page.getByRole("dialog")
-  await expect(
-    dialog.getByRole("radio", { name: label("createScope") })
-  ).toBeChecked()
-  const existing = dialog.getByRole("radio", { name: label("existingScope") })
-  await expect(dialog).toHaveAccessibleName(label("firstBinding"))
-  await expect(dialog.getByText(state.question)).toHaveCount(0)
-  const bind = dialog.getByRole("button", { name: label("bindAndPreview") })
-  const cancel = dialog.getByRole("button", {
+  const panel = page.getByRole("region", { name: label("save") })
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(save).toHaveAttribute("aria-expanded", "true")
+  await expect(panel.getByText(state.question)).toBeVisible()
+  await expect(panel.getByText(state.reply)).toBeVisible()
+  await expect(panel.getByText(label("firstBindingHint"))).toBeVisible()
+  if (admin)
+    await expect(
+      panel.getByRole("radio", { name: label("createScope") })
+    ).toBeChecked()
+  else await expect(panel.getByRole("radio")).toHaveCount(0)
+  const existing = panel.getByRole("radio", { name: label("existingScope") })
+  const bind = panel.getByRole("button", { name: label("bindAndPreview") })
+  const cancel = panel.getByRole("button", {
     name: uiText(language, "common.cancel"),
   })
-  const confirm = dialog.getByRole("button", { name: label("confirm") })
+  const confirm = panel.getByRole("button", { name: label("confirm") })
   async function expectPreview(scope: string) {
-    await expect(dialog).toHaveAccessibleName(label("preview"))
-    await expect(dialog.getByRole("radio")).toHaveCount(0)
-    await expect(dialog.getByText(state.question)).toBeVisible()
-    await expect(dialog.getByText(server + " · " + scope)).toBeVisible()
+    await expect(bind).toHaveCount(0)
+    await expect(panel.getByRole("radio")).toHaveCount(0)
+    await expect(panel.getByText(state.question)).toBeVisible()
+    await expect(panel.getByText(server)).toBeVisible()
+    await expect(panel.getByText(scope)).toBeVisible()
     await expect(confirm).toBeEnabled()
     await expect(cancel).toBeEnabled()
     expect(state.submissions).toEqual([])
   }
-  return { dialog, existing, state, save, bind, cancel, confirm, expectPreview }
+  return { panel, existing, state, save, bind, cancel, confirm, expectPreview }
 }
 
 test("a member can create a dedicated Scope and cancel without submitting", async ({
   page,
 }) => {
-  const {
-    existing,
-    state,
-    save,
-    bind,
-    cancel,
-    confirm,
-    expectPreview,
-    dialog,
-  } = await openFirstBinding(page, false)
-  await expect(existing).toBeDisabled()
+  const { existing, state, save, bind, cancel, confirm, expectPreview, panel } =
+    await openFirstBinding(page, false)
+  await expect(existing).toHaveCount(0)
   await bind.click()
   await expectPreview("scp_new")
   await cancel.click()
@@ -140,7 +138,7 @@ test("a member can create a dedicated Scope and cancel without submitting", asyn
   await save.click()
   await expectPreview("scp_new")
   await confirm.click()
-  await expect(dialog).toHaveAccessibleName(label("submitted"))
+  await expect(panel.getByRole("status")).toHaveText(label("submitted"))
   expect(state.bindings).toEqual(["scp_new"])
   expect(state.submissions).toEqual(["bound-source"])
 })
@@ -148,14 +146,14 @@ test("a member can create a dedicated Scope and cancel without submitting", asyn
 test("an invalid Scope stays in setup and a valid binding previews fresh data", async ({
   page,
 }) => {
-  const { dialog, existing, state, bind, confirm, expectPreview } =
+  const { panel, existing, state, bind, confirm, expectPreview } =
     await openFirstBinding(page, true)
   await existing.check()
   await expect(bind).toBeDisabled()
-  const input = dialog.getByLabel("Scope ID")
+  const input = panel.getByLabel("Scope ID")
   await input.fill("missing")
   await bind.click()
-  await expect(dialog.getByRole("alert")).toContainText("Unknown Scope")
+  await expect(panel.getByRole("alert")).toContainText("Unknown Scope")
   await expect(input).toHaveValue("missing")
   expect(state.submissions).toEqual([])
   await input.fill(" scp_prior ")
@@ -163,7 +161,7 @@ test("an invalid Scope stays in setup and a valid binding previews fresh data", 
   await bind.click()
   await expectPreview("scp_prior")
   await confirm.click()
-  await expect(dialog).toHaveAccessibleName(label("submitted"))
+  await expect(panel.getByRole("status")).toHaveText(label("submitted"))
   expect(state.bindings).toEqual(["missing", "scp_prior"])
   expect(state.submissions).toEqual(["bound-source"])
 })
@@ -171,7 +169,7 @@ test("an invalid Scope stays in setup and a valid binding previews fresh data", 
 test("cancel before binding makes no changes, cancel after binding keeps the Scope", async ({
   page,
 }) => {
-  const { existing, state, save, cancel, bind, expectPreview, dialog } =
+  const { existing, state, save, cancel, bind, expectPreview, panel } =
     await openFirstBinding(page, true)
   await cancel.click()
   await expect(save).toBeFocused()
@@ -180,7 +178,7 @@ test("cancel before binding makes no changes, cancel after binding keeps the Sco
 
   await save.click()
   await existing.check()
-  await dialog.getByLabel("Scope ID").fill("scp_prior")
+  await panel.getByLabel("Scope ID").fill("scp_prior")
   await bind.click()
   await expectPreview("scp_prior")
   await cancel.click()
@@ -194,55 +192,130 @@ test("a stale submission requires a fresh preview showing the new target and rep
   page,
 }) => {
   await page.setViewportSize({ width: 1200, height: 760 })
-  const { state, dialog, bind, confirm, expectPreview } =
-    await openFirstBinding(page, false)
+  const { state, panel, bind, confirm, expectPreview } = await openFirstBinding(
+    page,
+    false
+  )
   state.observations = Array.from({ length: 18 }, (_, i) => ({
     text: "Tool step " + (i + 1),
   }))
   await bind.click()
   await expectPreview("scp_new")
-  await dialog.getByText("Tool step 18").scrollIntoViewIfNeeded()
-  await expect(dialog.getByText(state.reply)).not.toBeInViewport()
+  await panel.getByText(label("observations")).click()
+  await panel.getByText("Tool step 18").scrollIntoViewIfNeeded()
+  await expect(panel.getByText(state.reply)).not.toBeInViewport()
 
   state.scope = "scp_changed"
   state.reply = "Run pnpm test instead."
   state.sourceId = "changed-source"
   await confirm.click()
-  await expect(dialog.getByRole("alert")).toHaveText(label("previewStale"))
+  await expect(panel.getByRole("alert")).toHaveText(label("previewStale"))
   await expect(confirm).toBeDisabled()
-  const reload = dialog.getByRole("button", { name: label("reload") })
+  const reload = panel.getByRole("button", { name: label("reload") })
   state.previewFailed = true
   await reload.click()
-  await expect(dialog.getByRole("alert")).toHaveText("Preview unavailable")
+  await expect(panel.getByRole("alert")).toHaveText("Preview unavailable")
   await expect(confirm).toBeDisabled()
 
   state.previewFailed = false
   await reload.click()
-  await expect(dialog.getByText(label("targetChanged"))).toBeInViewport()
-  await expect(
-    dialog.getByText("https://pc.example.test · scp_changed")
-  ).toBeInViewport()
-  await expect(dialog.getByText(state.reply)).toBeInViewport()
+  await expect(panel.getByText(label("targetChanged"))).toBeInViewport()
+  await expect(panel.getByText("scp_changed")).toBeInViewport()
+  await expect(panel.getByText(state.reply)).toBeInViewport()
   await expect(confirm).toBeEnabled()
   expect(state.submissions).toEqual(["bound-source"])
   await confirm.click()
-  await expect(dialog).toHaveAccessibleName(label("submitted"))
+  await expect(panel.getByRole("status")).toHaveText(label("submitted"))
   expect(state.submissions).toEqual(["bound-source", "changed-source"])
 })
 
 test("a transient timeout allows an identical retry without a refresh", async ({
   page,
 }) => {
-  const { state, dialog, bind, confirm, expectPreview } =
-    await openFirstBinding(page, false)
+  const { state, panel, bind, confirm, expectPreview } = await openFirstBinding(
+    page,
+    false
+  )
   await bind.click()
   await expectPreview("scp_new")
   state.timeout = true
   await confirm.click()
-  await expect(dialog.getByRole("alert")).toBeVisible()
+  await expect(panel.getByRole("alert")).toBeVisible()
   await expect(confirm).toBeEnabled()
   state.timeout = false
   await confirm.click()
-  await expect(dialog).toHaveAccessibleName(label("submitted"))
+  await expect(panel.getByRole("status")).toHaveText(label("submitted"))
   expect(state.submissions).toEqual(["bound-source", "bound-source"])
+})
+
+test("narrow trace keeps the save action reachable and returns focus without dismissing the trace", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const { state, save, panel, existing, bind, confirm, expectPreview } =
+    await openFirstBinding(page, true)
+  await existing.check()
+  const input = panel.getByLabel("Scope ID")
+  await input.fill("scp_prior")
+  await expect(bind).toBeInViewport()
+  await page.keyboard.press("Escape")
+  await expect(panel).toHaveCount(0)
+  await expect(save).toBeFocused()
+  expect(state.bindings).toEqual([])
+  state.reply = "Trace details ".repeat(300)
+  await save.click()
+  await bind.click()
+  await expectPreview("scp_new")
+  await expect(confirm).toBeInViewport()
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(save).toBeFocused()
+  expect(state.submissions).toEqual([])
+})
+
+test("a pending binding or submission cannot be dismissed or sent twice", async ({
+  page,
+}) => {
+  const { bind, confirm, panel, state, expectPreview } = await openFirstBinding(
+    page,
+    false
+  )
+  const close = page
+    .getByTestId("native-trace-header")
+    .getByRole("button", {
+      name: uiText(language, "common.close"),
+      exact: true,
+    })
+  for (const step of ["binding", "submit"]) {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const path =
+      "**/integrations/powercontext/agents/agent/" +
+      (step === "binding" ? "binding" : "traces/labs-trace/submit")
+    await page.route(
+      path,
+      async (route) => {
+        await promise
+        await route.fallback()
+      },
+      { times: 1 }
+    )
+    const pending = page.waitForRequest(path)
+    await (step === "binding" ? bind : confirm).click()
+    await pending
+    try {
+      await expect(
+        panel.getByRole("button", { name: uiText(language, "common.cancel") })
+      ).toBeDisabled()
+      await close.click()
+      await expect(panel).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(panel).toBeVisible()
+    } finally {
+      resolve()
+    }
+    if (step === "binding") await expectPreview("scp_new")
+  }
+  await expect(panel.getByRole("status")).toHaveText(label("submitted"))
+  expect(state.bindings).toEqual(["scp_new"])
+  expect(state.submissions).toEqual(["bound-source"])
 })

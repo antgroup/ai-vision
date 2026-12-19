@@ -1,18 +1,10 @@
-import { useState } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
-import { ArrowUpRight, List } from "lucide-react"
+import { ArrowUpRight, ChevronRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { buildAgentScopedUrl } from "@/agents/lib/agentDashboardRoute"
-import { DialogContent } from "@/components/dialogs/DialogContent"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
+import { OutcomeDetails } from "./OutcomeDetails"
 import { loadSavedTraces } from "./api"
 
 type Props = {
@@ -24,23 +16,7 @@ type Props = {
   revision: number
 }
 
-export function SavedTraces(props: Props) {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="sm">
-          <List />
-          {t("pcOutcome.viewSaved")}
-        </Button>
-      </DialogTrigger>
-      {open && <SavedTraceList {...props} />}
-    </Dialog>
-  )
-}
-
-function SavedTraceList({
+export function SavedTraces({
   space,
   agent,
   name,
@@ -61,13 +37,10 @@ function SavedTraceList({
   })
   const records = query.data?.pages.flatMap((page) => page.items) ?? []
   return (
-    <DialogContent size="detail">
-      <DialogHeader>
-        <DialogTitle>{t("pcOutcome.savedTitle", { agent: name })}</DialogTitle>
-        <DialogDescription className="break-all">
-          Scope ID · {scope}
-        </DialogDescription>
-      </DialogHeader>
+    <section
+      aria-label={t("pcOutcome.savedTitle", { agent: name })}
+      className="min-w-0 space-y-3 text-sm"
+    >
       {query.isPending && <p role="status">{t("pcOutcome.loading")}</p>}
       {query.isError && (
         <div role="alert" className="space-y-2 text-sm">
@@ -91,44 +64,32 @@ function SavedTraceList({
         </p>
       )}
       {records.length > 0 && (
-        <ul className="min-w-0 divide-y rounded-xl border">
+        <ul className="min-w-0 divide-y">
           {records.map((record) => (
-            <li key={record.source_id} className="min-w-0 p-4">
-              <details className="group text-sm">
-                <summary className="cursor-pointer truncate font-medium group-open:[overflow-wrap:anywhere] group-open:whitespace-pre-wrap">
-                  {record.objective}
+            <li
+              key={record.source_id}
+              className="relative min-w-0 py-3 first:pt-0 last:pb-0"
+            >
+              <details className="group/record">
+                <summary className="flex min-w-0 cursor-pointer list-none items-start gap-2 rounded-sm font-medium hover:underline">
+                  <ChevronRight
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-open/record:rotate-90"
+                  />
+                  <span className="line-clamp-2 [overflow-wrap:anywhere] group-open/record:line-clamp-none group-open/record:whitespace-pre-wrap">
+                    {record.objective}
+                  </span>
                 </summary>
-                <dl className="mt-4 grid gap-1 text-sm [overflow-wrap:anywhere]">
-                  <dt className="font-medium">{t("pcOutcome.reply")}</dt>
-                  <dd className="whitespace-pre-wrap">{record.summary}</dd>
-                  <dt className="mt-2 font-medium">{t("pcOutcome.status")}</dt>
-                  <dd>
-                    {t(
-                      record.status === "failed"
-                        ? "pcOutcome.failed"
-                        : "pcOutcome.unknown"
-                    )}
-                  </dd>
-                  <dt className="mt-2 font-medium">
-                    {t("pcOutcome.observations")}
-                  </dt>
-                  <dd>
-                    <ul className="list-disc space-y-1 pl-5">
-                      {record.observations.map((line, i) => (
-                        <li className="whitespace-pre-wrap" key={i}>
-                          {line}
-                        </li>
-                      ))}
-                    </ul>
-                  </dd>
-                </dl>
+                <div className="mt-3 ml-6">
+                  <OutcomeDetails outcome={record} />
+                </div>
               </details>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="mt-2 ml-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
                 <code className="break-all text-muted-foreground">
                   Trace ID · {record.trace_id}
                 </code>
                 <Link
-                  className="inline-flex items-center gap-1 underline"
+                  className="inline-flex items-center gap-1 font-medium hover:underline"
                   to={buildAgentScopedUrl(
                     "/trace",
                     product,
@@ -158,6 +119,6 @@ function SavedTraceList({
           )}
         </Button>
       )}
-    </DialogContent>
+    </section>
   )
 }

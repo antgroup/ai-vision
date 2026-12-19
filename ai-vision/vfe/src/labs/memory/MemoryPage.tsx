@@ -3,9 +3,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Database, FileJson, Loader2, Plug } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { useSearchParams } from "react-router-dom"
+import { Link, useLocation, useSearchParams } from "react-router-dom"
 
-import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
+import { SpaceAgentGuard, SpaceGuard } from "@/components/error/SpaceAgentGuard"
 import { LabsAgentQueryNotice } from "@/components/labs/shared/LabsAgentQueryNotice"
 import {
   LabsCatalogueOverview,
@@ -18,6 +18,13 @@ import {
   type ServerInventoryFilter,
 } from "@/components/labs/shared/LabsServerCatalogueToolbar"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -36,6 +43,12 @@ import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
 
+import PowerContextPage from "@/pages/PowerContextPage"
+import {
+  isPowerContextView,
+  memoryUrl,
+  powerContextUrl,
+} from "./memoryNavigation"
 import { MemoryIntroBanner } from "./MemoryIntroBanner"
 import { MemoryServerDrawer } from "./MemoryActivity"
 import { MemoryOverview } from "./MemoryOverview"
@@ -53,10 +66,57 @@ type ConnectFlow = {
   token: number
 }
 
+function MemoryIcon() {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]">
+      <Database className="size-4" aria-hidden="true" />
+    </span>
+  )
+}
+
 export function MemoryPage() {
+  const { t } = useTranslation()
+  const location = useLocation()
+  if (!isPowerContextView(location)) return <MemoryCatalogue />
+
+  return (
+    <SpaceGuard>
+      <div className="flex min-w-0 flex-col gap-4 px-4 pt-3 pb-6">
+        <Breadcrumb>
+          <BreadcrumbList className="min-h-8 text-base">
+            <BreadcrumbItem>
+              <BreadcrumbLink asChild>
+                <Link
+                  className="inline-flex items-center gap-2.5"
+                  to={memoryUrl(location.search)}
+                >
+                  <MemoryIcon />
+                  {t("nav.labsMemory")}
+                </Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <h1 aria-current="page" className="font-semibold text-foreground">
+                {t("pcOutcome.nav")}
+              </h1>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <PowerContextPage />
+      </div>
+    </SpaceGuard>
+  )
+}
+
+function MemoryCatalogue() {
+  const { search } = useLocation()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { currentSpace } = useSpace()
+  const canOpenPowerContext =
+    currentSpace?.permissions?.includes("space.settings.manage") ||
+    currentSpace?.permissions?.includes("telemetry.trace.read_sensitive")
   const canManage = currentSpace?.role === 1
   const canManageServices =
     currentSpace?.role === 1 ||
@@ -371,9 +431,7 @@ export function MemoryPage() {
       <div className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]">
-              <Database className="size-4" aria-hidden="true" />
-            </span>
+            <MemoryIcon />
             <PageBreadcrumb
               pageTitle={t("nav.labsMemory")}
               agentProduct={agentProduct}
@@ -397,6 +455,18 @@ export function MemoryPage() {
                 {t("labs.memory.scope.space")}
               </ToggleGroupItem>
             </ToggleGroup>
+            {canOpenPowerContext && (
+              <Button variant="outline" size="sm" asChild>
+                <Link to={powerContextUrl(search)}>
+                  <img
+                    src="/assets/agents/powercontext.png"
+                    className="size-4 object-contain"
+                    alt=""
+                  />
+                  {t("pcOutcome.nav")}
+                </Link>
+              </Button>
+            )}
             {canOpenSetup ? (
               <Button
                 variant="outline"
