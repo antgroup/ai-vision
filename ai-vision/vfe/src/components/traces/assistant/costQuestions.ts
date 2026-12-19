@@ -14,7 +14,7 @@ import {
   type AggregateReply,
   type Translate,
 } from "./aggregateTypes.ts"
-import { asksCost } from "./costIntent.ts"
+import { asksCost, costIntent } from "./costIntent.ts"
 import { costDelta, scaledCosts, type CostAnalysis } from "./costAnalysis.ts"
 import type { Datum } from "./plot.ts"
 
@@ -41,11 +41,14 @@ const scenario =
   /如果|假[设如]|能省|可[以能]?节省|すると|したら|すれば|場合|もし|節約でき|\b(?:if|could save|would save|(?:could|would|can) we save)\b|^(?:cut|reduce|estimate savings)\b/i
 
 function intent(q: string, ranked: boolean, previous?: AggregateReply) {
+  // Model pricing cannot confirm an actual payment or balance deduction.
+  const cost = costIntent(q)
+  if (cost === "payment") return "unsupported"
   if (scenario.test(q)) return "savings"
   if (/(?:降|减少)(?:至|到)\s*\d+\s*%/.test(q)) return "unsupported"
   if (gaps.test(q)) return "gaps"
   if (coverage.test(q)) return "coverage"
-  const spend = asksCost(q) || /how much/i.test(q)
+  const spend = cost === "cost" || /how much/i.test(q)
   const allCalls =
     /(?:模型|所有|全部)调用|モデル呼び出し|\b(?:all|model) calls\b/i.test(q)
   if (
