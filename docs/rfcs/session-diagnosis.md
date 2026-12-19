@@ -200,6 +200,35 @@ publication work together across Django, AgentLens, Antcollector and SigNoz.
 | Flatten the Session into a synthetic Trace | Existing executors could accept the input shape | Multiple request roots, repeated prompt history and unrelated actions break the assumptions behind a single Trace projection. |
 | Copy every raw Span into each run | Replay remains possible after source changes | Duplicates sensitive content and increases storage and deletion work. The proposed manifest instead sacrifices exact replay when a source version expires. |
 
+### What online evaluators can teach us
+
+[LangSmith](https://docs.langchain.com/langsmith/online-evaluations-multi-turn) groups
+production Traces by thread and waits for inactivity after the last ingestion. Its default
+is ten minutes. It can merge incremental messages and remove replayed history. A separate
+trajectory view includes child model calls, tools and results. The distinction matters
+for our example. The final assistant reply can claim success even when the tool ran only
+lint. The [trajectory model](https://docs.langchain.com/langsmith/online-evaluations-trajectory-model#view-evidence-for-feedback)
+also shows how a reviewer can move between several source passages for one judgment.
+
+[Langfuse](https://langfuse.com/resources/engineering/evaluating-sessions-conversations)
+supports custom Session scores and human annotation. Its documented online judge can
+target an observation carrying the history, optionally selected by an application end
+tag. The score belongs to that observation. As of 2026-12-19, its public code includes
+[gated Session rules](https://github.com/langfuse/langfuse/pull/22294),
+[size checks before fetching payloads](https://github.com/langfuse/langfuse/pull/22411)
+and [multi-Trace assembly](https://github.com/langfuse/langfuse/pull/22406).
+The [worker at this revision](https://github.com/langfuse/langfuse/blob/8c2cdc7bff426524d636f3081d38ab3bcb3bf10a/worker/src/features/evaluation/fetchEvalRules.ts#L73-L95)
+still omits Session rules. We can reuse the design ideas independently. Check size before
+reading content and key each action by both Trace and Span ID. An ID reused in another
+Trace must never connect a test to the wrong parent.
+
+For a future automatic run, an explicit end event or a period of inactivity could trigger
+the same snapshot flow as a manual run. Recheck the last ingestion time before accepting
+an idle trigger. Cancel stale triggers and deduplicate automatic submissions by authorized
+scope, ordered member revisions and rule version. New activity after acceptance can produce
+a fresh snapshot. Keep the earlier judgment tied to its original cutoff. A pause alone
+cannot establish that the developer finished the task.
+
 ## Impact and compatibility
 
 This RFC changes documentation only. Implementation would require coordinated changes to
@@ -234,6 +263,7 @@ Exclude shared views and external Langfuse sources. Validate the following befor
 | Replace turn 3 with lint or a run in a known different workspace | BAD. Neither resolves the original failure. |
 | Record only a successful Span or a zero exit code without the named test result | SKIP. Neither proves that the named test passed. |
 | Run the same check in three ordered turns | Fail → fail → pass gives GOOD. Fail → pass → fail gives BAD. Overlapping actions cannot prove recovery. |
+| Reuse a Span ID across Traces and replay the earlier failure in a later prompt | Both actions keep their original parents. The replay adds no failure. Each citation opens the correct Trace and Span. |
 | Search matches two of twelve turns, with a read boundary between failure and rerun | All twelve members in order, one sample, one judgment, both links open the correct steps. |
 | Reuse a Session ID across Spaces, Agents or users. Revoke access before reading a result. | No cross-scope data, no mixed-user judgment and no stale cached access. |
 | Append a turn after acceptance, lose the response and rescue the worker. Separately change an existing member's revision. | Retries retain the Task and original membership. Unreadable frozen evidence fails explicitly. A fresh run can include new turns. |
@@ -246,8 +276,7 @@ the Judge ledger, budget by Task, snapshot and frozen diagnoser across retries, 
 cited evidence IDs. Bound input and output tokens. Skip when required context exceeds the
 budget rather than silently dropping earlier turns. Other candidates include repeated work,
 token efficiency and goal completion after separating distinct tasks within a Session.
-Scheduled runs would select Sessions by last activity, then resolve members. An idle period
-can trigger a run but cannot establish task completion. These extensions remain unscheduled.
+Automatic triggers and model-based checks remain unscheduled.
 
 ## Open questions and related records
 
