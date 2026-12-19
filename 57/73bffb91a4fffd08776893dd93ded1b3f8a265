@@ -1,0 +1,24 @@
+docs/rfcs/session-diagnosis.md
+  s_7790126f17cef5::t_90566d1c7ecc0c 203-231,279
+  s_7790126f17cef5::t_a0acedeea17112 266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5773bffb91a4fffd08776893dd93ded1b3f8a265",
+  "prompts": {},
+  "sessions": {
+    "s_7790126f17cef5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e9d-b930-7a82-8af9-5945a517a3fb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_90566d1c7ecc0c": 4,
+    "t_a0acedeea17112": 4
+  }
+}
