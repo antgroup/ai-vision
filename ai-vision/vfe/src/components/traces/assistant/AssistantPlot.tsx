@@ -28,16 +28,14 @@ const Marks = memo(
       if (!element) return
       let removed = false
       let dispose: (() => void) | undefined
-      async function mount(host: HTMLDivElement) {
-        const { renderPlot } = await import("./renderPlot")
-        if (removed) return
-        const plot = renderPlot(host, kind, data)
-        dispose = plot.destroy
-        await plot.ready
-      }
-      void mount(element).catch(() => {
+      const onError = () => {
         if (!removed) setFailed(true)
-      })
+      }
+      void import("./renderPlot")
+        .then(({ renderPlot }) => {
+          if (!removed) dispose = renderPlot(element, kind, data, onError)
+        })
+        .catch(onError)
       return () => {
         removed = true
         dispose?.()
@@ -45,7 +43,8 @@ const Marks = memo(
     }, [data, kind])
 
     return (
-      <div ref={ref} className="absolute inset-0 overflow-hidden">
+      <div className="absolute inset-0 overflow-hidden">
+        <div ref={ref} className="h-full w-full" />
         {failed && (
           <p className="absolute inset-0 grid place-items-center bg-background text-muted-foreground">
             {t("traceAssistant.plots.unavailable")}

@@ -6,9 +6,10 @@ const lib = corelib()
 export function renderPlot(
   container: HTMLDivElement,
   kind: ChartKind,
-  data: PlotData
+  data: PlotData,
+  onError: () => void
 ) {
-  const chart = new Runtime({ container, lib, autoFit: true })
+  const chart = new Runtime({ container, lib, autoFit: false })
   const line = kind === "line"
   const maximum = Math.max(...data.map((r) => r.end)) || 1
   const series = data.map(({ i, base, end }) => ({
@@ -76,5 +77,16 @@ export function renderPlot(
           },
         ],
   })
-  return { ready: chart.render(), destroy: () => chart.destroy() }
+  // The plot can load in a hidden tab or resize with a split pane. G2's
+  // window auto-fit misses these changes and uses a fallback size when hidden.
+  const observer = new ResizeObserver(() => {
+    const { clientWidth, clientHeight } = container
+    if (!clientWidth || !clientHeight) return
+    void chart.changeSize(clientWidth, clientHeight).catch(onError)
+  })
+  observer.observe(container)
+  return () => {
+    observer.disconnect()
+    chart.destroy()
+  }
 }

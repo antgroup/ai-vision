@@ -504,9 +504,13 @@ test("typed questions chart measured citations, never model text, and open the s
   )
   expect(requests).toHaveLength(0)
   await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
-  await ask("Compare tool latency in a chart")
+  const question = "Compare tool latency in a chart"
+  await ask(question)
   const chart = panel.getByTestId("ava-plot-column").nth(1)
   await expect(chart.locator("canvas")).toBeVisible()
+  await expect(panel.getByRole("log").getByText(question)).toBeInViewport({
+    ratio: 1,
+  })
   const slider = chart.getByRole("slider")
   await expect(slider).toHaveAttribute("aria-valuemax", "2")
   await expect(slider).toHaveAttribute(
@@ -531,6 +535,55 @@ test("typed questions chart measured citations, never model text, and open the s
     trace.spans[3].span_id
   )
   expect(fixture.unexpected).toEqual([])
+})
+
+test("a short pane starts at the new answer and charts follow split resizing across history", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 680 })
+  const answer = "工具调用 [4] 比 [5] 多耗时 1.9 秒。"
+  const { ask, panel, detail, connection } = await openAssistant(
+    page,
+    trace.spans,
+    answer
+  )
+  await ask("哪些出现了错误？")
+  await expect(panel.getByTestId("trace-evidence")).toBeVisible()
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  const question = "用图表对比工具调用耗时"
+  await ask(question)
+  const log = panel.getByRole("log")
+  const chart = log.getByTestId("ava-plot-column")
+  const slider = chart.getByRole("slider")
+  await expect(chart.locator("canvas")).toBeVisible()
+  await expect(log.getByText(question)).toBeInViewport({ ratio: 1 })
+  await expect(log.getByText(answer)).toBeInViewport({ ratio: 1 })
+
+  // Resize the split without changing the window size, then resize it again
+  // while the answer is hidden behind history.
+  const split = detail.locator("[data-trace-detail-resize]")
+  const width = () => slider.evaluate((el) => el.clientWidth)
+  const fits = () =>
+    slider.evaluate((el) => {
+      const canvas = el.querySelector("canvas")
+      return (
+        canvas?.clientWidth === el.clientWidth &&
+        canvas.clientHeight === el.firstElementChild?.clientHeight
+      )
+    })
+  const initial = await width()
+  await split.press("End")
+  await expect.poll(width).toBeLessThan(initial)
+  await expect.poll(fits).toBe(true)
+  await slider.press("End")
+  const history = panel.getByTestId("question-history-open")
+  await history.click()
+  await expect(slider).toBeHidden()
+  await split.press("Home")
+  await history.click()
+  await expect.poll(width).toBe(initial)
+  await expect.poll(fits).toBe(true)
+  await expect(slider).toHaveAttribute("aria-valuenow", "2")
 })
 
 test("local call filters expand, refine and open original calls without loading attachments", async ({

@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -516,16 +517,12 @@ function Conversation({
     ? available.find((m) => m.uuid === selected)
     : undefined
   useEffect(() => () => request.current?.abort(), [hidden])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scroll.current
     if (!el) return
-    const latest = answers.at(-1)
-    if (
-      !pending &&
-      !problem &&
-      (latest?.breakdown || latest?.coverage || latest?.selection)
-    ) {
-      // Long result sets should start at the question, even on a short drawer.
+    if (!pending && !problem && answers.length) {
+      // Start each answer at its question, even when a chart or a long list
+      // of citations extends below the visible area.
       const turn = el.querySelector('[role="log"]')?.lastElementChild
       if (turn) {
         el.scrollTop +=
