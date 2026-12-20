@@ -48,10 +48,11 @@ from .contracts import (
 from .credentials import JobCredentialsError, decrypt_job_credentials
 from .id_mapping import ID_SCHEME_V1, TelemetryIdMapper
 from .journal import (
-    DjangoJournalStore,
+    ReplayBoundsUnavailable,
     has_execution_evidence,
     persist_closed_report,
-    report_metadata,
+    replay_inventory_bounds,
+    retention_snapshot_ready,
 )
 from .preflight import target_error
 from .reconciler import (
@@ -67,7 +68,6 @@ from .reconciler import (
     TraceDeliveryState,
 )
 from .registry import get_default_registry
-from .report import JournalExpiredError, build_compact_report
 from .service import (
     FAILED_OUTCOMES,
     RETRYABLE_OUTCOMES,
@@ -233,36 +233,9 @@ def claim_job(now=timezone.now):
     return _claim(now)
 
 
-def _has_compact_report(job):
-    snapshot = job.report_summary.get("compact_report")
-    return isinstance(snapshot, dict) and snapshot.get("job_uuid") == job.uuid
-
-
 def _persist_retention_report(job_id):
     try:
-        try:
-            persist_closed_report(job_id)
-        except JournalExpiredError:
-            # Public reads expire after 30 days. A missed snapshot can still
-            # be built from the intact journal before retention deletes it.
-            closed = TelemetryImportJob.objects.filter(
-                pk=job_id, state=State.CLOSED, journal_pruned_at__isnull=True
-            )
-            job = closed.select_related("space", "target_agent").first()
-            if job is None or _has_compact_report(job):
-                return
-            snapshot = build_compact_report(
-                report_metadata(job), DjangoJournalStore(job)
-            )
-            with transaction.atomic():
-                current = closed.select_for_update().first()
-                if current is not None and not _has_compact_report(current):
-                    closed.update(
-                        report_summary={
-                            **current.report_summary,
-                            "compact_report": snapshot,
-                        }
-                    )
+        persist_closed_report(job_id)
     except Exception as exc:
         logger.warning(
             "Telemetry import job %s report snapshot failed (%s)",
@@ -336,7 +309,9 @@ def sweep_retention(now):
     snapshot_attempts = 0
     skipped_snapshot = pruned = False
     for candidate in candidates:
-        if not _has_compact_report(candidate) and has_execution_evidence(candidate):
+        if not retention_snapshot_ready(candidate) and has_execution_evidence(
+            candidate
+        ):
             if snapshot_attempts >= MAX_RETENTION_SNAPSHOT_ATTEMPTS:
                 # Still allow a ready journal to be pruned, but resume at the
                 # first unattempted snapshot even if a later prune succeeds.
@@ -349,7 +324,7 @@ def sweep_retention(now):
         with transaction.atomic():
             job = expired.select_for_update().filter(pk=candidate.pk).first()
             if job is None or (
-                not _has_compact_report(job) and has_execution_evidence(job)
+                not retention_snapshot_ready(job) and has_execution_evidence(job)
             ):
                 continue
             ids = list(
@@ -461,6 +436,7 @@ def _trace_delivery(job, trace):
             batch_reason = "clean_accept"
     dispatched = {part["index"] for part in parts if _part_state(part) != "ready"}
     delivery = TraceDeliveryState(
+        stage_id=str(trace.stage_id) if trace.stage_id is not None else None,
         source_trace_id=trace.source_trace_id,
         mapped_trace_id=trace.mapped_trace_id,
         expectation=VerificationExpectation.from_dict(trace.verification_expectation),
@@ -523,6 +499,9 @@ class TelemetryImportWorker:
         self.max_poll_delay_seconds = max_poll_delay_seconds
         self.capacity_backoff_base_seconds = capacity_backoff_base_seconds
         self.is_trace_deleted = is_trace_deleted
+        self._inventory_key = None
+        self._inventory_bounds = None
+        self._inventory_gap = False
 
     def run_once(self) -> bool:
         if not worker_topology_supported() or self.stopped.is_set():
@@ -1206,8 +1185,26 @@ class TelemetryImportWorker:
             )
             self._backoff(job, delay, "readback_backoffs")
 
-    @staticmethod
-    def _call_verifier(query, *args, on_step, read_target_last=False, **kwargs):
+    def _call_verifier(
+        self, job, query, *args, on_step, read_target_last=False, **kwargs
+    ):
+        # Closed jobs cannot acquire new writes. Reuse one bounded lookup across
+        # this lease's pre-send checks, polls and retries, never across claims.
+        key = (job.pk, job.lease_owner)
+        if self._inventory_key != key:
+            try:
+                self._inventory_bounds = replay_inventory_bounds(job, on_step)
+                self._inventory_gap = False
+            except ReplayBoundsUnavailable:
+                self._inventory_bounds = None
+                self._inventory_gap = True
+            self._inventory_key = key
+        if self._inventory_gap:
+            return VerificationResult(
+                Delivery.DELIVERY_UNCERTAIN,
+                error_category="replay_bounds_unavailable",
+                evidence_gap="replay_bounds_unavailable",
+            )
         try:
             parameters = inspect.signature(query).parameters
         except (TypeError, ValueError):
@@ -1215,18 +1212,27 @@ class TelemetryImportWorker:
         accepts_kwargs = any(
             param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
         )
+        keyword_parameters = {
+            name
+            for name, param in parameters.items()
+            if param.kind
+            in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            )
+        }
         optional = {"on_step": on_step}
         if read_target_last:
             optional["read_target_last"] = True
-        for name, value in optional.items():
-            if accepts_kwargs or (
-                name in parameters
-                and parameters[name].kind
-                in (
-                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    inspect.Parameter.KEYWORD_ONLY,
+        if self._inventory_bounds is not None:
+            if not accepts_kwargs and "inventory_bounds_ns" not in keyword_parameters:
+                return VerificationResult(
+                    Delivery.DELIVERY_UNCERTAIN,
+                    evidence_gap="full_inventory_unavailable",
                 )
-            ):
+            kwargs["inventory_bounds_ns"] = self._inventory_bounds
+        for name, value in optional.items():
+            if accepts_kwargs or name in keyword_parameters:
                 kwargs[name] = value
         result = query(*args, **kwargs)
         if result.evidence_gap:
@@ -1238,6 +1244,7 @@ class TelemetryImportWorker:
         result = self._query_verifier(
             job,
             lambda: self._call_verifier(
+                job,
                 self.verifier.check_already_present,
                 job.space,
                 job.target_agent,
@@ -1279,6 +1286,7 @@ class TelemetryImportWorker:
         on_step()
         try:
             result = self._call_verifier(
+                job,
                 self.verifier.verify_trace,
                 job.space,
                 job.target_agent,

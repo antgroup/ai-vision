@@ -66,7 +66,10 @@ from apps.core.telemetry_import.fixtures import (
     build_langfuse_v3_sample_dataset,
 )
 from apps.core.telemetry_import.id_mapping import TelemetryIdMapper
-from apps.core.telemetry_import.preflight import has_overlapping_peer
+from apps.core.telemetry_import.preflight import (
+    has_overlapping_peer,
+    preflight_blockers,
+)
 from apps.core.telemetry_import.registry import (
     TelemetryImportAdapterRegistry,
     default_registry,
@@ -162,6 +165,17 @@ class MultiSpanAdapter(FixtureTelemetryImportAdapter):
         trace_data=None,
     ):
         trace_id = id_mapper.map_trace_id(source_trace_id)
+        if self.count == 0:
+            return BuiltTrace(
+                source_trace_id=source_trace_id,
+                mapped_trace_id=trace_id,
+                mapped_session_id=None,
+                source_observation_count=0,
+                completeness="trace_without_observations",
+                resource_spans=(),
+                normalized_otlp_bytes=b"",
+                expectation=None,
+            )
         session_id = id_mapper.map_session_id(" Exact ")
         start_ns = timestamp_ns(stage_window[0].isoformat())
         request = ExportTraceServiceRequest()
@@ -499,7 +513,7 @@ class JobFixtures:
 class WorkerTests(JobFixtures, TestCase):
     def test_optional_verifier_keywords_are_independently_supported(self):
         result = VerificationResult(Delivery.VERIFIED)
-        call = worker.TelemetryImportWorker._call_verifier
+        engine = self.engine()
         step = Mock()
 
         def legacy(*, on_step):
@@ -511,13 +525,44 @@ class WorkerTests(JobFixtures, TestCase):
             return result
 
         for verifier in (legacy, target_only):
-            self.assertIs(call(verifier, on_step=step, read_target_last=True), result)
+            self.assertIs(
+                engine._call_verifier(
+                    self.job, verifier, on_step=step, read_target_last=True
+                ),
+                result,
+            )
         step.assert_called_once()
         flexible = Mock(return_value=result)
-        call(flexible, on_step=step)
+        engine._call_verifier(self.job, flexible, on_step=step)
         flexible.assert_called_once_with(on_step=step)
-        call(flexible, on_step=step, read_target_last=True)
+        engine._call_verifier(self.job, flexible, on_step=step, read_target_last=True)
         flexible.assert_called_with(on_step=step, read_target_last=True)
+
+        bounds = (1, 2)
+        engine = self.engine()
+
+        def inventory_only(*, inventory_bounds_ns):
+            self.assertEqual(inventory_bounds_ns, bounds)
+            return result
+
+        with patch.object(worker, "replay_inventory_bounds", return_value=bounds):
+            self.assertIs(
+                engine._call_verifier(
+                    self.job, inventory_only, on_step=step, read_target_last=True
+                ),
+                result,
+            )
+            engine._call_verifier(
+                self.job, flexible, on_step=step, read_target_last=True
+            )
+            flexible.assert_called_with(
+                on_step=step, read_target_last=True, inventory_bounds_ns=bounds
+            )
+            unsupported = engine._call_verifier(
+                self.job, target_only, on_step=step, read_target_last=True
+            )
+            self.assertEqual(unsupported.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+            self.assertEqual(unsupported.evidence_gap, "full_inventory_unavailable")
 
     def test_defaults_to_the_production_verifier(self):
         self.assertIsInstance(
@@ -1941,6 +1986,48 @@ class RetentionReportTests(JobFixtures, TestCase):
             self.assertFalse(job.traces.exists())
             self.assertEqual(job.report_summary["compact_report"], frozen)
 
+    def test_backfill_freezes_the_whole_journal_before_the_first_prune(self):
+        now = timezone.now()
+        job = self.create_job(state=State.CLOSED, closed_at=now - timedelta(days=31))
+        for i in range(3):
+            job.traces.create(
+                source_trace_id=str(i),
+                mapped_trace_id=f"{i + 1:032x}",
+                delivery_state=Delivery.DELIVERY_UNCERTAIN,
+                attempts=1,
+                expected_start_ns=100 + i,
+                expected_end_ns=200 + i,
+                observed_start_ns=150 if i else None,
+                observed_end_ns=300 if i else None,
+            )
+        worker.persist_closed_report(job.pk)
+        job.refresh_from_db()
+        snapshot = job.report_summary["compact_report"]
+        self.assertNotIn("replay_bounds", snapshot)
+        # Simulate a compact report written before replay bounds were introduced.
+        job.report_summary.pop("replay_bounds")
+        job.save(update_fields=["report_summary"])
+        with (
+            patch(
+                "apps.core.telemetry_import.journal._summarize_bounds",
+                side_effect=OperationalError,
+            ),
+            self.assertLogs(worker.logger, level="WARNING"),
+        ):
+            self.assertFalse(worker.sweep_retention(now))
+        self.assertEqual(job.traces.count(), 3)
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 2):
+            self.assertTrue(worker.sweep_retention(now))
+        self.assertEqual(job.traces.count(), 1)
+        job.refresh_from_db()
+        bounds = {"version": 1, "start_ns": 100, "end_ns": 300}
+        self.assertEqual(job.report_summary["replay_bounds"], bounds)
+        worker.persist_closed_report(job.pk)
+        self.assertTrue(worker.sweep_retention(now))
+        self.assert_frozen_report(job)
+        self.assertEqual(job.report_summary["replay_bounds"], bounds)
+        self.assertEqual(job.report_summary["compact_report"], snapshot)
+
     def test_expired_missing_snapshot_does_not_block_a_later_prune(self):
         now = timezone.now()
         self.job.state = State.CLOSED
@@ -2242,6 +2329,461 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
                     {Delivery.VERIFY_MISMATCH: 1},
                 )
 
+    def test_pruned_replay_detects_extra_child_when_trace_moves_to_another_stage(self):
+        start = self.job.window_from.replace(hour=8, minute=0, second=0, microsecond=0)
+        self.job.window_from = start
+        dataset, _, _ = self.start_source(observations=2)
+        self.enterContext(
+            self.settings(AIVISION_NATIVE_TRACE_HISTORY_START=start.isoformat())
+        )
+        self.job.window_to = start + timedelta(hours=2)
+        self.job.save(update_fields=["window_to"])
+        root = (start + timedelta(hours=1)).isoformat()
+        child = (start - timedelta(hours=1)).isoformat()
+        dataset.traces[0]["timestamp"] = root
+        dataset.observations[0].update(startTime=root, endTime=root)
+        dataset.observations[1].update(startTime=child, endTime=child)
+        provider = StoredTraceProvider(self.job, self.clock)
+
+        def forward(upstream, payload, *args, **kwargs):
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(LangfuseImportAdapter(), provider=provider, now=self.wall_clock)
+        first = self.job
+        credentials_ciphertext = first.credentials_ciphertext
+        trace = first.traces.get()
+        self.assertEqual(trace.delivery_state, Delivery.VERIFIED)
+        bounds = (timestamp_ns(child), timestamp_ns(root))
+        self.assertEqual((trace.observed_start_ns, trace.observed_end_ns), bounds)
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        first.refresh_from_db()
+        self.assertFalse(first.traces.exists())
+        self.assertIsNotNone(first.journal_pruned_at)
+
+        # Remove only the child and move the Trace timestamp into B's second stage.
+        dataset.observations.pop()
+        dataset.traces[0]["timestamp"] = (
+            start + timedelta(days=1, hours=1)
+        ).isoformat()
+        initial_visible = deepcopy(provider.visible)
+        for window_from, name in (
+            (start, "span-0"),
+            (start, "renamed"),
+            (start + timedelta(days=1), "span-0"),
+        ):
+            with self.subTest(window_from=window_from, name=name):
+                provider.visible = deepcopy(initial_visible)
+                dataset.observations[0]["name"] = name
+                self.job = provider.job = self.create_job(
+                    source_host=first.source_host,
+                    source_project_id=first.source_project_id,
+                    source_namespace=first.source_namespace,
+                    source_config=first.source_config,
+                    credentials_ciphertext=credentials_ciphertext,
+                    window_from=window_from,
+                    window_to=start + timedelta(days=2),
+                )
+                self.run_job(
+                    LangfuseImportAdapter(), provider=provider, now=self.wall_clock
+                )
+                replayed = self.job.traces.select_related("stage").get()
+                self.assertEqual(replayed.stage.stage_from, start + timedelta(days=1))
+                self.assertEqual(replayed.delivery_state, Delivery.VERIFY_MISMATCH)
+                self.assertEqual(replayed.error_category, "unexpected_span_ids")
+                self.assertIsNone(replayed.verified_at)
+                self.assertEqual(
+                    (replayed.observed_start_ns, replayed.observed_end_ns), bounds
+                )
+                self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+
+    def test_pruned_exact_replay_at_window_cap_skips_write_when_detail_covers_extension(
+        self,
+    ):
+        base_now = timezone.now().replace(microsecond=0)
+        origin = base_now - timedelta(days=30, hours=23)
+        self.job.window_from = origin
+        dataset, _, _ = self.start_source(observations=2)
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=origin.isoformat(),
+                AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+                AIVISION_NATIVE_TRACE_MAX_WINDOWS=2,
+            )
+        )
+        self.job.window_to = origin + timedelta(hours=2)
+        self.job.save(update_fields=["window_to"])
+        root = (origin + timedelta(hours=1)).isoformat()
+        child = (origin - timedelta(hours=2)).isoformat()
+        dataset.traces[0]["timestamp"] = root
+        dataset.observations[0].update(startTime=root, endTime=root)
+        dataset.observations[1].update(startTime=child, endTime=child)
+
+        current_time = base_now
+
+        def now_fn():
+            return current_time + timedelta(seconds=self.clock.now())
+
+        def now_ms_fn():
+            return int(now_fn().timestamp() * 1000)
+
+        provider = StoredTraceProvider(self.job, self.clock)
+        events = []
+        provider.read_fault = lambda: events.append("read")
+        provider.count_fault = lambda: events.append("count")
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append("write")
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        verifier = SignozTelemetryImportVerifier(provider=provider, now_ms_fn=now_ms_fn)
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = verifier
+        self.assertTrue(engine.run_once())
+        first = self.job
+        first.refresh_from_db()
+        credentials_ciphertext = first.credentials_ciphertext
+        self.assertEqual(first.traces.get().delivery_state, Delivery.VERIFIED)
+
+        with (
+            patch("django.utils.timezone.now", side_effect=now_fn),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        current_time = (
+            closed.closed_at + timedelta(days=31) - timedelta(seconds=self.clock.now())
+        )
+        self.assertTrue(worker.sweep_retention(now_fn()))
+        first.refresh_from_db()
+        self.assertFalse(first.traces.exists())
+        self.assertIsNotNone(first.journal_pruned_at)
+
+        # Exact replay at cap 2: detail read already covers [S - 2h, S + 1h],
+        # so the remaining outside inventory stays within 2 windows.
+        events.clear()
+        self.forward.reset_mock()
+        self.job = provider.job = self.create_job(
+            source_host=first.source_host,
+            source_project_id=first.source_project_id,
+            source_namespace=first.source_namespace,
+            source_config=first.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=origin,
+            window_to=first.window_to,
+        )
+        with patch("django.utils.timezone.now", side_effect=now_fn):
+            self.assertEqual(preflight_blockers(self.job, self.user), [])
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.traces.get().delivery_state, Delivery.ALREADY_PRESENT)
+        self.forward.assert_not_called()
+        self.assertEqual(events, ["read", "count", "count"])
+
+        # Removing the child leaves [S - 2h, S] uncovered by the detail read
+        # when only the pruned job's archived bounds remain, so the genuinely
+        # over-budget inventory returns delivery_uncertain without dispatch.
+        self.job.delete()
+        dataset.observations.pop()
+        events.clear()
+        self.job = provider.job = self.create_job(
+            source_host=first.source_host,
+            source_project_id=first.source_project_id,
+            source_namespace=first.source_namespace,
+            source_config=first.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=origin,
+            window_to=first.window_to,
+        )
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        replayed = self.job.traces.get()
+        self.assertEqual(replayed.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+        self.assertEqual(replayed.error_category, "history_window_limit_exceeded")
+        self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+        self.forward.assert_not_called()
+        self.assertEqual(events, ["read"])
+
+    def test_pruned_exact_replay_excludes_covered_middle_detail_between_two_probes(
+        self,
+    ):
+        origin = self.job.window_from.replace(hour=8, minute=0, second=0, microsecond=0)
+        self.job.window_from = origin
+        dataset, _, _ = self.start_source(observations=2)
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=origin.isoformat(),
+                AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+                AIVISION_NATIVE_TRACE_MAX_WINDOWS=2,
+            )
+        )
+        root_a = (origin + timedelta(hours=1)).isoformat()
+        child_a = (origin - timedelta(hours=2)).isoformat()
+        root_b = (origin + timedelta(days=30, hours=21)).isoformat()
+        child_b = (origin + timedelta(days=31, hours=1)).isoformat()
+        dataset.traces[:] = [
+            {"id": "trace-a", "timestamp": root_a, "name": "trace-a"},
+            {"id": "trace-b", "timestamp": root_b, "name": "trace-b"},
+        ]
+        dataset.observations[:] = [
+            {
+                "id": "obs-a-0",
+                "traceId": "trace-a",
+                "parentObservationId": None,
+                "type": "SPAN",
+                "name": "span-a-0",
+                "startTime": root_a,
+                "endTime": root_a,
+            },
+            {
+                "id": "obs-a-1",
+                "traceId": "trace-a",
+                "parentObservationId": "obs-a-0",
+                "type": "SPAN",
+                "name": "span-a-1",
+                "startTime": child_a,
+                "endTime": child_a,
+            },
+            {
+                "id": "obs-b-0",
+                "traceId": "trace-b",
+                "parentObservationId": None,
+                "type": "SPAN",
+                "name": "span-b-0",
+                "startTime": root_b,
+                "endTime": root_b,
+            },
+            {
+                "id": "obs-b-1",
+                "traceId": "trace-b",
+                "parentObservationId": "obs-b-0",
+                "type": "SPAN",
+                "name": "span-b-1",
+                "startTime": child_b,
+                "endTime": child_b,
+            },
+        ]
+        dataset.scores.clear()
+
+        current_time = origin + timedelta(days=31, hours=5)
+
+        def now_fn():
+            return current_time + timedelta(seconds=self.clock.now())
+
+        def now_ms_fn():
+            return int(now_fn().timestamp() * 1000)
+
+        provider = StoredTraceProvider(self.job, self.clock)
+        events = []
+        provider.read_fault = lambda: events.append("read")
+        provider.count_fault = lambda: events.append("count")
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append("write")
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+
+        # Import and close job A over [S, S + 2h).
+        self.job.window_from = origin
+        self.job.window_to = origin + timedelta(hours=2)
+        self.job.save(update_fields=["window_from", "window_to"])
+        credentials_ciphertext = self.job.credentials_ciphertext
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        job_a = self.job
+        job_a.refresh_from_db()
+        self.assertEqual(job_a.traces.get().delivery_state, Delivery.VERIFIED)
+        with (
+            patch("django.utils.timezone.now", side_effect=now_fn),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            transition_job(self.space, self.user, job_a.uuid, "close")
+
+        # Import and close job B over [S + 30d 21h, S + 30d 23h).
+        window_b_from = origin + timedelta(days=30, hours=21)
+        window_b_to = origin + timedelta(days=30, hours=23)
+        job_b = self.job = provider.job = self.create_job(
+            source_host=job_a.source_host,
+            source_project_id=job_a.source_project_id,
+            source_namespace=job_a.source_namespace,
+            source_config=job_a.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=window_b_from,
+            window_to=window_b_to,
+        )
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        job_b.refresh_from_db()
+        self.assertEqual(job_b.traces.get().delivery_state, Delivery.VERIFIED)
+        with (
+            patch("django.utils.timezone.now", side_effect=now_fn),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            transition_job(self.space, self.user, job_b.uuid, "close")
+
+        # Advance clocks to S + 61d 23h and prune both closed journals.
+        current_time = (
+            origin + timedelta(days=61, hours=23) - timedelta(seconds=self.clock.now())
+        )
+        self.assertTrue(worker.sweep_retention(now_fn()))
+        self.assertTrue(worker.sweep_retention(now_fn()))
+        for archived in (job_a, job_b):
+            archived.refresh_from_db()
+            self.assertFalse(archived.traces.exists())
+            self.assertIsNotNone(archived.journal_pruned_at)
+
+        # Replay B unchanged at cap 2: covered middle detail [S+30d21h, S+31d1h]
+        # leaves two probes (743h and ~742h5m), fitting within 2 windows.
+        events.clear()
+        self.forward.reset_mock()
+        self.job = provider.job = self.create_job(
+            source_host=job_a.source_host,
+            source_project_id=job_a.source_project_id,
+            source_namespace=job_a.source_namespace,
+            source_config=job_a.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=window_b_from,
+            window_to=window_b_to,
+        )
+        with patch("django.utils.timezone.now", side_effect=now_fn):
+            self.assertEqual(preflight_blockers(self.job, self.user), [])
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.traces.get().delivery_state, Delivery.ALREADY_PRESENT)
+        self.forward.assert_not_called()
+        self.assertEqual(events, ["read", "count", "count"])
+
+        # Removing B's child shrinks the covered middle interval to 1ms so the
+        # remaining outside inventory exceeds 62d and still fails closed.
+        self.job.delete()
+        dataset.observations.pop()
+        events.clear()
+        self.job = provider.job = self.create_job(
+            source_host=job_a.source_host,
+            source_project_id=job_a.source_project_id,
+            source_namespace=job_a.source_namespace,
+            source_config=job_a.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=window_b_from,
+            window_to=window_b_to,
+        )
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        replayed = self.job.traces.get()
+        self.assertEqual(replayed.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+        self.assertEqual(replayed.error_category, "history_window_limit_exceeded")
+        self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+        self.forward.assert_not_called()
+        self.assertEqual(events, ["read"])
+
+    def test_langfuse_legacy_pruned_job_with_no_observations_does_not_block_later_import(
+        self,
+    ):
+        day_d = self.job.window_from.replace(hour=8, minute=0, second=0, microsecond=0)
+        self.job.window_from = day_d
+        dataset, _, _ = self.start_source(observations=1)
+        self.job.window_to = day_d + timedelta(minutes=15)
+        self.job.save(update_fields=["window_to"])
+        ts_a = (day_d + timedelta(minutes=1)).isoformat()
+        ts_b = (day_d + timedelta(days=1, minutes=1)).isoformat()
+        dataset.traces[:] = [
+            {"id": "trace-empty-d", "timestamp": ts_a, "name": "empty-d"},
+            {"id": "trace-valid-d1", "timestamp": ts_b, "name": "valid-d1"},
+        ]
+        dataset.observations[:] = [
+            {
+                "id": "obs-b-0",
+                "traceId": "trace-valid-d1",
+                "parentObservationId": None,
+                "type": "SPAN",
+                "name": "span-b-0",
+                "startTime": ts_b,
+                "endTime": ts_b,
+            }
+        ]
+        dataset.scores.clear()
+
+        provider = StoredTraceProvider(self.job, self.clock)
+
+        def forward(upstream, payload, *args, **kwargs):
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(LangfuseImportAdapter(), provider=provider, now=self.wall_clock)
+        first = self.job
+        credentials_ciphertext = first.credentials_ciphertext
+        self.assertEqual(
+            first.traces.get().delivery_state, Delivery.TRACE_WITHOUT_OBSERVATIONS
+        )
+        self.forward.assert_not_called()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        first.refresh_from_db()
+        self.assertFalse(first.traces.exists())
+        self.assertIsNotNone(first.journal_pruned_at)
+
+        # Reproduce legacy 72cadb63 compact report shape without replay_bounds.
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        snapshot = first.report_summary["compact_report"]
+        self.assertEqual(snapshot["counts"]["discovered_traces"], 1)
+        self.assertEqual(snapshot["counts"]["fetched_traces"], 1)
+        self.assertEqual(snapshot["delivery"]["trace_without_observations"], 1)
+        self.assertEqual(snapshot["batch_audit"]["batches_sent"], 0)
+        self.assertEqual(snapshot["counts"]["verified"], 0)
+        self.assertEqual(snapshot["counts"]["accepted_unverified"], 0)
+        self.assertEqual(snapshot["counts"]["already_present"], 0)
+
+        # Import B over [08:00, 08:15) on D+1 with a different Trace ID and 1 valid Span.
+        self.job = provider.job = self.create_job(
+            source_host=first.source_host,
+            source_project_id=first.source_project_id,
+            source_namespace=first.source_namespace,
+            source_config=first.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=day_d + timedelta(days=1),
+            window_to=day_d + timedelta(days=1, minutes=15),
+        )
+        self.assertEqual(preflight_blockers(self.job, self.user), [])
+        self.assertFalse(has_overlapping_peer(self.job))
+        self.run_job(LangfuseImportAdapter(), provider=provider, now=self.wall_clock)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.traces.get().delivery_state, Delivery.VERIFIED)
+        self.forward.assert_called_once()
+
     def test_low_rate_observations_and_scores_complete_across_lease_periods(self):
         _, server, _ = self.start_source(observations=1300, scores=1300)
         provider = StoredTraceProvider(self.job, self.clock)
@@ -2492,6 +3034,295 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assertEqual(self.job.report_summary["delivery_breakdown"], {state: 1})
         return trace
 
+    def close_and_prune(self, job):
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, job.uuid, "close")
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        job.refresh_from_db()
+        self.assertFalse(job.traces.exists())
+        self.assertIsNotNone(job.journal_pruned_at)
+
+    def check_pruned_replay(self, *, renamed=False, exact=False):
+        first = self.job
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=first.window_from.isoformat()
+            )
+        )
+        original = MultiSpanAdapter(count=2, span_spacing_ns=-3_600_000_000_000)
+        self.queue_replay(original)
+        self.close_and_prune(first)
+        replay = original if exact else MultiSpanAdapter(count=1)
+        if renamed:
+            replay.span_name = "Updated span"
+        self.run_job(replay)
+        if exact:
+            self.assert_trace_report(Delivery.ALREADY_PRESENT)
+            self.forward.assert_not_called()
+        else:
+            self.assert_trace_report(Delivery.VERIFY_MISMATCH, "unexpected_span_ids")
+            self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+
+    def test_pruned_replay_cannot_skip_a_pre_origin_child(self):
+        self.check_pruned_replay()
+
+    def test_pruned_replay_cannot_verify_an_update_with_an_extra_child(self):
+        self.check_pruned_replay(renamed=True)
+
+    def test_exact_replay_after_pruning_still_skips_the_write(self):
+        self.check_pruned_replay(exact=True)
+
+    def test_legacy_pruned_replay_is_inconclusive_even_with_matching_detail(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        self.run_job(adapter)
+        self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "replay_bounds_unavailable"
+        )
+        self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+        self.forward.assert_not_called()
+
+    def test_partial_legacy_journal_cannot_prove_full_coverage(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        first.traces.create(
+            source_trace_id="other",
+            mapped_trace_id="a" * 32,
+            expected_start_ns=1,
+            expected_end_ns=2,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        first.refresh_from_db()
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        first.traces.filter(source_trace_id="other").delete()
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        self.run_job(adapter)
+        self.assert_trace_report(
+            Delivery.DELIVERY_UNCERTAIN, "replay_bounds_unavailable"
+        )
+        self.forward.assert_not_called()
+
+    def test_legacy_gap_blocks_all_stages_in_the_same_namespace(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        self.job.window_to += timedelta(days=1)
+        self.job.save(update_fields=["window_to"])
+
+        def discover(ctx, start, end, cursor):
+            source = adapter.trace_ids[0] if start == first.window_from else "new"
+            return DiscoveryPage((source,), None)
+
+        with patch.object(adapter, "discover_stage", side_effect=discover):
+            self.run_job(adapter)
+        self.forward.assert_not_called()
+        for source_id in (adapter.trace_ids[0], "new"):
+            trace = self.job.traces.get(source_trace_id=source_id)
+            self.assertEqual(trace.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+            self.assertEqual(trace.error_category, "replay_bounds_unavailable")
+
+    def test_legacy_job_with_no_dispatched_traces_does_not_block_import(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        with patch.object(
+            adapter,
+            "fetch_and_build_trace",
+            side_effect=SourceFetchError("source_timeout"),
+        ):
+            self.run_job(adapter)
+        self.assertEqual(first.traces.get().delivery_state, Delivery.SOURCE_FAILED)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+        self.job = self.provider.job = self.create_job(
+            window_from=first.window_from, window_to=first.window_to
+        )
+
+        def forward(upstream, payload, *args, **kwargs):
+            self.provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(MultiSpanAdapter(count=1))
+        self.assert_trace_report(Delivery.VERIFIED)
+        self.forward.assert_called_once()
+
+    def test_legacy_pruned_job_with_no_observations_does_not_block_later_import(self):
+        day_d = self.job.window_from.replace(hour=8, minute=0, second=0, microsecond=0)
+        self.job.window_from = day_d
+        self.job.window_to = day_d + timedelta(minutes=15)
+        self.job.save(update_fields=["window_from", "window_to"])
+        first = self.job
+
+        empty_trace = MultiSpanAdapter(count=0)
+        empty_trace.trace_ids = ("empty-trace-d",)
+        self.run_job(empty_trace)
+        self.assertEqual(
+            first.traces.get().delivery_state, Delivery.TRACE_WITHOUT_OBSERVATIONS
+        )
+        self.forward.assert_not_called()
+
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        first.save(update_fields=["report_summary"])
+
+        snapshot = first.report_summary["compact_report"]
+        self.assertEqual(snapshot["counts"]["discovered_traces"], 1)
+        self.assertEqual(snapshot["counts"]["fetched_traces"], 1)
+        self.assertEqual(snapshot["delivery"]["trace_without_observations"], 1)
+        self.assertEqual(snapshot["batch_audit"]["batches_sent"], 0)
+        self.assertEqual(snapshot["counts"]["verified"], 0)
+        self.assertEqual(snapshot["counts"]["accepted_unverified"], 0)
+        self.assertEqual(snapshot["counts"]["already_present"], 0)
+
+        # Disjoint window on D+1 with a different Trace ID in the same Space,
+        # Agent and source namespace remains eligible and verifies with 1 write.
+        self.job = self.provider.job = self.create_job(
+            window_from=day_d + timedelta(days=1),
+            window_to=day_d + timedelta(days=1, minutes=15),
+        )
+        self.assertEqual(preflight_blockers(self.job, self.user), [])
+        self.assertFalse(has_overlapping_peer(self.job))
+
+        def forward(upstream, payload, *args, **kwargs):
+            self.provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        next_adapter = MultiSpanAdapter(count=1)
+        next_adapter.trace_ids = ("valid-trace-d1",)
+        self.run_job(next_adapter)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_trace_report(Delivery.VERIFIED)
+        self.forward.assert_called_once()
+
+    def test_legacy_pruned_job_with_possible_writes_still_blocks_later_import(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=0)
+        self.run_job(adapter)
+        self.close_and_prune(first)
+        base_report = deepcopy(first.report_summary["compact_report"])
+
+        cases = [
+            (
+                "batches_sent_nonzero",
+                {"batch_audit": {**base_report["batch_audit"], "batches_sent": 1}},
+            ),
+            (
+                "fetched_pending_ambiguous",
+                {
+                    "counts": {**base_report["counts"], "non_success": 0},
+                    "delivery": {
+                        **base_report["delivery"],
+                        "trace_without_observations": 0,
+                        "pending": 1,
+                    },
+                },
+            ),
+            (
+                "delivery_uncertain_present",
+                {
+                    "delivery": {
+                        **base_report["delivery"],
+                        "trace_without_observations": 0,
+                        "delivery_uncertain": 1,
+                    },
+                },
+            ),
+            (
+                "already_present_nonzero",
+                {
+                    "counts": {
+                        **base_report["counts"],
+                        "already_present": 1,
+                        "non_success": 0,
+                    },
+                    "delivery": {
+                        **base_report["delivery"],
+                        "trace_without_observations": 0,
+                        "already_present": 1,
+                    },
+                },
+            ),
+            (
+                "incomplete_delivery_breakdown",
+                {
+                    "delivery": {
+                        **base_report["delivery"],
+                        "trace_without_observations": 0,
+                    },
+                },
+            ),
+        ]
+        for label, overrides in cases:
+            with self.subTest(label=label):
+                first.report_summary = {
+                    "compact_report": {**base_report, **overrides},
+                }
+                first.save(update_fields=["report_summary"])
+                self.forward.reset_mock()
+                self.job = self.provider.job = self.create_job(
+                    window_from=first.window_from + timedelta(days=1),
+                    window_to=first.window_to + timedelta(days=1),
+                )
+                next_adapter = MultiSpanAdapter(count=1)
+                next_adapter.trace_ids = (f"trace-{label}",)
+                self.run_job(next_adapter)
+                self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+                self.assert_trace_report(
+                    Delivery.DELIVERY_UNCERTAIN, "replay_bounds_unavailable"
+                )
+                self.forward.assert_not_called()
+
+    def test_legacy_gaps_do_not_block_unrelated_imports(self):
+        first = self.job
+        adapter = MultiSpanAdapter(count=1)
+        self.queue_replay(adapter)
+        self.close_and_prune(first)
+        first.report_summary.pop("replay_bounds")
+        # Each legacy job lacks coverage, but none shares this Space, Agent and
+        # source namespace.
+        for changes in (
+            {"source_type": "other-source"},
+            {
+                "source_namespace": {
+                    **first.source_namespace,
+                    "source_project_id": "other",
+                }
+            },
+            {"source_host": "https://different.test"},
+            {"source_project_id": "another-project"},
+            {"space": Space.objects.create(name="Other", type=2, creator=self.user)},
+            {
+                "target_agent": create_test_agent(
+                    space=self.space,
+                    agent_type=self.agent_type,
+                    agent_product="import",
+                    name="Other",
+                )
+            },
+        ):
+            self.create_job(
+                state=State.CLOSED,
+                closed_at=first.closed_at,
+                journal_pruned_at=first.journal_pruned_at,
+                report_summary=first.report_summary,
+                **changes,
+            )
+        self.run_job(adapter)
+        self.assert_trace_report(Delivery.ALREADY_PRESENT)
+        self.forward.assert_not_called()
+
     def assert_narrower_replay_is_mismatched(self, *, update=False):
         first = self.job
         self.queue_replay(MultiSpanAdapter(count=2, span_spacing_ns=3_600_000_000_000))
@@ -2541,6 +3372,12 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assert_narrower_replay_is_mismatched(update=True)
 
     def test_cancel_readback_includes_frozen_bounds_after_inconclusive_import(self):
+        self.check_cancel_readback(pruned=False)
+
+    def test_cancel_readback_uses_archived_bounds_after_inconclusive_import(self):
+        self.check_cancel_readback(pruned=True)
+
+    def check_cancel_readback(self, *, pruned):
         first = self.job
         self.enterContext(
             self.settings(
@@ -2569,12 +3406,18 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             Delivery.DELIVERY_UNCERTAIN, "full_inventory_unavailable"
         )
         self.assertIsNone(prior.observed_start_ns)
+        if pruned:
+            self.close_and_prune(first)
         del self.provider.count_trace_spans
         self.job = self.provider.job = self.create_job(
             window_from=first.window_from, window_to=first.window_to
         )
         self.run_job(MultiSpanAdapter(count=1))
-        self.assertEqual(events, ["read", "write", "read"] * 2)
+        # After pruning the count probe finds the child's separate detail slice.
+        expected = ["read", "write", "read"] * 2
+        if pruned:
+            expected.append("read")
+        self.assertEqual(events, expected)
         trace = self.assert_trace_report(
             Delivery.DELIVERY_UNCERTAIN, "unexpected_span_ids"
         )
