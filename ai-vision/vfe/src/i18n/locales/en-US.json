@@ -4873,6 +4873,31 @@
       "reads": "· Seen in {{n}} calls",
       "reported": "Tokens reported for {{n}}/{{total}} model calls"
     },
+    "starters": {
+      "errors": "Which calls failed?",
+      "latency": "Slowest calls and P95",
+      "tokens": "Highest token usage",
+      "sequence": "Show the call order",
+      "turns": "Show the turns in order",
+      "overview": "Summarize performance",
+      "skills": "Explore skills",
+      "media": "Find media and documents",
+      "compare": "Compare success and failure times",
+      "recovery": "When did it recover?"
+    },
+    "compose": {
+      "more": "More questions",
+      "less": "Show fewer",
+      "keep": "Keep draft",
+      "replace": "Replace draft",
+      "replaceTitle": "Replace your unsent draft?",
+      "replaceHelp": "Review the new question and any attachments before sending.",
+      "sent": "The model receives your question, context and trace data.",
+      "details": "View details",
+      "included": "Data sent to the model",
+      "remove": "Remove the {{field}} excerpt",
+      "unsupportedSource": "This source does not support cost analysis. No question was sent to the model."
+    },
     "prompts": {
       "latency": "Which took longest? What was P95?",
       "errors": "Which ones reported errors?",
@@ -4890,8 +4915,8 @@
     "local": "Local analysis",
     "model": "Choose analysis mode or model",
     "setup": "Set up and test a model for open-ended questions",
-    "disclosure": "The model receives your question, up to 3 prior exchanges, statistics and up to {{limit}} records with names, call types, models, skills, media types and metrics. Only selected excerpts are attached.",
-    "attach": "Review and attach text",
+    "disclosure": "Your question, statistics and up to {{limit}} records, including names, times, status, call relationships, types, models, skills, media types and usage. Up to 3 recent exchanges on this connection without attachments are included. Only input and output excerpts you select for this question are attached.",
+    "attach": "Attach text",
     "attached": "{{count}} excerpts attached",
     "attached_one": "{{count}} excerpt attached",
     "review": "Selected excerpts are sent once, up to 1,500 characters each. Check for sensitive information before sending.",
@@ -5025,7 +5050,7 @@
       "limited": "A total change requires two complete, comparable amounts. Subtotals and subscription equivalents are shown separately.",
       "gaps": "Current models with the most unpriced calls",
       "models": "Current model costs",
-      "unsupported": "Cost analysis requires a supported native scope and access to model pricing. No question was sent to a model."
+      "unsupported": "No cost data is available for this scope. No question was sent to the model."
     },
     "plots": {
       "durationMs": "Duration of cited records",
@@ -5123,6 +5148,7 @@
       "askPrevious": "What did it cost in the previous period?",
       "askSavings": "What if we cut its usage by 20%?",
       "askOverallSavings": "What if we cut overall usage by 20%?",
+      "payment": "Reported and estimated trace costs cannot confirm an actual account debit.",
       "unsupported": "Ask about costs or pricing coverage in this scope.",
       "scope": "Select a time range in the trace list to compare periods or see costs by model.",
       "target": "Specify the full ID of one model in this scope.",

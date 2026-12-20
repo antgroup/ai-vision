@@ -951,7 +951,9 @@ test("fresh data resolves an empty request without replaying it again", async ({
   const { panel, confirm, answer, pageScope, september } =
     await calendarAssistant(page, 0)
   await confirm("What was the error rate in September?", september)
+  let reads = 0
   await page.route("**/signoz/traces/metrics?*", (route) => {
+    reads++
     const params = new URL(route.request().url()).searchParams
     const from = Number(params.get("from")),
       to = Number(params.get("to"))
@@ -970,7 +972,9 @@ test("fresh data resolves an empty request without replaying it again", async ({
   await pageScope.click()
   await panel.getByTestId("ask-period").click()
   await expect(panel.getByTestId("aggregate-input")).toBeEnabled()
-  await expect(answer).toHaveCount(0)
+  await expect(answer).toHaveCount(1)
+  await expect(answer).toContainText("Root error rate 25%")
+  expect(reads).toBe(2)
 })
 
 for (const change of ["filter", "agent", "space", "close"]) {

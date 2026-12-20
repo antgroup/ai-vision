@@ -1,22 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
+import { QuestionDraftDialog } from "./QuestionDraftDialog"
 import { AggregateComposer } from "./AggregateComposer"
 import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import { AssistantPlot } from "./AssistantPlot"
 import { ExecutionLink } from "./ExecutionLink"
 
-type Turn = {
-  id: number
-  question: string
-  reply: AggregateReply
-  unanswered?: AggregateQuestion
-  receipt?: TraceReceipt
-}
+import { appendTurn, type AggregateThread } from "./useAggregateSession"
 
-export type InitialTurn = Pick<Turn, "question" | "reply" | "unanswered">
-
-export type AggregateRequest = {
+export type AggregateControls = {
   draft: string
   setDraft: (text: string) => void
   onReset: () => void
@@ -25,13 +18,12 @@ export type AggregateRequest = {
     context?: AggregateReply,
     unanswered?: AggregateQuestion
   ) => boolean
-  onValidated: (question: AggregateQuestion, empty: boolean) => void
-  initialQuestion?: AggregateQuestion
   startQuestion: (total: number) => AssistantTrace | undefined
 }
 
-type Props = Omit<AggregateRequest, "initialQuestion" | "onValidated"> & {
-  initialTurn?: InitialTurn
+type Props = AggregateControls & {
+  thread: AggregateThread
+  setThread: (thread: AggregateThread) => void
   scope: "window" | "cost"
   total: number
   receipt?: TraceReceipt
@@ -44,7 +36,8 @@ type Props = Omit<AggregateRequest, "initialQuestion" | "onValidated"> & {
 // stay in memory, outside the page journal and the model request path.
 export function AggregateChat({
   scope,
-  initialTurn,
+  thread,
+  setThread,
   draft,
   setDraft,
   onReset,
@@ -57,10 +50,9 @@ export function AggregateChat({
   children,
 }: Props) {
   const { t } = useTranslation()
-  const [turns, setTurns] = useState<Turn[]>(() =>
-    initialTurn ? [{ id: 1, ...initialTurn, receipt }] : []
-  )
-  const [selected, setSelected] = useState<string>()
+  const { turns, selected } = thread
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [replacement, setReplacement] = useState<string>()
   const viewport = useRef<HTMLDivElement>(null)
   const latest = useRef<HTMLDivElement>(null)
   const last = turns.at(-1)
@@ -89,11 +81,12 @@ export function AggregateChat({
         ? { topic: selected, supported: true, text: "" }
         : last?.reply
     if (!question) return
+    // Clarifying a previous turn should leave an unrelated draft intact.
+    if (!display) setDraft("")
     if (
       route?.(question, context, selected || reset ? undefined : unanswered)
     ) {
-      setDraft("")
-      setSelected(undefined)
+      if (selected) setThread({ turns })
       return
     }
     if (!total) return
@@ -101,14 +94,11 @@ export function AggregateChat({
     const reply = answer(question, context)
     trace?.next("answer.local")
     const turn = {
-      id: (last?.id ?? 0) + 1,
       question: display ?? question,
       reply,
       receipt: trace?.finish(reply.supported ? "answered" : "insufficient"),
     }
-    setTurns([...turns.slice(-11), turn])
-    setDraft("")
-    setSelected(undefined)
+    setThread({ turns: appendTurn(turns, turn) })
   }
 
   return (
@@ -118,8 +108,8 @@ export function AggregateChat({
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto max-w-xl space-y-3 p-4 text-sm [overflow-wrap:anywhere]">
-          {children(setSelected)}
-          {receipt && !initialTurn && (
+          {children((topic) => setThread({ turns, selected: topic }))}
+          {receipt && (
             <div className="min-h-7">
               <ExecutionLink receipt={receipt} />
             </div>
@@ -180,7 +170,9 @@ export function AggregateChat({
                 <button
                   type="button"
                   key={prompt}
-                  onClick={() => ask(prompt)}
+                  onClick={() =>
+                    draft.trim() ? setReplacement(prompt) : ask(prompt)
+                  }
                   className="max-w-full rounded-lg border px-2.5 py-1.5 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   {prompt}
@@ -190,7 +182,18 @@ export function AggregateChat({
           )}
         </div>
       </div>
+      {replacement && (
+        <QuestionDraftDialog
+          input={input}
+          question={replacement}
+          onCancel={() => setReplacement(undefined)}
+          onReplace={() => {
+            setDraft(replacement)
+          }}
+        />
+      )}
       <AggregateComposer
+        inputRef={input}
         scope={scope}
         text={draft}
         setText={setDraft}
@@ -199,8 +202,7 @@ export function AggregateChat({
         onClear={
           last
             ? () => {
-                setTurns([])
-                setSelected(undefined)
+                setThread({ turns: [] })
                 setDraft("")
                 onReset()
               }

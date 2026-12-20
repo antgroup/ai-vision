@@ -1,32 +1,29 @@
-import { useEffect, useEffectEvent, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Loader2 } from "lucide-react"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import { CostGuidance } from "./CostGuidance"
+import { AggregateChat, type AggregateControls } from "./AggregateChat"
 import {
-  AggregateChat,
+  useAggregateSession,
   type AggregateRequest,
-  type InitialTurn,
-} from "./AggregateChat"
-import { initialAggregateTurn } from "./aggregateTypes"
+} from "./useAggregateSession"
 import { answerCost } from "./costQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 import { ExecutionLink } from "./ExecutionLink"
-import type { AssistantTrace, TraceReceipt } from "./execution"
 import {
   analyzeCosts,
   type CostSource,
   type CostAnalysis,
 } from "./costAnalysis"
 
-type Props = AggregateRequest & {
-  source: CostSource
-  spaceId: string
-  simulated?: boolean
-  startTrace: (signal: AbortSignal) => AssistantTrace | undefined
-}
+type Props = AggregateControls &
+  AggregateRequest<CostAnalysis> & {
+    source: CostSource
+    spaceId: string
+    simulated?: boolean
+  }
 
 function Results({
   source,
@@ -34,7 +31,10 @@ function Results({
   simulated,
   result,
   refresh,
-}: Omit<Props, "startTrace"> & { result: CostAnalysis; refresh: () => void }) {
+}: Pick<Props, "source" | "spaceId" | "simulated"> & {
+  result: CostAnalysis
+  refresh: () => void
+}) {
   const { t, i18n } = useTranslation()
   const pricing = usePricingCurrency()
   const { periods, delta, ranked, range } = result
@@ -240,73 +240,20 @@ function Results({
 export default function CostInsights(props: Props) {
   const { t, i18n } = useTranslation()
   const pricing = usePricingCurrency()
-  const [question, setQuestion] = useState(props.initialQuestion)
-  const [request] = useState(props)
-  const [attempt, setAttempt] = useState(0)
-  const [outcome, setOutcome] = useState<{
-    initialTurn?: InitialTurn
-    data?: CostAnalysis
-    receipt?: TraceReceipt
-  }>()
-  const retry = () => {
-    setOutcome(undefined)
-    setAttempt((n) => n + 1)
-  }
-  // Read the current formatter and session on completion without refetching
-  // metrics when the user changes language, types a draft or clears the chat.
-  const startTrace = useEffectEvent((signal: AbortSignal) =>
-    props.startTrace(signal)
-  )
-  const answerInitial = useEffectEvent(
-    (data: CostAnalysis): InitialTurn | undefined => {
-      const initial = question
-      if (!initial) return
-      if (initial.confirmedText)
-        props.onValidated(initial, data.currentTraceCount === 0)
-      return initialAggregateTurn(initial, data.currentTraceCount, t, () =>
-        answerCost(
-          data,
-          initial.text,
-          initial.context,
-          t,
-          i18n.language,
-          pricing.format
-        )
-      )
-    }
-  )
-  useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    async function run() {
-      if (signal.aborted) return
-      const trace = startTrace(signal)
-      try {
-        const data = await analyzeCosts(request.source, signal, (count) =>
-          trace?.next("ava.analyze", count)
-        )
-        if (signal.aborted) return
-        if (request.source.kind !== "window") trace?.next("answer.local")
-        const initialTurn = answerInitial(data)
-        setOutcome({
-          data,
-          initialTurn,
-          receipt: trace?.finish(
-            (initialTurn?.reply.supported ??
-              data.periods.some((p) => p.coverage.billableCalls))
-              ? "answered"
-              : "insufficient"
-          ),
-        })
-      } catch {
-        if (!signal.aborted) setOutcome({ receipt: trace?.finish("failed") })
-      }
-    }
-    queueMicrotask(() => void run())
-    return () => controller.abort()
-  }, [request, attempt])
-  const data = outcome?.data
-  if (data) {
+  const { session, failure, retry } = useAggregateSession(props, {
+    read: (signal, trace) =>
+      analyzeCosts(props.source, signal, (count) =>
+        trace?.next("ava.analyze", count)
+      ),
+    local: props.source.kind !== "window",
+    total: (data) => data.totalRows,
+    current: (data) => data.currentTraceCount,
+    supported: (data) => data.periods.some((p) => p.coverage.billableCalls),
+    answer: (data, text, context) =>
+      answerCost(data, text, context, t, i18n.language, pricing.format),
+  })
+  if (session && !failure) {
+    const { data } = session
     const prompts = !data.range
       ? ["askTotal", "askCoverage"]
       : data.unpriced
@@ -317,36 +264,27 @@ export default function CostInsights(props: Props) {
         scope="cost"
         route={props.route}
         total={data.totalRows}
-        receipt={outcome.receipt}
-        initialTurn={outcome.initialTurn}
+        receipt={session.receipt}
+        thread={session}
+        setThread={({ turns, selected }) =>
+          props.setSession({ ...session, turns, selected })
+        }
         startQuestion={props.startQuestion}
         draft={props.draft}
         setDraft={props.setDraft}
-        onReset={() => {
-          setQuestion(undefined)
-          props.onReset()
-        }}
+        onReset={props.onReset}
         prompts={prompts.map((key) => t("traceAssistant.costQA." + key))}
         answer={(text, context) =>
           answerCost(data, text, context, t, i18n.language, pricing.format)
         }
       >
-        {() => (
-          <Results
-            {...request}
-            result={data}
-            refresh={() => {
-              if (!outcome.initialTurn?.unanswered) setQuestion(undefined)
-              retry()
-            }}
-          />
-        )}
+        {() => <Results {...props} result={data} refresh={retry} />}
       </AggregateChat>
     )
   }
   return (
     <div className="mx-auto max-w-xl space-y-3 px-4 py-4 text-sm">
-      {!outcome ? (
+      {!failure ? (
         <p role="status" className="flex items-center gap-2">
           <Loader2 className="size-4 motion-safe:animate-spin" />
           {t("traceAssistant.cost.loading")}
@@ -364,7 +302,7 @@ export default function CostInsights(props: Props) {
           </button>
         </p>
       )}
-      {outcome?.receipt && <ExecutionLink receipt={outcome.receipt} />}
+      {failure?.receipt && <ExecutionLink receipt={failure.receipt} />}
     </div>
   )
 }

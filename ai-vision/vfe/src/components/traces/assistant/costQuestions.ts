@@ -40,10 +40,12 @@ const gaps =
 const scenario =
   /如果|假[设如]|能省|可[以能]?节省|すると|したら|すれば|場合|もし|節約でき|\b(?:if|could save|would save|(?:could|would|can) we save)\b|^(?:cut|reduce|estimate savings)\b/i
 
-function intent(q: string, ranked: boolean, previous?: AggregateReply) {
-  // Model pricing cannot confirm an actual payment or balance deduction.
-  const cost = costIntent(q)
-  if (cost === "payment") return "unsupported"
+function intent(
+  q: string,
+  cost: ReturnType<typeof costIntent>,
+  ranked: boolean,
+  previous?: AggregateReply
+) {
   if (scenario.test(q)) return "savings"
   if (/(?:降|减少)(?:至|到)\s*\d+\s*%/.test(q)) return "unsupported"
   if (gaps.test(q)) return "gaps"
@@ -208,6 +210,14 @@ export function answerCost(
     text: tr(key),
     followUps: [tr("askTotal"), tr("askCoverage")],
   })
+  // Trace costs do not establish a payment, even when a total is available.
+  const cost = costIntent(q)
+  if (cost === "payment") {
+    return {
+      ...refuse("unsupported"),
+      text: tr("payment") + " " + tr("unsupported"),
+    }
+  }
   const ranked = byModel(q)
   if (outOfRange(q))
     return window
@@ -238,7 +248,8 @@ export function answerCost(
       q.trim()
     )
   const topic =
-    intent(q, ranked, previous) ?? (mentioned && bare ? "total" : "unsupported")
+    intent(q, cost, ranked, previous) ??
+    (mentioned && bare ? "total" : "unsupported")
   if (topic === "unsupported" || (topic !== "coverage" && /占比|割合/.test(q)))
     return refuse("unsupported")
   if (

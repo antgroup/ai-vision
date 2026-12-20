@@ -93,6 +93,7 @@ test("reusing the recovery starter still finds the first success after failure",
 }) => {
   const { drawer } = await openSession(page, "en-US")
   const panel = drawer.getByTestId("trace-assistant")
+  await panel.getByTestId("more-questions").click()
   await panel.getByTestId("ask-recovery").click()
   const log = panel.getByRole("log")
   const answer = "Turn 2 failed. Turn 3 was the next to report success"

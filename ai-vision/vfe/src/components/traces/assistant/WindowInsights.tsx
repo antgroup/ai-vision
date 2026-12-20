@@ -1,29 +1,27 @@
-import { useEffect, useEffectEvent, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ChartNoAxesCombined, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { AssistantTrace, TraceReceipt } from "./execution"
 import { ExecutionLink } from "./ExecutionLink"
 import {
   analyzeWindow,
   type WindowAnalysis,
   type WindowMetrics,
 } from "./windowAnalysis"
+import { AggregateChat, type AggregateControls } from "./AggregateChat"
 import {
-  AggregateChat,
+  useAggregateSession,
   type AggregateRequest,
-  type InitialTurn,
-} from "./AggregateChat"
-import { initialAggregateTurn } from "./aggregateTypes"
+} from "./useAggregateSession"
 import { answerWindow } from "./windowQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 
-type Props = AggregateRequest & {
-  range: { from: string; to: string }
-  metrics: WindowMetrics
-  startTrace: (signal: AbortSignal) => AssistantTrace | undefined
-}
+type Props = AggregateControls &
+  AggregateRequest<WindowAnalysis> & {
+    range: { from: string; to: string }
+    metrics: WindowMetrics
+  }
 
 function Results({
   result,
@@ -330,68 +328,29 @@ function Results({
 // the selected range stable while history or an execution record is open.
 export default function WindowInsights(props: Props) {
   const { t, i18n } = useTranslation()
-  const [request] = useState(props)
-  const [attempt, retry] = useState(0)
-  const [result, setResult] = useState<WindowAnalysis | "failed">()
-  const [receipt, setReceipt] = useState<TraceReceipt>()
-  const [initialTurn, setInitialTurn] = useState<InitialTurn>()
-  // Read the current formatter and session on completion without refetching
-  // metrics when the user changes language, types a draft or clears the chat.
-  const startTrace = useEffectEvent((signal: AbortSignal) =>
-    props.startTrace(signal)
-  )
-  const answerInitial = useEffectEvent(
-    (data: WindowAnalysis): InitialTurn | undefined => {
-      const initial = request.initialQuestion
-      if (!initial) return
-      if (initial.confirmedText)
-        props.onValidated(initial, data.current.traceCount === 0)
-      return initialAggregateTurn(initial, data.current.traceCount, t, () =>
-        answerWindow(data, initial.text, initial.context, t, i18n.language)
-      )
-    }
-  )
-  useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    async function run() {
-      if (signal.aborted) return
-      const trace = startTrace(signal)
-      try {
-        const data = await analyzeWindow(
-          request.range,
-          request.metrics,
-          signal,
-          (total) => trace?.next("ava.analyze", total)
-        )
-        if (signal.aborted) return
-        const turn = answerInitial(data)
-        setInitialTurn(turn)
-        setReceipt(
-          trace?.finish(
-            (turn?.reply.supported ??
-              (data.current.traceCount && data.previous.traceCount))
-              ? "answered"
-              : "insufficient"
-          )
-        )
-        setResult(data)
-      } catch {
-        if (signal.aborted) return
-        setReceipt(trace?.finish("failed"))
-        setResult("failed")
-      }
-    }
-    queueMicrotask(() => void run())
-    return () => controller.abort()
-  }, [request, attempt])
-  if (result && result !== "failed") {
+  const { session, failure, retry } = useAggregateSession(props, {
+    read: (signal, trace) =>
+      analyzeWindow(props.range, props.metrics, signal, (total) =>
+        trace?.next("ava.analyze", total)
+      ),
+    total: (data) => data.current.traceCount + data.previous.traceCount,
+    current: (data) => data.current.traceCount,
+    supported: (data) =>
+      !!(data.current.traceCount && data.previous.traceCount),
+    answer: (data, text, context) =>
+      answerWindow(data, text, context, t, i18n.language),
+  })
+  if (session && !failure) {
+    const { data: result } = session
     return (
       <AggregateChat
         scope="window"
         total={result.current.traceCount + result.previous.traceCount}
-        receipt={receipt}
-        initialTurn={initialTurn}
+        receipt={session.receipt}
+        thread={session}
+        setThread={({ turns, selected }) =>
+          props.setSession({ ...session, turns, selected })
+        }
         startQuestion={props.startQuestion}
         draft={props.draft}
         setDraft={props.setDraft}
@@ -407,7 +366,7 @@ export default function WindowInsights(props: Props) {
   }
   return (
     <div className="mx-auto max-w-xl space-y-3 px-4 py-4 text-sm">
-      {!result ? (
+      {!failure ? (
         <p role="status" className="flex items-center gap-2">
           <Loader2 className="size-4 motion-safe:animate-spin" />
           {t("traceAssistant.window.loading")}
@@ -419,17 +378,13 @@ export default function WindowInsights(props: Props) {
             type="button"
             className="underline"
             data-testid="window-retry"
-            onClick={() => {
-              setReceipt(undefined)
-              setResult(undefined)
-              retry((n) => n + 1)
-            }}
+            onClick={retry}
           >
             {t("common.retry")}
           </button>
         </p>
       )}
-      {receipt && <ExecutionLink receipt={receipt} />}
+      {failure?.receipt && <ExecutionLink receipt={failure.receipt} />}
     </div>
   )
 }
