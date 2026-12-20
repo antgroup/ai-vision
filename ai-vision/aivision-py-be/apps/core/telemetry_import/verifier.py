@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -258,7 +257,7 @@ def _resolve_history_horizon_ms(
     end_ms = now_ms + skew * 1000
     if (
         start_ms >= end_ms
-        or math.ceil((end_ms - start_ms) / MAX_QUERY_WINDOW_MS) > maximum
+        or (end_ms - start_ms) > maximum * MAX_QUERY_WINDOW_MS
     ):
         raise _InconclusiveReadError(
             "history_window_limit_exceeded",
@@ -272,11 +271,8 @@ def _resolve_history_horizon_ms(
         # Subtract intervals already covered by the full detail read before
         # enforcing the window cap on the remaining outside inventory.
         outside = subtract_intervals_ms((start_ms, end_ms), covered_intervals_ms)
-        if (
-            outside
-            and math.ceil((outside[-1][1] - outside[0][0]) / MAX_QUERY_WINDOW_MS)
-            > maximum
-        ):
+        outside_ms = sum(out_end - out_start for out_start, out_end in outside)
+        if outside_ms > maximum * MAX_QUERY_WINDOW_MS:
             raise _InconclusiveReadError(
                 "history_window_limit_exceeded",
                 evidence_gap="full_inventory_unavailable",

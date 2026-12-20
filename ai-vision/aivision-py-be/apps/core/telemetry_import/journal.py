@@ -206,18 +206,74 @@ def persist_closed_report(job_id):
         _save_snapshot(job_id)
 
 
+_PRE_DISPATCH_ONLY_STATES = frozenset(
+    {
+        "pending",
+        "source_failed",
+        "trace_without_observations",
+        "span_too_large",
+        "verification_limit_exceeded",
+        "id_collision",
+    }
+)
+
+
+def _is_zero(value):
+    return type(value) is int and value == 0
+
+
+def _nonneg_int(value):
+    return type(value) is int and value >= 0
+
+
 def _no_dispatch(snapshot):
     # A source failure can also follow a send. Require the frozen batch audit
-    # before ruling out writes from a legacy job with no journal left.
+    # and a complete pre-dispatch delivery breakdown before ruling out writes
+    # from a legacy job with no journal left.
     counts = snapshot.get("counts")
     audit = snapshot.get("batch_audit")
-    return (
+    delivery = snapshot.get("delivery")
+    if not (
         isinstance(counts, dict)
         and isinstance(audit, dict)
-        and audit.get("batches_sent") == 0
-        and counts.get("fetched_traces") == 0
-        and counts.get("verified") == 0
-        and counts.get("accepted_unverified") == 0
+        and isinstance(delivery, dict)
+    ):
+        return False
+    if not (
+        _is_zero(audit.get("batches_sent"))
+        and _is_zero(audit.get("partial_acceptances", 0))
+        and _is_zero(audit.get("rejected_spans", 0))
+        and _is_zero(audit.get("timeouts", 0))
+        and _is_zero(audit.get("retries", 0))
+        and _is_zero(counts.get("verified"))
+        and _is_zero(counts.get("accepted_unverified"))
+        and _is_zero(counts.get("already_present"))
+    ):
+        return False
+    discovered = counts.get("discovered_traces")
+    fetched = counts.get("fetched_traces")
+    non_success = counts.get("non_success")
+    if not (
+        _nonneg_int(discovered)
+        and _nonneg_int(fetched)
+        and _nonneg_int(non_success)
+        and fetched <= discovered
+    ):
+        return False
+    total = 0
+    for state, count in delivery.items():
+        if not _nonneg_int(count):
+            return False
+        if count and state not in _PRE_DISPATCH_ONLY_STATES:
+            return False
+        total += count
+    pending = delivery.get("pending", 0)
+    # `pending` merges `discovered` and `pending_dispatch`; only allow it when
+    # every fetched trace is accounted for by an explicit pre-dispatch failure.
+    return (
+        total == discovered
+        and non_success == discovered - pending
+        and fetched <= discovered - pending
     )
 
 

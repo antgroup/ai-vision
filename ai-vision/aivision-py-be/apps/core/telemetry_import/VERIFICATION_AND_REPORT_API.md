@@ -147,8 +147,8 @@ cannot be recovered, imports in that Space, target Agent and source
 namespace report `delivery_uncertain` with `replay_bounds_unavailable` and
 the worker does not send or retry those Traces. Other Spaces, Agents and
 source namespaces remain eligible, as do imports whose closed peers include
-only legacy jobs with frozen reports confirming zero fetches and zero
-writes.
+only legacy jobs with frozen reports confirming zero dispatches (such as zero
+fetches or only pre-dispatch failures like traces without observations).
 
 The current job schema does not record a worker start time or per-stage
 batch counters. In that case `started_at` is null and `batch_audit.by_stage`
