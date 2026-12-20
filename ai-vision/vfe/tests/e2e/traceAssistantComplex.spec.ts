@@ -586,6 +586,53 @@ test("a short pane starts at the new answer and charts follow split resizing acr
   await expect(slider).toHaveAttribute("aria-valuenow", "2")
 })
 
+test("only a long answer offers a jump to its evidence without losing a draft", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 680 })
+  const answer = [
+    "github.search [4] 耗时 2 秒，是 ordinary-tool [5] 的 20 倍。前者报错，后者成功。",
+    "调用顺序",
+    "轨迹开始 400 毫秒后，github.search 开始执行。它在第 2.4 秒结束，随后 ordinary-tool 在第 2.5 秒开始，100 毫秒后返回。",
+    "耗时分布",
+    "整条轨迹持续 6 秒。github.search 占总时长的三分之一。两次工具调用之间相隔 100 毫秒，没有重叠。",
+    "排查建议",
+    "先打开 github.search 的记录查看错误信息。两次调用使用了不同工具，不能据此认定第二次调用是对第一个错误的重试。",
+  ].join("\n\n")
+  const { ask, panel, connection, requests } = await openAssistant(
+    page,
+    trace.spans,
+    answer
+  )
+  const jump = panel.getByRole("button", {
+    name: uiText("zh-CN", "traceAssistant.jumpToBottom"),
+  })
+  await ask("哪些出现了错误？")
+  await expect(panel.getByTestId("trace-evidence")).toBeVisible()
+  await expect(jump).toBeHidden()
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  const question = "用图表对比工具调用耗时，并说明执行顺序和排查建议"
+  await ask(question)
+  await expect(
+    panel.getByTestId("ava-plot-column").locator("canvas")
+  ).toBeVisible()
+  await expect(jump).toBeInViewport()
+  await expect(panel.getByRole("log").getByText(question)).toBeInViewport()
+  await panel.screenshot({
+    path: info.outputPath("jump-to-bottom.png"),
+    animations: "disabled",
+  })
+  const draft = "这次错误后来恢复了吗？"
+  const input = panel.locator("textarea")
+  await input.fill(draft)
+  await jump.press("Enter")
+  await expect(panel.getByTestId("trace-evidence").last()).toBeInViewport()
+  await expect(jump).toBeHidden()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue(draft)
+  expect(requests).toHaveLength(1)
+})
+
 test("local call filters expand, refine and open original calls without loading attachments", async ({
   page,
 }, info) => {

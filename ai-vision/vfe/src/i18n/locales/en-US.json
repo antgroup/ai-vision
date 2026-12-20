@@ -4900,6 +4900,7 @@
     "rootStatus": "Trace status covers the root call only. Open a trace to check its child calls.",
     "sessionScope": "Open a session to inspect the order of its turns and recovery after a failure.",
     "callScope": "Open a trace to analyze individual tool or model calls.",
+    "jumpToBottom": "Jump to bottom",
     "thinking": "Analyzing…",
     "clear": "New conversation",
     "send": "Send question",

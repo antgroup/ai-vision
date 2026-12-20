@@ -72,6 +72,7 @@ import { askModel, type Answer, type Excerpts } from "./answers"
 import { nativeSpans, langfuseSpans } from "./signals"
 import { topics, answerLocally, filteredAnswer } from "./local"
 import { recordQuestion, useQuestionRuns } from "./runs"
+import { JumpToBottom } from "./JumpToBottom"
 import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
 import { LocalSuggestions } from "./LocalSuggestions"
@@ -922,11 +923,23 @@ function Conversation({
         hidden && "hidden"
       )}
     >
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3">
+      <header className="@container/header flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3">
         <MessagesSquare aria-hidden="true" className="size-4 text-chart-1" />
         <h2 className="text-sm font-semibold">{t("traceAssistant.title")}</h2>
         <span className="text-xs text-muted-foreground">AVA</span>
         <div className="ml-auto flex items-center">
+          {!analyzing &&
+            !browsing &&
+            !inspecting &&
+            !!answers.length &&
+            !pending &&
+            !problem && (
+              <JumpToBottom
+                key={answers.length}
+                viewport={scroll}
+                input={input}
+              />
+            )}
           <Button
             type="button"
             variant="ghost"
