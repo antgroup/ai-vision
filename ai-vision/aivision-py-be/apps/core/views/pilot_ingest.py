@@ -4,14 +4,15 @@ import logging
 import math
 import re
 import time
-import uuid
 from collections import Counter, defaultdict
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from itertools import permutations, product
+from uuid import uuid4
 
 import requests
 from django.conf import settings
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import JsonResponse
 from django.utils import timezone
 from google.protobuf.message import DecodeError
@@ -22,7 +23,7 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
-from apps.core.models.observation import PilotForwardReceipt
+from apps.core.models.observation import PilotForwardReceipt, PilotHttpReceipt
 from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.services.ingest_token import IngestTokenError, build_ingest_token
 from apps.core.services.key_cache import key_cache
@@ -49,12 +50,7 @@ _FORWARD_MAX_RECORDS = 100
 _FORWARD_MAX_BYTES = 8 * 1024 * 1024
 _FORWARD_TIMEOUT_SECONDS = 3
 _FORWARD_BUDGET_SECONDS = 8
-_FORWARD_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
-_REPLAY_GUARD_TTL = timedelta(hours=24)
-_REPLAY_GUARD_LEASE = timedelta(seconds=30)
-_REPLAY_GUARD_BATCH_SIZE = 500
-_REPLAY_GUARD_CLEANUP_LIMIT = 256
-_REPLAY_GUARD_WRITE_ATTEMPTS = 2
+_PARTIAL_UNKNOWN = "collector_partial_unknown"
 _OPENCODE_BUILTIN_TOOLS = {
     "apply_patch",
     "bash",
@@ -246,7 +242,7 @@ def _turn_call_attributes(entries):
     return intervals
 
 
-def _tool_call_attributes(entries, *, project=None):
+def _tool_call_attributes(entries, *, project=None, require_evidence=False):
     results = [entry for entry in entries if entry["event.name"] in _TOOL_RESULTS]
     if not results:
         return {}
@@ -257,15 +253,171 @@ def _tool_call_attributes(entries, *, project=None):
         duration = _uint(entry.get("gen_ai.tool.call.duration"))
         start = end - (duration or 0) * 1_000_000
         tools.append(PilotTool(entry, _hex_id(entry.get("trace_id"), 16), start, end))
+    tool_fields = pilot_tool_fields(tools, project=project, require_evidence=require_evidence)
     return {
         entry["event.id"]: fields
-        for entry, fields in zip(results, pilot_tool_fields(tools, project=project), strict=True)
+        for entry, fields in zip(results, tool_fields, strict=True)
         if counts[entry["event.id"]] == 1
     }
 
 
+def _uid(project, app, entry):
+    return hashlib.sha256(_json([*project, app, entry["event.id"]]).encode()).hexdigest()
+
+
+@dataclass
+class _Claims:
+    lease: datetime
+    context: dict = field(default_factory=dict)
+    pending: dict = field(default_factory=dict)
+    fresh: set = field(default_factory=set)
+    unresolved: dict = field(default_factory=dict)
+    repair: dict = field(default_factory=dict)
+    copies: Counter = field(default_factory=Counter)
+    replayed: int = 0
+    busy: int = 0
+
+    def begin(self, uids):
+        attempt = uuid4()
+        with transaction.atomic():
+            updated = PilotHttpReceipt.objects.filter(
+                pk__in=uids, lease_until=self.lease, lease_until__gt=timezone.now(),
+                attempt__isnull=True,
+            ).update(attempt=attempt)
+            if updated != len(uids):
+                transaction.set_rollback(True)
+                return None
+        return attempt
+
+    def finish(self, uids, *, attempt=None, delivered=False, unsent=False,
+               partial_unknown=False, permanently_rejected=False):
+        owned = PilotHttpReceipt.objects.filter(pk__in=uids, lease_until=self.lease, attempt=attempt)
+        if unsent:
+            owned.filter(pk__in=self.fresh.intersection(uids)).delete()
+        return owned.update(
+            delivered=delivered,
+            evidence_pending=delivered,
+            attempt=attempt if partial_unknown else None,
+            partial_unknown=partial_unknown,
+            permanently_rejected=permanently_rejected,
+            lease_until=None if delivered or partial_unknown or permanently_rejected else timezone.now(),
+        )
+
+
+def _legacy_topic_forms(entry):
+    raw = _json(entry)
+    yield raw
+    budget = min(720, 1024 * 1024 // len(raw))
+    if budget < 2:
+        return
+    objects = []
+    stack = [entry]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            if len(value) > 1:
+                for factor in range(2, len(value) + 1):
+                    budget //= factor
+                    if not budget:
+                        return
+                objects.append(value)
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+
+    def ordered(value):
+        if isinstance(value, dict):
+            return {key: ordered(value[key]) for key in keys.get(id(value), value)}
+        if isinstance(value, list):
+            return [ordered(item) for item in value]
+        return value
+
+    orders = product(*(permutations(obj) for obj in objects))
+    next(orders)
+    for order in orders:
+        keys = {id(obj): fields for obj, fields in zip(objects, order, strict=True)}
+        yield _json(ordered(entry))
+
+
+def _legacy_receipts(events, project, topic):
+    active = PilotForwardReceipt.objects.filter(expires_at__gt=timezone.now())
+    if topic and not active.exists():
+        return {}
+    keys = {}
+    for uid, _, entry in events:
+        values = _legacy_topic_forms(entry) if topic else (entry["event.id"],)
+        for value in values:
+            seed = [str(project[1]), "topic" if topic else "event", value]
+            keys[hashlib.sha256(_json(seed).encode()).hexdigest()] = uid
+    states = {}
+    for key, row in active.in_bulk(keys).items():
+        uid = keys[key]
+        if states.get(uid) != PilotForwardReceipt.State.SETTLED:
+            states[uid] = row.state
+    return states
+
+
+def _claim_events(group, project, app, topic, rejected):
+    candidates = {}
+    events = []
+    for entry in group:
+        uid = _uid(project, app, entry)
+        content = entry if topic else {
+            key: value for key, value in entry.items() if key != "observed_time_unix_nano"
+        }
+        canonical = json.dumps([bool(topic), content], sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        candidates.setdefault(uid, PilotHttpReceipt(uid=uid, digest=digest))
+        events.append((uid, digest, entry))
+
+    with transaction.atomic():
+        receipts = PilotHttpReceipt.objects
+        for uid, state in _legacy_receipts(events, project, topic).items():
+            if state == PilotForwardReceipt.State.SETTLED:
+                candidates[uid].delivered = True
+            else:
+                del candidates[uid]
+        receipts.bulk_create([candidates[key] for key in sorted(candidates)], ignore_conflicts=True)
+        rows = receipts.select_for_update().order_by("uid").in_bulk(candidates)
+        now = timezone.now()
+        claims = _Claims(now + timedelta(seconds=3 * _FORWARD_BUDGET_SECONDS))
+        for uid, digest, entry in events:
+            if uid not in rows:
+                claims.busy += 1
+                continue
+            row = rows[uid]
+            if row.digest != digest:
+                rejected[app, "event_id_conflict"] += 1
+                continue
+            if row.permanently_rejected:
+                rejected[app, "collector_rejected_records"] += 1
+                continue
+            if not row.partial_unknown and row.lease_until and row.lease_until > now:
+                claims.busy += 1
+                continue
+            claims.context.setdefault(uid, entry)
+            if row.partial_unknown:
+                rejected[app, _PARTIAL_UNKNOWN] += 1
+                claims.unresolved[uid] = (entry["event.id"], row.attempt)
+            elif row.delivered:
+                claims.replayed += 1
+                if row.evidence_pending:
+                    claims.repair[uid] = entry
+            elif row.attempt:
+                receipts.filter(pk=uid).update(partial_unknown=True, lease_until=None)
+                claims.unresolved[uid] = (entry["event.id"], row.attempt)
+                rejected[app, _PARTIAL_UNKNOWN] += 1
+            else:
+                if row.lease_until is None:
+                    claims.fresh.add(uid)
+                claims.pending.setdefault(uid, entry)
+                claims.copies[uid] += 1
+        receipts.filter(pk__in=claims.pending).update(lease_until=claims.lease)
+    return claims
+
+
 def _log_record(
-    records, entry, *, agent_id, product_filter, app, topic, call_attributes
+    records, entry, *, project, product_filter, app, topic, call_attributes
 ):
     codex = app == "codex"
     event = "pilot.raw" if topic else entry["event.name"]
@@ -273,7 +425,8 @@ def _log_record(
     raw = _json(entry) if topic else None
     fields = {
         "pilot.event.name": event,
-        "log.record.uid": _record_uid(entry, agent_id=agent_id, topic=topic),
+        "event.id": entry["event.id"],
+        "log.record.uid": _uid(project, app, entry),
         "product": product_filter,
     }
     if topic:
@@ -282,7 +435,6 @@ def _log_record(
     else:
         for source, target in _TEXT_FIELDS.items():
             fields[target] = entry.get(source)
-        fields["event.id"] = entry["event.id"]
         for boundary in ("gen_ai.turn.start", "gen_ai.turn.end"):
             if entry.get(boundary) == "true":
                 fields[boundary] = "true"
@@ -386,28 +538,7 @@ def _log_record(
     _attributes(record.attributes, fields)
 
 
-def _record_identity(entry, *, topic):
-    return ("topic", _json(entry)) if topic else ("event", entry["event.id"])
-
-
-def _record_uid(entry, *, agent_id, topic):
-    kind, value = _record_identity(entry, topic=topic)
-    return hashlib.sha256(_json([str(agent_id), kind, value]).encode()).hexdigest()
-
-
-def _unique_entries(entries, *, topic):
-    seen = set()
-    unique = []
-    for entry in entries:
-        identity = _record_identity(entry, topic=topic)
-        if identity in seen:
-            continue
-        seen.add(identity)
-        unique.append(entry)
-    return unique
-
-
-def _export_batch(entries, *, agent_id, product_filter, app, topic, call_attributes):
+def _export_batch(entries, *, project, product_filter, app, topic, call_attributes):
     request = ExportLogsServiceRequest()
     # One resource per distinct host/service combination; the gateway stamps
     # organization and user independently of Pilot's original identity fields.
@@ -442,7 +573,7 @@ def _export_batch(entries, *, agent_id, product_filter, app, topic, call_attribu
         _log_record(
             scopes[dimensions].log_records,
             entry,
-            agent_id=agent_id,
+            project=project,
             product_filter=product_filter,
             app=app,
             topic=topic,
@@ -470,6 +601,9 @@ def _parse_batch(request):
     json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
     topic = payload.get("topic")
     if "entries" not in payload and isinstance(topic, str) and 0 < len(topic) <= 255:
+        event_id = payload.get("event.id")
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 255:
+            raise ValueError("invalid Pilot topic event identity")
         return [payload], topic
     entries = payload.get("entries")
     if set(payload) != {"entries"} or not isinstance(entries, list) or not entries:
@@ -480,7 +614,8 @@ def _parse_batch(request):
         ):
             raise ValueError("expected string-valued Pilot event fields")
         if not all(
-            0 < len(entry.get(key, "")) <= 255 for key in ("event.id", "event.name")
+            entry.get(key, "").strip() and len(entry[key]) <= 255
+            for key in ("event.id", "event.name")
         ):
             raise ValueError("Pilot event identity is missing or too long")
         if not _uint(entry.get("time_unix_nano"), 64):
@@ -498,14 +633,62 @@ def _chunks(entries, **kwargs):
         yield from _chunks(entries[middle:], **kwargs)
 
 
-@dataclass(frozen=True)
-class _ForwardOutcome:
-    accepted: int = 0
-    rejected: int = 0
-    retryable: int = 0
+def _prepare_chunks(claims, project, app, topic, product_filter, rejected):
+    while claims.pending:
+        group = list(claims.pending.values())
+        with transaction.atomic():
+            attributes = {}
+            if not topic:
+                context = claims.context.values()
+                attributes = _model_call_attributes(context, app)
+                attributes.update(_tool_call_attributes(group, project=project))
+                for event_id, fields in _turn_call_attributes(context).items():
+                    attributes.setdefault(event_id, {}).update(fields)
+            chunks = []
+            oversized = []
+            for offset in range(0, len(group), _FORWARD_MAX_RECORDS):
+                for chunk, payload in _chunks(
+                    group[offset : offset + _FORWARD_MAX_RECORDS],
+                    project=project, product_filter=product_filter, app=app,
+                    topic=topic, call_attributes=attributes,
+                ):
+                    uids = [_uid(project, app, entry) for entry in chunk]
+                    if payload.ByteSize() > _FORWARD_MAX_BYTES:
+                        oversized.extend(uids)
+                    else:
+                        chunks.append((uids, payload))
+            transaction.set_rollback(True)
+        if not oversized:
+            return chunks
+        claims.finish(oversized, unsent=True)
+        for uid in oversized:
+            del claims.context[uid], claims.pending[uid]
+            rejected[app, "event_too_large"] += claims.copies.pop(uid)
+    return []
 
 
-def _forward_logs(endpoint, token, payload, deadline, count):
+def _repair_evidence(entries, project, topic):
+    if not entries:
+        return 0
+    try:
+        with transaction.atomic():
+            rows = PilotHttpReceipt.objects.select_for_update().filter(
+                pk__in=entries, delivered=True, evidence_pending=True
+            ).order_by("uid")
+            pending = list(rows.values_list("pk", flat=True))
+            if pending and not topic:
+                _tool_call_attributes(
+                    [entries[uid] for uid in pending], project=project, require_evidence=True
+                )
+            if pending:
+                rows.update(evidence_pending=False)
+    except DatabaseError:
+        logger.exception("Pilot HTTP delivery confirmed; evidence repair pending")
+        return len(entries)
+    return 0
+
+
+def _forward_logs(endpoint, token, payload, deadline):
     body = payload.SerializeToString()
     for _ in range(2):
         remaining = deadline - time.monotonic()
@@ -524,178 +707,23 @@ def _forward_logs(endpoint, token, payload, deadline, count):
             )
             if 200 <= response.status_code < 300:
                 receipt = ExportLogsServiceResponse.FromString(response.content)
-                raw_rejected = receipt.partial_success.rejected_log_records
-                if raw_rejected < 0 or raw_rejected > count:
-                    logger.warning(
-                        "Pilot HTTP collector returned out-of-range "
-                        "rejected_log_records=%s for %s records",
-                        raw_rejected,
-                        count,
-                    )
-                rejected = max(0, min(raw_rejected, count))
-                return _ForwardOutcome(
-                    accepted=count - rejected,
-                    rejected=rejected,
+                refused = receipt.partial_success.rejected_log_records
+                if not refused:
+                    return None
+                total = sum(
+                    len(scope.log_records)
+                    for resource in payload.resource_logs for scope in resource.scope_logs
                 )
-            if response.status_code not in _FORWARD_RETRYABLE_STATUSES:
-                return _ForwardOutcome(rejected=count)
+                if refused < 0 or refused > total:
+                    logger.warning("Pilot HTTP collector returned out-of-range rejected_log_records=%s", refused)
+                return "permanent_rejection" if refused == total else _PARTIAL_UNKNOWN
+            if response.status_code >= 500:
+                return _PARTIAL_UNKNOWN
+            if response.status_code != 429:
+                return "permanent_rejection"
         except (requests.RequestException, DecodeError):
-            continue
-    return _ForwardOutcome(retryable=count)
-
-
-def _receipt_batches(record_uids):
-    ordered = sorted(set(record_uids))
-    for offset in range(0, len(ordered), _REPLAY_GUARD_BATCH_SIZE):
-        yield ordered[offset : offset + _REPLAY_GUARD_BATCH_SIZE]
-
-
-def _expired_receipt_uids(now):
-    return list(
-        PilotForwardReceipt.objects.filter(expires_at__lte=now)
-        .order_by("expires_at")
-        .values_list("record_uid", flat=True)[:_REPLAY_GUARD_CLEANUP_LIMIT]
-    )
-
-
-def _cleanup_expired_receipts(now):
-    expired = _expired_receipt_uids(now)
-    if expired:
-        PilotForwardReceipt.objects.filter(
-            record_uid__in=expired,
-            expires_at__lte=now,
-        ).delete()
-
-
-def _load_forward_receipts(record_uids):
-    if not record_uids:
-        return set()
-    now = timezone.now()
-    found = set()
-    try:
-        for batch in _receipt_batches(record_uids):
-            found.update(
-                PilotForwardReceipt.objects.filter(
-                    record_uid__in=batch,
-                    state=PilotForwardReceipt.State.SETTLED,
-                    expires_at__gt=now,
-                ).values_list("record_uid", flat=True)
-            )
-    except DatabaseError:
-        logger.exception("Could not read Pilot HTTP replay receipts")
-        return None
-    return found
-
-
-def _claim_forward_receipts(record_uids, *, owner):
-    if not record_uids:
-        return set(), set(), set()
-    now = timezone.now()
-    lease_until = now + _REPLAY_GUARD_LEASE
-    claimed = set()
-    settled = set()
-    try:
-        for batch in _receipt_batches(record_uids):
-            PilotForwardReceipt.objects.filter(
-                record_uid__in=batch,
-                expires_at__lte=now,
-            ).update(
-                state=PilotForwardReceipt.State.IN_FLIGHT,
-                owner=owner,
-                expires_at=lease_until,
-            )
-            PilotForwardReceipt.objects.bulk_create(
-                [
-                    PilotForwardReceipt(
-                        record_uid=record_uid,
-                        state=PilotForwardReceipt.State.IN_FLIGHT,
-                        owner=owner,
-                        expires_at=lease_until,
-                    )
-                    for record_uid in batch
-                ],
-                ignore_conflicts=True,
-            )
-            for record_uid, state, row_owner, expires_at in (
-                PilotForwardReceipt.objects.filter(record_uid__in=batch).values_list(
-                    "record_uid", "state", "owner", "expires_at"
-                )
-            ):
-                if state == PilotForwardReceipt.State.SETTLED and expires_at > now:
-                    settled.add(record_uid)
-                elif (
-                    state == PilotForwardReceipt.State.IN_FLIGHT
-                    and row_owner == owner
-                    and expires_at > now
-                ):
-                    claimed.add(record_uid)
-    except DatabaseError:
-        logger.exception("Could not claim Pilot HTTP replay receipts")
-        return None
-    busy = set(record_uids) - claimed - settled
-    return claimed, settled, busy
-
-
-def _settle_forward_receipts(record_uids, *, owner):
-    record_uids = set(record_uids)
-    if not record_uids:
-        return True
-    now = timezone.now()
-    expires_at = now + _REPLAY_GUARD_TTL
-    try:
-        _cleanup_expired_receipts(now)
-    except DatabaseError:
-        logger.exception("Could not clean up expired Pilot HTTP replay receipts")
-    for attempt in range(_REPLAY_GUARD_WRITE_ATTEMPTS):
-        try:
-            updated = 0
-            for batch in _receipt_batches(record_uids):
-                updated += PilotForwardReceipt.objects.filter(
-                    record_uid__in=batch,
-                    owner=owner,
-                ).update(
-                    state=PilotForwardReceipt.State.SETTLED,
-                    owner=None,
-                    expires_at=expires_at,
-                )
-            if updated < len(record_uids):
-                settled = set()
-                for batch in _receipt_batches(record_uids):
-                    settled.update(
-                        PilotForwardReceipt.objects.filter(
-                            record_uid__in=batch,
-                            state=PilotForwardReceipt.State.SETTLED,
-                            expires_at__gt=now,
-                        ).values_list("record_uid", flat=True)
-                    )
-                if len(settled) < len(record_uids):
-                    logger.warning(
-                        "Pilot HTTP settlement persisted %s of %s claimed receipts",
-                        len(settled),
-                        len(record_uids),
-                    )
-                    return False
-            return True
-        except DatabaseError:
-            logger.exception(
-                "Could not store Pilot HTTP replay receipts (attempt %s/%s)",
-                attempt + 1,
-                _REPLAY_GUARD_WRITE_ATTEMPTS,
-            )
-    return False
-
-
-def _release_forward_receipts(record_uids, *, owner):
-    if not record_uids:
-        return
-    try:
-        for batch in _receipt_batches(record_uids):
-            PilotForwardReceipt.objects.filter(
-                record_uid__in=batch,
-                owner=owner,
-            ).delete()
-    except DatabaseError:
-        logger.exception("Could not release Pilot HTTP replay claims")
+            return _PARTIAL_UNKNOWN
+    return "upstream_unavailable"
 
 
 class PilotHttpIngestView(APIView):
@@ -734,11 +762,6 @@ class PilotHttpIngestView(APIView):
                 continue
             groups[_PILOT_APP_ALIASES.get(app, app)].append(entry)
 
-        groups = {
-            app: _unique_entries(group, topic=topic)
-            for app, group in groups.items()
-        }
-
         endpoint = _upstream_endpoint("logs")
         if not endpoint:
             return JsonResponse(
@@ -746,15 +769,12 @@ class PilotHttpIngestView(APIView):
             )
 
         authenticated = False
+        unresolved = []
+        evidence_pending = 0
         accepted = 0
         retryable = 0
         deadline = time.monotonic() + _FORWARD_BUDGET_SECONDS
-        owner = uuid.uuid4().hex
-        settlement_failed = False
         for app, group in groups.items():
-            if settlement_failed:
-                retryable += len(group)
-                continue
             route_app, authorization = pilot_project_route(request.headers, app)
             if not authorization:
                 rejected[app, "missing_route"] += len(group)
@@ -775,30 +795,9 @@ class PilotHttpIngestView(APIView):
             if not isinstance(pilot, dict) or pilot.get("agent_id") != route_app:
                 rejected[app, "application_mismatch"] += len(group)
                 continue
-            group_uids = [
-                _record_uid(entry, agent_id=agent.uuid, topic=topic)
-                for entry in group
-            ]
-            guarded = _load_forward_receipts(group_uids)
-            if guarded is None:
-                logger.error(
-                    "Pilot HTTP deferred %s records for %s because replay "
-                    "receipts could not be read",
-                    len(group),
-                    app,
-                )
-                retryable += len(group)
-                continue
-            pending = [
-                (entry, record_uid)
-                for entry, record_uid in zip(group, group_uids, strict=True)
-                if record_uid not in guarded
-            ]
-            if not pending:
-                continue
             product_filter = native_agent_product_filter(agent)
             if not product_filter:
-                retryable += len(pending)
+                retryable += len(group)
                 continue
             try:
                 token, _ = build_ingest_token(
@@ -813,121 +812,77 @@ class PilotHttpIngestView(APIView):
                 )
             except IngestTokenError:
                 logger.exception("Failed to mint Pilot HTTP ingest token")
-                retryable += len(pending)
+                retryable += len(group)
                 continue
-            claim = _claim_forward_receipts(
-                [record_uid for _, record_uid in pending],
-                owner=owner,
-            )
-            if claim is None:
-                logger.error(
-                    "Pilot HTTP deferred %s records for %s because replay "
-                    "claims could not be stored",
-                    len(pending),
-                    app,
-                )
-                _release_forward_receipts(
-                    [record_uid for _, record_uid in pending],
-                    owner=owner,
-                )
-                retryable += len(pending)
-                continue
-            claimed_uids, _settled_uids, busy_uids = claim
-            retryable += sum(
-                1 for _, record_uid in pending if record_uid in busy_uids
-            )
-            if not claimed_uids:
-                continue
-            pending = [
-                (entry, record_uid)
-                for entry, record_uid in pending
-                if record_uid in claimed_uids
-            ]
             key_cache.mark_space_key_used(space_key.id)
-            call_attributes = {}
-            if not topic:
-                call_attributes = _model_call_attributes(group, app)
-                call_attributes.update(
-                    _tool_call_attributes(
-                        group, project=(str(space_key.space.uuid), str(agent.uuid))
-                    )
-                )
-                for event_id, fields in _turn_call_attributes(group).items():
-                    call_attributes.setdefault(event_id, {}).update(fields)
-            processed_uids = set()
-            for offset in range(0, len(pending), _FORWARD_MAX_RECORDS):
+            project = (str(space_key.space.uuid), str(agent.uuid))
+            try:
+                claims = _claim_events(group, project, app, topic, rejected)
+            except DatabaseError:
+                logger.exception("Could not claim Pilot HTTP receipts")
+                retryable += len(group)
+                continue
+            accepted += claims.replayed
+            retryable += claims.busy
+            evidence_pending += _repair_evidence(claims.repair, project, topic)
+            for uids, payload in _prepare_chunks(
+                claims, project, app, topic, product_filter, rejected
+            ):
                 if time.monotonic() >= deadline:
-                    remaining_pairs = pending[offset:]
-                    retryable += len(remaining_pairs)
-                    _release_forward_receipts(
-                        {record_uid for _, record_uid in remaining_pairs},
-                        owner=owner,
+                    retryable += sum(claims.copies.values())
+                    claims.finish(claims.copies, unsent=True)
+                    break
+                count = sum(claims.copies.pop(uid) for uid in uids)
+                try:
+                    attempt = claims.begin(uids)
+                    if not attempt:
+                        retryable += count
+                        continue
+                    outcome = _forward_logs(endpoint, token, payload, deadline)
+                    updated = claims.finish(
+                        uids, attempt=attempt, delivered=outcome is None,
+                        partial_unknown=outcome == _PARTIAL_UNKNOWN,
+                        permanently_rejected=outcome == "permanent_rejection",
                     )
+                except DatabaseError:
+                    logger.exception("Could not persist Pilot HTTP delivery state")
+                    retryable += count + sum(claims.copies.values())
+                    if claims.copies:
+                        try:
+                            claims.finish(claims.copies, unsent=True)
+                        except DatabaseError:
+                            logger.exception("Could not release unsent Pilot HTTP receipts")
                     break
-                for chunk_entries, payload in _chunks(
-                    [entry for entry, _ in pending[offset : offset + _FORWARD_MAX_RECORDS]],
-                    agent_id=agent.uuid,
-                    product_filter=product_filter,
-                    app=app,
-                    topic=topic,
-                    call_attributes=call_attributes,
-                ):
-                    chunk_uids = [
-                        _record_uid(entry, agent_id=agent.uuid, topic=topic)
-                        for entry in chunk_entries
-                    ]
-                    count = len(chunk_entries)
-                    if payload.ByteSize() > _FORWARD_MAX_BYTES:
-                        processed_uids.update(chunk_uids)
-                        if not _settle_forward_receipts(chunk_uids, owner=owner):
-                            retryable += count
-                            logger.error(
-                                "Pilot HTTP stopped forwarding after replay receipt "
-                                "persistence failed for %s oversized records in %s",
-                                count,
-                                app,
-                            )
-                            settlement_failed = True
-                            break
-                        rejected[app, "event_too_large"] += count
-                    else:
-                        outcome = _forward_logs(
-                            endpoint, token, payload, deadline, count
-                        )
-                        processed_uids.update(chunk_uids)
-                        if outcome.retryable:
-                            retryable += outcome.retryable
-                            _release_forward_receipts(chunk_uids, owner=owner)
-                            continue
-                        if not _settle_forward_receipts(chunk_uids, owner=owner):
-                            retryable += count
-                            logger.error(
-                                "Pilot HTTP stopped forwarding after replay receipt "
-                                "persistence failed for %s collector-confirmed records "
-                                "in %s (accepted=%s rejected=%s)",
-                                count,
-                                app,
-                                outcome.accepted,
-                                outcome.rejected,
-                            )
-                            settlement_failed = True
-                            break
-                        accepted += outcome.accepted
-                        if outcome.rejected:
-                            rejected[app, "collector_rejected_records"] += outcome.rejected
-                if settlement_failed:
-                    break
-            if settlement_failed:
-                unprocessed_uids = set(claimed_uids) - processed_uids
-                if unprocessed_uids:
-                    retryable += len(unprocessed_uids)
-                    _release_forward_receipts(unprocessed_uids, owner=owner)
+                if updated != len(uids):
+                    retryable += count
+                    continue
+                if outcome is None:
+                    evidence_pending += _repair_evidence(
+                        {uid: claims.pending[uid] for uid in uids}, project, topic
+                    )
+                    accepted += count
+                elif outcome == "permanent_rejection":
+                    rejected[app, "collector_rejected_records"] += count
+                elif outcome == _PARTIAL_UNKNOWN:
+                    for uid in uids:
+                        claims.unresolved[uid] = (claims.pending[uid]["event.id"], attempt)
+                    rejected[app, outcome] += count
+                else:
+                    retryable += count
+            unresolved.extend(
+                {"app": app, "event.id": event_id, "uid": uid, "attempt": str(attempt)}
+                for uid, (event_id, attempt) in claims.unresolved.items()
+            )
 
         if not authenticated:
             return JsonResponse(
                 {"message": "invalid Pilot project credential"}, status=401
             )
         receipt = {"accepted": accepted}
+        if evidence_pending:
+            receipt["evidence_pending"] = evidence_pending
+        if unresolved:
+            receipt["unresolved"] = unresolved
         if rejected:
             receipt["rejected"] = [
                 {"app": app, "reason": reason, "count": count}
@@ -938,8 +893,7 @@ class PilotHttpIngestView(APIView):
             )
         if retryable:
             receipt["retryable"] = retryable
-            logger.warning(
-                "Pilot HTTP response remains retryable for %s records", retryable
-            )
+            logger.warning("Pilot HTTP collector did not confirm %s records", retryable)
+        if retryable or unresolved or evidence_pending:
             return JsonResponse(receipt, status=503, headers={"Retry-After": "5"})
         return JsonResponse(receipt)

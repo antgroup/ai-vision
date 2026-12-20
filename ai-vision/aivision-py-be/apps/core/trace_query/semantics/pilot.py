@@ -212,7 +212,7 @@ def _outcome(fields, status_code=0):
     return outcome
 
 
-def pilot_tool_fields(tools: list[PilotTool], *, project=None):
+def pilot_tool_fields(tools: list[PilotTool], *, project=None, require_evidence=False):
     declarations = {}
     outcomes = [_outcome(tool.attributes, tool.status_code) for tool in tools]
     for tool, outcome in zip(tools, outcomes, strict=True):
@@ -228,7 +228,7 @@ def pilot_tool_fields(tools: list[PilotTool], *, project=None):
                 min(timestamp, tool.end),
             )
 
-    correlate_tools(project, tools, declarations, outcomes)
+    correlate_tools(project, tools, declarations, outcomes, require_evidence=require_evidence)
     for tool, outcome in zip(tools, outcomes, strict=True):
         derived = {}
         if outcome != "unknown":

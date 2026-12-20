@@ -252,7 +252,7 @@ def reconcile_tool_outcome(span, outcome, *, evidence_cache=None):
     return merged[0] if merged and merged[0] else outcome
 
 
-def correlate_tools(project, tools, declarations, outcomes):
+def correlate_tools(project, tools, declarations, outcomes, *, require_evidence=False):
     if not project or len(project) != 2 or not all(project):
         return
     keys = {}
@@ -353,6 +353,8 @@ def correlate_tools(project, tools, declarations, outcomes):
                     manager.filter(trace_key__in=retired).delete()
             saved = manager.filter(_current(now)).in_bulk(keys)
     except DatabaseError:
+        if require_evidence:
+            raise
         logger.warning("Pilot evidence store unavailable; using this delivery only")
         return
     for key, row in saved.items():
