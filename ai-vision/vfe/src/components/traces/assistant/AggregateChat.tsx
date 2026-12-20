@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { ArrowUpRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { QuestionDraftDialog } from "./QuestionDraftDialog"
 import { AggregateComposer } from "./AggregateComposer"
@@ -163,7 +164,7 @@ export function AggregateChat({
           )}
           {!!promptsToShow?.length && (
             <div
-              className="flex flex-wrap gap-1.5"
+              className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2"
               data-testid="aggregate-prompts"
             >
               {promptsToShow.map((prompt) => (
@@ -173,9 +174,13 @@ export function AggregateChat({
                   onClick={() =>
                     draft.trim() ? setReplacement(prompt) : ask(prompt)
                   }
-                  className="max-w-full rounded-lg border px-2.5 py-1.5 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                  className="flex min-h-10 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs leading-5 hover:border-chart-1/40 hover:bg-chart-1/5 focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   {prompt}
+                  <ArrowUpRight
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
                 </button>
               ))}
             </div>

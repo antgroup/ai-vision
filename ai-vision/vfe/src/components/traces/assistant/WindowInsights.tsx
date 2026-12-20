@@ -1,8 +1,8 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ChartNoAxesCombined, Loader2 } from "lucide-react"
+import { ChartNoAxesCombined } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { ExecutionLink } from "./ExecutionLink"
+import { AggregateStatus } from "./AggregateStatus"
 import {
   analyzeWindow,
   type WindowAnalysis,
@@ -201,7 +201,7 @@ function Results({
       data-testid="window-result"
       className="space-y-4 [overflow-wrap:anywhere]"
     >
-      <dl className="space-y-2 text-xs">
+      <dl className="space-y-2 rounded-xl border bg-muted/15 px-3 py-2.5 text-xs">
         {periods.map((item, i) => {
           const start = new Date(item.from),
             end = new Date(item.to)
@@ -229,9 +229,7 @@ function Results({
         })}
       </dl>
       {empty ? (
-        <p className="text-muted-foreground">
-          {t("traceAssistant.window.empty")}
-        </p>
+        <AggregateStatus scope="window" state="empty" />
       ) : (
         <>
           <div aria-live="polite" className="space-y-2.5">
@@ -365,26 +363,11 @@ export default function WindowInsights(props: Props) {
     )
   }
   return (
-    <div className="mx-auto max-w-xl space-y-3 px-4 py-4 text-sm">
-      {!failure ? (
-        <p role="status" className="flex items-center gap-2">
-          <Loader2 className="size-4 motion-safe:animate-spin" />
-          {t("traceAssistant.window.loading")}
-        </p>
-      ) : (
-        <p role="alert">
-          {t("traceAssistant.window.unavailable")}{" "}
-          <button
-            type="button"
-            className="underline"
-            data-testid="window-retry"
-            onClick={retry}
-          >
-            {t("common.retry")}
-          </button>
-        </p>
-      )}
-      {failure?.receipt && <ExecutionLink receipt={failure.receipt} />}
-    </div>
+    <AggregateStatus
+      scope="window"
+      state={failure ? "error" : "loading"}
+      onRetry={failure ? retry : undefined}
+      receipt={failure?.receipt}
+    />
   )
 }

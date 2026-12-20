@@ -13,6 +13,9 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
 import {
   ArrowUp,
+  ChartColumn,
+  Coins,
+  List,
   History,
   ArrowLeft,
   CircleAlert,
@@ -61,6 +64,7 @@ import {
 } from "./observability/panel"
 import { QuestionStarters } from "./QuestionStarters"
 import { QuestionDraftDialog } from "./QuestionDraftDialog"
+import { AggregateStatus } from "./AggregateStatus"
 import { ModelDisclosure } from "./ModelDisclosure"
 import { TraceExcerpts } from "./TraceExcerpts"
 import { askModel, type Answer, type Excerpts } from "./answers"
@@ -1007,55 +1011,78 @@ function Conversation({
         </div>
       </header>
       {(metrics || costSource) && !browsing && !inspecting && (
-        <div className="mx-4 mt-3 flex shrink-0 rounded-lg bg-muted p-1 text-xs font-medium">
-          {(["page", "window", "cost"] as const).map((tab) => {
-            if (
-              (tab === "window" && !metrics) ||
-              (tab === "cost" && !costSource)
-            )
-              return null
-            const active = tab === "page" ? !analyzing : view === tab
-            return (
-              <button
-                type="button"
-                key={tab}
-                disabled={!!pending}
-                className={cn(
-                  "min-w-0 flex-1 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
-                  active && "bg-background text-foreground shadow-xs"
-                )}
-                aria-pressed={active}
-                data-testid={
-                  tab === "cost"
-                    ? "ask-cost"
-                    : tab === "window"
-                      ? "ask-period"
-                      : "page-scope"
-                }
-                onClick={() => {
-                  if (tab !== "page") setExcerpts({})
-                  if (tab !== view) selectView(tab)
-                  setNotice(undefined)
-                }}
-              >
-                {tab === "cost"
-                  ? t(
-                      metrics
-                        ? "traceAssistant.cost.rangeTab"
-                        : "traceAssistant.cost.tab"
-                    )
+        <div className="@container/scope mx-auto w-full max-w-xl shrink-0 px-4 pt-3">
+          <div className="flex rounded-xl bg-muted p-1 text-xs font-medium">
+            {(["page", "window", "cost"] as const).map((tab) => {
+              if (
+                (tab === "window" && !metrics) ||
+                (tab === "cost" && !costSource)
+              )
+                return null
+              const Icon =
+                tab === "cost"
+                  ? Coins
                   : tab === "window"
-                    ? t("traceAssistant.window.action")
+                    ? ChartColumn
                     : metrics
-                      ? t("traceAssistant.window.page", { count: rows.length })
-                      : t("traceAssistant.cost.chat")}
-              </button>
-            )
-          })}
+                      ? List
+                      : MessagesSquare
+              const active = tab === "page" ? !analyzing : view === tab
+              return (
+                <button
+                  type="button"
+                  key={tab}
+                  disabled={!!pending}
+                  className={cn(
+                    "flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-1 py-1 text-balance text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
+                    active && "bg-background text-foreground shadow-xs"
+                  )}
+                  aria-pressed={active}
+                  data-testid={
+                    tab === "cost"
+                      ? "ask-cost"
+                      : tab === "window"
+                        ? "ask-period"
+                        : "page-scope"
+                  }
+                  onClick={() => {
+                    if (tab !== "page") setExcerpts({})
+                    if (tab !== view) selectView(tab)
+                    setNotice(undefined)
+                  }}
+                >
+                  <Icon
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      active && "text-chart-1",
+                      metrics && "hidden @min-[27rem]/scope:block"
+                    )}
+                  />
+                  {tab === "cost"
+                    ? t(
+                        metrics
+                          ? "traceAssistant.cost.rangeTab"
+                          : "traceAssistant.cost.tab"
+                      )
+                    : tab === "window"
+                      ? t("traceAssistant.window.action")
+                      : metrics
+                        ? t("traceAssistant.window.page", {
+                            count: rows.length,
+                          })
+                        : t("traceAssistant.cost.chat")}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
       {rangeNotice && (
-        <p role="status" className="p-3 text-sm">
+        <p
+          role="status"
+          className="mx-auto w-full max-w-xl px-4 pt-3 text-sm text-muted-foreground"
+        >
           {t("traceAssistant.clarify." + rangeNotice)}
         </p>
       )}
@@ -1088,12 +1115,9 @@ function Conversation({
       {restored && analyzing && (
         <div hidden={browsing || inspecting} className="min-h-0 flex-1">
           <div className="flex h-full flex-col">
-            <p
-              role="status"
-              className="mx-auto w-full max-w-xl flex-1 overflow-auto p-4 text-sm text-muted-foreground"
-            >
-              {t("traceAssistant.aggregate.refreshed")}
-            </p>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <AggregateStatus scope={view} state="refreshed" />
+            </div>
             <AggregateComposer
               scope={view}
               text={controls.draft}
@@ -1118,13 +1142,7 @@ function Conversation({
           hidden={browsing || inspecting}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <Suspense
-            fallback={
-              <p role="status" className="p-4 text-sm">
-                {t("traceAssistant.cost.loading")}
-              </p>
-            }
-          >
+          <Suspense fallback={<AggregateStatus scope="cost" />}>
             <CostInsights
               key={queryId}
               session={costSession}
@@ -1160,13 +1178,7 @@ function Conversation({
           hidden={browsing || inspecting}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <Suspense
-            fallback={
-              <p className="p-4 text-sm" role="status">
-                {t("traceAssistant.window.loading")}
-              </p>
-            }
-          >
+          <Suspense fallback={<AggregateStatus scope="window" />}>
             <WindowInsights
               key={queryId}
               session={windowSession}

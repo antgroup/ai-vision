@@ -1,5 +1,4 @@
 import { useTranslation } from "react-i18next"
-import { Loader2 } from "lucide-react"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import { CostGuidance } from "./CostGuidance"
@@ -11,7 +10,7 @@ import {
 import { answerCost } from "./costQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
-import { ExecutionLink } from "./ExecutionLink"
+import { AggregateStatus } from "./AggregateStatus"
 import {
   analyzeCosts,
   type CostSource,
@@ -83,6 +82,12 @@ function Results({
     byModel.length >= 2 &&
     byModel.every((row) => Number.isFinite(row.value)) &&
     periods.at(-1)?.coverage.additive
+  if (empty)
+    return (
+      <div data-testid="cost-result">
+        <AggregateStatus scope="cost" state="empty" />
+      </div>
+    )
   return (
     <div
       data-testid="cost-result"
@@ -91,10 +96,13 @@ function Results({
       <h3 className="text-sm font-semibold">
         {t("traceAssistant.cost." + source.kind)}
       </h3>
-      {periods.map(({ coverage: c, total }, i) => {
+      {periods.map(({ coverage: c, total, percent }, i) => {
         const boundary = range && range.from + (range.to - range.from) / 2
         return (
-          <div key={i} className="space-y-1 rounded-lg border px-3 py-2.5">
+          <div
+            key={i}
+            className="space-y-1.5 rounded-xl border bg-muted/15 px-4 py-3"
+          >
             {range && boundary !== undefined && (
               <p className="text-muted-foreground">
                 <span className="font-medium text-foreground">{names[i]}</span>
@@ -113,120 +121,140 @@ function Results({
                   simulated={simulated}
                   prominent={!range}
                 />
-                {(!c.additive ||
-                  !c.knownCostCalls ||
-                  c.knownCostCalls === c.billableCalls) && (
-                  <p className="text-muted-foreground">
-                    {coverage(c.knownCostCalls, c.billableCalls)}
-                  </p>
+                {!range && percent !== null ? (
+                  <div className="space-y-2 pt-2 text-muted-foreground">
+                    <p className="flex items-baseline justify-between gap-2">
+                      <span>{coverage(c.knownCostCalls, c.billableCalls)}</span>
+                      <span className="font-medium text-foreground tabular-nums">
+                        {percent.toLocaleString(i18n.language, {
+                          maximumFractionDigits: 2,
+                        })}
+                        %
+                      </span>
+                    </p>
+                    <div
+                      aria-hidden="true"
+                      className="h-1 overflow-hidden rounded-full bg-muted"
+                    >
+                      <div
+                        className="h-full rounded-full bg-chart-1"
+                        style={{ width: percent + "%" }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  (!c.additive ||
+                    !c.knownCostCalls ||
+                    c.knownCostCalls === c.billableCalls) && (
+                    <p className="text-muted-foreground">
+                      {coverage(c.knownCostCalls, c.billableCalls)}
+                    </p>
+                  )
                 )}
               </>
             )}
           </div>
         )
       })}
-      {!empty && (
-        <>
-          {!additive ? (
-            <p>{t("traceAssistant.cost.overlap")}</p>
-          ) : delta && formatted ? (
-            <p className="font-medium">
-              {t("traceAssistant.cost.delta", {
-                value: formatted.currency + " " + delta.sign + formatted.amount,
-              })}
-            </p>
-          ) : (
-            range && (
-              <p className="text-muted-foreground">
-                {t("traceAssistant.cost.limited")}
-              </p>
-            )
-          )}
-          {range && delta ? (
-            <WindowChart
-              title={t("traceAssistant.cost.amounts")}
-              rows={periods.map((p, i) => ({
-                label: names[i],
-                // Approximate numbers control SVG width only. The labels and
-                // differences retain the original decimal precision.
-                value: Number(p.total),
-              }))}
-              formatValue={(_, label) => {
-                const shown = periodAmounts[names.indexOf(label)]
-                return shown.currency + " " + shown.amount
-              }}
+      {!additive ? (
+        <p>{t("traceAssistant.cost.overlap")}</p>
+      ) : delta && formatted ? (
+        <p className="font-medium">
+          {t("traceAssistant.cost.delta", {
+            value: formatted.currency + " " + delta.sign + formatted.amount,
+          })}
+        </p>
+      ) : (
+        range && (
+          <p className="text-muted-foreground">
+            {t("traceAssistant.cost.limited")}
+          </p>
+        )
+      )}
+      {range && delta ? (
+        <WindowChart
+          title={t("traceAssistant.cost.amounts")}
+          rows={periods.map((p, i) => ({
+            label: names[i],
+            // Approximate numbers control SVG width only. The labels and
+            // differences retain the original decimal precision.
+            value: Number(p.total),
+          }))}
+          formatValue={(_, label) => {
+            const shown = periodAmounts[names.indexOf(label)]
+            return shown.currency + " " + shown.amount
+          }}
+        />
+      ) : (
+        range && (
+          <WindowChart
+            title={t("traceAssistant.cost.coverage")}
+            rows={periods.map((p, i) => ({
+              label: names[i],
+              value: p.percent,
+            }))}
+            formatValue={(v) =>
+              v.toLocaleString(i18n.language, {
+                maximumFractionDigits: 2,
+              }) + "%"
+            }
+          />
+        )
+      )}
+      {ranked.length > 0 && (
+        <div data-testid="cost-models" className="space-y-1">
+          {chartModels ? (
+            <AssistantPlot
+              kind="column"
+              title={t(
+                result.unpriced
+                  ? "traceAssistant.cost.gaps"
+                  : "traceAssistant.cost.models"
+              )}
+              rows={byModel}
             />
           ) : (
-            range && (
-              <WindowChart
-                title={t("traceAssistant.cost.coverage")}
-                rows={periods.map((p, i) => ({
-                  label: names[i],
-                  value: p.percent,
-                }))}
-                formatValue={(v) =>
-                  v.toLocaleString(i18n.language, {
-                    maximumFractionDigits: 2,
-                  }) + "%"
-                }
-              />
-            )
-          )}
-          {ranked.length > 0 && (
-            <div data-testid="cost-models" className="space-y-1">
-              {chartModels ? (
-                <AssistantPlot
-                  kind="column"
-                  title={t(
-                    result.unpriced
-                      ? "traceAssistant.cost.gaps"
-                      : "traceAssistant.cost.models"
-                  )}
-                  rows={byModel}
-                />
-              ) : (
-                <h4 className="font-medium">
-                  {t(
-                    result.unpriced
-                      ? "traceAssistant.cost.gaps"
-                      : "traceAssistant.cost.models"
-                  )}
-                </h4>
+            <h4 className="font-medium">
+              {t(
+                result.unpriced
+                  ? "traceAssistant.cost.gaps"
+                  : "traceAssistant.cost.models"
               )}
-              {ranked.map((row, i) => (
-                <div
-                  key={i}
-                  className="flex flex-wrap items-baseline justify-between gap-x-2 border-b py-1.5"
-                >
-                  <div className="min-w-0">
-                    <bdi>
-                      {chartModels && i + 1 + ". "}
-                      {row.label ?? t("traceAssistant.window.unknownModel")}
-                    </bdi>
-                    {(!row.price ||
-                      !periods.at(-1)?.coverage.additive ||
-                      !row.known ||
-                      row.known === row.calls) && (
-                      <div className="text-muted-foreground">
-                        {coverage(row.known, row.calls)}
-                      </div>
-                    )}
-                  </div>
-                  {row.price && periods.at(-1)?.coverage.additive && (
-                    <CostSummary
-                      total={row.price.total}
-                      coverage={row.price.coverage}
-                      compact
-                      simulated={simulated}
-                      showCurrencyNote={false}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
+            </h4>
           )}
-        </>
+          {ranked.map((row, i) => (
+            <div
+              key={i}
+              className="flex flex-wrap items-baseline justify-between gap-x-2 border-b py-1.5"
+            >
+              <div className="min-w-0">
+                <bdi>
+                  {chartModels && i + 1 + ". "}
+                  {row.label ?? t("traceAssistant.window.unknownModel")}
+                </bdi>
+                {(!row.price ||
+                  !periods.at(-1)?.coverage.additive ||
+                  !row.known ||
+                  row.known === row.calls) && (
+                  <div className="text-muted-foreground">
+                    {coverage(row.known, row.calls)}
+                  </div>
+                )}
+              </div>
+              {row.price && periods.at(-1)?.coverage.additive && (
+                <CostSummary
+                  total={row.price.total}
+                  coverage={row.price.coverage}
+                  compact
+                  simulated={simulated}
+                  showCurrencyNote={false}
+                />
+              )}
+            </div>
+          ))}
+        </div>
       )}
+
       <CostGuidance
         spaceId={spaceId}
         range={range}
@@ -283,26 +311,11 @@ export default function CostInsights(props: Props) {
     )
   }
   return (
-    <div className="mx-auto max-w-xl space-y-3 px-4 py-4 text-sm">
-      {!failure ? (
-        <p role="status" className="flex items-center gap-2">
-          <Loader2 className="size-4 motion-safe:animate-spin" />
-          {t("traceAssistant.cost.loading")}
-        </p>
-      ) : (
-        <p role="alert">
-          {t("traceAssistant.cost.error")}{" "}
-          <button
-            type="button"
-            data-testid="cost-retry"
-            className="underline"
-            onClick={retry}
-          >
-            {t("common.retry")}
-          </button>
-        </p>
-      )}
-      {failure?.receipt && <ExecutionLink receipt={failure.receipt} />}
-    </div>
+    <AggregateStatus
+      scope="cost"
+      state={failure ? "error" : "loading"}
+      onRetry={failure ? retry : undefined}
+      receipt={failure?.receipt}
+    />
   )
 }
