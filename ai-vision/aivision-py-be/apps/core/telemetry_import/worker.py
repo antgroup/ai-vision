@@ -1327,7 +1327,8 @@ class TelemetryImportWorker:
         final_pass = False
         while True:
             read_started = self.clock()
-            result = self._readback(job, delivery, read_target_last=final_pass)
+            is_final = final_pass or read_started >= deadline
+            result = self._readback(job, delivery, read_target_last=is_final)
             state = _verification_state(result)
             if state == Delivery.VERIFY_MISMATCH:
                 if (
@@ -1368,11 +1369,13 @@ class TelemetryImportWorker:
             remaining = deadline - self.clock()
             if remaining <= 0:
                 # The detail read can predate a slow outside-window scan. Confirm
-                # missing or stale spans once after the deadline before resending.
-                if state == Delivery.VERIFY_MISMATCH and read_started < deadline:
+                # missing or stale spans once more if the target was read first.
+                if state == Delivery.VERIFY_MISMATCH and not is_final:
                     final_pass = True
                     continue
                 return result
+            if delay >= remaining:
+                final_pass = True
             self._sleep(job, min(delay, remaining), self.sleeper)
 
     def _reconcile(self, job, ctx, adapter, mapper, trace):

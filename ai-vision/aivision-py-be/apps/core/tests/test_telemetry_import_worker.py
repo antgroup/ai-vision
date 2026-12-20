@@ -2739,6 +2739,99 @@ class ProductionReadbackTests(JobFixtures, TestCase):
     def test_slow_inventory_rechecks_visible_write_before_source_failure(self):
         self.assert_slow_inventory_rechecks_before_retry(fail_refetch=True)
 
+    def assert_truncated_sleep_inventory(self, *, visibility_delay, early_wake=0.0):
+        self.job.window_from = PRIMARY_WINDOW_FROM
+        self.job.window_to = PRIMARY_WINDOW_FROM + timedelta(days=1)
+        self.job.save(update_fields=["window_from", "window_to"])
+        start = self.job.window_to
+        # Seven 31-day windows before the target and one short window after it.
+        history_start = PRIMARY_WINDOW_FROM - timedelta(days=7 * 31)
+        self.enterContext(
+            self.settings(AIVISION_NATIVE_TRACE_HISTORY_START=history_start.isoformat())
+        )
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.verifier.time.time_ns",
+                return_value=int(start.timestamp()) * 1_000_000_000,
+            )
+        )
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        adapter = MultiSpanAdapter(count=1)
+        self.writer.jitter = lambda *_: 1.0
+        engine = self.engine(
+            adapter,
+            provider=self.provider,
+            now=wall_clock,
+            settling_timeout_seconds=90.0,
+        )
+        events = []
+        self.provider.visibility_delay = visibility_delay
+        self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
+
+        def slow_count():
+            events.append(("count", self.clock.now()))
+            self.job.refresh_from_db(fields=["lease_owner", "lease_expires_at"])
+            self.assertTrue(self.job.lease_owner)
+            self.assertEqual(
+                self.job.lease_expires_at, wall_clock() + worker.LEASE_DURATION
+            )
+            self.clock.sleep(2)
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append(("write", self.clock.now()))
+            self.provider.store(payload)
+            self.provider.count_fault = slow_count
+            return response()
+
+        def sleep(delay):
+            if self.clock.now() + delay == 90.0:
+                delay -= early_wake
+            self.clock.sleep(delay)
+
+        engine.sleeper = sleep
+        self.forward.side_effect = forward
+        with patch.object(
+            adapter, "fetch_and_build_trace", wraps=adapter.fetch_and_build_trace
+        ) as source:
+            self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+
+        expected = [("read", 0), ("write", 0)]
+        for started_at in (0, 16.5, 33.5, 51.5, 71.5):
+            expected.append(("read", started_at))
+            expected.extend(
+                ("count", started_at + offset) for offset in range(0, 16, 2)
+            )
+        # Pass five ends at 87.5. The 8-second backoff is cut to 2.5 seconds.
+        final_started_at = 90.0 - early_wake
+        expected.extend(
+            ("count", final_started_at + offset) for offset in range(0, 16, 2)
+        )
+        expected.append(("read", final_started_at + 16))
+        self.assertEqual(events, expected)
+        source.assert_called_once()
+        self.forward.assert_called_once()
+        self.assertEqual(self.job.counters.get("trace_retries", 0), 0)
+        self.assertEqual(self.job.heartbeat_at, wall_clock())
+        self.assertEqual(self.job.lease_owner, "")
+
+    def test_truncated_sleep_reads_target_last_after_visibility_at_95_seconds(self):
+        self.assert_truncated_sleep_inventory(visibility_delay=95)
+        trace = self.assert_trace_report(Delivery.VERIFIED)
+        self.assertEqual(trace.attempts, 1)
+        self.assertIsNotNone(trace.verified_at)
+        self.assertEqual(self.job.state, State.COMPLETED)
+
+    @patch.object(worker, "MAX_RECEIPT_ATTEMPTS", 1)
+    def test_early_wake_after_truncated_sleep_reads_target_last_once(self):
+        self.assert_truncated_sleep_inventory(
+            visibility_delay=float("inf"), early_wake=0.25
+        )
+        self.assert_trace_report(Delivery.ABSENT_AFTER_WRITE, "absent_after_write")
+
     def test_full_inventory_recovery_renews_the_lease_across_windows(self):
         engine, events = self.setup_long_inventory()
         self.slow_inventory(events)
