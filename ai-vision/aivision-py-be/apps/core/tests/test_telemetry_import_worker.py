@@ -66,7 +66,10 @@ from apps.core.telemetry_import.fixtures import (
     build_langfuse_v3_sample_dataset,
 )
 from apps.core.telemetry_import.id_mapping import TelemetryIdMapper
-from apps.core.telemetry_import.preflight import has_overlapping_peer
+from apps.core.telemetry_import.preflight import (
+    has_overlapping_peer,
+    preflight_blockers,
+)
 from apps.core.telemetry_import.registry import (
     TelemetryImportAdapterRegistry,
     default_registry,
@@ -2262,6 +2265,196 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
                     {Delivery.VERIFY_MISMATCH: 1},
                 )
 
+    def test_pruned_replay_detects_extra_child_when_trace_moves_to_another_stage(self):
+        start = self.job.window_from.replace(hour=8, minute=0, second=0, microsecond=0)
+        self.job.window_from = start
+        dataset, _, _ = self.start_source(observations=2)
+        self.enterContext(
+            self.settings(AIVISION_NATIVE_TRACE_HISTORY_START=start.isoformat())
+        )
+        self.job.window_to = start + timedelta(hours=2)
+        self.job.save(update_fields=["window_to"])
+        root = (start + timedelta(hours=1)).isoformat()
+        child = (start - timedelta(hours=1)).isoformat()
+        dataset.traces[0]["timestamp"] = root
+        dataset.observations[0].update(startTime=root, endTime=root)
+        dataset.observations[1].update(startTime=child, endTime=child)
+        provider = StoredTraceProvider(self.job, self.clock)
+
+        def forward(upstream, payload, *args, **kwargs):
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        self.run_job(LangfuseImportAdapter(), provider=provider, now=self.wall_clock)
+        first = self.job
+        credentials_ciphertext = first.credentials_ciphertext
+        trace = first.traces.get()
+        self.assertEqual(trace.delivery_state, Delivery.VERIFIED)
+        bounds = (timestamp_ns(child), timestamp_ns(root))
+        self.assertEqual((trace.observed_start_ns, trace.observed_end_ns), bounds)
+        with self.captureOnCommitCallbacks(execute=True):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        self.assertTrue(worker.sweep_retention(closed.closed_at + timedelta(days=31)))
+        first.refresh_from_db()
+        self.assertFalse(first.traces.exists())
+        self.assertIsNotNone(first.journal_pruned_at)
+
+        # Remove only the child and move the Trace timestamp into B's second stage.
+        dataset.observations.pop()
+        dataset.traces[0]["timestamp"] = (start + timedelta(days=1, hours=1)).isoformat()
+        initial_visible = deepcopy(provider.visible)
+        for window_from, name in (
+            (start, "span-0"),
+            (start, "renamed"),
+            (start + timedelta(days=1), "span-0"),
+        ):
+            with self.subTest(window_from=window_from, name=name):
+                provider.visible = deepcopy(initial_visible)
+                dataset.observations[0]["name"] = name
+                self.job = provider.job = self.create_job(
+                    source_host=first.source_host,
+                    source_project_id=first.source_project_id,
+                    source_namespace=first.source_namespace,
+                    source_config=first.source_config,
+                    credentials_ciphertext=credentials_ciphertext,
+                    window_from=window_from,
+                    window_to=start + timedelta(days=2),
+                )
+                self.run_job(
+                    LangfuseImportAdapter(), provider=provider, now=self.wall_clock
+                )
+                replayed = self.job.traces.select_related("stage").get()
+                self.assertEqual(
+                    replayed.stage.stage_from, start + timedelta(days=1)
+                )
+                self.assertEqual(replayed.delivery_state, Delivery.VERIFY_MISMATCH)
+                self.assertEqual(replayed.error_category, "unexpected_span_ids")
+                self.assertIsNone(replayed.verified_at)
+                self.assertEqual(
+                    (replayed.observed_start_ns, replayed.observed_end_ns), bounds
+                )
+                self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+
+    def test_pruned_exact_replay_at_window_cap_skips_write_when_detail_covers_extension(
+        self,
+    ):
+        base_now = timezone.now().replace(microsecond=0)
+        origin = base_now - timedelta(days=30, hours=23)
+        self.job.window_from = origin
+        dataset, _, _ = self.start_source(observations=2)
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=origin.isoformat(),
+                AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+                AIVISION_NATIVE_TRACE_MAX_WINDOWS=2,
+            )
+        )
+        self.job.window_to = origin + timedelta(hours=2)
+        self.job.save(update_fields=["window_to"])
+        root = (origin + timedelta(hours=1)).isoformat()
+        child = (origin - timedelta(hours=2)).isoformat()
+        dataset.traces[0]["timestamp"] = root
+        dataset.observations[0].update(startTime=root, endTime=root)
+        dataset.observations[1].update(startTime=child, endTime=child)
+
+        current_time = base_now
+
+        def now_fn():
+            return current_time + timedelta(seconds=self.clock.now())
+
+        def now_ms_fn():
+            return int(now_fn().timestamp() * 1000)
+
+        provider = StoredTraceProvider(self.job, self.clock)
+        events = []
+        provider.read_fault = lambda: events.append("read")
+        provider.count_fault = lambda: events.append("count")
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append("write")
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        verifier = SignozTelemetryImportVerifier(provider=provider, now_ms_fn=now_ms_fn)
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = verifier
+        self.assertTrue(engine.run_once())
+        first = self.job
+        first.refresh_from_db()
+        credentials_ciphertext = first.credentials_ciphertext
+        self.assertEqual(first.traces.get().delivery_state, Delivery.VERIFIED)
+
+        with (
+            patch("django.utils.timezone.now", side_effect=now_fn),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            closed = transition_job(self.space, self.user, first.uuid, "close")
+        current_time = (
+            closed.closed_at
+            + timedelta(days=31)
+            - timedelta(seconds=self.clock.now())
+        )
+        self.assertTrue(worker.sweep_retention(now_fn()))
+        first.refresh_from_db()
+        self.assertFalse(first.traces.exists())
+        self.assertIsNotNone(first.journal_pruned_at)
+
+        # Exact replay at cap 2: detail read already covers [S - 2h, S + 1h],
+        # so the remaining outside inventory stays within 2 windows.
+        events.clear()
+        self.forward.reset_mock()
+        self.job = provider.job = self.create_job(
+            source_host=first.source_host,
+            source_project_id=first.source_project_id,
+            source_namespace=first.source_namespace,
+            source_config=first.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=origin,
+            window_to=first.window_to,
+        )
+        with patch("django.utils.timezone.now", side_effect=now_fn):
+            self.assertEqual(preflight_blockers(self.job, self.user), [])
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.job.traces.get().delivery_state, Delivery.ALREADY_PRESENT)
+        self.forward.assert_not_called()
+        self.assertEqual(events, ["read", "count", "count"])
+
+        # Removing the child leaves [S - 2h, S] uncovered by the detail read
+        # when only the pruned job's archived bounds remain, so the genuinely
+        # over-budget inventory returns delivery_uncertain without dispatch.
+        self.job.delete()
+        dataset.observations.pop()
+        events.clear()
+        self.job = provider.job = self.create_job(
+            source_host=first.source_host,
+            source_project_id=first.source_project_id,
+            source_namespace=first.source_namespace,
+            source_config=first.source_config,
+            credentials_ciphertext=credentials_ciphertext,
+            window_from=origin,
+            window_to=first.window_to,
+        )
+        engine = self.engine(LangfuseImportAdapter(), now=now_fn)
+        engine.verifier = SignozTelemetryImportVerifier(
+            provider=provider, now_ms_fn=now_ms_fn
+        )
+        self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        replayed = self.job.traces.get()
+        self.assertEqual(replayed.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+        self.assertEqual(replayed.error_category, "history_window_limit_exceeded")
+        self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+        self.forward.assert_not_called()
+        self.assertEqual(events, ["read"])
+
     def test_low_rate_observations_and_scores_complete_across_lease_periods(self):
         _, server, _ = self.start_source(observations=1300, scores=1300)
         provider = StoredTraceProvider(self.job, self.clock)
@@ -2587,7 +2780,7 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         )
         self.forward.assert_not_called()
 
-    def test_legacy_gap_in_one_stage_allows_the_next_stage_to_import(self):
+    def test_legacy_gap_blocks_all_stages_in_the_same_namespace(self):
         first = self.job
         adapter = MultiSpanAdapter(count=1)
         self.queue_replay(adapter)
@@ -2603,14 +2796,11 @@ class ProductionReadbackTests(JobFixtures, TestCase):
 
         with patch.object(adapter, "discover_stage", side_effect=discover):
             self.run_job(adapter)
-        self.forward.assert_called_once()
-        self.assertEqual(
-            self.job.traces.get(source_trace_id="new").delivery_state, Delivery.VERIFIED
-        )
-        self.assertEqual(
-            self.job.traces.get(source_trace_id=adapter.trace_ids[0]).error_category,
-            "replay_bounds_unavailable",
-        )
+        self.forward.assert_not_called()
+        for source_id in (adapter.trace_ids[0], "new"):
+            trace = self.job.traces.get(source_trace_id=source_id)
+            self.assertEqual(trace.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+            self.assertEqual(trace.error_category, "replay_bounds_unavailable")
 
     def test_legacy_job_with_no_dispatched_traces_does_not_block_import(self):
         first = self.job
@@ -2644,11 +2834,10 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.queue_replay(adapter)
         self.close_and_prune(first)
         first.report_summary.pop("replay_bounds")
-        # Each legacy job lacks coverage, but none belongs to this replay.
-        start, end = self.job.window_from, self.job.window_to
+        # Each legacy job lacks coverage, but none shares this Space, Agent and
+        # source namespace.
         for changes in (
-            {"window_from": start - timedelta(days=1), "window_to": start},
-            {"window_from": end, "window_to": end + timedelta(days=1)},
+            {"source_type": "other-source"},
             {
                 "source_namespace": {
                     **first.source_namespace,

@@ -136,16 +136,19 @@ summary retains the earliest and latest expected or observed times across
 the job, without per-Trace IDs or payloads. It does not change the public
 report. A failed snapshot write leaves the journal available for recovery.
 
-For overlapping discovery stages in the same Space, target Agent and source
+For closed historical jobs in the same Space, target Agent and source
 namespace, these bounds extend the verifier's inventory probes for the
-current mapped Trace ID. Empty windows require only counts. The configured
-window cap, query budget and lease checks still apply. An older compact
-report can be supplemented from an intact journal. If pruning has already
-removed evidence and the bounds cannot be recovered, the affected stage
-reports `delivery_uncertain` with `replay_bounds_unavailable` and the worker
-does not send or retry those Traces. Disjoint stages remain eligible, as
-do imports overlapping only legacy jobs whose frozen reports confirm zero
-fetches and zero writes.
+current mapped Trace ID across discovery stages and windows. Empty windows
+require only counts. The configured window cap (after accounting for
+intervals already covered by the full detail read), query budget and lease
+checks still apply. An older compact report can be supplemented from an
+intact journal. If pruning has already removed evidence and the bounds
+cannot be recovered, imports in that Space, target Agent and source
+namespace report `delivery_uncertain` with `replay_bounds_unavailable` and
+the worker does not send or retry those Traces. Other Spaces, Agents and
+source namespaces remain eligible, as do imports whose closed peers include
+only legacy jobs with frozen reports confirming zero fetches and zero
+writes.
 
 The current job schema does not record a worker start time or per-stage
 batch counters. In that case `started_at` is null and `batch_audit.by_stage`

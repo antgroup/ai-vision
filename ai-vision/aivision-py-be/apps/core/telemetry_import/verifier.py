@@ -226,7 +226,9 @@ def _span_slice_fingerprint(span: Mapping[str, Any]) -> str:
 
 
 def _resolve_history_horizon_ms(
-    now_ms: int, inventory_bounds_ns: tuple[int, int] | None = None
+    now_ms: int,
+    inventory_bounds_ns: tuple[int, int] | None = None,
+    covered_intervals_ms: Sequence[tuple[int, int]] = (),
 ) -> tuple[int, int]:
     """Resolve deployment `[history_start_ms, now + future_skew)` matching NativeLangfuseService."""
     origin = getattr(settings, "AIVISION_NATIVE_TRACE_HISTORY_START", "")
@@ -254,11 +256,6 @@ def _resolve_history_horizon_ms(
         )
     start_ms = start_ns // _NS_PER_MS
     end_ms = now_ms + skew * 1000
-    if inventory_bounds_ns is not None and start_ms < end_ms:
-        # Archived Job bounds widen only the count probes, never the initial
-        # detail fetch or the deployment's configured history origin.
-        lower, upper = bounds_ns_to_query_window_ms(*inventory_bounds_ns)
-        start_ms, end_ms = min(start_ms, lower), max(end_ms, upper)
     if (
         start_ms >= end_ms
         or math.ceil((end_ms - start_ms) / MAX_QUERY_WINDOW_MS) > maximum
@@ -267,6 +264,23 @@ def _resolve_history_horizon_ms(
             "history_window_limit_exceeded",
             evidence_gap="full_inventory_unavailable",
         )
+    if inventory_bounds_ns is not None:
+        # Archived Job bounds widen only the count probes, never the initial
+        # detail fetch or the deployment's configured history origin.
+        lower, upper = bounds_ns_to_query_window_ms(*inventory_bounds_ns)
+        start_ms, end_ms = min(start_ms, lower), max(end_ms, upper)
+        # Subtract intervals already covered by the full detail read before
+        # enforcing the window cap on the remaining outside inventory.
+        outside = subtract_intervals_ms((start_ms, end_ms), covered_intervals_ms)
+        if (
+            outside
+            and math.ceil((outside[-1][1] - outside[0][0]) / MAX_QUERY_WINDOW_MS)
+            > maximum
+        ):
+            raise _InconclusiveReadError(
+                "history_window_limit_exceeded",
+                evidence_gap="full_inventory_unavailable",
+            )
     return start_ms, end_ms
 
 
@@ -450,7 +464,9 @@ class SignozTelemetryImportVerifier:
 
                 if check_full_inventory:
                     horizon_ms = _resolve_history_horizon_ms(
-                        self._now_ms_fn(), inventory_bounds_ns
+                        self._now_ms_fn(),
+                        inventory_bounds_ns,
+                        covered_intervals_ms=intervals_ms,
                     )
                     outside_intervals = subtract_intervals_ms(horizon_ms, intervals_ms)
                     outside_slices: list[tuple[int, int]] = []

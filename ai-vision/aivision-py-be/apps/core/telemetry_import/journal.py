@@ -252,7 +252,7 @@ def _summarize_bounds(job, snapshot):
         and not counts.get("verified")
     ):
         return {"version": 1, "empty": True}
-    if start is None or end is None or start > end:
+    if start is None or end is None or not (0 <= start <= end < 2**63):
         return {"version": 1, "incomplete": True}
     return {"version": 1, "start_ns": start, "end_ns": end}
 
@@ -335,11 +335,8 @@ def _closed_bounds(peer, on_step):
     return bounds["start_ns"], bounds["end_ns"]
 
 
-def replay_inventory_bounds(job, stage_id, on_step):
+def replay_inventory_bounds(job, on_step):
     """Collect only the inventory horizon. Detail reads remain Trace-scoped."""
-    start, end = job.window_from, job.window_to
-    if stage_id is not None:
-        start, end = job.stages.values_list("stage_from", "stage_to").get(pk=stage_id)
     peers = TelemetryImportJob.objects.filter(
         state=TelemetryImportJob.State.CLOSED,
         space_id=job.space_id,
@@ -347,8 +344,6 @@ def replay_inventory_bounds(job, stage_id, on_step):
         source_type=job.source_type,
         source_host=job.source_host,
         source_project_id=job.source_project_id,
-        window_from__lt=end,
-        window_to__gt=start,
     ).only(
         "uuid",
         "source_namespace",

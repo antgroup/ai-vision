@@ -1185,15 +1185,16 @@ class TelemetryImportWorker:
             )
             self._backoff(job, delay, "readback_backoffs")
 
-    def _call_verifier(self, job, stage_id, query, *args, on_step, **kwargs):
+    def _call_verifier(self, job, query, *args, on_step, **kwargs):
         # Closed jobs cannot acquire new writes. Reuse one bounded lookup across
-        # this stage's pre-send checks, polls and retries, never across claims.
-        key = (job.pk, job.lease_owner, stage_id)
+        # this lease's pre-send checks, polls and retries, never across claims.
+        key = (job.pk, job.lease_owner)
         if self._inventory_key != key:
             try:
-                self._inventory_bounds = replay_inventory_bounds(job, stage_id, on_step)
+                self._inventory_bounds = replay_inventory_bounds(job, on_step)
                 self._inventory_gap = False
             except ReplayBoundsUnavailable:
+                self._inventory_bounds = None
                 self._inventory_gap = True
             self._inventory_key = key
         if self._inventory_gap:
@@ -1229,7 +1230,6 @@ class TelemetryImportWorker:
             job,
             lambda: self._call_verifier(
                 job,
-                str(trace.stage_id) if trace.stage_id is not None else None,
                 self.verifier.check_already_present,
                 job.space,
                 job.target_agent,
@@ -1272,7 +1272,6 @@ class TelemetryImportWorker:
         try:
             result = self._call_verifier(
                 job,
-                delivery.stage_id,
                 self.verifier.verify_trace,
                 job.space,
                 job.target_agent,
