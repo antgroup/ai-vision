@@ -379,7 +379,8 @@ class OpenShellGateTest(unittest.TestCase):
              patch.object(deploy.Smoke, 'images', return_value={'platforms': ['linux/amd64'] * 6}), \
              patch.object(deploy.Smoke, 'healthy', return_value=True), \
              patch.object(deploy.Smoke, 'sql', return_value={'canary': True}), \
-             patch.object(deploy.Smoke, 'database_identity', return_value={'identity': 'same'}), \
+             patch.object(deploy.Smoke, 'database_identity', return_value={
+                 'identity': 'same', 'organization_id': 'org-1'}), \
              patch.object(deploy.Smoke, 'cleanup', return_value=[]) as cleanup, \
              patch.object(deploy, 'TraceCanary', return_value=types.SimpleNamespace(
                  ingest=lambda: None, read=lambda: {'trace': 'fixture'}, version=lambda: {'matched': True})), \

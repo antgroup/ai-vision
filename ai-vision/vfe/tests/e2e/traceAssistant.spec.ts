@@ -784,6 +784,14 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
     "How much do we spend per million output tokens?",
     "这条 Trace 花了多少美元？",
     "过去 24 小时的输入 Token 花费是多少？",
+    "这次调用用了 100 个输入 Token，花了多少钱？",
+    "这次调用花了多少个输入 Token，收费多少？",
+    "这次调用花了多少个输入 Token，金额是多少？",
+    "这次调用花了几个小时？实际付款是多少？",
+    "这次调用花了几个小时？账户余额扣了多少？",
+    "这次调用花了多少个输入 Token？实际付款是多少？",
+    "这次调用花了几千个 Token，是否收费？",
+    "这条 Trace 花费了 2 个小时，总花费是多少？",
     "このトレースはいくらですか？",
     "過去24時間の入力トークンの料金はいくらですか？",
   ]) {
@@ -813,12 +821,21 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
     "这次调用花费了多少时间？",
     "这次调用花了多少毫秒？",
     "这次调用花费了多少输入 Token？",
+    "这次调用花费了多少个输入 Token？",
+    "这次调用花了多少个输入 Token？",
+    "这次调用花了多少个 Token？",
+    "这次调用花了几个小时？",
+    "这次调用花费了两个小时吗？",
+    "这次调用花了几千个 Token？",
+    "调用收费接口花费了两个多小时吗？",
     "この呼び出しに何秒かかりましたか？",
   ]
   for (const [index, question] of measurements.entries()) {
     await composer.fill(question)
     await composer.press("Enter")
-    await expect(panel.getByText("Duration verified")).toHaveCount(index + 1)
+    await expect(panel.getByText("Duration verified"), question).toHaveCount(
+      index + 1
+    )
     expect(requests[index]).toMatchObject({ question })
     expect(requests[index]).not.toHaveProperty("excerpts")
   }
