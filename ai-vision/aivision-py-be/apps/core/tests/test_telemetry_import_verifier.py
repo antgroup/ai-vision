@@ -14,7 +14,6 @@ from apps.core.telemetry_import.contracts import (
     AdapterContext,
     SourceNamespace,
     TelemetryImportVerifier,
-    VerificationExpectation,
 )
 from apps.core.telemetry_import.expectation import (
     build_verification_expectation_from_detail,
@@ -40,8 +39,8 @@ from apps.core.telemetry_import.verifier import (
     split_window_ms,
     subtract_intervals_ms,
 )
-from apps.core.trace_query.memory_budget import consume_bytes, query_memory_scope
-from apps.core.trace_query.types import TraceDetailQuery, TraceQueryServiceError
+from apps.core.trace_query.memory_budget import consume_bytes
+from apps.core.trace_query.types import TraceDetailQuery
 
 SPACE_UUID = "space-verify-test-uuid"
 AGENT_PRODUCT = "langfuse-agent"
@@ -497,6 +496,56 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
         # 1 expected detail call + 1 non-empty outside detail call (empty outside windows never fetched!)
         self.assertEqual(len(dirty_provider.detail_calls), 2)
         self.assertGreaterEqual(len(dirty_provider.count_calls), 3)
+
+    @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="2026-09-01T00:00:00Z")
+    def test_target_last_preserves_outside_spans_and_cross_slice_conflicts(self):
+        detail = _stamp_detail(self.built_turn1.normalized_otlp_bytes)
+        stray = copy.deepcopy(detail["spans"][0])
+        stray["start_time_unix_nano"] -= 45 * 86_400_000_000_000
+        stray["end_time_unix_nano"] -= 45 * 86_400_000_000_000
+        original_id = stray["span_id"]
+        now_ms = int(PRIMARY_WINDOW_TO.timestamp() * 1000)
+        for options, stray_id in (
+            ({}, "9999888877776666"),
+            ({"read_target_last": True}, "9999888877776666"),
+            ({"read_target_last": True}, original_id),
+        ):
+            with self.subTest(options=options, stray_id=stray_id):
+                stray["span_id"] = stray_id
+                provider = _FakeWindowedProvider(
+                    {detail["traceId"]: [*detail["spans"], stray]}
+                )
+                steps = []
+
+                def on_step(provider=provider, steps=steps):
+                    steps.append(
+                        (len(provider.count_calls), len(provider.detail_calls))
+                    )
+
+                result = SignozTelemetryImportVerifier(
+                    provider, now_ms_fn=lambda: now_ms
+                ).verify_trace(
+                    *_make_space_and_agent(),
+                    JOB_KEY_B,
+                    self.built_turn1.expectation,
+                    check_full_inventory=True,
+                    on_step=on_step,
+                    **options,
+                )
+                counts = len(provider.count_calls)
+                self.assertGreater(counts, 0)
+                self.assertEqual(len(steps), counts + 2)
+                self.assertEqual(steps[1], (1, 0) if options else (0, 1))
+                if options:
+                    self.assertEqual(steps[-1], (counts, 1))
+                    self.assertGreater(
+                        provider.detail_calls[-1].get_param("from"),
+                        provider.detail_calls[0].get_param("from"),
+                    )
+                if stray_id == original_id:
+                    self.assertEqual(result.evidence_gap, "inconsistent_window_slices")
+                else:
+                    self.assertEqual(result.unexpected_span_ids, (stray_id,))
 
     @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="")
     def test_full_inventory_without_history_origin_returns_uncertain_never_passes(

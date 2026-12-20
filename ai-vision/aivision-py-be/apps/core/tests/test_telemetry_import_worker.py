@@ -497,6 +497,28 @@ class JobFixtures:
 
 @job_settings
 class WorkerTests(JobFixtures, TestCase):
+    def test_optional_verifier_keywords_are_independently_supported(self):
+        result = VerificationResult(Delivery.VERIFIED)
+        call = worker.TelemetryImportWorker._call_verifier
+        step = Mock()
+
+        def legacy(*, on_step):
+            on_step()
+            return result
+
+        def target_only(*, read_target_last):
+            self.assertTrue(read_target_last)
+            return result
+
+        for verifier in (legacy, target_only):
+            self.assertIs(call(verifier, on_step=step, read_target_last=True), result)
+        step.assert_called_once()
+        flexible = Mock(return_value=result)
+        call(flexible, on_step=step)
+        flexible.assert_called_once_with(on_step=step)
+        call(flexible, on_step=step, read_target_last=True)
+        flexible.assert_called_with(on_step=step, read_target_last=True)
+
     def test_defaults_to_the_production_verifier(self):
         self.assertIsInstance(
             worker.TelemetryImportWorker().verifier, SignozTelemetryImportVerifier
@@ -2637,12 +2659,24 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.provider.count_fault = record_count
 
     @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="2021-01-01T00:00:00Z")
-    def assert_slow_inventory_rechecks_before_retry(self, *, fail_refetch):
-        start = timezone.now()
+    def assert_slow_inventory_rechecks_before_retry(
+        self, *, fail_refetch, visibility_delay=5
+    ):
+        # Pin both sides of the target to 70 + 2 outside windows of 31 days.
+        start = PRIMARY_WINDOW_FROM + timedelta(days=33)
+        self.job.window_from = PRIMARY_WINDOW_FROM + timedelta(days=1)
+        self.job.window_to = self.job.window_from + timedelta(days=1)
+        self.job.save(update_fields=["window_from", "window_to"])
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.verifier.time.time_ns",
+                return_value=int(start.timestamp()) * 1_000_000_000,
+            )
+        )
         events = []
         adapter = MultiSpanAdapter(count=1)
         fetch = adapter.fetch_and_build_trace
-        self.provider.visibility_delay = 5
+        self.provider.visibility_delay = visibility_delay
         self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
 
         def fetch_trace(*args, **kwargs):
@@ -2653,6 +2687,11 @@ class ProductionReadbackTests(JobFixtures, TestCase):
 
         def slow_count():
             events.append(("count", self.clock.now()))
+            self.job.refresh_from_db(fields=["lease_expires_at"])
+            self.assertEqual(
+                self.job.lease_expires_at,
+                start + timedelta(seconds=self.clock.now()) + worker.LEASE_DURATION,
+            )
             self.clock.sleep(2)
 
         def forward(upstream, payload, *args, **kwargs):
@@ -2666,7 +2705,9 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             adapter, "fetch_and_build_trace", side_effect=fetch_trace
         ) as source:
             self.run_job(
-                adapter, now=lambda: start + timedelta(seconds=self.clock.now())
+                adapter,
+                now=lambda: start + timedelta(seconds=self.clock.now()),
+                settling_timeout_seconds=90,
             )
         trace = self.assert_trace_report(Delivery.VERIFIED)
         self.assertEqual(trace.attempts, 1)
@@ -2682,14 +2723,15 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assertEqual(
             events[:4], [("fetch", 0), ("read", 0), ("write", 0), ("read", 0)]
         )
-        actions = [action for action, _ in events[4:]]
-        scan_size = actions.index("read")
         self.assertEqual(
-            actions, ["count"] * scan_size + ["read"] + ["count"] * scan_size
+            events[4:],
+            [("count", t) for t in range(0, 288, 2)] + [("read", 288)],
         )
-        second_read = events[4 + scan_size][1]
-        self.assertEqual(second_read, 2 * scan_size)
-        self.assertGreater(second_read, worker.LEASE_DURATION.total_seconds())
+
+    def test_final_inventory_reads_target_after_visibility_at_150_seconds(self):
+        self.assert_slow_inventory_rechecks_before_retry(
+            fail_refetch=False, visibility_delay=150
+        )
 
     def test_slow_inventory_rechecks_visible_write_before_retry(self):
         self.assert_slow_inventory_rechecks_before_retry(fail_refetch=False)

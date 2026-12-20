@@ -1207,15 +1207,27 @@ class TelemetryImportWorker:
             self._backoff(job, delay, "readback_backoffs")
 
     @staticmethod
-    def _call_verifier(query, *args, on_step, **kwargs):
+    def _call_verifier(query, *args, on_step, read_target_last=False, **kwargs):
         try:
             parameters = inspect.signature(query).parameters
         except (TypeError, ValueError):
             parameters = {}
-        if "on_step" in parameters or any(
+        accepts_kwargs = any(
             param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
-        ):
-            kwargs["on_step"] = on_step
+        )
+        optional = {"on_step": on_step}
+        if read_target_last:
+            optional["read_target_last"] = True
+        for name, value in optional.items():
+            if accepts_kwargs or (
+                name in parameters
+                and parameters[name].kind
+                in (
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                )
+            ):
+                kwargs[name] = value
         result = query(*args, **kwargs)
         if result.evidence_gap:
             return replace(result, delivery_state=Delivery.DELIVERY_UNCERTAIN)
@@ -1255,7 +1267,7 @@ class TelemetryImportWorker:
                 )
         return False
 
-    def _readback(self, job, delivery, *, cancelling=False):
+    def _readback(self, job, delivery, *, cancelling=False, read_target_last=False):
         def on_step():
             if cancelling:
                 with self._checkpoint(job):
@@ -1275,6 +1287,7 @@ class TelemetryImportWorker:
                 part_span_ids=delivery.part_span_ids,
                 previous_bounds_ns=delivery.previous_bounds_ns,
                 check_full_inventory=delivery.check_full_inventory,
+                read_target_last=read_target_last,
                 on_step=on_step,
             )
         except TraceQueryServiceError as exc:
@@ -1311,9 +1324,10 @@ class TelemetryImportWorker:
     def _settle(self, job, delivery, reconciler):
         deadline = self.clock() + self.settling_timeout_seconds
         poll_attempt = capacity_attempt = 0
+        final_pass = False
         while True:
             read_started = self.clock()
-            result = self._readback(job, delivery)
+            result = self._readback(job, delivery, read_target_last=final_pass)
             state = _verification_state(result)
             if state == Delivery.VERIFY_MISMATCH:
                 if (
@@ -1356,6 +1370,7 @@ class TelemetryImportWorker:
                 # The detail read can predate a slow outside-window scan. Confirm
                 # missing or stale spans once after the deadline before resending.
                 if state == Delivery.VERIFY_MISMATCH and read_started < deadline:
+                    final_pass = True
                     continue
                 return result
             self._sleep(job, min(delay, remaining), self.sleeper)
