@@ -8,6 +8,7 @@ class PilotHttpReceipt(models.Model):
     digest = models.CharField(max_length=64)
     delivered = models.BooleanField(default=False)
     partial_unknown = models.BooleanField(default=False)
+    permanently_rejected = models.BooleanField(default=False)
     attempt = models.UUIDField(null=True)
     evidence_pending = models.BooleanField(default=False)
     lease_until = models.DateTimeField(null=True)
@@ -25,6 +26,24 @@ class PilotToolEvidence(models.Model):
 
     class Meta:
         db_table = "aivision_pilot_tool_evidence"
+
+
+class PilotForwardReceipt(models.Model):
+    class State(models.TextChoices):
+        IN_FLIGHT = "inflight", "In flight"
+        SETTLED = "settled", "Settled"
+
+    record_uid = models.CharField(primary_key=True, max_length=64)
+    state = models.CharField(
+        max_length=16,
+        choices=State.choices,
+        default=State.IN_FLIGHT,
+    )
+    owner = models.CharField(max_length=64, null=True, blank=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "aivision_pilot_forward_receipt"
 
 
 class DeletedPilotTrace(models.Model):

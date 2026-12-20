@@ -8,6 +8,7 @@ import {
   analyzeCosts,
   type CostAnalysis,
 } from "../src/components/traces/assistant/costAnalysis.ts"
+import { asksCost } from "../src/components/traces/assistant/costIntent.ts"
 import { answerCost } from "../src/components/traces/assistant/costQuestions.ts"
 import type { AggregateReply } from "../src/components/traces/assistant/aggregateTypes.ts"
 
@@ -106,6 +107,456 @@ async function conversation(result: CostAnalysis, locale = "zh-CN") {
     prompt: translation.traceAssistant.costQA,
   }
 }
+
+test("Chinese measure words and quantities keep durations and token counts out of Cost", () => {
+  for (const question of [
+    "这次调用花了几个小时？",
+    "这次调用花费了几个\n小时？",
+    "这次调用花费了多少个\n输入 Token？",
+    "这次调用花了几小时？余额扣了多少\nToken？",
+    "这次调用花费了 2 个小时吗？",
+    "这次调用花费了两个小时吗？",
+    "这次调用花费了十几个小时吗？",
+    "这次调用花费了半个小时吗？",
+    "为什么花费了一个半小时？",
+    "这次调用花费了 1.5 个小时吗？",
+    "重试花费了好几个小时吗？",
+    "这次调用花费了 2 个多小时吗？",
+    "这次调用花费了两个多小时吗？",
+    "这项任务花费了半天吗？",
+    "这项任务花费了几个月时间？",
+    "这项任务花费了一个半月吗？",
+    "这项任务花费了三个多月吗？",
+    "这次调用花了多少个 Token？",
+    "这次调用花费了多少个输入 Token？",
+    "这次调用花了多少个输出Token？",
+    "这次调用花了多少枚令牌？",
+    "这次调用花了多少个词元？",
+    "这次调用花了上万个词元吗？",
+    "这次调用花了几千个 Token？",
+    "这次调用花费了两万个推理 Token 吗？",
+    "这次调用花费了十几万个 Token 吗？",
+    "这次调用花费了两万多个缓存 Token 吗？",
+    "这次调用花费了 1,000 个输入 tokens 吗？",
+    "这次调用花了几个小时，花了多少个输入 Token？",
+    "支付接口为什么花费了两个小时？",
+  ]) {
+    assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("business names and fields do not turn Chinese measurements into bills", () => {
+  for (const question of [
+    "收费接口为什么报错了？",
+    "调用收费接口花费了两个小时吗？",
+    "收费模块花费了多少个输入 Token？",
+    "调用收费服务花了几个小时？",
+    "调用付款接口花了几个小时？",
+    "查询账户余额花了多少个 Token？",
+    "校验实付金额花费了两个小时吗？",
+    "这次调用花了几个小时？账户余额扣了多少次？",
+    "这次调用花了几个小时？余额扣了多少个 Token？",
+    "校验订单金额花费了两个小时吗？",
+    "计算订单总金额花了多少个 Token？",
+    "为什么结算金额校验花了几个小时？",
+    "这个矩阵有几元？",
+    "这次调用花了几个小时，加载了几个模块？",
+    "这次调用花了几个小时，解析了多少个元素？",
+    "这次调用花了几个小时？余额扣了多少元素？",
+    "这次调用花了几小时？解析了多少个二元组？",
+    "这次调用花了几个小时训练二元分类模型？",
+    "三元表达式解析花了多少个 Token？",
+    "这次调用花了几小时？这个矩阵有几元？",
+    "读取 4 块 GPU 花了几个小时？",
+    "这次调用花了几小时？读取了两块磁盘？",
+    "分成 10 块后花了多少个输入 Token？",
+    "这次调用花了几个小时？文档一共切了多少块？",
+    "这次调用花了多少块 GPU 的时间？",
+    "这次调用花了几个小时？为什么没返回订单金额？",
+    "这次调用花了几个小时？折扣 20% 的接口出错了吗？",
+    "处理支付数据花了多少个 Token？",
+    "订单金额数据解析花了几个小时？",
+    "支付接口花费了两个小时，处理了多少个二元组？",
+    "花了几小时？余额扣了多少输入和输出 Token？",
+    "花了几小时？余额扣了多少个模型 Token？",
+    "花了几小时？余额扣了多少总 Token？",
+  ]) {
+    assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("code references, business fields and non-monetary deductions stay ordinary", () => {
+  for (const question of [
+    "为什么模板里的 $1 没有替换？",
+    "第一个参数是 $1 吗？",
+    "这次替换用的是 $1 吗？",
+    "根节点元信息是什么？",
+    "根节点元信息为什么没返回？",
+    "这次调用返回了几个钱包地址？",
+    "这次调用处理了多少个钱包？",
+    "为什么支付接口里的 $1 没有替换？",
+    "支付接口里的 $1 占位符为什么没替换？",
+    "扣除 $1 对应的字段后耗时变短了吗？",
+    "这次调用花了几个小时，支付接口里的 $1 占位符为什么没替换？",
+    "$1 为什么没有替换？",
+    "为什么 awk 命令里的 $0 解析失败了？",
+    "正则替换中的 $1 和 $2 为什么为空？",
+    "这次调用花了几个小时调试 $1 参数？",
+    "接口返回的折扣是多少？",
+    "这个订单的折扣是 0.8 吗？",
+    "折扣是几折？",
+    "订单金额是 0 吗？",
+    "接口返回的订单金额是多少？",
+    "订单金额是多少个字段算出来的？",
+    "这次调用扣减了多少库存？",
+    "扣除几个字段后耗时变短了？",
+    "过滤步骤扣除了多少重复结果？",
+    "扣掉几个无效样本后准确率提高多少？",
+    "为什么这次评分扣了多少？",
+    "余额扣了多少个字符？",
+    "从账户余额中实际扣了多少个 Token？",
+    "余额扣了多少块 GPU 的配额？",
+    "这次调用花了几个小时？余额扣了多少个商品？",
+    "支付了几个接口才成功？",
+    "扣除三元组后耗时变短了吗？",
+    "扣除二元特征后准确率变高了吗？",
+    "扣掉两块 GPU 后还能运行吗？",
+    "两块 5GB 的缓存用了多少 Token？",
+    "两块五号电池消耗了多少时间？",
+    "花了几个小时？扣除了二元索引吗？",
+    "这个算子是一元还是二元？",
+    "一元二次方程解析花费了几秒？",
+    "二元是对称的吗？",
+    "这次调用花了多少 Token 2 次重试都失败了吗？",
+    "这次调用花了多少 Token  2 次重试都失败了吗？",
+  ]) {
+    assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("a follow-up preserves a separate billing question or token count", () => {
+  const debit = "这次调用花了几个小时？账户余额扣了多少"
+  const total = "这次调用花了多少个 Token？总共花了多少"
+  for (const separator of ["\n", "\r\n", " "]) {
+    assert.equal(asksCost(debit + separator + "请给出明细"), true)
+    assert.equal(asksCost(debit + separator + "Token 请给出明细"), false)
+    assert.equal(asksCost(total + separator + "请给出明细"), true)
+  }
+})
+
+test("English token units in Chinese balance questions remain measurements", () => {
+  for (const unit of ["input tokens", "output tokens", "reasoning tokens"]) {
+    const question = "这次调用花了几小时？余额扣了多少 " + unit
+    assert.equal(asksCost(question + "？"), false, unit)
+    assert.equal(asksCost(question + " 请给出明细"), false, unit)
+  }
+})
+
+test("combined token counts with or without 和 stay distinct from payments", () => {
+  for (const unit of ["输入输出 Token", "输入和输出 Token"]) {
+    const debit = "这次调用花了几个小时？账户余额扣了多少" + unit + "？"
+    assert.equal(asksCost(debit), false, debit)
+    assert.equal(asksCost(debit + "实际付款是 20 元吗？"), true, unit)
+    assert.equal(asksCost("这次调用花费了多少" + unit + "？"), false, unit)
+    assert.equal(asksCost("这次调用花费了多少个" + unit + "？"), false, unit)
+  }
+})
+
+test("balance deductions distinguish token counts from token fees", () => {
+  for (const unit of [
+    "输入输出 Token",
+    "输入和输出 Token",
+    "（输入输出 Token）",
+  ]) {
+    const count = "账户余额扣了多少" + unit
+    assert.equal(asksCost(count + "？"), false, count)
+    assert.equal(asksCost(count + " 请给出明细"), false, count)
+    for (const fee of [
+      "费",
+      "费用",
+      "的服务费",
+      "的调用费",
+      "使用费",
+      "的钱",
+      "的金额",
+      "费 请给出明细",
+    ]) {
+      const question = count + " " + fee + "？"
+      assert.equal(asksCost(question), true, question)
+    }
+  }
+})
+
+test("time spent and free quota after a token count are not charges", () => {
+  for (const question of [
+    "这次调用花了多少 Token 费了多久？",
+    "这次调用花了多少输入输出 Token 费时这么久？",
+    "账户余额扣了多少输入输出 Token 免费额度？",
+  ]) {
+    assert.equal(asksCost(question), false, question)
+  }
+})
+
+test("parentheses around a currency keep amounts and billing questions local", () => {
+  const duration = "这次调用花了几个小时？"
+  for (const unit of ["元", "（元）"]) {
+    assert.equal(asksCost(duration + "账户余额扣了多少" + unit + "？"), true)
+    assert.equal(asksCost(duration + "总共花了多少" + unit + "？"), true)
+    assert.equal(asksCost(duration + "总共花了 20" + unit + "吗？"), true)
+  }
+})
+
+test("a line break ends a billing question unless the measurement continues", () => {
+  for (const newline of ["\n", "\r\n"]) {
+    const debit = "这次调用花了几个小时？账户余额扣了多少" + newline
+    assert.equal(asksCost(debit + "Token？"), false)
+    assert.equal(asksCost(debit + "个输入 Token？"), false)
+    assert.equal(asksCost("这次调用花费了" + newline + "几个小时？"), false)
+    assert.equal(asksCost(debit + "元？"), true)
+  }
+})
+
+test("payment wording does not change the meaning of a monetary unit", () => {
+  for (const verb of ["扣了", "扣除了", "扣掉了", "扣减了", "实际付款要"]) {
+    for (const amount of ["20 元", "20 块", "两块五", "一元", "1 元"]) {
+      const question = "这次调用花了几个小时，" + verb + amount + "吗？"
+      assert.equal(asksCost(question), true, question)
+    }
+    assert.equal(asksCost(verb + "多少个 Token？"), false, verb)
+  }
+})
+
+test("a balance deduction stays local across spellings and sentence endings", () => {
+  for (const amount of ["1 元", "一元", "20 元", "20 块", "20 块钱"]) {
+    for (const end of ["。", ".", "后还剩多少？", "就够了吗？", "算贵吗？"]) {
+      const question = "这次调用花了几个小时，账户余额扣了" + amount + end
+      assert.equal(asksCost(question), true, question)
+    }
+  }
+})
+
+test("a separate amount stays local with colloquial units and trailing qualifiers", () => {
+  for (const charge of [
+    "20 元够吗",
+    "20 元算贵吗",
+    "一共 20 元整",
+    "一共 20 元不到",
+    "一共 20 元以上",
+    "一共 20 元上下",
+    "超过 20 元就会报警吗",
+    "一元够吗",
+    "几元",
+    "合计几元",
+    "几块",
+    "几块钱",
+    "几块左右",
+    "总共 20 块",
+    "总共两块五吗",
+    "总共两块半吗",
+    "总共 20 块 5 吗",
+    "扣了 5 毛吗",
+    "余额扣了 20 块了吗",
+    "余额扣了 20 块以上吗",
+    "账户余额扣了两块五吗",
+    "20 块是从账户余额扣的吗",
+    "这 20 块是从账户余额扣的吗",
+    "$20 是从账户余额扣的吗",
+  ]) {
+    for (const prefix of [
+      "这次调用花了几个小时？",
+      "这次调用花了多少个 Token，",
+    ]) {
+      const question = prefix + charge + "？"
+      assert.equal(asksCost(question), true, question)
+    }
+  }
+})
+
+test("a charge in either clause stays local regardless of punctuation", () => {
+  const duration = "这次调用花了几个小时"
+  for (const separator of ["？", "，", "。", "?", ",", "：", " ", ""]) {
+    for (const charge of [
+      "账户余额扣了 20 元吗",
+      "账户余额扣了20元吗",
+      "实际付款是二十元吗",
+      "从余额中扣除了 1,000.50 元吗",
+      "账户余额扣了 20 多元吗",
+      "实际付款金额是不是 20 元",
+      "实际付款是多少",
+      "账户余额扣了多少",
+    ]) {
+      for (const question of [
+        duration + separator + charge + "？",
+        charge + separator + duration + "？",
+      ]) {
+        assert.equal(asksCost(question), true, question)
+      }
+    }
+  }
+})
+
+test("a confirmed or approximate amount stays local in either word order", () => {
+  for (const charge of [
+    "账户余额扣了 20多元吗",
+    "账户余额扣了不到 20 元吗",
+    "账户余额扣了近 20 元吗",
+    "账户余额扣了不到 20 块吗",
+    "账户余额扣的是不是 20 元",
+    "实际付款是 20 块左右吗",
+    "实付金额是否为 20 元",
+    "账户余额扣了 20 块还是 30 块",
+    "付了 20 元吗",
+    "这条 Trace 花了 5 毛钱吗",
+    "这条 Trace 花了点钱吗",
+    "这条 Trace 花了两块五吗",
+    "这条 Trace 花了两块半吗",
+    "花了 20 多元吗",
+    "20 元是从账户余额扣的吗",
+  ]) {
+    assert.equal(asksCost(charge + "？"), true, charge)
+    const mixed = "这次调用花了多少个输入 Token，" + charge + "？"
+    assert.equal(asksCost(mixed), true, mixed)
+  }
+})
+
+test("cache token units have the same meaning with and without a measure word", () => {
+  for (const label of ["缓存命中", "缓存读取", "缓存写入"]) {
+    for (const quantity of ["多少", "多少个", "20 个"]) {
+      const count = quantity + label + " Token"
+      const question = "这次调用花了几小时？余额扣了" + count + "？"
+      assert.equal(asksCost(question), false, question)
+      assert.equal(asksCost("这次调用花费了" + count + "？"), false, count)
+      assert.equal(
+        asksCost(question + "实际付款是不是 20 元？"),
+        true,
+        question
+      )
+    }
+  }
+})
+
+test("a payment does not depend on recognizing a nearby duration", () => {
+  for (const question of [
+    "账户余额扣了 20 元吗？",
+    "实际付款是多少？",
+    "这次调用花了几小时？实际付款是多少来着？",
+    "这次调用花了几小时？实际付款是多少港币？",
+    "这次调用花了几小时？账户余额扣了多少来着？",
+    "这次调用失败了，账户余额扣了 20 元吗？",
+    "这次调用花了很长时间，账户余额扣了 20 元吗？",
+    "这次调用花了点时间，扣了 20 元吗？",
+    "这次调用花了一整天，一共 20 元吗？",
+    "这次调用花了几个小时？实际付款：¥20 吗？",
+    "这次调用花了几个小时，余额扣费了吗？",
+    "这次调用花了几个小时，还是花钱买了服务？",
+    "这次调用花了几个小时？实际付款大约是多少？",
+    "这次调用花了几个小时？账户余额总共扣掉了多少？",
+    "这次调用花了几个小时？账户余额实际扣了多少？",
+    "这次调用花了几个小时，从账户余额中实际扣了多少？",
+    "这次调用花了几个小时？账户余额扣了钱吗？",
+    "实际付款是多少,100次重试花了几小时？",
+    "这次调用花了几个小时，请问收费多少才合理？",
+    "这次调用花了几个小时，要支付多少才能完成？",
+    "这次调用花了几个小时：请问金额是多少对吗？",
+    "这次调用花了几个小时？实际付款是多少 RMB？",
+    "这次调用花了几个小时？账户余额扣了 ¥20 吗？",
+    "这次调用花了几个小时？账户余额扣了 $20 吗？",
+    "这条 Trace 花了 ￥20 吗？",
+    "这次调用花了这么多块吗？",
+    "这次调用花了好多元吗？",
+    "花了两块买了多少个 Token？",
+  ]) {
+    assert.equal(asksCost(question), true, question)
+  }
+})
+
+test("the full unit distinguishes deductions in money from tokens and counts", () => {
+  const prefix = "这次调用花了几小时？余额扣了"
+  for (const quantity of [
+    "多少 Token",
+    "多少Token",
+    "多少个 Token",
+    "多少 个 输入 tokens",
+    "多少 词元",
+    "多少枚令牌",
+    "20 个 Token",
+    "多少 次",
+    "多少积分",
+    "多少 MB",
+    "多少个配额",
+    "多少条记录",
+  ]) {
+    const question = prefix + quantity + "？"
+    assert.equal(asksCost(question), false, question)
+    const mixed = question + "实际付款是多少？"
+    assert.equal(asksCost(mixed), true, mixed)
+  }
+  assert.equal(asksCost(prefix + "多少 元？"), true)
+  assert.equal(asksCost("这次调用花了几个小时，支付了多少个 Token？"), false)
+  assert.equal(asksCost("这次调用花了几个小时余额扣了多少 Token？"), false)
+})
+
+test("a separate payment or balance deduction keeps a Chinese measurement local", () => {
+  for (const measurement of [
+    "这次调用花了几个小时？",
+    "这次调用花了多少个输入 Token？",
+  ]) {
+    assert.equal(asksCost(measurement), false, measurement)
+    for (const payment of [
+      "实际付款是多少？",
+      "账户余额扣了多少？",
+      "实付金额是多少？",
+      "实际付款 是多少啊？",
+      "实际支付金额是多少？",
+      "从余额中扣除了多少？",
+    ]) {
+      assert.equal(asksCost(measurement + payment), true, measurement + payment)
+      assert.equal(asksCost(payment + measurement), true, payment + measurement)
+    }
+  }
+})
+
+test("Chinese billing questions stay local even when another phrase measures time or tokens", () => {
+  for (const question of [
+    "这次调用花费天价吗？",
+    "这次调用花了几个钱？",
+    "这次调用花了多少个输入 Token，才花了几个钱？",
+    "这次调用花了多少个输入 Token，总共花了多少美金？",
+    "这次调用花了不少钱吗？",
+    "这次调用花了 20 块吗？",
+    "这条 Trace 花了五百元对吗？",
+    "花了20元买了多少 Token？",
+    "这次调用花了整整二十元吗？",
+    "这条 Trace 花了 ￥20 元吗？",
+    "这次调用花了几个小时？账户余额扣了 20 元对吗？",
+    "过去几个小时总共花了多少？",
+    "过去几个月的 Token 花费是多少？",
+    "这条 Trace 的花费周期是什么？",
+    "这次调用花了多少个 Token，折合多少钱？",
+    "这次调用花了多少个词元，折合多少元？",
+    "这次调用花了多少个词元，多少元？",
+    "这次调用花了几个小时，扣了 20 元吗？",
+    "折合多少元？这次调用花了多少个词元？",
+    "这次调用花费了 2 个小时，费用是多少？",
+    "这条 Trace 花费了 2 个小时，总共花了多少？",
+    "这条 Trace 花费了两个小时，总花费是多少？",
+    "总共花了多少？这条 Trace 花费了几个小时？",
+    "这次调用花了多少个输入 Token，收费多少？",
+    "这次调用花了多少个输入 Token，金额是多少？",
+    "这次调用花了几个小时，金额是多少啊？",
+    "这次调用花了几千个 Token，是否收费？",
+    "这次调用花了多少个输入 Token，收费吗？",
+    "这次调用花了上万个词元，收费多少？",
+    "这次调用花了大约两千个词元，收费多少？",
+    "这次调用花了 1.5k 个词元，收费多少？",
+    "这条 Trace 花费了 2 个小时，how much did we spend?",
+    "这次调用花费了半个小时，要支付多少？",
+    "这次调用花了几千个 Token，怎么收费？",
+    "这次调用花费了两个小时，耗资多少？",
+  ]) {
+    assert.equal(asksCost(question), true, question)
+  }
+})
 
 test("changes compare full totals and a follow-up can address a growth driver outside the displayed top five", async () => {
   const result = await windowCosts()
@@ -238,6 +689,43 @@ test("trace and session answers cannot borrow a window or a model breakdown", as
       )
     )
     assert.match(ask("总费用是多少？").text, /USD 0\.00/)
+    assert.match(ask("付款模块总共花了多少钱？").text, /USD 0\.00/)
+    for (const question of [
+      "账户余额扣了 20 元吗？",
+      "实际付款是多少？",
+      "20 元是从账户余额扣的吗？",
+      "20 元是从账户余额扣的吧？",
+      "20 元是从账户余额扣的么？",
+      "这 20 块是从账户余额扣的吗？",
+      "实际付款要 20 元吗？",
+      "实际付款要 20 块吗？",
+      "实际付款要 $20 吗？",
+      "这 $20 是从账户余额扣的吗？",
+      "20 元，是从账户余额扣的吗？",
+      "这条 Trace 花了 20 元，是从账户余额扣的吗？",
+      "实际付款，20 元吗？",
+      "20 美元是从账户余额扣的吗？",
+      "20（美元）是从账户余额扣的吗？",
+      "这条 Trace 花了几个小时？账户余额扣了 20（美元）吗？",
+      "这次调用花了几个小时？账户余额扣了 20（元）吗？",
+      "这次调用花了几个小时？账户余额扣了 20（块）吗？",
+      "实际付款是 20 美元吗？",
+      "花了几个小时，20 元是从账户余额扣的吗？",
+      "实际付款金额是不是 20 元？",
+      "20 块是从账户余额扣的吗？",
+      "账户余额扣了两块五吗？",
+      "账户余额扣了 5 毛钱吗？",
+      "订单金额是 0 元吗？",
+      "为什么订单金额是 100 元？",
+      "这次调用花了几个小时，实际付款是 RMB 20 吗？",
+      ...["USD", "RMB", "CNY", "人民币"].flatMap((unit) => [
+        `账户余额扣了 ${unit} 20 吗？`,
+        `账户余额扣了 20 ${unit} 吗？`,
+      ]),
+    ]) {
+      assert.equal(asksCost(question), true, question)
+      assert.equal(ask(question).supported, false, question)
+    }
     assert.equal(ask("上个时段呢？").supported, false)
     assert.equal(ask("哪个模型最贵？").supported, false)
   }

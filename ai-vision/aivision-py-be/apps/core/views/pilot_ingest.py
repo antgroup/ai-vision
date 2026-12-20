@@ -7,6 +7,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import permutations, product
 from uuid import uuid4
 
 import requests
@@ -22,7 +23,7 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
-from apps.core.models.observation import PilotHttpReceipt
+from apps.core.models.observation import PilotForwardReceipt, PilotHttpReceipt
 from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.services.ingest_token import IngestTokenError, build_ingest_token
 from apps.core.services.key_cache import key_cache
@@ -288,7 +289,8 @@ class _Claims:
                 return None
         return attempt
 
-    def finish(self, uids, *, attempt=None, delivered=False, unsent=False, partial_unknown=False):
+    def finish(self, uids, *, attempt=None, delivered=False, unsent=False,
+               partial_unknown=False, permanently_rejected=False):
         owned = PilotHttpReceipt.objects.filter(pk__in=uids, lease_until=self.lease, attempt=attempt)
         if unsent:
             owned.filter(pk__in=self.fresh.intersection(uids)).delete()
@@ -297,8 +299,62 @@ class _Claims:
             evidence_pending=delivered,
             attempt=attempt if partial_unknown else None,
             partial_unknown=partial_unknown,
-            lease_until=None if delivered or partial_unknown else timezone.now(),
+            permanently_rejected=permanently_rejected,
+            lease_until=None if delivered or partial_unknown or permanently_rejected else timezone.now(),
         )
+
+
+def _legacy_topic_forms(entry):
+    raw = _json(entry)
+    yield raw
+    budget = min(720, 1024 * 1024 // len(raw))
+    if budget < 2:
+        return
+    objects = []
+    stack = [entry]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            if len(value) > 1:
+                for factor in range(2, len(value) + 1):
+                    budget //= factor
+                    if not budget:
+                        return
+                objects.append(value)
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+
+    def ordered(value):
+        if isinstance(value, dict):
+            return {key: ordered(value[key]) for key in keys.get(id(value), value)}
+        if isinstance(value, list):
+            return [ordered(item) for item in value]
+        return value
+
+    orders = product(*(permutations(obj) for obj in objects))
+    next(orders)
+    for order in orders:
+        keys = {id(obj): fields for obj, fields in zip(objects, order, strict=True)}
+        yield _json(ordered(entry))
+
+
+def _legacy_receipts(events, project, topic):
+    active = PilotForwardReceipt.objects.filter(expires_at__gt=timezone.now())
+    if topic and not active.exists():
+        return {}
+    keys = {}
+    for uid, _, entry in events:
+        values = _legacy_topic_forms(entry) if topic else (entry["event.id"],)
+        for value in values:
+            seed = [str(project[1]), "topic" if topic else "event", value]
+            keys[hashlib.sha256(_json(seed).encode()).hexdigest()] = uid
+    states = {}
+    for key, row in active.in_bulk(keys).items():
+        uid = keys[key]
+        if states.get(uid) != PilotForwardReceipt.State.SETTLED:
+            states[uid] = row.state
+    return states
 
 
 def _claim_events(group, project, app, topic, rejected):
@@ -316,14 +372,25 @@ def _claim_events(group, project, app, topic, rejected):
 
     with transaction.atomic():
         receipts = PilotHttpReceipt.objects
+        for uid, state in _legacy_receipts(events, project, topic).items():
+            if state == PilotForwardReceipt.State.SETTLED:
+                candidates[uid].delivered = True
+            else:
+                del candidates[uid]
         receipts.bulk_create([candidates[key] for key in sorted(candidates)], ignore_conflicts=True)
         rows = receipts.select_for_update().order_by("uid").in_bulk(candidates)
         now = timezone.now()
         claims = _Claims(now + timedelta(seconds=3 * _FORWARD_BUDGET_SECONDS))
         for uid, digest, entry in events:
+            if uid not in rows:
+                claims.busy += 1
+                continue
             row = rows[uid]
             if row.digest != digest:
                 rejected[app, "event_id_conflict"] += 1
+                continue
+            if row.permanently_rejected:
+                rejected[app, "collector_rejected_records"] += 1
                 continue
             if not row.partial_unknown and row.lease_until and row.lease_until > now:
                 claims.busy += 1
@@ -647,11 +714,13 @@ def _forward_logs(endpoint, token, payload, deadline):
                     len(scope.log_records)
                     for resource in payload.resource_logs for scope in resource.scope_logs
                 )
-                return "collector_rejected_records" if refused == total else _PARTIAL_UNKNOWN
+                if refused < 0 or refused > total:
+                    logger.warning("Pilot HTTP collector returned out-of-range rejected_log_records=%s", refused)
+                return "permanent_rejection" if refused == total else _PARTIAL_UNKNOWN
             if response.status_code >= 500:
                 return _PARTIAL_UNKNOWN
             if response.status_code != 429:
-                break
+                return "permanent_rejection"
         except (requests.RequestException, DecodeError):
             return _PARTIAL_UNKNOWN
     return "upstream_unavailable"
@@ -747,7 +816,12 @@ class PilotHttpIngestView(APIView):
                 continue
             key_cache.mark_space_key_used(space_key.id)
             project = (str(space_key.space.uuid), str(agent.uuid))
-            claims = _claim_events(group, project, app, topic, rejected)
+            try:
+                claims = _claim_events(group, project, app, topic, rejected)
+            except DatabaseError:
+                logger.exception("Could not claim Pilot HTTP receipts")
+                retryable += len(group)
+                continue
             accepted += claims.replayed
             retryable += claims.busy
             evidence_pending += _repair_evidence(claims.repair, project, topic)
@@ -759,15 +833,26 @@ class PilotHttpIngestView(APIView):
                     claims.finish(claims.copies, unsent=True)
                     break
                 count = sum(claims.copies.pop(uid) for uid in uids)
-                attempt = claims.begin(uids)
-                if not attempt:
-                    retryable += count
-                    continue
-                outcome = _forward_logs(endpoint, token, payload, deadline)
-                updated = claims.finish(
-                    uids, attempt=attempt, delivered=outcome is None,
-                    partial_unknown=outcome == _PARTIAL_UNKNOWN,
-                )
+                try:
+                    attempt = claims.begin(uids)
+                    if not attempt:
+                        retryable += count
+                        continue
+                    outcome = _forward_logs(endpoint, token, payload, deadline)
+                    updated = claims.finish(
+                        uids, attempt=attempt, delivered=outcome is None,
+                        partial_unknown=outcome == _PARTIAL_UNKNOWN,
+                        permanently_rejected=outcome == "permanent_rejection",
+                    )
+                except DatabaseError:
+                    logger.exception("Could not persist Pilot HTTP delivery state")
+                    retryable += count + sum(claims.copies.values())
+                    if claims.copies:
+                        try:
+                            claims.finish(claims.copies, unsent=True)
+                        except DatabaseError:
+                            logger.exception("Could not release unsent Pilot HTTP receipts")
+                    break
                 if updated != len(uids):
                     retryable += count
                     continue
@@ -776,6 +861,8 @@ class PilotHttpIngestView(APIView):
                         {uid: claims.pending[uid] for uid in uids}, project, topic
                     )
                     accepted += count
+                elif outcome == "permanent_rejection":
+                    rejected[app, "collector_rejected_records"] += count
                 elif outcome == _PARTIAL_UNKNOWN:
                     for uid in uids:
                         claims.unresolved[uid] = (claims.pending[uid]["event.id"], attempt)
@@ -807,6 +894,6 @@ class PilotHttpIngestView(APIView):
         if retryable:
             receipt["retryable"] = retryable
             logger.warning("Pilot HTTP collector did not confirm %s records", retryable)
-        if retryable or unresolved:
+        if retryable or unresolved or evidence_pending:
             return JsonResponse(receipt, status=503, headers={"Retry-After": "5"})
         return JsonResponse(receipt)
