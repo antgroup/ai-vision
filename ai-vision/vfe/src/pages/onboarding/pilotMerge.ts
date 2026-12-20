@@ -88,6 +88,81 @@ function httpEnabled(http: Section) {
   return http.enabled === undefined ? Boolean(http.url) : http.enabled === true
 }
 
+const appNames = new Map(
+  Object.entries({
+    codex: "Codex",
+    opencode: "OpenCode",
+    "claude-code": "Claude Code",
+    qoder: "Qoder",
+    "qoder-idea": "Qoder (JetBrains)",
+    "qoder-cn": "Qoder CN",
+    "qoder-work": "QoderWork",
+    "pi-coding-agent": "Pi",
+    "hermes-agent": "Hermes Agent",
+    workbuddy: "WorkBuddy",
+    codebuddy: "CodeBuddy",
+    openclaw: "OpenClaw",
+    "gemini-cli": "Gemini CLI",
+    "antigravity-cli": "Antigravity CLI",
+    trae: "TRAE",
+  })
+)
+
+export function pilotSummary(
+  source: string,
+  output: string,
+  appId: string,
+  kept: string[]
+) {
+  const before = JSON.parse(source.trim() || "{}")
+  const after = JSON.parse(output)
+  const apps = [appId, ...(appId === "qoder" ? ["qoder-idea"] : []), ...kept]
+  const changes = apps.map((name) => {
+    const key = prefix + (name === "qoder-idea" ? "qoder" : name)
+    const previous = before.agents?.[name]
+    const linked =
+      before.otlpTrace?.headers?.[key] ?? before.http?.headers?.[key]
+    const existing =
+      previous?.enabled !== false &&
+      (previous !== undefined || linked !== undefined)
+    const capture =
+      after.otlpTrace.captureMessageContent !== false &&
+      after.agents[name]?.captureMessageContent !== false
+    const wasCapturing =
+      before.otlpTrace?.captureMessageContent !== false &&
+      previous?.captureMessageContent !== false
+    const action = !existing
+      ? capture
+        ? "addOn"
+        : "addOff"
+      : capture === wasCapturing
+        ? capture
+          ? "keepOn"
+          : "keepOff"
+        : capture
+          ? "start"
+          : "stop"
+    const moved =
+      linked !== undefined &&
+      project(linked) !== project(after.otlpTrace.headers[key])
+    const label =
+      appNames.get(name) ??
+      (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)
+        ? name
+            .split("-")
+            .map((part) => part[0].toUpperCase() + part.slice(1))
+            .join(" ")
+        : null)
+    return { label, action, moved }
+  })
+  const reporting = httpEnabled(after.http)
+  return {
+    changes,
+    reporting:
+      reporting === httpEnabled(before.http ?? {}) ? undefined : reporting,
+  }
+}
+
 export function pilotSwitches(text: string, app: string) {
   try {
     const root = parseConfig(text)

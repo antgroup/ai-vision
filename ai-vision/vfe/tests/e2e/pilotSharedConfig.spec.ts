@@ -293,6 +293,16 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   await expect(http).toBeChecked()
   await expect(capture).not.toBeChecked()
   await capture.check()
+  const summary = guide.getByTestId("pilot-summary")
+  await expect(summary).toContainText(
+    "Codex will connect and collect input and output content."
+  )
+  await expect(summary).toContainText(
+    "OpenCode will stay connected with content collection off."
+  )
+  await expect(summary).not.toContainText("Dashboard reporting")
+  await expect(summary).not.toContainText(/Basic |captureMessageContent|https:/)
+  await expect(summary).not.toContainText(opencodeUuid)
   const result = JSON.parse(await preview.innerText())
   expect(result.agents.codex.captureMessageContent).toBe(true)
   expect(result.otlpTrace.captureMessageContent).toBe(true)
@@ -302,6 +312,11 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   })
   await http.uncheck()
   await capture.uncheck()
+  await expect(summary).toContainText("Codex will connect without collecting")
+  await expect(summary).toContainText(
+    "OpenCode will stay connected with content collection off."
+  )
+  await expect(summary).toContainText(text("pilotMerge.reportOff"))
   const disabled = JSON.parse(await preview.innerText())
   expect(disabled.http.enabled).toBe(false)
   expect(disabled.agents.codex.captureMessageContent).toBe(false)
@@ -312,6 +327,10 @@ test("a shared Pilot configuration keeps other applications when one app is remo
     buffer: Buffer.from(JSON.stringify(result)),
   })
   await expect(guide.getByText("second.json")).toBeVisible()
+  await expect(summary).toContainText(
+    "Codex will stay connected and continue collecting"
+  )
+  await expect(summary).not.toContainText("Dashboard reporting")
   await expect(http).toBeChecked()
   await expect(capture).toBeChecked()
   await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
@@ -342,6 +361,8 @@ test("a shared Pilot configuration keeps other applications when one app is remo
     })
   const confirmation = page.getByRole("alertdialog")
   await selectPrevious()
+  await expect(summary).toHaveCount(0)
+  await expect(copy).toBeDisabled()
   const switchProject = guide.getByRole("button", {
     name: new RegExp(text("pilotMerge.replace")),
   })
@@ -356,6 +377,9 @@ test("a shared Pilot configuration keeps other applications when one app is remo
     .click()
   await expect(confirmation).toHaveCount(0)
   await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  await expect(summary).toContainText(
+    "New data from Codex will go to this AI Vision project"
+  )
   expect(JSON.parse(await preview.innerText())).toEqual(result)
   await guide.locator('input[type="file"]').setInputFiles({
     name: "route-only.json",
@@ -365,6 +389,10 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   await expect(guide.getByText("route-only.json")).toBeVisible()
   await http.check()
   await capture.check()
+  await expect(summary).toContainText(text("pilotMerge.reportOn"))
+  await expect(summary).toContainText(
+    "OpenCode will stay connected with content collection off."
+  )
   if (!(await preview.isVisible()))
     await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
   await copy.click()

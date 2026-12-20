@@ -236,16 +236,27 @@ test("Japanese covers English resources, arrays, placeholders and rich-text tags
   assert.equal(resource("ja-JP").language.ja, "日本語")
 })
 
-test("Pilot checklist copy separates current checks from legacy migration guidance in every locale", () => {
+test("Pilot summaries use plain language separate from legacy guidance in every locale", () => {
   for (const locale of ["en-US", "zh-CN", "ja-JP"]) {
     const pilotOnboarding = resource(locale).pilotOnboarding
-    assert.match(pilotOnboarding.configChecks, /captureMessageContent/)
+    const summary = resource(locale).pilotMerge
+    for (const key of [
+      "addOn",
+      "addOff",
+      "keepOn",
+      "keepOff",
+      "start",
+      "stop",
+      "moved",
+    ]) {
+      assert.match(summary[key], /{{app}}/)
+      assert.doesNotMatch(
+        summary[key],
+        /captureMessageContent|Authorization|otlpTrace/
+      )
+    }
     assert.ok(pilotOnboarding.codex.legacyConfigSummary.trim())
     assert.match(pilotOnboarding.codex.configChecks, /Authorization/)
-    assert.notEqual(
-      pilotOnboarding.configChecks,
-      pilotOnboarding.codex.configChecks
-    )
   }
 })
 

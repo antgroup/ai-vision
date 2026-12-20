@@ -10,6 +10,7 @@ import {
 } from "../src/pages/onboarding/pilotSetup.ts"
 import {
   mergePilotConfig,
+  pilotSummary,
   pilotSwitches,
 } from "../src/pages/onboarding/pilotMerge.ts"
 
@@ -365,6 +366,34 @@ test("missing OTLP routes require a same-deployment binding even with HTTP off",
       )
     }
   }
+})
+
+test("Pilot summary compares inherited content and reporting settings", () => {
+  const source = openCodeConfig()
+  delete source.agents
+  delete source.http.enabled
+  const config = pilotConfiguration({
+    ...codex,
+    agentId: "opencode",
+    projectUuid: "22222222-2222-4222-8222-222222222222",
+    captureMessageContent: true,
+  })!
+  const text = JSON.stringify(source)
+  const merged = mergePilotConfig(text, config)
+  const summary = pilotSummary(text, merged.output, "opencode", merged.kept)
+  assert.deepEqual(summary.changes, [
+    { label: "OpenCode", action: "start", moved: false },
+  ])
+  assert.equal(summary.reporting, undefined)
+  const off = mergePilotConfig(
+    merged.output,
+    JSON.stringify(openCodeConfig()),
+    false,
+    false
+  )
+  const changed = pilotSummary(merged.output, off.output, "opencode", off.kept)
+  assert.equal(changed.changes[0].action, "stop")
+  assert.equal(changed.reporting, false)
 })
 
 test("HTTP-only imports recover OTLP only for a matching deployment", () => {

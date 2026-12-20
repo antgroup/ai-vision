@@ -611,12 +611,12 @@ test("Codex Pilot onboarding preserves existing configurations through the proje
   expect(manualConfig.agents.codex.captureMessageContent).toBe(false)
   expect(manualConfig.otlpTrace.captureMessageContent).toBe(false)
   expect(manualConfig.http).toEqual({ enabled: false })
+  await expect(guide.getByTestId("pilot-summary")).toContainText(
+    "Codex will connect without collecting"
+  )
   await keyField.fill("")
   await keySection.locator("summary").click()
   await expect(guide).toContainText(text("pilotOnboarding.multipleProjects"))
-  await expect(
-    guide.getByText(text("pilotOnboarding.configChecks"), { exact: true })
-  ).toBeVisible()
   const legacyChecks = guide
     .locator("details")
     .filter({ hasText: text("pilotOnboarding.codex.legacyConfigSummary") })

@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { mergePilotConfig, PilotMergeError } from "./pilotMerge"
+import { mergePilotConfig, PilotMergeError, pilotSummary } from "./pilotMerge"
 import type { PilotGuidePlatform } from "./pilotSetup"
 import { useOnboardingCopy } from "./useOnboarding"
 
@@ -73,6 +73,9 @@ export function PilotLocalMerge({
       : {}
   const hasInput = reading || failed || Boolean(source.trim())
   const output = hasInput ? (result?.output ?? null) : config
+  const summary = output
+    ? pilotSummary(source, output, appId, result?.kept ?? [])
+    : null
   function change(text: string, name = "") {
     version.current++
     setReading(false)
@@ -215,16 +218,33 @@ export function PilotLocalMerge({
         )
       )}
       {result && !result.changed && <p role="status">{t("pilotMerge.same")}</p>}
-      {result?.changed && (
-        <div className="space-y-2 border-t pt-3">
+      {summary && (
+        <div
+          role="status"
+          data-testid="pilot-summary"
+          className="space-y-1 border-t pt-3 text-sm wrap-anywhere"
+        >
           <h5 className="font-medium">{t("pilotMerge.result")}</h5>
-          <p className="text-xs wrap-anywhere" role="status">
-            {t("pilotMerge.summary", {
-              app: appId,
-              http: http ? t("pilotMerge.on") : t("pilotMerge.off"),
-            })}{" "}
-            {result.kept.length > 0 &&
-              t("pilotMerge.kept", { apps: result.kept.join(", ") })}
+          {summary.changes.map(({ label, action, moved }, index) => {
+            const app = label ?? t("pilotMerge.other")
+            return (
+              <p key={index}>
+                {t(`pilotMerge.${action}`, { app })}
+                {moved && ` ${t("pilotMerge.moved", { app })}`}
+              </p>
+            )
+          })}
+          {summary.reporting !== undefined && (
+            <p>
+              {t(
+                summary.reporting
+                  ? "pilotMerge.reportOn"
+                  : "pilotMerge.reportOff"
+              )}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {t("pilotMerge.protect")}
           </p>
         </div>
       )}

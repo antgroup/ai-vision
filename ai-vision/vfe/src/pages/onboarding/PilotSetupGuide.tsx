@@ -404,9 +404,6 @@ function PilotPreview({
               compact
             />
             <p className="text-sm text-muted-foreground">
-              {t("pilotOnboarding.configChecks")}
-            </p>
-            <p className="text-sm text-muted-foreground">
               {t("pilotOnboarding.multipleProjects")}
             </p>
             <details className="text-sm text-muted-foreground">
