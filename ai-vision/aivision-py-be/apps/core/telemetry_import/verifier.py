@@ -19,7 +19,8 @@ import hashlib
 import inspect
 import math
 import time
-from typing import Any, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 import requests
 from django.conf import settings
@@ -346,6 +347,7 @@ class SignozTelemetryImportVerifier:
         *,
         previous_bounds_ns: tuple[int, int] | None = None,
         check_full_inventory: bool = False,
+        on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         """Prove before sending whether the exact expected Trace is already stored.
 
@@ -361,6 +363,7 @@ class SignozTelemetryImportVerifier:
             part_span_ids=None,
             previous_bounds_ns=previous_bounds_ns,
             check_full_inventory=check_full_inventory,
+            on_step=on_step,
         )
 
     def verify_trace(
@@ -373,6 +376,7 @@ class SignozTelemetryImportVerifier:
         part_span_ids: Sequence[Sequence[str]] | None = None,
         previous_bounds_ns: tuple[int, int] | None = None,
         check_full_inventory: bool = False,
+        on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         """Prove post-write that every expected Span was stored by this job.
 
@@ -391,6 +395,7 @@ class SignozTelemetryImportVerifier:
             part_span_ids=part_span_ids,
             previous_bounds_ns=previous_bounds_ns,
             check_full_inventory=check_full_inventory,
+            on_step=on_step,
         )
 
     def _evaluate(
@@ -403,6 +408,7 @@ class SignozTelemetryImportVerifier:
         part_span_ids: Sequence[Sequence[str]] | None,
         previous_bounds_ns: tuple[int, int] | None,
         check_full_inventory: bool,
+        on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         if not expectation.expected_span_ids:
             raise ValueError("VerificationExpectation must contain at least one span ID")
@@ -424,6 +430,7 @@ class SignozTelemetryImportVerifier:
                     agent=agent,
                     trace_id=expectation.mapped_trace_id,
                     slices=detail_slices,
+                    on_step=on_step,
                 )
 
                 if check_full_inventory:
@@ -439,6 +446,7 @@ class SignozTelemetryImportVerifier:
                         outside_slices=outside_slices,
                         merged_spans=merged_spans,
                         fingerprints=fingerprints,
+                        on_step=on_step,
                     )
         except _InconclusiveReadError as exc:
             return VerificationResult(
@@ -668,10 +676,13 @@ class SignozTelemetryImportVerifier:
         agent: Any,
         trace_id: str,
         slices: Sequence[tuple[int, int]],
+        on_step: Callable[[], None] | None = None,
     ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
         merged_spans: dict[str, dict[str, Any]] = {}
         fingerprints: dict[str, str] = {}
         for from_ms, to_ms in slices:
+            if on_step is not None:
+                on_step()
             slice_spans = self._fetch_single_detail_slice(
                 space=space,
                 agent=agent,
@@ -777,8 +788,11 @@ class SignozTelemetryImportVerifier:
         outside_slices: Sequence[tuple[int, int]],
         merged_spans: dict[str, dict[str, Any]],
         fingerprints: dict[str, str],
+        on_step: Callable[[], None] | None = None,
     ) -> None:
         for from_ms, to_ms in outside_slices:
+            if on_step is not None:
+                on_step()
             span_count = self._count_slice_spans(
                 space=space,
                 agent=agent,
@@ -790,6 +804,8 @@ class SignozTelemetryImportVerifier:
                 continue
             # Extra spans exist outside expected/previous bounds: fetch full detail
             # for ONLY this non-empty slice to surface exact unexpected span IDs.
+            if on_step is not None:
+                on_step()
             slice_spans = self._fetch_single_detail_slice(
                 space=space,
                 agent=agent,

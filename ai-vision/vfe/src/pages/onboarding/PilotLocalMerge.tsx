@@ -21,10 +21,13 @@ function preview(
   source: string,
   config: string,
   replace: boolean,
-  http: boolean
+  http: boolean,
+  captureEdited: boolean
 ) {
   try {
-    return { result: mergePilotConfig(source, config, replace, http) }
+    return {
+      result: mergePilotConfig(source, config, replace, http, captureEdited),
+    }
   } catch (failure) {
     return {
       error: failure instanceof PilotMergeError ? failure.message : "invalid",
@@ -38,6 +41,7 @@ export function PilotLocalMerge({
   platform,
   appId,
   http,
+  captureEdited,
   onSourceChange,
   children,
 }: {
@@ -45,6 +49,7 @@ export function PilotLocalMerge({
   platform: PilotGuidePlatform
   appId: string
   http: boolean
+  captureEdited: boolean
   onSourceChange: (text: string) => void
   children: (output: string | null, hasInput: boolean) => React.ReactNode
 }) {
@@ -63,7 +68,9 @@ export function PilotLocalMerge({
       ? String.raw`%USERPROFILE%\.loongsuite-pilot\config.json`
       : "~/.loongsuite-pilot/config.json"
   const { result, error, affectedApp } =
-    source.trim() && config ? preview(source, config, replace, http) : {}
+    source.trim() && config
+      ? preview(source, config, replace, http, captureEdited)
+      : {}
   const hasInput = reading || failed || Boolean(source.trim())
   const output = hasInput ? (result?.output ?? null) : config
   function change(text: string, name = "") {

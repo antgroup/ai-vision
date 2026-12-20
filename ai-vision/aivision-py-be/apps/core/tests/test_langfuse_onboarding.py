@@ -1,11 +1,15 @@
 import base64
 import gzip
 import json
+from datetime import timedelta
 from secrets import token_hex, token_urlsafe
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.db import DatabaseError
+from django.db.models.query import QuerySet
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
     ExportLogsServiceResponse,
@@ -24,6 +28,7 @@ from apps.core.models import (
     SpaceKey,
     SpaceObservationProject,
 )
+from apps.core.models.observation import PilotForwardReceipt
 from apps.core.services.agent_routing import resolve_space_agent_for_query
 from apps.core.services.credential_service import encrypt_secret
 from apps.core.services.ingest_token import verify_ingest_token
@@ -34,6 +39,7 @@ from apps.core.tests.helpers import (
     create_test_agent,
     create_test_space_member,
 )
+from apps.core.views import pilot_ingest as pilot_ingest_views
 
 
 @override_settings(CREDENTIAL_ENCRYPTION_KEY=token_hex(32))
@@ -680,12 +686,23 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
             self.assertNotIn("pilot.raw_event", received)
             self.assertNotIn("space.id", received)
             self.assertNotIn("user.id", received)
-            self.assertEqual(attributes(post.call_args)[0]["log.record.uid"], received["log.record.uid"])
+            self.assertEqual(post.call_count, 1)
+            self.assertTrue(
+                PilotForwardReceipt.objects.filter(
+                    record_uid=received["log.record.uid"].string_value,
+                    state=PilotForwardReceipt.State.SETTLED,
+                ).exists()
+            )
 
             post.reset_mock()
             result = self.client.post(
                 "/api/public/pilot/v1/events",
-                {"entries": [request, {**reply, "gen_ai.agent.type": "dsh"}]},
+                {
+                    "entries": [
+                        {**request, "event.id": "request-2"},
+                        {**reply, "event.id": "response-dsh", "gen_ai.agent.type": "dsh"},
+                    ]
+                },
                 format="json", HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
             )
             self.assertEqual(result.status_code, 200)
@@ -699,11 +716,795 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
                 partial_success={"rejected_log_records": 1},
             ).SerializeToString()
             result = self.client.post(
-                "/api/public/pilot/v1/events", {"entries": [request]}, format="json",
+                "/api/public/pilot/v1/events",
+                {"entries": [{**request, "event.id": "request-3"}]},
+                format="json",
                 HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
             )
-            self.assertEqual(result.status_code, 503)
-            self.assertEqual(result.json(), {"accepted": 0, "retryable": 1})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), {
+                "accepted": 0,
+                "rejected": [{
+                    "app": "codex",
+                    "reason": "collector_rejected_records",
+                    "count": 1,
+                }],
+            })
+
+    def _pilot_http_events(self, count, prefix="event"):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        return [
+            {
+                "event.id": f"{prefix}-{index}",
+                "event.name": "other",
+                "time_unix_nano": str(1796969440028000000 + index),
+                "gen_ai.agent.type": "codex",
+            }
+            for index in range(count)
+        ]
+
+    def test_pilot_http_accounts_for_collector_partial_success_without_retrying(self):
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            for rejected, expected in (
+                (0, {"accepted": 2}),
+                (1, {
+                    "accepted": 1,
+                    "rejected": [{
+                        "app": "codex",
+                        "reason": "collector_rejected_records",
+                        "count": 1,
+                    }],
+                }),
+                (2, {
+                    "accepted": 0,
+                    "rejected": [{
+                        "app": "codex",
+                        "reason": "collector_rejected_records",
+                        "count": 2,
+                    }],
+                }),
+                (99, {
+                    "accepted": 0,
+                    "rejected": [{
+                        "app": "codex",
+                        "reason": "collector_rejected_records",
+                        "count": 2,
+                    }],
+                }),
+            ):
+                events = self._pilot_http_events(2, prefix=f"partial-{rejected}")
+                with self.subTest(rejected=rejected):
+                    post.reset_mock()
+                    post.return_value = SimpleNamespace(
+                        status_code=200,
+                        content=ExportLogsServiceResponse(
+                            partial_success={"rejected_log_records": rejected}
+                        ).SerializeToString(),
+                        headers={},
+                    )
+                    response = self.client.post(
+                        "/api/public/pilot/v1/events", {"entries": events}, format="json",
+                        HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                    )
+                    self.assertEqual(response.status_code, 200, response.content)
+                    self.assertEqual(response.json(), expected)
+                    post.assert_called_once()
+
+    def _pilot_http_log_uids(self, payload):
+        exported = ExportLogsServiceRequest.FromString(payload)
+        return [
+            {item.key: item.value for item in record.attributes}[
+                "log.record.uid"
+            ].string_value
+            for resource in exported.resource_logs
+            for scope in resource.scope_logs
+            for record in scope.log_records
+        ]
+
+    def _assert_settled_receipts(self, record_uids):
+        self.assertEqual(
+            set(
+                PilotForwardReceipt.objects.filter(
+                    record_uid__in=record_uids,
+                    state=PilotForwardReceipt.State.SETTLED,
+                    expires_at__gt=timezone.now(),
+                ).values_list("record_uid", flat=True)
+            ),
+            set(record_uids),
+        )
+
+    def test_pilot_http_replay_skips_settled_chunks_and_retains_receipts(self):
+        events = self._pilot_http_events(3)
+        partial = SimpleNamespace(
+            status_code=200,
+            content=ExportLogsServiceResponse(
+                partial_success={"rejected_log_records": 1}
+            ).SerializeToString(),
+            headers={},
+        )
+        unavailable = SimpleNamespace(status_code=503, content=b"", headers={})
+        with patch(
+            "apps.core.views.pilot_ingest._FORWARD_MAX_RECORDS", 2
+        ), patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.side_effect = [partial, unavailable, unavailable]
+            first = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(first.status_code, 503, first.content)
+            self.assertEqual(
+                first.json(),
+                {
+                    "accepted": 1,
+                    "rejected": [
+                        {
+                            "app": "codex",
+                            "reason": "collector_rejected_records",
+                            "count": 1,
+                        }
+                    ],
+                    "retryable": 1,
+                },
+            )
+            self.assertEqual(first["Retry-After"], "5")
+            self.assertEqual(post.call_count, 3)
+            settled_uids = self._pilot_http_log_uids(
+                post.call_args_list[0].kwargs["data"]
+            )
+            pending_uids = self._pilot_http_log_uids(
+                post.call_args_list[1].kwargs["data"]
+            )
+            self.assertEqual(len(settled_uids), 2)
+            self.assertEqual(len(pending_uids), 1)
+            receipts = list(PilotForwardReceipt.objects.all())
+            self.assertEqual(
+                {receipt.record_uid for receipt in receipts},
+                set(settled_uids),
+            )
+            self.assertTrue(
+                all(receipt.expires_at > timezone.now() for receipt in receipts)
+            )
+            self.assertTrue(
+                all(
+                    receipt.state == PilotForwardReceipt.State.SETTLED
+                    and receipt.owner is None
+                    for receipt in receipts
+                )
+            )
+            settled_expiries = {
+                receipt.record_uid: receipt.expires_at for receipt in receipts
+            }
+
+            post.reset_mock()
+            post.side_effect = None
+            post.return_value = SimpleNamespace(
+                status_code=200, content=b"", headers={}
+            )
+            replay = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(replay.status_code, 200, replay.content)
+            self.assertEqual(replay.json(), {"accepted": 1})
+            post.assert_called_once()
+            self.assertEqual(
+                self._pilot_http_log_uids(post.call_args.kwargs["data"]),
+                pending_uids,
+            )
+            receipts = list(PilotForwardReceipt.objects.all())
+            self.assertEqual(
+                {receipt.record_uid for receipt in receipts},
+                set(settled_uids + pending_uids),
+            )
+            self.assertTrue(
+                all(receipt.expires_at > timezone.now() for receipt in receipts)
+            )
+            self.assertTrue(
+                all(
+                    receipt.state == PilotForwardReceipt.State.SETTLED
+                    and receipt.owner is None
+                    for receipt in receipts
+                )
+            )
+            self.assertEqual(
+                {
+                    receipt.record_uid: receipt.expires_at
+                    for receipt in receipts
+                    if receipt.record_uid in settled_expiries
+                },
+                settled_expiries,
+            )
+
+            post.reset_mock()
+            repeated = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(repeated.status_code, 200, repeated.content)
+            self.assertEqual(repeated.json(), {"accepted": 0})
+            post.assert_not_called()
+            self.assertEqual(PilotForwardReceipt.objects.count(), 3)
+
+    def test_pilot_http_replay_ignores_expired_receipts(self):
+        events = self._pilot_http_events(1)
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(
+                status_code=200, content=b"", headers={}
+            )
+            first = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(first.status_code, 200, first.content)
+            uids = self._pilot_http_log_uids(post.call_args.kwargs["data"])
+            self.assertEqual(len(uids), 1)
+            self.assertEqual(PilotForwardReceipt.objects.count(), 1)
+            PilotForwardReceipt.objects.filter(record_uid=uids[0]).update(
+                expires_at=timezone.now() - timedelta(seconds=1),
+            )
+
+            post.reset_mock()
+            replay = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(replay.status_code, 200, replay.content)
+            self.assertEqual(replay.json(), {"accepted": 1})
+            post.assert_called_once()
+            receipt = PilotForwardReceipt.objects.get(record_uid=uids[0])
+            self.assertEqual(receipt.state, PilotForwardReceipt.State.SETTLED)
+            self.assertIsNone(receipt.owner)
+            self.assertGreater(receipt.expires_at, timezone.now())
+
+    def test_pilot_http_overlapping_delivery_forwards_records_once(self):
+        events = self._pilot_http_events(2)
+        overlapping_response = None
+        in_overlap = False
+
+        def forward_with_overlap(*args, **kwargs):
+            nonlocal overlapping_response, in_overlap
+            if in_overlap:
+                raise AssertionError("overlapping delivery was forwarded twice")
+            in_overlap = True
+            try:
+                overlapping_response = self.client.post(
+                    "/api/public/pilot/v1/events",
+                    {"entries": events},
+                    format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+            finally:
+                in_overlap = False
+            return SimpleNamespace(status_code=200, content=b"", headers={})
+
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.side_effect = forward_with_overlap
+            first = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(first.status_code, 200, first.content)
+            self.assertEqual(first.json(), {"accepted": 2})
+            self.assertIsNotNone(overlapping_response)
+            self.assertEqual(
+                overlapping_response.status_code,
+                503,
+                overlapping_response.content,
+            )
+            self.assertEqual(
+                overlapping_response.json(),
+                {"accepted": 0, "retryable": 2},
+            )
+            self.assertEqual(post.call_count, 1)
+
+            repeated = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(repeated.status_code, 200, repeated.content)
+            self.assertEqual(repeated.json(), {"accepted": 0})
+            self.assertEqual(post.call_count, 1)
+        self.assertEqual(
+            PilotForwardReceipt.objects.filter(
+                state=PilotForwardReceipt.State.SETTLED
+            ).count(),
+            2,
+        )
+
+    def test_pilot_http_reclaims_expired_in_flight_claim(self):
+        events = self._pilot_http_events(1)
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(status_code=503, content=b"", headers={})
+            first = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(first.status_code, 503, first.content)
+            uids = self._pilot_http_log_uids(post.call_args.kwargs["data"])
+            self.assertEqual(len(uids), 1)
+            self.assertFalse(PilotForwardReceipt.objects.exists())
+            PilotForwardReceipt.objects.create(
+                record_uid=uids[0],
+                state=PilotForwardReceipt.State.IN_FLIGHT,
+                owner="dead-worker",
+                expires_at=timezone.now() - timedelta(seconds=1),
+            )
+
+            post.reset_mock()
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            recovered = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(recovered.status_code, 200, recovered.content)
+            self.assertEqual(recovered.json(), {"accepted": 1})
+            post.assert_called_once()
+        receipt = PilotForwardReceipt.objects.get(record_uid=uids[0])
+        self.assertEqual(receipt.state, PilotForwardReceipt.State.SETTLED)
+        self.assertIsNone(receipt.owner)
+        self.assertGreater(receipt.expires_at, timezone.now())
+
+    def test_claim_forward_receipts_blocks_second_worker_until_lease_expiry(self):
+        first = pilot_ingest_views._claim_forward_receipts(["record-1"], owner="worker-1")
+        self.assertEqual(first, ({"record-1"}, set(), set()))
+        second = pilot_ingest_views._claim_forward_receipts(["record-1"], owner="worker-2")
+        self.assertEqual(second, (set(), set(), {"record-1"}))
+        PilotForwardReceipt.objects.filter(record_uid="record-1").update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        third = pilot_ingest_views._claim_forward_receipts(["record-1"], owner="worker-2")
+        self.assertEqual(third, ({"record-1"}, set(), set()))
+
+    def test_pilot_http_receipt_read_failure_defers_without_forwarding(self):
+        events = self._pilot_http_events(2)
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            with patch.object(
+                PilotForwardReceipt.objects,
+                "filter",
+                side_effect=DatabaseError("receipt read failed"),
+            ):
+                response = self.client.post(
+                    "/api/public/pilot/v1/events",
+                    {"entries": events},
+                    format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+            self.assertEqual(response.status_code, 503, response.content)
+            self.assertEqual(response.json(), {"accepted": 0, "retryable": 2})
+            self.assertEqual(response["Retry-After"], "5")
+            post.assert_not_called()
+            self.assertFalse(PilotForwardReceipt.objects.exists())
+
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            retry = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(retry.status_code, 200, retry.content)
+            self.assertEqual(retry.json(), {"accepted": 2})
+            post.assert_called_once()
+
+    def test_pilot_http_claim_write_failure_defers_without_forwarding(self):
+        events = self._pilot_http_events(2)
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            with patch.object(
+                PilotForwardReceipt.objects,
+                "bulk_create",
+                side_effect=DatabaseError("claim write failed"),
+            ):
+                response = self.client.post(
+                    "/api/public/pilot/v1/events",
+                    {"entries": events},
+                    format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+            self.assertEqual(response.status_code, 503, response.content)
+            self.assertEqual(response.json(), {"accepted": 0, "retryable": 2})
+            post.assert_not_called()
+            self.assertFalse(PilotForwardReceipt.objects.exists())
+
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            retry = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(retry.status_code, 200, retry.content)
+            self.assertEqual(retry.json(), {"accepted": 2})
+            post.assert_called_once()
+
+    def test_pilot_http_settlement_write_failure_keeps_claims_and_pending_subset(self):
+        events = self._pilot_http_events(3)
+        original_update = QuerySet.update
+
+        def fail_settlement(queryset, **kwargs):
+            if (
+                queryset.model is PilotForwardReceipt
+                and kwargs.get("state") == PilotForwardReceipt.State.SETTLED
+            ):
+                raise DatabaseError("settlement write failed")
+            return original_update(queryset, **kwargs)
+
+        with patch(
+            "apps.core.views.pilot_ingest._FORWARD_MAX_RECORDS", 2
+        ), patch(
+            "apps.core.views.pilot_ingest.requests.post"
+        ) as post, patch.object(QuerySet, "update", fail_settlement):
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            first = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(first.status_code, 503, first.content)
+            self.assertEqual(first.json(), {"accepted": 0, "retryable": 3})
+            self.assertEqual(post.call_count, 1)
+            accepted_uids = set(
+                self._pilot_http_log_uids(post.call_args.kwargs["data"])
+            )
+            in_flight = list(PilotForwardReceipt.objects.all())
+            self.assertEqual(len(in_flight), 2)
+            self.assertEqual(
+                {receipt.record_uid for receipt in in_flight},
+                accepted_uids,
+            )
+            self.assertTrue(
+                all(
+                    receipt.state == PilotForwardReceipt.State.IN_FLIGHT
+                    and receipt.owner is not None
+                    and receipt.expires_at > timezone.now()
+                    for receipt in in_flight
+                )
+            )
+
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            retry = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(retry.status_code, 503, retry.content)
+            self.assertEqual(retry.json(), {"accepted": 1, "retryable": 2})
+            post.assert_called_once()
+            retried_uids = self._pilot_http_log_uids(post.call_args.kwargs["data"])
+            self.assertEqual(len(retried_uids), 1)
+            self.assertNotIn(retried_uids[0], accepted_uids)
+
+        PilotForwardReceipt.objects.filter(record_uid__in=accepted_uids).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            recovered = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": events},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(recovered.status_code, 200, recovered.content)
+            self.assertEqual(recovered.json(), {"accepted": 2})
+            post.assert_called_once()
+            self.assertEqual(
+                set(self._pilot_http_log_uids(post.call_args.kwargs["data"])),
+                accepted_uids,
+            )
+        self.assertEqual(
+            PilotForwardReceipt.objects.filter(
+                state=PilotForwardReceipt.State.SETTLED
+            ).count(),
+            3,
+        )
+
+    def test_cleanup_expired_receipts_preserves_refreshed_receipt(self):
+        now = timezone.now()
+        PilotForwardReceipt.objects.bulk_create(
+            [
+                PilotForwardReceipt(
+                    record_uid="stale",
+                    state=PilotForwardReceipt.State.SETTLED,
+                    expires_at=now - timedelta(seconds=1),
+                ),
+                PilotForwardReceipt(
+                    record_uid="refreshed",
+                    state=PilotForwardReceipt.State.SETTLED,
+                    expires_at=now - timedelta(seconds=1),
+                ),
+            ]
+        )
+        original_selection = pilot_ingest_views._expired_receipt_uids
+
+        def stale_selection(selection_now):
+            selected = original_selection(selection_now)
+            PilotForwardReceipt.objects.filter(record_uid="refreshed").update(
+                expires_at=selection_now + timedelta(hours=1)
+            )
+            return selected
+
+        with patch(
+            "apps.core.views.pilot_ingest._expired_receipt_uids",
+            side_effect=stale_selection,
+        ):
+            pilot_ingest_views._cleanup_expired_receipts(now)
+
+        self.assertFalse(PilotForwardReceipt.objects.filter(record_uid="stale").exists())
+        self.assertTrue(
+            PilotForwardReceipt.objects.filter(record_uid="refreshed").exists()
+        )
+
+    def test_pilot_http_warns_and_clamps_out_of_range_collector_rejections(self):
+        with patch("apps.core.views.pilot_ingest.requests.post") as post, patch(
+            "apps.core.views.pilot_ingest.logger.warning"
+        ) as warning:
+            for rejected, expected in (
+                (-1, {"accepted": 2}),
+                (
+                    3,
+                    {
+                        "accepted": 0,
+                        "rejected": [
+                            {
+                                "app": "codex",
+                                "reason": "collector_rejected_records",
+                                "count": 2,
+                            }
+                        ],
+                    },
+                ),
+                (
+                    99,
+                    {
+                        "accepted": 0,
+                        "rejected": [
+                            {
+                                "app": "codex",
+                                "reason": "collector_rejected_records",
+                                "count": 2,
+                            }
+                        ],
+                    },
+                ),
+            ):
+                events = self._pilot_http_events(2, prefix=f"out-of-range-{rejected}")
+                with self.subTest(rejected=rejected):
+                    post.reset_mock()
+                    warning.reset_mock()
+                    post.return_value = SimpleNamespace(
+                        status_code=200,
+                        content=ExportLogsServiceResponse(
+                            partial_success={"rejected_log_records": rejected}
+                        ).SerializeToString(),
+                        headers={},
+                    )
+                    response = self.client.post(
+                        "/api/public/pilot/v1/events",
+                        {"entries": events},
+                        format="json",
+                        HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                    )
+                    self.assertEqual(response.status_code, 200, response.content)
+                    self.assertEqual(response.json(), expected)
+                    post.assert_called_once()
+                    out_of_range = [
+                        call
+                        for call in warning.call_args_list
+                        if "out-of-range" in str(call.args[0])
+                    ]
+                    self.assertEqual(len(out_of_range), 1)
+                    self.assertEqual(out_of_range[0].args[1:], (rejected, 2))
+                    self._assert_settled_receipts(
+                        self._pilot_http_log_uids(post.call_args.kwargs["data"])
+                    )
+
+            for rejected in (0, 1, 2):
+                events = self._pilot_http_events(2, prefix=f"in-range-{rejected}")
+                with self.subTest(rejected=rejected):
+                    post.reset_mock()
+                    warning.reset_mock()
+                    post.return_value = SimpleNamespace(
+                        status_code=200,
+                        content=ExportLogsServiceResponse(
+                            partial_success={"rejected_log_records": rejected}
+                        ).SerializeToString(),
+                        headers={},
+                    )
+                    response = self.client.post(
+                        "/api/public/pilot/v1/events",
+                        {"entries": events},
+                        format="json",
+                        HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                    )
+                    self.assertEqual(response.status_code, 200, response.content)
+                    self.assertFalse(
+                        any(
+                            "out-of-range" in str(call.args[0])
+                            for call in warning.call_args_list
+                        )
+                    )
+                    self._assert_settled_receipts(
+                        self._pilot_http_log_uids(post.call_args.kwargs["data"])
+                    )
+
+    def test_pilot_http_retries_only_transient_collector_failures(self):
+        for status in (429, 500, 502, 503, 504):
+            with self.subTest(status=status), patch(
+                "apps.core.views.pilot_ingest.requests.post"
+            ) as post:
+                events = self._pilot_http_events(1, prefix=f"status-{status}")
+                post.return_value = SimpleNamespace(
+                    status_code=status, content=b"", headers={}
+                )
+                response = self.client.post(
+                    "/api/public/pilot/v1/events", {"entries": events}, format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+                self.assertEqual(response.status_code, 503, response.content)
+                self.assertEqual(response.json(), {"accepted": 0, "retryable": 1})
+                self.assertEqual(response["Retry-After"], "5")
+                self.assertEqual(post.call_count, 2)
+                self.assertFalse(PilotForwardReceipt.objects.exists())
+
+        events = self._pilot_http_events(1, prefix="eventual-success")
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.side_effect = [
+                SimpleNamespace(status_code=503, content=b"", headers={}),
+                SimpleNamespace(status_code=200, content=b"", headers={}),
+            ]
+            response = self.client.post(
+                "/api/public/pilot/v1/events", {"entries": events}, format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json(), {"accepted": 1})
+            self.assertEqual(post.call_count, 2)
+            self._assert_settled_receipts(
+                self._pilot_http_log_uids(post.call_args.kwargs["data"])
+            )
+
+        events = self._pilot_http_events(1, prefix="invalid-receipt")
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(
+                status_code=200, content=b"not an OTLP receipt", headers={}
+            )
+            response = self.client.post(
+                "/api/public/pilot/v1/events", {"entries": events}, format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(response.status_code, 503, response.content)
+            self.assertEqual(response.json(), {"accepted": 0, "retryable": 1})
+            self.assertEqual(post.call_count, 2)
+            invalid_uids = self._pilot_http_log_uids(post.call_args.kwargs["data"])
+            self.assertFalse(
+                PilotForwardReceipt.objects.filter(record_uid__in=invalid_uids).exists()
+            )
+
+    def test_pilot_http_does_not_retry_permanent_collector_rejections(self):
+        for status in (400, 401, 403, 413, 422):
+            with self.subTest(status=status), patch(
+                "apps.core.views.pilot_ingest.requests.post"
+            ) as post:
+                events = self._pilot_http_events(1, prefix=f"permanent-{status}")
+                post.return_value = SimpleNamespace(
+                    status_code=status, content=b"", headers={}
+                )
+                response = self.client.post(
+                    "/api/public/pilot/v1/events", {"entries": events}, format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json(), {
+                    "accepted": 0,
+                    "rejected": [{
+                        "app": "codex",
+                        "reason": "collector_rejected_records",
+                        "count": 1,
+                    }],
+                })
+                self.assertNotIn("Retry-After", response)
+                post.assert_called_once()
+                self._assert_settled_receipts(
+                    self._pilot_http_log_uids(post.call_args.kwargs["data"])
+                )
+
+    def test_pilot_http_deduplicates_uids_within_a_chunk(self):
+        events = self._pilot_http_events(3, prefix="duplicate-chunk")
+        entries = [events[0], events[1], events[0]]
+        expected_uids = [
+            pilot_ingest_views._record_uid(
+                entry, agent_id=self.agent.uuid, topic=None
+            )
+            for entry in (events[0], events[1])
+        ]
+        with patch(
+            "apps.core.views.pilot_ingest._FORWARD_MAX_RECORDS", 3
+        ), patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(
+                status_code=200, content=b"", headers={}
+            )
+            response = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": entries},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json(), {"accepted": 2})
+            post.assert_called_once()
+            self.assertEqual(
+                self._pilot_http_log_uids(post.call_args.kwargs["data"]),
+                expected_uids,
+            )
+        self._assert_settled_receipts(expected_uids)
+        self.assertEqual(PilotForwardReceipt.objects.count(), 2)
+
+    def test_pilot_http_deduplicates_uids_across_a_chunk_boundary(self):
+        events = self._pilot_http_events(3, prefix="duplicate-boundary")
+        entries = [events[0], events[1], events[2], events[0]]
+        expected_uids = [
+            pilot_ingest_views._record_uid(
+                entry, agent_id=self.agent.uuid, topic=None
+            )
+            for entry in events
+        ]
+        with patch(
+            "apps.core.views.pilot_ingest._FORWARD_MAX_RECORDS", 2
+        ), patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(
+                status_code=200, content=b"", headers={}
+            )
+            response = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": entries},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json(), {"accepted": 3})
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(
+                [
+                    self._pilot_http_log_uids(call.kwargs["data"])
+                    for call in post.call_args_list
+                ],
+                [expected_uids[:2], expected_uids[2:]],
+            )
+
+            post.reset_mock()
+            replay = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": entries},
+                format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(replay.status_code, 200, replay.content)
+            self.assertEqual(replay.json(), {"accepted": 0})
+            post.assert_not_called()
+        self._assert_settled_receipts(expected_uids)
+        self.assertEqual(PilotForwardReceipt.objects.count(), 3)
 
     def test_pilot_http_splits_large_uploads_and_only_times_matched_model_calls(self):
         self.agent_type.config_guide = {"pilot": {"agent_id": "opencode"}}
@@ -745,8 +1546,15 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
                 "/api/public/pilot/v1/events", {"entries": events}, format="json",
                 HTTP_X_AIVISION_PILOT_OPENCODE=self.authorization,
             )
-        self.assertEqual(result.json(), {"accepted": 1033})
+        self.assertEqual(result.json(), {"accepted": 1032})
         self.assertEqual(post.call_count, 11)
+        forwarded_uids = [
+            uid
+            for call in post.call_args_list
+            for uid in self._pilot_http_log_uids(call.kwargs["data"])
+        ]
+        self.assertEqual(len(forwarded_uids), 1032)
+        self.assertEqual(len(set(forwarded_uids)), 1032)
         first = ExportLogsServiceRequest.FromString(post.call_args_list[0].kwargs["data"])
         records = first.resource_logs[0].scope_logs[0].log_records
         self.assertEqual(len(records), 100)
@@ -800,7 +1608,9 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         with patch("apps.core.views.pilot_ingest.requests.post") as post:
             post.return_value.status_code = 200
             post.return_value.content = b""
-            for entries in ([request, reply], [request], [reply]):
+            split_request = {**request, "event.id": "request-2"}
+            split_reply = {**reply, "event.id": "response-2"}
+            for entries in ([request, reply], [split_request], [split_reply]):
                 result = self.client.post(
                     "/api/public/pilot/v1/events", {"entries": entries}, format="json",
                     HTTP_X_AIVISION_PILOT_CODEX=self.authorization,

@@ -64,9 +64,14 @@ function parseConfig(text: string) {
     )
     if (
       Object.keys(parsed).length &&
-      !["agents", "otlpTrace", "collectTrace", "collectLog", "cms"].some(
-        (key) => Object.hasOwn(parsed, key)
-      )
+      ![
+        "agents",
+        "otlpTrace",
+        "http",
+        "collectTrace",
+        "collectLog",
+        "cms",
+      ].some((key) => Object.hasOwn(parsed, key))
     )
       throw new PilotMergeError("invalid")
     const tokens = (input: string) =>
@@ -102,13 +107,14 @@ export function mergePilotConfig(
   text: string,
   config: string,
   replaceProject = false,
-  httpOverride?: boolean
+  httpOverride?: boolean,
+  captureEdited = false
 ) {
   const root = parseConfig(text)
   const before = JSON.stringify(root)
   const next = JSON.parse(config)
-  const [app] = Object.keys(next.agents)
-  const key = prefix + app
+  const added = new Set(Object.keys(next.agents))
+  const [key] = Object.keys(next.otlpTrace.headers)
   const credential = next.otlpTrace.headers[key]
   const agents = section(root, "agents")
   const trace = section(root, "otlpTrace")
@@ -141,33 +147,66 @@ export function mergePilotConfig(
     )
       throw new PilotMergeError("project")
   }
+  const apps = new Set(Object.keys(agents))
+  for (const table of [otlp, routes]) {
+    for (const header of Object.keys(table)) {
+      if (!header.startsWith(prefix)) continue
+      const name = header.slice(prefix.length)
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name === "qoder-idea")
+        throw new PilotMergeError("binding")
+      apps.add(name)
+      if (name === "qoder") apps.add("qoder-idea")
+    }
+  }
+  const kept = [...apps].filter((name) => {
+    if (added.has(name)) return false
+    if (!Object.hasOwn(agents, name)) return true
+    const enabled = object(agents[name]).enabled
+    if (enabled !== undefined && typeof enabled !== "boolean")
+      throw new PilotMergeError("invalid")
+    return enabled !== false
+  })
   root.collectTrace = true
-  const target = section(agents, app)
-  Object.assign(target, next.agents[app])
+  if (
+    added.has("qoder-idea") &&
+    !captureEdited &&
+    trace.captureMessageContent !== false
+  ) {
+    const primary = agents.qoder && object(agents.qoder).captureMessageContent
+    const idea =
+      agents["qoder-idea"] && object(agents["qoder-idea"]).captureMessageContent
+    if (
+      typeof idea === "boolean" &&
+      primary === !idea &&
+      primary === next.otlpTrace.captureMessageContent
+    )
+      next.agents["qoder-idea"].captureMessageContent = idea
+  }
+  for (const name of added)
+    Object.assign(section(agents, name), next.agents[name])
   trace.endpoint = endpoint
   otlp[key] = credential
-  if (target.captureMessageContent) {
+  if ([...added].some((name) => next.agents[name].captureMessageContent)) {
     if (trace.captureMessageContent === false) {
-      for (const [name, settings] of Object.entries(agents)) {
-        if (name !== app) object(settings).captureMessageContent = false
-      }
+      for (const name of kept)
+        section(agents, name).captureMessageContent = false
     }
     trace.captureMessageContent = true
   } else if (
-    Object.keys(agents).every(
+    kept.every(
       (name) =>
-        name === app || object(agents[name]).captureMessageContent === false
+        Object.hasOwn(agents, name) &&
+        object(agents[name]).captureMessageContent === false
     )
   ) {
     trace.captureMessageContent = false
   }
   http.enabled = httpOverride ?? httpEnabled(http)
   if (http.enabled || Object.hasOwn(routes, key)) routes[key] = credential
-  for (const [name, settings] of Object.entries(agents)) {
-    const enabled = object(settings).enabled
-    if (enabled !== undefined && typeof enabled !== "boolean")
-      throw new PilotMergeError("invalid")
-    if (enabled === false) continue
+  const projects = new Set(
+    kept.map((name) => (name === "qoder-idea" ? "qoder" : name))
+  )
+  for (const name of projects) {
     const header = prefix + name
     if (otlp[header] === undefined && http.url === url)
       otlp[header] = routes[header]
@@ -188,6 +227,6 @@ export function mergePilotConfig(
   return {
     changed,
     output: changed ? JSON.stringify(root, null, 2) + "\n" : text,
-    kept: Object.keys(agents).filter((name) => name !== app),
+    kept,
   }
 }

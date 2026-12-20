@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { pilotConfiguration } from "../../src/pages/onboarding/pilotSetup"
 import { prepare, uiText } from "./traceLabs.fixtures"
 import { localVersionObservation } from "./version.fixtures"
 
@@ -530,6 +531,26 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await keyField.fill("")
   await keySection.locator("summary").click()
   await expect(guide).toContainText(text("pilotOnboarding.multipleProjects"))
+  await expect(
+    guide.getByText(text("pilotOnboarding.configChecks"), { exact: true })
+  ).toBeVisible()
+  const legacyChecks = guide
+    .locator("details")
+    .filter({ hasText: text("pilotOnboarding.codex.legacyConfigSummary") })
+  await expect(legacyChecks).toHaveCount(1)
+  await expect(legacyChecks).toHaveJSProperty("open", false)
+  await expect(
+    legacyChecks.getByText(text("pilotOnboarding.codex.configChecks"), {
+      exact: true,
+    })
+  ).toBeHidden()
+  await legacyChecks.locator("summary").click()
+  await expect(legacyChecks).toHaveJSProperty("open", true)
+  await expect(
+    legacyChecks.getByText(text("pilotOnboarding.codex.configChecks"), {
+      exact: true,
+    })
+  ).toBeVisible()
   await reveal.click()
   const pilotHeader = "X-AIVision-Pilot-codex"
   const pilotCredential = `Basic ${Buffer.from(`${agentUuid}:${spaceKey}`).toString("base64")}`
@@ -610,7 +631,13 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     { agent_product: "Codex", agent_uuid: agentUuid, detail: "1" },
   ])
   expect(mutations).toEqual([
-    ["/api/v1/spaces/space-a/agents/create", { agent_product: "Codex" }],
+    [
+      "/api/v1/spaces/space-a/agents/create",
+      {
+        agent_product: "Codex",
+        metadata: { onboarding_source: "pilot", pilot_app_id: "codex" },
+      },
+    ],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
   ])
 
@@ -642,7 +669,13 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(dialog).not.toContainText("legacy-install")
   await expect(dialog).not.toContainText(text("agentAccess.cliInstall.guide"))
   expect(mutations).toEqual([
-    ["/api/v1/spaces/space-a/agents/create", { agent_product: "Codex" }],
+    [
+      "/api/v1/spaces/space-a/agents/create",
+      {
+        agent_product: "Codex",
+        metadata: { onboarding_source: "pilot", pilot_app_id: "codex" },
+      },
+    ],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
   ])
@@ -727,6 +760,40 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByPlaceholder(text("pilotMerge.paste"))
     .fill(JSON.stringify(saved))
   await expect(guide).toContainText(text("pilotMerge.same"))
+  async function checkMerge(source: string, target: string) {
+    const preview = guide.locator("pre code").filter({ hasText: '"otlpTrace"' })
+    for (const supplementalHttp of [false, true]) {
+      for (const capture of [false, true]) {
+        const input = pilotConfiguration({
+          agentId: source,
+          deploymentUrl,
+          projectUuid: antigravityCliUuid,
+          projectKey: spaceKey,
+          supplementalHttp,
+          captureMessageContent: !capture,
+        })!
+        await guide.getByPlaceholder(text("pilotMerge.paste")).fill(input)
+        await captureContent.setChecked(capture)
+        await copyConfig.click()
+        const copied = JSON.parse(
+          await page.evaluate(() => navigator.clipboard.readText())
+        )
+        expect(copied).toEqual(JSON.parse(await preview.innerText()))
+        expect(copied.agents[source].captureMessageContent).toBe(!capture)
+        expect(copied.agents[target].captureMessageContent).toBe(capture)
+        expect(copied.agents["qoder-idea"]).toEqual(copied.agents.qoder)
+        expect(copied.otlpTrace.captureMessageContent).toBe(true)
+        expect(copied.otlpTrace.headers).toEqual({
+          ...JSON.parse(input).otlpTrace.headers,
+          [`X-AIVision-Pilot-${target}`]: pilotCredential,
+        })
+        expect(copied.http.enabled).toBe(supplementalHttp)
+        if (supplementalHttp)
+          expect(copied.http.headers).toEqual(copied.otlpTrace.headers)
+      }
+    }
+  }
+  await checkMerge("qoder", "codex")
   expect(mutations.slice(mutationCount)).toEqual([
     [
       `/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`,
@@ -799,7 +866,10 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .click()
   expect(mutations.at(-1)).toEqual([
     "/api/v1/spaces/space-a/agents/create",
-    { agent_product: "WorkBuddy" },
+    {
+      agent_product: "WorkBuddy",
+      metadata: { onboarding_source: "pilot", pilot_app_id: "workbuddy" },
+    },
   ])
   await expect(guide).toContainText(maskedCredential)
   await reveal.click()
@@ -917,7 +987,10 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
       .click()
     expect(mutations.at(-1)).toEqual([
       "/api/v1/spaces/space-a/agents/create",
-      { agent_product: product },
+      {
+        agent_product: product,
+        metadata: { onboarding_source: "pilot", pilot_app_id: appId },
+      },
     ])
     await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
     await expect(
@@ -1009,6 +1082,40 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(guide).toContainText(
     text("pilotOnboarding.installSelection.qoderJetBrains")
   )
+  await guide
+    .getByRole("button", { name: text("agentAccess.createManualProject") })
+    .click()
+  await expect(guide).toContainText(`Agent UUID: ${agentUuid}`)
+  const qoderKeySection = guide
+    .locator("details")
+    .filter({ hasText: "SpaceKey" })
+  await qoderKeySection.locator("summary").click()
+  await qoderKeySection
+    .getByRole("textbox", { name: "SpaceKey" })
+    .fill(spaceKey)
+  await guide
+    .getByRole("button", { name: text("pilotMerge.pasteAction") })
+    .click()
+  await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  await checkMerge("opencode", "qoder")
+  const mixed = JSON.parse(
+    await page.evaluate(() => navigator.clipboard.readText())
+  )
+  mixed.agents["qoder-idea"].captureMessageContent = false
+  await guide
+    .getByPlaceholder(text("pilotMerge.paste"))
+    .fill(JSON.stringify(mixed))
+  await copyConfig.click()
+  expect(
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).agents
+  ).toEqual(mixed.agents)
+  await captureContent.uncheck()
+  await captureContent.check()
+  await copyConfig.click()
+  const edited = JSON.parse(
+    await page.evaluate(() => navigator.clipboard.readText())
+  )
+  expect(edited.agents["qoder-idea"].captureMessageContent).toBe(true)
   await variants.getByRole("button", { name: "Qoder CN", exact: true }).click()
   await expect(guide).toContainText("agents.qoder-cn.enabled")
   await variants.getByRole("button", { name: "JetBrains", exact: true }).click()

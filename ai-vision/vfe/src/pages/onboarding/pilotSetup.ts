@@ -102,14 +102,61 @@ type PilotConfigurationOptions = {
   supplementalHttp?: boolean
 }
 
-export function pilotConfiguration({
+const AGENT_ONBOARDING_SOURCE_METADATA_KEY = "onboarding_source"
+const AGENT_PILOT_APP_ID_METADATA_KEY = "pilot_app_id"
+export type AgentOnboardingSource = "pilot" | "native"
+
+export function agentOnboardingMetadata(
+  source: AgentOnboardingSource,
+  pilotAppId?: string
+) {
+  return {
+    [AGENT_ONBOARDING_SOURCE_METADATA_KEY]: source,
+    ...(source === "pilot" && pilotAppId
+      ? { [AGENT_PILOT_APP_ID_METADATA_KEY]: pilotAppId }
+      : {}),
+  }
+}
+
+export function agentRemovalHints(
+  metadata: Record<string, unknown> | null | undefined,
+  pilotAppId?: string
+): { native: boolean; pilot: boolean; pilotAppId?: string } {
+  const source = metadata?.[AGENT_ONBOARDING_SOURCE_METADATA_KEY]
+  const storedPilotAppId = metadata?.[AGENT_PILOT_APP_ID_METADATA_KEY]
+  const resolvedPilotAppId =
+    typeof storedPilotAppId === "string" && storedPilotAppId
+      ? storedPilotAppId
+      : pilotAppId
+  if (source === "pilot") {
+    return resolvedPilotAppId
+      ? { native: false, pilot: true, pilotAppId: resolvedPilotAppId }
+      : { native: false, pilot: true }
+  }
+  if (source === "native") {
+    if (typeof storedPilotAppId === "string" && storedPilotAppId) {
+      return { native: true, pilot: true, pilotAppId: resolvedPilotAppId }
+    }
+    return { native: true, pilot: false }
+  }
+  return resolvedPilotAppId
+    ? { native: true, pilot: true, pilotAppId: resolvedPilotAppId }
+    : { native: true, pilot: true }
+}
+
+function pilotAgentPolicies(appId: string, captureMessageContent: boolean) {
+  const policy = { enabled: true, captureMessageContent }
+  return appId === "qoder"
+    ? { qoder: policy, "qoder-idea": policy }
+    : { [appId]: policy }
+}
+
+function pilotConfigurationParts({
   deploymentUrl,
   agentId: appId,
   projectUuid,
   projectKey,
   allowHttp = false,
-  captureMessageContent = false,
-  supplementalHttp = false,
 }: PilotConfigurationOptions) {
   const endpoint = pilotTraceEndpoint(deploymentUrl, allowHttp)
   if (
@@ -120,19 +167,34 @@ export function pilotConfiguration({
     projectKey.includes(":")
   )
     return null
-  const headers = {
-    [`X-AIVision-Pilot-${appId}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
+  return {
+    endpoint,
+    origin: new URL(endpoint).origin,
+    headers: {
+      [`X-AIVision-Pilot-${appId}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
+    },
   }
+}
+
+export function pilotConfiguration(options: PilotConfigurationOptions) {
+  const parts = pilotConfigurationParts(options)
+  if (!parts) return null
+  const {
+    agentId: appId,
+    captureMessageContent = false,
+    supplementalHttp = false,
+  } = options
+  const { endpoint, origin, headers } = parts
   return JSON.stringify(
     {
       collectLog: false,
       collectTrace: true,
       cms: { enabled: false },
-      agents: { [appId]: { enabled: true, captureMessageContent } },
+      agents: pilotAgentPolicies(appId, captureMessageContent),
       http: supplementalHttp
         ? {
             enabled: true,
-            url: new URL("/api/public/pilot/v1/events", endpoint).href,
+            url: `${origin}/api/public/pilot/v1/events`,
             headers,
           }
         : { enabled: false },

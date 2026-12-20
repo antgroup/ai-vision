@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "baseline_release": "v0.7.1",
+  "database": "oceanbase/seekdb@sha256:4db4961869d554313520d6081fca29265ba6da6db7313311bd8acbed771a956b",
+  "services": {
+    "signoz": "ghcr.io/antgroup/ai-vision/data-backend@sha256:44f98a080392e076784cc2b01b85f0265a731be7273b9ae25edb018fc0bb3280",
+    "agentlens": "ghcr.io/antgroup/ai-vision/diagnosis@sha256:5bf00fe24061f4c64661cae37704996964e57b47e54fab25448cfc5058590c51",
+    "frontend": "ghcr.io/antgroup/ai-vision/frontend@sha256:8d7cfa088f9c0cd26a5e00668ac5e84809a03ae0e9ce1e5969ad65313920017a"
+  }
+}

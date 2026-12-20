@@ -104,6 +104,7 @@ function PilotConfiguration({
 }) {
   const { t } = useTranslation()
   const [captureMessageContent, setCaptureMessageContent] = useState(false)
+  const [captureEdited, setCaptureEdited] = useState(false)
   const [supplementalHttp, setSupplementalHttp] = useState(false)
   const deploymentUrl = useOnboardingPublicUrl()
   const allowSameOriginHttp = import.meta.env.DEV
@@ -191,7 +192,10 @@ function PilotConfiguration({
             type="checkbox"
             className="mt-1 size-4 shrink-0"
             checked={captureMessageContent}
-            onChange={(event) => setCaptureMessageContent(event.target.checked)}
+            onChange={(event) => {
+              setCaptureEdited(true)
+              setCaptureMessageContent(event.target.checked)
+            }}
           />
           <span>
             <span className="block font-medium">
@@ -225,7 +229,9 @@ function PilotConfiguration({
         platform={platform}
         appId={appId}
         http={supplementalHttp}
+        captureEdited={captureEdited}
         onSourceChange={(text) => {
+          setCaptureEdited(false)
           const switches = pilotSwitches(text, appId)
           setCaptureMessageContent(switches.capture)
           setSupplementalHttp(switches.http)
@@ -398,11 +404,17 @@ function PilotPreview({
               compact
             />
             <p className="text-sm text-muted-foreground">
-              {t("pilotOnboarding.codex.configChecks")}
+              {t("pilotOnboarding.configChecks")}
             </p>
             <p className="text-sm text-muted-foreground">
               {t("pilotOnboarding.multipleProjects")}
             </p>
+            <details className="text-sm text-muted-foreground">
+              <summary className="w-fit cursor-pointer">
+                {t("pilotOnboarding.codex.legacyConfigSummary")}
+              </summary>
+              <p className="mt-2">{t("pilotOnboarding.codex.configChecks")}</p>
+            </details>
           </>
         ) : (
           canCreateProject && (
