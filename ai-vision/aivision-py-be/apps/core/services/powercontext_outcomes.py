@@ -15,6 +15,7 @@ from apps.core.telemetry_import.contracts import (
 )
 from apps.core.telemetry_import.outbound_guard import GuardedHttpClient
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
+from apps.core.trace_query.native_query import root_status_and_error_marker
 from apps.core.trace_query.semantics.primary_agent_io import (
     final_assistant_text,
     user_turns,
@@ -469,7 +470,7 @@ def render_outcome(detail, space, agent):
 
     tools = [s for s in spans if s.get("type") == "TOOL"]
     # An error in a child tool can be recovered. A normal root does not grade the answer.
-    status = "failed" if root.get("level") == "ERROR" else "unknown"
+    root_status, root_error_marked = root_status_and_error_marker(root)
     observations = []
     for i, step in enumerate(tools[:55], 1):
         elapsed = step.get("latency")
@@ -494,10 +495,11 @@ def render_outcome(detail, space, agent):
         )
     if len(tools) > 55:
         observations.append(f"{len(tools) - 55} additional tool calls omitted.")
-    if status == "failed":
-        observations.append(
-            excerpt("Root error: " + str(root.get("statusMessage") or "reported"), 800)
-        )
+    if root_error_marked:
+        message = root.get("statusMessage")
+        if not message and root_status == "error":
+            message = root["otelStatus"].get("message")
+        observations.append(excerpt(f"Root error: {message or 'reported'}", 800))
     observations.append(trace_origin(space, agent, detail["id"]))
     if any(
         value in (True, "true")
@@ -512,7 +514,7 @@ def render_outcome(detail, space, agent):
         "trust": "untrusted_observation",
         "objective": excerpt(question, 4000),
         "summary": excerpt(reply, 6000) or "No final reply recorded.",
-        "status": status,
+        "status": "failed" if root_error_marked else "unknown",
         "observations": [
             {"text": s, "basis": "declared", "evidence": []} for s in observations
         ],

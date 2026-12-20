@@ -372,6 +372,41 @@ class OutcomeTests(TestCase):
                 if failed == "agent":
                     self.assertIn("Root error: agent failure", notes)
 
+    def test_selected_root_otel_errors_survive_preview_and_submission(self):
+        for fields, expected in (
+            ({"status": {"code": 2, "message": "timeout"}}, "timeout"),
+            ({"status_code": 2, "status_message": "timeout"}, "timeout"),
+            ({"status": {"code": "ERROR", "message": "deadline"}}, "deadline"),
+            ({"status": {"code": "STATUS_CODE_ERROR"}}, "reported"),
+        ):
+            with self.subTest(fields=fields):
+                tree = agent_tree(
+                    input_messages=[message("user", "Order status?")],
+                    agent_extra={"langfuse.internal.as_root": True},
+                )
+                tree["spans"][1].update(fields)
+                outcome = self.assert_exported_turn(
+                    tree, "Order status?", "No final reply recorded."
+                )
+                self.assertEqual(outcome["status"], "failed")
+                notes = [item["text"] for item in outcome["observations"]]
+                self.assertIn(f"Root error: {expected}", notes)
+
+    def test_otel_errors_outside_the_selected_root_do_not_fail_the_task(self):
+        tree = agent_tree(
+            input_messages=[message("user", "When?")],
+            output_messages=[message("assistant", "At 5.")],
+            agent_extra={"langfuse.internal.as_root": True},
+        )
+        wrapper, agent, model = tree["spans"]
+        wrapper["status"] = {"code": 2, "message": "wrapper failed"}
+        agent["status"] = {"code": 1}
+        model["status"] = {"code": 2, "message": "model failed"}
+        outcome = self.assert_exported_turn(tree, "When?", "At 5.")
+        self.assertEqual(outcome["status"], "unknown")
+        notes = [item["text"] for item in outcome["observations"]]
+        self.assertFalse(any(note.startswith("Root error:") for note in notes))
+
     def test_model_reply_and_tools_stay_in_explicit_root_branch(self):
         question = "订单发货了吗？"
         inputs = [message("user", question)]
@@ -1666,6 +1701,7 @@ class OutcomeTests(TestCase):
     def test_saved_trace_page_filters_sources_and_preserves_cursor(self, remote):
         remote.return_value = {"scope_id": "scope-qa"}
         self.assertEqual(self.bind().status_code, 200)
+        self.detail["observations"][0]["otelStatus"] = {"code": 2, "message": "timeout"}
         outcome = pc.render_outcome(self.detail, self.space, self.agent)
         source = {
             "scope_id": "scope-qa",
@@ -1710,6 +1746,8 @@ class OutcomeTests(TestCase):
             params={"limit": 20, "cursor": "more"},
         )
         [entry] = result.data["data"]["items"]
+        self.assertEqual(entry["status"], "failed")
+        self.assertIn("Root error: timeout", entry["observations"])
         self.assertEqual(
             (entry["trace_id"], entry["objective"], entry["summary"]),
             (self.trace, "Question", "Answer"),
