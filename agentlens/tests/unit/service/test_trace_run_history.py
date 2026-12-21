@@ -45,7 +45,7 @@ def executions(session, record_table, client):
     trace_id = "Trace:1.2"
     receipts = []
     tasks = []
-    traces = Mock()
+    traces = Mock(storage=None)
     client.app.dependency_overrides[deps.get_trace_store] = lambda: traces
     for ids in ([trace_id], [trace_id, "sibling"]):
         traces.read_explicit_trace_rows.return_value = [{"trace_id": id_} for id_ in ids]

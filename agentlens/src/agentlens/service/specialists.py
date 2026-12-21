@@ -524,8 +524,6 @@ def trial_specialist(session, traces, payload):
         try:
 
             class SourceReader:
-                verified_business_source = getattr(traces, "verified_business_source", False)
-
                 def read_explicit_trace_rows(self, *args, **kwargs):
                     try:
                         return traces.read_explicit_trace_rows(*args, **kwargs)

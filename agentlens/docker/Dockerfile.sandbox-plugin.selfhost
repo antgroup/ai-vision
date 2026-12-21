@@ -17,6 +17,8 @@ COPY docker/build-sandbox-worker.py /build/build-sandbox-worker.py
 RUN /usr/local/bin/python3.11 /build/build-sandbox-worker.py --source /source --output /worker
 
 FROM ${AGENTLENS_SOURCE_IMAGE} AS runtime
+# This derivative runs the sandbox plugin, not the diagnosis service.
+LABEL io.aivision.diagnosis-storage=""
 USER root
 # Reject an accidental private native base: source overlays cannot update .so
 # modules safely and must never silently cross that distribution boundary.

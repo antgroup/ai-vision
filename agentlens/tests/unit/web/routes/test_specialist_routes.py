@@ -180,7 +180,7 @@ def test_rule_trial_uses_full_server_rows_zero_judge_no_resource_write(platform,
     assert response.status_code == 200, response.text
     value = response.json()
     assert value["verdict"] == "good" and value["request_attempts"] == {"reserved": 0, "max": 0}
-    assert reads[0][1:] == (["t"], {"for_diagnosis_input": True})
+    assert reads[0][1:] == (["t"], {})
     assert session.rows == [] and session.flushes == 0 and session.commits == 1
     assert "private-fixture" not in response.text
 
@@ -266,17 +266,8 @@ def test_whole_trace_foreign_scope_and_diagnosis_output_reject_no_write(platform
     body["dataset_spec"]["space_filter"] = "foreign"
     response = client.post("/api/v1/diagnoser/specialist-trial", json=body)
     assert response.status_code == 422 and reads == []
-    store.read_explicit_trace_rows = lambda *args, **kwargs: [
-        {
-            "trace_id": "t",
-            "span_id": "s",
-            "service_name": "agentlens",
-            "name": "diagnosis_record",
-            "attributes.record.body": "{}",
-            "attributes.job_uuid": "job",
-            "attributes.task_uuid": "task",
-        }
-    ]
+    # A migrated output-only trace no longer has a business row.
+    store.read_explicit_trace_rows = lambda *args, **kwargs: []
     response = client.post("/api/v1/diagnoser/specialist-trial", json=trial_body())
     assert response.status_code == 422 and session.rows == []
 

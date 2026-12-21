@@ -211,9 +211,11 @@ def normalize_dataset_table(value: object) -> str:
 
 
 def business_table_name(value: str, storage: DiagnosisStorage | None) -> str:
-    """Allow only the verified native table in split mode, including on frozen jobs."""
-    if storage is None or storage.mode != "split":
+    """Enforce the verified native source, including on frozen jobs."""
+    if storage is None:
         return value
+    if storage.mode != "split":
+        raise Validation("Unsupported diagnosis storage mode")
     try:
         table = normalize_dataset_table(value)
     except ValueError:

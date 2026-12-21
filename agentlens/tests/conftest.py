@@ -149,6 +149,11 @@ def app(monkeypatch, mysql_url, signoz_inmem, api_token, session):
     deps.get_column_dialect.cache_clear()
     deps.get_trace_store.cache_clear()
 
+    # The flat in-memory adapter has no HTTP provider or physical storage marker.
+    monkeypatch.setattr("agentlens.config.Settings.diagnosis_storage", None)
+    monkeypatch.setattr(
+        "agentlens.config.Settings.diagnosis_record_table", "test_diagnosis_outputs"
+    )
     a = build_app()
 
     def _get_session_override():

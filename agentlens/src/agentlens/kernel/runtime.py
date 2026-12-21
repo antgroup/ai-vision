@@ -252,8 +252,6 @@ class Runtime:
         dialect = SignozObDialect(org_id=s.signoz_org_id)
         ac = HttpAntcollectorClient(
             otlp_endpoint=s.antcollector_url,
-            access_id=s.antcollector_access_id,
-            access_token=s.antcollector_access_token,
             span_exporter=make_ingest_exporter(s, self._sf),
         )
         trace_deletion = make_trace_deletion(s, self._sf)

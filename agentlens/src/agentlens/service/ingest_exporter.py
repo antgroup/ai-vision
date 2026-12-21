@@ -129,13 +129,10 @@ class ScopedIngestExporter(SpanExporter):
             self._tokens.clear()
 
 
-def make_ingest_exporter(settings, session_factory) -> ScopedIngestExporter | None:
-    if settings.diagnosis_storage_mode == "split":
-        require_scoped_publisher(settings)
-        if session_factory is None:
-            raise ValueError("Split diagnosis publication requires a Job resolver")
-    if not settings.aivision_ingest_token_url:
-        return None
+def make_ingest_exporter(settings, session_factory) -> ScopedIngestExporter:
+    require_scoped_publisher(settings)
+    if session_factory is None:
+        raise ValueError("Diagnosis publication requires a Job resolver")
     return ScopedIngestExporter(
         endpoint=settings.antcollector_url,
         token_url=settings.aivision_ingest_token_url,

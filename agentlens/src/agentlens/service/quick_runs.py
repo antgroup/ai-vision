@@ -237,11 +237,9 @@ def _validate_input_traces(traces, spec, ids):
     """Check the same complete selection on initial preflight and retry."""
     from agentlens.domain.diagnosis_input import group_diagnosis_input_rows
 
-    rows = traces.read_explicit_trace_rows(spec, ids, for_diagnosis_input=True)
+    rows = traces.read_explicit_trace_rows(spec, ids)
     try:
-        group_diagnosis_input_rows(
-            rows, ids, verified_business_source=getattr(traces, "verified_business_source", False)
-        )
+        group_diagnosis_input_rows(rows, ids)
     except ValueError as exc:
         raise Validation("QUICK_TRACE_SCOPE_REJECTED") from exc
 

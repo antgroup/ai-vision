@@ -586,17 +586,11 @@ def test_unverified_prior_writer_does_not_grant_access_to_valid_looking_examples
 
 
 @pytest.mark.parametrize(
-    ("trigger", "identity_fields", "split"),
-    [
-        ("manual", True, False),
-        ("schedule", True, False),
-        ("manual", False, False),
-        ("manual", True, True),
-        ("schedule", True, True),
-    ],
+    ("trigger", "identity_fields"),
+    [("manual", True), ("schedule", True), ("manual", False)],
 )
 def test_native_window_binds_only_observed_ids_to_business_source(
-    engine, trigger, identity_fields, split, monkeypatch
+    engine, trigger, identity_fields, monkeypatch
 ):
     from unittest.mock import Mock
 
@@ -615,9 +609,9 @@ def test_native_window_binds_only_observed_ids_to_business_source(
     job, ds = task_inputs(check)
     job = replace(job, trigger_type=JobTriggerType(trigger))
     store, rows = _store(service_token="worker-fixture")
-    table = "signoz_traces" if split else store.table
-    result_table = "signoz_diagnosis_outputs" if split else table
-    storage = DiagnosisStorage("split" if split else "legacy", table, result_table)
+    table = "signoz_traces"
+    result_table = "signoz_diagnosis_outputs"
+    storage = DiagnosisStorage("split", table, result_table)
     ds.spec.update(
         scope_type="space",
         space_column="space_id",
@@ -647,8 +641,8 @@ def test_native_window_binds_only_observed_ids_to_business_source(
         )
     try:
         with engine.begin() as conn:
-            if split:
-                conn.exec_driver_sql(f"CREATE TABLE {result_table} LIKE {table}")
+            conn.exec_driver_sql(f"CREATE TABLE {result_table} LIKE {table}")
+            conn.exec_driver_sql(f"CREATE TABLE {storage.mixed_table} LIKE {table}")
             for org, tid, ts, identity in [
                 ("org", "own", inside, stamps),
                 ("other", "own", inside, {}),
@@ -770,8 +764,8 @@ def test_native_window_binds_only_observed_ids_to_business_source(
     finally:
         with engine.begin() as conn:
             conn.exec_driver_sql(f"DROP TABLE {table}")
-            if split:
-                conn.exec_driver_sql(f"DROP TABLE IF EXISTS {result_table}")
+            conn.exec_driver_sql(f"DROP TABLE IF EXISTS {result_table}")
+            conn.exec_driver_sql(f"DROP TABLE IF EXISTS {storage.mixed_table}")
 
 
 def test_personal_window_and_owner_snapshots_only_carry_their_own_anonymous_hints():

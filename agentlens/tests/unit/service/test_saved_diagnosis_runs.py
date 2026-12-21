@@ -31,7 +31,7 @@ def saved_payload(row):
 
 
 def source():
-    reader = Mock()
+    reader = Mock(storage=None)
     reader.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     return reader
 

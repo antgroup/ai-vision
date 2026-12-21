@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from agentlens.config import Settings
 from agentlens.domain.dataset import TraceQuerySpec
@@ -80,8 +81,10 @@ def configured(monkeypatch):
         connection.exec_driver_sql(
             "INSERT INTO signoz_diagnosis_storage VALUES (1,'split',1,1,?)", (INSTALLATION_ID,)
         )
-        for name in (BUSINESS, RESULTS):
-            connection.exec_driver_sql(f"CREATE TABLE {name} (trace_id TEXT, span_id TEXT)")
+        for name in (BUSINESS, RESULTS, SPLIT.mixed_table):
+            connection.exec_driver_sql(
+                f"CREATE TABLE {name} (org_id TEXT, space_id TEXT, trace_id TEXT, span_id TEXT)"
+            )
     reader = SignozObClient("", engine=engine)
     monkeypatch.setattr(storage, "SignozObClient", lambda *_args, **_kwargs: reader)
     deps.get_settings.cache_clear()
@@ -130,7 +133,7 @@ async def test_same_split_destinations_for_api_remote_and_local_workers(configur
         client.close()
     assert len(stores) == 3
     for traces, records, stats in stores:
-        assert traces.verified_business_source
+        assert traces.storage == SPLIT
         assert records.table == stats.table == RESULTS
         assert stats.is_native_window_table(BUSINESS)
         assert not stats.is_native_window_table(RESULTS)
@@ -154,6 +157,7 @@ async def test_same_split_destinations_for_api_remote_and_local_workers(configur
         "UPDATE signoz_diagnosis_storage SET installation_id=NULL",
         "DROP TABLE signoz_diagnosis_outputs",
         "DROP TABLE signoz_traces",
+        "DROP TABLE signoz_diagnosis_mixed",
     ],
 )
 def test_split_reader_incompatible_with_provider_prevents_startup(configured, sql):
@@ -167,11 +171,8 @@ def test_split_reader_incompatible_with_provider_prevents_startup(configured, sq
 @pytest.mark.parametrize(
     "status, response", [(302, "{}"), (401, "{}"), (200, "null"), (200, "sensitive")]
 )
-def test_explicit_capability_failure_never_selects_legacy(
-    configured, monkeypatch, status, response
-):
+def test_explicit_capability_failure_never_selects_legacy(configured, status, response):
     get, _ = configured
-    monkeypatch.setenv("AIVISION_DIAGNOSIS_STORAGE_MODE", "legacy")
     get.return_value = httpx.Response(
         status, request=httpx.Request("GET", "http://provider"), text=response
     )
@@ -181,27 +182,45 @@ def test_explicit_capability_failure_never_selects_legacy(
     assert "sensitive" not in str(exc.value)
 
 
-def test_unkeyed_legacy_refuses_direct_sql_on_a_split_provider(configured, monkeypatch):
+def test_missing_discovery_key_blocks_startup(configured, monkeypatch):
     get, _ = configured
     monkeypatch.delenv("AIVISION_DIAGNOSIS_STORAGE_MODE")
     monkeypatch.delenv("AIVISION_DIAGNOSIS_STORAGE_KEY")
-    with pytest.raises(storage.DiagnosisStorageError, match="reader storage mode"):
+    with pytest.raises(storage.DiagnosisStorageError, match="discovery key"):
         build_app()
     get.assert_not_called()
 
 
-def test_unkeyed_legacy_supports_pinned_provider(configured, monkeypatch):
-    get, engine = configured
+def test_missing_storage_marker_blocks_startup(configured, monkeypatch):
+    _, engine = configured
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP TABLE signoz_diagnosis_storage")
     monkeypatch.delenv("AIVISION_DIAGNOSIS_STORAGE_MODE")
-    monkeypatch.delenv("AIVISION_DIAGNOSIS_STORAGE_KEY")
-    monkeypatch.delenv("AIVISION_INGEST_TOKEN_URL")
-    monkeypatch.setenv("ANTCOLLECTOR_ENDPOINT", "")
-    settings = build_app().state.settings
-    assert settings.diagnosis_record_table == BUSINESS
-    assert make_ingest_exporter(settings, None) is None
-    get.assert_not_called()
+    with pytest.raises(storage.DiagnosisStorageError):
+        build_app()
+
+
+def test_maintenance_probe_never_starts_runtime_or_exposes_work_routes(
+    configured, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("AIVISION_DIAGNOSIS_MAINTENANCE", "true")
+    runtime = Mock(side_effect=AssertionError("probe must not start workers"))
+    monkeypatch.setattr("agentlens.main.Runtime", runtime)
+    engine = create_engine(f"sqlite:///{tmp_path}/health.db")
+    monkeypatch.setattr("agentlens.main._engine_factory", lambda: sessionmaker(engine))
+    try:
+        with TestClient(build_app()) as client:
+            assert client.get("/internal/healthz").status_code == 200
+            assert client.get("/internal/readyz").status_code == 200
+            assert client.get("/internal/config").status_code == 401
+            client.headers.update({"x-antmonitor-token": "service-token"})
+            assert client.get("/internal/config").json()["diagnosis_maintenance"] is True
+            assert client.get("/openapi.json").status_code == 404
+            assert client.post("/api/v1/dataset").status_code == 404
+            assert client.post("/internal/execute").status_code == 404
+        runtime.assert_not_called()
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -364,42 +383,51 @@ def test_no_capability_is_never_a_split_downgrade():
         )
 
 
-def test_keyed_legacy_reader_stays_on_business_table_even_when_output_table_exists(
-    configured, monkeypatch
-):
-    get, engine = configured
+def test_keyed_legacy_reader_also_requires_migration(configured, monkeypatch):
+    get, _ = configured
     monkeypatch.setenv("AIVISION_DIAGNOSIS_STORAGE_MODE", "legacy")
-    get.return_value = httpx.Response(
-        200,
-        request=httpx.Request("GET", "http://provider"),
-        json={**get.return_value.json(), "mode": "legacy", "result_table": BUSINESS},
-    )
-    with engine.begin() as connection:
-        connection.exec_driver_sql("UPDATE signoz_diagnosis_storage SET storage_mode='legacy'")
-    assert build_app().state.settings.diagnosis_record_table == BUSINESS
-    get.assert_called_once()
+    with pytest.raises(storage.DiagnosisStorageError, match="split"):
+        build_app()
+    get.assert_not_called()
 
 
 def test_native_startup_distinguishes_old_schema_and_split_marker(engine, mysql_url, monkeypatch):
-    def legacy_reader(key=""):
+    def reader():
         return Settings(
             _env_file=None,
             SIGNOZ_OB_URL=mysql_url,
             SIGNOZ_ORG_ID="org",
             SIGNOZ_SPANS_TABLE="probe_traces",
             AGENTLENS_TOKEN="local",
-            ANTCOLLECTOR_ENDPOINT="",
+            ANTCOLLECTOR_ENDPOINT="http://collector/v1/traces",
             SIGNOZ_INGEST_ENDPOINT="http://provider",
-            AIVISION_DIAGNOSIS_STORAGE_KEY=key,
-            AIVISION_DIAGNOSIS_STORAGE_MODE="legacy",
+            AIVISION_INGEST_TOKEN_URL="http://platform/ingest-tokens",
+            AIVISION_DIAGNOSIS_STORAGE_KEY="key",
+            AIVISION_DIAGNOSIS_STORAGE_MODE="split",
         )
 
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    descriptor = httpx.Response(
+        200,
+        request=httpx.Request("GET", "http://provider"),
+        json={
+            "schema_version": 1,
+            "installation_id": INSTALLATION_ID,
+            "mode": "split",
+            "prefix": "probe",
+            "business_table": "probe_traces",
+            "result_table": "probe_diagnosis_outputs",
+        },
+    )
+    monkeypatch.setattr(storage.httpx, "get", Mock(return_value=descriptor))
     with engine.begin() as conn:
         conn.exec_driver_sql(
-            "CREATE TABLE probe_traces (trace_id VARCHAR(32), span_id VARCHAR(16))"
+            "CREATE TABLE probe_traces (org_id VARCHAR(32), space_id VARCHAR(32), "
+            "trace_id VARCHAR(32), span_id VARCHAR(16))"
         )
     try:
-        assert legacy_reader().diagnosis_record_table == "probe_traces"
+        with pytest.raises(storage.DiagnosisStorageError):
+            _ = reader().diagnosis_record_table
         with engine.begin() as conn:
             conn.exec_driver_sql(
                 "CREATE TABLE probe_diagnosis_storage "
@@ -407,35 +435,22 @@ def test_native_startup_distinguishes_old_schema_and_split_marker(engine, mysql_
                 "installation_id CHAR(32))"
             )
             conn.exec_driver_sql(
-                "INSERT INTO probe_diagnosis_storage VALUES (1, 'legacy', 1, TRUE, %s)",
+                "INSERT INTO probe_diagnosis_storage VALUES (1, 'split', 1, TRUE, %s)",
                 (INSTALLATION_ID,),
             )
-        assert legacy_reader().diagnosis_record_table == "probe_traces"
-        descriptor = httpx.Response(
-            200,
-            request=httpx.Request("GET", "http://provider"),
-            json={
-                "schema_version": 1,
-                "installation_id": INSTALLATION_ID,
-                "mode": "legacy",
-                "prefix": "probe",
-                "business_table": "probe_traces",
-                "result_table": "probe_traces",
-            },
-        )
-        monkeypatch.setattr(storage.httpx, "get", Mock(return_value=descriptor))
-        assert legacy_reader("key").diagnosis_record_table == "probe_traces"
+            conn.exec_driver_sql("CREATE TABLE probe_diagnosis_outputs LIKE probe_traces")
+        with pytest.raises(storage.DiagnosisStorageError):
+            _ = reader().diagnosis_record_table
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE probe_diagnosis_mixed LIKE probe_traces")
+        assert reader().diagnosis_record_table == "probe_diagnosis_outputs"
         with engine.begin() as conn:
             conn.exec_driver_sql(
                 "UPDATE probe_diagnosis_storage SET installation_id=%s", ("b" * 32,)
             )
         with pytest.raises(storage.DiagnosisStorageError, match="installation"):
-            _ = legacy_reader("key").diagnosis_record_table
-        with engine.begin() as conn:
-            conn.exec_driver_sql("UPDATE probe_diagnosis_storage SET storage_mode='split'")
-        with pytest.raises(storage.DiagnosisStorageError, match="reader storage mode"):
-            _ = legacy_reader().diagnosis_record_table
+            _ = reader().diagnosis_record_table
     finally:
         with engine.begin() as conn:
-            conn.exec_driver_sql("DROP TABLE IF EXISTS probe_diagnosis_storage")
-            conn.exec_driver_sql("DROP TABLE probe_traces")
+            for table in ("diagnosis_storage", "diagnosis_mixed", "diagnosis_outputs", "traces"):
+                conn.exec_driver_sql(f"DROP TABLE IF EXISTS probe_{table}")

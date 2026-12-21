@@ -112,11 +112,7 @@ def get_antcollector_client() -> AntcollectorClient:
     s = get_settings()
     return HttpAntcollectorClient(
         otlp_endpoint=s.antcollector_url,
-        access_id=s.antcollector_access_id,
-        access_token=s.antcollector_access_token,
-        span_exporter=make_ingest_exporter(
-            s, _engine_factory() if s.aivision_ingest_token_url else None
-        ),
+        span_exporter=make_ingest_exporter(s, _engine_factory()),
     )
 
 

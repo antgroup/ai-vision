@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import httpx
-from sqlalchemy import inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -32,19 +31,20 @@ class DiagnosisStorage:
     business_schema: str | None = None
     installation_id: str | None = None
 
+    @property
+    def mixed_table(self) -> str:
+        return self.business_table.removesuffix("_traces") + "_diagnosis_mixed"
+
 
 def resolve_diagnosis_storage(
     *, expected_mode: str, business_table: str, capability: Mapping[str, object] | None
 ) -> DiagnosisStorage:
     if (
-        expected_mode not in ("legacy", "split")
+        expected_mode != "split"
         or not isinstance(business_table, str)
         or not business_table.strip()
     ):
         raise DiagnosisStorageError("Invalid diagnosis storage configuration")
-    if capability is None and expected_mode == "legacy":
-        # A pinned legacy provider predates the capability endpoint.
-        return DiagnosisStorage("legacy", business_table, business_table)
     if not isinstance(capability, Mapping):
         raise DiagnosisStorageError("Missing diagnosis storage capability")
     prefix = capability.get("prefix")
@@ -53,7 +53,7 @@ def resolve_diagnosis_storage(
     installation_id = capability.get("installation_id")
     if not isinstance(installation_id, str) or not re.fullmatch(r"[0-9a-f]{32}", installation_id):
         raise DiagnosisStorageError("Invalid diagnosis storage installation ID")
-    result = f"{prefix}_diagnosis_outputs" if expected_mode == "split" else business_table
+    result = f"{prefix}_diagnosis_outputs"
     if (
         type(capability.get("schema_version")) is not int
         or capability["schema_version"] != 1
@@ -90,9 +90,7 @@ def require_scoped_publisher(settings: Settings) -> None:
         raise DiagnosisStorageError("Split diagnosis publication requires an enabled OTLP SDK")
 
 
-def _check_reader(
-    settings: Settings, storage: DiagnosisStorage, *, allow_legacy_provider: bool = False
-) -> DiagnosisStorage:
+def _check_reader(settings: Settings, storage: DiagnosisStorage) -> DiagnosisStorage:
     """The direct SQL reader must see the same provisioned role as the HTTP provider."""
     marker_table = storage.business_table[: -len("_traces")] + "_diagnosis_storage"
     try:
@@ -103,14 +101,12 @@ def _check_reader(
             settings.signoz_ob_url, timeout_sec=settings.signoz_query_timeout_sec
         )
         try:
-            # Old providers have no marker. A failed check or an unready marker must
-            # never authorize a split deployment to restart as a legacy reader.
-            if allow_legacy_provider and not inspect(reader.engine).has_table(marker_table):
-                return storage
-            # Identical table names in different databases do not identify one installation.
-            expected = {"storage_mode": storage.mode, "schema_version": 1}
-            if storage.installation_id is not None:
-                expected["installation_id"] = storage.installation_id
+            # Identical names in different databases do not identify one installation.
+            expected = {
+                "storage_mode": "split",
+                "schema_version": 1,
+                "installation_id": storage.installation_id,
+            }
             marker = reader.query(
                 f"SELECT {', '.join(expected)} FROM `{marker_table}` WHERE id = 1 AND ready = TRUE",
                 log_sql=False,
@@ -119,8 +115,11 @@ def _check_reader(
                 raise DiagnosisStorageError(
                     "Incompatible SigNoz reader storage mode or installation"
                 )
-            for table in dict.fromkeys((storage.business_table, storage.result_table)):
-                reader.query(f"SELECT trace_id, span_id FROM `{table}` LIMIT 0", log_sql=False)
+            for table in (storage.business_table, storage.result_table, storage.mixed_table):
+                reader.query(
+                    f"SELECT org_id, space_id, trace_id, span_id FROM `{table}` LIMIT 0",
+                    log_sql=False,
+                )
         finally:
             reader.close()
     except (SignozQueryError, SQLAlchemyError):
@@ -131,23 +130,9 @@ def _check_reader(
 def load_diagnosis_storage(settings: Settings) -> DiagnosisStorage:
     mode = settings.diagnosis_storage_mode
     key = settings.diagnosis_storage_key.get_secret_value()
-    if not key and mode == "legacy":
-        storage = resolve_diagnosis_storage(
-            expected_mode=mode, business_table=settings.signoz_spans_table, capability=None
-        )
-        table = storage.business_table
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", table) or table.lower().endswith(
-            "_diagnosis_outputs"
-        ):
-            raise DiagnosisStorageError("Expected an unqualified business table name")
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}_traces", table, re.ASCII | re.I):
-            # Non-native legacy sources have no provider namespace to probe.
-            return storage
-        return _check_reader(settings, storage, allow_legacy_provider=True)
-    if not key.strip() or mode not in ("legacy", "split"):
-        raise DiagnosisStorageError("Invalid diagnosis storage mode or missing capability key")
-    if mode == "split":
-        require_scoped_publisher(settings)
+    if mode != "split" or not key.strip():
+        raise DiagnosisStorageError("Expected split diagnosis storage and a discovery key")
+    require_scoped_publisher(settings)
     _require_endpoint(settings.signoz_ingest_endpoint)
     try:
         response = httpx.get(

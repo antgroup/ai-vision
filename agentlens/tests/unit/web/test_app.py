@@ -20,6 +20,8 @@ def app(monkeypatch):
     monkeypatch.setenv("SIGNOZ_SPANS_TABLE", "local_trace")
     monkeypatch.setenv("ANTCOLLECTOR_ENDPOINT", "x")
     get_settings.cache_clear()
+    # Provider startup constraints are exercised in test_diagnosis_storage.
+    monkeypatch.setattr("agentlens.config.Settings.diagnosis_storage", None)
     yield build_app()
     get_settings.cache_clear()
 

@@ -69,9 +69,14 @@ def build_app() -> FastAPI:
     settings = get_settings()
     _ = settings.diagnosis_storage
     settings.log_loaded_config()
-    app = FastAPI(title="AgentLens", lifespan=lifespan)
+    # A staged upgrade must not acquire leases, recover old work or start workers.
+    probe = settings.diagnosis_maintenance
+    app = FastAPI(
+        title="AgentLens",
+        lifespan=None if probe else lifespan,
+        openapi_url=None if probe else "/openapi.json",
+    )
     app.state.settings = settings  # store for lifespan to use
-    app.state.inference_proxy = InferenceProxyService()
     app.add_middleware(TokenAuthMiddleware, expected_token=settings.token)
     install_error_handlers(app)
 
@@ -93,6 +98,10 @@ def build_app() -> FastAPI:
     def config_view():
         return settings.to_safe_dict()
 
+    if probe:
+        return app
+
+    app.state.inference_proxy = InferenceProxyService()
     for r in (
         specialist_router,
         diagnoser_router,

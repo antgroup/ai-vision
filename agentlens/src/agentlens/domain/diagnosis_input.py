@@ -1,8 +1,4 @@
-"""Input purpose on complete scoped logical Trace rows.
-
-Keep this contract in parity with AI Vision's native raw-detail adapter.
-Instrumentation scope is intentionally optional: stored native rows may omit it.
-"""
+"""Exact selections over server-authorized business rows."""
 
 import re
 
@@ -20,34 +16,11 @@ def validate_explicit_trace_ids(trace_ids):
         raise ValueError("invalid explicit diagnosis Trace selection")
 
 
-def group_diagnosis_input_rows(rows, trace_ids, *, verified_business_source: bool = False):
-    """Always require the exact set. Keep the whole-output guard on shared sources."""
+def group_diagnosis_input_rows(rows, trace_ids):
+    """After physical source filtering, require the entire selection."""
     grouped = {}
     for row in rows:
         grouped.setdefault(str(row.get("trace_id")), []).append(row)
-    if set(grouped) != set(trace_ids) or (
-        verified_business_source is not True
-        and any(is_internal_output_trace(spans) for spans in grouped.values())
-    ):
+    if set(grouped) != set(trace_ids):
         raise ValueError("diagnosis input selection is outside the authorized source scope")
     return grouped
-
-
-def is_internal_output_trace(spans):
-    return bool(spans) and all(_is_output_span(span) for span in spans)
-
-
-def _is_output_span(span):
-    resource_service = span.get("resource.attributes.service.name")
-    service = span.get("service_name")
-    if resource_service and service and resource_service != service:
-        return False
-    return (
-        (resource_service or service) == "agentlens"
-        and span.get("name") in {"diagnosis_record", "task_stats"}
-        and all(
-            isinstance(span.get("attributes." + key), str)
-            and bool(span["attributes." + key].strip())
-            for key in ("record.body", "job_uuid", "task_uuid")
-        )
-    )

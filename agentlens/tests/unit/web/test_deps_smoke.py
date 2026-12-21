@@ -21,14 +21,10 @@ def test_close_antcollector_client_shuts_down_and_clears_cache(monkeypatch):
     monkeypatch.setattr(
         deps,
         "get_settings",
-        lambda: SimpleNamespace(
-            antcollector_url="http://collector",
-            antcollector_access_id="",
-            antcollector_access_token="",
-            diagnosis_storage_mode="legacy",
-            aivision_ingest_token_url="",
-        ),
+        lambda: SimpleNamespace(antcollector_url="http://collector"),
     )
+    monkeypatch.setattr(deps, "_engine_factory", object)
+    monkeypatch.setattr(deps, "make_ingest_exporter", lambda *args: object())
     monkeypatch.setattr(deps, "HttpAntcollectorClient", lambda **_kwargs: client)
 
     assert deps.get_antcollector_client() is client

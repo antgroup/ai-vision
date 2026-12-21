@@ -9,7 +9,7 @@
 # Configuration comes from the environment (see env/env.dev for the full list).
 # Required at run time:
 #   AGENTLENS_OB_URL, SIGNOZ_OB_URL, SIGNOZ_ORG_ID, ANTCOLLECTOR_ENDPOINT,
-#   AIVISION_INGEST_TOKEN_URL, AGENTLENS_TOKEN
+#   AIVISION_INGEST_TOKEN_URL, AGENTLENS_TOKEN, AIVISION_DIAGNOSIS_STORAGE_KEY
 
 # Keep build/runtime Python identical and uv in the build stage only.
 FROM python:3.11.14-slim-bookworm@sha256:549988ff0804593d8373682ef5c0f0ceee48328abaaa2e054241c23f5c324751 AS python-base
@@ -36,6 +36,7 @@ RUN uv sync --frozen --no-dev
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
 FROM python-base AS runtime
+LABEL io.aivision.diagnosis-storage="split-v1"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl tzdata \

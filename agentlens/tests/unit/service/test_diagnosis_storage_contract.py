@@ -24,12 +24,19 @@ def test_reader_uses_publication_destination(case):
         "business_table": source,
         "result_table": outputs if mode == "split" else source,
     }
+    if mode == "legacy":
+        for expected in ("legacy", "split"):
+            with pytest.raises(DiagnosisStorageError):
+                resolve_diagnosis_storage(
+                    expected_mode=expected, business_table=source, capability=descriptor
+                )
+        return
     storage = resolve_diagnosis_storage(
         expected_mode=mode, business_table=source, capability=descriptor
     )
     with pytest.raises(DiagnosisStorageError):
         resolve_diagnosis_storage(
-            expected_mode="legacy" if mode == "split" else "split",
+            expected_mode="legacy",
             business_table=source,
             capability=descriptor,
         )
@@ -43,9 +50,5 @@ def test_reader_uses_publication_destination(case):
             key = "/".join((resource["org"], resource["space"], span["trace_id"], span["span_id"]))
             if not case["reject"]:
                 (published if resource["publisher"] else business).add(key)
-    assert destinations[storage.business_table] == (
-        business | published if mode == "legacy" else business
-    )
-    assert destinations[storage.result_table] == (
-        business | published if mode == "legacy" else published
-    )
+    assert destinations[storage.business_table] == business
+    assert destinations[storage.result_table] == published

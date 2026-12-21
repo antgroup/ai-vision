@@ -169,7 +169,7 @@ def test_persisted_task_identity_scopes_exact_http_stats(session):
     from agentlens.web.routes.diagnosis_stats import router
     from tests.unit.service.test_quick_runs import scoped_payload
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     prepared = preflight(session, traces, scoped_payload())
     owned = []
