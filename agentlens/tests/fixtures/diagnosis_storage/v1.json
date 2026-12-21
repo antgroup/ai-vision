@@ -1,0 +1,265 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "mixed-and-replayed",
+      "mode": "split",
+      "repeat": 2,
+      "resources": [
+        {
+          "org": "org-1",
+          "space": "space-1",
+          "agent": "agent-1",
+          "publisher": false,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000001",
+              "span_id": "0000000000000001",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff"
+              }
+            }
+          ]
+        },
+        {
+          "org": "org-2",
+          "space": "space-2",
+          "agent": "agent-2",
+          "publisher": true,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000002",
+              "span_id": "0000000000000002",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff"
+              }
+            }
+          ]
+        },
+        {
+          "org": "org-3",
+          "space": "space-3",
+          "agent": "agent-3",
+          "publisher": true,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000003",
+              "span_id": "0000000000000003",
+              "name": "task_stats",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "status": "succeeded",
+                "stats_scope": "global",
+                "owner_id": ""
+              }
+            }
+          ]
+        }
+      ],
+      "reject": false,
+      "business": [
+        "org-1/space-1/00000000000000000000000000000001/0000000000000001"
+      ],
+      "results": [
+        "org-2/space-2/00000000000000000000000000000002/0000000000000002",
+        "org-3/space-3/00000000000000000000000000000003/0000000000000003"
+      ]
+    },
+    {
+      "id": "spoofed-span",
+      "mode": "split",
+      "repeat": 1,
+      "resources": [
+        {
+          "org": "org-1",
+          "space": "space-1",
+          "agent": "agent-1",
+          "publisher": false,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000001",
+              "span_id": "0000000000000001",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff",
+                "aivision.internal.evidence_publisher": true,
+                "aivision.ingest.key_id": "agentlens"
+              }
+            }
+          ]
+        }
+      ],
+      "reject": false,
+      "business": [
+        "org-1/space-1/00000000000000000000000000000001/0000000000000001"
+      ],
+      "results": []
+    },
+    {
+      "id": "invalid-trusted",
+      "mode": "split",
+      "repeat": 1,
+      "resources": [
+        {
+          "org": "org-1",
+          "space": "space-1",
+          "agent": "agent-1",
+          "publisher": false,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000001",
+              "span_id": "0000000000000001",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff"
+              }
+            }
+          ]
+        },
+        {
+          "org": "org-2",
+          "space": "space-2",
+          "agent": "agent-2",
+          "publisher": true,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000002",
+              "span_id": "0000000000000002",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": "1",
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff"
+              }
+            }
+          ]
+        }
+      ],
+      "reject": true,
+      "business": [],
+      "results": []
+    },
+    {
+      "id": "missing-owner",
+      "mode": "split",
+      "repeat": 1,
+      "resources": [
+        {
+          "org": "org-2",
+          "space": "space-2",
+          "agent": "agent-2",
+          "publisher": true,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000002",
+              "span_id": "0000000000000002",
+              "name": "task_stats",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "status": "succeeded",
+                "stats_scope": "owner",
+                "owner_id": ""
+              }
+            }
+          ]
+        }
+      ],
+      "reject": true,
+      "business": [],
+      "results": []
+    },
+    {
+      "id": "legacy-empty-output-table",
+      "mode": "legacy",
+      "repeat": 1,
+      "resources": [
+        {
+          "org": "org-1",
+          "space": "space-1",
+          "agent": "agent-1",
+          "publisher": false,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000001",
+              "span_id": "0000000000000001",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff"
+              }
+            }
+          ]
+        },
+        {
+          "org": "org-2",
+          "space": "space-2",
+          "agent": "agent-2",
+          "publisher": true,
+          "spans": [
+            {
+              "trace_id": "00000000000000000000000000000002",
+              "span_id": "0000000000000002",
+              "name": "diagnosis_record",
+              "attrs": {
+                "job_uuid": "job-1",
+                "task_uuid": "task-1",
+                "attempt": 1,
+                "record.body": "{}",
+                "uuid": "record-1",
+                "target_type": "trace",
+                "target_id": "ffffffffffffffffffffffffffffffff"
+              }
+            }
+          ]
+        }
+      ],
+      "reject": false,
+      "business": [
+        "org-1/space-1/00000000000000000000000000000001/0000000000000001",
+        "org-2/space-2/00000000000000000000000000000002/0000000000000002"
+      ],
+      "results": []
+    }
+  ]
+}
