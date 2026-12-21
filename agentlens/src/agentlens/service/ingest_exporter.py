@@ -12,6 +12,7 @@ from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.logging import get_logger
+from agentlens.service.diagnosis_storage import require_scoped_publisher
 
 Scope = tuple[str, str]
 
@@ -129,6 +130,10 @@ class ScopedIngestExporter(SpanExporter):
 
 
 def make_ingest_exporter(settings, session_factory) -> ScopedIngestExporter | None:
+    if settings.diagnosis_storage_mode == "split":
+        require_scoped_publisher(settings)
+        if session_factory is None:
+            raise ValueError("Split diagnosis publication requires a Job resolver")
     if not settings.aivision_ingest_token_url:
         return None
     return ScopedIngestExporter(

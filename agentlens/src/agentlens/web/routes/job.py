@@ -289,6 +289,7 @@ def _job_update_fields(current: Job, payload: JobUpdate) -> dict:
 def update_job_configuration(
     uuid: str,
     payload: JobConfigurationUpdate,
+    settings: SettingsDep,
     table: JobWriterDep,
     datasets: DatasetsDep,
     diagnosers: DiagnosersDep,
@@ -316,7 +317,11 @@ def update_job_configuration(
                 **dataset.spec,
                 "query": {**dataset.spec.get("query", {}), **payload.dataset_query},
             }
-            changes = {"spec": _validate_dataset_spec(spec, dataset.type)}
+            changes = {
+                "spec": _validate_dataset_spec(
+                    spec, dataset.type, storage=settings.diagnosis_storage
+                )
+            }
             if payload.modifier:
                 changes["modifier"] = payload.modifier
                 if not dataset.creator:

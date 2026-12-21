@@ -25,6 +25,7 @@ def test_close_antcollector_client_shuts_down_and_clears_cache(monkeypatch):
             antcollector_url="http://collector",
             antcollector_access_id="",
             antcollector_access_token="",
+            diagnosis_storage_mode="legacy",
             aivision_ingest_token_url="",
         ),
     )

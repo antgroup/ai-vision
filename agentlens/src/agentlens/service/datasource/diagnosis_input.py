@@ -32,4 +32,6 @@ def read_authorized_diagnosis_rows(traces, *, dataset_spec, trace_ids, expected_
             if any(not isinstance(item, str) or not item.strip() for item in (column, value)):
                 raise ValueError("incomplete server-owned diagnosis source scope")
     rows = traces.read_explicit_trace_rows(dataset_spec, trace_ids, for_diagnosis_input=True)
-    return group_diagnosis_input_rows(rows, trace_ids)
+    return group_diagnosis_input_rows(
+        rows, trace_ids, verified_business_source=getattr(traces, "verified_business_source", False)
+    )

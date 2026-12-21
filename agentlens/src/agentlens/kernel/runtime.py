@@ -267,7 +267,7 @@ class Runtime:
                     dataset_table=DatasetTable(sess),
                     diagnoser_table=DiagnoserTable(sess),
                     model_connection_table=ModelConnectionTable(sess),
-                    trace_store=TraceStore(sg, dialect=dialect),
+                    trace_store=TraceStore(sg, dialect=dialect, storage=s.diagnosis_storage),
                     record_store=DiagnosisRecordStore(
                         sg,
                         ac,
@@ -280,6 +280,7 @@ class Runtime:
                         ac,
                         table=s.diagnosis_record_table,
                         dialect=dialect,
+                        source_table=s.signoz_spans_table,
                         service_token=s.token,
                     ),
                     self_uuid=s.instance_uuid,

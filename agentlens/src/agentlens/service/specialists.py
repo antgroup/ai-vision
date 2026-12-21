@@ -14,6 +14,7 @@ from agentlens.diagnoser.definitions.specialists import (
     validate_specialist_spec,
 )
 from agentlens.domain.enums import ModelConnectionStatus
+from agentlens.domain.errors import Validation
 from agentlens.domain.scope import is_concrete_scope
 from agentlens.domain.specialist_policy import (
     NormalizedSpecialistConfiguration,
@@ -523,9 +524,13 @@ def trial_specialist(session, traces, payload):
         try:
 
             class SourceReader:
+                verified_business_source = getattr(traces, "verified_business_source", False)
+
                 def read_explicit_trace_rows(self, *args, **kwargs):
                     try:
                         return traces.read_explicit_trace_rows(*args, **kwargs)
+                    except Validation:
+                        raise SpecialistError("SPECIALIST_TRACE_SCOPE_REJECTED") from None
                     except Exception:
                         raise ExecutorFailure("source_query_failed", "专项来源读取失败") from None
 

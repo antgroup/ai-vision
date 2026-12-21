@@ -172,6 +172,7 @@ def app(monkeypatch, mysql_url, signoz_inmem, api_token, session):
         signoz_inmem,
         antcollector_inmem,
         table=_settings.diagnosis_record_table,
+        source_table=_settings.signoz_spans_table,
     )
     return a
 

@@ -20,13 +20,14 @@ def validate_explicit_trace_ids(trace_ids):
         raise ValueError("invalid explicit diagnosis Trace selection")
 
 
-def group_diagnosis_input_rows(rows, trace_ids):
-    """Reject nonexact selections and whole output Traces, retaining original rows."""
+def group_diagnosis_input_rows(rows, trace_ids, *, verified_business_source: bool = False):
+    """Always require the exact set. Keep the whole-output guard on shared sources."""
     grouped = {}
     for row in rows:
         grouped.setdefault(str(row.get("trace_id")), []).append(row)
-    if set(grouped) != set(trace_ids) or any(
-        is_internal_output_trace(spans) for spans in grouped.values()
+    if set(grouped) != set(trace_ids) or (
+        verified_business_source is not True
+        and any(is_internal_output_trace(spans) for spans in grouped.values())
     ):
         raise ValueError("diagnosis input selection is outside the authorized source scope")
     return grouped

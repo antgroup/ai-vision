@@ -4,7 +4,7 @@ import socket
 from functools import cached_property
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _boot_log = logging.getLogger("agentlens.config")
@@ -108,6 +108,10 @@ class Settings(SandboxInputSettings):
     signoz_spans_table: str = Field("signoz_traces", alias="SIGNOZ_SPANS_TABLE")
     signoz_query_timeout_sec: float = Field(30.0, gt=0, alias="SIGNOZ_QUERY_TIMEOUT_SEC")
     signoz_ingest_endpoint: str = Field("", alias="SIGNOZ_INGEST_ENDPOINT")
+    diagnosis_storage_mode: str = Field("legacy", alias="AIVISION_DIAGNOSIS_STORAGE_MODE")
+    diagnosis_storage_key: SecretStr = Field(
+        SecretStr(""), alias="AIVISION_DIAGNOSIS_STORAGE_KEY", repr=False, exclude=True
+    )
     trace_deletion_epoch: str = Field("", alias="AIVISION_TRACE_DELETION_EPOCH")
     signoz_trace_deletion_key: str = Field("", alias="SIGNOZ_TRACE_DELETION_KEY")
     # OTLP 上报通道（SigNoz Collector 的 OTLP/HTTP traces 完整地址）
@@ -120,9 +124,15 @@ class Settings(SandboxInputSettings):
     def antcollector_url(self) -> str:
         return self.antcollector_endpoint
 
+    @cached_property
+    def diagnosis_storage(self):
+        from agentlens.service.diagnosis_storage import load_diagnosis_storage
+
+        return load_diagnosis_storage(self)
+
     @property
     def diagnosis_record_table(self) -> str:
-        return self.signoz_spans_table
+        return self.diagnosis_storage.result_table
 
     # Intervals (seconds)
     heartbeat_interval_sec: float = Field(30, alias="HEARTBEAT_INTERVAL_SEC")
@@ -200,6 +210,7 @@ class Settings(SandboxInputSettings):
             ),
             "signoz_org_id": self.signoz_org_id,
             "signoz_spans_table": self.signoz_spans_table,
+            "diagnosis_storage_mode": self.diagnosis_storage_mode,
             "signoz_query_timeout_sec": self.signoz_query_timeout_sec,
             "antcollector_endpoint": self.antcollector_endpoint,
             "antcollector_access_id": self.antcollector_access_id,

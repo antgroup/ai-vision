@@ -12,15 +12,18 @@ from agentlens.infra.signoz.client import SignozClient
 from agentlens.infra.signoz.dialect import (
     ColumnDialect,
     FlatColumnDialect,
+    SignozObDialect,
     parse_period,
     quote_identifier,
     quote_literal,
     source_period_nanos,
 )
 from agentlens.service.datasource.dataset_filter import (
+    business_table_name,
     compile_dataset_filter,
     normalize_dataset_table,
 )
+from agentlens.service.diagnosis_storage import DiagnosisStorage
 from agentlens.utils.duration import parse_duration
 
 # Keep bounded trace hydration small by default. Individual datasets may opt
@@ -117,9 +120,28 @@ def build_sql(
 
 
 class TraceStore:
-    def __init__(self, client: SignozClient, *, dialect: ColumnDialect | None = None) -> None:
+    def __init__(
+        self,
+        client: SignozClient,
+        *,
+        dialect: ColumnDialect | None = None,
+        storage: DiagnosisStorage | None = None,
+    ) -> None:
         self.client = client
         self.dialect = dialect or FlatColumnDialect()
+        self.storage = storage
+
+    @property
+    def verified_business_source(self) -> bool:
+        # All reads below enforce the split allowlist before issuing any query.
+        return (
+            self.storage is not None
+            and self.storage.mode == "split"
+            and isinstance(self.dialect, SignozObDialect)
+        )
+
+    def _business_spec(self, spec: TraceQuerySpec) -> TraceQuerySpec:
+        return replace(spec, table=business_table_name(spec.table, self.storage))
 
     def read_explicit_trace_rows(
         self, dataset_spec: dict, trace_ids: list[str], *, for_diagnosis_input: bool = False
@@ -158,7 +180,9 @@ class TraceStore:
 
     def _explicit_trace_query(self, dataset_spec: dict, trace_ids: list[str]):
         validate_explicit_trace_ids(trace_ids)
-        table_name = dataset_spec.get("query", {}).get("table", "")
+        table_name = business_table_name(
+            dataset_spec.get("query", {}).get("table", ""), self.storage
+        )
         if not isinstance(table_name, str) or not re.fullmatch(
             r"[A-Za-z_][A-Za-z0-9_]*", table_name
         ):
@@ -188,6 +212,7 @@ class TraceStore:
         trace_id: str,
     ) -> list[dict]:
         """Read one trace from the caller's bounded datasource scope."""
+        spec = self._business_spec(spec)
         normalized_trace_id = trace_id.strip()
         if not normalized_trace_id:
             return []
@@ -217,6 +242,8 @@ class TraceStore:
 
         d = self.dialect
         trace = d.col("trace_id")
+        spec = self._business_spec(spec)
+        base_trace_spec = self._business_spec(trace_spec) if trace_spec else spec
         latest_sql, latest_params = build_sql(
             spec,
             dialect=d,
@@ -239,7 +266,6 @@ class TraceStore:
         if not trace_ids:
             return []
 
-        base_trace_spec = trace_spec or spec
         try:
             if not spec.start_time or not spec.end_time:
                 raise ValueError("sample query window is not bounded")
@@ -296,7 +322,7 @@ class TraceStore:
             required_conditions.append(f"{d.col('name')} IN ({placeholders})")
         # Render once so relative windows cannot drift between the two reads.
         base_sql, base_params = build_sql(
-            spec,
+            self._business_spec(spec),
             dialect=d,
             required_conditions=tuple(required_conditions),
             parameters=name_params,
@@ -377,7 +403,7 @@ class TraceStore:
         d = self.dialect
         selected: dict[str, Any] = {}
         sql, params = build_sql(
-            replace(base_spec, start_time=start_time, end_time=end_time),
+            replace(self._business_spec(base_spec), start_time=start_time, end_time=end_time),
             dialect=d,
             required_conditions=(_trace_ids_condition(d.col("trace_id"), trace_ids, selected),),
             parameters=selected,

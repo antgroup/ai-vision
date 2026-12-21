@@ -150,7 +150,7 @@ def _make_runner(
         dataset_table=DatasetTable(session),
         diagnoser_table=DiagnoserTable(session),
         model_connection_table=ModelConnectionTable(session),
-        trace_store=TraceStore(signoz, dialect=dialect),
+        trace_store=TraceStore(signoz, dialect=dialect, storage=settings.diagnosis_storage),
         record_store=DiagnosisRecordStore(
             signoz,
             antcollector,
@@ -163,6 +163,7 @@ def _make_runner(
             antcollector,
             table=settings.diagnosis_record_table,
             dialect=dialect,
+            source_table=settings.signoz_spans_table,
             service_token=settings.token,
         ),
         self_uuid=settings.instance_uuid,

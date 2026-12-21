@@ -6,6 +6,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from agentlens.domain.errors import Validation
 from agentlens.infra.signoz.dialect import (
     ATTRIBUTES_PREFIX,
     RESOURCE_ATTRIBUTES_PREFIX,
@@ -13,6 +14,7 @@ from agentlens.infra.signoz.dialect import (
     FlatColumnDialect,
     quote_identifier,
 )
+from agentlens.service.diagnosis_storage import DiagnosisStorage
 
 _ERROR = "Unsupported Dataset query filter"
 _MAX_DEPTH = 64
@@ -206,6 +208,22 @@ def normalize_dataset_table(value: object) -> str:
             raise ValueError(message)
         normalized.append(part)
     return ".".join(normalized)
+
+
+def business_table_name(value: str, storage: DiagnosisStorage | None) -> str:
+    """Allow only the verified native table in split mode, including on frozen jobs."""
+    if storage is None or storage.mode != "split":
+        return value
+    try:
+        table = normalize_dataset_table(value)
+    except ValueError:
+        raise Validation("Invalid Dataset query table") from None
+    if table == storage.business_table or (
+        storage.business_schema and table == f"{storage.business_schema}.{storage.business_table}"
+    ):
+        # Canonical form for native deletion, exact-ID queries and signed examples.
+        return storage.business_table
+    raise Validation("Dataset query must use the native business trace table")
 
 
 def validate_dataset_filter(where: str | None) -> None:

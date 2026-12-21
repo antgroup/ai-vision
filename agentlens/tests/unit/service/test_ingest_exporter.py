@@ -126,7 +126,12 @@ def test_failure_is_reported_at_flush_and_credentials_renew_on_next_export(env):
 
 
 def test_legacy_mode_does_not_construct_scoped_exporter():
-    assert module.make_ingest_exporter(SimpleNamespace(aivision_ingest_token_url=""), None) is None
+    assert (
+        module.make_ingest_exporter(
+            SimpleNamespace(diagnosis_storage_mode="legacy", aivision_ingest_token_url=""), None
+        )
+        is None
+    )
 
 
 def test_sdk_flush_reports_gateway_failure_instead_of_queue_completion(env):

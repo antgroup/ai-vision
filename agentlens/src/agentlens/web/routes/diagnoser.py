@@ -62,7 +62,7 @@ from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 from agentlens.infra.ob.tables.sandbox_table import SandboxTable
 from agentlens.logging import get_logger
-from agentlens.service.datasource.dataset_filter import validate_dataset_filter
+from agentlens.service.datasource.dataset_filter import business_table_name, validate_dataset_filter
 from agentlens.service.datasource.projection.expressions import iter_template_expressions
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.signoz import (
@@ -1497,7 +1497,14 @@ def trace_sample(
     runtime_type = str(dataset_spec.get("runtime_type") or "raw")
 
     if payload.dataset_type == DatasetType.SIGNOZ:
+        if not isinstance(dataset_spec.get("query"), dict) or not dataset_spec["query"].get(
+            "table"
+        ):
+            raise Validation("Missing trace sample table")
         base_spec = TraceQuerySpec.from_dict(dataset_spec)
+        base_spec.table = business_table_name(
+            base_spec.table, getattr(trace_store, "storage", None)
+        )
         trace_scope_spec = _sample_trace_scope_spec(base_spec, dataset_spec)
         requested_trace_id = str(payload.trace_id or "").strip()
         if requested_trace_id:

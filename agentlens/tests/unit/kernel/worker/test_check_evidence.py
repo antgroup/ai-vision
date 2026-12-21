@@ -586,10 +586,17 @@ def test_unverified_prior_writer_does_not_grant_access_to_valid_looking_examples
 
 
 @pytest.mark.parametrize(
-    ("trigger", "identity_fields"), [("manual", True), ("schedule", True), ("manual", False)]
+    ("trigger", "identity_fields", "split"),
+    [
+        ("manual", True, False),
+        ("schedule", True, False),
+        ("manual", False, False),
+        ("manual", True, True),
+        ("schedule", True, True),
+    ],
 )
 def test_native_window_binds_only_observed_ids_to_business_source(
-    engine, trigger, identity_fields, monkeypatch
+    engine, trigger, identity_fields, split, monkeypatch
 ):
     from unittest.mock import Mock
 
@@ -599,6 +606,7 @@ def test_native_window_binds_only_observed_ids_to_business_source(
     from agentlens.infra.signoz.dialect import SignozObDialect
     from agentlens.infra.signoz.ob_client import SignozObClient
     from agentlens.service.datasource.signoz import TraceStore
+    from agentlens.service.diagnosis_storage import DiagnosisStorage
     from agentlens.service.execution_snapshot import build_execution_snapshot
     from agentlens.service.task_stats_store import TaskStatsStore
     from tests.unit.diagnoser.test_rule_identity_v3 import existing, task_inputs
@@ -607,7 +615,9 @@ def test_native_window_binds_only_observed_ids_to_business_source(
     job, ds = task_inputs(check)
     job = replace(job, trigger_type=JobTriggerType(trigger))
     store, rows = _store(service_token="worker-fixture")
-    table = store.table
+    table = "signoz_traces" if split else store.table
+    result_table = "signoz_diagnosis_outputs" if split else table
+    storage = DiagnosisStorage("split" if split else "legacy", table, result_table)
     ds.spec.update(
         scope_type="space",
         space_column="space_id",
@@ -637,6 +647,8 @@ def test_native_window_binds_only_observed_ids_to_business_source(
         )
     try:
         with engine.begin() as conn:
+            if split:
+                conn.exec_driver_sql(f"CREATE TABLE {result_table} LIKE {table}")
             for org, tid, ts, identity in [
                 ("org", "own", inside, stamps),
                 ("other", "own", inside, {}),
@@ -664,10 +676,15 @@ def test_native_window_binds_only_observed_ids_to_business_source(
             job_table=None,
             dataset_table=None,
             diagnoser_table=None,
-            trace_store=TraceStore(native, dialect=dialect),
+            trace_store=TraceStore(native, dialect=dialect, storage=storage),
             record_store=Mock(),
             task_stats_store=TaskStatsStore(
-                native, store.writer, table=table, dialect=dialect, service_token="worker-fixture"
+                native,
+                store.writer,
+                table=result_table,
+                source_table=table,
+                dialect=dialect,
+                service_token="worker-fixture",
             ),
             self_uuid="worker",
         )
@@ -686,7 +703,7 @@ def test_native_window_binds_only_observed_ids_to_business_source(
         tasks.mark_succeeded.assert_called_once()
         assert tasks.mark_failed.call_count == 0
         # Simulate the collector transport only. Both source and stats reads use native SQL.
-        row = rows[table][0]
+        row = rows[result_table][0]
         attrs = {
             key.removeprefix("attributes."): value
             for key, value in row.items()
@@ -695,7 +712,7 @@ def test_native_window_binds_only_observed_ids_to_business_source(
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    f"INSERT INTO {table} VALUES "
+                    f"INSERT INTO {result_table} VALUES "
                     "('org','space','product','stats','stats','task_stats',:ts,:ts,:identity,:attrs,:ts)"
                 ),
                 {"ts": inside, "attrs": json.dumps(attrs), "identity": json.dumps(stamps)},
@@ -734,17 +751,17 @@ def test_native_window_binds_only_observed_ids_to_business_source(
             assert anonymous["source"] is None
             assert all(entry["trace_id"] is None for entry in anonymous["checks"]["skipped"])
         assert not any(
-            x in rows[table][0]["attributes.record.body"]
+            x in rows[result_table][0]["attributes.record.body"]
             for x in ('"mixed"', '"foreign"', '"missing"', '"unobserved"')
         )
         # A telemetry row with plausible metadata cannot introduce an ID on its own.
-        row = rows[table][0]
+        row = rows[result_table][0]
         body = json.loads(row["attributes.record.body"])
         body["window_checks"]["checks"]["skipped"][0]["trace_id"] = "unobserved"
         attrs["record.body"] = json.dumps(body)
         with engine.begin() as conn:
             conn.execute(
-                text(f"UPDATE {table} SET attributes=:attrs WHERE span_name='task_stats'"),
+                text(f"UPDATE {result_table} SET attributes=:attrs WHERE span_name='task_stats'"),
                 {"attrs": json.dumps(attrs)},
             )
         unverified = read(window_table=table, window_product="product")
@@ -753,6 +770,8 @@ def test_native_window_binds_only_observed_ids_to_business_source(
     finally:
         with engine.begin() as conn:
             conn.exec_driver_sql(f"DROP TABLE {table}")
+            if split:
+                conn.exec_driver_sql(f"DROP TABLE IF EXISTS {result_table}")
 
 
 def test_personal_window_and_owner_snapshots_only_carry_their_own_anonymous_hints():

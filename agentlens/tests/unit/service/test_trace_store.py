@@ -456,7 +456,11 @@ def test_read_trace_targets_binds_selected_ids_and_preserves_name_filter():
     assert fields_params["selected_trace_0"] == "quote'id\\tail"
 
 
-def test_web_trace_store_dependency_reuses_store_for_same_client():
+def test_web_trace_store_dependency_reuses_store_for_same_client(monkeypatch):
+    monkeypatch.setattr(
+        "agentlens.web.deps.get_settings", lambda: MagicMock(diagnosis_storage=None)
+    )
+
     class Client:
         pass
 

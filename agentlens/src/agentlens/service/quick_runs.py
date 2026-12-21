@@ -233,12 +233,15 @@ def saved_options(session, payload):
     return {"diagnosers": items}
 
 
-def _validate_input_traces(rows, ids):
-    """Exact authorized selection, excluding only whole diagnostic-output Traces."""
+def _validate_input_traces(traces, spec, ids):
+    """Check the same complete selection on initial preflight and retry."""
     from agentlens.domain.diagnosis_input import group_diagnosis_input_rows
 
+    rows = traces.read_explicit_trace_rows(spec, ids, for_diagnosis_input=True)
     try:
-        group_diagnosis_input_rows(rows, ids)
+        group_diagnosis_input_rows(
+            rows, ids, verified_business_source=getattr(traces, "verified_business_source", False)
+        )
     except ValueError as exc:
         raise Validation("QUICK_TRACE_SCOPE_REJECTED") from exc
 
@@ -271,11 +274,12 @@ def _preflight(session, traces, payload):
     bounded_core_execution_policy(ids)
     from agentlens.web.routes.dataset import _validate_dataset_spec
 
-    spec = _validate_dataset_spec(payload["dataset_spec"], DatasetType.SIGNOZ)
+    spec = _validate_dataset_spec(
+        payload["dataset_spec"], DatasetType.SIGNOZ, storage=getattr(traces, "storage", None)
+    )
     if spec.get("space_filter") != payload["space_uuid"]:
         raise Validation("QUICK_TRACE_SCOPE_REJECTED")
-    rows = traces.read_explicit_trace_rows(spec, ids, for_diagnosis_input=True)
-    _validate_input_traces(rows, ids)
+    _validate_input_traces(traces, spec, ids)
     spec["trace_selection"] = {"mode": "explicit", "trace_ids": list(ids)}
     # Exact-ID queries deliberately do not inherit the old relative two-minute window.
     spec["query"] = {**spec["query"], "where": "", "limit": 10, "time_offset": "0s"}
@@ -470,9 +474,7 @@ def validate_plan_current(session, traces, plan, deletion: NativeTraceDeletion |
     _check_native_plan(plan, deletion)
     validate_plan_shape(session, plan)
     _plan_policy(plan)
-    _validate_input_traces(
-        traces.read_explicit_trace_rows(plan["dataset_spec"], ids, for_diagnosis_input=True), ids
-    )
+    _validate_input_traces(traces, plan["dataset_spec"], ids)
     if plan.get("snapshot"):
         restore_execution_snapshot(plan["snapshot"])
         for entry in plan["snapshot"]["diagnosers"]:
