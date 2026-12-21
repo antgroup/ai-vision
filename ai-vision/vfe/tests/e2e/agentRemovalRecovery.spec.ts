@@ -315,16 +315,12 @@ test("checking a restored Agent ends read-only and ignores a second click", asyn
     checkBox!.x + checkBox!.width / 2,
     checkBox!.y + checkBox!.height / 2
   )
-  await page.waitForTimeout(200)
+  // The second click may hit Close. The dialog stays visible during its exit animation.
+  if (await close.isVisible()) await close.click()
+  await expect(dialog).toBeHidden()
   expect(state.agentRemovalAttempts).toBe(1)
   expect(state.agentRemovalStatusReads).toBe(1)
   await expect(card).toBeVisible()
-
-  if (await dialog.isVisible()) {
-    await expect(close).toBeVisible()
-    await close.click()
-  }
-  await expect(dialog).toBeHidden()
 
   await card
     .getByRole("button", { name: text("agentAccess.removeAgent") })

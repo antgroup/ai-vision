@@ -38,7 +38,7 @@
     "test:specialist-diagnosis": "node --experimental-strip-types --test tests/specialistDiagnosisDom.test.ts",
     "test:cli-onboarding": "node --experimental-strip-types --test tests/cliOnboarding.test.ts",
     "test:decision": "node --experimental-strip-types --test tests/decision.test.ts tests/spanUsage.test.ts tests/spanTreeDom.test.ts tests/nativeGraph.test.ts",
-    "test:mcp": "node --experimental-strip-types --test tests/mcpConfigImport.test.ts tests/mcpRegistryImport.test.ts tests/mcpDom.test.ts tests/memoryDisplay.test.ts && node --experimental-strip-types --test tests/nativeMemory.test.ts",
+    "test:mcp": "node --experimental-strip-types --test tests/mcpConfigImport.test.ts tests/mcpRegistryImport.test.ts tests/mcpDom.test.ts tests/memoryDisplay.test.ts tests/memoryResult.test.ts && node --experimental-strip-types --test tests/nativeMemory.test.ts",
     "test:skill": "node --experimental-strip-types --test tests/skillDisplay.test.ts tests/skillConfigImport.test.ts tests/skillImportDom.test.ts tests/skillUiCompliance.test.ts tests/skillApi.test.ts tests/skillTopic.test.ts tests/skillDefinitionDom.test.ts",
     "test:platform-contract": "node --experimental-strip-types --test tests/platformAssertions.test.ts",
     "test:e2e": "npm run build:fixture && playwright test",
