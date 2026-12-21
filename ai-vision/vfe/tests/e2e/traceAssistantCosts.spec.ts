@@ -663,6 +663,18 @@ for (const pricing of [true, false]) {
   }
 }
 
+async function mockCalendarMetrics(page: Page, queries: URLSearchParams[]) {
+  await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params)
+    const data = metrics(true, reported)
+    data.meta.from = Number(params.get("from"))
+    data.meta.to = Number(params.get("to"))
+    data.timeseries[0].timestamp = new Date(data.meta.from).toISOString()
+    return route.fulfill({ json: { code: 0, data } })
+  })
+}
+
 for (const [question, includeCost] of [
   ...chargeQuestions.map((q) => [q, true] as const),
   [tokenQuestions[0], false] as const,
@@ -680,15 +692,7 @@ for (const [question, includeCost] of [
       asks.push(route.request().url())
       return route.abort()
     })
-    await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
-      const params = new URL(route.request().url()).searchParams
-      queries.push(params)
-      const data = metrics(true, reported)
-      data.meta.from = Number(params.get("from"))
-      data.meta.to = Number(params.get("to"))
-      data.timeseries[0].timestamp = new Date(data.meta.from).toISOString()
-      return route.fulfill({ json: { code: 0, data } })
-    })
+    await mockCalendarMetrics(page, queries)
 
     const field = panel.locator("textarea")
     await field.fill("11月" + question)
@@ -805,6 +809,32 @@ test("local bill questions with excerpt consent use trace pricing and restart th
   )
   expect(fixture.unexpected).toEqual([])
 })
+
+for (const action of ["Use current range", "Apply and query"]) {
+  test(`${action} leaves a newer range draft out of the cost conversation`, async ({
+    page,
+  }) => {
+    const { panel, open: cost, queries } = await setup(page)
+    const period = panel.getByTestId("ask-period")
+    const input = panel.getByTestId("aggregate-input")
+    await period.click()
+    await input.fill("How much did we spend in November 2026?")
+    await input.press("Enter")
+    const preview = panel.getByTestId("assistant-range")
+    await expect(preview).toBeVisible()
+    const draft = "Which model used the most tokens?"
+    await input.fill(draft)
+    await mockCalendarMetrics(page, queries)
+    await preview.getByRole("button", { name: action }).click()
+    await expect(cost).toHaveAttribute("aria-pressed", "true")
+    await expect(panel.getByTestId("aggregate-answer")).toContainText(
+      "USD 1.25"
+    )
+    await expect(input).toHaveValue("")
+    await period.click()
+    await expect(input).toHaveValue(draft)
+  })
+}
 
 test("a pending month accepts a model follow-up before looking up the new groups", async ({
   page,

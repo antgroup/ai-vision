@@ -536,6 +536,42 @@ test("background refresh during execution inspection retains only the unsent agg
   expect(JSON.stringify(reports())).not.toContain(draft)
 })
 
+for (const origin of ["page-scope", "ask-period"]) {
+  test(`using the current range preserves a newer draft on ${origin}`, async ({
+    page,
+  }, info) => {
+    const { panel, open, queries, checkRequests } = await openAssistant(page)
+    if (origin === "ask-period") await open.click()
+    const input = panel.locator("textarea:visible")
+    const preview = panel.getByTestId("assistant-range")
+    const question = "Error rate in November 2026?"
+    const draft = "Which model used the most tokens?"
+    await input.fill(question)
+    await input.press("Enter")
+    await expect(preview).toBeVisible()
+    await expect(input).toHaveValue("")
+    await input.fill(draft)
+    await preview.getByRole("button", { name: "Use current range" }).click()
+    await expect(preview).toHaveCount(0)
+    await expect(panel.getByTestId("aggregate-answer")).toContainText("25%")
+    const turn = panel.getByTestId("aggregate-turn")
+    await expect(turn).toHaveCount(1)
+    await expect(turn).toContainText(question)
+    await expect(turn).toContainText("Use current range")
+    if (origin === "page-scope") {
+      await expect(input).toHaveValue("")
+      await panel.getByTestId("page-scope").click()
+    }
+    await panel.screenshot({
+      path: info.outputPath(`current-range-${origin}.png`),
+      animations: "disabled",
+    })
+    await expect(input).toHaveValue(draft)
+    expect(queries).toHaveLength(2)
+    checkRequests()
+  })
+}
+
 test("calendar confirmation preserves the list filters and resumes the question only once", async ({
   page,
 }) => {
@@ -699,7 +735,7 @@ async function calendarAssistant(
       json: { code: 0, data: empty ? emptyMetrics(data) : data },
     })
   })
-  async function confirm(question: string, month: number) {
+  async function confirm(question: string, month: number, draft?: string) {
     const before = page.url()
     const calls = queries.length
     const reads = lists.length
@@ -707,6 +743,7 @@ async function calendarAssistant(
     await input.fill(question)
     await input.press("Enter")
     await expect(preview).toContainText(question)
+    if (draft) await input.fill(draft)
     expect(page.url()).toBe(before)
     expect(queries).toHaveLength(calls)
     expect(lists).toHaveLength(reads)
@@ -740,6 +777,21 @@ async function calendarAssistant(
     november,
   }
 }
+
+test("applying a new range answers only the preview and keeps the next draft", async ({
+  page,
+}) => {
+  const { panel, input, confirm, november, answer } = await calendarAssistant(
+    page,
+    80
+  )
+  await panel.getByTestId("ask-period").click()
+  await expect(panel.getByTestId("window-result")).toBeVisible()
+  const draft = "How many traces matched?"
+  await confirm("Error rate in November 2026?", november, draft)
+  await expect(answer).toContainText("25%")
+  await expect(input).toHaveValue(draft)
+})
 
 for (const previousCount of [80, 0]) {
   test(`month-only follow-up preserves error rate after empty September with ${previousCount} prior traces`, async ({

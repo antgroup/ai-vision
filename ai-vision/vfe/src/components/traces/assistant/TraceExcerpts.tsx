@@ -3,6 +3,7 @@ import { Paperclip, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
+  PopoverAnchor,
   PopoverTrigger,
   PopoverContent,
 } from "@/components/ui/popover"
@@ -51,11 +52,17 @@ export function TraceExcerpts({
               : t("traceAssistant.attach")}
           </Button>
         </PopoverTrigger>
+        {/* Keep the picker above the editor even when the toolbar wraps. */}
+        <PopoverAnchor
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+        />
         <PopoverContent
           aria-label={t("traceAssistant.attach")}
           side="top"
-          align="start"
-          className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-[min(25rem,calc(100vw-2rem))] gap-3 overflow-auto rounded-xl"
+          align="center"
+          sideOffset={8}
+          className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-[min(25rem,var(--radix-popover-trigger-width))] gap-3 overflow-auto rounded-xl"
         >
           <p className="text-xs text-muted-foreground">
             {t("traceAssistant.review")}

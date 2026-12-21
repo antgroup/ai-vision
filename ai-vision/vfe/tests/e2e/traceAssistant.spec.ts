@@ -323,6 +323,8 @@ test("model follow-ups link citations and only share approved excerpts once", as
     })
     .check()
   await composer.click()
+  await expect(composer).toBeFocused()
+  await expect(panel.getByTestId("remove-excerpt-input")).toBeVisible()
   await composer.fill("What did the user ask?")
   await composer.press("Enter")
   await expect(panel).toContainText("Trace input says Find the issue.")

@@ -337,6 +337,12 @@ function AssistantSession({
         resume={delivered ? transfer.query : undefined}
         clearTransfer={clearTransfer}
         onValidated={(question, empty) => {
+          // An inactive editor's draft now belongs to this snapshot only.
+          if (
+            transfer?.query === question &&
+            aggregateDraft?.scope !== transfer.query.tab
+          )
+            setAggregateDraft(undefined)
           setTransfer((current) =>
             current?.query === question
               ? { ...current, empty, query: empty ? current.query : undefined }
@@ -421,7 +427,7 @@ function Conversation({
   const [view, setView] = useState<"page" | "window" | "cost">(
     resume?.tab ?? aggregateDraft?.scope ?? "page"
   )
-  const [restored, setRestored] = useState(!!aggregateDraft)
+  const [restored, setRestored] = useState(!!aggregateDraft && !resume)
   const [aggregateQuestion, setAggregateQuestion] = useState<
     AggregateQuestion | undefined
   >(resume)
@@ -437,7 +443,13 @@ function Conversation({
     useState<AggregateSession<WindowAnalysis>>()
   const [costSession, setCostSession] =
     useState<AggregateSession<CostAnalysis>>()
-  const [drafts, setDrafts] = useState({ window: "", cost: "" })
+  // A confirmed date change may route the answer to a different tab.
+  // Keep the unsent text in the editor where it was typed.
+  const [drafts, setDrafts] = useState({
+    window: aggregateDraft?.scope === "window" ? aggregateDraft.text : "",
+    cost: aggregateDraft?.scope === "cost" ? aggregateDraft.text : "",
+  })
+  const activeDraft = aggregateDraft?.scope === view ? aggregateDraft.text : ""
   const [rangeNotice, setRangeNotice] = useState<
     "unavailable" | "askRange" | "askMetric"
   >()
@@ -561,27 +573,39 @@ function Conversation({
 
   // Only the active unsent aggregate draft may cross a list refresh. Other
   // drafts and validated answers live inside this keyed evidence snapshot.
-  function selectView(tab: typeof view, initial?: AggregateQuestion) {
+  function selectView(
+    tab: typeof view,
+    entry?: { source: "composer" | "preview"; question: AggregateQuestion }
+  ) {
+    // The preview consumed its question when it opened. Any text now in
+    // the editor is a separate draft, even when the target tab is unchanged.
+    const submitted = entry?.source === "composer"
+    if (entry) {
+      setExcerpts({})
+      setNotice(undefined)
+    }
+    if (submitted && view === "page") setDraft({ text: "" })
     setPreviewRange(undefined)
     setRangeNotice(undefined)
     setRestored(false)
     if (view !== "page" && tab !== view) {
-      setDrafts({
-        ...drafts,
-        [view]: initial ? "" : (aggregateDraft?.text ?? ""),
-      })
+      setDrafts({ ...drafts, [view]: submitted ? "" : activeDraft })
       // A confirmed request with no matches must revalidate on return.
       if (view === "window" && windowSession?.turns.at(-1)?.unanswered)
         setWindowSession(undefined)
       if (view === "cost" && costSession?.turns.at(-1)?.unanswered)
         setCostSession(undefined)
     }
-    setAggregateDraft(
-      tab !== "page" && tab !== view && drafts[tab]
-        ? { scope: tab, text: drafts[tab] }
-        : undefined
+    if (tab !== view || submitted) {
+      setAggregateDraft(
+        tab !== "page" && tab !== view && drafts[tab]
+          ? { scope: tab, text: drafts[tab] }
+          : undefined
+      )
+    }
+    setAggregateQuestion(
+      entry?.question ?? (tab === resume?.tab ? resume : undefined)
     )
-    setAggregateQuestion(initial ?? (tab === resume?.tab ? resume : undefined))
     setView(tab)
   }
 
@@ -590,10 +614,7 @@ function Conversation({
     text: string,
     context?: AggregateReply
   ) {
-    setExcerpts({})
-    setNotice(undefined)
-    selectView(tab, { text, context })
-    if (view === "page") setDraft({ text: "" })
+    selectView(tab, { source: "composer", question: { text, context } })
   }
 
   function checkQuestion(
@@ -705,6 +726,7 @@ function Conversation({
         })
         setRangeNotice(undefined)
         if (view === "page") setDraft({ text: "" })
+        else if (restored) setAggregateDraft()
         return true
       }
     }
@@ -936,7 +958,7 @@ function Conversation({
   }
   const controls = {
     startQuestion,
-    draft: aggregateDraft?.text ?? "",
+    draft: activeDraft,
     setDraft: (text: string) =>
       setAggregateDraft(
         text && view !== "page" ? { scope: view, text } : undefined
@@ -1096,14 +1118,22 @@ function Conversation({
             !previewRange.canUseCurrent
               ? undefined
               : () => {
-                  const { tab, text, context } = previewRange.query
+                  const { query, display } = previewRange
                   setQueryId((id) => id + 1)
-                  openAggregate(tab, text, context)
+                  selectView(query.tab, {
+                    source: "preview",
+                    question: {
+                      ...query,
+                      confirmedText: [
+                        display,
+                        t("traceAssistant.clarify.current"),
+                      ].join("\n"),
+                    },
+                  })
                 }
           }
           onChoose={(target) => {
             setPreviewRange(undefined)
-            setAggregateDraft()
             const { query, display, alternative } = previewRange
             transfer(
               { ...query, confirmedText: alternative ? query.text : display },
@@ -1384,7 +1414,7 @@ function Conversation({
               {t("traceAssistant.setup")}
             </Link>
           )}
-          <div className="rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <div className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
             <textarea
               ref={input}
               disabled={!rows.length}
