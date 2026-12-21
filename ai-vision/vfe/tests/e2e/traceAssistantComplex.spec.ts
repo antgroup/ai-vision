@@ -682,9 +682,13 @@ test("model answers without an analysis plan retain measured tool citations on r
       return route.fulfill({ status: 503, json: { code: 503 } })
     }
   )
-  await ask("Compare tool latency in a chart")
+  const question = "Compare tool latency in a chart"
+  await ask(question)
   const cited = panel.getByTestId("ava-plot-column").nth(1)
   await expect(cited.locator("canvas")).toBeVisible()
+  await expect(panel.getByRole("log").getByText(question)).toBeInViewport({
+    ratio: 1,
+  })
   await expect(cited.getByRole("listitem")).toHaveText([
     /\[4\].*github.search.*2/,
     /\[5\].*ordinary-tool.*100/,
@@ -749,6 +753,107 @@ test("clearing the conversation cancels a pending chart recommendation", async (
   await expect(panel.getByRole("log", { includeHidden: true })).toBeEmpty()
   await expect(panel.getByTestId("ava-recommended-chart")).toHaveCount(0)
   expect(prompts.length).toBeLessThan(2)
+})
+
+test("a short pane starts at the new answer and charts follow split resizing across history", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 680 })
+  const answer = "工具调用 [4] 比 [5] 多耗时 1.9 秒。"
+  const { ask, panel, detail, connection } = await openAssistant(
+    page,
+    trace.spans,
+    answer
+  )
+  await ask("哪些出现了错误？")
+  await expect(panel.getByTestId("trace-evidence")).toBeVisible()
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  const prompts = await recommend(page, "column", [2000, 100])
+  const question = "用图表对比工具调用耗时"
+  await ask(question)
+  const log = panel.getByRole("log")
+  const chart = log.getByTestId("ava-recommended-chart")
+  const host = chart.getByTestId("ava-plot-host")
+  await expect(host.locator("canvas")).toBeVisible()
+  await expect(log.getByText(question)).toBeInViewport({ ratio: 1 })
+  await expect(log.getByText(answer)).toBeInViewport({ ratio: 1 })
+
+  // Resize the split without changing the window size, then resize it again
+  // while the answer is hidden behind history.
+  const split = detail.locator("[data-trace-detail-resize]")
+  const width = () => host.evaluate((el) => el.clientWidth)
+  const fits = () =>
+    host.evaluate((el) => {
+      const canvas = el.querySelector("canvas")
+      return (
+        canvas?.clientWidth === el.clientWidth &&
+        canvas.clientHeight === el.clientHeight
+      )
+    })
+  const initial = await width()
+  await split.press("End")
+  await expect.poll(width).toBeLessThan(initial)
+  await expect.poll(fits).toBe(true)
+  const history = panel.getByTestId("question-history-open")
+  await history.click()
+  await expect(host).toBeHidden()
+  await split.press("Home")
+  await history.click()
+  await expect.poll(width).toBe(initial)
+  await expect.poll(fits).toBe(true)
+  await expect(chart.getByRole("listitem")).toHaveText([
+    /\[4\].*github.search.*2/,
+    /\[5\].*ordinary-tool.*100/,
+  ])
+  expect(prompts).toHaveLength(2)
+})
+
+test("only a long answer offers a jump to its evidence without losing a draft", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 680 })
+  const answer = [
+    "github.search [4] 耗时 2 秒，是 ordinary-tool [5] 的 20 倍。前者报错，后者成功。",
+    "调用顺序",
+    "轨迹开始 400 毫秒后，github.search 开始执行。它在第 2.4 秒结束，随后 ordinary-tool 在第 2.5 秒开始，100 毫秒后返回。",
+    "耗时分布",
+    "整条轨迹持续 6 秒。github.search 占总时长的三分之一。两次工具调用之间相隔 100 毫秒，没有重叠。",
+    "排查建议",
+    "先打开 github.search 的记录查看错误信息。两次调用使用了不同工具，不能据此认定第二次调用是对第一个错误的重试。",
+  ].join("\n\n")
+  const { ask, panel, connection, requests } = await openAssistant(
+    page,
+    trace.spans,
+    answer
+  )
+  const jump = panel.getByRole("button", {
+    name: uiText("zh-CN", "traceAssistant.jumpToBottom"),
+  })
+  await ask("哪些出现了错误？")
+  await expect(panel.getByTestId("trace-evidence")).toBeVisible()
+  await expect(jump).toBeHidden()
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  await recommend(page, "column", [2000, 100])
+  const question = "用图表对比工具调用耗时，并说明执行顺序和排查建议"
+  await ask(question)
+  await expect(
+    panel.getByTestId("ava-plot-column").locator("canvas")
+  ).toBeVisible()
+  await expect(jump).toBeInViewport()
+  await expect(panel.getByRole("log").getByText(question)).toBeInViewport()
+  await panel.screenshot({
+    path: info.outputPath("jump-to-bottom.png"),
+    animations: "disabled",
+  })
+  const draft = "这次错误后来恢复了吗？"
+  const input = panel.locator("textarea")
+  await input.fill(draft)
+  await jump.press("Enter")
+  await expect(panel.getByTestId("trace-evidence").last()).toBeInViewport()
+  await expect(jump).toBeHidden()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue(draft)
+  expect(requests).toHaveLength(1)
 })
 
 test("local call filters expand, refine and open original calls without loading attachments", async ({

@@ -68,19 +68,6 @@ export function QuestionHistory({
           <h3 className="mr-auto text-sm font-semibold">
             {t("traceAssistant.journal.title")}
           </h3>
-          {panel && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              className="text-muted-foreground"
-              data-testid="assistant-history-traces"
-              onClick={() => panel.open()}
-            >
-              <Activity />
-              {t("assistantTraces.history")}
-            </Button>
-          )}
           {!saved && !!runs.length && (
             <Button
               size="xs"
@@ -92,6 +79,25 @@ export function QuestionHistory({
             </Button>
           )}
         </div>
+        {panel && (
+          <button
+            type="button"
+            className="flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-xs hover:bg-muted focus-visible:outline-ring"
+            data-testid="assistant-history-traces"
+            onClick={() => panel.open()}
+          >
+            <Activity className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="block font-medium">
+                {t("assistantTraces.history")}
+              </span>
+              <span className="block text-muted-foreground">
+                {t("assistantTraces.historyHint")}
+              </span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        )}
         {savedPath && (
           <div className="flex gap-1 rounded-lg bg-muted p-1">
             {[false, true].map((value) => (

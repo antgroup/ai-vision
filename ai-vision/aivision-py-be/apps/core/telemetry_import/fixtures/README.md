@@ -31,3 +31,36 @@ uv run python -m apps.core.telemetry_import.fixtures.langfuse_v3_sample seed \
   --public-key pk-lf-example \
   --secret-key sk-lf-example
 ```
+
+## Live Collector and SigNoz validation
+
+Run from `ai-vision/aivision-py-be` against a disposable Space and Agent with a working SigNoz trace data source. The harness serves synthetic Langfuse data locally. It creates real jobs and telemetry that remain on the target. Use an account with import management and trace read permissions. Supply the local account email as `--username`. Deployments with Bearer authentication can use `--auth-token "$JWT"` instead of the email and password pair. The bundled backend uses session cookies and CSRF.
+
+Enable `AIVISION_TELEMETRY_IMPORT_ENABLED=true` with one backend replica, the embedded worker and a writable wake path. Configure `AIVISION_NATIVE_TRACE_HISTORY_START` at or before `2026-11-10T00:00:00Z`. Allow the advertised source on the backend, for example `AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=http://host.docker.internal`. The hostname must resolve from the backend container. A host-only rule accepts the ephemeral port. To restrict the rule to one port, include it and pass the matching `--port`. Restrict access to the fixture server to your test network.
+
+For Docker Compose with seekdb or OceanBase CE, set the variables below to the published addresses and test credentials. The optional live probe uses the full Collector OTLP/HTTP traces URL and an ingest token for the same Agent, valid for the entire run. For the cancellation check, set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` for the backend database. The defaults are `127.0.0.1:2881`, database `aivision`, user `root`, and an empty password. The check runs a scoped SELECT that returns whether the cancelled job's encrypted credentials field is empty. A user with read-only access to the two queried tables is sufficient.
+
+```bash
+uv run python -m apps.core.telemetry_import.fixtures.live_validation \
+  --base-url http://127.0.0.1:5174 --space-uuid "$SPACE_UUID" --agent-uuid "$AGENT_UUID" \
+  --username "$EMAIL" --password "$PASSWORD" \
+  --bind-host 0.0.0.0 --advertise-host host.docker.internal \
+  --otlp-url http://127.0.0.1:4318/v1/traces --ingest-token "$INGEST_TOKEN" \
+  --live-rps 1 --scale 10 --out /tmp/telemetry-compose
+```
+
+For a source-built All-in-One image, run the harness within the container so the backend can reach the loopback fixture and the harness can reach the seekdb socket. Set `AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=http://127.0.0.1` in the deployment. The command below writes to the mounted data directory.
+
+```bash
+docker exec -w /opt/aivision/backend -e DB_HOST=/run/aivision/seekdb.sock \
+  "$AIO_CONTAINER" .venv/bin/python -m apps.core.telemetry_import.fixtures.live_validation \
+  --base-url http://127.0.0.1:5174 --space-uuid "$SPACE_UUID" --agent-uuid "$AGENT_UUID" \
+  --username "$EMAIL" --password "$PASSWORD" \
+  --out /data/telemetry-aio
+```
+
+- With a shared network namespace, omit both host flags and allow `http://127.0.0.1`. To include the live probe inside All-in-One, add `--otlp-url http://127.0.0.1:4318/v1/traces --ingest-token "$INGEST_TOKEN"`. Use the HTTPS application URL if the deployment uses Secure session cookies. A fresh source origin or Agent keeps the first run isolated. Reusing a fixed origin and Agent can make the initial job a replay.
+- For Agent-specific routing, pass `--agent-product` and set `--agent-product-filter` to the SigNoz data source's configured filter for live spans. The Agent type and filter can differ.
+- Each scale unit covers eight traces on November 10, 2026 UTC, including seven deliveries, 12 spans, 11,600 known tokens, one missing-usage generation, one zero-observation error and two eligible scores. Replay requires seven unchanged deliveries per unit. Increase `--timeout-seconds` for larger jobs.
+- The separate control project delays observation requests by `--delay-seconds` (default 1). The `cancel` check exercises fetch-stage cancellation and verifies frozen progress, HTTP 409 on `resume` and `retry-failed`, and credential erasure in the database. In-flight write cancellation is covered by the [worker unit tests](../../tests/test_telemetry_import_worker.py). Use `--skip-control-checks` to omit the control jobs and database check.
+- The command prints sanitized JSON and exits zero only if all enabled checks pass. `--out` adds `report.json` and `report.md`. With live probes, the report includes every accepted ID, send time, first observed latency and missing IDs after `--drain-seconds` (default 90). Polling resolution defaults to 0.5 seconds.

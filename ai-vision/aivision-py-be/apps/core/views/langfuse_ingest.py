@@ -86,11 +86,17 @@ _OI_TOKEN_TOTAL = "llm.token_count.total"
 _GENERATION_TYPES = frozenset({"generation", "embedding"})
 _TOOL_TYPE = "tool"
 
-_USAGE_ALIASES = {
-    "gen_ai.usage.input_tokens": ("input", "prompt_tokens"),
-    "gen_ai.usage.output_tokens": ("output", "completion_tokens"),
-    "gen_ai.usage.total_tokens": ("total",),
+# Langfuse native span keys and provenance are a wire contract. The order of
+# accepted aliases in STANDARD can change independently for other producers.
+_LANGFUSE_USAGE_KEYS = {
+    "input": "gen_ai.usage.input_tokens",
+    "output": "gen_ai.usage.output_tokens",
+    "total": "gen_ai.usage.total_tokens",
+    "cacheReadInput": "gen_ai.usage.cache_read.input_tokens",
+    "cacheWriteInput": "gen_ai.usage.cache_creation.input_tokens",
+    "reasoning": "gen_ai.usage.reasoning.output_tokens",
 }
+_OTLP_USAGE_KEYS = {field: names[0] for field, names in STANDARD.items()}
 
 # openinference token 用量 → gen_ai.usage.*（后端 usage 只读 gen_ai.usage.*，此处补齐）
 _OI_TOKEN_USAGE_MAP = {
@@ -620,13 +626,15 @@ def _set_missing_attribute(attributes, key, *, source, **value):
 
 def _normalize_token_usage(span):
     """Promote the shared inclusive usage contract without changing raw usage."""
-    usage = normalize_usage(_attribute_values(span.attributes))
-    for field, targets in STANDARD.items():
+    attributes = _attribute_values(span.attributes)
+    usage = normalize_usage(attributes)
+    keys = _LANGFUSE_USAGE_KEYS if _USAGE_ATTRIBUTE in attributes else _OTLP_USAGE_KEYS
+    for field, target in keys.items():
         value = usage[field]
         if value is not None:
             _set_missing_attribute(
                 span.attributes,
-                targets[0],
+                target,
                 source=usage["source"].get(field, "derived"),
                 int_value=value,
             )

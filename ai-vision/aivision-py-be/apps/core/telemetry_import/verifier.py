@@ -399,6 +399,7 @@ class SignozTelemetryImportVerifier:
         previous_bounds_ns: tuple[int, int] | None = None,
         check_full_inventory: bool = False,
         inventory_bounds_ns: tuple[int, int] | None = None,
+        read_target_last: bool = False,
         on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         """Prove post-write that every expected Span was stored by this job.
@@ -407,6 +408,9 @@ class SignozTelemetryImportVerifier:
         collector-stamped `aivision.ingest.key_id == job_key_id` on EVERY
         expected span, and exact canonical per-Span digests + root/session/usage
         invariants.
+
+        With full inventory enabled, `read_target_last` keeps target evidence
+        recent for retry decisions after a potentially slow outside-window scan.
         """
         if not isinstance(job_key_id, str) or not job_key_id.strip():
             raise ValueError("job_key_id must be a non-empty string")
@@ -419,6 +423,7 @@ class SignozTelemetryImportVerifier:
             previous_bounds_ns=previous_bounds_ns,
             check_full_inventory=check_full_inventory,
             inventory_bounds_ns=inventory_bounds_ns,
+            read_target_last=read_target_last,
             on_step=on_step,
         )
 
@@ -433,6 +438,7 @@ class SignozTelemetryImportVerifier:
         previous_bounds_ns: tuple[int, int] | None,
         check_full_inventory: bool,
         inventory_bounds_ns: tuple[int, int] | None = None,
+        read_target_last: bool = False,
         on_step: Callable[[], None] | None = None,
     ) -> VerificationResult:
         if not expectation.expected_span_ids:
@@ -450,13 +456,23 @@ class SignozTelemetryImportVerifier:
 
         try:
             with query_memory_scope(max_bytes=self._max_query_bytes):
-                merged_spans, fingerprints = self._fetch_detail_slices(
-                    space=space,
-                    agent=agent,
-                    trace_id=expectation.mapped_trace_id,
-                    slices=detail_slices,
-                    on_step=on_step,
-                )
+                merged_spans: dict[str, dict[str, Any]] = {}
+                fingerprints: dict[str, str] = {}
+
+                def fetch_target() -> None:
+                    self._fetch_detail_slices(
+                        space=space,
+                        agent=agent,
+                        trace_id=expectation.mapped_trace_id,
+                        slices=detail_slices,
+                        merged_spans=merged_spans,
+                        fingerprints=fingerprints,
+                        on_step=on_step,
+                    )
+
+                target_last = read_target_last and check_full_inventory
+                if not target_last:
+                    fetch_target()
 
                 if check_full_inventory:
                     horizon_ms = _resolve_history_horizon_ms(
@@ -477,6 +493,8 @@ class SignozTelemetryImportVerifier:
                         fingerprints=fingerprints,
                         on_step=on_step,
                     )
+                if target_last:
+                    fetch_target()
         except _InconclusiveReadError as exc:
             return VerificationResult(
                 delivery_state="delivery_uncertain",
@@ -705,10 +723,10 @@ class SignozTelemetryImportVerifier:
         agent: Any,
         trace_id: str,
         slices: Sequence[tuple[int, int]],
+        merged_spans: dict[str, dict[str, Any]],
+        fingerprints: dict[str, str],
         on_step: Callable[[], None] | None = None,
-    ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-        merged_spans: dict[str, dict[str, Any]] = {}
-        fingerprints: dict[str, str] = {}
+    ) -> None:
         for from_ms, to_ms in slices:
             if on_step is not None:
                 on_step()
@@ -720,7 +738,6 @@ class SignozTelemetryImportVerifier:
                 to_ms=to_ms,
             )
             self._merge_slice_spans(slice_spans, merged_spans, fingerprints)
-        return merged_spans, fingerprints
 
     def _count_slice_spans(
         self,

@@ -511,6 +511,59 @@ class JobFixtures:
 
 @job_settings
 class WorkerTests(JobFixtures, TestCase):
+    def test_optional_verifier_keywords_are_independently_supported(self):
+        result = VerificationResult(Delivery.VERIFIED)
+        engine = self.engine()
+        step = Mock()
+
+        def legacy(*, on_step):
+            on_step()
+            return result
+
+        def target_only(*, read_target_last):
+            self.assertTrue(read_target_last)
+            return result
+
+        for verifier in (legacy, target_only):
+            self.assertIs(
+                engine._call_verifier(
+                    self.job, verifier, on_step=step, read_target_last=True
+                ),
+                result,
+            )
+        step.assert_called_once()
+        flexible = Mock(return_value=result)
+        engine._call_verifier(self.job, flexible, on_step=step)
+        flexible.assert_called_once_with(on_step=step)
+        engine._call_verifier(self.job, flexible, on_step=step, read_target_last=True)
+        flexible.assert_called_with(on_step=step, read_target_last=True)
+
+        bounds = (1, 2)
+        engine = self.engine()
+
+        def inventory_only(*, inventory_bounds_ns):
+            self.assertEqual(inventory_bounds_ns, bounds)
+            return result
+
+        with patch.object(worker, "replay_inventory_bounds", return_value=bounds):
+            self.assertIs(
+                engine._call_verifier(
+                    self.job, inventory_only, on_step=step, read_target_last=True
+                ),
+                result,
+            )
+            engine._call_verifier(
+                self.job, flexible, on_step=step, read_target_last=True
+            )
+            flexible.assert_called_with(
+                on_step=step, read_target_last=True, inventory_bounds_ns=bounds
+            )
+            unsupported = engine._call_verifier(
+                self.job, target_only, on_step=step, read_target_last=True
+            )
+            self.assertEqual(unsupported.delivery_state, Delivery.DELIVERY_UNCERTAIN)
+            self.assertEqual(unsupported.evidence_gap, "full_inventory_unavailable")
+
     def test_defaults_to_the_production_verifier(self):
         self.assertIsInstance(
             worker.TelemetryImportWorker().verifier, SignozTelemetryImportVerifier
@@ -2313,7 +2366,9 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
 
         # Remove only the child and move the Trace timestamp into B's second stage.
         dataset.observations.pop()
-        dataset.traces[0]["timestamp"] = (start + timedelta(days=1, hours=1)).isoformat()
+        dataset.traces[0]["timestamp"] = (
+            start + timedelta(days=1, hours=1)
+        ).isoformat()
         initial_visible = deepcopy(provider.visible)
         for window_from, name in (
             (start, "span-0"),
@@ -2336,9 +2391,7 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
                     LangfuseImportAdapter(), provider=provider, now=self.wall_clock
                 )
                 replayed = self.job.traces.select_related("stage").get()
-                self.assertEqual(
-                    replayed.stage.stage_from, start + timedelta(days=1)
-                )
+                self.assertEqual(replayed.stage.stage_from, start + timedelta(days=1))
                 self.assertEqual(replayed.delivery_state, Delivery.VERIFY_MISMATCH)
                 self.assertEqual(replayed.error_category, "unexpected_span_ids")
                 self.assertIsNone(replayed.verified_at)
@@ -2403,9 +2456,7 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
         ):
             closed = transition_job(self.space, self.user, first.uuid, "close")
         current_time = (
-            closed.closed_at
-            + timedelta(days=31)
-            - timedelta(seconds=self.clock.now())
+            closed.closed_at + timedelta(days=31) - timedelta(seconds=self.clock.now())
         )
         self.assertTrue(worker.sweep_retention(now_fn()))
         first.refresh_from_db()
@@ -2593,9 +2644,7 @@ class SlowLangfuseWorkerTests(JobFixtures, TestCase):
 
         # Advance clocks to S + 61d 23h and prune both closed journals.
         current_time = (
-            origin
-            + timedelta(days=61, hours=23)
-            - timedelta(seconds=self.clock.now())
+            origin + timedelta(days=61, hours=23) - timedelta(seconds=self.clock.now())
         )
         self.assertTrue(worker.sweep_retention(now_fn()))
         self.assertTrue(worker.sweep_retention(now_fn()))
@@ -3165,7 +3214,10 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         base_report = deepcopy(first.report_summary["compact_report"])
 
         cases = [
-            ("batches_sent_nonzero", {"batch_audit": {**base_report["batch_audit"], "batches_sent": 1}}),
+            (
+                "batches_sent_nonzero",
+                {"batch_audit": {**base_report["batch_audit"], "batches_sent": 1}},
+            ),
             (
                 "fetched_pending_ambiguous",
                 {
@@ -3190,7 +3242,11 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             (
                 "already_present_nonzero",
                 {
-                    "counts": {**base_report["counts"], "already_present": 1, "non_success": 0},
+                    "counts": {
+                        **base_report["counts"],
+                        "already_present": 1,
+                        "non_success": 0,
+                    },
                     "delivery": {
                         **base_report["delivery"],
                         "trace_without_observations": 0,
@@ -3446,12 +3502,24 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.provider.count_fault = record_count
 
     @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="2021-01-01T00:00:00Z")
-    def assert_slow_inventory_rechecks_before_retry(self, *, fail_refetch):
-        start = timezone.now()
+    def assert_slow_inventory_rechecks_before_retry(
+        self, *, fail_refetch, visibility_delay=5
+    ):
+        # Pin both sides of the target to 70 + 2 outside windows of 31 days.
+        start = PRIMARY_WINDOW_FROM + timedelta(days=33)
+        self.job.window_from = PRIMARY_WINDOW_FROM + timedelta(days=1)
+        self.job.window_to = self.job.window_from + timedelta(days=1)
+        self.job.save(update_fields=["window_from", "window_to"])
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.verifier.time.time_ns",
+                return_value=int(start.timestamp()) * 1_000_000_000,
+            )
+        )
         events = []
         adapter = MultiSpanAdapter(count=1)
         fetch = adapter.fetch_and_build_trace
-        self.provider.visibility_delay = 5
+        self.provider.visibility_delay = visibility_delay
         self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
 
         def fetch_trace(*args, **kwargs):
@@ -3462,6 +3530,11 @@ class ProductionReadbackTests(JobFixtures, TestCase):
 
         def slow_count():
             events.append(("count", self.clock.now()))
+            self.job.refresh_from_db(fields=["lease_expires_at"])
+            self.assertEqual(
+                self.job.lease_expires_at,
+                start + timedelta(seconds=self.clock.now()) + worker.LEASE_DURATION,
+            )
             self.clock.sleep(2)
 
         def forward(upstream, payload, *args, **kwargs):
@@ -3475,7 +3548,9 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             adapter, "fetch_and_build_trace", side_effect=fetch_trace
         ) as source:
             self.run_job(
-                adapter, now=lambda: start + timedelta(seconds=self.clock.now())
+                adapter,
+                now=lambda: start + timedelta(seconds=self.clock.now()),
+                settling_timeout_seconds=90,
             )
         trace = self.assert_trace_report(Delivery.VERIFIED)
         self.assertEqual(trace.attempts, 1)
@@ -3491,20 +3566,114 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assertEqual(
             events[:4], [("fetch", 0), ("read", 0), ("write", 0), ("read", 0)]
         )
-        actions = [action for action, _ in events[4:]]
-        scan_size = actions.index("read")
         self.assertEqual(
-            actions, ["count"] * scan_size + ["read"] + ["count"] * scan_size
+            events[4:],
+            [("count", t) for t in range(0, 288, 2)] + [("read", 288)],
         )
-        second_read = events[4 + scan_size][1]
-        self.assertEqual(second_read, 2 * scan_size)
-        self.assertGreater(second_read, worker.LEASE_DURATION.total_seconds())
+
+    def test_final_inventory_reads_target_after_visibility_at_150_seconds(self):
+        self.assert_slow_inventory_rechecks_before_retry(
+            fail_refetch=False, visibility_delay=150
+        )
 
     def test_slow_inventory_rechecks_visible_write_before_retry(self):
         self.assert_slow_inventory_rechecks_before_retry(fail_refetch=False)
 
     def test_slow_inventory_rechecks_visible_write_before_source_failure(self):
         self.assert_slow_inventory_rechecks_before_retry(fail_refetch=True)
+
+    def assert_truncated_sleep_inventory(self, *, visibility_delay, early_wake=0.0):
+        self.job.window_from = PRIMARY_WINDOW_FROM
+        self.job.window_to = PRIMARY_WINDOW_FROM + timedelta(days=1)
+        self.job.save(update_fields=["window_from", "window_to"])
+        start = self.job.window_to
+        # Seven 31-day windows before the target and one short window after it.
+        history_start = PRIMARY_WINDOW_FROM - timedelta(days=7 * 31)
+        self.enterContext(
+            self.settings(AIVISION_NATIVE_TRACE_HISTORY_START=history_start.isoformat())
+        )
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.verifier.time.time_ns",
+                return_value=int(start.timestamp()) * 1_000_000_000,
+            )
+        )
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        adapter = MultiSpanAdapter(count=1)
+        self.writer.jitter = lambda *_: 1.0
+        engine = self.engine(
+            adapter,
+            provider=self.provider,
+            now=wall_clock,
+            settling_timeout_seconds=90.0,
+        )
+        events = []
+        self.provider.visibility_delay = visibility_delay
+        self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
+
+        def slow_count():
+            events.append(("count", self.clock.now()))
+            self.job.refresh_from_db(fields=["lease_owner", "lease_expires_at"])
+            self.assertTrue(self.job.lease_owner)
+            self.assertEqual(
+                self.job.lease_expires_at, wall_clock() + worker.LEASE_DURATION
+            )
+            self.clock.sleep(2)
+
+        def forward(upstream, payload, *args, **kwargs):
+            events.append(("write", self.clock.now()))
+            self.provider.store(payload)
+            self.provider.count_fault = slow_count
+            return response()
+
+        def sleep(delay):
+            if self.clock.now() + delay == 90.0:
+                delay -= early_wake
+            self.clock.sleep(delay)
+
+        engine.sleeper = sleep
+        self.forward.side_effect = forward
+        with patch.object(
+            adapter, "fetch_and_build_trace", wraps=adapter.fetch_and_build_trace
+        ) as source:
+            self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+
+        expected = [("read", 0), ("write", 0)]
+        for started_at in (0, 16.5, 33.5, 51.5, 71.5):
+            expected.append(("read", started_at))
+            expected.extend(
+                ("count", started_at + offset) for offset in range(0, 16, 2)
+            )
+        # Pass five ends at 87.5. The 8-second backoff is cut to 2.5 seconds.
+        final_started_at = 90.0 - early_wake
+        expected.extend(
+            ("count", final_started_at + offset) for offset in range(0, 16, 2)
+        )
+        expected.append(("read", final_started_at + 16))
+        self.assertEqual(events, expected)
+        source.assert_called_once()
+        self.forward.assert_called_once()
+        self.assertEqual(self.job.counters.get("trace_retries", 0), 0)
+        self.assertEqual(self.job.heartbeat_at, wall_clock())
+        self.assertEqual(self.job.lease_owner, "")
+
+    def test_truncated_sleep_reads_target_last_after_visibility_at_95_seconds(self):
+        self.assert_truncated_sleep_inventory(visibility_delay=95)
+        trace = self.assert_trace_report(Delivery.VERIFIED)
+        self.assertEqual(trace.attempts, 1)
+        self.assertIsNotNone(trace.verified_at)
+        self.assertEqual(self.job.state, State.COMPLETED)
+
+    @patch.object(worker, "MAX_RECEIPT_ATTEMPTS", 1)
+    def test_early_wake_after_truncated_sleep_reads_target_last_once(self):
+        self.assert_truncated_sleep_inventory(
+            visibility_delay=float("inf"), early_wake=0.25
+        )
+        self.assert_trace_report(Delivery.ABSENT_AFTER_WRITE, "absent_after_write")
 
     def test_full_inventory_recovery_renews_the_lease_across_windows(self):
         engine, events = self.setup_long_inventory()

@@ -24,26 +24,33 @@ const ChartCanvas = memo(
       let chart: GPTVis | undefined
       async function render(host: HTMLDivElement) {
         const { GPTVis } = await import("@antv/gpt-vis")
-        if (disposed) return
-        chart = new GPTVis({
-          container: host,
-          locale,
-          theme,
-        })
+        if (disposed || !host.clientWidth || !host.clientHeight) return
+        chart ??= new GPTVis({ container: host, locale, theme })
         chart.render({ ...config })
         setFailed(false)
       }
-      void render(container).catch(() => {
-        if (!disposed) setFailed(true)
+      // Window resize events miss split-pane changes and a hidden chart
+      // becoming visible again when the user leaves question history.
+      const observer = new ResizeObserver(() => {
+        void render(container).catch(() => {
+          if (!disposed) setFailed(true)
+        })
       })
+      observer.observe(container)
       return () => {
         disposed = true
+        observer.disconnect()
         chart?.destroy()
       }
     }, [config, theme, locale])
     return (
       <div className="relative min-w-0">
-        <div ref={ref} className="h-44 w-full" aria-hidden="true" />
+        <div
+          ref={ref}
+          data-testid="ava-plot-host"
+          className="h-44 w-full"
+          aria-hidden="true"
+        />
         {failed && (
           <p className="absolute inset-0 grid place-items-center bg-background text-muted-foreground">
             {t("traceAssistant.plots.unavailable")}

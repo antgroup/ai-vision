@@ -65,6 +65,8 @@ from django.conf import settings
 from django.core.management.base import CommandError
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "aivision_backend.settings")
+# CoreConfig.ready() checks the cache version. Keep this fixture off the host database.
+settings.DATABASES = {"default": {"ENGINE": "django.db.backends.dummy"}}
 django.setup()
 from apps.core.management.commands import serve_with_projector as supervisor
 
@@ -326,17 +328,18 @@ class SupervisorLifecycleTests(SimpleTestCase):
         self.process.communicate(timeout=5)
 
     def await_children(self, *roles):
+        roles = roles or ("api", "projector")
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            if all(self.events(role) for role in (roles or ("api", "projector"))):
+            if all(self.events(role) for role in roles):
                 return
             if self.process.poll() is not None:
                 self.fail(
-                    "Supervisor exited before both children started: "
+                    f"Supervisor exited before starting {', '.join(roles)}: "
                     + self.process.communicate()[0]
                 )
             time.sleep(0.01)
-        self.fail("Supervisor did not start both children")
+        self.fail(f"Supervisor did not start {', '.join(roles)}")
 
     def assert_children_reaped(self):
         for role in ("api", "projector", "recovery", "catalog", "importer"):
@@ -546,6 +549,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 for path in self.directory.glob("*.jsonl"):
                     path.unlink()
                 self.launch(**{role: "fail"})
+                self.await_children()
                 output, _ = self.process.communicate(timeout=3)
                 self.assertNotEqual(self.process.returncode, 0, output)
                 self.assertIn("stopped for supervised restart", output)
@@ -569,6 +573,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
 
     def test_spawn_failure_cleans_up_already_started_projector(self):
         self.launch(api="spawn-error")
+        self.await_children("projector")
         output, _ = self.process.communicate(timeout=3)
         self.assertNotEqual(self.process.returncode, 0, output)
         self.assertIn("fixture API spawn failed", output)

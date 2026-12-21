@@ -476,6 +476,28 @@ export function BadCaseListView({
     (!!selectedDatasetUuid && datasetQuery.isLoading) ||
     (includesUserSharedJob && userLoading && !ownerIdParam)
 
+  // Mounting JobSelector on a failed read would retry the same query on mount.
+  if (jobsQuery.isError) {
+    return (
+      <BadCaseQueryError
+        message={t("diagnose.badcase.jobsLoadFailed")}
+        onRetry={() => void jobsQuery.refetch()}
+      />
+    )
+  }
+
+  // A cold retry can pause offline without an error or a loading state.
+  if (jobsQuery.isPending && jobsQuery.isPaused) {
+    return (
+      <div
+        role="status"
+        className="px-4 py-16 text-center text-sm text-muted-foreground"
+      >
+        {t("diagnose.badcase.jobsWaitingForNetwork")}
+      </div>
+    )
+  }
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
@@ -680,7 +702,10 @@ export function BadCaseListView({
             </Button>
           </div>
         ) : recordsQuery.isError ? (
-          <BadCaseQueryError onRetry={() => void recordsQuery.refetch()} />
+          <BadCaseQueryError
+            message={t("diagnose.badcase.loadFailed")}
+            onRetry={() => void recordsQuery.refetch()}
+          />
         ) : isEmpty ? (
           <BadCaseEmptyState
             hasAnyFilter={hasAnyFilter}
@@ -774,15 +799,22 @@ export function BadCaseListView({
   )
 }
 
-function BadCaseQueryError({ onRetry }: { onRetry: () => void }) {
+function BadCaseQueryError({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry: () => void
+}) {
   const { t } = useTranslation()
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center gap-3 py-16 text-center"
+    >
       <CircleAlert className="size-7 text-destructive" />
-      <p className="text-sm text-muted-foreground">
-        {t("diagnose.badcase.loadFailed")}
-      </p>
+      <p className="text-sm text-muted-foreground">{message}</p>
       <Button variant="outline" size="sm" onClick={onRetry}>
         {t("common.retry")}
       </Button>

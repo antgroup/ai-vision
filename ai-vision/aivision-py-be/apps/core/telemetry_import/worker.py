@@ -1185,7 +1185,9 @@ class TelemetryImportWorker:
             )
             self._backoff(job, delay, "readback_backoffs")
 
-    def _call_verifier(self, job, query, *args, on_step, **kwargs):
+    def _call_verifier(
+        self, job, query, *args, on_step, read_target_last=False, **kwargs
+    ):
         # Closed jobs cannot acquire new writes. Reuse one bounded lookup across
         # this lease's pre-send checks, polls and retries, never across claims.
         key = (job.pk, job.lease_owner)
@@ -1210,15 +1212,28 @@ class TelemetryImportWorker:
         accepts_kwargs = any(
             param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
         )
+        keyword_parameters = {
+            name
+            for name, param in parameters.items()
+            if param.kind
+            in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            )
+        }
+        optional = {"on_step": on_step}
+        if read_target_last:
+            optional["read_target_last"] = True
         if self._inventory_bounds is not None:
-            if not accepts_kwargs and "inventory_bounds_ns" not in parameters:
+            if not accepts_kwargs and "inventory_bounds_ns" not in keyword_parameters:
                 return VerificationResult(
                     Delivery.DELIVERY_UNCERTAIN,
                     evidence_gap="full_inventory_unavailable",
                 )
             kwargs["inventory_bounds_ns"] = self._inventory_bounds
-        if "on_step" in parameters or accepts_kwargs:
-            kwargs["on_step"] = on_step
+        for name, value in optional.items():
+            if accepts_kwargs or name in keyword_parameters:
+                kwargs[name] = value
         result = query(*args, **kwargs)
         if result.evidence_gap:
             return replace(result, delivery_state=Delivery.DELIVERY_UNCERTAIN)
@@ -1259,7 +1274,7 @@ class TelemetryImportWorker:
                 )
         return False
 
-    def _readback(self, job, delivery, *, cancelling=False):
+    def _readback(self, job, delivery, *, cancelling=False, read_target_last=False):
         def on_step():
             if cancelling:
                 with self._checkpoint(job):
@@ -1280,6 +1295,7 @@ class TelemetryImportWorker:
                 part_span_ids=delivery.part_span_ids,
                 previous_bounds_ns=delivery.previous_bounds_ns,
                 check_full_inventory=delivery.check_full_inventory,
+                read_target_last=read_target_last,
                 on_step=on_step,
             )
         except TraceQueryServiceError as exc:
@@ -1316,9 +1332,11 @@ class TelemetryImportWorker:
     def _settle(self, job, delivery, reconciler):
         deadline = self.clock() + self.settling_timeout_seconds
         poll_attempt = capacity_attempt = 0
+        final_pass = False
         while True:
             read_started = self.clock()
-            result = self._readback(job, delivery)
+            is_final = final_pass or read_started >= deadline
+            result = self._readback(job, delivery, read_target_last=is_final)
             state = _verification_state(result)
             if state == Delivery.VERIFY_MISMATCH:
                 if (
@@ -1359,10 +1377,13 @@ class TelemetryImportWorker:
             remaining = deadline - self.clock()
             if remaining <= 0:
                 # The detail read can predate a slow outside-window scan. Confirm
-                # missing or stale spans once after the deadline before resending.
-                if state == Delivery.VERIFY_MISMATCH and read_started < deadline:
+                # missing or stale spans once more if the target was read first.
+                if state == Delivery.VERIFY_MISMATCH and not is_final:
+                    final_pass = True
                     continue
                 return result
+            if delay >= remaining:
+                final_pass = True
             self._sleep(job, min(delay, remaining), self.sleeper)
 
     def _reconcile(self, job, ctx, adapter, mapper, trace):

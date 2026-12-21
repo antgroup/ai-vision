@@ -10,6 +10,7 @@ import { localVersionObservation } from "./version.fixtures"
 
 type QualityPageOptions = {
   jobs?: JobDTO[]
+  jobsUnavailable?: () => boolean
   taskUuid?: string
   stats?: DiagnosisStatsResponse
   pointStats?: DiagnosisStatsResponse
@@ -129,6 +130,11 @@ export async function qualityPage(
     if (path.endsWith("/diagnose/datasets/dataset"))
       return ok({ uuid: "dataset", spec: {} })
     if (path.endsWith("/diagnose/jobs")) {
+      if (options.jobsUnavailable?.())
+        return route.fulfill({
+          status: 503,
+          json: { code: 503, message: "Diagnosis jobs unavailable" },
+        })
       const items = options.jobs ?? [
         {
           uuid: "job",
