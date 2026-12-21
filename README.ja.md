@@ -131,7 +131,7 @@ Ant AI Vision は、実際の実行から問題を調べ、修正後に似たタ
 
 <a id="langfuse-integration"></a>
 
-**Langfuse で計装済みなら。** 対応する SDK と既存の計装を使い、新しいトレースを Ant AI Vision に送れます。対応バージョン、収集設定、クエリの対応範囲は[接続ガイド](https://aivision.mintlify.site/ja/integrations/langfuse)にまとめています。過去データの移行は個別にご検討ください。
+**Langfuse で計装済みなら。** 対応する SDK と既存の計装を使い、新しいトレースを Ant AI Vision に送れます。対応バージョン、収集設定、クエリの対応範囲は[接続ガイド](https://aivision.mintlify.site/ja/integrations/langfuse)にまとめています。スペース管理者は、**スペース設定 → 履歴データのインポート**（`/settings/telemetry-import`）から、期間を指定してセルフホスト版 Langfuse v3 の履歴データをインポートできます。デプロイ時の設定（`AIVISION_TELEMETRY_IMPORT_ENABLED`）はデフォルトで無効です。
 
 <a id="self-hosting"></a>
 <a id="quick-start"></a>

@@ -2,12 +2,16 @@ import { writeClipboardText } from "@/lib/clipboard"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom"
-import { Check, Copy, KeyRound, Pencil, X } from "lucide-react"
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
+import { ArchiveRestore, Check, Copy, KeyRound, Pencil, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { api } from "@/lib/api"
 import { modelConnectionsPath } from "@/features/model-connections/navigation"
+import {
+  canManageTelemetryImport,
+  telemetryImportPath,
+} from "@/features/telemetry-import/navigation"
 import { cn } from "@/lib/utils"
 import { useSpace } from "@/contexts/SpaceContext"
 import { SpaceGuard } from "@/components/error/SpaceAgentGuard"
@@ -604,6 +608,32 @@ function SpaceSettingsPage() {
     </Card>
   )
 
+  const historicalImportCard =
+    settings &&
+    canManageTelemetryImport({
+      role: myRole,
+      permissions: settings.permissions,
+    }) && (
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="space-y-1">
+            <h3 className="flex items-center gap-2 font-medium">
+              <ArchiveRestore className="size-4" aria-hidden="true" />
+              {t("telemetryImport.title")}
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              {t("telemetryImport.settingsDescription")}
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link to={telemetryImportPath(spaceId)}>
+              {t("telemetryImport.settingsOpen")}
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
+    )
+
   // ── Business space: 3-layer layout ──
   const businessInfoContent = (
     <div className="space-y-4">
@@ -750,6 +780,8 @@ function SpaceSettingsPage() {
         copyState={copyState}
       />
 
+      {historicalImportCard}
+
       {settings?.can_archive && (
         <ArchiveSpaceCard
           key={`archive-${spaceId}`}
@@ -876,6 +908,7 @@ function SpaceSettingsPage() {
         onCopy={(text, key) => copyText(text, key)}
         copyState={copyState}
       />
+      {historicalImportCard}
     </div>
   )
 

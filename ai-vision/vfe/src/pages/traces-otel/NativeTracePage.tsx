@@ -571,41 +571,6 @@ export default function NativeTracePage({
     detailNavigation.clear()
   }
 
-  // Shared exit for in-detail cards that switch to another trace (MCP drawer
-  // recent calls): reuses the page's own navigation instead of same-URL
-  // links, which would not remount the detail state.
-  const navigateToTrace = (
-    traceId: string,
-    spanId?: string,
-    createdAt?: string | null,
-    sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
-  ) => {
-    setFocusSpanId(spanId ?? null)
-    const traceFilters = changeView("trace")
-    const traceSessionTimeRange =
-      sourceWindow ??
-      (currentDetail?.kind === "trace" && currentDetail.id === traceId
-        ? currentDetail.sessionTimeRange
-        : null)
-    detailNavigation.openRelated({
-      kind: "trace",
-      id: traceId,
-      timeRange: sourceWindow,
-      sessionTimeRange: traceSessionTimeRange,
-      focusSpanId: spanId ?? null,
-    })
-    const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
-    onTraceSelect?.(
-      traceId,
-      Number.isFinite(startMs) ? startMs : undefined,
-      undefined,
-      sourceWindow,
-      spanId,
-      traceFilters,
-      ...(traceSessionTimeRange ? [traceSessionTimeRange] : [])
-    )
-  }
-
   const fromTimestamp = timeRangeProp.fromTimestamp
   const toTimestamp = timeRangeProp.toTimestamp
   const lastSyncedUrlRef = useRef(traceViewUrlKeys(searchParams))
@@ -1522,6 +1487,50 @@ export default function NativeTracePage({
     toTimestamp,
     traces,
   ])
+  // Shared exit for in-detail cards that switch to another trace (MCP drawer
+  // recent calls): reuses the page's own navigation instead of same-URL
+  // links, which would not remount the detail state.
+  const navigateToTrace = (
+    traceId: string,
+    spanId?: string,
+    createdAt?: string | null,
+    sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
+  ) => {
+    setFocusSpanId(spanId ?? null)
+    const traceFilters = changeView("trace")
+    // Opening evidence on the current Trace keeps its verified or adjusted
+    // window. A diagnosis record's timestamp alone cannot describe its extent.
+    const currentTraceWindow =
+      !sourceWindow &&
+      traceId === selectedTraceId &&
+      detailTimeRange.from &&
+      detailTimeRange.to
+        ? { from: detailTimeRange.from, to: detailTimeRange.to }
+        : undefined
+    const traceSessionTimeRange =
+      sourceWindow ??
+      (currentDetail?.kind === "trace" && currentDetail.id === traceId
+        ? currentDetail.sessionTimeRange
+        : null)
+    detailNavigation.openRelated({
+      kind: "trace",
+      id: traceId,
+      timeRange: sourceWindow ?? currentTraceWindow,
+      sessionTimeRange: traceSessionTimeRange,
+      focusSpanId: spanId ?? null,
+    })
+    const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
+    onTraceSelect?.(
+      traceId,
+      currentTraceWindow ?? (Number.isFinite(startMs) ? startMs : undefined),
+      undefined,
+      sourceWindow,
+      spanId,
+      traceFilters,
+      ...(traceSessionTimeRange ? [traceSessionTimeRange] : [])
+    )
+  }
+
   // A full Trace ID already inspected this window. Retrying it through
   // the drawer's equality filter would repeat the same over-budget read.
   const exactContentReadExceeded =
@@ -2689,6 +2698,7 @@ export default function NativeTracePage({
                 const params = new URLSearchParams({
                   a: checkedIds[0],
                   b: checkedIds[1],
+                  source_system: "signoz",
                 })
                 // Personal Spaces omit spaceId from the canonical URL.
                 if (searchParams.has("spaceId")) params.set("spaceId", spaceId)

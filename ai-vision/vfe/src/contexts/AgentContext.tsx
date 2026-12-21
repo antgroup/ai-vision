@@ -22,6 +22,7 @@ import {
   getAgentProductFromSearch,
   getAgentUuidFromDashboardPath,
   getAgentUuidFromSearch,
+  getScopedNativeTraceAgentUuid,
   setAgentProductInSearch,
   shouldSyncAgentUrl,
 } from "@/agents/lib/agentDashboardRoute"
@@ -571,6 +572,10 @@ export function AgentProvider({ children }: { children: ReactNode }) {
     const currentUrlAgent = getAgentProductFromSearch(location.search)
     const currentUrlUuid = getAgentUuidFromSearch(location.search)
     const currentUrlIdentity = currentUrlUuid || currentUrlAgent
+
+    // A scoped detail may outlive its Agent. Keep that URL for access checks.
+    if (getScopedNativeTraceAgentUuid(location.pathname, location.search))
+      return
 
     if (urlIdentity === currentUrlIdentity) {
       lastSyncedAgent.current = urlIdentity

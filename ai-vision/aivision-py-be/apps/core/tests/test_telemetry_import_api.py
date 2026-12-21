@@ -327,6 +327,105 @@ class TelemetryImportAPITests(TestCase):
                                 self.request(method, endpoint).status_code, status
                             )
 
+    def test_team_readiness_lists_unique_source_metadata_and_eligible_agents(self):
+        self.source.config["langfuse_host"] += "/subpath?token=private#secret"
+        self.source.save(update_fields=["config"])
+        pending = create_test_agent(
+            space=self.space,
+            agent_type=self.agent_type,
+            agent_product="import",
+            name="Pending",
+            status=2,
+        )
+        invalid_type = AgentTypeConfig.objects.create(
+            agent_name="invalid-readiness", agent_product="invalid-readiness"
+        )
+        create_test_agent(
+            space=self.space,
+            agent_type=invalid_type,
+            agent_product="invalid-readiness",
+            name="Missing filter",
+        )
+        DataSource.objects.create(
+            agent_type=invalid_type,
+            datasource_type="traces",
+            source_system="signoz",
+            enabled=1,
+            config={"agent_product_filter": " "},
+        )
+        default_source = DataSource.objects.create(
+            agent_type=invalid_type,
+            datasource_type="traces",
+            source_system="langfuse",
+            enabled=1,
+            is_default=1,
+            config={"langfuse_host": "https://name:password@hidden.example"},
+        )
+
+        response = self.request(suffix="/readiness")
+        self.assertEqual(response.status_code, 200)
+        readiness = response.json()["data"]
+        self.assertEqual(
+            readiness["reusable_datasources"],
+            [
+                {
+                    "id": default_source.pk,
+                    "source_type": "langfuse",
+                    "name": invalid_type.agent_name,
+                    "host": "",
+                    "is_default": True,
+                },
+                {
+                    "id": self.source.pk,
+                    "source_type": "langfuse",
+                    "name": self.agent_type.agent_name,
+                    "host": "https://fixture.example",
+                    "is_default": bool(self.source.is_default),
+                },
+            ],
+        )
+        for secret in ("public_key", "secret_key", "token=private", "password"):
+            self.assertNotContains(response, secret)
+        self.assertEqual(
+            readiness["eligible_agents"],
+            [
+                {
+                    "uuid": agent.uuid,
+                    "name": agent.name,
+                    "agent_product": agent.agent_product,
+                    "status": agent.status,
+                }
+                for agent in (pending, self.agent)
+            ],
+        )
+
+    def test_personal_readiness_only_lists_sources_and_agents_owned_by_caller(self):
+        foreign_type = AgentTypeConfig.objects.create(
+            agent_name="foreign-readiness", agent_product="foreign-readiness"
+        )
+        self.foreign_agent.agent_type = foreign_type
+        self.foreign_agent.save(update_fields=["agent_type"])
+        for source in (self.source, self.target_source):
+            DataSource.objects.create(
+                agent_type=foreign_type,
+                datasource_type=source.datasource_type,
+                source_system=source.source_system,
+                enabled=1,
+                config=source.config,
+            )
+
+        response = self.request(suffix="/readiness", space=self.personal)
+        self.assertEqual(response.status_code, 200)
+        readiness = response.json()["data"]
+        self.assertEqual(
+            [source["id"] for source in readiness["reusable_datasources"]],
+            [self.source.pk],
+        )
+        self.assertEqual(
+            [agent["uuid"] for agent in readiness["eligible_agents"]],
+            [self.personal_agent.uuid],
+        )
+
     def test_personal_owner_has_access_and_must_own_the_agent(self):
         self.assertEqual(
             self.request(suffix="/readiness", space=self.personal).status_code, 200
@@ -440,6 +539,24 @@ class TelemetryImportAPITests(TestCase):
                 self.assertEqual(job.credentials_ciphertext, "")
         self.source.refresh_from_db()
         self.assertEqual(self.source.config, source_config)
+
+    def test_historical_job_exposes_target_product_when_agent_is_disabled(self):
+        job = self.job()
+        self.set_state(job, State.CLOSED)
+        self.agent.status = 0
+        self.agent.save(update_fields=["status"])
+
+        detail = self.request(suffix=f"/{job.uuid}")
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(
+            detail.data["data"]["target_agent_product"], self.agent.agent_product
+        )
+        jobs = self.request()
+        self.assertEqual(jobs.status_code, 200, jobs.data)
+        self.assertEqual(
+            jobs.data["data"]["items"][0]["target_agent_product"],
+            self.agent.agent_product,
+        )
 
     def test_unknown_source_and_illegal_transitions(self):
         self.assert_error(

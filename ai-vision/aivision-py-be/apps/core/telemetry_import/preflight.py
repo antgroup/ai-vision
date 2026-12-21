@@ -16,17 +16,23 @@ from apps.core.models import (
     TelemetryImportStage,
     TelemetryImportTrace,
 )
-from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.trace_query.langfuse.native import _datetime
 from apps.core.trace_query.semantics.observations import iso_timestamp, timestamp_ns
 
 from .contracts import (
     MIN_SOURCE_RATE_LIMIT_RPS,
     AdapterContext,
+    SourceConnectionError,
     TelemetryImportAdapter,
     WindowEstimate,
 )
-from .credentials import JobCredentialsError, decrypt_job_credentials
+from .credentials import (
+    JobCredentialsError,
+    decrypt_job_credentials,
+    scoped_import_agents,
+    source_datasources,
+)
+from .id_mapping import canonicalize_source_origin
 from .registry import get_default_registry
 from .wake import check_wake_path_writable, resolve_wake_path
 
@@ -135,14 +141,26 @@ def _runtime():
     }
 
 
-def build_readiness_payload():
+def _source_display_host(datasource):
+    config = datasource.config
+    if not isinstance(config, dict):
+        return ""
+    try:
+        return canonicalize_source_origin(
+            config.get(f"{datasource.source_system}_host") or config.get("host")
+        )
+    except (SourceConnectionError, ValueError):
+        return ""
+
+
+def build_readiness_payload(space=None, user=None):
     registry = get_default_registry()
     generations = {
         source_type: list(registry.get(source_type).supported_api_generations)
         for source_type in registry.list_source_types()
     }
     _, history = _history_origin(timezone.now())
-    return {
+    payload = {
         "enabled": settings.AIVISION_TELEMETRY_IMPORT_ENABLED,
         "supported_sources": list(generations),
         "supported_api_generations": generations,
@@ -151,34 +169,72 @@ def build_readiness_payload():
         "memory_headroom": _memory_headroom(),
         "history_origin": history,
     }
+    if space is not None and (space.type == 2 or user is not None):
+        agents = scoped_import_agents(space, user)
+        payload["reusable_datasources"] = [
+            {
+                "id": datasource.pk,
+                "source_type": datasource.source_system,
+                "name": datasource.agent_type.agent_name,
+                "host": _source_display_host(datasource),
+                "is_default": bool(datasource.is_default),
+            }
+            for datasource in source_datasources(agents, generations).select_related(
+                "agent_type"
+            )
+        ]
+        configs = {}
+        for type_id, config in (
+            _target_datasources()
+            .filter(agent_type_id__in=agents.order_by().values("agent_type_id"))
+            .values_list("agent_type_id", "config")
+        ):
+            configs.setdefault(type_id, config)
+        payload["eligible_agents"] = list(
+            agents.filter(
+                agent_type_id__in=[
+                    type_id
+                    for type_id, config in configs.items()
+                    if _has_product_filter(config)
+                ]
+            )
+            .order_by("name", "pk")
+            .values("uuid", "name", "agent_product", "status")
+        )
+    return payload
+
+
+def _target_datasources(**filters):
+    return DataSource.objects.filter(
+        agent_type__status=1,
+        agent_type__gmt_deleted__isnull=True,
+        datasource_type="traces",
+        source_system="signoz",
+        enabled=1,
+        gmt_deleted__isnull=True,
+        **filters,
+    ).order_by("-is_default", "id")
+
+
+def _has_product_filter(config):
+    product_filter = (
+        config.get("agent_product_filter") if isinstance(config, dict) else None
+    )
+    return isinstance(product_filter, str) and bool(product_filter.strip())
 
 
 def target_error(job, user):
-    agents = active_ingest_agents(job.space)
-    if job.space.type != 2:
-        agents = agents.filter(observation_subject_binding__user_id=user.pk)
+    agents = scoped_import_agents(job.space, user)
     agent = agents.filter(pk=job.target_agent_id).first()
     if agent is None:
         return "target_agent_unavailable"
 
     config = (
-        DataSource.objects.filter(
-            agent_type_id=agent.agent_type_id,
-            agent_type__status=1,
-            agent_type__gmt_deleted__isnull=True,
-            datasource_type="traces",
-            source_system="signoz",
-            enabled=1,
-            gmt_deleted__isnull=True,
-        )
-        .order_by("-is_default", "id")
+        _target_datasources(agent_type_id=agent.agent_type_id)
         .values_list("config", flat=True)
         .first()
     )
-    product_filter = (
-        config.get("agent_product_filter") if isinstance(config, dict) else None
-    )
-    if not isinstance(product_filter, str) or not product_filter.strip():
+    if not _has_product_filter(config):
         return "target_datasource_unavailable"
     return None
 

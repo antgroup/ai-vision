@@ -78,6 +78,22 @@ export function getAgentUuidFromSearch(search: string) {
   return getRawQueryParam(search, AGENT_UUID_QUERY_PARAM) || null
 }
 
+export function getScopedNativeTraceAgentUuid(
+  pathname: string,
+  search: string
+) {
+  if (pathname !== "/trace") return null
+  const params = new URLSearchParams(search)
+  if (
+    params.get("source_system") !== "signoz" ||
+    !(params.get("traceId") || params.get("traceid")) ||
+    !params.get("trace_from") ||
+    !params.get("trace_to")
+  )
+    return null
+  return params.get(AGENT_UUID_QUERY_PARAM)
+}
+
 function buildAgentSearchParams(
   search: string,
   agentProduct: string | null,

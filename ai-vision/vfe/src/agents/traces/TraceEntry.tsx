@@ -44,6 +44,7 @@ import {
   resolveAgentDisplayName,
 } from "@/agents/lib/agent-display"
 import { getDatasourceConfig } from "@/agents/lib/observabilityV2Api"
+import { getScopedNativeTraceAgentUuid } from "@/agents/lib/agentDashboardRoute"
 import {
   createLatestSearchParams,
   computeTraceDetailTimeWindow,
@@ -72,7 +73,9 @@ function TraceLoadingFallback() {
 }
 
 export function TraceEntry() {
-  const { loading: agentLoading, currentAgent } = useAgent()
+  const { loading: agentLoading, currentAgent, agents } = useAgent()
+  const { pathname, search } = useLocation()
+  const targetAgentUuid = getScopedNativeTraceAgentUuid(pathname, search)
   const [searchParams] = useSearchParams()
   // A new showcase entry starts with its own Trace or session selection.
   // Ordinary list and detail navigation keep the same mounted state.
@@ -80,12 +83,17 @@ export function TraceEntry() {
     ? searchParams.get("demo_scene")
     : null
 
-  if (agentLoading) {
+  if (
+    agentLoading ||
+    (targetAgentUuid &&
+      currentAgent?.uuid !== targetAgentUuid &&
+      agents.some((agent) => agent.uuid === targetAgentUuid))
+  ) {
     return <TraceLoadingFallback />
   }
 
   return (
-    <SpaceAgentGuard>
+    <SpaceAgentGuard requiredAgentUuid={targetAgentUuid}>
       {searchParams.has("diagnosis_task") ? (
         <OriginalTraceDestination />
       ) : (

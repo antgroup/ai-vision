@@ -89,6 +89,7 @@ def _job_payload(job, *, detail=False):
         "uuid": job.uuid,
         "space_uuid": job.space.uuid,
         "target_agent_uuid": job.target_agent.uuid,
+        "target_agent_product": job.target_agent.agent_product,
         "source_type": job.source_type,
         "source_host": job.source_host,
         "source_project_id": job.source_project_id,
@@ -191,7 +192,9 @@ class TelemetryImportView(APIView):
 
 class TelemetryImportReadinessView(TelemetryImportView):
     def get(self, request, space_id):
-        return success_response(build_readiness_payload())
+        return success_response(
+            build_readiness_payload(space=self.space, user=request.user)
+        )
 
 
 class TelemetryImportConnectionThrottle(UserRateThrottle):

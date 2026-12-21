@@ -103,6 +103,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       TraceDocumentPreviews: ({ children }: { children?: unknown }) =>
         children ?? null,
     },
+    "@/features/telemetry-import/TelemetryImportShortcut": {
+      ExternalLangfuseNotice: "ExternalLangfuseNotice",
+    },
     "radix-ui": require("radix-ui"),
     ...boundaries,
   }
@@ -186,6 +189,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/shared/hooks/useEventWindow":
       "agents/shared/hooks/useEventWindow.tsx",
     "@/agents/lib/agentDashboardRoute": "agents/lib/agentDashboardRoute.ts",
+    "@/lib/schemas/space": "lib/schemas/space.ts",
     "@/components/bizcharts/QueryStateNotice":
       "components/bizcharts/QueryStateNotice.tsx",
     "@/features/model-pricing/CostSummary":

@@ -33,6 +33,7 @@ import {
   useSyncExternalStore,
 } from "react"
 import { matchPath, NavLink, Outlet, useLocation } from "react-router-dom"
+import { isTelemetryImportPath } from "@/features/telemetry-import/navigation"
 import { useIsFetching } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { changeLanguage, getCurrentLocale, languageOptions } from "@/i18n"
@@ -539,6 +540,7 @@ export function AppShell() {
     location.pathname === "/access/langfuse-onboarding" ||
     location.pathname === "/access/relay-onboarding" ||
     location.pathname === "/settings" ||
+    isTelemetryImportPath(location.pathname) ||
     isPricingPage ||
     location.pathname === "/sandbox-connections" ||
     isPluginsPath(location.pathname) ||

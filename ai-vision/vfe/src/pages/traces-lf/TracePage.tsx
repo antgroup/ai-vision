@@ -4,6 +4,7 @@ import {
   TraceListWorkspace,
 } from "@/components/traces/assistant/TraceAssistant"
 import { ReportedCost } from "@/features/model-pricing/ReportedCost"
+import { ExternalLangfuseNotice } from "@/features/telemetry-import/TelemetryImportShortcut"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
 import { TraceDisplaySwitch } from "@/components/traces/shared/TraceDisplaySwitch"
@@ -1324,6 +1325,8 @@ export default function TracePage({
           )}
         </div>
       </div>
+
+      <ExternalLangfuseNotice space={currentSpace} spaceId={spaceId} />
 
       <EmptyDataBanner
         agentKey={agentKey}

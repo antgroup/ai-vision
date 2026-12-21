@@ -131,7 +131,7 @@ Ant AI Vision 目前更侧重从实际运行里排查问题，改完再用同类
 
 <a id="langfuse-integration"></a>
 
-**已有 Langfuse 埋点？** 可以沿用受支持的 SDK 和埋点，把新的 Trace 发到 Ant AI Vision。版本、采集配置和查询范围见[接入指南](https://aivision.mintlify.site/zh-CN/integrations/langfuse)。历史数据迁移需要另行评估。
+**已有 Langfuse 埋点？** 可以沿用受支持的 SDK 和埋点，把新的 Trace 发到 Ant AI Vision。版本、采集配置和查询范围见[接入指南](https://aivision.mintlify.site/zh-CN/integrations/langfuse)。空间管理员可以在 **空间设置 → 历史数据导入**（`/settings/telemetry-import`）中，按指定时间范围导入自托管 Langfuse v3 的历史数据。部署开关（`AIVISION_TELEMETRY_IMPORT_ENABLED`）默认关闭。
 
 <a id="self-hosting"></a>
 <a id="quick-start"></a>

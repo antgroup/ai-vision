@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { buildTraceDetailHref } from "@/agents/traces/sofaTraceTime"
 import { useSpace } from "@/contexts/SpaceContext"
+import { TelemetryImportShortcut } from "@/features/telemetry-import/TelemetryImportShortcut"
 import {
   OnboardingPageTemplate,
   type OnboardingCodeBlock,
@@ -84,6 +85,7 @@ function LangfuseOnboardingGuide({
   initialProjectId: string | null
 }) {
   const { t } = useTranslation()
+  const { currentSpace } = useSpace()
   const navigate = useNavigate()
   const [choice, setChoice] = useState<{
     frameworkId: string | null
@@ -608,6 +610,9 @@ function LangfuseOnboardingGuide({
             </p>
           )}
           <TraceVerification verification={verification} />
+          {verification.verified && (
+            <TelemetryImportShortcut space={currentSpace} spaceId={spaceId} />
+          )}
         </>
       }
       advanced={

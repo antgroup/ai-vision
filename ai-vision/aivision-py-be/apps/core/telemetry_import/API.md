@@ -51,6 +51,9 @@ on terminal jobs, and cancel on idle jobs remain available when disabled.
 The default registry includes the Langfuse adapter for the `legacy` API
 generation. The guarded source transport uses
 `AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS` for operator-approved private hosts.
+Readiness includes reusable source metadata and eligible target Agents scoped
+to the caller's Space. Personal Space results are restricted to the caller's
+Agents. Source hosts are displayed as origins, and credentials are omitted.
 
 ```json
 {
@@ -60,6 +63,12 @@ generation. The guarded source transport uses
     "enabled": true,
     "supported_sources": ["langfuse"],
     "supported_api_generations": {"langfuse": ["legacy"]},
+    "reusable_datasources": [
+      {"id": 1, "source_type": "langfuse", "name": "Historical Traces", "host": "https://history.example", "is_default": true}
+    ],
+    "eligible_agents": [
+      {"uuid": "b6fa5e5a-344d-4abf-8a56-6ebcd988df93", "name": "Target Agent", "agent_product": "fixture-agent", "status": 1}
+    ],
     "worker_mode": "embedded",
     "worker_mode_supported": true,
     "backend_replicas": 1,
@@ -92,6 +101,9 @@ generation. The guarded source transport uses
 
 ## Job detail example
 
+Job list and detail responses include `target_agent_product` alongside
+`target_agent_uuid`, including for a disabled target Agent.
+
 `GET /{job_uuid}` exposes separate source completeness and delivery breakdowns.
 Delivery counts come from the journal. `counters` is the worker's job-level
 snapshot. A draft has no stage rows and its estimate becomes available after
@@ -105,6 +117,7 @@ Check. The running example uses seeded journal rows.
     "uuid": "bc1fb1e4-ba4c-4860-a218-bc26f092d6eb",
     "space_uuid": "de3e5e58-1dd9-4bba-969a-33a843423928",
     "target_agent_uuid": "b6fa5e5a-344d-4abf-8a56-6ebcd988df93",
+    "target_agent_product": "CodeFuse CLI",
     "source_type": "langfuse",
     "source_host": "https://history.example",
     "source_project_id": "fixture-project",

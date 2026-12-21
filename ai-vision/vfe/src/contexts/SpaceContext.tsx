@@ -11,6 +11,7 @@ import { useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import { isModelConnectionsPath } from "@/features/model-connections/navigation"
+import { isTelemetryImportPath } from "@/features/telemetry-import/navigation"
 import { isPluginsPath } from "@/features/plugins/navigation"
 import { SpaceType, type Space } from "@/lib/schemas/space"
 import { spaceApi } from "@/lib/api"
@@ -48,6 +49,7 @@ function shouldSyncSpaceUrl(pathname: string): boolean {
     pathname === "/diagnose-jobs" ||
     pathname === "/access" ||
     pathname === "/settings" ||
+    isTelemetryImportPath(pathname) ||
     pathname === "/model-pricing" ||
     pathname === "/sandbox-connections" ||
     isPluginsPath(pathname) ||
@@ -179,6 +181,7 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
     const isBusiness = currentSpace?.type === SpaceType.Business
     const isSpaceManagement =
       isModelConnectionsPath(location.pathname) ||
+      isTelemetryImportPath(location.pathname) ||
       isPluginsPath(location.pathname) ||
       location.pathname === "/sandbox-connections"
     const contextSpaceId =
@@ -191,6 +194,9 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev)
+        if (isTelemetryImportPath(location.pathname) && currentUrlSpaceId) {
+          next.delete("job")
+        }
         if (contextSpaceId) {
           next.set("spaceId", contextSpaceId)
         } else {

@@ -162,7 +162,13 @@ export function SpaceGuard({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-export function SpaceAgentGuard({ children }: { children: ReactNode }) {
+export function SpaceAgentGuard({
+  children,
+  requiredAgentUuid,
+}: {
+  children: ReactNode
+  requiredAgentUuid?: string | null
+}) {
   const { t } = useTranslation()
   const location = useLocation()
   const navigate = useNavigate()
@@ -191,12 +197,15 @@ export function SpaceAgentGuard({ children }: { children: ReactNode }) {
   }
 
   const agentNotInSpace =
-    agentFromUrl !== null &&
-    agentFromUrl !== undefined &&
     !agentLoading &&
-    !agents.find(
-      (a) => a.agent_product === agentFromUrl || a.agent_name === agentFromUrl
-    )
+    (requiredAgentUuid
+      ? !agents.some((agent) => agent.uuid === requiredAgentUuid)
+      : agentFromUrl !== null &&
+        !agents.some(
+          (agent) =>
+            agent.agent_product === agentFromUrl ||
+            agent.agent_name === agentFromUrl
+        ))
 
   if (agentNotInSpace) {
     return (
@@ -206,7 +215,7 @@ export function SpaceAgentGuard({ children }: { children: ReactNode }) {
         description={
           <Trans
             i18nKey="error.agentNotInSpaceDescription"
-            values={{ agent: agentFromUrl }}
+            values={{ agent: agentFromUrl ?? requiredAgentUuid }}
             components={{
               code: (
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs" />

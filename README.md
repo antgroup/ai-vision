@@ -131,7 +131,7 @@ Ant AI Vision focuses on investigating real runs and checking fixes on similar t
 
 <a id="langfuse-integration"></a>
 
-**Already instrumented with Langfuse?** Reuse a supported SDK and send new traces to Ant AI Vision. See the [integration guide](https://aivision.mintlify.site/en/integrations/langfuse) for supported versions, collection settings, and query coverage. Plan any historical data migration separately.
+**Already instrumented with Langfuse?** Reuse a supported SDK and send new traces to Ant AI Vision. See the [integration guide](https://aivision.mintlify.site/en/integrations/langfuse) for supported versions, collection settings, and query coverage. Space Admins can import a bounded window of self-hosted Langfuse v3 history under **Space settings → Historical data import** (`/settings/telemetry-import`). The deployment switch (`AIVISION_TELEMETRY_IMPORT_ENABLED`) is off by default.
 
 <a id="self-hosting"></a>
 <a id="quick-start"></a>

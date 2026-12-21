@@ -3,6 +3,7 @@ import type { ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { SourceSystemProvider } from "@/contexts/SourceSystemContext"
 import { useSpace } from "@/contexts/SpaceContext"
+import { TelemetryImportShortcut } from "@/features/telemetry-import/TelemetryImportShortcut"
 import {
   getDatasourceConfig,
   type AgentSourceSystem,
@@ -42,9 +43,12 @@ export function SourceSystemToggleProvider({
     )
   if (!config.eventSources?.includes("signoz"))
     return (
-      <p className="p-6 text-muted-foreground">
-        {t("dashboard.requiresSignoz")}
-      </p>
+      <div className="space-y-2 p-6 text-muted-foreground">
+        <p>{t("dashboard.requiresSignoz")}</p>
+        {config.traceSources?.includes("langfuse") && (
+          <TelemetryImportShortcut space={currentSpace} />
+        )}
+      </div>
     )
   return (
     <DashboardTraceSourceContext.Provider
