@@ -825,6 +825,33 @@ class OutcomeTests(TestCase):
         tree["spans"] = [root, model]
         self.assert_exported_turn(tree, "New Q", "No final reply recorded.")
 
+    def test_single_generation_must_link_its_reply_to_the_root_question(self):
+        current = message("user", "New Q")
+        previous = message("user", "Old Q")
+        answer = message("assistant", "Model answer")
+        missing = "No final reply recorded."
+        for label, inputs, outputs, expected in (
+            ("no evidence", None, [answer], missing),
+            ("matching input", [current], [answer], "Model answer"),
+            ("matching history", None, [current, answer], "Model answer"),
+            ("stale history", None, [previous, answer], missing),
+            ("conflicting input", [previous], [current, answer], missing),
+        ):
+            with self.subTest(label=label):
+                attrs = {
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.output.messages": outputs,
+                }
+                if inputs is not None:
+                    attrs["gen_ai.input.messages"] = inputs
+                tree = {
+                    "spans": [
+                        span("root", end=3, attributes={"input.value": "New Q"}),
+                        span("chat", parent="root", start=1, end=2, attributes=attrs),
+                    ]
+                }
+                self.assert_exported_turn(tree, "New Q", expected)
+
     def test_multi_turn_agent_uses_the_question_from_the_answering_agent(self):
         history = [
             message("user", "Old Q"),
@@ -986,6 +1013,7 @@ class OutcomeTests(TestCase):
                 "id": "model",
                 "type": "GENERATION",
                 "parentObservationId": "root",
+                "input": self.detail["input"],
                 "output": [
                     {
                         "role": "assistant",

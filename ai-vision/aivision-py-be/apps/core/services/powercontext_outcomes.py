@@ -399,8 +399,7 @@ def _model_fallback(detail, spans):
         for s in spans
     ):
         return None
-    generations = [s for s in spans if s.get("type") == "GENERATION"]
-    return (generations[-1], len(generations) == 1) if generations else None
+    return next((s for s in reversed(spans) if s.get("type") == "GENERATION"), None)
 
 
 def outcome_turn(detail, spans):
@@ -436,11 +435,11 @@ def outcome_turn(detail, spans):
         if not input_source:
             source_input = _question_history(span.get("input"))
             require_evidence = multi_turn
-    elif fallback := _model_fallback(detail, spans):
-        model, only_generation = fallback
+    elif model := _model_fallback(detail, spans):
         source_input = _question_history(model.get("input"))
         output = raw_output = model.get("output")
-        require_evidence = multi_turn or not only_generation
+        # Even a single model call can be an internal step.
+        require_evidence = True
 
     turn = request or source_input
     if not turn:
