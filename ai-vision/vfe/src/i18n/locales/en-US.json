@@ -7480,6 +7480,34 @@
     }
   },
   "telemetryImport": {
+    "flow": {
+      "new": "New import",
+      "history": "Import history",
+      "detail": "Import details",
+      "connect": "Connect source",
+      "scope": "Select range",
+      "review": "Review import",
+      "help": "Import guide",
+      "version": "Self-hosted v3",
+      "cutover": "Route live traffic to AI Vision before importing past traces.",
+      "checkEnv": "Check environment",
+      "ready": "Environment ready",
+      "reuse": "Space connection",
+      "manual": "Enter credentials",
+      "retest": "Retest",
+      "next": "Next",
+      "back": "Back",
+      "range": "Import window",
+      "days": "{{count}}d",
+      "limits": "Up to {{count}} days. End at least 1 hour ago.",
+      "cut": "Find cutover",
+      "split": "Imported sessions use separate imp1- IDs and appear separately from live sessions.",
+      "project": "Project / Target agent",
+      "verified": "Verified",
+      "failed": "Failed",
+      "state": "Status",
+      "refresh": "Refresh history"
+    },
     "results": {
       "deliveryTitle": "Delivery / Write Verification",
       "completenessTitle": "Source Completeness",
@@ -7521,7 +7549,11 @@
         "possibly_truncated": "Source may be truncated",
         "trace_without_observations": "Source trace has no observations",
         "bounded_unverified": "Completeness unverified within source bounds"
-      }
+      },
+      "runtime": "Runtime",
+      "discovered": "Discovered",
+      "waiting": "Awaiting verification",
+      "importedTraces": "Imported traces"
     },
     "traces": {
       "view": "View imported traces",
@@ -7549,9 +7581,13 @@
       "noPageItems": "No verified traces remain on this page.",
       "page": "Page {{value}}",
       "next": "Next page",
-      "previous": "Previous page"
+      "previous": "Previous page",
+      "traceId": "Trace ID",
+      "details": "Trace details",
+      "sourceData": "Source data"
     },
     "report": {
+      "breakdowns": "Delivery and source breakdowns",
       "title": "Compact audit report",
       "loading": "Loading the compact report…",
       "partial": "The job verified some writes and finished with errors. See the delivery breakdown and exceptions below.",
@@ -7623,11 +7659,13 @@
       "exceptionGroup": "{{category}} ({{value}})",
       "exceptionTruncated": "The report shows up to {{cap}} sample IDs in this category.",
       "noSnapshot": "The journal expired before a compact report snapshot was available.",
-      "download": "Download compact report (JSON)",
-      "export": "Export imported Trace IDs (NDJSON)",
+      "download": "Download report (JSON)",
+      "export": "Export trace IDs (NDJSON)",
       "exporting": "Preparing ID export…",
       "auditOnly": "The ID export is for audit only. It provides no deletion or rollback plan.",
-      "detachSource": "Manage the old read-only source in Space settings"
+      "detachSource": "Manage the old read-only source in Space settings",
+      "tab": "Audit report",
+      "execution": "Execution and versions"
     },
     "title": "Historical data import",
     "settingsDescription": "Bring historical Langfuse traces into AI Vision for unified traces and AgentLens diagnosis.",
@@ -7743,14 +7781,19 @@
       "stages": "Stages ({{count}})",
       "stageCounts": "{{found}} found · {{fetched}} fetched · {{verified}} verified · {{failed}} failed",
       "refreshFailed": "The latest update failed. Showing the last available job status.",
-      "refresh": "Refresh job"
+      "refresh": "Refresh job",
+      "information": "Job information"
     },
     "preflight": {
       "title": "Preflight check",
       "passed": "Passed",
       "failed": "Blocked",
       "estimate": "Sampled estimate · {{traces}} traces · {{seconds}} s · {{bytes}} of raw data",
-      "disk": "Check the available disk space in OceanBase or seekdb before starting."
+      "disk": "Check the available disk space in OceanBase or seekdb before starting.",
+      "estimatedTraces": "Estimated traces",
+      "estimatedDuration": "Estimated time",
+      "estimatedBytes": "Estimated raw size",
+      "sample": "Estimates from stratified sampling"
     },
     "actions": {
       "firstCheck": "Run check",
@@ -7842,10 +7885,12 @@
       "unsupported_source_type": "This deployment does not support the selected source type.",
       "throttled": "Too many connection requests. Wait a minute before trying again.",
       "permission_denied": "You do not have permission to manage imports for this Space.",
-      "memory_pressure": "Container memory is under pressure. Start with a one-day pilot, lower write throughput, or schedule an off-peak import.",
+      "memory_pressure": "Container memory is low. Try a one-day window or reduce the write rate.",
       "native_trace_limit_warning": "The estimate exceeds 10,000 traces. Use time-bounded views to browse imported data.",
-      "media_references_stay_external": "Media references stay in Langfuse. Keep the source accessible to open those attachments.",
-      "overlapping_source_window": "This window overlaps a previous import. Replay reuses IDs and may update values. Cancelling preserves committed writes."
+      "media_references_stay_external": "Keep Langfuse accessible to view attachments stored there.",
+      "overlapping_source_window": "This window overlaps a previous import. Reusing IDs can update existing data. Canceling preserves writes already made.",
+      "verify_mismatch_circuit_breaker": "Consecutive write verification mismatches automatically paused this import.",
+      "consecutiveVerificationMismatches": "This import paused automatically after {{value}} consecutive write verification mismatches."
     }
   }
 }

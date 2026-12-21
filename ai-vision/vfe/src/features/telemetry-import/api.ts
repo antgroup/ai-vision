@@ -204,6 +204,9 @@ export const importJobQueryKey = (spaceId: string, job: string) =>
 export const importJobsQueryKey = (spaceId: string) =>
   ["telemetry-import-jobs", spaceId] as const
 
+export const verifiedTracesQueryKey = (spaceId: string, jobUuid: string) =>
+  ["telemetry-import-verified-traces", spaceId, jobUuid] as const
+
 export function isJournalExpired(error: unknown) {
   const { key, status } = parseTelemetryImportError(error)
   return status === 410 || key === "telemetry_import_journal_expired"
@@ -211,23 +214,22 @@ export function isJournalExpired(error: unknown) {
 
 export function verifiedTracesQuery(
   job: Pick<ImportJobSummary, "space_uuid" | "uuid" | "state">,
-  params?: VerifiedTracesParams
+  params?: VerifiedTracesParams,
+  onJournalExpired?: (error: unknown) => void
 ) {
   return {
     queryKey: [
-      "telemetry-import-verified-traces",
-      job.space_uuid,
-      job.uuid,
+      ...verifiedTracesQueryKey(job.space_uuid, job.uuid),
       job.state,
       params,
     ] as const,
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      telemetryImportApi.getVerifiedTraces(
-        job.space_uuid,
-        job.uuid,
-        params,
-        signal
-      ),
+      telemetryImportApi
+        .getVerifiedTraces(job.space_uuid, job.uuid, params, signal)
+        .catch((error: unknown) => {
+          if (isJournalExpired(error)) onJournalExpired?.(error)
+          throw error
+        }),
     retry: false,
   }
 }

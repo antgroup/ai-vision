@@ -7480,6 +7480,34 @@
     }
   },
   "telemetryImport": {
+    "flow": {
+      "new": "新規インポート",
+      "history": "インポート履歴",
+      "detail": "インポートの詳細",
+      "connect": "接続",
+      "scope": "範囲を選択",
+      "review": "確認",
+      "help": "インポートガイド",
+      "version": "セルフホスト版 v3",
+      "cutover": "新しいトラフィックを AI Vision に切り替えてから、過去の Trace をインポートします。",
+      "checkEnv": "環境を確認",
+      "ready": "環境準備完了",
+      "reuse": "スペースの接続",
+      "manual": "手動入力",
+      "retest": "再テスト",
+      "next": "次へ",
+      "back": "戻る",
+      "range": "インポート期間",
+      "days": "直近{{count}}日",
+      "limits": "最大 {{count}} 日間。終了は現在時刻の1時間以上前に設定してください。",
+      "cut": "切替時刻を検索",
+      "split": "過去のセッションには imp1- ID が付与され、リアルタイムのセッションとは別に表示されます。",
+      "project": "プロジェクト / 対象 Agent",
+      "verified": "検証済み",
+      "failed": "失敗",
+      "state": "状態",
+      "refresh": "履歴を更新"
+    },
     "results": {
       "deliveryTitle": "転送と書き込み検証",
       "completenessTitle": "ソースの完全性",
@@ -7521,7 +7549,11 @@
         "possibly_truncated": "ソースが切り詰められた可能性あり",
         "trace_without_observations": "ソースの Trace に観測データがない",
         "bounded_unverified": "ソースの期間内で完全性を未確認"
-      }
+      },
+      "runtime": "実行詳細",
+      "discovered": "検出済み",
+      "waiting": "検証待ち",
+      "importedTraces": "インポート済み Trace"
     },
     "traces": {
       "view": "インポートした Trace を表示",
@@ -7549,9 +7581,13 @@
       "noPageItems": "このページに表示できる検証済み Trace はありません。",
       "page": "{{value}} ページ",
       "next": "次のページ",
-      "previous": "前のページ"
+      "previous": "前のページ",
+      "traceId": "Trace ID",
+      "details": "Trace 詳細",
+      "sourceData": "ソースデータ"
     },
     "report": {
+      "breakdowns": "配信とソースの内訳",
       "title": "監査サマリー",
       "loading": "監査サマリーを読み込み中…",
       "partial": "一部の書き込みは検証できましたが、ジョブはエラーを伴って完了しました。以下の転送内訳と例外を確認してください。",
@@ -7623,11 +7659,13 @@
       "exceptionGroup": "{{category}}（{{value}} 件）",
       "exceptionTruncated": "このカテゴリには最大 {{cap}} 件のサンプル ID を表示します。",
       "noSnapshot": "ジャーナルの保持期限が切れており、保存済みの監査サマリーはありません。",
-      "download": "監査サマリーをダウンロード（JSON）",
-      "export": "インポートした Trace ID をエクスポート（NDJSON）",
+      "download": "レポートをダウンロード（JSON）",
+      "export": "Trace ID をエクスポート（NDJSON）",
       "exporting": "ID をエクスポートする準備中…",
       "auditOnly": "ID のエクスポートは監査専用です。削除やロールバックの手順には使えません。",
-      "detachSource": "スペース設定で以前の読み取り専用ソースを管理"
+      "detachSource": "スペース設定で以前の読み取り専用ソースを管理",
+      "tab": "監査レポート",
+      "execution": "実行とバージョン"
     },
     "title": "履歴データのインポート",
     "settingsDescription": "Langfuse の履歴トレースを AI Vision に取り込み、トレースの一元表示と AgentLens での診断に利用できます。",
@@ -7743,14 +7781,19 @@
       "stages": "ステージ（{{count}}）",
       "stageCounts": "検出 {{found}} · 取得 {{fetched}} · 検証済み {{verified}} · 失敗 {{failed}}",
       "refreshFailed": "最新の情報を取得できませんでした。最後に取得したジョブの状態を表示しています。",
-      "refresh": "ジョブを更新"
+      "refresh": "ジョブを更新",
+      "information": "ジョブ情報"
     },
     "preflight": {
       "title": "事前チェック",
       "passed": "合格",
       "failed": "ブロック中",
       "estimate": "サンプリングによる見積もり · {{traces}} トレース · {{seconds}} 秒 · 生データ {{bytes}}",
-      "disk": "開始前に OceanBase または seekdb の空きディスク容量を確認してください。"
+      "disk": "開始前に OceanBase または seekdb の空きディスク容量を確認してください。",
+      "estimatedTraces": "推定トレース数",
+      "estimatedDuration": "推定所要時間",
+      "estimatedBytes": "元データの推定量",
+      "sample": "層化サンプリングによる推定"
     },
     "actions": {
       "firstCheck": "チェックを実行",
@@ -7842,10 +7885,12 @@
       "unsupported_source_type": "このデプロイは選択したソースの種類に対応していません。",
       "throttled": "接続リクエストが多すぎます。1 分待ってから再試行してください。",
       "permission_denied": "このスペースのインポートを管理する権限がありません。",
-      "memory_pressure": "コンテナのメモリに負荷がかかっています。1 日分で試すか、書き込み速度を下げるか、負荷の低い時間帯に実行してください。",
+      "memory_pressure": "コンテナの空きメモリが不足しています。まず 1 日分を試すか、書き込み速度を下げてください。",
       "native_trace_limit_warning": "推定件数が 10,000 トレースを超えています。取り込んだデータの閲覧時は時間範囲を指定してください。",
-      "media_references_stay_external": "メディアへの参照は Langfuse に残ります。添付ファイルを開くにはソースへのアクセスを維持してください。",
-      "overlapping_source_window": "この期間は以前のインポートと重複しています。再実行では ID を再利用し、値が更新される場合があります。キャンセルしても書き込み済みのデータは残ります。"
+      "media_references_stay_external": "添付ファイルを表示できるよう、Langfuse へのアクセスを維持してください。",
+      "overlapping_source_window": "過去のインポートと期間が重なっています。ID の再利用で既存データが更新される場合があります。キャンセル後も書き込み済みデータは残ります。",
+      "verify_mismatch_circuit_breaker": "書き込みの検証で不一致が続いたため、インポートを自動的に一時停止しました。",
+      "consecutiveVerificationMismatches": "書き込みの検証で {{value}} 回連続して不一致が発生したため、インポートを自動的に一時停止しました。"
     }
   }
 }

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
+import { importJobProgress } from "../src/features/telemetry-import/jobProgress.ts"
+import type {
+  ImportJobDetail,
+  ImportJobSummary,
+} from "../src/features/telemetry-import/types"
 
 const core = nativeUiHarness({ "@/lib/schemas/space": {} }).load<
   typeof import("../src/lib/api")
@@ -34,6 +39,74 @@ test("import links encode Space, source and job and match only the settings rout
   )
 })
 
+test("progress counts only backend failure outcomes and preserves missing or pruned totals", () => {
+  const summary = {
+    counters: { verified: 0, discovered: 17 },
+  } as ImportJobSummary
+  assert.deepEqual(importJobProgress(summary), {
+    discovered: 17,
+    verified: 0,
+    already_present: undefined,
+    accepted_unverified: undefined,
+    failed: undefined,
+  })
+  const delivery = {
+    source_failed: 1,
+    source_changed: 1,
+    rejected: 1,
+    partially_rejected: 1,
+    span_too_large: 1,
+    verification_limit_exceeded: 1,
+    id_collision: 1,
+    trace_without_observations: 1,
+    absent_after_write: 1,
+    verify_mismatch: 1,
+    delivery_uncertain: 11,
+    pending: 12,
+    discovered: 13,
+    pending_dispatch: 14,
+    accepted_unverified: 15,
+    verified: 16,
+    already_present: 17,
+  }
+  const detail = {
+    ...summary,
+    counters: { ...summary.counters, failed: 0 },
+    delivery_breakdown: delivery,
+    journal_pruned_at: null,
+  } as ImportJobDetail
+  assert.deepEqual(importJobProgress(detail), {
+    discovered: 108,
+    verified: 16,
+    already_present: 17,
+    accepted_unverified: 15,
+    failed: 10,
+  })
+  assert.deepEqual(
+    importJobProgress({
+      ...detail,
+      journal_pruned_at: "2026-12-21T00:00:00Z",
+    }),
+    { ...importJobProgress(summary), failed: 0 }
+  )
+})
+
+test("an empty delivery breakdown preserves the job's aggregate counters", () => {
+  const counters = {
+    discovered: 9,
+    verified: 1,
+    already_present: 0,
+    accepted_unverified: 2,
+    failed: 6,
+  }
+  const detail = {
+    counters,
+    delivery_breakdown: {},
+    journal_pruned_at: null,
+  } as ImportJobDetail
+  assert.deepEqual(importJobProgress(detail), counters)
+})
+
 test("V1 client forwards session, CSRF, query filters and the exclusive source payload", async (context) => {
   context.mock.method(globalThis, "fetch", async () =>
     Response.json({ code: 0, data: {} })
@@ -59,6 +132,8 @@ test("V1 client forwards session, CSRF, query filters and the exclusive source p
   await telemetryImportApi.getVerifiedTraces("A/B", "uuid", {
     cursor: "12",
     limit: 2,
+    mapped_session_id:
+      "imp1-a52d5d1ee035fe10c0411e00b963974c810f3e56ec73247a3bec12161a21507b",
   })
   await telemetryImportApi.createJob("A/B", {
     ...source,
@@ -78,7 +153,7 @@ test("V1 client forwards session, CSRF, query filters and the exclusive source p
       `${base}/readiness`,
       `${base}/test-connection`,
       `${base}?page=2&pageSize=10`,
-      `${base}/uuid/verified-traces?cursor=12&limit=2`,
+      `${base}/uuid/verified-traces?cursor=12&limit=2&mapped_session_id=imp1-a52d5d1ee035fe10c0411e00b963974c810f3e56ec73247a3bec12161a21507b`,
       base,
       `${base}/uuid/retry-failed`,
     ]

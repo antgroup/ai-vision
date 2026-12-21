@@ -7467,6 +7467,34 @@
     }
   },
   "telemetryImport": {
+    "flow": {
+      "new": "新建导入",
+      "history": "导入记录",
+      "detail": "导入详情",
+      "connect": "连接数据源",
+      "scope": "选择范围",
+      "review": "确认导入",
+      "help": "导入指南",
+      "version": "自托管 v3",
+      "cutover": "先将新流量接入 AI Vision，再导入历史 Trace。",
+      "checkEnv": "检查环境",
+      "ready": "环境就绪",
+      "reuse": "空间连接",
+      "manual": "手动输入",
+      "retest": "重新测试",
+      "next": "下一步",
+      "back": "上一步",
+      "range": "导入时间",
+      "days": "近 {{count}} 天",
+      "limits": "最多 {{count}} 天，结束时间至少早于当前 1 小时。",
+      "cut": "查找切换时间",
+      "split": "历史 Session 使用独立的 imp1- ID，与实时数据分开。",
+      "project": "来源项目 / 目标 Agent",
+      "verified": "已验证",
+      "failed": "失败",
+      "state": "状态",
+      "refresh": "刷新记录"
+    },
     "results": {
       "deliveryTitle": "交付与写入验证",
       "completenessTitle": "源数据完整性",
@@ -7508,7 +7536,11 @@
         "possibly_truncated": "源数据可能被截断",
         "trace_without_observations": "源 Trace 无观测记录",
         "bounded_unverified": "未验证源时间范围内的完整性"
-      }
+      },
+      "runtime": "运行详情",
+      "discovered": "已发现",
+      "waiting": "待验证",
+      "importedTraces": "已导入 Trace"
     },
     "traces": {
       "view": "查看已导入的 Trace",
@@ -7536,9 +7568,13 @@
       "noPageItems": "此页没有可查看的已验证 Trace。",
       "page": "第 {{value}} 页",
       "next": "下一页",
-      "previous": "上一页"
+      "previous": "上一页",
+      "traceId": "Trace ID",
+      "details": "Trace 详情",
+      "sourceData": "源数据"
     },
     "report": {
+      "breakdowns": "交付结果与源数据明细",
       "title": "精简审计报告",
       "loading": "正在加载精简审计报告…",
       "partial": "任务验证了部分写入，但结束时仍有错误。请查看下方的交付明细和异常。",
@@ -7610,11 +7646,13 @@
       "exceptionGroup": "{{category}}（{{value}}）",
       "exceptionTruncated": "此类别最多显示 {{cap}} 个示例 ID。",
       "noSnapshot": "Trace 日志已过期，且没有可读取的精简审计报告快照。",
-      "download": "下载精简报告（JSON）",
-      "export": "导出已导入的 Trace ID（NDJSON）",
+      "download": "下载报告（JSON）",
+      "export": "导出 Trace ID（NDJSON）",
       "exporting": "正在准备导出 ID…",
       "auditOnly": "ID 导出仅用于审计，不提供删除或回滚方案。",
-      "detachSource": "前往空间设置管理旧的只读数据源"
+      "detachSource": "前往空间设置管理旧的只读数据源",
+      "tab": "审计报告",
+      "execution": "执行与版本"
     },
     "title": "历史数据导入",
     "settingsDescription": "将 Langfuse 历史 Trace 导入 AI Vision，以便统一查看和使用 AgentLens 诊断。",
@@ -7730,14 +7768,19 @@
       "stages": "阶段（{{count}}）",
       "stageCounts": "已发现 {{found}} · 已获取 {{fetched}} · 已验证 {{verified}} · 失败 {{failed}}",
       "refreshFailed": "刷新失败，当前显示上次获取的任务状态。",
-      "refresh": "刷新任务"
+      "refresh": "刷新任务",
+      "information": "任务信息"
     },
     "preflight": {
       "title": "导入前检查",
       "passed": "已通过",
       "failed": "有阻碍项",
       "estimate": "分层采样估算 · {{traces}} 条 Trace · {{seconds}} 秒 · {{bytes}} 原始数据",
-      "disk": "启动前请检查 OceanBase 或 seekdb 的可用磁盘空间。"
+      "disk": "启动前请检查 OceanBase 或 seekdb 的可用磁盘空间。",
+      "estimatedTraces": "预估 Trace 数",
+      "estimatedDuration": "预计耗时",
+      "estimatedBytes": "预估原始数据量",
+      "sample": "根据分层采样估算"
     },
     "actions": {
       "firstCheck": "运行检查",
@@ -7829,10 +7872,12 @@
       "unsupported_source_type": "此部署不支持所选数据源类型。",
       "throttled": "连接请求过多。请等待 1 分钟后再试。",
       "permission_denied": "你没有管理此空间导入任务的权限。",
-      "memory_pressure": "容器内存压力较高。请先试导入 1 天的数据、降低写入速率，或在非高峰时段导入。",
+      "memory_pressure": "容器可用内存不足。建议先试导入 1 天的数据，或降低写入速率。",
       "native_trace_limit_warning": "预估超过 10,000 条 Trace。请按时间范围查看导入的数据。",
-      "media_references_stay_external": "媒体引用仍指向 Langfuse。要查看这些附件，请保持数据源可访问。",
-      "overlapping_source_window": "此窗口与之前的导入重叠。重新导入会复用 ID，可能更新已有值。取消仍会保留已写入的数据。"
+      "media_references_stay_external": "附件仍保存在 Langfuse，请保持数据源可访问。",
+      "overlapping_source_window": "此时间范围与既有导入重叠。复用 ID 可能更新既有数据，取消导入后仍会保留已写入的数据。",
+      "verify_mismatch_circuit_breaker": "写入验证连续不匹配，导入已自动暂停。",
+      "consecutiveVerificationMismatches": "写入验证连续 {{value}} 次不匹配，导入已自动暂停。"
     }
   }
 }

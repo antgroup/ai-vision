@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { deriveMappedSessionId } from "../../src/features/telemetry-import/sessionMapping"
 import {
   expect,
   test,
@@ -57,6 +58,20 @@ function importButton(page: Page, key: string, locale = "en-US") {
   return page.getByRole("button", { name: t(key, locale), exact: true })
 }
 
+function importTab(page: Page, key: string, locale = "en-US") {
+  return page.getByRole("tab", { name: t(key, locale), exact: true })
+}
+
+function importSummary(page: Page, key: string, locale = "en-US") {
+  return page.locator("summary").filter({ hasText: t(key, locale) })
+}
+
+const inspectJob = (page: Page, locale = "en-US") =>
+  page.getByRole("button", {
+    name: t("jobs.inspectProject", locale).replace("{{project}}", project),
+    exact: true,
+  })
+
 async function capture(
   page: Page,
   name: string,
@@ -101,16 +116,22 @@ test("a new import starts without probes and a disabled deployment blocks setup"
   })
   await page.goto(wizard)
   await expect(
-    page.getByRole("heading", { name: t("before.title") })
+    page.getByRole("heading", { name: t("title"), exact: true })
   ).toBeVisible()
-  const skip = page.getByRole("radio", { name: /^No import needed/ })
-  await expect(skip).toBeChecked()
-  await skip.click()
+  await importButton(page, "flow.help").click()
+  await expect(page.getByText(t("before.skip"), { exact: true })).toBeVisible()
+  await expect(
+    page.locator("p").filter({ hasText: t("before.skipHelp") })
+  ).toBeVisible()
+  await expect(
+    page.getByText(t("historyIrreversible"), { exact: true })
+  ).toBeVisible()
+  await page.keyboard.press("Escape")
   expect(imports).toEqual([])
   expect(native).toEqual([])
   await capture(page, "01b-zero-probe-en")
 
-  await page.getByRole("radio", { name: /^Enable migration/ }).check()
+  await importButton(page, "flow.checkEnv").click()
   await expect(
     page.getByText(t("issues.telemetry_import_disabled")).first()
   ).toBeVisible()
@@ -126,9 +147,7 @@ test("a new import starts without probes and a disabled deployment blocks setup"
 
   controls.enabled = true
   await importButton(page, "readiness.refresh").click()
-  await expect(
-    page.getByText(t("readiness.enabled"), { exact: true })
-  ).toBeVisible()
+  await expect(importButton(page, "flow.ready")).toBeVisible()
   await expect(importButton(page, "connect.test")).toBeEnabled()
   expect(imports.map(({ url }) => url.pathname)).toEqual([
     `${importApi}/readiness`,
@@ -143,7 +162,7 @@ test("a returning Admin lists and opens an existing import without checking read
 }) => {
   const { imports, native } = await fixture(page, { state: "ready" })
   await page.goto(wizard)
-  await importButton(page, "jobs.title").click()
+  await importTab(page, "flow.history").click()
   const inspect = page.getByRole("button", {
     name: `Inspect import for ${project}`,
   })
@@ -191,7 +210,7 @@ for (const { title, role, personal } of [
       }
       await settingsLink.click()
       await expect(
-        page.getByRole("heading", { name: t("before.title") })
+        page.getByRole("heading", { name: t("title"), exact: true })
       ).toBeVisible()
     } else {
       await expect(
@@ -247,7 +266,7 @@ for (const { title, role, personal } of [
     if (!canImport) {
       await page.goto(jobPath)
       await expect(page.getByRole("alert")).toContainText(t("restricted"))
-      await expect(importButton(page, "jobs.title")).toHaveCount(0)
+      await expect(importTab(page, "flow.history")).toHaveCount(0)
     }
     expect(imports).toEqual([])
   })
@@ -288,7 +307,7 @@ test("connects a saved or manual source, checks a closed window, and controls th
     })
   )
   await page.goto(wizard)
-  await page.getByRole("radio", { name: /^Enable migration/ }).check()
+  await importButton(page, "flow.checkEnv").click()
   const connect = importButton(page, "connect.test")
   await connect.click()
   const connectionRequests = () =>
@@ -299,16 +318,13 @@ test("connects a saved or manual source, checks a closed window, and controls th
     source_datasource_id: 42,
   })
   await expect(
-    page.getByRole("combobox", { name: /Langfuse project/ })
-  ).toHaveValue(namespace.source_project_id)
-  await expect(
-    page.getByRole("option", { name: project, exact: true })
-  ).toHaveCount(1)
+    page.getByRole("combobox", { name: t("connect.project"), exact: true })
+  ).toHaveText(project)
   await expect(
     page.getByLabel(t("connect.secretKey"), { exact: true })
   ).toHaveCount(0)
 
-  await page.getByRole("radio", { name: t("connect.manual") }).check()
+  await importTab(page, "flow.manual").click()
   await page.getByLabel(t("connect.host"), { exact: true }).fill(host)
   await page
     .getByLabel(t("connect.publicKey"), { exact: true })
@@ -330,9 +346,7 @@ test("connects a saved or manual source, checks a closed window, and controls th
   }
   controls.connectionError = undefined
   await connect.click()
-  await expect(
-    page.getByText(t("connect.connected"), { exact: true })
-  ).toBeVisible()
+  await expect(importSummary(page, "connect.connected")).toBeVisible()
   expect(connectionRequests().at(-1)?.body).toEqual({
     source_type: "langfuse",
     host,
@@ -340,15 +354,15 @@ test("connects a saved or manual source, checks a closed window, and controls th
     secret_key: "fixture-secret",
   })
 
+  await importButton(page, "flow.ready").click()
+  await capture(page, "02a-readiness-and-connection-en")
+  await importButton(page, "flow.next").click()
   await page
-    .getByRole("heading", { name: t("readiness.title") })
-    .scrollIntoViewIfNeeded()
-  await capture(page, "02a-readiness-and-connection-en", { height: 1750 })
-  await page
-    .getByRole("combobox", { name: /Target Agent/ })
-    .selectOption(agentUuid)
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
   expect(native).toEqual([])
-  await importButton(page, "target.findCutover").click()
+  await importButton(page, "flow.cut").click()
   await expect(
     page.getByText(t("target.lookup.found"), { exact: true })
   ).toBeVisible()
@@ -405,17 +419,12 @@ test("connects a saved or manual source, checks a closed window, and controls th
     page.getByText(t("issues.overlapping_source_window"), { exact: true })
   ).toBeVisible()
   await expect(importButton(page, "actions.start")).toHaveCount(0)
-  await capture(page, "02-wizard-preflight-en", {
-    section: page.locator('[data-slot="card"]').filter({
-      has: page.getByRole("heading", { name: t("jobs.detail"), exact: true }),
-    }),
-    height: 1300,
-  })
+  await capture(page, "02-wizard-preflight-en")
 
   controls.blocked = false
   const check = importButton(page, "actions.check")
   await check.click()
-  await expect(page.getByText(/Sampled estimate.*42 traces/)).toBeVisible()
+  await expectMetric(page, t("preflight.estimatedTraces"), "42")
   await importButton(page, "actions.start").click()
   await importButton(page, "actions.pause").click()
   await expect(
@@ -491,7 +500,6 @@ function importRow(page: Page, id: string) {
 
 async function openJournal(page: Page) {
   await page.goto(jobPath)
-  await importButton(page, "traces.view").click()
   await expect(importRow(page, failingId)).toBeVisible()
 }
 
@@ -502,13 +510,12 @@ test("a verified trace becomes readable during a running multi-batch import", as
     state: "running",
   })
   await page.goto(jobPath)
-  const view = importButton(page, "traces.view")
   await expect(
     page.getByText(t("traces.status.pending_verification"), { exact: true })
   ).toBeVisible()
-  await expect(view).toBeDisabled()
+  await expect(page.getByLabel(t("traces.originalSession"))).toHaveCount(0)
   controls.journal = "verified_available"
-  await view.click()
+  await expect(importRow(page, failingId)).toBeVisible()
   const next = importButton(page, "traces.next")
   const previous = importButton(page, "traces.previous")
   await expect(importRow(page, failingId)).toContainText(
@@ -552,16 +559,12 @@ test("a verified trace becomes readable during a running multi-batch import", as
   await expect(
     page.getByText(t("status.running"), { exact: true }).first()
   ).toBeVisible()
-  await expect(page.getByText("1 of 2", { exact: true })).toBeVisible()
-  const detail = page.locator('[data-slot="card"]').filter({
-    has: page.getByRole("heading", { name: t("jobs.detail"), exact: true }),
-  })
-  await detail.getByText("Stages (2)", { exact: true }).click()
-  await expect(detail.getByText(/^Fetching · 23 found/)).toBeVisible()
-  await capture(page, "03-running-verified-traces-en", {
-    section: detail,
-    height: 1700,
-  })
+  await expect(importSummary(page, "results.stageProgress")).toContainText(
+    "1 / 2"
+  )
+  await capture(page, "03-running-verified-traces-en")
+  await importSummary(page, "jobs.information").click()
+  await expect(page.getByText(/^Fetching · 23 found/)).toBeVisible()
 })
 
 for (const [title, row] of [
@@ -631,15 +634,22 @@ test("partial results separate source completeness, verification and their compa
   })
   await page.goto(jobPath)
   await expect(page.locator("html")).toHaveClass(/\bdark\b/)
+  await importTab(page, "report.tab", locale).click()
   await expect(
     page.getByText(t("report.partial", locale), { exact: true })
   ).toBeVisible()
+  await importSummary(page, "report.breakdowns", locale).click()
   await expect(
-    page.getByText(t("results.deliveryTitle", locale), { exact: true })
+    page.getByRole("heading", {
+      name: t("results.deliveryTitle", locale),
+      exact: true,
+    })
   ).toBeVisible()
   await expect(
     page.getByText(t("results.completenessTitle", locale), { exact: true })
   ).toBeVisible()
+  await importSummary(page, "report.verifiedTotals", locale).click()
+  await importSummary(page, "report.leftBehind", locale).click()
   await expectMetric(page, t("report.usage.input", locale), "0")
   await expectMetric(
     page,
@@ -648,9 +658,6 @@ test("partial results separate source completeness, verification and their compa
   )
   await expectMetric(page, t("report.scores", locale), "4")
   await expectMetric(page, t("report.anomaly.end_time_missing", locale), "1")
-  await page
-    .getByText(t("report.exceptionIds", locale), { exact: true })
-    .click()
   await page
     .getByText(
       t("report.exceptionGroup", locale)
@@ -708,7 +715,7 @@ for (const { state, journal, text } of [
     await fixture(page, { state, journal })
     await page.goto(jobPath)
     await expect(page.getByText(text, { exact: true })).toBeVisible()
-    await expect(importButton(page, "traces.view")).toBeDisabled()
+    await expect(page.getByLabel(t("traces.originalSession"))).toHaveCount(0)
     await expect(
       page.getByText(t("status." + state), { exact: true }).first()
     ).toBeVisible()
@@ -742,11 +749,14 @@ test("an HTTP 410 disables the expired journal and export while the saved report
     .first()
   await expect(expired).toContainText(t("results.expiredAt", locale))
   await expect(expired.locator("time")).toHaveAttribute("datetime", expiredAt)
-  await expect(importButton(page, "traces.view", locale)).toBeDisabled()
+  await expect(
+    page.getByLabel(t("traces.originalSession", locale))
+  ).toHaveCount(0)
+  await importTab(page, "report.tab", locale).click()
   await expect(importButton(page, "report.export", locale)).toBeDisabled()
   await expect(importButton(page, "report.download", locale)).toBeEnabled()
+  await importSummary(page, "report.leftBehind", locale).click()
   await expectMetric(page, t("report.scores", locale), "4")
-  await expired.scrollIntoViewIfNeeded()
   await capture(page, "05-expired-410-and-rbac-ja", { height: 1700 })
   const [json] = await Promise.all([
     page.waitForEvent("download"),
@@ -760,6 +770,261 @@ test("an HTTP 410 disables the expired journal and export while the saved report
     imports.some(({ url }) => url.pathname.endsWith("/imported-trace-ids"))
   ).toBe(false)
 })
+
+for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
+  test(`${locale} circuit-breaker pause reports six failures and reconciles unknown history counts`, async ({
+    page,
+  }) => {
+    const { controls } = await fixture(page, {
+      state: "paused",
+      journal: "verified_available",
+      locale,
+    })
+    controls.detail = {
+      last_error_code: "verify_mismatch_circuit_breaker",
+      counters: { discovered: 9, verified: 1 },
+      delivery_breakdown: {
+        verify_mismatch: 6,
+        verified: 1,
+        accepted_unverified: 2,
+      },
+    }
+    await page.goto(wizard)
+    await importTab(page, "flow.history", locale).click()
+    const row = page.getByRole("row").filter({ has: inspectJob(page, locale) })
+    await expect(row.getByRole("cell").nth(2)).toHaveText("1")
+    await expect(row.getByRole("cell").nth(3)).toHaveText("—")
+
+    await inspectJob(page, locale).click()
+    const alert = page.getByRole("alert").filter({
+      hasText: t("issues.verify_mismatch_circuit_breaker", locale),
+    })
+    await expect(alert).toBeVisible()
+    await expect(
+      page.getByText(t("requestFailed", locale), { exact: true })
+    ).toHaveCount(0)
+    await expectMetric(page, t("results.discovered", locale), "9")
+    await expectMetric(page, t("flow.verified", locale), "1")
+    await expectMetric(page, t("results.delivery.already_present", locale), "0")
+    await expectMetric(page, t("results.waiting", locale), "2")
+    await expectMetric(page, t("flow.failed", locale), "6")
+    await importSummary(page, "jobs.information", locale).click()
+    const counts = t("jobs.counts", locale)
+      .replace("{{found}}", "9")
+      .replace("{{verified}}", "1")
+      .replace("{{unchanged}}", "0")
+      .replace("{{failed}}", "6")
+    await expect(page.getByText(counts, { exact: true })).toBeVisible()
+    await capture(page, `06-paused-circuit-breaker-${locale}`)
+
+    await importButton(page, "flow.history", locale).click()
+    await expect(row.getByRole("cell").nth(3)).toHaveText("6")
+  })
+}
+
+test("a running Session filter picks up later verified batches by poll, repeat submit and job refresh", async ({
+  page,
+}) => {
+  const locale = "zh-CN"
+  const { imports, controls, requestURLs } = await fixture(page, {
+    state: "running",
+    journal: "verified_available",
+    locale,
+    dark: true,
+    useClock: true,
+  })
+  const pasted = "  Checkout/会話\r\n#7\t "
+  const mapped = await deriveMappedSessionId(namespace, pasted)
+  controls.sessionFilter = mapped
+  controls.sessionMatches = []
+  controls.detail.delivery_breakdown = { verified: 1, accepted_unverified: 3 }
+  const verifyForSession = (row: typeof failing) => {
+    controls.sessionMatches.push({ ...row, mapped_session_id: mapped })
+    controls.detail.delivery_breakdown = {
+      verified: 1 + controls.sessionMatches.length,
+      accepted_unverified: 3 - controls.sessionMatches.length,
+    }
+  }
+  await page.goto(jobPath)
+  await expect(importRow(page, instantId)).toBeVisible()
+
+  const input = page.getByRole("textbox", {
+    name: t("traces.originalSession", locale),
+  })
+  await input.evaluate((element, value) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", value)
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }, pasted)
+  const filter = importButton(page, "traces.filter", locale)
+  const lookups = () =>
+    imports.filter(({ url }) => url.searchParams.has("mapped_session_id"))
+  await filter.click()
+  await expect(
+    page.getByText(t("traces.noSessionMatches", locale), { exact: true })
+  ).toBeVisible()
+  expect(lookups()).toHaveLength(1)
+
+  verifyForSession(failing)
+  await page.clock.fastForward(4000)
+  await expect(importRow(page, failingId)).toBeVisible()
+  await expect(importRow(page, instantId)).toHaveCount(0)
+  await expect(
+    page.getByText(t("status.running", locale), { exact: true })
+  ).toBeVisible()
+  expect(lookups()).toHaveLength(2)
+
+  verifyForSession(crossesStage)
+  await filter.click()
+  await expect(importRow(page, stageId)).toBeVisible()
+  expect(lookups()).toHaveLength(3)
+
+  const unfiltered = () =>
+    imports.filter(
+      ({ url }) => url.pathname.endsWith("/verified-traces") && !url.search
+    )
+  const unfilteredCount = unfiltered().length
+  verifyForSession(newer)
+  await importButton(page, "jobs.refresh", locale).click()
+  await expect(importRow(page, newerId)).toBeVisible()
+  await expectMetric(page, t("flow.verified", locale), "4")
+  expect(lookups()).toHaveLength(4)
+  expect(unfiltered().length).toBeGreaterThan(unfilteredCount)
+  await expect(input).toHaveValue(pasted.replace("\r\n", "\n"))
+  await expect(page).toHaveURL((url) => url.pathname + url.search === jobPath)
+  for (const { url } of lookups())
+    expect([...url.searchParams]).toEqual([["mapped_session_id", mapped]])
+  for (const url of [new URL(page.url()), ...requestURLs])
+    expect(decodeURIComponent(url.href)).not.toContain("Checkout/会話")
+  expect(imports.some(({ url }) => url.pathname === importApi)).toBe(false)
+  await capture(page, "07-running-refreshed-session-zh-dark")
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(importRow(page, newerId)).toBeVisible()
+  await expect(input).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390
+  )
+  await capture(page, "08-running-refreshed-session-zh-mobile-dark")
+
+  controls.journal = "expired"
+  await page.clock.fastForward(4000)
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: t("results.journalExpired", locale) })
+  ).toBeVisible()
+  const countAtExpiry = imports.filter(({ url }) =>
+    url.pathname.endsWith("/verified-traces")
+  ).length
+  await page.clock.fastForward(8000)
+  expect(
+    imports.filter(({ url }) => url.pathname.endsWith("/verified-traces"))
+  ).toHaveLength(countAtExpiry)
+})
+
+test("background completion reconciles the cached history row before another list response", async ({
+  page,
+}) => {
+  const { controls, imports, job } = await fixture(page, {
+    state: "running",
+    journal: "verified_available",
+    useClock: true,
+  })
+  const listReads = () =>
+    imports.filter(({ url }) => url.pathname === importApi)
+  await page.goto(wizard)
+  await importTab(page, "flow.history").click()
+  const row = page.getByRole("row").filter({ has: inspectJob(page) })
+  await expect(row).toContainText(t("status.running"))
+  controls.listSnapshot = job()
+  await inspectJob(page).click()
+  await expect(importRow(page, failingId)).toBeVisible()
+
+  const finishedAt = "2026-12-13T12:00:06.000Z"
+  controls.state = "completed_with_errors"
+  controls.detail = {
+    delivery_breakdown: { verified: 3, source_failed: 2, already_present: 4 },
+    counters: {},
+    finished_at: finishedAt,
+    gmt_modified: finishedAt,
+  }
+  await page.clock.fastForward(4000)
+  await expect(
+    page.getByText(t("status.completed_with_errors"), { exact: true })
+  ).toBeVisible()
+  await expectMetric(page, t("flow.verified"), "3")
+  await expectMetric(page, t("flow.failed"), "2")
+
+  const previousReads = listReads().length
+  await importButton(page, "jobs.refresh").click()
+  await expect.poll(() => listReads().length).toBeGreaterThan(previousReads)
+  await importTab(page, "report.tab").click()
+  await expect(importButton(page, "report.download")).toBeEnabled()
+  await capture(page, "09-audit-report-en")
+
+  let releaseHistory: () => void = () => {}
+  const pendingHistory = new Promise<void>((done) => {
+    releaseHistory = done
+  })
+  await page.route(`**${importApi}?**`, async (route) => {
+    await pendingHistory
+    await route.fallback()
+  })
+  try {
+    await importButton(page, "flow.history").click()
+    await expect(row).toContainText(t("status.completed_with_errors"))
+    await expect(row.getByRole("cell").nth(2)).toHaveText("3")
+    await expect(row.getByRole("cell").nth(3)).toHaveText("2")
+    await expect(row.locator("time")).toHaveAttribute("datetime", finishedAt)
+    await capture(page, "10-history-synced-en")
+  } finally {
+    releaseHistory()
+  }
+})
+
+for (const locale of ["en-US", "zh-CN"] as const) {
+  test(`${locale} start and scope fit a 390 px screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const { imports, native } = await fixture(page, {
+      locale,
+      dark: locale === "en-US",
+    })
+    await page.goto(wizard)
+    const check = importButton(page, "flow.checkEnv", locale)
+    await expect(check).toBeInViewport()
+    expect(imports).toEqual([])
+    expect(native).toEqual([])
+    await capture(page, `11-start-mobile-${locale}`)
+    await check.click()
+    await importButton(page, "connect.test", locale).click()
+    await importButton(page, "flow.next", locale).click()
+    await page
+      .getByRole("combobox", { name: t("target.agent", locale) })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days", locale).replace("{{count}}", "1"),
+        exact: true,
+      })
+      .click()
+    await expect(
+      page.getByText(t("flow.split", locale), { exact: true })
+    ).toBeVisible()
+    expect(native).toEqual([])
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBe(390)
+    await capture(page, `12-scope-mobile-${locale}`)
+  })
+}
 
 test("a high-token failing Session hands its verified Trace to diagnosis and native comparison", async ({
   page,

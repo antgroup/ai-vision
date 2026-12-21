@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
-import { Download } from "lucide-react"
+import { ChevronRight, Download } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { isJournalExpired, telemetryImportApi } from "./api"
@@ -67,210 +67,262 @@ function CompactReport({ report }: { report: ImportReport }) {
 
   return (
     <div className="space-y-4">
-      {report.execution_outcome === "completed_with_errors" &&
-        verified.traces > 0 && (
-          <p className="text-sm text-muted-foreground" role="status">
-            {t("telemetryImport.report.partial")}
-          </p>
-        )}
-      <ImportMetrics
-        entries={[
-          [
-            t("telemetryImport.report.jobState"),
-            t(`telemetryImport.status.${report.job_state}`),
-          ],
-          [
-            t("telemetryImport.report.executionOutcome"),
-            report.execution_outcome
-              ? t(`telemetryImport.status.${report.execution_outcome}`)
-              : unknown,
-          ],
-          [
-            t("telemetryImport.jobs.window"),
-            <>
-              {time(report.window.from)} – {time(report.window.to)}
-            </>,
-          ],
-          [t("telemetryImport.report.started"), time(report.started_at)],
-          [t("telemetryImport.jobs.finished"), time(report.finished_at)],
-          [t("telemetryImport.report.closed"), time(report.closed_at)],
-          [
-            t("telemetryImport.report.version"),
-            report.aivision_version || unknown,
-          ],
-          [
-            t("telemetryImport.report.mappingVersion"),
-            format(report.mapping_version),
-          ],
-          [t("telemetryImport.report.idScheme"), format(report.id_scheme)],
-        ]}
-      />
-      <ImportBreakdowns
-        delivery={report.delivery}
-        completeness={report.source_completeness}
-      />
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">
-          {t("telemetryImport.report.traceTotals")}
-        </h3>
-        <ImportMetrics
-          entries={countFields.map((key) => [
-            t(`telemetryImport.report.counts.${key}`),
-            format(report.counts[key]),
-          ])}
-        />
-      </section>
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">
-          {t("telemetryImport.report.verifiedTotals")}
-        </h3>
-        <ImportMetrics
-          entries={[
-            [
-              t("telemetryImport.report.counts.verified"),
-              format(verified.traces),
-            ],
-            [t("telemetryImport.report.verifiedSpans"), format(verified.spans)],
-          ]}
-        />
-        <h4 className="text-sm font-medium">
-          {t(
-            coverage.complete
-              ? "telemetryImport.report.knownUsage"
-              : "telemetryImport.report.usageSubtotal"
+      {(groups.length > 0 || anomalies.length > 0) && (
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          {groups.length > 0 && (
+            <section className="space-y-1 text-sm">
+              <h3 className="font-medium">
+                {t("telemetryImport.report.exceptionIds")}
+              </h3>
+              {groups.map(([key, group]) => (
+                <details key={key} className="group/exception space-y-1 py-1">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                    <ChevronRight
+                      className="size-4 shrink-0 text-muted-foreground group-open/exception:rotate-90"
+                      aria-hidden="true"
+                    />
+                    {t("telemetryImport.report.exceptionGroup", {
+                      category: t(`telemetryImport.results.delivery.${key}`, {
+                        defaultValue: key,
+                      }),
+                      value: format(group.count),
+                    })}
+                  </summary>
+                  <ul>
+                    {group.source_trace_ids.map((id) => (
+                      <li key={id}>
+                        <CopyableImportId value={id} />
+                      </li>
+                    ))}
+                  </ul>
+                  {group.truncated && (
+                    <p className="text-muted-foreground">
+                      {t("telemetryImport.report.exceptionTruncated", {
+                        cap: format(report.non_success_id_cap),
+                      })}
+                    </p>
+                  )}
+                </details>
+              ))}
+            </section>
           )}
-        </h4>
-        <p className="text-sm text-muted-foreground">
-          {t("telemetryImport.report.usageCoverage", {
-            known: format(coverage.known_calls),
-            billable: format(coverage.billable_calls),
-          })}{" "}
-          {t(
-            coverage.complete
-              ? "telemetryImport.report.coverageComplete"
-              : "telemetryImport.report.coverageIncomplete"
-          )}{" "}
-          {coverage.unknown_reason &&
-            t(
-              `telemetryImport.report.usageReasons.${coverage.unknown_reason}`,
-              { defaultValue: unknown }
-            )}
-        </p>
-        <ImportMetrics
-          entries={usageFields.map((key) => [
-            t(`telemetryImport.report.usage.${key}`),
-            format(verified.known_usage[key]),
-          ])}
-        />
-      </section>
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">
-          {t("telemetryImport.report.batchAudit")}
-        </h3>
-        <ImportMetrics
-          entries={batchFields.map((key) => [
-            t(`telemetryImport.report.batch.${key}`),
-            format(report.batch_audit[key]),
-          ])}
-        />
-        {stages.length > 0 && (
-          <details className="space-y-2 rounded-md border p-3 text-sm">
-            <summary className="cursor-pointer font-medium">
-              {t("telemetryImport.report.byStage")}
-            </summary>
-            {stages.map(([stage, counts]) => (
-              <div key={stage} className="space-y-2">
-                <h4 className="font-mono wrap-anywhere">{stage}</h4>
-                <ImportMetrics
-                  entries={batchFields.map((key) => [
-                    t(`telemetryImport.report.batch.${key}`),
-                    format(counts[key]),
-                  ])}
-                />
-              </div>
-            ))}
-          </details>
-        )}
-      </section>
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">
-          {t("telemetryImport.report.anomalies")}
-        </h3>
-        {anomalies.length ? (
-          <ImportMetrics
-            entries={anomalies.map(([key, count]) => [
-              t(`telemetryImport.report.anomaly.${key.replace(":", "_")}`, {
-                defaultValue: key,
-              }),
-              format(count),
-            ])}
-          />
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {t("telemetryImport.report.noAnomalies")}
-          </p>
-        )}
-      </section>
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">
-          {t("telemetryImport.report.leftBehind")}
-        </h3>
-        <p className="text-sm text-muted-foreground">
-          {t("telemetryImport.report.scoresV1")}
-        </p>
-        <ImportMetrics
-          entries={[
-            [
-              t("telemetryImport.report.scores"),
-              format(scores.scores_left_behind),
-            ],
-          ]}
-        />
-        {scores.window_bounded && (
-          <p className="text-sm text-muted-foreground">
-            {t("telemetryImport.report.scoresWindowBounded")}
-          </p>
-        )}
-        {scores.scores_left_behind === null &&
-          scores.reason === "scores_count_unavailable" && (
-            <p className="text-sm text-muted-foreground">
-              {t("telemetryImport.report.scoresUnavailable")}
-            </p>
-          )}
-      </section>
-      {groups.length > 0 && (
-        <details className="space-y-2 rounded-md border p-3 text-sm">
-          <summary className="cursor-pointer font-medium">
-            {t("telemetryImport.report.exceptionIds")}
-          </summary>
-          {groups.map(([key, group]) => (
-            <details key={key} className="space-y-2 rounded-md border p-2">
-              <summary className="cursor-pointer wrap-anywhere">
-                {t("telemetryImport.report.exceptionGroup", {
-                  category: t(`telemetryImport.results.delivery.${key}`, {
+          {anomalies.length > 0 && (
+            <section className="space-y-2">
+              <h3 className="text-sm font-medium">
+                {t("telemetryImport.report.anomalies")}
+              </h3>
+              <ImportMetrics
+                entries={anomalies.map(([key, count]) => [
+                  t(`telemetryImport.report.anomaly.${key.replace(":", "_")}`, {
                     defaultValue: key,
                   }),
-                  value: format(group.count),
-                })}
-              </summary>
-              <ul>
-                {group.source_trace_ids.map((id) => (
-                  <li key={id}>
-                    <CopyableImportId value={id} />
-                  </li>
+                  format(count),
+                ])}
+              />
+            </section>
+          )}
+        </div>
+      )}
+      <div>
+        <details className="group/fold border-t py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium hover:text-foreground/70 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground group-open/fold:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.report.breakdowns")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <ImportBreakdowns
+              delivery={report.delivery}
+              completeness={report.source_completeness}
+            />
+          </div>
+        </details>
+        <details className="group/fold border-t py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium hover:text-foreground/70 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground group-open/fold:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.report.traceTotals")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <ImportMetrics
+              entries={countFields.map((key) => [
+                t(`telemetryImport.report.counts.${key}`),
+                format(report.counts[key]),
+              ])}
+            />
+          </div>
+        </details>
+        <details className="group/fold border-t py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium hover:text-foreground/70 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground group-open/fold:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.report.verifiedTotals")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <ImportMetrics
+              entries={[
+                [
+                  t("telemetryImport.report.counts.verified"),
+                  format(verified.traces),
+                ],
+                [
+                  t("telemetryImport.report.verifiedSpans"),
+                  format(verified.spans),
+                ],
+              ]}
+            />
+            <h4 className="text-sm font-medium">
+              {t(
+                coverage.complete
+                  ? "telemetryImport.report.knownUsage"
+                  : "telemetryImport.report.usageSubtotal"
+              )}
+            </h4>
+            <p className="text-sm text-muted-foreground">
+              {t("telemetryImport.report.usageCoverage", {
+                known: format(coverage.known_calls),
+                billable: format(coverage.billable_calls),
+              })}{" "}
+              {t(
+                coverage.complete
+                  ? "telemetryImport.report.coverageComplete"
+                  : "telemetryImport.report.coverageIncomplete"
+              )}{" "}
+              {coverage.unknown_reason &&
+                t(
+                  `telemetryImport.report.usageReasons.${coverage.unknown_reason}`,
+                  { defaultValue: unknown }
+                )}
+            </p>
+            <ImportMetrics
+              entries={usageFields.map((key) => [
+                t(`telemetryImport.report.usage.${key}`),
+                format(verified.known_usage[key]),
+              ])}
+            />
+          </div>
+        </details>
+        <details className="group/fold border-t py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium hover:text-foreground/70 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground group-open/fold:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.report.batchAudit")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <ImportMetrics
+              entries={batchFields.map((key) => [
+                t(`telemetryImport.report.batch.${key}`),
+                format(report.batch_audit[key]),
+              ])}
+            />
+            {stages.length > 0 && (
+              <details className="space-y-2 rounded-md border p-3 text-sm">
+                <summary className="cursor-pointer font-medium">
+                  {t("telemetryImport.report.byStage")}
+                </summary>
+                {stages.map(([stage, counts]) => (
+                  <div key={stage} className="space-y-2">
+                    <h4 className="font-mono wrap-anywhere">{stage}</h4>
+                    <ImportMetrics
+                      entries={batchFields.map((key) => [
+                        t(`telemetryImport.report.batch.${key}`),
+                        format(counts[key]),
+                      ])}
+                    />
+                  </div>
                 ))}
-              </ul>
-              {group.truncated && (
-                <p className="text-muted-foreground">
-                  {t("telemetryImport.report.exceptionTruncated", {
-                    cap: format(report.non_success_id_cap),
-                  })}
+              </details>
+            )}
+          </div>
+        </details>
+        <details className="group/fold border-t py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium hover:text-foreground/70 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground group-open/fold:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.report.leftBehind")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {t("telemetryImport.report.scoresV1")}
+            </p>
+            <ImportMetrics
+              entries={[
+                [
+                  t("telemetryImport.report.scores"),
+                  format(scores.scores_left_behind),
+                ],
+              ]}
+            />
+            {scores.window_bounded && (
+              <p className="text-sm text-muted-foreground">
+                {t("telemetryImport.report.scoresWindowBounded")}
+              </p>
+            )}
+            {scores.scores_left_behind === null &&
+              scores.reason === "scores_count_unavailable" && (
+                <p className="text-sm text-muted-foreground">
+                  {t("telemetryImport.report.scoresUnavailable")}
                 </p>
               )}
-            </details>
-          ))}
+          </div>
         </details>
-      )}
+        <details className="group/fold border-t py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium hover:text-foreground/70 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground group-open/fold:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.report.execution")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <ImportMetrics
+              entries={[
+                [
+                  t("telemetryImport.report.jobState"),
+                  t(`telemetryImport.status.${report.job_state}`),
+                ],
+                [
+                  t("telemetryImport.report.executionOutcome"),
+                  report.execution_outcome
+                    ? t(`telemetryImport.status.${report.execution_outcome}`)
+                    : unknown,
+                ],
+                [
+                  t("telemetryImport.jobs.window"),
+                  <>
+                    {time(report.window.from)} – {time(report.window.to)}
+                  </>,
+                ],
+                [t("telemetryImport.report.started"), time(report.started_at)],
+                [t("telemetryImport.jobs.finished"), time(report.finished_at)],
+                [t("telemetryImport.report.closed"), time(report.closed_at)],
+                [
+                  t("telemetryImport.report.version"),
+                  report.aivision_version || unknown,
+                ],
+                [
+                  t("telemetryImport.report.mappingVersion"),
+                  format(report.mapping_version),
+                ],
+                [
+                  t("telemetryImport.report.idScheme"),
+                  format(report.id_scheme),
+                ],
+              ]}
+            />
+          </div>
+        </details>
+      </div>{" "}
     </div>
   )
 }
@@ -335,10 +387,9 @@ export function TelemetryImportReport({
 
   return (
     <section
-      className="min-w-0 space-y-4 border-t pt-4"
+      className="min-w-0 space-y-4"
       aria-label={t("telemetryImport.report.title")}
     >
-      <h3 className="font-medium">{t("telemetryImport.report.title")}</h3>
       {report.isPending && (
         <p role="status" className="text-sm">
           {t("telemetryImport.report.loading")}
@@ -361,14 +412,11 @@ export function TelemetryImportReport({
             </Button>
           </div>
         ))}
-      {report.data && !isJournalExpired(report.error) && (
-        <CompactReport report={report.data} />
-      )}
-      {!report.data && !expired && (
-        <ImportBreakdowns
-          delivery={job.delivery_breakdown}
-          completeness={job.source_completeness_breakdown}
-        />
+      {(report.data?.execution_outcome ?? job.state) ===
+        "completed_with_errors" && (
+        <p className="rounded-xl bg-[var(--color-bg-warning)] px-4 py-3 text-sm">
+          {t("telemetryImport.report.partial")}
+        </p>
       )}
       <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
@@ -376,7 +424,8 @@ export function TelemetryImportReport({
             type="button"
             variant="outline"
             disabled={!report.data || isJournalExpired(report.error)}
-            className="h-auto whitespace-normal"
+            size="sm"
+            className="h-auto min-h-8 max-w-full whitespace-normal"
             onClick={downloadReport}
           >
             <Download aria-hidden="true" />
@@ -386,18 +435,17 @@ export function TelemetryImportReport({
             type="button"
             variant="outline"
             disabled={exporting || !!expired}
-            className="h-auto whitespace-normal"
+            size="sm"
+            className="h-auto min-h-8 max-w-full whitespace-normal"
             onClick={() => void exportIds()}
           >
             <Download aria-hidden="true" />
-            {t(
-              exporting
-                ? "telemetryImport.report.exporting"
-                : "telemetryImport.report.export"
-            )}
+            {exporting
+              ? t("telemetryImport.report.exporting")
+              : t("telemetryImport.report.export")}
           </Button>
         </div>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {t("telemetryImport.report.auditOnly")}
         </p>
         {reportDownloadError && (
@@ -410,6 +458,15 @@ export function TelemetryImportReport({
           <ImportRequestError error={exportError} />
         )}
       </div>
+      {report.data && !isJournalExpired(report.error) && (
+        <CompactReport report={report.data} />
+      )}
+      {!report.data && !expired && (
+        <ImportBreakdowns
+          delivery={job.delivery_breakdown}
+          completeness={job.source_completeness_breakdown}
+        />
+      )}
       <Link
         to={`/settings?${new URLSearchParams({ spaceId: job.space_uuid })}`}
         className="inline-block text-sm text-primary underline underline-offset-4"

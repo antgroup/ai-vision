@@ -25,11 +25,14 @@ export function ImportMetrics({
   entries: ReadonlyArray<readonly [string, ReactNode]>
 }) {
   return (
-    <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
       {entries.map(([label, value]) => (
-        <div key={label} className="min-w-0 wrap-anywhere">
+        <div
+          key={label}
+          className="flex min-w-0 flex-wrap justify-between gap-x-2 gap-y-1 text-sm wrap-anywhere"
+        >
           <dt className="text-muted-foreground">{label}</dt>
-          <dd>{value}</dd>
+          <dd className="font-medium tabular-nums">{value}</dd>
         </div>
       ))}
     </dl>
@@ -51,11 +54,8 @@ export function ImportBreakdowns({
     (delivery.discovered ?? 0) +
     (delivery.pending_dispatch ?? 0)
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <section
-        aria-labelledby={`${id}-delivery`}
-        className="space-y-2 rounded-md border p-3"
-      >
+    <div className="grid gap-5">
+      <section aria-labelledby={`${id}-delivery`} className="space-y-2">
         <h3 id={`${id}-delivery`} className="text-sm font-medium">
           {t("telemetryImport.results.deliveryTitle")}
         </h3>
@@ -66,10 +66,7 @@ export function ImportBreakdowns({
           ])}
         />
       </section>
-      <section
-        aria-labelledby={`${id}-source`}
-        className="space-y-2 rounded-md border p-3"
-      >
+      <section aria-labelledby={`${id}-source`} className="space-y-2">
         <h3 id={`${id}-source`} className="text-sm font-medium">
           {t("telemetryImport.results.completenessTitle")}
         </h3>

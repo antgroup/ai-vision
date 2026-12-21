@@ -9,7 +9,10 @@ import { JSDOM } from "jsdom"
 import ts from "typescript"
 
 import type {
+  ImportJobDetail,
   ImportJobState,
+  ImportJobSummary,
+  JobList,
   VerifiedTraces,
 } from "../src/features/telemetry-import/types"
 
@@ -172,6 +175,7 @@ async function fixture({
     Element: dom.window.Element,
     Node: dom.window.Node,
     NodeFilter: dom.window.NodeFilter,
+    DocumentFragment: dom.window.DocumentFragment,
     CustomEvent: dom.window.CustomEvent,
     Event: dom.window.Event,
     MutationObserver: dom.window.MutationObserver,
@@ -190,6 +194,7 @@ async function fixture({
   }
   for (const [name, value] of Object.entries(globals)) setGlobal(name, value)
   document.cookie = "csrftoken=test"
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {}
 
   const requests: {
     url: string
@@ -202,6 +207,9 @@ async function fixture({
     staleOnStart,
     traceStatus,
     savedSourceId: saved ? 42 : (null as number | null),
+    detail: {} as Partial<ImportJobDetail>,
+    listSnapshot: undefined as ImportJobSummary | undefined,
+    sessionMatch: false,
   }
   const space = {
     id: "space-a",
@@ -236,6 +244,10 @@ async function fixture({
         ? { source_failed: 2 }
         : { discovered: 1, pending_dispatch: 2, accepted_unverified: 1 },
     source_completeness_breakdown: { missing_parent: 1 },
+    finished_at: null,
+    closed_at: null,
+    last_error_code: "",
+    ...observed.detail,
   })
   const ok = (data: unknown) => Response.json({ code: 0, data })
   const expired = () =>
@@ -302,7 +314,11 @@ async function fixture({
         rtt_ms: 19.5,
         projects: [{ id: "project-a", name: "History project" }],
       })
-    if (url.startsWith(`${base}?`)) return ok({ items: [job()], total: 1 })
+    if (url.startsWith(`${base}?`)) {
+      const summary: Partial<ImportJobDetail> = job()
+      delete summary.delivery_breakdown
+      return ok({ items: [observed.listSnapshot ?? summary], total: 1 })
+    }
     if (url === base && method === "POST") return ok(job())
     if (url === `${base}/${jobId}`) return ok(job())
     if (url.startsWith(`${base}/${jobId}/verified-traces`)) {
@@ -330,18 +346,23 @@ async function fixture({
         non_success_count:
           observed.traceStatus === "no_verified_writes" ? 1 : 0,
         items:
-          available && !filtered
-            ? secondPage
-              ? [
-                  {
-                    ...verifiedRow,
-                    mapped_trace_id: traceB,
-                    source_completeness: "complete",
-                    incomplete_source_warning: false,
-                  },
-                ]
-              : [verifiedRow]
-            : [],
+          available &&
+          filtered &&
+          observed.sessionMatch &&
+          query.get("mapped_session_id") === mappedSession
+            ? [{ ...verifiedRow, mapped_trace_id: traceB }]
+            : available && !filtered
+              ? secondPage
+                ? [
+                    {
+                      ...verifiedRow,
+                      mapped_trace_id: traceB,
+                      source_completeness: "complete",
+                      incomplete_source_warning: false,
+                    },
+                  ]
+                : [verifiedRow]
+              : [],
         next_cursor: available && !filtered && !secondPage ? "17" : null,
         has_more: available && !filtered && !secondPage,
       })
@@ -439,7 +460,7 @@ async function fixture({
   const router =
     require("react-router-dom") as typeof import("react-router-dom")
   const client = new query.QueryClient({
-    defaultOptions: { queries: { gcTime: 0, retry: false } },
+    defaultOptions: { queries: { retry: false } },
   })
   const Container = ({ children }: { children?: ReactNode }) => children
   const empty = () => null
@@ -540,9 +561,20 @@ async function fixture({
     space: typeof space
     agentProduct: string
   }>
+  const { TooltipProvider } = load(
+    resolve(sourceRoot, "components/ui/tooltip.tsx")
+  ) as {
+    TooltipProvider: ComponentType<{ children?: ReactNode }>
+  }
   const { createRoot } =
     require("react-dom/client") as typeof import("react-dom/client")
   const root = createRoot(document.querySelector("#root")!)
+  let currentLocation = ""
+  function RoutedPage() {
+    const { pathname, search } = router.useLocation()
+    currentLocation = pathname + search
+    return createElement(Page, { space, agentProduct: "langfuse" })
+  }
   await act(async () =>
     root.render(
       createElement(
@@ -551,7 +583,7 @@ async function fixture({
         createElement(
           router.MemoryRouter,
           { initialEntries: [path] },
-          createElement(Page, { space, agentProduct: "langfuse" })
+          createElement(TooltipProvider, null, createElement(RoutedPage))
         )
       )
     )
@@ -566,14 +598,23 @@ async function fixture({
   }
   const button = (key: string, within: ParentNode = document) =>
     [...within.querySelectorAll("button")].find(
-      (element) => element.textContent === `telemetryImport.${key}`
+      (element) =>
+        element.textContent === `telemetryImport.${key}` ||
+        element.getAttribute("aria-label") === `telemetryImport.${key}`
     )
   return {
+    client,
     requests,
     observed,
     translations,
     button,
     flush,
+    location: () => currentLocation,
+    async flushUntil(condition: () => boolean, milliseconds = 1000) {
+      const deadline = Date.now() + milliseconds
+      while (!condition() && Date.now() < deadline) await flush(20)
+      assert.ok(condition(), "Condition did not settle")
+    },
     text: () => document.body.textContent ?? "",
     link: () =>
       document.querySelector<HTMLAnchorElement>(
@@ -582,31 +623,38 @@ async function fixture({
     async click(key: string, within?: ParentNode) {
       const element = button(key, within)
       assert.ok(element && !element.disabled, `Expected enabled button ${key}`)
-      await act(async () => element.click())
-      await flush()
-    },
-    async radio(key: string) {
-      const label = [...document.querySelectorAll("label")].find((element) =>
-        element.textContent?.startsWith(`telemetryImport.${key}`)
-      )
-      const input = label?.querySelector<HTMLInputElement>(
-        'input[type="radio"]'
-      )
-      assert.ok(input, `Expected radio ${key}`)
-      await act(async () => input.click())
-      await flush()
-      assert.equal(input.checked, true)
-    },
-    async select(ariaText: string, value: string) {
-      const label = [...document.querySelectorAll("label")].find((element) =>
-        element.textContent?.startsWith(`telemetryImport.${ariaText}`)
-      )
-      const input = label?.querySelector("select")
-      assert.ok(input)
       await act(async () => {
-        input.value = value
-        input.dispatchEvent(new dom.window.Event("change", { bubbles: true }))
+        if (element.getAttribute("role") === "tab")
+          element.dispatchEvent(
+            new dom.window.MouseEvent("mousedown", { bubbles: true })
+          )
+        else element.click()
       })
+      await flush()
+    },
+    async openJob() {
+      const inspect = button("jobs.inspectProject")
+      assert.ok(inspect)
+      await act(async () => inspect.click())
+      await flush()
+    },
+    async select(id: string, name: string) {
+      const trigger = document.getElementById(id)
+      assert.ok(trigger)
+      await act(async () => trigger.click())
+      const option = [...document.querySelectorAll('[role="option"]')].find(
+        (element) => element.textContent === name
+      )
+      assert.ok(option)
+      await act(async () => {
+        option.dispatchEvent(
+          new dom.window.KeyboardEvent("keydown", {
+            bubbles: true,
+            key: "Enter",
+          })
+        )
+      })
+      await flush()
     },
     async input(id: string, value: string) {
       const input = document.querySelector<HTMLInputElement>(`#${id}`)
@@ -650,13 +698,16 @@ test("admin mount has zero import and trace requests, then opens existing jobs w
   context.after(ui.close)
   await ui.flush()
   assert.deepEqual(ui.requests, [])
-  assert.equal(
-    document.querySelector<HTMLInputElement>(
-      'input[name="telemetry-import-source"]'
-    )?.checked,
-    true
-  )
-  await ui.click("jobs.title")
+  await ui.click("flow.help")
+  assert.match(ui.text(), /telemetryImport\.before\.skipHelp/)
+  assert.match(ui.text(), /telemetryImport\.historyIrreversible/)
+  assert.deepEqual(ui.requests, [])
+  await act(async () => {
+    document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  })
+  await ui.click("flow.history")
   assert.deepEqual(
     ui.requests.map((request) => request.url),
     [`${base}?page=1&pageSize=10`]
@@ -666,26 +717,187 @@ test("admin mount has zero import and trace requests, then opens existing jobs w
 
 const jobRoute = `/settings/telemetry-import?spaceId=space-a&job=${jobId}`
 
+function metricValue(within: ParentNode, key: string) {
+  return [...within.querySelectorAll("dt")].find(
+    (element) => element.textContent === `telemetryImport.${key}`
+  )?.nextElementSibling?.textContent
+}
+
+test("a circuit-breaker pause shows six failures in both summaries and preserves unknown history counts", async (context) => {
+  const ui = await fixture({
+    state: "paused",
+    traceStatus: "verified_available",
+  })
+  context.after(ui.close)
+  ui.observed.detail = {
+    last_error_code: "verify_mismatch_circuit_breaker",
+    counters: { discovered: 9, verified: 1 },
+    delivery_breakdown: { verify_mismatch: 6, verified: 1, pending: 2 },
+  }
+  await ui.click("flow.history")
+  const historyCounts = () =>
+    [...document.querySelectorAll("tbody td")]
+      .slice(2, 4)
+      .map((cell) => cell.textContent)
+  assert.deepEqual(historyCounts(), ["1", "—"])
+  assert.equal(
+    document.querySelector(
+      "tbody td[aria-label='telemetryImport.results.unknown']"
+    )?.textContent,
+    "—"
+  )
+
+  await ui.openJob()
+  assert.equal(metricValue(document, "flow.failed"), "6")
+  assert.ok(
+    ui.translations.some(
+      ([key, args]) =>
+        key === "telemetryImport.jobs.counts" &&
+        args?.found === "9" &&
+        args?.verified === "1" &&
+        args?.failed === "6"
+    )
+  )
+  assert.match(
+    document.querySelector('[role="alert"]')?.textContent ?? "",
+    /telemetryImport\.issues\.verify_mismatch_circuit_breaker/
+  )
+  assert.doesNotMatch(ui.text(), /telemetryImport\.requestFailed/)
+
+  await ui.click("flow.history")
+  assert.deepEqual(historyCounts(), ["1", "6"])
+})
+
+test("active Session filters poll, refetch on repeat submission, and refresh with the job", async (context) => {
+  const ui = await fixture({
+    state: "running",
+    path: jobRoute,
+    traceStatus: "verified_available",
+  })
+  context.after(ui.close)
+  const raw = "  Session-A\t "
+  const journalPath = `${base}/${jobId}/verified-traces`
+  const filtered = () =>
+    ui.requests.filter(({ url }) => url.includes("mapped_session_id"))
+  const unfiltered = () => ui.requests.filter(({ url }) => url === journalPath)
+  await ui.flushUntil(() => !!document.querySelector("textarea"))
+  await ui.sessionId(raw)
+  await ui.click("traces.filter")
+  await ui.flushUntil(() => ui.text().includes("traces.noSessionMatches"))
+  assert.equal(filtered().length, 1)
+  ui.observed.sessionMatch = true
+  await ui.flushUntil(() => ui.text().includes(traceB), 5500)
+  assert.equal(ui.observed.state, "running")
+  assert.equal(filtered().length, 2)
+
+  ui.observed.sessionMatch = false
+  await ui.click("traces.filter")
+  await ui.flushUntil(() => ui.text().includes("traces.noSessionMatches"))
+  assert.equal(filtered().length, 3)
+
+  ui.observed.sessionMatch = true
+  const firstPageRequests = unfiltered().length
+  await ui.click("jobs.refresh")
+  await ui.flushUntil(() => ui.text().includes(traceB))
+  assert.equal(filtered().length, 4)
+  assert.ok(unfiltered().length > firstPageRequests)
+  assert.match(ui.text(), new RegExp(mappedSession))
+  assert.equal(document.querySelector("textarea")?.value, raw)
+  assert.equal(ui.location(), jobRoute)
+  assert.ok(
+    ui.requests.every(
+      ({ url }) => !decodeURIComponent(url).includes(raw.trim())
+    )
+  )
+  assert.ok(ui.requests.every(({ url }) => !url.startsWith(`${base}?`)))
+  for (const { url } of filtered()) {
+    assert.deepEqual(
+      [...new URL(url, window.location.href).searchParams],
+      [["mapped_session_id", mappedSession]]
+    )
+  }
+})
+
+test("a polled completion immediately updates cached history and Refresh job also fetches the list", async (context) => {
+  const ui = await fixture({ state: "running" })
+  context.after(ui.close)
+  const listKey = ["telemetry-import-jobs", "space-a", 1]
+  const listPath = `${base}?page=1&pageSize=10`
+  await ui.click("flow.history")
+  const cachedRow = () => ui.client.getQueryData<JobList>(listKey)?.items[0]
+  assert.equal(cachedRow()?.state, "running")
+  ui.observed.listSnapshot = cachedRow()
+  await ui.openJob()
+
+  ui.observed.state = "completed_with_errors"
+  ui.observed.detail = {
+    gmt_modified: expiredAt,
+    finished_at: expiredAt,
+    last_error_code: "source_credentials_erased",
+    counters: {},
+    delivery_breakdown: { verified: 3, source_failed: 2, already_present: 4 },
+  }
+  await ui.flushUntil(
+    () => ui.text().includes("telemetryImport.status.completed_with_errors"),
+    5500
+  )
+  assert.equal(cachedRow()?.state, "completed_with_errors")
+  assert.equal(cachedRow()?.gmt_modified, expiredAt)
+  assert.equal(cachedRow()?.finished_at, expiredAt)
+  assert.equal(cachedRow()?.last_error_code, "source_credentials_erased")
+  assert.deepEqual(cachedRow()?.counters, {
+    discovered: 9,
+    verified: 3,
+    failed: 2,
+    already_present: 4,
+    accepted_unverified: 0,
+  })
+  assert.equal(ui.client.getQueryState(listKey)?.isInvalidated, true)
+
+  const previousListRequests = ui.requests.filter(
+    ({ url }) => url === listPath
+  ).length
+  await ui.click("jobs.refresh")
+  assert.ok(
+    ui.requests.filter(({ url }) => url === listPath).length >
+      previousListRequests
+  )
+  await ui.click("flow.history")
+  const row = document.querySelector("tbody tr")
+  assert.match(
+    row?.textContent ?? "",
+    /telemetryImport\.status\.completed_with_errors/
+  )
+  assert.equal(row?.querySelector("time")?.getAttribute("datetime"), expiredAt)
+  assert.deepEqual(
+    [...row!.querySelectorAll("td")]
+      .slice(2, 4)
+      .map((cell) => cell.textContent),
+    ["3", "2"]
+  )
+})
+
 test("running import enables the trace panel on verification, pages results and filters only by the mapped Session ID", async (context) => {
   const ui = await fixture({ path: jobRoute, state: "running" })
   context.after(ui.close)
-  await ui.flush()
-  assert.equal(ui.button("traces.view")?.disabled, true)
-  assert.match(ui.text(), /traces\.status\.pending_verification/)
+  await ui.flushUntil(() =>
+    ui.text().includes("traces.status.pending_verification")
+  )
+  assert.equal(document.querySelector("textarea"), null)
   assert.match(ui.text(), /results\.writeBackoffs/)
   assert.match(ui.text(), /results\.readbackBackoffs/)
+  await ui.click("results.runtime")
   assert.ok(document.querySelector('section[aria-labelledby$="-delivery"]'))
   assert.ok(document.querySelector('section[aria-labelledby$="-source"]'))
   ui.observed.traceStatus = "verified_available"
   await ui.flush(4200)
   assert.equal(ui.observed.state, "running")
-  assert.equal(ui.button("traces.view")?.disabled, false)
-  assert.match(ui.text(), /traces\.status\.verified_available/)
+  await ui.click("results.importedTraces")
+  assert.ok(document.querySelector("textarea"))
   assert.equal(
     ui.requests.some(({ url }) => url.endsWith("/report")),
     false
   )
-  await ui.click("traces.view")
   assert.match(ui.text(), new RegExp(traceA))
   assert.match(ui.text(), /traces\.incompleteSource/)
   assert.ok(
@@ -756,12 +968,14 @@ for (const traceStatus of [
     })
     context.after(ui.close)
     await ui.flush()
-    assert.equal(ui.button("traces.view")?.disabled, true)
+    assert.equal(document.querySelector("textarea"), null)
     const message =
       traceStatus === "bounds_unavailable"
         ? "boundsUnavailable"
         : `status.${traceStatus}`
-    assert.ok(ui.text().includes(`telemetryImport.traces.${message}`))
+    await ui.flushUntil(() =>
+      ui.text().includes(`telemetryImport.traces.${message}`)
+    )
     assert.equal(document.querySelector('a[href^="/trace?"]'), null)
   })
 }
@@ -798,7 +1012,8 @@ test("compact report preserves verified zero and unknown usage, and the two audi
   context.after(ui.close)
   const files = captureDownloads(context)
   await ui.flush()
-  assert.equal(ui.button("traces.view")?.disabled, false)
+  await ui.flushUntil(() => !!document.querySelector("textarea"))
+  await ui.click("report.tab")
   const report = document.querySelector(
     'section[aria-label="telemetryImport.report.title"]'
   )!
@@ -868,7 +1083,8 @@ test("expired journal disables trace navigation and audit export while a saved r
   })
   context.after(ui.close)
   await ui.flush()
-  assert.equal(ui.button("traces.view")?.disabled, true)
+  await ui.click("report.tab")
+  assert.equal(document.querySelector("textarea"), null)
   assert.equal(ui.button("report.export")?.disabled, true)
   assert.equal(ui.button("report.download")?.disabled, false)
   assert.match(ui.text(), /results\.journalExpired/)
@@ -884,6 +1100,7 @@ test("expired job without a compact snapshot shows the report's retention status
   })
   context.after(ui.close)
   await ui.flush()
+  await ui.click("report.tab")
   assert.equal(ui.button("report.download")?.disabled, true)
   assert.match(ui.text(), /report\.noSnapshot/)
 })
@@ -898,10 +1115,11 @@ test("expiry reported during export disables retries and displays the expiration
   context.after(ui.close)
   const files = captureDownloads(context)
   await ui.flush()
+  await ui.click("report.tab")
   await ui.click("report.export")
   assert.equal(ui.button("report.export")?.disabled, true)
   assert.equal(ui.button("report.download")?.disabled, false)
-  assert.equal(ui.button("traces.view")?.disabled, true)
+  assert.equal(document.querySelector("textarea"), null)
   assert.ok(ui.requests.some(({ url }) => url.endsWith("/imported-trace-ids")))
   assert.ok(document.querySelector(`time[datetime="${expiredAt}"]`))
   assert.deepEqual(files, [])
@@ -917,29 +1135,28 @@ for (const role of [2, 3]) {
     await ui.flush()
     assert.match(ui.text(), /telemetryImport\.restricted/)
     assert.deepEqual(ui.requests, [])
-    assert.equal(ui.button("jobs.title"), undefined)
+    assert.equal(ui.button("flow.history"), undefined)
   })
 }
 
 test("readiness is opt-in and disables the wizard while an idle job can still be cancelled", async (context) => {
   const ui = await fixture({
     enabled: false,
-    path: "/settings/telemetry-import?job=job-a",
     state: "paused",
   })
   context.after(ui.close)
   await ui.flush()
-  assert.ok(ui.requests.every((request) => !request.url.endsWith("/readiness")))
-  await ui.radio("before.enable")
+  assert.deepEqual(ui.requests, [])
+  await ui.click("flow.checkEnv")
   assert.equal(
     ui.requests.filter((request) => request.url.endsWith("/readiness")).length,
     1
   )
   assert.match(ui.text(), /telemetryImport\.issues\.telemetry_import_disabled/)
   assert.equal(ui.button("connect.test"), undefined)
+  await ui.click("flow.history")
+  await ui.openJob()
   assert.equal(ui.button("actions.resume"), undefined)
-  assert.ok(ui.button("actions.cancel"))
-  await ui.radio("before.skip")
   assert.ok(ui.button("actions.cancel"))
   assert.equal(
     ui.requests.filter((request) => request.url.endsWith("/readiness")).length,
@@ -950,7 +1167,7 @@ test("readiness is opt-in and disables the wizard while an idle job can still be
 test("connection reuse sends a DataSource ID, manual test sends only entered credentials", async (context) => {
   const ui = await fixture()
   context.after(ui.close)
-  await ui.radio("before.enable")
+  await ui.click("flow.checkEnv")
   await ui.click("connect.test")
   assert.deepEqual(ui.requests.at(-1)?.body, {
     source_type: "langfuse",
@@ -958,7 +1175,7 @@ test("connection reuse sends a DataSource ID, manual test sends only entered cre
     source_datasource_id: 42,
   })
   assert.match(ui.text(), /History project/)
-  await ui.radio("connect.manual")
+  await ui.click("flow.manual")
   await ui.input("import-langfuse-host", "https://history.example")
   await ui.input("import-langfuse-public", "fixture-public")
   await ui.input("import-langfuse-secret", "fixture-secret")
@@ -980,14 +1197,16 @@ test("connection reuse sends a DataSource ID, manual test sends only entered cre
 test("readiness refresh drops a tested source that disappeared and can reuse a newly available source", async (context) => {
   const ui = await fixture()
   context.after(ui.close)
-  await ui.radio("before.enable")
+  await ui.click("flow.checkEnv")
   await ui.click("connect.test")
   assert.equal(ui.requests.at(-1)?.body?.source_datasource_id, 42)
   ui.observed.savedSourceId = null
+  if (!ui.button("readiness.refresh")) await ui.click("flow.ready")
   await ui.click("readiness.refresh")
   assert.ok(document.querySelector("#import-langfuse-host"))
   assert.equal(ui.button("connect.test")?.disabled, true)
   ui.observed.savedSourceId = 73
+  if (!ui.button("readiness.refresh")) await ui.click("flow.ready")
   await ui.click("readiness.refresh")
   assert.equal(document.querySelector("#import-langfuse-host"), null)
   await ui.click("connect.test")
@@ -997,15 +1216,16 @@ test("readiness refresh drops a tested source that disappeared and can reuse a n
 test("target lookup is on demand and draft creation automatically checks then renders blockers and warnings", async (context) => {
   const ui = await fixture({ blocked: true })
   context.after(ui.close)
-  await ui.radio("before.enable")
+  await ui.click("flow.checkEnv")
   await ui.click("connect.test")
-  assert.equal(ui.button("target.findCutover"), undefined)
-  await ui.select("target.agent", "agent-a")
+  assert.equal(ui.button("flow.cut"), undefined)
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
   assert.equal(
     ui.requests.some((request) => request.url.includes("/signoz/")),
     false
   )
-  await ui.click("target.findCutover")
+  await ui.click("flow.cut")
   assert.ok(
     ui.requests.some(
       (request) =>
@@ -1043,7 +1263,7 @@ test("target lookup is on demand and draft creation automatically checks then re
   assert.equal(ui.button("actions.start"), undefined)
   ui.observed.blocked = false
   await ui.click("actions.check")
-  assert.match(ui.text(), /telemetryImport\.preflight\.estimate/)
+  assert.match(ui.text(), /telemetryImport\.preflight\.estimatedTraces/)
   assert.ok(ui.button("actions.start"))
 })
 

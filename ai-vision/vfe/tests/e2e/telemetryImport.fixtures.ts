@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test"
 import type {
   ImportJobDetail,
   ImportJobState,
+  ImportJobSummary,
   ImportReadiness,
   ImportReport,
   PreflightResult,
@@ -143,6 +144,7 @@ async function fixture(
     journal = "pending_verification",
     saved = true,
     enabled = true,
+    useClock = false,
   }: {
     role?: number
     personal?: boolean
@@ -152,15 +154,16 @@ async function fixture(
     journal?: Journal
     saved?: boolean
     enabled?: boolean
+    useClock?: boolean
   } = {}
 ) {
   await prepare(page, locale)
   await page.addInitScript((dark) => {
     localStorage.setItem("theme", dark ? "dark" : "light")
   }, dark)
-  await page.clock.setFixedTime(
-    new Date(journal === "expired" ? "2027-01-13T12:00:00Z" : now)
-  )
+  const time = new Date(journal === "expired" ? "2027-01-13T12:00:00Z" : now)
+  if (useClock) await page.clock.install({ time })
+  else await page.clock.setFixedTime(time)
   await mcpPage(page, {
     navigate: false,
     routeAcrossPages: true,
@@ -182,6 +185,10 @@ async function fixture(
     journal: journal as Journal,
     saved,
     blocked: false,
+    detail: {} as Partial<ImportJobDetail>,
+    listSnapshot: undefined as ImportJobSummary | undefined,
+    sessionFilter: mappedSession,
+    sessionMatches: [failing] as VerifiedTrace[],
     connectionError: undefined as { status: number; key: string } | undefined,
     sourceConnection:
       "space_datasource" as ImportJobDetail["credential_source"],
@@ -297,6 +304,7 @@ async function fixture(
         ...(controls.state === "running" ? { accepted_unverified: 3 } : {}),
       },
       source_completeness_breakdown: hasVerified ? { missing_parent: 1 } : {},
+      ...controls.detail,
     }
   }
   function report(): ImportReport {
@@ -400,11 +408,16 @@ async function fixture(
             projects: [{ id: namespace.source_project_id, name: project }],
           })
     }
-    if (method === "GET" && endpoint === "")
+    if (method === "GET" && endpoint === "") {
+      const summary: Partial<ImportJobDetail> = {
+        ...(controls.listSnapshot ?? job()),
+      }
+      delete summary.delivery_breakdown
       return ok(route, {
-        items: controls.saved ? [job()] : [],
+        items: controls.saved ? [summary] : [],
         total: Number(controls.saved),
       })
+    }
     if (method === "POST" && endpoint === "") {
       controls.saved = true
       controls.state = "draft"
@@ -450,12 +463,12 @@ async function fixture(
           controls.journal !== "verified_available"
             ? []
             : lookup
-              ? lookup === mappedSession
-                ? [failing]
+              ? lookup === controls.sessionFilter
+                ? controls.sessionMatches
                 : []
               : cursor
                 ? [crossesStage]
-                : [failing, instant],
+                : [...controls.sessionMatches, instant],
         next_cursor: more ? "stage-2-cursor" : null,
         has_more: more,
       } satisfies VerifiedTraces)
@@ -482,7 +495,7 @@ async function fixture(
         body: request.postData() ? request.postDataJSON() : undefined,
       })
   })
-  return { imports, native, controls, unexpected, report, requestURLs }
+  return { imports, native, controls, unexpected, job, report, requestURLs }
 }
 
 const emptyList = {

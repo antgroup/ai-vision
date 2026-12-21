@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
+import { ArrowRight, ArrowLeft, ScanSearch } from "lucide-react"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from "@/components/ui/card"
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
 import {
   fetchNativeTraceDetail,
@@ -18,7 +20,7 @@ import type { OTelSpan } from "@/components/traces-otel/types"
 import { throwOnApiError } from "@/lib/api"
 import { telemetryImportApi } from "./api"
 import { ImportIssues, ImportRequestError } from "./feedback"
-import { importSelectClass } from "./LangfuseConnectStep"
+
 import type { TestedSource } from "./LangfuseConnectStep"
 import type { ImportJobDetail, ImportReadiness, EligibleAgent } from "./types"
 
@@ -109,14 +111,17 @@ export function ImportTargetStep({
   source,
   rate,
   onCreated,
+  onBack,
 }: {
   spaceId: string
   readiness: ImportReadiness
   source: TestedSource | null
   rate: string
+  onBack: () => void
   onCreated: (job: ImportJobDetail, checkError: unknown) => void
 }) {
   const { t, i18n } = useTranslation()
+  const [preset, setPreset] = useState<number>()
   const [agentId, setAgentId] = useState("")
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
@@ -155,6 +160,7 @@ export function ImportTargetStep({
       if (timestamp === null) {
         setLookupState("none")
       } else {
+        setPreset(undefined)
         setTo(localDateTime(timestamp))
         setLookupState("found")
         setValidation([])
@@ -212,80 +218,106 @@ export function ImportTargetStep({
   }
 
   const zone = Intl.DateTimeFormat(i18n.language).resolvedOptions().timeZone
+  const applyDays = (days: number, now: number) => {
+    lookup.current?.abort()
+    setLookupState(undefined)
+    const end = new Date(now - HOUR_MS)
+    end.setHours(0, 0, 0, 0)
+    const start = new Date(end)
+    start.setDate(start.getDate() - days)
+    setPreset(days)
+    setFrom(localDateTime(start.getTime()))
+    setTo(localDateTime(end.getTime()))
+    setValidation([])
+  }
   return (
-    <Card>
-      <CardHeader>
-        <h2 className="font-heading text-base font-medium">
-          {t("telemetryImport.target.title")}
-        </h2>
-        <CardDescription>
-          {t("telemetryImport.target.description")}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {agents.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {t("telemetryImport.target.noAgents")}
-          </p>
-        ) : (
-          <label className="grid max-w-lg gap-2 text-sm font-medium">
+    <div className="space-y-3 text-sm sm:space-y-5">
+      <div className="grid min-w-0 grid-cols-[1fr_auto_1fr] items-end gap-2 sm:gap-3">
+        <div className="grid min-w-0 gap-2">
+          <span className="font-medium">
+            {t("telemetryImport.connect.project")}
+          </span>
+          <div className="flex h-9 min-w-0 items-center gap-2">
+            <img className="size-5" alt="" src="/assets/agents/langfuse.svg" />
+            <span title={source?.name || source?.project} className="truncate">
+              {source?.name || source?.project}
+            </span>
+          </div>
+        </div>
+        <ArrowRight
+          className="mb-2.5 size-4 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <div className="grid min-w-0 gap-2">
+          <label htmlFor="import-agent" className="font-medium">
             {t("telemetryImport.target.agent")}
-            <select
-              className={importSelectClass}
-              value={agentId}
+          </label>
+          {agents.length === 0 ? (
+            <p>{t("telemetryImport.target.noAgents")}</p>
+          ) : (
+            <Select
               disabled={creating}
-              onChange={(event) => {
+              value={agentId}
+              onValueChange={(id) => {
                 lookup.current?.abort()
                 setLookupState(undefined)
-                setAgentId(event.target.value)
+                setAgentId(id)
                 if (lookupState === "found") setTo("")
                 setValidation([])
               }}
             >
-              <option value="">
-                {t("telemetryImport.target.selectAgent")}
-              </option>
-              {agents.map((agent) => (
-                <option key={agent.uuid} value={agent.uuid}>
-                  {agent.name || agent.agent_product}
-                  {agent.status === 2
-                    ? ` · ${t("telemetryImport.target.pending")}`
-                    : ""}
-                </option>
+              <SelectTrigger className="w-full" id="import-agent">
+                <SelectValue
+                  placeholder={t("telemetryImport.target.selectAgent")}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {agents.map((a) => (
+                  <SelectItem key={a.uuid} value={a.uuid}>
+                    {a.name || a.agent_product}
+                    {a.status === 2
+                      ? " · " + t("telemetryImport.target.pending")
+                      : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      </div>
+      <div className="space-y-2 border-t pt-3 sm:space-y-3 sm:pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium">
+            {t("telemetryImport.flow.range")}{" "}
+            <span className="ml-1 text-xs font-normal text-muted-foreground">
+              {zone}
+            </span>
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[1, 7, 30]
+              .filter((days) => days <= readiness.job_limits.max_window_days)
+              .map((days) => (
+                <Button
+                  type="button"
+                  key={days}
+                  size="xs"
+                  aria-pressed={days === preset}
+                  variant={days === preset ? "secondary" : "outline"}
+                  className="aria-pressed:border-foreground/50"
+                  disabled={creating}
+                  onClick={() => applyDays(days, Date.now())}
+                >
+                  {t("telemetryImport.flow.days", { count: days })}
+                </Button>
               ))}
-            </select>
-          </label>
-        )}
-        {agent && (
-          <div className="space-y-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={creating || lookupState === "loading"}
-              onClick={() => void findCutover()}
-            >
-              {t(
-                lookupState === "loading"
-                  ? "telemetryImport.target.searching"
-                  : "telemetryImport.target.findCutover"
-              )}
-            </Button>
-            <p className="text-sm text-muted-foreground">
-              {t("telemetryImport.target.lookupScope", {
-                count: LIVE_LOOKBACK_DAYS,
-              })}
-            </p>
-            {lookupState && lookupState !== "loading" && (
-              <p className="text-sm" role="status">
-                {t(`telemetryImport.target.lookup.${lookupState}`)}
-              </p>
-            )}
           </div>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="min-w-0 space-y-2">
-            <label className="block text-sm font-medium" htmlFor="import-from">
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-1.5">
+            <label
+              className="text-xs text-muted-foreground"
+              htmlFor="import-from"
+            >
               {t("telemetryImport.target.from")}
             </label>
             <Input
@@ -294,14 +326,18 @@ export function ImportTargetStep({
               step="0.001"
               value={from}
               disabled={creating}
-              onChange={(event) => {
-                setFrom(event.target.value)
+              onChange={(e) => {
+                setPreset(undefined)
+                setFrom(e.target.value)
                 setValidation([])
               }}
             />
           </div>
-          <div className="min-w-0 space-y-2">
-            <label className="block text-sm font-medium" htmlFor="import-to">
+          <div className="grid min-w-0 gap-1.5">
+            <label
+              className="text-xs text-muted-foreground"
+              htmlFor="import-to"
+            >
               {t("telemetryImport.target.to")}
             </label>
             <Input
@@ -310,30 +346,58 @@ export function ImportTargetStep({
               step="0.001"
               value={to}
               disabled={creating}
-              onChange={(event) => {
+              onChange={(e) => {
                 lookup.current?.abort()
                 setLookupState(undefined)
-                setTo(event.target.value)
+                setPreset(undefined)
+                setTo(e.target.value)
                 setValidation([])
               }}
             />
           </div>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {t("telemetryImport.target.timezone", { zone })}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {t("telemetryImport.sessionSplit")}
-        </p>
-        <ImportIssues kind="blocking" keys={validation} />
-        {!!createError && <ImportRequestError error={createError} />}
-        {!source && (
-          <p className="text-sm text-muted-foreground">
-            {t("telemetryImport.target.testFirst")}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {t("telemetryImport.flow.limits", {
+              count: readiness.job_limits.max_window_days,
+            })}
+          </p>
+          {agent && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={creating || lookupState === "loading"}
+              title={t("telemetryImport.target.lookupScope", {
+                count: LIVE_LOOKBACK_DAYS,
+              })}
+              onClick={() => void findCutover()}
+            >
+              <ScanSearch className="size-3.5" />
+              {t(
+                lookupState === "loading"
+                  ? "telemetryImport.target.searching"
+                  : "telemetryImport.flow.cut"
+              )}
+            </Button>
+          )}
+        </div>
+        {lookupState && lookupState !== "loading" && (
+          <p className="text-xs" role="status">
+            {t("telemetryImport.target.lookup." + lookupState)}
           </p>
         )}
+      </div>
+      <ImportIssues kind="blocking" keys={validation} />
+      {!!createError && <ImportRequestError error={createError} />}
+      <p className="text-xs text-muted-foreground">
+        {t("telemetryImport.flow.split")}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 sm:pt-4">
+        <Button disabled={creating} variant="outline" onClick={onBack}>
+          <ArrowLeft />
+          {t("telemetryImport.flow.back")}
+        </Button>
         <Button
-          type="button"
           disabled={!source || !agent || !from || !to || creating}
           onClick={() => void createAndCheck()}
         >
@@ -343,7 +407,7 @@ export function ImportTargetStep({
               : "telemetryImport.target.createCheck"
           )}
         </Button>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   )
 }

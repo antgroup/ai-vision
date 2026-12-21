@@ -164,6 +164,7 @@ export const importErrorKeys = [
   "invalid_job_state",
   "invalid_telemetry_import_request",
   "no_retryable_traces",
+  "verify_mismatch_circuit_breaker",
   "unsupported_source_type",
   "throttled",
   "permission_denied",
