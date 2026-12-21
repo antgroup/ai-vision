@@ -165,6 +165,9 @@ def copy_dependencies(source, target, project):
 def snapshot_inputs(source, components):
     paths = {source / "deploy/native-packaging/build.py", source / "deploy/native-packaging/requirements-build.txt",
              source / "scripts/build/native_artifacts.py"}
+    # The service recipe declares the upgrade capabilities of the compiled code.
+    for component in set(components) & {"backend", "agentlens"}:
+        paths.add(source / "deploy/native-packaging" / ("Dockerfile.native-" + component))
     if "backend" in components:
         backend = source / "ai-vision/aivision-py-be"
         for package in ("apps", "aivision_backend", "config"):

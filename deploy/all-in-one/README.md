@@ -25,6 +25,12 @@ compatible published Stable release, then falls back to a compatible Daily or
 legacy preview. Select an RC by its exact tag. Both install routes validate the manifest and SHA-256 before loading the
 selected archive. A fresh installation stores its state in a named Docker volume.
 
+In this source version a fresh volume receives a private discovery credential
+for the embedded services. The supervisor refuses older settings without that
+credential before opening the database. Keep the old volume and matching release
+together until a supported migration is available. Never delete the installation
+settings or add a key by hand to bypass this check.
+
 Historical telemetry imports are disabled by default. The installer forwards
 `AIVISION_TELEMETRY_IMPORT_ENABLED` and the import worker settings from its
 environment to the container. The embedded backend runs as a single replica.

@@ -47,8 +47,54 @@ func TestInstallSettingsPersistAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(first.DiagnosisStorageKey) != 64 || first.DiagnosisStorageKey == first.SignozKey {
+		t.Fatal("a fresh volume needs a dedicated discovery key")
+	}
 	if first != second || first.TraceHistoryStart != "2026-11-13T00:00:00Z" || first.IngestSecret == first.SignozKey || len(first.SecretKey) < 32 {
 		t.Fatalf("persistent settings did not retain distinct secrets and the initial UTC bound")
+	}
+}
+
+func TestRejectUnmigratedVolumeBeforeWritingSettings(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	t.Setenv(traceHistoryStartEnv, "")
+	s := readInstallSettings(t, dir, now)
+	s.DiagnosisStorageKey = ""
+	path := filepath.Join(dir, "settings.json")
+	if err := writeSettings(path, s); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(diagnosisStorageKeyEnv, "supervisor-override")
+	if _, err := loadSettings(dir, now); err == nil || !strings.Contains(err.Error(), "migration") {
+		t.Fatal("a pre-migration installation must not start")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("unexpected change to installation settings")
+	}
+}
+
+func TestRefuseFreshCredentialsForRetainedData(t *testing.T) {
+	t.Setenv(traceHistoryStartEnv, "")
+	for _, store := range []string{"seekdb", "signoz"} {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, store), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, store, "existing"), []byte("retained"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadSettings(dir, time.Now()); err == nil {
+			t.Fatalf("missing settings accepted for retained %s", store)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "settings.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("generated credentials for a prior installation")
+		}
 	}
 }
 

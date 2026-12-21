@@ -333,6 +333,11 @@ def prepare_context(args):
         raise ValueError("build metadata changed while reading")
     validate_build_info(info, args.component, revision)
     receipt, manifest, runtime = verify_stage(source, stage, args.component, args.target)
+    recipe = "Dockerfile.native-" + args.component
+    dockerfile_bytes = (HERE / recipe).read_bytes()
+    if receipt["input_sha256"].get("deploy/native-packaging/" + recipe) != sha256(dockerfile_bytes):
+        raise ValueError("native service image recipe differs from the producer receipt")
+    dockerfile = dockerfile_bytes.decode("utf-8")
     verify_elf(args.health_probe, args.target)
     if receipt.get("source_revision") not in (None, revision):
         raise ValueError("native stage recorded a different source revision")
@@ -423,7 +428,6 @@ def prepare_context(args):
         if owner == "self" and owned_issues(image_path, path.read_bytes()):
             raise ValueError("context contains owned source: " + image_path)
         image_files[image_path] = {"sha256": file_hash(path), "size": path.stat().st_size, "owner": owner}
-    dockerfile = (HERE / ("Dockerfile.native-" + args.component)).read_text()
     (context / "Dockerfile").write_text(dockerfile.replace("ARG RUNTIME_BASE", "ARG RUNTIME_BASE=" + args.base_image, 1))
     (context / ".dockerignore").write_text("*\n!Dockerfile\n!runtime/\n!runtime/**\n!provider/\n!provider/**\n!metadata/\n!metadata/**\n!aiv-http-probe\n")
     result = {"schema_version": 1, "component": args.component, "target": args.target,
@@ -432,6 +436,7 @@ def prepare_context(args):
               "producer_receipt_sha256": file_hash(stage / "receipt.json"), "producer_source_revision": receipt.get("source_revision"),
               "compilation_inputs": receipt["input_sha256"], "base_image": args.base_image, "base_image_id": args.base_image_id,
               "dockerfile_sha256": file_hash(context / "Dockerfile"), "image_files": image_files,
+              "diagnosis_storage": "split-v1",
               "dependency_roots": ["app/" + name for name in manifest["dependency_roots"]],
               "owned_roots": ["app", "agent-plugins", "etc/aivision", "usr/local/bin/aiv-http-probe"],
               "public_examples": examples, "provider": provider_evidence,
@@ -566,6 +571,12 @@ def audit_image_save(image_path, base_path, receipt):
             if not isinstance(base_history, list) or not isinstance(history, list) or history[:len(base_history)] != base_history:
                 raise ValueError("image history does not retain the exact reviewed base prefix")
             expected = receipt["image_files"]
+            settings = config.get("config") or {}
+            if not isinstance(settings, dict):
+                raise ValueError("invalid image runtime config")
+            labels = settings.get("Labels") or {}
+            if not isinstance(labels, dict) or labels.get("io.aivision.diagnosis-storage") != receipt.get("diagnosis_storage"):
+                issue("diagnosis-storage", "image-config", "storage capability differs from the native context receipt")
             # Exempt only the identical reviewed base-history prefix. All other
             # top-level fields, extension keys and nested values are delivered
             # metadata and may carry Python without any filesystem file.
