@@ -1,4 +1,4 @@
-import type { ChartKind, Datum } from "./plot.ts"
+import type { FixedChartKind, ChartDatum } from "./visualization"
 
 export type Translate = (
   key: string,
@@ -10,7 +10,12 @@ export type AggregateReply = {
   supported: boolean
   model?: string
   period?: "current" | "previous"
-  chart?: { title: string; kind: ChartKind; rows: Datum[]; initial?: number }
+  chart?: {
+    title: string
+    kind: FixedChartKind
+    rows: ChartDatum[]
+    showLabels?: boolean
+  }
   followUps?: string[]
   choices?: { label: string; question: string; reset?: boolean }[]
 }

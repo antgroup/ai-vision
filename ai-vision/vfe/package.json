@@ -53,8 +53,8 @@
     "test:dashboard-metrics": "node --experimental-strip-types --test tests/dashboardMeasurementState.test.ts tests/dashboardQueryStateDom.test.ts tests/chartSemantics.test.ts tests/dashboardAccessibility.test.ts tests/spaceDashboardLayout.test.ts"
   },
   "dependencies": {
-    "@antv/ava": "4.0.7",
-    "@antv/g2": "5.4.9",
+    "@antv/ava": "4.0.8",
+    "@antv/gpt-vis": "1.6.0",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-markdown": "^6.5.1",

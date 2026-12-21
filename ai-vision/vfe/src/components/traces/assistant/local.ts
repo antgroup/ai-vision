@@ -20,7 +20,7 @@ import {
   type Scope,
   type Topic,
 } from "./analysis.ts"
-import { insightAnswer } from "./insights.ts"
+import { archivedMeasures, insightAnswer } from "./insights.ts"
 import type { Answer } from "./answers"
 import type { EvidenceRow } from "./evidence"
 
@@ -876,4 +876,30 @@ export function topics(rows: EvidenceRow[], scope: Scope): Topic[] {
     available.push("recovery")
   if (available.length < 3) available.push("overview")
   return available
+}
+
+// History freezes local measurements as text. Never archive row names or IDs.
+export function archiveLocalAnswer(
+  answer: Answer,
+  rows: EvidenceRow[],
+  t: Translate
+): Answer {
+  const ranking = answer.refs.flatMap((ref) => {
+    const row = rows[ref - 1]
+    if (!row) return []
+    if (answer.topic === "tokens" && row.tokens !== null)
+      return [
+        "[" +
+          ref +
+          "] · " +
+          t("traceLabels.tokenCountValue", { count: row.tokens }),
+      ]
+    if (answer.topic === "latency" && row.durationMs !== null)
+      return ["[" + ref + "] · " + formatDurationMs(row.durationMs)]
+    return []
+  })
+  ranking.push(...archivedMeasures(answer, rows.length, t))
+  return ranking.length
+    ? { ...answer, text: [answer.text, ...ranking].join("\n") }
+    : answer
 }

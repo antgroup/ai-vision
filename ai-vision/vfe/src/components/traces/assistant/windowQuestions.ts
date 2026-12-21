@@ -248,7 +248,6 @@ export function answerWindow(
         title: t("traceAssistant.plots.hourly"),
         rows,
         kind: "line",
-        initial: peak,
       },
       [tr("most"), suggest("volume")]
     )
@@ -308,6 +307,7 @@ export function answerWindow(
                   : ""),
               rows,
               kind: "column",
+              showLabels: true,
             }
           : undefined,
         [model ? tr("change") : suggest("volume"), suggest("tokens")],
@@ -408,7 +408,6 @@ export function answerWindow(
     chart = {
       title,
       kind: "column",
-      initial: idx,
       rows: [before, now].map((n, i) => ({
         label: names[i],
         tick: names[i],

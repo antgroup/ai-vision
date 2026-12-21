@@ -8,10 +8,9 @@ import { useSpace } from "@/contexts/SpaceContext"
 import { Button } from "@/components/ui/button"
 import { invalidateModelPricingQueries } from "./pricingQueryInvalidation"
 import {
-  convertUsdAmount,
   defaultDisplayCurrency,
   displayCurrencies,
-  formatDecimalAmount,
+  formatUsdAmount,
   type CurrencySetting,
   type DisplayCurrency,
   type DisplayExchangeRates,
@@ -38,15 +37,13 @@ function savedSetting(): CurrencySetting {
   } catch { /* Unavailable storage leaves the interface-language default active. */ }
   return "auto"
 }
-function format(amount: string | null | undefined, currency: DisplayCurrency, language: string, rates?: ExchangeRateStatus["rates"]) {
-  const converted = convertUsdAmount(amount, currency, rates)
-  return { ...converted, amount: converted.amount === null ? null : formatDecimalAmount(converted.amount, converted.currency, language) }
-}
 type CurrencyContextValue = {
   currency: DisplayCurrency
   setting: CurrencySetting
   setCurrency: (currency: CurrencySetting) => void
-  format: (amount: string | null | undefined) => ReturnType<typeof format>
+  format: (
+    amount: string | null | undefined
+  ) => ReturnType<typeof formatUsdAmount>
   exchangeRates?: DisplayExchangeRates
   status: ExchangeRateStatus["status"] | "loading"
   canManage: boolean
@@ -111,7 +108,8 @@ export function PricingCurrencyProvider({
   }
   const value: CurrencyContextValue = {
     currency, setting, setCurrency,
-    format: (amount) => format(amount, currency, language, exchangeRates?.rates),
+    format: (amount) =>
+      formatUsdAmount(amount, currency, language, exchangeRates?.rates),
     exchangeRates,
     status: rates.isLoading ? "loading" : rates.error || refreshError ? "error" : exchangeRates?.status ?? "empty",
     canManage: rates.data?.canManage ?? false,
@@ -132,7 +130,8 @@ export function usePricingCurrency(): CurrencyContextValue {
   const { i18n } = useTranslation()
   if (context) return context
   return { currency: "USD", setting: "auto", setCurrency: () => {},
-    format: (amount) => format(amount, "USD", i18n.resolvedLanguage || i18n.language),
+    format: (amount) =>
+      formatUsdAmount(amount, "USD", i18n.resolvedLanguage || i18n.language),
     status: "empty", canManage: false, pending: false, error: false, sync: async () => {} }
 }
 

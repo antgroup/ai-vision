@@ -11,8 +11,7 @@ import {
 } from "./AggregateChat"
 import { initialAggregateTurn } from "./aggregateTypes"
 import { answerCost } from "./costQuestions"
-import { AssistantPlot } from "./AssistantPlot"
-import { WindowChart } from "./WindowChart"
+import { AssistantChart, ComparisonBarChart } from "./visualization"
 import { ExecutionLink } from "./ExecutionLink"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import {
@@ -72,7 +71,7 @@ function Results({
         : total !== null &&
             total !== undefined &&
             price?.coverage.currency === "USD"
-          ? Number(total)
+          ? Number(money.decimalAmount ?? total)
           : NaN,
       display: result.unpriced
         ? t("traceAssistant.insights.calls", { n: calls - known })
@@ -143,13 +142,11 @@ function Results({
             )
           )}
           {range && delta ? (
-            <WindowChart
+            <ComparisonBarChart
               title={t("traceAssistant.cost.amounts")}
               rows={periods.map((p, i) => ({
                 label: names[i],
-                // Approximate numbers control SVG width only. The labels and
-                // differences retain the original decimal precision.
-                value: Number(p.total),
+                value: Number(periodAmounts[i].decimalAmount ?? p.total),
               }))}
               formatValue={(_, label) => {
                 const shown = periodAmounts[names.indexOf(label)]
@@ -158,7 +155,7 @@ function Results({
             />
           ) : (
             range && (
-              <WindowChart
+              <ComparisonBarChart
                 title={t("traceAssistant.cost.coverage")}
                 rows={periods.map((p, i) => ({
                   label: names[i],
@@ -175,7 +172,7 @@ function Results({
           {ranked.length > 0 && (
             <div data-testid="cost-models" className="space-y-1">
               {chartModels ? (
-                <AssistantPlot
+                <AssistantChart
                   kind="column"
                   title={t(
                     result.unpriced

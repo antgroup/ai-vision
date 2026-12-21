@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import { AggregateComposer } from "./AggregateComposer"
 import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
 import type { AssistantTrace, TraceReceipt } from "./execution"
-import { AssistantPlot } from "./AssistantPlot"
+import { AssistantChart } from "./visualization"
 import { ExecutionLink } from "./ExecutionLink"
 
 type Turn = {
@@ -145,7 +145,7 @@ export function AggregateChat({
                 >
                   {reply.text}
                 </p>
-                {reply.chart && <AssistantPlot {...reply.chart} />}
+                {reply.chart && <AssistantChart {...reply.chart} />}
                 {turnReceipt && (
                   <div className="min-h-7">
                     <ExecutionLink receipt={turnReceipt} />

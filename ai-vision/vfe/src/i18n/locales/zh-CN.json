@@ -4882,7 +4882,7 @@
     "local": "本地分析",
     "model": "选择分析方式或模型",
     "setup": "配置并测试模型连接后可自由追问",
-    "disclosure": "模型将收到问题、最近 3 轮对话、统计及最多 {{limit}} 条记录的名称、调用类型、模型、技能、媒体类型和指标。输入输出仅发送本次勾选的片段。",
+    "disclosure": "模型将收到问题、最近 3 轮对话、统计及最多 {{limit}} 条记录的名称、调用类型、模型、技能、媒体类型和指标。输入输出仅发送本次勾选的片段。自动生成图表最多额外调用模型 2 次。",
     "attach": "预览并附加原文",
     "attached": "已附加 {{count}} 段原文",
     "attached_one": "已附加 {{count}} 段原文",
@@ -5018,12 +5018,38 @@
       "models": "当前时段模型费用",
       "unsupported": "费用分析需要受支持的原生数据范围和模型定价查看权限。问题未发送给模型。"
     },
+    "autoChart": {
+      "readout": "{{n}} Token · {{time}}",
+      "busy": "正在生成图表…",
+      "title": "Token 用量与耗时",
+      "elapsed": "耗时 (ms)",
+      "tokens": "Token 用量",
+      "coverage": "图表覆盖 {{shown}} / {{total}} 条记录",
+      "metrics": {
+        "count": "记录数",
+        "errors": "错误数",
+        "tokens": "已上报 Token 数",
+        "durationMs": "耗时",
+        "avgMs": "平均耗时",
+        "p95Ms": "P95 耗时"
+      },
+      "dimensions": {
+        "record": "按记录",
+        "model": "按模型",
+        "status": "按状态",
+        "day": "按天（UTC）",
+        "hour": "按小时（UTC）"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "错误",
+        "unknown": "未知"
+      }
+    },
     "plots": {
       "durationMs": "引用记录的耗时",
       "tokens": "引用记录上报的 Token 数",
-      "unavailable": "图表暂时无法显示，可查看下方数值。",
-      "previous": "上一个数据点",
-      "next": "下一个数据点",
+      "unavailable": "图表暂时无法显示。",
       "drivers": "各模型对调用量变化的贡献",
       "other": "其他模型",
       "hourly": "每小时模型调用次数",

@@ -1,19 +1,19 @@
 import { vizInputSchema } from "@antv/ava/browser"
+import { ChartFrame } from "./ChartFrame"
 import { useTranslation } from "react-i18next"
 
 type Props = {
   title: string
-  kind?: "bar"
   rows: readonly { label: string; value: number | null; group?: string }[]
   formatValue?: (value: number, label: string) => string
 }
 
 // Keep missing cells in the layout. AVA bars accept measured values only.
 // Render the normalized spec locally instead of embedding viz()'s CDN HTML.
-export function WindowChart({ title, kind = "bar", rows, formatValue }: Props) {
+export function ComparisonBarChart({ title, rows, formatValue }: Props) {
   const { t, i18n } = useTranslation()
   const spec = vizInputSchema.safeParse({
-    chartType: kind,
+    chartType: "bar",
     config: {
       title,
       group: rows.some((row) => row.group !== undefined),
@@ -33,25 +33,32 @@ export function WindowChart({ title, kind = "bar", rows, formatValue }: Props) {
     if (!categories.has(label)) categories.set(label, new Map())
     series.add(group)
   }
-  let maximum = 0
   for (const { category, value, group } of config.data) {
     categories.get(category)?.set(group, value)
-    maximum = Math.max(maximum, value)
   }
   const format =
     formatValue ??
     new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 17 })
       .format
 
+  // Grouped rows can include private model names. Match the numbered list
+  // below the chart and keep names out of the renderer.
+  const data = Array.from(categories, ([name, values], i) => {
+    const category = config.group || /[<>&]/.test(name) ? String(i + 1) : name
+    return Array.from(series).flatMap((group) => {
+      const value = values.get(group)
+      return value === undefined ? [] : [{ category, value, group }]
+    })
+  }).flat()
   return (
-    <figure
-      data-testid="window-chart"
-      className="min-w-0 space-y-3 rounded-lg border px-3 py-2.5 text-xs [overflow-wrap:anywhere]"
+    <ChartFrame
+      testId="window-chart"
+      title={title}
+      config={{ type: "bar", group: config.group, data, label: false }}
     >
-      <figcaption className="font-medium">{config.title}</figcaption>
-      {Array.from(categories, ([category, values], rowIndex) => (
+      {Array.from(categories, ([category, values]) => (
         <div key={category} className="space-y-1.5">
-          {config.group && <bdi className="font-medium">{category}</bdi>}
+          {config.group && <bdi>{category}</bdi>}
           {Array.from(series, (group, index) => {
             const value = values.get(group)
             return (
@@ -60,38 +67,17 @@ export function WindowChart({ title, kind = "bar", rows, formatValue }: Props) {
                   <dt className="min-w-0 text-muted-foreground">
                     <bdi>{group ?? category}</bdi>
                   </dt>
-                  <dd className="ml-auto min-w-0 text-right font-medium tabular-nums">
+                  <dd className="ml-auto min-w-0 text-right tabular-nums">
                     {value === undefined
                       ? t("common.noData")
                       : format(value, category)}
                   </dd>
                 </dl>
-                {value !== undefined && (
-                  <svg
-                    aria-hidden="true"
-                    className="block h-1.5 w-full rounded-full bg-muted"
-                  >
-                    <rect
-                      width={`${maximum ? (value / maximum) * 100 : 0}%`}
-                      height="100%"
-                      rx="3"
-                      className={
-                        config.group
-                          ? index
-                            ? "fill-chart-2"
-                            : "fill-chart-1"
-                          : rowIndex === 0
-                            ? "fill-muted-foreground"
-                            : "fill-chart-1"
-                      }
-                    />
-                  </svg>
-                )}
               </div>
             )
           })}
         </div>
       ))}
-    </figure>
+    </ChartFrame>
   )
 }

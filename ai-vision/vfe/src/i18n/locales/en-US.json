@@ -4893,7 +4893,7 @@
     "local": "Local analysis",
     "model": "Choose analysis mode or model",
     "setup": "Set up and test a model for open-ended questions",
-    "disclosure": "The model receives your question, up to 3 prior exchanges, statistics and up to {{limit}} records with names, call types, models, skills, media types and metrics. Only selected excerpts are attached.",
+    "disclosure": "The model receives your question, up to 3 prior exchanges, statistics and up to {{limit}} records with names, call types, models, skills, media types and metrics. Only selected excerpts are attached. Automatic charts may use up to two additional model calls.",
     "attach": "Review and attach text",
     "attached": "{{count}} excerpts attached",
     "attached_one": "{{count}} excerpt attached",
@@ -5031,12 +5031,38 @@
       "models": "Current model costs",
       "unsupported": "Cost analysis requires a supported native scope and access to model pricing. No question was sent to a model."
     },
+    "autoChart": {
+      "readout": "{{n}} tokens · {{time}}",
+      "busy": "Generating chart…",
+      "title": "Token usage and latency",
+      "elapsed": "Latency (ms)",
+      "tokens": "Tokens",
+      "coverage": "Chart covers {{shown}} of {{total}} records",
+      "metrics": {
+        "count": "Records",
+        "errors": "Errors",
+        "tokens": "Reported tokens",
+        "durationMs": "Duration",
+        "avgMs": "Mean duration",
+        "p95Ms": "P95 duration"
+      },
+      "dimensions": {
+        "record": "By record",
+        "model": "By model",
+        "status": "By status",
+        "day": "Daily (UTC)",
+        "hour": "Hourly (UTC)"
+      },
+      "status": {
+        "ok": "Success",
+        "error": "Error",
+        "unknown": "Unknown"
+      }
+    },
     "plots": {
       "durationMs": "Duration of cited records",
       "tokens": "Reported tokens in cited records",
-      "unavailable": "Chart unavailable. Use the values below.",
-      "previous": "Previous data point",
-      "next": "Next data point",
+      "unavailable": "Chart temporarily unavailable.",
       "drivers": "Change in model calls",
       "other": "Other models",
       "hourly": "Model calls by hour",

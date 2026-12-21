@@ -841,3 +841,152 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
   }
   expect(requests).toHaveLength(measurements.length)
 })
+
+test("AVA charts keyed scatter points from Django answers without an analysis field", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ colorScheme: "light" })
+  await prepare(page)
+  await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  await mockModels(page)
+  const rows = [trace.traceId, "row-b"].map((trace_id, i) => ({
+    trace_id,
+    name: "private-label-" + i,
+    status_code: 1,
+    usage: { total: i ? 800 : 400 },
+    start_time_unix_nano: "2026-10-16T00:02:00Z",
+    end_time_unix_nano: i ? "2026-10-16T00:02:01Z" : "2026-10-16T00:02:03Z",
+  }))
+  await page.route("**/signoz/traces/list", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: rows,
+          meta: { page: 1, limit: 20, totalItems: 2, totalPages: 1 },
+        },
+      },
+    })
+  )
+  let turns = 0
+  await page.route("**/spaces/space-a/trace-assistant/ask", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          answer:
+            ++turns === 1 ? "See [1] and [2]." : "Fewer tokens took longer.",
+          supported: true,
+        },
+      },
+    })
+  )
+  let release!: () => void
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  await page.route(
+    "**/spaces/space-a/diagnose/diagnosers/llm/trial",
+    async (route) => {
+      const body = route.request().postDataJSON()
+      expect(body.spec.model_connection_uuid).toBe(connection.uuid)
+      expect(JSON.stringify(body)).not.toContain("private-label-")
+      expect(JSON.stringify(body)).not.toContain(trace.traceId)
+      calls++
+      if (calls === 1) await waiting
+      const reason =
+        calls % 2
+          ? "scatter"
+          : calls === 2
+            ? "invalid JSON"
+            : JSON.stringify({
+                type: "scatter",
+                data: [
+                  { x: 800, y: 1000, key: "r2" },
+                  { x: 400, y: 3000, key: "r1" },
+                ],
+              })
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            execution: { status: "succeeded" },
+            metrics: [
+              { name: "chart_recommendation", verdict: "good", reason },
+            ],
+          },
+        },
+      })
+    }
+  )
+  await page.goto(traceUrl)
+  await page.getByTestId("trace-assistant-open").click()
+  const panel = page.getByTestId("trace-assistant")
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  await panel.locator("textarea").fill("Compare tokens and latency in a chart")
+  await panel.locator("textarea").press("Enter")
+  await expect(
+    panel.getByText("See [1] and [2].", { exact: true })
+  ).toBeVisible()
+  await expect(panel.getByTestId("ava-recommended-chart")).toHaveCount(0)
+  await expect(
+    panel.getByText(uiText("en-US", "traceAssistant.autoChart.busy"))
+  ).toBeVisible()
+  await expect(panel.locator("textarea")).toBeEditable()
+  await expect.poll(() => calls).toBe(1)
+  release()
+  // An unavailable chart leaves the answer and evidence links intact.
+  await expect(
+    panel.getByText(uiText("en-US", "traceAssistant.autoChart.busy"))
+  ).toHaveCount(0)
+  await expect(panel.getByTestId("trace-evidence")).toHaveCount(2)
+  await expect(panel.locator("figure")).toHaveCount(0)
+  expect(calls).toBe(2)
+  await panel
+    .locator("textarea")
+    .fill("How does token usage relate to latency?")
+  await panel.locator("textarea").press("Enter")
+  const scatter = panel.getByTestId("ava-scatter")
+  await expect(scatter.locator("canvas")).toBeVisible()
+  await expect(scatter.getByRole("listitem")).toHaveCount(2)
+  await expect(scatter.getByRole("listitem")).toHaveText([
+    /400 tokens.*3\.00s/,
+    /800 tokens.*1\.00s/,
+  ])
+  await scatter.screenshot({
+    path: info.outputPath("measured-scatter.png"),
+    animations: "disabled",
+  })
+  await expect(scatter.locator("button, [role=slider]")).toHaveCount(0)
+  await expect(
+    panel
+      .getByRole("log")
+      .locator(":scope > div")
+      .last()
+      .getByTestId("trace-evidence")
+  ).toHaveCount(0)
+  await expect(panel.getByTestId("ava-plot-column")).toHaveCount(0)
+  const model = panel.getByTestId("trace-assistant-model")
+  await model.selectOption("")
+  await model.selectOption(connection.uuid)
+  await expect(scatter).toHaveAttribute("data-chart-theme", "default")
+  await panel.getByTestId("trace-evidence").first().press("d")
+  await expect(scatter).toHaveAttribute("data-chart-theme", "dark")
+  await expect(scatter).toHaveCSS("background-color", "oklch(0.205 0 0)")
+  await expect(scatter).toContainText("private-label-1")
+  expect(calls).toBe(4)
+  await panel.getByTestId("trace-evidence").first().click()
+  await expect(page.getByTestId("native-trace-detail")).toHaveAttribute(
+    "data-guide-trace",
+    trace.traceId
+  )
+})

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { createInstance } from "i18next"
-import { convertUsdAmount } from "../src/features/model-pricing/currency.ts"
+import { formatUsdAmount } from "../src/features/model-pricing/currency.ts"
 import type { NativeTraceMetricsResponse } from "../src/components/traces-otel/api.ts"
 import {
   analyzeCosts,
@@ -672,10 +672,16 @@ test("a scenario on the highest-cost model uses its measured spend and the selec
     undefined,
     t,
     "en-US",
-    (amount) => convertUsdAmount(amount, "CNY", { CNY: "7" })
+    (amount) => formatUsdAmount(amount, "CNY", "en-US", { CNY: "7" })
   )
   assert.match(converted.text, /CNY 10\.08/)
-  assert.equal(converted.chart?.rows[0].display, "CNY 360.08")
+  assert.deepEqual(
+    converted.chart?.rows.map(({ display, value }) => [display, value]),
+    [
+      ["CNY 360.08", 360.08],
+      ["CNY 370.16", 370.16],
+    ]
+  )
 })
 
 test("trace and session answers cannot borrow a window or a model breakdown", async () => {

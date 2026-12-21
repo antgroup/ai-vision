@@ -3,17 +3,16 @@ import { useTranslation } from "react-i18next"
 import { ArrowUpRight, CircleAlert, Workflow } from "lucide-react"
 import { formatDurationMs } from "@/components/traces-otel/format"
 import { ModelBadge } from "@/components/traces-otel/shared/TraceBadge"
-import { AssistantPlot } from "./AssistantPlot"
+import { AnswerChart } from "./visualization"
+import { localAnswerChart } from "./visualization/chartRecommendation"
 import {
   localTopic,
-  matchesCallType,
   matchingRefs,
   type CallFilters,
-  requestedCallType,
   type Scope,
 } from "./analysis"
 import type { EvidenceRow } from "./evidence"
-import type { Answer } from "./answers"
+import type { AnswerTurn } from "./answers"
 import { InsightResults } from "./InsightResults"
 import { ExecutionLink } from "./ExecutionLink"
 import { CallFilterBar } from "./CallFilters"
@@ -25,54 +24,31 @@ export function TraceAnswer({
   onInspect,
   onFilter,
 }: {
-  answer: Answer
+  answer: AnswerTurn
   rows: EvidenceRow[]
   scope: Scope
   onInspect: (id: string) => void
   onFilter?: (filters: CallFilters) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { topic, selection } = answer
-  // Do not enlarge journal entries or model context when browsing more calls.
-  const [expanded, setExpanded] = useState<{ answer: Answer; refs: number[] }>()
-  const refs = expanded?.answer === answer ? expanded.refs : answer.refs
-  // A model may choose citations but never supplies chart values. References
-  // were intersected with the submitted sample when parsing the answer.
-  const intent = answer.model ? localTopic(answer.question, scope) : topic
-  const metric =
-    selection?.filters.order ?? (intent === "tokens" ? "tokens" : "durationMs")
+  const ranked = topic === "tokens" || topic === "latency"
+  // Keep expansion local so history and model context retain the original citations.
+  const [expanded, setExpanded] = useState<{
+    answer: AnswerTurn
+    refs: number[]
+    visualization: AnswerTurn["visualization"]
+  }>()
+  const { refs, visualization } =
+    expanded?.answer === answer ? expanded : answer
+  const referenceMetric =
+    selection?.filters.order ??
+    ((topic ?? localTopic(answer.question, scope)) === "tokens" ||
+    answer.analysis?.metric === "tokens"
+      ? "tokens"
+      : "durationMs")
   const firstStart =
     topic === "sequence" ? (rows[refs[0] - 1]?.startMs ?? null) : null
-  const ranked = topic === "tokens" || topic === "latency"
-  const callType = answer.model ? requestedCallType(answer.question) : null
-  const points =
-    answer.supported !== false && (intent === "tokens" || intent === "latency")
-      ? refs
-          .flatMap((ref) => {
-            const row = rows[ref - 1]
-            const value = row?.[metric]
-            if (
-              value === null ||
-              value === undefined ||
-              !matchesCallType(row, callType)
-            )
-              return []
-            return [
-              {
-                tick: "[" + ref + "]",
-                label: "[" + ref + "] " + (row.name || row.id),
-                value,
-                display:
-                  metric === "tokens"
-                    ? value.toLocaleString(i18n.language)
-                    : formatDurationMs(value),
-                inspect: () => onInspect(row.id),
-              },
-            ]
-          })
-          .slice(0, 5)
-      : []
-  const showChart = points.length > 1 && points.some((p) => p.value > 0)
   return (
     <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
       <p className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-muted px-3.5 py-2 whitespace-pre-wrap">
@@ -117,13 +93,7 @@ export function TraceAnswer({
           })}
         </p>
       )}
-      {showChart && (
-        <AssistantPlot
-          kind="column"
-          rows={points}
-          title={t("traceAssistant.plots." + metric)}
-        />
-      )}
+      <AnswerChart visualization={visualization} rows={rows} />
       {refs.length > 0 && (
         <div className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">
@@ -139,7 +109,7 @@ export function TraceAnswer({
           {refs.map((ref) => {
             const row = rows[ref - 1]
             if (!row) return null
-            const value = row[metric]
+            const value = row[referenceMetric]
             const label = row.name || row.id
             const offset =
               firstStart !== null && row.startMs !== null
@@ -170,7 +140,7 @@ export function TraceAnswer({
                         aria-label={t("traceAssistant.failed")}
                       />
                     )}
-                    <span className="truncate font-medium">{label}</span>
+                    <span className="truncate">{label}</span>
                   </span>
                   {row.model && row.model !== label && (
                     <ModelBadge model={row.model} />
@@ -190,8 +160,10 @@ export function TraceAnswer({
                   )}
                 </span>
                 <span className="shrink-0 text-xs tabular-nums">
-                  {metric === "tokens"
-                    ? value?.toLocaleString()
+                  {referenceMetric === "tokens"
+                    ? value === null
+                      ? "—"
+                      : t("traceLabels.tokenCountValue", { count: value })
                     : formatDurationMs(value)}
                 </span>
                 <ArrowUpRight
@@ -205,12 +177,18 @@ export function TraceAnswer({
             <button
               type="button"
               className="min-h-8 rounded-md px-2 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={() =>
+              onClick={() => {
+                const more = matchingRefs(
+                  rows,
+                  selection.filters,
+                  refs.length + 5
+                )
                 setExpanded({
                   answer,
-                  refs: matchingRefs(rows, selection.filters, refs.length + 5),
+                  refs: more,
+                  visualization: localAnswerChart(answer, rows, more),
                 })
-              }
+              }}
             >
               {t("traceAssistant.filters.more", {
                 n: Math.min(5, selection.total - refs.length),
