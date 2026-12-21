@@ -68,7 +68,8 @@ func NewApp(bp *Blueprint, log *Logger, verbose, force bool) (*App, error) {
 		"AGENTLENS_TOKEN":           true, "SIGNOZ_USER_ROOT_PASSWORD": true,
 	}
 	literalCredential := func(key string) bool {
-		return bp.Metadata.Product == "aivision" && literalCredentials[key]
+		// The capability key is shared by image and source deployments.
+		return key == "AIVISION_DIAGNOSIS_STORAGE_KEY" || bp.Metadata.Product == "aivision" && literalCredentials[key]
 	}
 	if err := datastoreDefaults(rawVars); err != nil {
 		return nil, err

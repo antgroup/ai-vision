@@ -263,7 +263,7 @@ func TestImageBlueprintNativeHealthUsesCanonicalProductServices(t *testing.T) {
 				if component.Health == nil || !reflect.DeepEqual(component.Health.ExecArgv, tc.argv) {
 					t.Fatalf("%s CLI blueprint must use the same container-local argv as product Compose", tc.role)
 				}
-				if tc.role == "ingest-gateway" && component.Health.Timeout != "8s" {
+				if tc.role == "ingest-gateway" && component.Health.Timeout != "10s" {
 					t.Fatal("CLI cast and status must allow the complete readiness probe budget")
 				}
 				return

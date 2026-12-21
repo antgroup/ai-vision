@@ -72,6 +72,33 @@ func (a *App) createSecret(ctx context.Context, name string, data map[string]str
 	return nil
 }
 
+// Optional capabilities keep a stable, dedicated key across recasts. Do not
+// add new required fields to the database Secret of an existing installation.
+func (a *App) ensureCapabilityKey(ctx context.Context, name, key string) error {
+	values, obj, err := a.secretData(ctx, name)
+	if err != nil {
+		return err
+	}
+	if obj == nil {
+		value, err := randomSecret()
+		if err != nil {
+			return err
+		}
+		a.rememberSecret(value)
+		if err := a.createSecret(ctx, name, map[string]string{key: value}); err != nil {
+			return err
+		}
+		values, obj, err = a.secretData(ctx, name)
+		if err != nil {
+			return err
+		}
+	}
+	if !owned(obj) || values[key] == "" {
+		return fmt.Errorf("%s is missing its managed key", name)
+	}
+	return nil
+}
+
 func (a *App) ensureSecrets(ctx context.Context) error {
 	data, existing, err := a.secretData(ctx, "aivision-secrets")
 	if err != nil {
@@ -111,26 +138,13 @@ func (a *App) ensureSecrets(ctx context.Context) error {
 		}
 	}
 	if a.Config.Values["AIVISION_TRACE_DELETION_EPOCH"] != "" {
-		values, deletion, err := a.secretData(ctx, "aivision-trace-deletion")
-		if err != nil {
+		if err := a.ensureCapabilityKey(ctx, "aivision-trace-deletion", "SIGNOZ_TRACE_DELETION_KEY"); err != nil {
 			return err
 		}
-		if deletion == nil {
-			value, err := randomSecret()
-			if err != nil {
-				return err
-			}
-			a.rememberSecret(value)
-			if err := a.createSecret(ctx, "aivision-trace-deletion", map[string]string{"SIGNOZ_TRACE_DELETION_KEY": value}); err != nil {
-				return err
-			}
-			values, deletion, err = a.secretData(ctx, "aivision-trace-deletion")
-			if err != nil {
-				return err
-			}
-		}
-		if !owned(deletion) || values["SIGNOZ_TRACE_DELETION_KEY"] == "" {
-			return fmt.Errorf("aivision-trace-deletion is missing its managed key")
+	}
+	if a.Config.Values["AIVISION_DIAGNOSIS_STORAGE_MODE"] == "split" {
+		if err := a.ensureCapabilityKey(ctx, "aivision-diagnosis-storage", "AIVISION_DIAGNOSIS_STORAGE_KEY"); err != nil {
+			return err
 		}
 	}
 	password := data["OB_TENANT_PASSWORD"]

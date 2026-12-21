@@ -156,7 +156,9 @@ func renderProductCompose(app *runtime.App, opts Options) ([]File, []string, err
 			service["healthcheck"] = health("/app/signoz", "healthcheck", "--ready")
 		case "ingest-gateway":
 			service["depends_on"] = dep("service_completed_successfully", "data-backend-ready")
-			service["healthcheck"] = health("/app/collector", "healthcheck", "--ready")
+			probe := health("/app/collector", "healthcheck", "--ready")
+			probe["timeout"] = "10s" // Up to four consecutive two-second requests.
+			service["healthcheck"] = probe
 			env["GOMEMLIMIT"] = "576MiB"
 		case "backend":
 			service["depends_on"] = dep("service_completed_successfully", "database-init", "data-backend-ready")
@@ -299,7 +301,11 @@ func productTemplateVars(app *runtime.App) map[string]string {
 	secrets := map[string]bool{"OB_TENANT_PASSWORD": true, "OB_SYS_PASSWORD": true, "SECRET_KEY": true,
 		"SIGNOZ_INGEST_INTERNAL_KEY": true, "AIVISION_INGEST_SECRET": true, "AGENTLENS_TOKEN": true, "SIGNOZ_USER_ROOT_PASSWORD": true}
 	for key, value := range app.BP.Config.Vars {
-		if secrets[key] {
+		if key == "AIVISION_DIAGNOSIS_STORAGE_KEY" {
+			// Optional for legacy installations. Never include a resolved key
+			// in the parameterized template, even if provided at render time.
+			vars[key] = "${" + key + ":-}"
+		} else if secrets[key] {
 			vars[key] = "${" + key + ":?set " + key + " in the private env file}"
 		} else {
 			vars[key] = "${" + key + ":-" + value + "}"

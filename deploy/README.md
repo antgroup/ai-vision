@@ -96,6 +96,14 @@ external database. Do not automatically migrate or mix ownership.
 [Compose 生命周期说明](docker/lifecycle.md)；
 Kubernetes 另见 [资源与生命周期契约](kubernetes/lifecycle.md)。
 
+## 诊断结果隔离（仅匹配源码环境）
+
+默认 `AIVISION_DIAGNOSIS_STORAGE_MODE=legacy`、`AIVISION_DIAGNOSIS_STORAGE_KEY` 为空，保留原有读写路径。仅在**全新的数据环境**中试用 `split`。同时构建支持隔离的 SigNoz、Antcollector、Django 和 AgentLens，确认使用同一套数据服务和表前缀。部署模板只负责参数传递，此变更没有升级固定镜像或发布制品。不要对存量表直接切换模式，第一期不迁移历史数据。
+
+1. 在源码蓝图的私密 vars 中将 `AIVISION_DIAGNOSIS_STORAGE_MODE` 设置为 `split`，并为 `AIVISION_DIAGNOSIS_STORAGE_KEY` 生成独立的随机值。四个服务共用该值，用于只读能力校验。不得复用 `SIGNOZ_INGEST_INTERNAL_KEY` 或 `SIGNOZ_TRACE_DELETION_KEY`，也不要将值写到源码、日志或公开模板。
+2. 先启动 SigNoz。Django 通过 `SIGNOZ_INTERNAL_URL`，AgentLens 和网关通过 `SIGNOZ_INGEST_ENDPOINT` 访问其内部 `GET /v1/diagnosis-storage`。split 模式下，Django 的 `AIVISION_SIGNOZ_QUERY_ENDPOINT` 留空或设置为同一内部地址。显式设置密钥的 legacy 环境也会校验能力。校验失败时检查服务版本、密钥、模式、安装标识和表名，修正后重启。不要通过切回 legacy 绕过校验。
+3. 若以匹配源码自行构建镜像，Compose 使用私密 env 传参。固定 Kubernetes 部署只填写模式，CLI 在 split 模式下生成并复用独立的 `aivision-diagnosis-storage` Secret。密钥不进入 ConfigMap。部署前需单独验证所用镜像支持上述契约。
+
 ## 打包与检查
 
 Go 无法直接嵌入模块目录外的文件，因此旧 CLI 路径是自动生成的兼容副本：

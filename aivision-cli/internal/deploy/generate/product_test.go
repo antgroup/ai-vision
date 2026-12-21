@@ -320,8 +320,8 @@ func TestProductComposePreservesStorageAndOrgBoundary(t *testing.T) {
 		if !reflect.DeepEqual(gateway, []string{"CMD", "/app/collector", "healthcheck", "--ready"}) {
 			t.Errorf("gateway healthcheck assumes a shell in its minimal image: %v", gateway)
 		}
-		if doc.Services["ingest-gateway"].Healthcheck.Timeout != "8s" {
-			t.Error("gateway probe budget must cover all three bounded readiness requests")
+		if doc.Services["ingest-gateway"].Healthcheck.Timeout != "10s" {
+			t.Error("gateway probe budget must cover all four bounded readiness requests")
 		}
 		if !reflect.DeepEqual(doc.Services["data-backend"].Healthcheck.Test, []string{"CMD", "/app/signoz", "healthcheck", "--ready"}) ||
 			doc.Services["data-backend-ready"].Entrypoint[0] != "/bin/sh" ||
