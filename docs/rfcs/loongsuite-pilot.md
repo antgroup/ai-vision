@@ -87,9 +87,19 @@ During full-batch replay, an exact match for an unresolved entry supplies only r
 
 While any delivery is unresolved or `evidence_pending` is nonzero, initial requests and replays return HTTP 503 with `Retry-After` so Pilot does not advance its checkpoint. For delivered entries the retry only repairs missing local evidence; it does not forward those entries again. For ordinary events only, Pilot may regenerate `observed_time_unix_nano` on restart; this field is excluded from comparison. Source time (`time_unix_nano`), identity and business fields must remain unchanged.
 
-Upgrade through `0058_merge_pilot_receipts` before starting the new workers. Drain old workers first. Unexpired legacy forward receipts are read only: in-flight records defer delivery, and settled records suppress forwarding on first replay. Legacy receipts contain no content digest, so the first replay supplies the comparison baseline. Only the new HTTP receipt tracks subsequent retries and repairs.
+#### Upgrading legacy HTTP receipts
 
-For legacy topics, preserve the original JSON key order on first replay before the old receipt expires. The old UID hashes the serialized object. The bridge checks alternate orders (including nested objects) only when all variants fit within 720 serializations and 1 MiB of serialized data. Beyond that limit only the received order can match, so reordering before the first successful match can cause duplicate delivery. Once imported, key order no longer matters.
+Drain old workers and pause exports. From `ai-vision/aivision-py-be`, run `uv run python manage.py migrate core 0060` **before expiry** to snapshot active legacy hashes and states. Do not start workers or roll back the snapshot during reconciliation. Never run old writers alongside upgraded workers. On a new installation or with no active legacy receipts, normal `migrate` needs no input.
+
+For each row of `aivision_pilot_upgrade_receipt`, supply one line in a restricted UTF-8 JSONL file using the original export, agent UUID and canonical Pilot app (after alias resolution). Preserve original object key order at every depth. Use individual ordinary entries, not the batch envelope. Ordinary legacy hashes verify only the event ID, so use trusted original content. Example:
+
+```json
+{"agent":"<agent UUID>","app":"codex","entry":{"topic":"usage","event.id":"evt-1","count":1}}
+```
+
+Run `PILOT_UPGRADE_JSONL=/secure/pilot.jsonl uv run python manage.py migrate` through `0062` before resuming traffic. `0061` verifies the old hash against the agent, derives the space from the database and imports canonical HTTP receipts without contacting the Collector. Missing, duplicate, mismatched or conflicting inputs stop the upgrade and roll back the import. Correct the file and retry; expiry does not clear the snapshot. Without reliable originals, keep the upgrade paused and recover them from backups. Do not fake migrations. Remove the sensitive file after success.
+
+Settled replays now ignore object order but check content. In-flight imports return `collector_partial_unknown` on replay. Verify the **legacy** record in the original project using the export and collector history, not the new UID, then use `reconcile_pilot_http` as above. Expiry alone does not establish non-delivery.
 
 ### Deletion and deployment
 

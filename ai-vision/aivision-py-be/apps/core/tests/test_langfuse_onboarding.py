@@ -2,6 +2,8 @@ import base64
 import gzip
 import hashlib
 import json
+import os
+import tempfile
 from datetime import timedelta
 from secrets import token_hex, token_urlsafe
 from types import SimpleNamespace
@@ -11,8 +13,9 @@ from uuid import UUID
 import requests
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, OperationalError, connection
+from django.db.migrations.executor import MigrationExecutor
 from django.db.models.query import QuerySet
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
@@ -467,12 +470,7 @@ class LangfuseOnboardingCredentialsTests(TestCase):
         self.assertEqual(agent.status, 2)
 
 
-@override_settings(
-    AIVISION_INGEST_SECRET="langfuse-compatibility-signing-secret",
-    AIVISION_OTLP_INGEST_ENDPOINT="http://gateway.test",
-    CREDENTIAL_ENCRYPTION_KEY=token_hex(32),
-)
-class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
+class PilotIngestFixture:
     def setUp(self):
         super().setUp()
         self.user = create_local_user("langfuse-ingest-user")
@@ -538,6 +536,90 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         usage.value.string_value = json.dumps({"input": 3, "output": 5, "total": 8})
         return request.SerializeToString()
 
+    def _pilot_codex(self, payload):
+        return self.client.post(
+            "/api/public/pilot/v1/events", payload, format="json",
+            HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+        )
+
+
+@override_settings(
+    AIVISION_INGEST_SECRET="langfuse-compatibility-signing-secret",
+    AIVISION_OTLP_INGEST_ENDPOINT="http://gateway.test",
+    CREDENTIAL_ENCRYPTION_KEY=token_hex(32),
+)
+class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
+    @patch("apps.core.views.pilot_ingest.requests.post")
+    def test_upgrade_before_first_replay(self, post):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        post.return_value = SimpleNamespace(status_code=200, content=b"")
+        latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
+        MigrationExecutor(connection).migrate([("core", "0058_merge_pilot_receipts")])
+        records = []
+        for name in ("original", "shuffle", "nested", "conflict", "small", "inflight"):
+            entry = {"topic": "usage", "event.id": name, "count": 1}
+            if name != "small":
+                entry.update(data=[{"in": 1, "out": 2}], model="local", source="pilot", version=1)
+            records.append({"agent": str(self.agent.uuid), "app": "codex", "entry": entry})
+            raw = json.dumps(entry, separators=(",", ":"))
+            seed = json.dumps([str(self.agent.uuid), "topic", raw], separators=(",", ":"))
+            PilotForwardReceipt.objects.create(
+                record_uid=hashlib.sha256(seed.encode()).hexdigest(),
+                state="inflight" if name == "inflight" else "settled",
+                expires_at=timezone.now() + timedelta(minutes=1),
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "pilot.jsonl")
+            def write_manifest(items):
+                with open(path, "w", encoding="utf-8") as stream:
+                    for item in items:
+                        print(json.dumps(item), file=stream)
+
+            with patch.dict(os.environ, PILOT_UPGRADE_JSONL=""):
+                with self.assertRaisesRegex(RuntimeError, "PILOT_UPGRADE_JSONL"):
+                    MigrationExecutor(connection).migrate(latest)
+            PilotForwardReceipt.objects.all().delete()
+            with patch.dict(os.environ, PILOT_UPGRADE_JSONL=path):
+                write_manifest(records[:-1])
+                with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                    MigrationExecutor(connection).migrate(latest)
+                self.assertFalse(PilotHttpReceipt.objects.exists())
+                wrong = {**records[0], "entry": {**records[0]["entry"], "count": 2}}
+                write_manifest([wrong])
+                with self.assertRaisesRegex(RuntimeError, "Unmatched"):
+                    MigrationExecutor(connection).migrate(latest)
+                write_manifest(records)
+                MigrationExecutor(connection).migrate(latest)
+
+        for record in records:
+            original = record["entry"]
+            name = original["event.id"]
+            replay = original.copy()
+            if name == "inflight":
+                self.assertEqual(self._pilot_codex(replay).status_code, 503)
+                continue
+            if name in ("small", "shuffle"):
+                replay["event.id"] = replay.pop("event.id")
+            if name == "nested":
+                replay["data"] = [{"out": 2, "in": 1}]
+            if name == "conflict":
+                conflict = self._pilot_codex({**original, "count": 2})
+                self.assertEqual(conflict.json()["rejected"][0]["reason"], "event_id_conflict")
+            for payload in (replay, original, replay):
+                self.assertEqual(self._pilot_codex(payload).json(), {"accepted": 1})
+        post.assert_not_called()
+        fresh = {**original, "event.id": "fresh"}
+        self.assertEqual(self._pilot_codex(fresh).json(), {"accepted": 1})
+        post.assert_called_once()
+
+
+@override_settings(
+    AIVISION_INGEST_SECRET="langfuse-compatibility-signing-secret",
+    AIVISION_OTLP_INGEST_ENDPOINT="http://gateway.test",
+    CREDENTIAL_ENCRYPTION_KEY=token_hex(32),
+)
+class LangfuseOtelCompatibilityTests(PilotIngestFixture, SpaceKeyTestCase):
     def test_forwards_official_langfuse_otlp_using_the_revealed_project_key(self):
         console = APIClient()
         console.force_authenticate(user=self.user)
@@ -629,12 +711,6 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         )
         self.assertEqual(response.status_code, 413)
         self.assertEqual(response.json(), {"message": "Pilot request exceeds ingestion limit"})
-
-    def _pilot_codex(self, payload):
-        return self.client.post(
-            "/api/public/pilot/v1/events", payload, format="json",
-            HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
-        )
 
     @patch("apps.core.views.pilot_ingest.requests.post")
     def test_pilot_http_same_batch_conflict_keeps_first_entry_in_either_order(self, post):
@@ -1242,6 +1318,22 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         conflict = self._pilot_codex({**original, "data": {"in": 3, "out": 1}})
         self.assertEqual(conflict.json()["rejected"][0]["reason"], "event_id_conflict")
         post.assert_not_called()
+
+    @patch("apps.core.views.pilot_ingest.requests.post")
+    def test_pilot_http_foreign_legacy_hash_cannot_confirm_delivery(self, post):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        post.return_value = SimpleNamespace(status_code=200, content=b"")
+        entry = {"topic": "usage", "event.id": "same", "count": 1}
+        raw = json.dumps(entry, separators=(",", ":"))
+        seed = json.dumps(["other-project", "topic", raw], separators=(",", ":"))
+        PilotForwardReceipt.objects.create(
+            record_uid=hashlib.sha256(seed.encode()).hexdigest(),
+            state=PilotForwardReceipt.State.SETTLED, expires_at=timezone.now() + timedelta(minutes=1),
+        )
+        self.assertEqual(self._pilot_codex(entry).json(), {"accepted": 1})
+        self.assertEqual(self._pilot_codex(entry).json(), {"accepted": 1})
+        post.assert_called_once()
 
     @patch("apps.core.views.pilot_ingest.requests.post")
     def test_pilot_http_legacy_receipts_during_upgrade(self, post):

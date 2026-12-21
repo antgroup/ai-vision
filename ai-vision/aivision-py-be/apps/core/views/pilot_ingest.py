@@ -7,7 +7,6 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from itertools import permutations, product
 from uuid import uuid4
 
 import requests
@@ -305,44 +304,25 @@ class _Claims:
 
 
 def _legacy_topic_forms(entry):
-    raw = _json(entry)
-    yield raw
-    budget = min(720, 1024 * 1024 // len(raw))
-    if budget < 2:
-        return
-    objects = []
-    stack = [entry]
-    while stack:
-        value = stack.pop()
+    def reverse_keys(value):
         if isinstance(value, dict):
-            if len(value) > 1:
-                for factor in range(2, len(value) + 1):
-                    budget //= factor
-                    if not budget:
-                        return
-                objects.append(value)
-            stack.extend(value.values())
-        elif isinstance(value, list):
-            stack.extend(value)
-
-    def ordered(value):
-        if isinstance(value, dict):
-            return {key: ordered(value[key]) for key in keys.get(id(value), value)}
+            return {key: reverse_keys(value[key]) for key in reversed(value)}
         if isinstance(value, list):
-            return [ordered(item) for item in value]
+            return [reverse_keys(item) for item in value]
         return value
 
-    orders = product(*(permutations(obj) for obj in objects))
-    next(orders)
-    for order in orders:
-        keys = {id(obj): fields for obj, fields in zip(objects, order, strict=True)}
-        yield _json(ordered(entry))
+    yield _json(entry)
+    yield _json(reverse_keys(entry))
+    yield json.dumps(entry, sort_keys=True, separators=(",", ":"))
+    if len(entry) == 3:
+        first, second, third = entry
+        for keys in ((first, third, second), (second, first, third),
+                     (second, third, first), (third, first, second), (third, second, first)):
+            yield _json({key: entry[key] for key in keys})
 
 
 def _legacy_receipts(events, project, topic):
     active = PilotForwardReceipt.objects.filter(expires_at__gt=timezone.now())
-    if topic and not active.exists():
-        return {}
     keys = {}
     for uid, _, entry in events:
         values = _legacy_topic_forms(entry) if topic else (entry["event.id"],)
@@ -372,7 +352,9 @@ def _claim_events(group, project, app, topic, rejected):
 
     with transaction.atomic():
         receipts = PilotHttpReceipt.objects
-        for uid, state in _legacy_receipts(events, project, topic).items():
+        existing = set(receipts.filter(pk__in=candidates).values_list("pk", flat=True))
+        unmatched = [event for event in events if event[0] not in existing]
+        for uid, state in _legacy_receipts(unmatched, project, topic).items():
             if state == PilotForwardReceipt.State.SETTLED:
                 candidates[uid].delivered = True
             else:
