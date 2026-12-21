@@ -94,7 +94,9 @@ def resolve_http(row, originals, lines):
         raise CommandError(f'Lines {lines}: retain exactly one side')
     if keep_http:
         if state == 'retryable':
-            raise CommandError(f'Lines {lines}: retryable HTTP receipt requires verified legacy delivery')
+            if any(record.outcome != 'verified-missing' for record in originals):
+                raise CommandError(f'Lines {lines}: retain retryable HTTP receipt only when every legacy original '
+                                   'is verified missing')
         if row.permanently_rejected and any(record.digest == row.digest and record.outcome == 'verified-delivered'
                                             for record in originals):
             raise CommandError(f'Lines {lines}: cannot reject verified delivered content')

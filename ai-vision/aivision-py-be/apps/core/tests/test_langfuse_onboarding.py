@@ -561,6 +561,90 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
     def test_interrupted_delivered(self):
         self.check_retryable_import(503, interrupted='delivered')
 
+    def test_keep_retryable_http_after_interrupted_legacy_and_rate_limits(self):
+        self.check_both_missing_import(429, 'inflight')
+
+    def test_keep_retryable_http_after_rejected_legacy_and_missing_reconciliation(self):
+        self.check_both_missing_import(503, 'settled')
+
+    @patch('apps.core.views.pilot_ingest.requests.post')
+    def check_both_missing_import(self, status, legacy_state, post):
+        self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
+        self.agent_type.save(update_fields=['config_guide'])
+        topic = {'topic': 'usage', 'event.id': 'same', 'x': 2, 'count': 1,
+                 'model': 'local', 'source': 'pilot', 'version': 1}
+        reordered = topic.copy()
+        reordered['event.id'] = reordered.pop('event.id')
+        post.return_value = SimpleNamespace(status_code=status, content=b'')
+        response = self._pilot_codex(reordered)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(post.call_count, 2 if status == 429 else 1)
+        post.reset_mock()
+        row = PilotHttpReceipt.objects.get()
+        if status == 503:
+            call_command('reconcile_pilot_http', row.uid, '--attempt', str(row.attempt), '--result', 'missing')
+            row.refresh_from_db()
+        value = json.dumps(topic, separators=(',', ':'))
+        seed = json.dumps([str(self.agent.uuid), 'topic', value], separators=(',', ':'))
+        legacy_digest = hashlib.sha256(seed.encode()).hexdigest()
+        legacy_content_digest = hashlib.sha256(
+            json.dumps([True, topic], sort_keys=True, separators=(',', ':')).encode()
+        ).hexdigest()
+        snapshot = PilotUpgradeReceipt.objects.create(record_uid=legacy_digest, state=legacy_state)
+        decision = dict(digest=row.digest, state='retryable', retain='http')
+        record = dict(agent=str(self.agent.uuid), kind='topic', app='codex', entry=topic,
+                      disposition='verified-missing', existing_http=decision)
+
+        def load(**fields):
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as stream:
+                print(json.dumps(dict(record, **fields)), file=stream)
+                stream.flush()
+                call_command('import_pilot_receipts', stream.name)
+
+        for invalid in (
+            dict(existing_http=dict(decision, digest='stale')),
+            dict(existing_http=dict(decision, state='delivered')),
+            dict(retain=True),
+            dict(disposition='verified-delivered'),
+        ):
+            with self.assertRaises(CommandError):
+                load(**invalid)
+        with patch('django.utils.timezone.now', return_value=row.lease_until - timedelta(seconds=10)):
+            with self.assertRaises(CommandError):
+                load()
+        row.partial_unknown = True
+        row.save(update_fields=['partial_unknown'])
+        with self.assertRaises(CommandError):
+            load()
+        row.partial_unknown = False
+        row.save(update_fields=['partial_unknown'])
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.disposition, 'pending')
+        load()
+        row.refresh_from_db()
+        snapshot.refresh_from_db()
+        self.assertFalse(PilotUpgradeReceipt.objects.filter(disposition='pending').exists())
+        self.assertFalse(row.delivered or row.permanently_rejected or row.partial_unknown or row.evidence_pending)
+        self.assertIsNone(row.attempt)
+        self.assertLessEqual(row.lease_until, timezone.now())
+        self.assertEqual(snapshot.disposition, 'excluded-verified-missing')
+        self.assertEqual(json.loads(snapshot.http_decision),
+                         dict(decision, uid=row.uid, legacy_digest=legacy_content_digest))
+        post.assert_not_called()
+        post.return_value = SimpleNamespace(status_code=200, content=b'')
+        self.assertEqual(self._pilot_codex(reordered).json(), {'accepted': 1})
+        post.assert_called_once()
+        row.refresh_from_db()
+        self.assertTrue(row.delivered)
+        self.assertIsNone(row.lease_until)
+        post.reset_mock()
+        for payload in (reordered, topic):
+            self.assertEqual(self._pilot_codex(payload).json(), {'accepted': 1})
+        self.assertEqual(self._pilot_codex({**topic, 'x': 3}).json()['rejected'][0]['reason'],
+                         'event_id_conflict')
+        post.assert_not_called()
+        self.check_other_space(post, topic)
+
     @patch('apps.core.views.pilot_ingest.requests.post')
     def check_retryable_import(self, status, post, interrupted=None):
         self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
