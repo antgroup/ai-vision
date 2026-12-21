@@ -32,6 +32,9 @@ func (a *App) PrepareDeferredDatabase() error {
 	if err := a.ValidateDeferredDeployment(); err != nil {
 		return err
 	}
+	if err := a.ValidateDiagnosisStorage(); err != nil {
+		return err
+	}
 	if a.Deferred == nil {
 		current, err := a.State.LoadDeferred()
 		if err != nil {
@@ -83,7 +86,7 @@ func (a *App) PrepareDeferredDatabase() error {
 		}
 		if components.Canonical(c.Name) != "database" {
 			image := expand(c.Image, a.ComponentVars(c))
-			if err := a.prepareDeferredImage(image); err != nil {
+			if err := a.prepareDeploymentImage(image); err != nil {
 				return err
 			}
 		}
@@ -112,9 +115,9 @@ func (a *App) PrepareDeferredDatabase() error {
 	return nil
 }
 
-func (a *App) prepareDeferredImage(image string) error {
+func (a *App) prepareDeploymentImage(image string) error {
 	if image == "" {
-		return fmt.Errorf("deferred database setup requires a released image for each service")
+		return fmt.Errorf("a released image is required for each service")
 	}
 	if a.Vars["IMAGE_PULL"] == "always" || !a.Docker.ImageExists(a.Ctx, image) {
 		if _, err := a.Docker.Run(a.Ctx, true, "pull", image); err != nil {
@@ -145,6 +148,9 @@ func (a *App) ConfigureDeferredDatabase(target *state.DatabaseTarget) error {
 		return err
 	}
 	if err := a.checkDeferredContainers(); err != nil {
+		return err
+	}
+	if err := a.EnsureDiagnosisStorageKey(); err != nil {
 		return err
 	}
 	previouslyPinned := d.Target != nil
@@ -369,7 +375,7 @@ func (a *App) deferredPreflight() (result error) {
 	if err := a.Docker.EnsureNetwork(a.Ctx, a.DockerNetwork()); err != nil {
 		return &databasePrewriteError{fmt.Errorf("could not prepare the Docker network for database initialization")}
 	}
-	if err := a.prepareDeferredImage(a.Vars[obPreflightImageVar]); err != nil {
+	if err := a.prepareDeploymentImage(a.Vars[obPreflightImageVar]); err != nil {
 		return &databasePrewriteError{err}
 	}
 	env := map[string]string{}

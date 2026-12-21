@@ -35,10 +35,12 @@ type App struct {
 	// where each override came from, for `aiv status`.
 	Overrides             map[string]string
 	VarSources            map[string]string
+	VarsFile              string // original selector for operator guidance only
 	Deferred              *state.DeferredDeployment
 	deferredBootstrap     bool
 	bootstrapFailureRole  string
 	bootstrapFailureStage string
+	migrationID           string
 }
 
 // NewApp wires up state, docker and the global substitution variables.
@@ -69,7 +71,7 @@ func NewApp(bp *Blueprint, log *Logger, verbose, force bool) (*App, error) {
 	}
 	literalCredential := func(key string) bool {
 		// The capability key is shared by image and source deployments.
-		return key == "AIVISION_DIAGNOSIS_STORAGE_KEY" || bp.Metadata.Product == "aivision" && literalCredentials[key]
+		return key == storageKeyEnv || bp.Metadata.Product == "aivision" && literalCredentials[key]
 	}
 	if err := datastoreDefaults(rawVars); err != nil {
 		return nil, err

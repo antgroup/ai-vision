@@ -33,6 +33,10 @@ func (a *App) deferredBlueprintHash() string {
 		case "OB_MANAGED", "OB_HOST", "OB_HOST_LOCAL", "OB_HOST_PORT", "OB_PORT_LOCAL", "OB_TENANT", "OB_USER", "OB_TENANT_PASSWORD", "OB_USER_URL", "OCEANBASE_DSN", "AGENTLENS_OB_URL", "SIGNOZ_OB_URL", "OB_PREFLIGHT_CMD", "MYSQL_CMD", "MYSQL_HEALTH_CMD", "ORG_ID":
 			continue
 		}
+		if key == storageKeyEnv && a.BP.Config.Vars[key] == "" {
+			// The CLI generates this key at first startup, after the initial hash.
+			continue
+		}
 		effective[key] = a.Vars[key]
 	}
 	for _, role := range deferredRequiredComponents {
