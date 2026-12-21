@@ -728,13 +728,24 @@ test("framework event rows display reported cached input rather than a missing p
       input_tokens: 120,
       output_tokens: 10,
       cache_read_tokens: 80,
+      cache_creation_tokens: 20,
     },
-    { span_id: "zero", kind: "llm", cache_read_tokens: 0 },
+    {
+      span_id: "zero",
+      kind: "llm",
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+    },
     { span_id: "unknown", kind: "llm", cache_read_tokens: null },
   ])
   const rows = elements(tree, "event-table")[0].rows as {
     cacheReadTokens: string
+    cacheWriteTokens: string
   }[]
+  assert.deepEqual(
+    rows.map((row) => row.cacheWriteTokens),
+    ["20", "0", "metrics.framework.unknown"]
+  )
   assert.deepEqual(
     rows.map((row) => row.cacheReadTokens),
     ["80", "0", "metrics.framework.unknown"]

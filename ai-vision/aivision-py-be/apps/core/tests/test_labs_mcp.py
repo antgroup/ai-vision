@@ -183,6 +183,29 @@ class LabsMcpSpanTests(SimpleTestCase):
             ),
             ("github", "get_me"),
         )
+        self.assertEqual(
+            _mcp_span_info(
+                {
+                    "attributes": {
+                        "gen_ai.span.kind": "TOOL",
+                        "gen_ai.tool.namespace": "mcp__aiv219",
+                        "gen_ai.tool.name": "echo",
+                    }
+                }
+            ),
+            ("aiv219", "echo"),
+        )
+        self.assertEqual(
+            _mcp_span_info(
+                {
+                    "attributes": {
+                        "mcp.server_id": "aiv219",
+                        "mcp.tool_name": "lookup",
+                    }
+                }
+            ),
+            ("aiv219", "lookup"),
+        )
 
     def test_all_agent_scan_preserves_actual_agent_identity(self):
         result = _serialize_scanned_observations(
@@ -391,13 +414,20 @@ class LabsMcpSpanQueryTests(SimpleTestCase):
         self.assertEqual(overview["availableTraces"], 21)
         self.assertFalse(overview["truncated"])
 
-    def test_scanned_observations_marks_truncation(self):
-        result = _serialize_scanned_observations([], available_traces=21, scan_count=20)
+    def test_scanned_observations_counts_distinct_traces(self):
+        spans = [
+            {
+                "trace_id": trace_id,
+                "span_id": f"span-{index}",
+                "attributes": {"agentic.tool.raw_name": "mcp__github__lookup"},
+            }
+            for index, trace_id in enumerate(("trace-a", "trace-a", "trace-b"))
+        ]
+        result = _serialize_scanned_observations([{"spans": spans}])
 
-        self.assertTrue(result["overview"]["truncated"])
-        self.assertEqual(result["overview"]["scanned"], 20)
-        self.assertEqual(result["overview"]["availableTraces"], 21)
-        self.assertEqual(result["servers"], [])
+        self.assertEqual(result["overview"]["scanned"], 3)
+        self.assertEqual(result["overview"]["availableTraces"], 2)
+        self.assertFalse(result["overview"]["truncated"])
 
     def test_overview_percentiles_are_slowest_server_values(self):
         # "Slowest P95/P50" are the max per-server percentiles, not the
@@ -475,7 +505,7 @@ class LabsMcpSpanQueryTests(SimpleTestCase):
                 self.pages.append(page)
                 spans = [
                     {
-                        "trace_id": f"t-{i}",
+                        "trace_id": f"t-{i % 2}",
                         "span_id": f"s-{i}",
                         "start_time_unix_nano": (i + 1) * 1000000000,
                         "attributes": {"agentic.tool.raw_name": "mcp__server__lookup"},
@@ -503,6 +533,9 @@ class LabsMcpSpanQueryTests(SimpleTestCase):
             excluded_server_ids=frozenset(),
         )
         self.assertEqual(result["overview"]["calls"], 601)
+        self.assertEqual(result["overview"]["scanned"], 601)
+        self.assertEqual(result["overview"]["availableTraces"], 2)
+        self.assertFalse(result["overview"]["truncated"])
         self.assertEqual(service.pages, [1, 2])
         self.assertEqual(result["servers"][0]["recentCalls"][0]["spanId"], "s-600")
 
@@ -554,6 +587,10 @@ class LabsMcpSpanQueryTests(SimpleTestCase):
             agent_uuid="uuid",
         )
         self.assertEqual(result["total"], 601)
+        self.assertEqual(
+            result["scan"],
+            {"scanned": 601, "availableTraces": 601, "truncated": False},
+        )
         self.assertEqual(result["calls"][0]["spanId"], "s-400")
         self.assertTrue(result["complete"])
         self.assertEqual(service.params["agent_uuid"], "uuid")

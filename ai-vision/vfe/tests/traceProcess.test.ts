@@ -4,6 +4,7 @@ import {
   buildTraceProcess,
   resolveRecordedOutput,
 } from "../src/components/traces-otel/traceProcess.ts"
+import { resolveToolSpanOutcome } from "../src/components/traces-otel/spanContent.ts"
 import { spanIO } from "../src/components/traces-otel/spanIO.ts"
 import {
   collectSpanToolDefinitions,
@@ -52,6 +53,161 @@ function model(
   )
 }
 const user = { role: "user", content: "inspect" }
+
+test("a replayed tool call anchors a shared request across context changes", () => {
+  const dev = { role: "developer", content: "instructions" }
+  const env = {
+    role: "user",
+    content:
+      "<environment_context><cwd>/test</cwd><shell>sh</shell></environment_context>",
+  }
+  const call = {
+    role: "assistant",
+    tool_calls: [{ id: "read", function: { name: "read" } }],
+  }
+  const result = buildTraceProcess([
+    model("first", [dev, env, user], [call]),
+    model(
+      "second",
+      [dev, env, user, { ...dev, content: "update" }, call],
+      [],
+      "root",
+      4
+    ),
+  ])
+  assert.deepEqual(
+    result.entries
+      .filter((entry) => entry.role === "user")
+      .map((entry) => entry.content),
+    ["inspect"]
+  )
+})
+
+test("keeps user-authored XML as the latest user process message", () => {
+  const content =
+    "Explain the following XML:\n" +
+    "<skill><name>checkout</name><path>/dev/test</path>Review me.</skill>"
+  const process = buildTraceProcess([
+    model(
+      "model",
+      [
+        { role: "user", content: "old question" },
+        { role: "assistant", content: "old answer" },
+        { role: "user", content },
+      ],
+      [{ role: "assistant", content: "done" }]
+    ),
+  ])
+  assert.ok(
+    process.entries.some(
+      (entry) => entry.role === "user" && entry.content === content
+    )
+  )
+  assert.equal(
+    process.entries.some(
+      (entry) =>
+        entry.role === "system" &&
+        typeof entry.content === "string" &&
+        entry.content.includes("<skill>")
+    ),
+    false
+  )
+})
+
+// Synthetic Codex Desktop exec output as exported by LoongSuite Pilot.
+function codexExecResult(exitCode: number, output = "") {
+  return [
+    {
+      type: "text",
+      content: "Script completed\nWall time 1.9 seconds\nOutput:\n",
+    },
+    {
+      type: "text",
+      content: JSON.stringify({
+        chunk_id: "sample",
+        wall_time_seconds: 0.4,
+        exit_code: exitCode,
+        original_token_count: 0,
+        output,
+      }),
+    },
+  ]
+}
+
+function checkExecOutcome(
+  blocks: { type: string; content: string }[],
+  expected: "ok" | "error" | "unknown",
+  status = "UNSET"
+) {
+  const tool = span("exec", {
+    "aivision.agent.product": "Codex",
+    "gen_ai.span.kind": "TOOL",
+    "gen_ai.tool.name": "exec",
+    "gen_ai.tool.call.id": "call-1",
+    "gen_ai.tool.call.result": JSON.stringify(blocks),
+  })
+  tool.status = { code: status, message: "" }
+  const { entries } = buildTraceProcess([tool])
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].kind, "tool")
+  assert.deepEqual(entries[0].result, blocks)
+  assert.deepEqual(
+    {
+      process: entries[0].outcome,
+      detail: resolveToolSpanOutcome(tool, blocks),
+    },
+    { process: expected, detail: expected }
+  )
+}
+
+test("Codex exec reports success for a zero exit with empty stdout", () => {
+  checkExecOutcome(codexExecResult(0), "ok")
+})
+
+test("Codex exec reports a nonzero exit even when stdout claims success", () => {
+  checkExecOutcome(codexExecResult(7, '{"exit_code":0}'), "error")
+})
+
+test("Codex exec ignores exit codes printed as ordinary text", () => {
+  checkExecOutcome([{ type: "text", content: '{"exit_code":0}' }], "unknown")
+  const [header] = codexExecResult(0)
+  checkExecOutcome(
+    [header, { type: "text", content: '{"exit_code":7}' }],
+    "unknown"
+  )
+})
+
+test("Codex exec keeps an explicit span error despite a zero exit", () => {
+  checkExecOutcome(codexExecResult(0), "error", "ERROR")
+})
+
+test("metadata-only Codex model calls and tool calls appear in recorded order", () => {
+  const process = buildTraceProcess(
+    [
+      span("tool", { "gen_ai.span.kind": "TOOL" }, "root", 3),
+      span("last", { "gen_ai.span.kind": "LLM" }, "root", 4),
+      span(
+        "first",
+        { "gen_ai.span.kind": "LLM", "gen_ai.request.model": "m" },
+        "root",
+        2
+      ),
+      span("root", {}, "", 1),
+    ],
+    { includeModelCallsWithoutMessages: true }
+  )
+  assert.deepEqual(
+    process.entries.map(({ kind, spanId }) => [kind, spanId]),
+    [
+      ["model", "first"],
+      ["tool", "tool"],
+      ["model", "last"],
+    ]
+  )
+  assert.equal(process.entries[0].model, "m")
+  assert.equal(process.entries[0].content, undefined)
+  assert.equal(process.unrepresentedSpanCount, 1)
+})
 const call = {
   role: "assistant",
   content: "",

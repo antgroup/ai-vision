@@ -21,12 +21,17 @@ from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
+    FanOutResult,
     iter_template_expressions,
+    preprocess,
+    query,
     replace_template_expressions,
+    serialize,
 )
 from agentlens.service.datasource.trace import Trace
 from agentlens.service.datasource.variables import (
     ImageVariableError,
+    is_unsupported_trace_subpath,
     resolve_image_vars,
     resolve_prompt_vars,
 )
@@ -37,6 +42,8 @@ class PreparedLlmInput:
     rendered_prompt: str
     image_urls: list[str] = field(default_factory=list, repr=False)
     execution_evidence: dict[str, Any] = field(default_factory=dict)
+    system_prompt: str | None = field(default=None, repr=False)
+    logprobs: bool | None = None
 
 
 def _render_prompt(prompt: str, inputs: dict[str, Any]) -> str:
@@ -62,6 +69,48 @@ def _extract_var_names(prompt: str) -> set[str]:
 def _resolve_llm_inputs(trace: Trace, var_names: set[str]) -> dict[str, Any]:
     """Resolve the registered semantic or raw CUSTOM inputs without a history window."""
     return resolve_prompt_vars(trace, var_names)
+
+
+def _has_attribution_input(value: Any) -> bool:
+    # An explicit empty list (e.g. no tool actions) can itself be evidence.
+    if isinstance(value, FanOutResult):
+        return any(_has_attribution_input(item) for item in value)
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value is not None
+
+
+def _resolve_attribution_inputs(trace: Trace, variables: set[str]) -> dict[str, Any]:
+    # The normal Span renderer loses the distinction between no matches and a literal [].
+    span_paths = {name for name in variables if name.startswith(("spans[", "spans."))}
+    inputs = _resolve_llm_inputs(trace, variables - span_paths)
+    if span_paths:
+        data = preprocess({"spans": trace.spans})
+        inputs.update({path: query(path, data) for path in span_paths})
+    for name in variables:
+        if is_unsupported_trace_subpath(name):
+            raise ValueError("Attribution requires a supported Trace path")
+        if not _has_attribution_input(inputs.get(name)):
+            raise ValueError("Attribution requires unavailable Trace inputs")
+    for path in span_paths:
+        value = inputs[path]
+        rendered = "[]" if value == [] else serialize(value)
+        # A list of strings can become blank when joined for the prompt.
+        if not rendered.strip():
+            raise ValueError("Attribution requires non-blank Span inputs")
+        inputs[path] = rendered
+    return inputs
+
+
+def _valid_attribution_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    # JSON decoding can leave an unpaired surrogate that would break Trial serialization.
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _build_judge(spec: dict[str, Any]) -> LLMJudge:
@@ -104,7 +153,11 @@ def prepare_llm_input(
 ) -> PreparedLlmInput:
     """Resolve one shared text-and-image input for Trial and formal execution."""
     prompt = str(spec.get("prompt") or "")
-    inputs = _resolve_llm_inputs(trace, _extract_var_names(prompt))
+    system = spec.get("system_prompt") or ""
+    system_vars = _extract_var_names(system)
+    if any(is_unsupported_trace_subpath(var) for var in system_vars):
+        raise ExecutorFailure("invalid_spec", "Unsupported Trace subpath in system_prompt")
+    inputs = _resolve_llm_inputs(trace, _extract_var_names(prompt) | system_vars)
     if extra_inputs:
         inputs.update(extra_inputs)
     rendered = append_metric_keys(_render_prompt(prompt, inputs), definitions)
@@ -133,6 +186,8 @@ def prepare_llm_input(
     }
     return PreparedLlmInput(
         rendered_prompt=rendered,
+        system_prompt=_render_prompt(system, inputs) if system.strip() else None,
+        logprobs=spec.get("logprobs"),
         image_urls=image_urls,
         execution_evidence=execution_evidence,
     )
@@ -143,6 +198,10 @@ def judge_prepared_input(
 ) -> dict[str, Any]:
     """Call Judge without changing the legacy pure-text method shape."""
     kwargs = {}
+    if prepared.system_prompt:
+        kwargs["system_prompt"] = prepared.system_prompt
+    if prepared.logprobs is not None:
+        kwargs["logprobs"] = prepared.logprobs
     if prepared.image_urls:
         kwargs["image_urls"] = prepared.image_urls
     if attempts is not None:
@@ -200,6 +259,10 @@ class LlmMetricExecutor(Executor):
             if "judge_requests" in output:
                 execution_evidence["judge_requests"] = output["judge_requests"]
             metrics = self._parse_judge_output(output, definitions)
+            if "label_probability" in output:
+                execution_evidence["label_probability"] = output["label_probability"]
+            if self.spec.get("classification_enabled") is True:
+                self._classify(trace, metrics, hooks, execution_evidence)
         except AttemptRefused as exc:
             if exc.historical_attempts == 0:
                 raise ApplicabilitySkipped("budget_exhausted: no request reservation") from exc
@@ -225,6 +288,68 @@ class LlmMetricExecutor(Executor):
             metrics=metrics,
             execution=Execution.succeeded(execution_evidence),
         )
+
+    def _classify(
+        self, trace: Trace, metrics: list[Metric], hooks: AttemptHooks | None, evidence: dict
+    ) -> None:
+        bad = [item for item in metrics if item.verdict.value == "bad"]
+        if not bad:
+            return
+        entries = []
+        code = "invalid_response"
+        try:
+            system = self.spec.get("classification_system_prompt") or ""
+            user = self.spec["classification_user_prompt"]
+            variables = _extract_var_names(system) | _extract_var_names(user)
+            try:
+                inputs = _resolve_attribution_inputs(trace, variables)
+            except RecursionError as exc:
+                raise ValueError("Attribution input exceeds the nesting limit") from exc
+            findings = [
+                {"name": item.name, "reason": item.reason, "evidence": item.evidence}
+                for item in bad
+            ]
+            prompt = (
+                _render_prompt(user, inputs)
+                + "\n"
+                + json.dumps(findings, ensure_ascii=False)
+                + '\nReturn {"classifications":[{"name":"...","classification":"...","'
+                'classification_reason":"..."}]} with one entry per finding.'
+            )
+            output = self._judge_client().judge(
+                prompt,
+                system_prompt=_render_prompt(system, inputs),
+                attribution=True,
+                attempts=hooks,
+            )
+            entries = output["classifications"]
+            if "judge_requests" in output:
+                evidence.setdefault("judge_requests", []).extend(output["judge_requests"])
+        except AttemptRefused:
+            code = "budget_exhausted"
+        except JudgeUnavailable as exc:
+            observations = getattr(exc, "observations", [])
+            evidence.setdefault("judge_requests", []).extend(observations)
+            if not observations or observations[-1].get("failure_kind") != "unparseable_response":
+                code = "judge_unavailable"
+        except (ValueError, TypeError, KeyError, ExecutorFailure):
+            code = "invalid_input"
+        outcomes = {}
+        for item in bad:
+            matches = [
+                row for row in entries if isinstance(row, dict) and row.get("name") == item.name
+            ]
+            row = matches[0] if len(matches) == 1 else {}
+            valid = all(
+                _valid_attribution_text(row.get(key))
+                for key in ("classification", "classification_reason")
+            )
+            outcomes[item.name] = {
+                "status": "succeeded" if valid else code,
+                "classification": row["classification"].strip() if valid else "unknown",
+                "classification_reason": row["classification_reason"].strip() if valid else None,
+            }
+        evidence["classification"] = {"metrics": outcomes}
 
     def _parse_judge_output(
         self,

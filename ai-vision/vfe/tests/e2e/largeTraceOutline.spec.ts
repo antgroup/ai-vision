@@ -1316,7 +1316,19 @@ async function openSmallOutline(
   page: Page,
   fullPreviewAvailable: boolean,
   servePreview: (route: Route) => Promise<void>,
-  limitedSpanId?: string
+  {
+    outlineSpans,
+    evidence,
+    limitedSpanId,
+    semantics,
+    detailSpans,
+  }: {
+    outlineSpans?: OTelSpan[]
+    evidence?: { ids: string[]; serve: (route: Route) => Promise<void> }
+    limitedSpanId?: string
+    semantics?: NativeTraceDetailResponse["semantics"]
+    detailSpans?: Record<string, OTelSpan>
+  } = {}
 ) {
   const language = "en-US"
   const endpoint = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}`
@@ -1325,21 +1337,25 @@ async function openSmallOutline(
   const meta: NonNullable<NativeTraceDetailResponse["meta"]> = {
     ...previewMeta,
     fullPreviewAvailable,
+    previewEvidenceSpanIds: evidence?.ids,
     canReadSensitiveContent: true,
   }
   const outline = {
     traceId: trace.traceId,
     view: "outline",
     meta,
-    spans: versionedSpans.map(
-      (span): OTelSpan => ({
-        ...span,
-        ...(span.span_id === limitedSpanId && {
-          contentUnavailableReason: "span_payload_limit",
-        }),
-        attributes: {},
-      })
-    ),
+    ...(semantics ? { semantics } : {}),
+    spans:
+      outlineSpans ??
+      versionedSpans.map(
+        (span): OTelSpan => ({
+          ...span,
+          ...(span.span_id === limitedSpanId && {
+            contentUnavailableReason: "span_payload_limit",
+          }),
+          attributes: {},
+        })
+      ),
   } satisfies NativeTraceDetailResponse
   const plainBody = {
     ...versionedSpans[4],
@@ -1347,6 +1363,11 @@ async function openSmallOutline(
   }
   await prepare(page, language)
   const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  if (evidence)
+    await page.route(
+      `${endpoint}/spans/list?lookup=direct&view=preview_evidence`,
+      evidence.serve
+    )
   await page.route(
     (url) => url.pathname === `${endpoint}/detail`,
     (route) => {
@@ -1365,6 +1386,15 @@ async function openSmallOutline(
       return route.fulfill({ json: { code: 0, data: plainBody } })
     }
   )
+  for (const [spanId, span] of Object.entries(detailSpans ?? {})) {
+    await page.route(
+      (url) => url.pathname === `${endpoint}/span/${spanId}/detail`,
+      (route) => {
+        selectedReads.push(new URL(route.request().url()))
+        return route.fulfill({ json: { code: 0, data: span } })
+      }
+    )
+  }
   await page.route("**/signoz/traces/list", (route) =>
     route.fulfill({
       json: {
@@ -1412,11 +1442,330 @@ async function openSmallOutline(
   return { drawer, tree, reads, selectedReads, fixture, outline, plainBody }
 }
 
+const toolOutline = versionedSpans.map((span) =>
+  span.span_id === "plain"
+    ? {
+        ...span,
+        status: { code: "UNSET", message: "" },
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.span.kind": "TOOL",
+          "gen_ai.tool.name": "read_file",
+        },
+      }
+    : { ...span, attributes: {} }
+)
+
+const pilotOutline = versionedSpans.map((span) => {
+  const resource = {
+    ...span.resource,
+    "service.namespace": "loongsuite-pilot",
+  }
+  if (span.span_id === "root") {
+    return {
+      ...span,
+      parent_span_id: undefined,
+      name: "enter_ai_application_system",
+      resource,
+      attributes: { "gen_ai.span.kind": "ENTRY" },
+    }
+  }
+  if (span.span_id === "model") {
+    return {
+      ...span,
+      name: "invoke_agent Codex",
+      resource,
+      attributes: { "gen_ai.span.kind": "AGENT" },
+    }
+  }
+  return { ...span, resource, attributes: {} }
+})
+
+async function openPilotOutlineEvidence(
+  page: Page,
+  {
+    answer,
+    outputState,
+    rootStatus,
+  }: {
+    answer: string
+    outputState: "available" | "cancelled"
+    rootStatus?: OTelSpan["status"]
+  }
+) {
+  const outlineSpans = rootStatus
+    ? pilotOutline.map((span) =>
+        span.span_id === "root" ? { ...span, status: rootStatus } : span
+      )
+    : pilotOutline
+  const rootOutline = outlineSpans.find((span) => span.span_id === "root")!
+  const agentOutline = outlineSpans.find((span) => span.span_id === "model")!
+  let evidenceReads = 0
+  const result = await openSmallOutline(page, false, (route) => route.abort(), {
+    outlineSpans,
+    semantics: {
+      ...trace.semantics!,
+      output: null,
+      outputState: "unknown",
+    },
+    evidence: {
+      ids: ["root", "model"],
+      serve: async (route) => {
+        evidenceReads += 1
+        return route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              view: "preview_evidence",
+              spans: [
+                {
+                  trace_id: trace.traceId,
+                  span_id: "root",
+                  parent_span_id: rootOutline.parent_span_id,
+                  source_row_revision: rootOutline.source_row_revision,
+                  attributes: {
+                    "gen_ai.span.kind": "ENTRY",
+                    "gen_ai.input.messages": [
+                      { role: "user", content: "Question" },
+                    ],
+                  },
+                  status: rootOutline.status,
+                },
+                {
+                  trace_id: trace.traceId,
+                  span_id: "model",
+                  parent_span_id: agentOutline.parent_span_id,
+                  source_row_revision: agentOutline.source_row_revision,
+                  attributes: {
+                    "gen_ai.span.kind": "AGENT",
+                    "gen_ai.output.messages": [
+                      { role: "assistant", content: answer },
+                    ],
+                  },
+                  status: agentOutline.status,
+                },
+              ],
+              semantics: {
+                output: outputState === "available" ? answer : null,
+                outputState,
+                ioSources: {
+                  output:
+                    outputState === "available"
+                      ? {
+                          spanId: "model",
+                          rule: "pilot_assistant_message",
+                        }
+                      : null,
+                },
+              },
+            },
+          },
+        })
+      },
+    },
+    detailSpans: {
+      model: {
+        ...agentOutline,
+        attributes: {
+          "gen_ai.span.kind": "AGENT",
+          "gen_ai.output.messages": [{ role: "assistant", content: answer }],
+        },
+      },
+    },
+  })
+  return { ...result, getEvidenceReads: () => evidenceReads }
+}
+
+test("a late Pilot outcome keeps the same-revision input and Skill visible before selecting a node", async ({
+  page,
+}) => {
+  const full = fullPreview("Enhanced")
+  const tool = full.spans.find((span) => span.span_id === "plain")!
+  tool.resource = { "service.namespace": "loongsuite-pilot" }
+  tool.attributes = {
+    ...toolOutline.find((span) => span.span_id === "plain")!.attributes,
+    "gen_ai.tool.call.id": "read-1",
+    "gen_ai.tool.call.arguments": JSON.stringify({
+      Path: JSON.stringify("/project/skills/weather/SKILL.md"),
+    }),
+  }
+  const { drawer, tree, selectedReads } = await openSmallOutline(
+    page,
+    true,
+    (route) => route.fulfill({ json: { code: 0, data: full } }),
+    { outlineSpans: toolOutline }
+  )
+  const root = drawer.getByTestId("native-trace-root")
+  await expect(root.getByTestId("trace-user-input")).toContainText(
+    "Enhanced process question"
+  )
+  await expect(tree.locator('[data-span-id="plain"]')).toContainText("weather")
+  await expect(drawer.getByTestId("native-span-detail")).toHaveCount(0)
+  await root.locator("tr").filter({ hasText: "weather" }).click()
+  await expect(drawer.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "plain"
+  )
+  expect(selectedReads).toHaveLength(0)
+})
+
+for (const outcome of ["valid", "stale", "denied"] as const) {
+  test(`outline-only enhanced evidence is scoped and revision checked (${outcome})`, async ({
+    page,
+  }) => {
+    const requests: URL[] = []
+    const ids = ["root", "plain"]
+    const content =
+      "<environment_context>\n<cwd>/workspace</cwd>\n<shell>sh</shell>\n</environment_context>\nBounded request"
+    const evidence = toolOutline
+      .filter((span) => ids.includes(span.span_id))
+      .map((span) => ({
+        trace_id: span.trace_id,
+        span_id: span.span_id,
+        parent_span_id: span.parent_span_id,
+        source_row_revision:
+          outcome === "stale" && span.span_id === "plain"
+            ? "new-revision"
+            : span.source_row_revision,
+        ...(span.span_id === "root"
+          ? {
+              attributes: {
+                "gen_ai.input.messages": [{ role: "user", content }],
+              },
+            }
+          : {
+              attributes: {},
+              previewSkill: {
+                name: "weather",
+                native: false,
+                derived: true,
+                usage: "counted",
+              },
+            }),
+      }))
+    const gate = Promise.withResolvers<void>()
+    const serve = async (route: Route) => {
+      requests.push(new URL(route.request().url()))
+      expect(route.request().postDataJSON()).toMatchObject({
+        spanIds: ids,
+        agent_uuid: "agent",
+        ...previewWindow,
+      })
+      await gate.promise
+      if (outcome === "denied")
+        return route.fulfill({ status: 403, json: { code: 403 } })
+      return route.fulfill({
+        json: { code: 0, data: { view: "preview_evidence", spans: evidence } },
+      })
+    }
+    const { drawer, reads, selectedReads } = await openSmallOutline(
+      page,
+      false,
+      (route) => route.abort(),
+      { outlineSpans: toolOutline, evidence: { ids, serve } }
+    )
+    const root = drawer.getByTestId("native-trace-root")
+    await expect.poll(() => requests.length).toBe(1)
+    const completed = page.waitForResponse((response) =>
+      response.url().includes("view=preview_evidence")
+    )
+    gate.resolve()
+    await completed
+    if (outcome === "denied") {
+      await expect(drawer).toBeHidden()
+    } else if (outcome === "stale") {
+      await expect(root).not.toContainText("Bounded request")
+      await expect(root).not.toContainText("weather")
+    } else {
+      await expect(root.getByTestId("trace-user-input")).toContainText(
+        "Bounded request"
+      )
+      await expect(root.getByTestId("trace-user-input")).not.toContainText(
+        "/workspace"
+      )
+      await page.route(
+        `**/trace/${trace.traceId}/spans/list?lookup=direct&media_view=1`,
+        (route) => {
+          expect(route.request().postDataJSON().spanIds).toEqual(
+            toolOutline.map((span) => span.span_id)
+          )
+          const spans = toolOutline.map((span) =>
+            span.span_id === "root"
+              ? { ...span, attributes: evidence[0].attributes }
+              : span
+          )
+          return route.fulfill({ json: { code: 0, data: { spans } } })
+        }
+      )
+      await root
+        .getByRole("button", {
+          name: uiText("en-US", "traceProcess.viewMessage"),
+        })
+        .click()
+      const userStep = drawer.locator("[data-trace-process] article").first()
+      await expect(userStep).toContainText("Bounded request")
+      await expect(userStep).not.toContainText("/workspace")
+      await drawer
+        .getByRole("button", {
+          name: uiText("en-US", "traceLabels.preview"),
+          exact: true,
+        })
+        .click()
+      expect(selectedReads).toHaveLength(0)
+      await root.locator("tr").filter({ hasText: "weather" }).click()
+      await expect(drawer.getByTestId("native-span-detail")).toHaveAttribute(
+        "data-span-id",
+        "plain"
+      )
+      expect(selectedReads).toHaveLength(1)
+    }
+    expect(reads).toHaveLength(1)
+    expect(requests).toHaveLength(1)
+  })
+}
+
+test("outline evidence shows the confirmed direct-agent reply and source", async ({
+  page,
+}) => {
+  const answer = "Confirmed direct-agent answer"
+  const { drawer, getEvidenceReads } = await openPilotOutlineEvidence(page, {
+    answer,
+    outputState: "available",
+  })
+  const root = drawer.getByTestId("native-trace-root")
+  await expect.poll(getEvidenceReads).toBe(1)
+  await expect(root.locator("[data-trace-overview-output]")).toContainText(
+    answer
+  )
+  await root.locator("[data-overview-output-source]").click()
+  await expect(drawer.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "model"
+  )
+})
+
+test("cancelled outline root never promotes child reply text", async ({
+  page,
+}) => {
+  const answer = "Child reply that must stay hidden"
+  const { drawer, getEvidenceReads } = await openPilotOutlineEvidence(page, {
+    answer,
+    outputState: "cancelled",
+    rootStatus: { code: "ERROR", message: "request cancelled" },
+  })
+  const root = drawer.getByTestId("native-trace-root")
+  await expect.poll(getEvidenceReads).toBe(1)
+  await expect(root).not.toContainText(answer)
+  await expect(root.locator("[data-trace-overview-output]")).toHaveCount(0)
+})
+
 test("reopening a trace respects current permission, node limits and source revisions", async ({
   page,
 }) => {
   const { drawer, tree, selectedReads, fixture, outline, plainBody } =
-    await openSmallOutline(page, false, (route) => route.abort(), "root")
+    await openSmallOutline(page, false, (route) => route.abort(), {
+      limitedSpanId: "root",
+    })
   const panel = drawer.getByTestId("native-span-detail")
   const plain = tree.locator('[data-span-id="plain"]')
   const node = outline.spans.find((span) => span.span_id === "plain")!
@@ -1471,7 +1820,7 @@ test("an oversized root prevents an unsafe full preview and keeps children avail
       page,
       true,
       (route) => route.fulfill({ status: 413 }),
-      "root"
+      { limitedSpanId: "root" }
     )
   const marker = uiText("en-US", "traceLabels.spanContentLimit")
   await tree.locator('[data-span-id="root"]').click()
@@ -1593,6 +1942,7 @@ for (const outcome of [
   "grew",
   "replaced",
   "body updated",
+  "conflicting status",
   "missing revision",
   "capacity",
 ] as const) {
@@ -1620,6 +1970,8 @@ for (const outcome of [
         if (outcome === "body updated")
           full.spans[0].source_row_revision =
             "fixture-revision-after-body-update"
+        if (outcome === "conflicting status")
+          full.spans[0].status = { code: "ERROR", message: "" }
         if (outcome === "missing revision")
           delete full.spans[0].source_row_revision
         await route.fulfill({ json: { code: 0, data: full } })
@@ -1681,7 +2033,7 @@ test("a pending node read cannot affect a reopened outline", async ({
     page,
     false,
     (route) => route.abort(),
-    "root"
+    { limitedSpanId: "root" }
   )
   const path = "**/span/plain/detail*"
   const first = Promise.withResolvers<void>()

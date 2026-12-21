@@ -1128,6 +1128,80 @@ class CallerContractTests(unittest.TestCase):
                         self.assertIn("windows-2025", release)
                     self.assertEqual(without_macos, [platform for platform in release if platform != "macos-26"])
 
+    def test_collector_smoke_is_linux_only_and_keeps_the_gates_blocking(self):
+        ci = workflow("ci.yml")
+        collector = ci["jobs"]["collector"]
+        self.assertEqual(collector["if"], "needs.scope.outputs.collector == 'true'")
+        self.assertEqual(
+            collector["timeout-minutes"],
+            "${{ matrix.os == 'ubuntu-24.04' && 75 || 20 }}",
+        )
+        steps = collector["steps"]
+        compile_step = next(
+            step for step in steps if step.get("name") == "Test and compile the current gateway"
+        )
+        self.assertIn("go test -mod=vendor ./...", compile_step["run"])
+        self.assertIn("go build -mod=vendor", compile_step["run"])
+        setup_python = next(
+            step for step in steps
+            if str(step.get("uses", "")).startswith("actions/setup-python@")
+        )
+        self.assertEqual(setup_python["if"], "matrix.os == 'ubuntu-24.04'")
+        disk_step = steps[steps.index(setup_python) + 1]
+        self.assertEqual(
+            disk_step["if"],
+            "runner.environment == 'github-hosted' && runner.os == 'Linux' "
+            "&& runner.arch == 'X64'",
+        )
+        self.assertEqual(disk_step["working-directory"], ".")
+        self.assertEqual(disk_step["run"], "python scripts/ci/prepare_platform_disk.py")
+        smoke = next(step for step in steps if step.get("id") == "collector-smoke")
+        self.assertEqual(smoke["if"], "matrix.os == 'ubuntu-24.04'")
+        self.assertEqual(smoke["working-directory"], ".")
+        self.assertIn("python scripts/ci/collector_smoke.py", smoke["run"])
+        for option in (
+            "--gateway-image",
+            "--backend-image",
+            "--frontend-image",
+            "--runtime-base",
+            "--out",
+        ):
+            self.assertIn(option, smoke["run"])
+        self.assertIn("aivision-collector-smoke:", smoke["run"])
+        self.assertIn("aivision-collector-smoke-backend:", smoke["run"])
+        self.assertIn("aivision-collector-smoke-frontend:", smoke["run"])
+        artifact = next(
+            step for step in steps if step.get("name") == "Preserve collector smoke evidence"
+        )
+        self.assertEqual(
+            artifact["if"],
+            "always() && matrix.os == 'ubuntu-24.04' "
+            "&& steps.collector-smoke.outcome != 'skipped'",
+        )
+        self.assertEqual(
+            artifact["with"]["name"],
+            "collector-smoke-linux-amd64-${{ github.run_attempt }}",
+        )
+        self.assertIn(
+            "${{ runner.temp }}/collector-smoke-evidence-${{ github.run_attempt }}/*.json",
+            artifact["with"]["path"],
+        )
+        self.assertIn(
+            "${{ runner.temp }}/collector-smoke-evidence-${{ github.run_attempt }}/*.log",
+            artifact["with"]["path"],
+        )
+        self.assertEqual(artifact["with"]["if-no-files-found"], "error")
+        checkout_index = next(
+            i for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+        self.assertLess(checkout_index, steps.index(setup_python))
+        self.assertLess(steps.index(disk_step), steps.index(compile_step))
+        self.assertLess(steps.index(compile_step), steps.index(smoke))
+        self.assertLess(steps.index(smoke), steps.index(artifact))
+        for gate in ("ci-gate", "integration-gate"):
+            self.assertIn("collector", ci["jobs"][gate]["needs"])
+
     def test_macos_source_skip_is_manual_and_keeps_release_packaging(self):
         flag = "skip_macos_source_tests"
         requested = "${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}"

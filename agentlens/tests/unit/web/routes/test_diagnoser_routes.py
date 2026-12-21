@@ -26,6 +26,184 @@ def cleanup_client():
         yield client, table
 
 
+@pytest.mark.parametrize("field", ["name", "desc"])
+def test_custom_llm_metric_limit_on_create_update_and_trial(cleanup_client, field):
+    client, _ = cleanup_client
+    url = "/api/v1/diagnoser"
+    payload = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Check",
+        "type": "custom",
+        "mode": "llm",
+    }
+    trial = {
+        "space_uuid": "space",
+        "test_input": {"runtime_type": "other", "spans": [{"name": "sample"}]},
+    }
+    spec = {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality", field: "🧪" * 512}]}
+    invalid = {**spec, "metrics": [{"name": "quality", field: "🧪" * 513}]}
+
+    created = client.post(url, json={**payload, "spec": spec})
+    assert created.status_code == 201, created.text
+    item = url + "/" + created.json()["uuid"]
+    assert client.patch(item, json={"spec_patch": {"metrics": spec["metrics"]}}).status_code == 200
+    accepted = client.post(url + "/llm-trial", json={**trial, "spec": spec})
+    assert accepted.status_code == 200, accepted.text
+    # Without a configured model the valid draft reaches the connection check.
+    assert "model_unavailable" in accepted.text
+    for response in (
+        client.post(url, json={**payload, "name": "Too long", "spec": invalid}),
+        client.patch(item, json={"spec_patch": {"metrics": invalid["metrics"]}}),
+        client.post(url + "/llm-trial", json={**trial, "spec": invalid}),
+    ):
+        assert response.status_code in (400, 422), response.text
+        assert "512" in response.text
+    assert client.get(item).json()["spec"]["metrics"][0][field] == "🧪" * 512
+
+
+@pytest.mark.parametrize(
+    "path", ["trace_id.missing", "source_meta.ticket", "source_type[0]", "runtime_type.name"]
+)
+def test_custom_llm_system_trace_subpath_rejected_before_trial(cleanup_client, path):
+    client, _ = cleanup_client
+    response = client.post(
+        "/api/v1/diagnoser/llm-trial",
+        json={
+            "space_uuid": "space",
+            "test_input": {
+                "trace_id": "t123",
+                "runtime_type": "other",
+                "spans": [{"answer": "ok"}],
+            },
+            "spec": {
+                "prompt": "Check",
+                "system_prompt": "Judge {{ " + path + " }}!",
+                "metrics": [{"name": "quality"}],
+            },
+        },
+    )
+    assert response.status_code in (400, 422), response.text
+    assert "system_prompt" in response.text
+
+
+@pytest.mark.parametrize("field", ["name", "desc"])
+def test_legacy_llm_can_go_offline_without_rewriting_oversized_metrics(cleanup_client, field):
+    client, table = cleanup_client
+    created = client.post(
+        "/api/v1/diagnoser",
+        json={
+            "space_uuid": "space",
+            "agent_uuid": "agent",
+            "name": "Legacy",
+            "type": "custom",
+            "mode": "llm",
+            "spec": {
+                "status": "上线",
+                "prompt": "Review {{trace_id}}",
+                "metrics": [{"name": "quality"}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    uuid = created.json()["uuid"]
+    url = f"/api/v1/diagnoser/{uuid}"
+    # Simulate a published record written before the worker limit was enforced on save.
+    table.get_by_uuid(uuid).spec["metrics"][0][field] = "x" * 513
+    original = client.get(url).json()["spec"]
+
+    offline = client.patch(url, json={"spec_patch": {"status": "下线"}})
+    assert offline.status_code == 200, offline.text
+    assert client.get(url).json()["spec"] == {**original, "status": "下线"}
+
+    moved = client.patch(url, json={"spec_patch": {"category_path": [" Archive "]}})
+    assert moved.status_code == 200, moved.text
+    expected = {**original, "status": "下线", "category_path": ["Archive"]}
+    assert moved.json()["spec"] == expected
+    assert client.patch(url, json={"spec": expected}).status_code == 422
+
+    for patch in (
+        {"status": "invalid"},
+        {"category_path": [" "]},
+        {"status": "上线", "prompt": "Changed"},
+        {"status": "上线", "metrics": [{"name": "y" * 513}]},
+    ):
+        assert client.patch(url, json={"spec_patch": patch}).status_code == 422
+    assert client.get(url).json()["spec"] == expected
+
+    repaired = client.patch(url, json={"spec_patch": {"metrics": [{"name": "quality"}]}})
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["spec"]["status"] == "下线"
+
+
+def test_custom_prompt_configuration_round_trip(cleanup_client):
+    client, _ = cleanup_client
+    payload = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Completeness",
+        "type": "custom",
+        "mode": "llm",
+        "spec": {
+            "prompt": "Check {{trace_id}}",
+            "system_prompt": "Review {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+            "classification_enabled": True,
+            "classification_user_prompt": "Classify the issue",
+            "logprobs": True,
+        },
+    }
+    response = client.post("/api/v1/diagnoser", json=payload)
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    url = "/api/v1/diagnoser/" + saved["uuid"]
+    spec = {**saved["spec"], "system_prompt": "Judge {{trace_id}}"}
+    assert client.patch(url, json={"spec": spec}).status_code == 200
+    assert client.get(url).json()["spec"] == spec
+    for changes in (
+        {"logprobs": "on"},
+        {"classification_user_prompt": " "},
+        {"classification_user_prompt": "{{invalid_variable}}"},
+        {"classification_system_prompt": "{{invalid_variable}}"},
+        {"system_prompt": 123},
+        {"system_prompt": "Judge {{ trace_id.missing }}"},
+    ):
+        assert client.patch(url, json={"spec": {**spec, **changes}}).status_code in (400, 422)
+        assert client.get(url).json()["spec"] == spec
+
+
+def test_disabling_attribution_drops_hidden_prompts_on_create_and_update(cleanup_client):
+    client, _ = cleanup_client
+    primary = {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality"}]}
+    disabled = {
+        **primary,
+        "classification_enabled": False,
+        "classification_user_prompt": "{{invalid_variable}}",
+        "classification_system_prompt": "Draft",
+    }
+    response = client.post(
+        "/api/v1/diagnoser",
+        json={
+            "space_uuid": "space",
+            "agent_uuid": "agent",
+            "name": "Quality",
+            "type": "custom",
+            "mode": "llm",
+            "spec": disabled,
+        },
+    )
+    assert response.status_code == 201, response.text
+    saved = response.json()["spec"]
+    assert saved["classification_enabled"] is False
+    assert "classification_user_prompt" not in saved
+    assert "classification_system_prompt" not in saved
+    url = "/api/v1/diagnoser/" + response.json()["uuid"]
+    enabled = {**primary, "classification_enabled": True, "classification_user_prompt": "Classify"}
+    assert client.patch(url, json={"spec": enabled}).status_code == 200
+    assert client.patch(url, json={"spec": disabled}).status_code == 200
+    assert client.get(url).json()["spec"] == saved
+
+
 def test_retired_sync_api_is_removed_without_provisioning(cleanup_client):
     client, table = cleanup_client
     response = client.post(

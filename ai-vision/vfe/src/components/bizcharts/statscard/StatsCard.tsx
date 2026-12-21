@@ -136,7 +136,7 @@ export function StatsCard({
       className={cn(
         "relative grid min-h-[100px] grid-rows-[auto_1fr] gap-2 overflow-hidden rounded-xl border border-[var(--color-border)] bg-card p-3 py-3 shadow-none ring-0",
         isLarge && "min-h-[112px]",
-        isDetail && "border-dashed",
+        isDetail && "border-dashed pt-6",
         className
       )}
     >
@@ -145,15 +145,11 @@ export function StatsCard({
           {t("metrics.metaNotCounted")}
         </span>
       )}
-      <div
-        className={cn(
-          "flex min-w-0 items-center gap-2",
-          isDetail && "pr-[4.5rem]"
-        )}
-      >
+      <div className="flex min-w-0 items-center gap-1">
         <h3
           className={cn(
             "min-w-0 truncate [font-family:var(--font-family-base)] text-[length:var(--font-size-base)] leading-[var(--line-height-base)] font-[var(--font-weight-regular)] text-[var(--color-text-secondary)]",
+            isDetail && "overflow-visible text-xs text-wrap break-words",
             isLarge &&
               "text-[length:var(--font-size-md)] leading-[var(--line-height-md)]"
           )}

@@ -496,8 +496,10 @@ def apply_primary_agent_io(trace, detail):
     if detail.get("_sourcePrimaryAgentAmbiguous") is True:
         return
     subtree = _complete_tree(trace, detail)
-    if "ioSources" in trace or not subtree:
+    if not subtree:
         return
+    existing_sources = trace.get("ioSources")
+    existing_sources = existing_sources if isinstance(existing_sources, dict) else {}
     observations = trace["observations"]
     root = next((item for item in observations if item["id"] == trace["rootObservationId"]), None)
     if root is None:
@@ -508,7 +510,8 @@ def apply_primary_agent_io(trace, detail):
     }
     needed = {
         field: (
-            trace.get(field) is None
+            field not in existing_sources
+            and trace.get(field) is None
             and not explicit[field]
             and not any(key in root["attributes"] for key in _ROOT_IO_KEYS[field])
         )
@@ -526,7 +529,10 @@ def apply_primary_agent_io(trace, detail):
     end_ns = timestamp_ns(agent.get("endTime"))
     if start_ns is None or end_ns is None or end_ns <= 0 or end_ns < start_ns:
         return
-    derived = {"input": None, "output": None}
+    derived = {
+        "input": existing_sources.get("input"),
+        "output": existing_sources.get("output"),
+    }
     attrs = agent["attributes"]
     if needed["input"]:
         value = _extract_input(_field_attribute(attrs, "input"))
@@ -539,4 +545,8 @@ def apply_primary_agent_io(trace, detail):
             trace["output"] = value
             derived["output"] = {"spanId": agent["id"], "rule": _RULES["output"]}
     if any(derived.values()):
-        trace["ioSources"] = derived
+        trace["ioSources"] = (
+            {**existing_sources, **{key: value for key, value in derived.items() if value is not None}}
+            if existing_sources
+            else derived
+        )

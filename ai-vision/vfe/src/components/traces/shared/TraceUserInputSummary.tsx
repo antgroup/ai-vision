@@ -58,8 +58,9 @@ function UserMessage({
   const { t } = useTranslation()
   const structured = typeof message.content !== "string"
   const [rawOpen, setRawOpen] = useState(false)
-  const media = traceMediaParts(message.content)
-  const codeParts = media ? null : userInputCodeParts(message.content)
+  const displayedContent = message.displayContent ?? message.content
+  const media = traceMediaParts(displayedContent)
+  const codeParts = media ? null : userInputCodeParts(displayedContent)
   const fences = useMemo(
     () => (message.text === null ? [] : traceCodeFences(message.text)),
     [message.text]
@@ -203,7 +204,9 @@ export function TraceUserInput({
     : null
   const compactCodeParts =
     compact && selectedMessage && !selectedMedia
-      ? userInputCodeParts(selectedMessage.content)
+      ? userInputCodeParts(
+          selectedMessage.displayContent ?? selectedMessage.content
+        )
       : null
   const mediaSources = masked
     ? []
@@ -430,7 +433,11 @@ export function TraceUserInput({
                   ))
                 ) : (
                   <TraceOverviewExcerpt
-                    value={selectedMessage.text ?? selectedMessage.content}
+                    value={
+                      selectedMessage.text === null
+                        ? selectedMessage.content
+                        : selectedMessage.text
+                    }
                   />
                 )}
               </div>
@@ -548,11 +555,22 @@ export function ObservationTraceUserInput({
           nested && typeof nested === "object" && !Array.isArray(nested)
             ? (nested as Record<string, unknown>)
             : record
+        const nestedResource =
+          record?.resourceAttributes ??
+          record?.resource_attributes ??
+          record?.resource
+        const resource =
+          nestedResource &&
+          typeof nestedResource === "object" &&
+          !Array.isArray(nestedResource)
+            ? (nestedResource as Record<string, unknown>)
+            : undefined
         return {
           id: observation.id,
           name: observation.name || observation.id,
           input: observation.input,
           attributes,
+          resource,
           startTime: observation.startTime,
           isTool: ["TOOL", "RETRIEVER", "EMBEDDING"].includes(
             observation.type.toUpperCase()

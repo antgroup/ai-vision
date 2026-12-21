@@ -14,7 +14,6 @@ from apps.core.telemetry_import.contracts import (
     AdapterContext,
     SourceNamespace,
     TelemetryImportVerifier,
-    VerificationExpectation,
 )
 from apps.core.telemetry_import.expectation import (
     build_verification_expectation_from_detail,
@@ -40,8 +39,8 @@ from apps.core.telemetry_import.verifier import (
     split_window_ms,
     subtract_intervals_ms,
 )
-from apps.core.trace_query.memory_budget import consume_bytes, query_memory_scope
-from apps.core.trace_query.types import TraceDetailQuery, TraceQueryServiceError
+from apps.core.trace_query.memory_budget import consume_bytes
+from apps.core.trace_query.types import TraceDetailQuery
 
 SPACE_UUID = "space-verify-test-uuid"
 AGENT_PRODUCT = "langfuse-agent"
@@ -497,6 +496,171 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
         # 1 expected detail call + 1 non-empty outside detail call (empty outside windows never fetched!)
         self.assertEqual(len(dirty_provider.detail_calls), 2)
         self.assertGreaterEqual(len(dirty_provider.count_calls), 3)
+
+    @override_settings(
+        AIVISION_NATIVE_TRACE_HISTORY_START="2026-11-10T00:00:00Z",
+        AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=0,
+        AIVISION_NATIVE_TRACE_MAX_WINDOWS=3,
+    )
+    def test_archived_bounds_extend_only_count_probes_within_the_window_budget(self):
+        space, agent = _make_space_and_agent()
+        detail = _stamp_detail(self.built_turn1.normalized_otlp_bytes)
+        provider = _FakeWindowedProvider({detail["traceId"]: detail["spans"]})
+        now_ms = int(PRIMARY_WINDOW_TO.timestamp() * 1000)
+        verifier = SignozTelemetryImportVerifier(provider, now_ms_fn=lambda: now_ms)
+        start = (now_ms - 65 * 86_400_000) * 1_000_000
+        end = now_ms * 1_000_000
+        steps = []
+        result = verifier.check_already_present(
+            space,
+            agent,
+            self.built_turn1.expectation,
+            check_full_inventory=True,
+            inventory_bounds_ns=(start, end),
+            on_step=lambda: steps.append(1),
+        )
+        self.assertEqual(result.delivery_state, "already_present")
+        self.assertEqual(len(provider.detail_calls), 1)
+        self.assertEqual(provider.count_calls[0].get_param("from"), start // 1_000_000)
+        self.assertEqual(provider.count_calls[-1].get_param("to"), now_ms + 1)
+        self.assertEqual(len(steps), len(provider.count_calls) + 1)
+        with self.settings(AIVISION_NATIVE_TRACE_MAX_WINDOWS=2):
+            result = verifier.verify_trace(
+                space,
+                agent,
+                JOB_KEY_B,
+                self.built_turn1.expectation,
+                check_full_inventory=True,
+                inventory_bounds_ns=(start, end),
+            )
+        self.assertEqual(result.delivery_state, "delivery_uncertain")
+        self.assertEqual(result.error_category, "history_window_limit_exceeded")
+
+    def test_archived_bounds_covered_by_detail_read_do_not_exhaust_window_cap(self):
+        space, agent = _make_space_and_agent()
+        origin_ms = int(PRIMARY_WINDOW_FROM.timestamp() * 1000)
+        # Base horizon is 61d 23h + 300s (<= 2 * 31d), right at cap 2.
+        now_ms = origin_ms + (61 * 86_400 + 23 * 3600) * 1000
+        child_ns = (origin_ms - 2 * 3600 * 1000) * 1_000_000
+        root_ns = (origin_ms + 3600 * 1000) * 1_000_000
+        detail = _stamp_detail(self.built_turn1.normalized_otlp_bytes)
+        root_span = copy.deepcopy(detail["spans"][0])
+        child_span = copy.deepcopy(detail["spans"][1])
+        root_span["start_time_unix_nano"] = root_ns
+        root_span["end_time_unix_nano"] = root_ns + 1_000_000
+        child_span["start_time_unix_nano"] = child_ns
+        child_span["end_time_unix_nano"] = child_ns + 1_000_000
+        trace_id = detail["traceId"]
+        full_expectation = build_verification_expectation_from_detail(
+            {"traceId": trace_id, "spans": [root_span, child_span]},
+            project_id=SPACE_UUID,
+        )
+        root_only_expectation = build_verification_expectation_from_detail(
+            {"traceId": trace_id, "spans": [root_span]},
+            project_id=SPACE_UUID,
+        )
+        with self.settings(
+            AIVISION_NATIVE_TRACE_HISTORY_START=PRIMARY_WINDOW_FROM.isoformat(),
+            AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+            AIVISION_NATIVE_TRACE_MAX_WINDOWS=2,
+        ):
+            provider = _FakeWindowedProvider({trace_id: [root_span, child_span]})
+            verifier = SignozTelemetryImportVerifier(provider, now_ms_fn=lambda: now_ms)
+            exact = verifier.check_already_present(
+                space,
+                agent,
+                full_expectation,
+                check_full_inventory=True,
+                inventory_bounds_ns=(child_ns, root_ns),
+            )
+            self.assertEqual(exact.delivery_state, "already_present")
+            self.assertEqual(len(provider.detail_calls), 1)
+            self.assertEqual(len(provider.count_calls), 2)
+
+            # When the detail read no longer covers the pre-origin extension,
+            # the remaining outside inventory genuinely exceeds cap 2.
+            narrow_provider = _FakeWindowedProvider({trace_id: [root_span, child_span]})
+            narrow_verifier = SignozTelemetryImportVerifier(
+                narrow_provider, now_ms_fn=lambda: now_ms
+            )
+            narrow = narrow_verifier.check_already_present(
+                space,
+                agent,
+                root_only_expectation,
+                check_full_inventory=True,
+                inventory_bounds_ns=(child_ns, root_ns),
+            )
+            self.assertEqual(narrow.delivery_state, "delivery_uncertain")
+            self.assertEqual(narrow.error_category, "history_window_limit_exceeded")
+            self.assertEqual(len(narrow_provider.detail_calls), 1)
+            self.assertEqual(len(narrow_provider.count_calls), 0)
+
+    def test_split_outside_probes_exclude_covered_middle_detail_interval(self):
+        space, agent = _make_space_and_agent()
+        origin_ms = int(PRIMARY_WINDOW_FROM.timestamp() * 1000)
+        # Base horizon is 61d 23h + 300s (<= 2 * 31d), right at cap 2.
+        now_ms = origin_ms + (61 * 86_400 + 23 * 3600) * 1000
+        archived_start_ns = (origin_ms - 2 * 3600 * 1000) * 1_000_000
+        root_ns = (origin_ms + (30 * 86_400 + 21 * 3600) * 1000) * 1_000_000
+        child_ns = (origin_ms + (31 * 86_400 + 1 * 3600) * 1000) * 1_000_000
+        detail = _stamp_detail(self.built_turn1.normalized_otlp_bytes)
+        root_span = copy.deepcopy(detail["spans"][0])
+        child_span = copy.deepcopy(detail["spans"][1])
+        root_span["start_time_unix_nano"] = root_ns
+        root_span["end_time_unix_nano"] = root_ns + 1_000_000
+        child_span["start_time_unix_nano"] = child_ns
+        child_span["end_time_unix_nano"] = child_ns + 1_000_000
+        trace_id = detail["traceId"]
+        full_expectation = build_verification_expectation_from_detail(
+            {"traceId": trace_id, "spans": [root_span, child_span]},
+            project_id=SPACE_UUID,
+        )
+        root_only_expectation = build_verification_expectation_from_detail(
+            {"traceId": trace_id, "spans": [root_span]},
+            project_id=SPACE_UUID,
+        )
+        with self.settings(
+            AIVISION_NATIVE_TRACE_HISTORY_START=PRIMARY_WINDOW_FROM.isoformat(),
+            AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+            AIVISION_NATIVE_TRACE_MAX_WINDOWS=2,
+        ):
+            provider = _FakeWindowedProvider({trace_id: [root_span, child_span]})
+            verifier = SignozTelemetryImportVerifier(provider, now_ms_fn=lambda: now_ms)
+            exact = verifier.check_already_present(
+                space,
+                agent,
+                full_expectation,
+                check_full_inventory=True,
+                inventory_bounds_ns=(archived_start_ns, child_ns),
+            )
+            self.assertEqual(exact.delivery_state, "already_present")
+            self.assertEqual(len(provider.detail_calls), 1)
+            self.assertEqual(len(provider.count_calls), 2)
+            # First probe covers [S - 2h, S + 30d 21h) = 743h; second covers
+            # [S + 31d 1h + 1ms, S + 61d 23h 5m) ~= 742h 5m; each fits <= 31d.
+            for call in provider.count_calls:
+                self.assertLessEqual(
+                    call.get_param("to") - call.get_param("from"),
+                    MAX_QUERY_WINDOW_MS,
+                )
+
+            # Removing the child shrinks the covered middle interval to 1ms so
+            # the remaining outside inventory genuinely exceeds cap 2 (62d).
+            narrow_provider = _FakeWindowedProvider({trace_id: [root_span, child_span]})
+            narrow_verifier = SignozTelemetryImportVerifier(
+                narrow_provider, now_ms_fn=lambda: now_ms
+            )
+            narrow = narrow_verifier.check_already_present(
+                space,
+                agent,
+                root_only_expectation,
+                check_full_inventory=True,
+                inventory_bounds_ns=(archived_start_ns, child_ns),
+            )
+            self.assertEqual(narrow.delivery_state, "delivery_uncertain")
+            self.assertEqual(narrow.error_category, "history_window_limit_exceeded")
+            self.assertEqual(len(narrow_provider.detail_calls), 1)
+            self.assertEqual(len(narrow_provider.count_calls), 0)
 
     @override_settings(AIVISION_NATIVE_TRACE_HISTORY_START="")
     def test_full_inventory_without_history_origin_returns_uncertain_never_passes(

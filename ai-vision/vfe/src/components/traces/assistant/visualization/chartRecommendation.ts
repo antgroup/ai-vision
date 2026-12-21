@@ -34,13 +34,21 @@ export function resolveAnswerChart(
     }
   }
 
-  // Local answers already have a measured ranking. Keep the original order
-  // and skip missing measurements without discarding real zeros.
-  const { topic, refs } = answer
-  const metric = topic === "tokens" ? "tokens" : "durationMs"
-  const ranked = topic === "tokens" || topic === "latency"
+  return localAnswerChart(answer, rows)
+}
+
+// Filtering and expanding local results only change the visible ranking.
+export function localAnswerChart(
+  answer: Answer,
+  rows: EvidenceRow[],
+  refs = answer.refs
+): AnswerVisualization {
+  const order = answer.selection?.filters.order
+  const metric = order ?? (answer.topic === "tokens" ? "tokens" : "durationMs")
+  const ranked =
+    order || answer.topic === "tokens" || answer.topic === "latency"
   const result: AnswerVisualization = { source: "rules" }
-  if (!ranked || supported === false) return result
+  if (!ranked || answer.supported === false) return result
   const data = refs.flatMap((ref) => {
     const value = rows[ref - 1]?.[metric]
     if (value === null || value === undefined) return []

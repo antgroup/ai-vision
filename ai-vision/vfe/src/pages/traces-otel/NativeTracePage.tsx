@@ -86,6 +86,7 @@ import {
   extractMessageContent,
   isVisibleTraceTag,
   parseTags,
+  isGenericAgentEntry,
 } from "@/components/traces-otel/format"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
 import { NativeSessionDetailPanel } from "@/components/traces-otel/NativeSessionDetailPanel"
@@ -326,6 +327,7 @@ function nativeListNotice(
 type NativeTracePageProps = TracePageContext & {
   sourceSystem: NativeTraceSourceSystem
   demoCost?: boolean
+  onAssistantRange?: (from: string, to: string) => void
   listRefresh?: TraceListRefresh
   onTraceTimeRangeChange?: (timeRange: TraceQueryTimeRange) => void
 }
@@ -341,10 +343,12 @@ export default function NativeTracePage({
   initialSearchTraceId = "",
   selectedTraceId: selectedTraceIdProp = null,
   selectedTraceTimeRange = null,
+  selectedTraceSessionTimeRange = null,
   focusSpanId: focusSpanIdProp = null,
   onTraceSelect,
   onTraceDeselect,
   onTraceTimeRangeChange,
+  onAssistantRange,
   sourceSystem,
   demoCost,
 }: NativeTracePageProps) {
@@ -376,7 +380,14 @@ export default function NativeTracePage({
   const [limit, setLimit] = useState(20)
   const detailNavigation = useDetailNavigation(
     initialSession ??
-      (selectedTraceIdProp ? { kind: "trace", id: selectedTraceIdProp } : null)
+      (selectedTraceIdProp
+        ? {
+            kind: "trace",
+            id: selectedTraceIdProp,
+            timeRange: selectedTraceTimeRange,
+            sessionTimeRange: selectedTraceSessionTimeRange,
+          }
+        : null)
   )
   const currentDetail = detailNavigation.current
   const { openFromList: openDetailFromList, clear: clearDetail } =
@@ -571,10 +582,16 @@ export default function NativeTracePage({
   ) => {
     setFocusSpanId(spanId ?? null)
     const traceFilters = changeView("trace")
+    const traceSessionTimeRange =
+      sourceWindow ??
+      (currentDetail?.kind === "trace" && currentDetail.id === traceId
+        ? currentDetail.sessionTimeRange
+        : null)
     detailNavigation.openRelated({
       kind: "trace",
       id: traceId,
       timeRange: sourceWindow,
+      sessionTimeRange: traceSessionTimeRange,
       focusSpanId: spanId ?? null,
     })
     const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
@@ -584,7 +601,8 @@ export default function NativeTracePage({
       undefined,
       sourceWindow,
       spanId,
-      traceFilters
+      traceFilters,
+      ...(traceSessionTimeRange ? [traceSessionTimeRange] : [])
     )
   }
 
@@ -1446,6 +1464,7 @@ export default function NativeTracePage({
       kind: "trace",
       id: trace.trace_id,
       timeRange,
+      sessionTimeRange: bounds,
       focusSpanId: focusSpanId ?? null,
     })
     setOpenedContentMatches({
@@ -1458,7 +1477,9 @@ export default function NativeTracePage({
       timeRange,
       undefined,
       undefined,
-      focusSpanId ?? undefined
+      focusSpanId ?? undefined,
+      undefined,
+      bounds
     )
   }
 
@@ -1583,7 +1604,7 @@ export default function NativeTracePage({
   const matchedKeyword = hasActiveContentSearch
     ? traceSearch.keyword
     : undefined
-  const { captureSessionMatches } = detailNavigation
+  const { adjustTraceTimeRange, captureSessionMatches } = detailNavigation
   // A direct link has no clicked row. Capture evidence if the list loads the
   // same window, so subsequent rolling results cannot replace its highlights.
   useEffect(() => {
@@ -1715,6 +1736,21 @@ export default function NativeTracePage({
               traceReadAt,
             ])}
             source="nativeTraces"
+            selection={
+              onAssistantRange && {
+                apply: onAssistantRange,
+                scope: JSON.stringify([
+                  agentUuid,
+                  agentProduct,
+                  sourceSystem,
+                  traceSearch,
+                  listFilters,
+                ]),
+                from: fromTimestamp,
+                to: toTimestamp,
+                failed: !!tracesError,
+              }
+            }
             demoCost={demoCost}
             items={listEnabled && !isLoading && !tracesError ? rawTraces : []}
             period={
@@ -2434,6 +2470,7 @@ export default function NativeTracePage({
                             trace={trace}
                             io={io}
                             markerLabels={markerLabels}
+                            agentProduct={agentProduct}
                             onOpenSession={
                               showSessionColumn
                                 ? (sessionId) =>
@@ -2722,7 +2759,22 @@ export default function NativeTracePage({
         sourceSystem={sourceSystem}
         fromTimestamp={detailTimeRange.from}
         toTimestamp={detailTimeRange.to}
-        onAdjustTimeRange={onTraceTimeRangeChange}
+        navigationKey={
+          currentDetail?.kind === "trace"
+            ? currentDetail.navigationKey
+            : undefined
+        }
+        sessionTimeRange={
+          currentDetail?.kind === "trace"
+            ? currentDetail.sessionTimeRange
+            : undefined
+        }
+        onAdjustTimeRange={(timeRange) => {
+          if (currentDetail?.kind === "trace") {
+            adjustTraceTimeRange(currentDetail.navigationKey, timeRange)
+          }
+          onTraceTimeRangeChange?.(timeRange)
+        }}
         onNavigateToTrace={navigateToTrace}
         onClose={() => {
           if (detailNavigation.returnTo) {
@@ -2730,12 +2782,17 @@ export default function NativeTracePage({
           }
           detailNavigation.closeCurrent(currentDetail?.navigationKey)
         }}
-        onNavigateToSession={(sessionId, focusTraceId) => {
+        onNavigateToSession={(sessionId, focusTraceId, timeRange) => {
+          const sessionDetailTimeRange =
+            timeRange ??
+            (detailTimeRange.from && detailTimeRange.to
+              ? { from: detailTimeRange.from, to: detailTimeRange.to }
+              : { from: fromTimestamp, to: toTimestamp })
           changeView("session")
           detailNavigation.openRelated({
             kind: "session",
             id: sessionId,
-            timeRange: { from: fromTimestamp, to: toTimestamp },
+            timeRange: sessionDetailTimeRange,
             focusTraceId: focusTraceId ?? null,
           })
         }}
@@ -2835,12 +2892,14 @@ export default function NativeTracePage({
                   endMs,
                   sessionTimeRange,
                   spanId,
-                  traceFilters
+                  traceFilters,
+                  ...(sessionTimeRange ? [sessionTimeRange] : [])
                 )
                 detailNavigation.openRelated({
                   kind: "trace",
                   id: traceId,
                   timeRange: sessionTimeRange,
+                  sessionTimeRange,
                   focusSpanId: spanId ?? null,
                 })
               }}
@@ -2889,6 +2948,7 @@ function TraceRow({
   trace,
   io,
   markerLabels,
+  agentProduct,
   sortField,
   isSelected,
   onClick,
@@ -2903,6 +2963,7 @@ function TraceRow({
   trace: NativeTraceListItem
   io?: NativeListIO
   markerLabels: MarkerLabels
+  agentProduct?: string
   sortField: SortField
   isSelected: boolean
   onClick: () => void
@@ -2994,7 +3055,12 @@ function TraceRow({
             )}
             title={trace.name || traceId}
           >
-            {trace.name || traceId?.slice(0, 16) || "-"}
+            {agentProduct && traceId && isGenericAgentEntry(trace.name)
+              ? t("traceLabels.agentTask", {
+                  agent: agentProduct,
+                  id: traceId.slice(0, 8),
+                })
+              : trace.name || traceId?.slice(0, 16) || "-"}
           </span>
           {isError && (
             <span className="shrink-0 rounded bg-destructive/10 px-1 text-xs font-medium text-destructive">

@@ -1,10 +1,11 @@
-import { useQuery } from "@tanstack/react-query"
 import { Copy } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { writeClipboardText } from "@/lib/clipboard"
+
+import { useOnboardingPublicUrl } from "./useOnboarding"
 
 export function ApplicationConnectionDetails({
   spaceId,
@@ -16,23 +17,7 @@ export function ApplicationConnectionDetails({
   includeOtlpEndpoint?: boolean
 }) {
   const { t } = useTranslation()
-  const deploymentUrl = useQuery({
-    queryKey: ["onboarding-public-url"],
-    queryFn: async ({ signal }) => {
-      const response = await fetch("/api/public/onboarding/catalog.json", {
-        credentials: "omit",
-        signal,
-      })
-      if (!response.ok) throw new Error("Onboarding catalog unavailable")
-      const catalog: { code: number; data?: { cdn_base?: string } } =
-        await response.json()
-      if (catalog.code !== 0 || !catalog.data?.cdn_base)
-        throw new Error("Onboarding catalog has no deployment URL")
-      return catalog.data.cdn_base
-    },
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
+  const deploymentUrl = useOnboardingPublicUrl()
   const fields = [
     { label: t("agentAccess.connection.agentUuid"), value: agentUuid },
     { label: t("agentAccess.connection.spaceUuid"), value: spaceId },

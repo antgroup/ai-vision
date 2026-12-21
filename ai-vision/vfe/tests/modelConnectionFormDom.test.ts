@@ -509,6 +509,7 @@ async function mount({
                 onChange(event.target.value),
             }),
         },
+        "./PromptSection": { PromptSection: wrap },
         "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
         "./MetricDefinitionEditor": { MetricDefinitionEditor: () => null },
         "./TrialResultView": { TrialResultView: () => null },

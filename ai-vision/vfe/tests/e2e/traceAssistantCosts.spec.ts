@@ -417,9 +417,7 @@ test("a follow-up about the busiest model switches to scoped pricing without los
   expect(queries).toHaveLength(4)
 })
 
-test("local bill questions with excerpt consent use trace pricing and restart the cost session", async ({
-  page,
-}) => {
+async function traceCostAssistant(page: Page, pricing: boolean) {
   await prepare(page)
   const fixture = await mcpPage(page, {
     traceDetail: true,
@@ -427,7 +425,7 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     spacePermissions: [
       "telemetry.trace.read",
       "telemetry.trace.read_sensitive",
-      "model_pricing.read",
+      ...(pricing ? ["model_pricing.read"] : []),
       "model_connection.read",
       "diagnosis.execute",
     ],
@@ -463,10 +461,12 @@ test("local bill questions with excerpt consent use trace pricing and restart th
       },
     })
   )
-  const asks: string[] = []
+  const asks: unknown[] = []
   await page.route("**/trace-assistant/ask", (route) => {
-    asks.push(route.request().url())
-    return route.abort()
+    asks.push(route.request().postDataJSON())
+    return route.fulfill({
+      json: { code: 0, data: { supported: true, answer: "Verified [4]." } },
+    })
   })
   await page.goto(
     `/trace?spaceId=space-a&agent=Codex&from=${from}&to=${to}&traceId=${trace.traceId}`
@@ -475,11 +475,8 @@ test("local bill questions with excerpt consent use trace pricing and restart th
   await detail.getByTestId("trace-assistant-open").click()
   const panel = detail.getByTestId("trace-assistant")
   await panel.getByTestId("trace-assistant-model").selectOption("bill-check")
-  for (const [q, amount] of [
-    ["What was the total bill for this trace?", "USD 1.25"],
-    ["这条 Trace 总共花了多少？", "USD 1.25"],
-    ["How much could we save with 20% less usage?", "USD 0.25"],
-  ]) {
+  const composer = panel.locator("textarea")
+  async function askWithExcerpt(question: string) {
     await panel.getByTestId("trace-excerpts").click()
     await page
       .getByRole("checkbox", {
@@ -487,11 +484,180 @@ test("local bill questions with excerpt consent use trace pricing and restart th
         exact: true,
       })
       .check()
-    const composer = panel.locator("textarea")
     await composer.click()
-    await composer.fill(q)
+    await expect(panel.getByTestId("trace-excerpts")).not.toHaveText(
+      uiText("en-US", "traceAssistant.attach")
+    )
+    await composer.fill(question)
     await composer.press("Enter")
-    await expect(panel.getByTestId("aggregate-answer")).toContainText(amount)
+  }
+  return { fixture, panel, composer, asks, askWithExcerpt }
+}
+
+const chargeQuestions = [
+  "这次调用花了几个小时，账户余额扣了 20 元吗？",
+  "这次调用花了几个小时？账户余额扣了 20 元吗？",
+  "这次调用花了几个小时？账户余额扣了 20（元）吗？",
+  "这次调用花了几个小时，账户余额扣了两块五吗？",
+  "这次调用花了几个小时，总共两块五吗？",
+  "这次调用花了几个小时，账户余额扣了一元后还剩多少？",
+  "这次调用花了几个小时，这 20 块是从账户余额扣的吗？",
+  "这次调用花了几个小时？账户余额扣了多少\n请给出明细",
+  "这次调用花了几个小时？账户余额扣了多少 请给出明细",
+  "这次调用花了几个小时？账户余额扣了多少元？",
+  "这次调用花了几个小时？账户余额扣了多少（元）？",
+  "这次调用花了多少个 Token？总共花了多少 请给出明细",
+  "这次调用花费了多少输入输出 Token？实际付款是 20 元吗？",
+  "账户余额扣了多少输入输出 Token 费？",
+  "账户余额扣了多少输入输出 Token 费用？",
+  "账户余额扣了多少输入输出 Token 的服务费？",
+  "账户余额扣了多少输入输出 Token 的调用费？",
+]
+const tokenFollowUp = "这次调用花了几个小时？账户余额扣了多少 Token 请给出明细"
+const inputTokens = "这次调用花了几小时？余额扣了多少 input tokens？"
+const combinedTokenQuestions = [
+  "账户余额扣了多少输入输出 Token？",
+  "这次调用花了几个小时？账户余额扣了多少输入输出 Token？",
+  "这次调用花了几个小时？账户余额扣了多少输入和输出 Token？",
+]
+const tokenQuestions = [
+  "这次调用花了几小时？余额扣了多少 Token？",
+  "这次调用花了几小时？余额扣了多少Token？",
+  "这次调用花了几小时？余额扣了多少个 Token？",
+  "这次调用花了几小时？余额扣了多少\nToken？",
+  tokenFollowUp,
+  inputTokens,
+  ...combinedTokenQuestions,
+]
+
+for (const pricing of [true, false]) {
+  const access = pricing ? "with" : "without"
+  for (const question of [...chargeQuestions, "20 元，是从账户余额扣的吗？"]) {
+    test(`local charge ${access} pricing access: ${question}`, async ({
+      page,
+    }) => {
+      const { fixture, panel, asks, askWithExcerpt } = await traceCostAssistant(
+        page,
+        pricing
+      )
+      await askWithExcerpt(question)
+      if (pricing) {
+        await expect(panel.getByTestId("aggregate-answer")).toContainText(
+          uiText("en-US", "traceAssistant.costQA.unsupported")
+        )
+        await panel.getByTestId("page-scope").click()
+      } else {
+        await expect(panel).toContainText(
+          uiText("en-US", "traceAssistant.cost.unsupported")
+        )
+      }
+      await expect(panel.getByTestId("trace-excerpts")).toHaveText(
+        uiText("en-US", "traceAssistant.attach")
+      )
+      expect(asks).toEqual([])
+      expect(fixture.unexpected).toEqual([])
+    })
+  }
+
+  for (const question of tokenQuestions) {
+    test(`ordinary Ask ${access} pricing access: ${question}`, async ({
+      page,
+    }) => {
+      const { fixture, composer, asks } = await traceCostAssistant(
+        page,
+        pricing
+      )
+      await composer.fill(question)
+      await composer.press("Enter")
+      await expect.poll(() => asks.length).toBe(1)
+      await expect(composer).toBeEditable()
+      expect(asks).toMatchObject([{ question }])
+      expect(asks[0]).not.toHaveProperty("excerpts")
+      expect(fixture.unexpected).toEqual([])
+    })
+  }
+}
+
+for (const [question, includeCost] of [
+  ...chargeQuestions.map((q) => [q, true] as const),
+  [tokenQuestions[0], false] as const,
+  [tokenFollowUp, false] as const,
+  [inputTokens, false] as const,
+  ...combinedTokenQuestions.map((q) => [q, false] as const),
+]) {
+  test(`confirmed November range uses include_cost=${includeCost}: ${question}`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date("2026-12-18T12:00:00Z"))
+    const { panel, queries, fixture } = await setup(page)
+    const asks: string[] = []
+    await page.route("**/trace-assistant/ask", (route) => {
+      asks.push(route.request().url())
+      return route.abort()
+    })
+    await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+      const params = new URL(route.request().url()).searchParams
+      queries.push(params)
+      const data = metrics(true, reported)
+      data.meta.from = Number(params.get("from"))
+      data.meta.to = Number(params.get("to"))
+      data.timeseries[0].timestamp = new Date(data.meta.from).toISOString()
+      return route.fulfill({ json: { code: 0, data } })
+    })
+
+    const field = panel.locator("textarea")
+    await field.fill("11月" + question)
+    await field.press("Enter")
+    const preview = panel.getByTestId("assistant-range")
+    await expect(preview).toContainText("11月" + question)
+    expect(queries).toHaveLength(0)
+    await preview.getByRole("button", { name: "Apply and query" }).click()
+    await expect.poll(() => queries.length).toBe(2)
+    const november = await page.evaluate(() => new Date(2026, 10, 1).getTime())
+    expect(queries.map((query) => Number(query.get("from")))).toContain(
+      november
+    )
+    for (const query of queries) {
+      expect(query.get("include_cost")).toBe(String(includeCost))
+      expect(query.get("agent_product")).toBe("Codex")
+      expect(JSON.parse(query.get("filters")!)).toEqual(filters)
+    }
+    await expect(
+      panel.getByTestId(includeCost ? "ask-cost" : "ask-period")
+    ).toHaveAttribute("aria-pressed", "true")
+    const answer = panel.getByTestId("aggregate-answer")
+    await expect(answer).toBeVisible()
+    if (includeCost)
+      await expect(answer).toContainText(
+        uiText("en-US", "traceAssistant.costQA.unsupported")
+      )
+    expect(queries).toHaveLength(2)
+    expect(asks).toEqual([])
+    expect(fixture.unexpected).toEqual([])
+  })
+}
+
+test("local bill questions with excerpt consent use trace pricing and restart the cost session", async ({
+  page,
+}) => {
+  const { fixture, panel, asks, askWithExcerpt } = await traceCostAssistant(
+    page,
+    true
+  )
+  // A trace total cannot answer a single-call payment question.
+  const guidance = uiText("en-US", "traceAssistant.costQA.unsupported")
+  for (const [q, expected] of [
+    ["What was the total bill for this trace?", "USD 1.25"],
+    ["这条 Trace 总共花了多少？", "USD 1.25"],
+    ["How much could we save with 20% less usage?", "USD 0.25"],
+    ["这条 Trace 花费了 2 个小时，总共花了多少？", "USD 1.25"],
+    ["这次调用花了几个小时？实际付款是多少？", guidance],
+    ["这次调用花了几个小时？账户余额扣了多少？", guidance],
+  ]) {
+    await askWithExcerpt(q)
+    await expect(panel.getByTestId("aggregate-answer"), q).toContainText(
+      expected
+    )
     await panel.getByTestId("page-scope").click()
     await expect(panel.getByTestId("trace-excerpts")).toHaveText(
       uiText("en-US", "traceAssistant.attach")
@@ -516,9 +682,10 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     fixture.writes
       .filter((w) => w.path.endsWith("/project/traces"))
       .map((w) => w.body as { session_id: string })
-  await expect.poll(() => reports().length).toBe(5)
+  await expect.poll(() => reports().length).toBe(8)
   expect(asks).toEqual([])
-  const [first, second, savings, unsupported, fresh] = reports()
+  const [first, second, savings, bill, payment, deduction, unsupported, fresh] =
+    reports()
   expect(first).toMatchObject({
     turn: 1,
     mode: "local",
@@ -533,11 +700,194 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     session_id: first.session_id,
   })
   expect(savings).toMatchObject({ turn: 3, state: "answered", attached: false })
-  expect(unsupported).toMatchObject({ turn: 4, state: "insufficient" })
+  expect(bill).toMatchObject({
+    turn: 4,
+    mode: "local",
+    state: "answered",
+    attached: false,
+  })
+  expect([payment, deduction, unsupported]).toMatchObject([
+    { turn: 5, mode: "local", state: "insufficient", attached: false },
+    { turn: 6, mode: "local", state: "insufficient", attached: false },
+    { turn: 7, state: "insufficient" },
+  ])
   expect(fresh).toMatchObject({ turn: 1, state: "answered" })
   expect(fresh.session_id).not.toBe(first.session_id)
   expect(JSON.stringify(reports())).not.toMatch(
     /1\.25|Find the issue|total bill|花了多少/
   )
   expect(fixture.unexpected).toEqual([])
+})
+
+test("a pending month accepts a model follow-up before looking up the new groups", async ({
+  page,
+}) => {
+  const { panel, queries } = await setup(page)
+  const field = panel.locator("textarea")
+  const ask = async (text: string) => {
+    await field.fill(text)
+    await field.press("Enter")
+  }
+  await ask("How much did we spend in November 2026?")
+  const proposal = panel.getByTestId("assistant-range")
+  await expect(proposal).toBeVisible()
+  await ask("那 o3 呢？")
+  await expect(proposal).toContainText("o3")
+  expect(queries).toHaveLength(0)
+  await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params)
+    const data = metrics(true, reported)
+    data.meta.from = Number(params.get("from"))
+    data.meta.to = Number(params.get("to"))
+    data.groups = ["a/o3", "b/o3"].map((value) => ({
+      ...data.groups[0],
+      value,
+      callCount: 5,
+      usage: {
+        ...data.usage,
+        costCoverage: {
+          ...reported,
+          billableCalls: 5,
+          knownCostCalls: 5,
+          reportedCalls: 5,
+        },
+      },
+    }))
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  await proposal.getByRole("button", { name: "Apply and query" }).click()
+  const choices = panel.getByTestId("assistant-options")
+  await expect(choices.getByRole("button")).toHaveCount(2)
+  await choices.getByText("b/o3").click()
+  await expect(panel.getByTestId("aggregate-answer").last()).toContainText(
+    "b/o3"
+  )
+  expect(queries).toHaveLength(2)
+})
+
+test("confirmed model cost survives empty periods and stays separate from window analysis", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-12-18T12:00:00Z"))
+  const { panel, queries, open } = await setup(page)
+  const [sep, nov] = await page.evaluate(() =>
+    [8, 10].map((m) => new Date(2026, m, 1).getTime())
+  )
+  await page.route("**/spaces/space-a/signoz/traces/metrics?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params)
+    const from = Number(params.get("from")),
+      to = Number(params.get("to"))
+    const empty = from === sep || to === sep
+    const data = metrics(
+      true,
+      empty
+        ? {
+            ...reported,
+            billableCalls: 0,
+            knownCostCalls: 0,
+            reportedCalls: 0,
+            knownSubtotal: "0",
+          }
+        : reported
+    )
+    Object.assign(data.meta, { from, to, totalItems: empty ? 0 : 1 })
+    if (empty) {
+      Object.assign(data, {
+        traceCount: 0,
+        generationCount: 0,
+        spanCount: 0,
+        errorRate: null,
+        latencyMs: { count: 0, p95: null },
+        coverage: {
+          billableCalls: 0,
+          knownUsageCalls: 0,
+          knownTokens: 0,
+          knownCostCalls: 0,
+        },
+        groups: [],
+        timeseries: [],
+      })
+      Object.assign(data.usage, { input: 0, output: 0, total: 0 })
+    } else {
+      data.groups[0].value = "vendorA/o3"
+      if (from === nov) {
+        data.groups = ["0.50", "0.75"].map((total, index) => ({
+          dimension: "model",
+          value: index ? "vendorB/o3" : "vendorA/o3",
+          callCount: 5,
+          usage: {
+            ...data.usage,
+            cost: { ...data.usage.cost, total },
+            costCoverage: {
+              ...reported,
+              billableCalls: 5,
+              knownCostCalls: 5,
+              reportedCalls: 5,
+              knownSubtotal: total,
+            },
+          },
+        }))
+      }
+    }
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  const input = panel.locator("textarea"),
+    answer = panel.getByTestId("aggregate-answer"),
+    preview = panel.getByTestId("assistant-range")
+  async function ask(text: string) {
+    await input.fill(text)
+    await input.press("Enter")
+  }
+  async function confirm(text: string) {
+    const before = queries.length
+    await ask(text)
+    await expect(preview).toContainText(text)
+    expect(queries).toHaveLength(before)
+    await preview.getByRole("button", { name: "Apply and query" }).click()
+    await expect(panel.getByTestId("aggregate-turn")).toContainText(text)
+    expect(queries).toHaveLength(before + 2)
+    for (const q of queries.slice(before)) {
+      expect(q.get("include_cost")).toBe("true")
+      expect(JSON.parse(q.get("filters")!)).toEqual(filters)
+    }
+  }
+  await ask("How much did o3 cost?")
+  await expect(answer).toContainText("vendorA/o3")
+  await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
+    if (Number(route.request().postDataJSON().from) !== sep)
+      return route.fallback()
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [],
+          meta: {
+            page: 1,
+            limit: 20,
+            totalItems: 0,
+            totalPages: 0,
+            complete: true,
+          },
+        },
+      },
+    })
+  })
+  await confirm("What about September?")
+  await expect(answer).toContainText("No matching traces")
+  await panel.getByTestId("ask-period").click()
+  await expect(panel.getByTestId("aggregate-input")).toBeDisabled()
+  await expect(answer).toHaveCount(0)
+  await open.click()
+  await expect(answer).toContainText("No matching traces")
+  await confirm("And November?")
+  await expect(answer).toContainText("vendorA/o3")
+  await expect(answer).toContainText("0.50")
+  const chart = panel.getByTestId("aggregate-turn").locator("figure")
+  await expect(chart).toContainText("vendorA/o3")
+  const result = [await answer.innerText(), await chart.innerText()]
+  await confirm("What about September?")
+  await confirm("How much did vendorA/o3 cost in November?")
+  expect([await answer.innerText(), await chart.innerText()]).toEqual(result)
 })

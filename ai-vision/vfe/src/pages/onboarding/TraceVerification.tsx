@@ -7,8 +7,10 @@ import type { useOnboardingTraceVerification } from "./useOnboarding"
 
 export function TraceVerification({
   verification,
+  readOnly = false,
 }: {
   verification: ReturnType<typeof useOnboardingTraceVerification>
+  readOnly?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const report = verification.report
@@ -54,7 +56,11 @@ export function TraceVerification({
         {t("frameworkOnboarding.verifyTitle")}
       </h2>
       <p className="text-sm leading-6 text-muted-foreground">
-        {t("frameworkOnboarding.verifyHelp")}
+        {t(
+          readOnly
+            ? "pilotOnboarding.verifyHelp"
+            : "frameworkOnboarding.verifyHelp"
+        )}
       </p>
       <div className="flex max-w-3xl flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 space-y-1 text-sm">
@@ -213,17 +219,19 @@ export function TraceVerification({
           )}
         </section>
       )}
-      <a
-        href={documentationUrl(
-          "integrations/frameworks#verify-ingestion",
-          i18n.resolvedLanguage
-        )}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-block rounded text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        {label("guide")}
-      </a>
+      {!readOnly && (
+        <a
+          href={documentationUrl(
+            "integrations/frameworks#verify-ingestion",
+            i18n.resolvedLanguage
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-block rounded text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {label("guide")}
+        </a>
+      )}
     </div>
   )
 }

@@ -446,7 +446,7 @@ async function fixture(
         target: ts.ScriptTarget.ES2022,
         jsx: ts.JsxEmit.ReactJSX,
       },
-    }).outputText
+    }).outputText.replaceAll("import.meta.env.DEV", "false")
     const exports: Record<string, unknown> = {}
     cache.set(fullPath, exports)
     new Function("require", "exports", output)((name: string) => {
@@ -664,7 +664,7 @@ for (const [product, guide, framework] of [
             body: {
               agent_product: product,
               name: "New Project",
-              metadata: { framework },
+              metadata: { framework, onboarding_source: "native" },
             },
           },
         ]
@@ -871,6 +871,7 @@ test("Hermes native onboarding stays in its application dialog and copies one au
         ?.body,
       {
         agent_product: "Hermes",
+        metadata: { onboarding_source: "native" },
       }
     )
     await page.waitFor(

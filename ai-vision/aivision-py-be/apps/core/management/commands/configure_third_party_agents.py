@@ -10,6 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.core.models import AgentTypeConfig
+from apps.core.services.pilot_catalog import catalog_state, catalog_with_release
 from apps.core.services.plugin_artifacts import latest_plugin, minimax_windows_cli_available, plugins_root, plugin_catalog
 from apps.core.management.commands.configure_signoz_datasource import _validate_endpoint
 
@@ -114,6 +115,13 @@ def installation_guide(plugin):
 
 
 def plugin_config_guide(plugin):
+    guide = _plugin_config_guide(plugin)
+    if pilot := plugin.get("pilot"):
+        return {**guide, "pilot": pilot}
+    return guide
+
+
+def _plugin_config_guide(plugin):
     """Return the config_guide for a plugin.
 
     Plugins that publish per-framework onboarding demos list an
@@ -121,6 +129,8 @@ def plugin_config_guide(plugin):
     ``*.yaml`` under it is one framework guide. CLI collector plugins without
     an ``examples_dir`` keep using the generated install guide.
     """
+    if plugin.get("pilot") and not (plugin.get("source") or plugin.get("native_relay_onboarding")):
+        return {"schema": "v2", "sections": [], "preview": True}
     if plugin.get("source_install"):
         # These integrations have no published aiv installer. Hermes uses its
         # native Relay guide; do not offer the retired source-plugin steps.
@@ -178,11 +188,23 @@ class Command(BaseCommand):
             required=True,
             help="SigNoz query service URL (server reachable)",
         )
+        parser.add_argument(
+            "--agent-product",
+            action="append",
+            help="Refresh only this catalog product (repeatable)",
+        )
 
     @transaction.atomic
     def handle(self, *args, **options):
         endpoint = _validate_endpoint(options["endpoint"])
-        for order, plugin in enumerate(plugin_catalog(), 1):
+        catalog = catalog_with_release(plugin_catalog(), catalog_state().get("definitions", {}))
+        products = set(options.get("agent_product") or [])
+        unknown_products = products.difference(plugin["product"] for plugin in catalog)
+        if unknown_products:
+            raise CommandError(f"Unknown catalog products: {', '.join(sorted(unknown_products))}")
+        for order, plugin in enumerate(catalog, 1):
+            if products and plugin["product"] not in products:
+                continue
             if plugin.get("preview") and not latest_plugin(plugin, "")["downloads"]:
                 continue
             matches = list(
@@ -203,7 +225,7 @@ class Command(BaseCommand):
                 )
             )
             config.display_name = plugin["name"]
-            config.icon = config.icon or plugin["icon"]
+            config.icon = (plugin["icon"] if plugin.get("pilot") else config.icon) or plugin["icon"]
             config.runtime_type = plugin["runtime"]
             config.category = "CUSTOM"
             config.setup_mode = plugin.get("setup_mode", "CLI")

@@ -58,7 +58,9 @@ interface SkillDrawerProps {
     load: (
       params: SkillQueryParams,
       name: string,
-      filters: SkillHistoryFilters
+      filters: SkillHistoryFilters,
+      versionsOnly?: boolean,
+      signal?: AbortSignal
     ) => Promise<SkillHistoryPage>
     onNarrowWindow?: () => void
   }
@@ -887,8 +889,10 @@ function SkillCallHistory({
   const filters = { page, limit, status, provenance, sort }
   const query = useQuery({
     queryKey: ["labs", "skill", "history", history.params, name, filters],
-    queryFn: () => history.load(history.params, name, filters),
-    retry: false,
+    queryFn: ({ signal }) =>
+      history.load(history.params, name, filters, false, signal),
+    retry: (attempt, error) =>
+      attempt === 0 && "code" in error && error.code === 3037,
     staleTime: 15000,
   })
   const result = query.data

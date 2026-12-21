@@ -153,6 +153,42 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
+Custom LLM create, execution configuration updates and Trial limit each metric name and
+description to 512 Unicode code points, matching the worker's task snapshot validation.
+A `spec_patch` containing only `status` or `category_path` (or both) validates the supplied
+management fields and preserves the stored execution configuration, even for older metrics
+over the limit. Full `spec` updates still validate the entire definition.
+
+Custom LLM create, update and Trial accept the same prompt options:
+
+| Spec field | Meaning |
+|---|---|
+| `prompt` | Required user template referencing supported Trace expressions. |
+| `system_prompt` | Optional system template. A blank template uses the built-in instructions. |
+| `classification_enabled` | Boolean. Enable a second request when at least one metric is bad. |
+| `classification_user_prompt` | Attribution instructions, required when enabled. |
+| `classification_system_prompt` | Optional system template for attribution. |
+| `logprobs` | Optional boolean or null. Request verdict-token probability from a compatible provider. |
+
+All four templates ignore whitespace around a placeholder expression. For example,
+`{{ agent_output }}` and `{{agent_output}}` resolve to the same value.
+When attribution is disabled, create and update discard both attribution templates and Trial
+ignores them. Re-enabling attribution requires a user prompt.
+
+Attribution returns per-metric `status`, `classification` and `classification_reason` under
+`execution.evidence.classification.metrics`. The original metric evidence remains unchanged.
+If either attribution template references a missing, null or blank Trace value, the metric
+gets `invalid_input` without an attribution request. Numeric zero and boolean false remain valid.
+Expressions such as `{{steps[*].output}}` and `{{steps.output}}` require at least one non-null,
+non-blank match. A directly referenced list such as `{{tool_actions}}` can be empty.
+The diagnosis system prompt and both attribution templates can reference `trace_id`,
+`runtime_type`, `source_type` and `source_meta` as whole fields only. A subpath such as
+`{{source_meta.ticket}}` in the diagnosis system prompt fails validation before model dispatch.
+In attribution templates it produces `invalid_input` and preserves the primary verdict.
+Supported span paths such as `{{spans[0].ticket}}` still resolve the requested field.
+Malformed model output produces `invalid_response`. Transport and HTTP errors produce
+`judge_unavailable`.
+
 The editor writes the directory as an ordered `spec.category_path` array, for
 example `["Safety", "Privacy"]`. It accepts one to eight nonblank names of at
 most 80 characters each. A slash inside an array element is part of its name.
@@ -417,6 +453,8 @@ Job，返回 `409`，调用方应刷新引用列表并让用户重新确认。�
 为自定义 LLM/Rule 诊断器编辑器读取参考 Trace。服务先按 dataset 的当前 Agent 数据源取最近
 三条有界代表性样本；传入 `trace_id` 时，读取该 ID 的原始 rows 并按编辑器上限压缩。两种路径都使用相同的
 统一 Trace 编辑器输入：`spans` 始终是原始 rows；存在专用 Projector 时额外带其语义字段。
+实际读取的样本携带 `source_type`（当前为 `signoz`），试跑沿用该来源渲染诊断与归因 Prompt。
+旧版或手工构造的输入可以省略该字段，此时 `{{source_type}}` 渲染为空字符串。
 
 **请求体**：
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  computeReportedUsageRollups,
   computeTraceUsage,
   computeUsageRollups,
   extractReportedSpanUsage,
@@ -14,6 +15,43 @@ import type { OTelSpan } from "../src/components/traces-otel/types.ts"
 function span(id: string, attributes: Record<string, unknown>): OTelSpan {
   return { trace_id: "trace", span_id: id, name: id, attributes }
 }
+
+test("container totals never double count children or turn explicit cache zero into a write", () => {
+  const agent = span("agent", {
+    "gen_ai.operation.name": "invoke_agent",
+    "gen_ai.usage.total_tokens": 40,
+    "gen_ai.usage.cache_read.input_tokens": 10,
+  })
+  const children = [13, 27].map((total) => ({
+    ...span(String(total), {
+      "gen_ai.span.kind": "LLM",
+      "gen_ai.usage.total_tokens": total,
+      "gen_ai.usage.cache_write_input_tokens": 4,
+      "gen_ai.usage.cache_creation.input_tokens": total === 13 ? 0 : undefined,
+    }),
+    parent_span_id: agent.span_id,
+  }))
+  const spans = [agent, ...children]
+  const byId = new Map(spans.map((item) => [item.span_id, item]))
+  const tree = [
+    {
+      spanId: agent.span_id,
+      children: children.map((item) => ({
+        spanId: item.span_id,
+        children: [],
+      })),
+    },
+  ]
+  const reported = computeReportedUsageRollups(tree, byId).get("agent")!
+  assert.equal(reported.totalTokens, 40)
+  assert.equal(reported.cacheCreationTokens, 4)
+  assert.equal(reported.cacheReadTokens, 10)
+  assert.equal(reported.outputTokens, null)
+  assert.equal(computeUsageRollups(tree, byId).get("agent")!.totalTokens, 40)
+  assert.equal(computeTraceUsage(spans).totalTokens, 40)
+  assert.equal(computeTraceUsage(spans).cacheReadTokens, 10)
+  assert.equal(computeTraceUsage([agent]).totalTokens, 40)
+})
 
 test("a producer-reported total survives missing input and output buckets", () => {
   // Exercise the real producer boundary: the provider can report only total.

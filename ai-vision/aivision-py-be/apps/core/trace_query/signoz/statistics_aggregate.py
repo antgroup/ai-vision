@@ -68,12 +68,15 @@ def decode_usage(value):
     costs = {field: _sum(value.get('cost' + field.title() + 'Sum'),
                         counts['cost' + field.title() + 'Known'], 'cost ' + field)
              for field in ('total', 'input', 'output')}
-    usage = {field: sums[field] if total and counts[field + 'Known'] == total and not ambiguous else None
+    def known(field):
+        return counts[field + 'Known'] == total
+    usage = {field: sums[field] if total and known(field) and not ambiguous else None
              for field in FIELDS}
     reason = 'ambiguous_nested_generations' if ambiguous else 'usage_missing' if usage['total'] is None else None
     complete_cost = bool(total and counts['costTotalKnown'] == total and not counts['costCurrencyInvalid'] and not ambiguous)
     usage.update(inputIncludesCache=True if usage['input'] is not None else None,
-                 source={field: 'aggregate_unique_calls' for field in FIELDS if usage[field] is not None},
+                 source={field: 'aggregate_unique_calls'
+                         for field in FIELDS if usage[field] is not None},
                  raw={}, observationCount=total, unknownReason=reason,
                  cost={**{field: _text(costs[field]) if complete_cost and counts['cost' + field.title() + 'Known'] == total else None
                           for field in ('total', 'input', 'output')},

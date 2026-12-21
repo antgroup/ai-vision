@@ -24,7 +24,7 @@ import { isErrorSpan, resolveMcpSpanInfo } from "@/labs/mcp/mcpDisplay"
 import { resolveDecisionSpanInfo } from "@/components/labs/decision/decisionDisplay"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
-import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import { resolveSpanSkill } from "@/labs/skill/skillDisplay"
 import { getToolSpanTitleFallback } from "./toolSpanPresentation"
 
 const BAR_HEIGHT = 24
@@ -385,7 +385,7 @@ export function SpanTimeline({
               !!span?.attributes &&
               (resolveDecisionSpanInfo(span.attributes) ||
                 resolveMcpSpanInfo(span.attributes) ||
-                resolveSkillSpanInfo(span.attributes))
+                resolveSpanSkill(span))
             const powerContext =
               span && !hasSpecializedTitle
                 ? resolvePowerContextSpan(span)

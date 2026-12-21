@@ -35,9 +35,45 @@ const pluginCatalog = JSON.parse(
   setup_mode?: string
   source_install?: boolean
   native_relay_onboarding?: { enabled: boolean }
+  pilot?: { agent_id: string; platforms: string[] }
 }[]
 
-test("native Relay applications remain in the application market without source-install steps", () => {
+test("Pilot Windows guides match the supported market entries in Pilot #806", () => {
+  assert.deepEqual(
+    pluginCatalog
+      .filter(({ pilot }) => pilot?.platforms.includes("windows"))
+      .map(({ key }) => key),
+    [
+      "claude-code",
+      "codex",
+      "opencode",
+      "openclaw",
+      "pi",
+      "hermes",
+      "dsh",
+      "antigravity",
+      "antigravity-cli",
+      "copilot",
+      "cursor",
+      "doubao-work",
+      "doubao",
+      "grok-build",
+      "mimo-code",
+      "qoder",
+      "qoder-cn",
+      "qoder-work",
+      "qoder-work-cn",
+      "qwen-code-cli",
+      "qwen-work-cn",
+      "trae-agent",
+      "trae-cn",
+      "workbuddy",
+      "workbuddy-ai",
+    ]
+  )
+})
+
+test("native Relay and Pilot-only applications appear without an AI Vision installer", () => {
   const sourcePlugins = pluginCatalog.filter((plugin) => plugin.source_install)
   assert.ok(sourcePlugins.some((plugin) => plugin.key === "hermes"))
   const entries = sourcePlugins.map((plugin) => ({
@@ -49,29 +85,31 @@ test("native Relay applications remain in the application market without source-
     config_guide: {
       schema: "v2",
       native_relay_onboarding: plugin.native_relay_onboarding,
-      sections: plugin.native_relay_onboarding?.enabled
-        ? []
-        : [
-            {
-              type: "setup_steps",
-              title: "Install source plugin",
-              platforms: {
-                "macOS/Linux": {
-                  modes: {
-                    source: {
-                      label: "Source",
-                      steps: [
-                        {
-                          title: "Install",
-                          command: `make -C <repo>/ai-vision/agent-plugins/${plugin.key} install`,
-                        },
-                      ],
+      pilot: plugin.pilot,
+      sections:
+        plugin.native_relay_onboarding?.enabled || plugin.pilot
+          ? []
+          : [
+              {
+                type: "setup_steps",
+                title: "Install source plugin",
+                platforms: {
+                  "macOS/Linux": {
+                    modes: {
+                      source: {
+                        label: "Source",
+                        steps: [
+                          {
+                            title: "Install",
+                            command: `make -C <repo>/ai-vision/agent-plugins/${plugin.key} install`,
+                          },
+                        ],
+                      },
                     },
                   },
                 },
               },
-            },
-          ],
+            ],
     },
   }))
   const groups = getAgentMarketGroups(entries)

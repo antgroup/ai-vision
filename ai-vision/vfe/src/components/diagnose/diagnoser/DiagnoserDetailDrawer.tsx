@@ -7,6 +7,7 @@
  */
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { X } from "lucide-react"
+import { PromptSection } from "./PromptSection"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,6 +33,21 @@ function MarkdownBody({ children }: { children: string }) {
   return (
     <div className="overflow-x-auto text-sm leading-relaxed wrap-anywhere text-muted-foreground [&_a]:underline [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-1 [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-medium [&_h1]:text-foreground [&_h2]:my-4 [&_h2]:text-base [&_h2]:font-medium [&_h2]:text-foreground [&_h3]:my-3 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-foreground [&_h4]:my-2 [&_h4]:text-sm [&_h4]:font-medium [&_h4]:text-foreground [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_p]:whitespace-pre-line [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-muted [&_pre]:p-4 [&_pre]:text-xs [&_pre]:text-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
+    </div>
+  )
+}
+
+function PromptBody({ text }: { text: unknown }) {
+  const { t } = useTranslation()
+  return (
+    <div className="min-w-0 rounded-xl border bg-muted/20 px-4 py-3">
+      {typeof text === "string" && text.trim() ? (
+        <MarkdownBody>{text}</MarkdownBody>
+      ) : (
+        <p className="my-2 text-sm text-muted-foreground">
+          {t("diagnose.diagnoser.detail.noPrompt")}
+        </p>
+      )}
     </div>
   )
 }
@@ -77,6 +93,11 @@ export function DiagnoserDetailDrawer({
       : modelConnection?.status === "unavailable" || coreModelKeyMissing
         ? t("diagnose.diagnoser.form.connectionFailed")
         : t("diagnose.diagnoser.form.untested")
+  const executionKey = "diagnose.diagnoser.llmExecution"
+  const optionLabel = (value: unknown) =>
+    t(
+      `${executionKey}.${value === true ? "on" : value === false ? "off" : "modelDefault"}`
+    )
   const modelLabel =
     modelConnection?.name || modelConnection?.modelName || modelConnectionStatus
   const pathLabel =
@@ -252,6 +273,20 @@ export function DiagnoserDetailDrawer({
                 )}
               </Badge>
             )}
+            {diagnoser.engine === "llm" && !coreVariant && spec && (
+              <Badge
+                variant="secondary"
+                className="h-auto min-h-5 max-w-full rounded-xl text-balance wrap-anywhere whitespace-normal text-muted-foreground"
+              >
+                {t("diagnose.diagnoser.detail.modelSummary", {
+                  temperature: spec.temperature ?? 0,
+                  thinking: optionLabel(
+                    "enable_thinking" in spec ? spec.enable_thinking : false
+                  ),
+                  probability: optionLabel(spec.logprobs),
+                })}
+              </Badge>
+            )}
           </div>
           {directorySettings}
           {(onConfigModel || onConfigure) && (
@@ -303,7 +338,7 @@ export function DiagnoserDetailDrawer({
             )}
 
             {diagnoser.engine === "llm" && !coreVariant && (
-              <>
+              <div key={diagnoser.uuid} className="grid min-w-0 gap-6">
                 {diagnoser.description && (
                   <section className="grid gap-2">
                     <h4 className="text-base font-semibold">
@@ -314,8 +349,23 @@ export function DiagnoserDetailDrawer({
                     </p>
                   </section>
                 )}
-                {prompt && <MarkdownBody>{prompt}</MarkdownBody>}
-              </>
+                <PromptSection
+                  title={t("diagnose.diagnoser.form.logic")}
+                  system={<PromptBody text={spec?.system_prompt} />}
+                >
+                  <PromptBody text={spec?.prompt} />
+                </PromptSection>
+                {spec?.classification_enabled === true && (
+                  <PromptSection
+                    title={t(`${executionKey}.attributionTitle`)}
+                    system={
+                      <PromptBody text={spec.classification_system_prompt} />
+                    }
+                  >
+                    <PromptBody text={spec.classification_user_prompt} />
+                  </PromptSection>
+                )}
+              </div>
             )}
 
             {diagnoser.engine === "rule" && (

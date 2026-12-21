@@ -34,6 +34,11 @@ def call(identifier, normalized, **extra):
 
 
 class ModelPricingSemanticsTests(SimpleTestCase):
+    def test_reasoning_alias_preserves_inclusive_total(self):
+        reported = usage([], **{"gen_ai.usage.reasoning_output_tokens": 5})
+        self.assertEqual(reported["reasoning"], 5)
+        self.assertEqual(reported["total"], 120)
+
     def test_rule_priority_precedes_newer_catalog_and_retains_provenance(self):
         rates = [price("catalog", input="8", effectiveFrom="2026-01-20T00:00:00Z"), price("manual")]
         result = usage(rates)["cost"]
