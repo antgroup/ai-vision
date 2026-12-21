@@ -11,6 +11,12 @@ so a citation cannot open a different row after a refresh. Open an individual
 session to ask about its turns. Public shares and signed trace links have no
 assistant entry.
 
+A starter or suggested follow-up submits immediately when the editor is
+empty and no excerpts are attached. With a draft, the assistant asks before
+replacing the text. With excerpts, it fills the question and waits for an
+explicit send. The composer shows each attached field with its own remove
+control. **View details** explains what the selected model receives.
+
 | Scope | Evidence | Limits |
 | --- | --- | --- |
 | `traces` | Current page in display order | Native status describes the root. A successful root can have failed children. Langfuse list status is unknown. |
@@ -225,7 +231,15 @@ even with a model selected and an excerpt checked.
 Asking “How much did it cost?” after a model ranking in the
 range view carries that model into the pricing query. The assistant does
 not send the typed cost question, excerpts or amounts to a
-model. This path requires `telemetry.trace.read` and `model_pricing.read`.
+model. A reader with `telemetry.trace.read` can inspect the costs returned by
+the native trace, session or range API. The assistant can report recorded
+costs and estimates, but cannot verify a debit from a provider account.
+When the source lacks cost evidence, the question stays local.
+
+Opening the Space pricing inventory or fetching configured exchange rates
+requires `model_pricing.read`. Without it the assistant omits the settings
+link and shows the original amounts without looking up exchange rates.
+Editing pricing rules still requires `model_pricing.manage`.
 
 The [cost analysis](../../vfe/src/components/traces/assistant/costAnalysis.ts)
 uses the trace or session summary for detail questions. It never adds up
@@ -260,10 +274,12 @@ Missing prices, non-additive measurements and subscription equivalents
 cannot establish savings. Trace and session details support the
 single evidence set only.
 
-Both conversations retain up to 12 turns in memory. **New conversation**
-clears prior turns and starts a new execution session at turn 1. Closing
-the view, changing the evidence or refreshing pricing clears the relevant
-aggregate conversation. A background refresh in the same view preserves
+The page, range and cost views keep separate drafts and conversations.
+Each aggregate conversation retains up to 12 turns in memory. Returning
+to the same validated snapshot does not repeat a metrics query.
+**New conversation** clears only the active view and starts a new execution
+session at turn 1. Changing the evidence or refreshing pricing clears the
+affected aggregate conversation. A background refresh in the same view preserves
 unsent text even while inspecting an execution. Submitting the draft
 loads fresh evidence. **History → Reuse** replaces the range draft with the
 page question. Later edits stay on **This page** across a background refresh.

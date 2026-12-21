@@ -239,6 +239,12 @@ def _root_status(observation):
     return "unknown"
 
 
+def root_status_and_error_marker(root):
+    """Return the root's OTel status and whether OTel or Langfuse marked it failed."""
+    status = _root_status(root)
+    return status, status == "error" or root.get("level") == "ERROR"
+
+
 def _root_completion_end(observation):
     """Return a root-owned end only when its own interval is valid."""
     start = timestamp_ns(observation.get("startTime"))
@@ -305,7 +311,7 @@ class NativeTraceWindow:
             attrs = {"attributes." + k: v for k, v in root["attributes"].items()}
             resource = {"resource.attributes." + k: v for k, v in root["resourceAttributes"].items()}
             last_end = max((timestamp_ns(o["endTime"]) for o in trace["observations"] if o["endTime"]), default=None)
-            root_status = _root_status(root)
+            root_status, root_error_marked = root_status_and_error_marker(root)
             root_end = _root_completion_end(root)
             row = {**attrs, **resource, "trace_id": trace["id"], "name": trace["name"], "session_id": trace["sessionId"],
                    "start_time_unix_nano": str(timestamp_ns(trace["timestamp"])),
@@ -313,7 +319,7 @@ class NativeTraceWindow:
                    "status_code": _status(root), "span_count": len(trace["observations"]),
                    "root_status": root_status,
                    "root_end_time_unix_nano": str(root_end) if root_end is not None else None,
-                   "root_error_marked": root_status == "error" or root.get("level") == "ERROR",
+                   "root_error_marked": root_error_marked,
                    "duration_ms": trace["latency"] * 1000 if trace["latency"] is not None else None,
                    "environment": trace["environment"], "environmentSource": trace["environmentSource"],
                    "reportedUsage": trace["reportedUsage"], "coverage": trace["coverage"],

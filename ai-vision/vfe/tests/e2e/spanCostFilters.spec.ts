@@ -287,7 +287,9 @@ test("zero, unknown, non-additive and subscription comparisons remain distinct",
 test("CNY and JPY thresholds use their saved unit and the unrounded projected cost", async ({
   page,
 }) => {
-  const fixture = await costFilterPage(page)
+  const fixture = await costFilterPage(page, {
+    spacePermissions: ["model_pricing.read"],
+  })
   await loaded(page)
   await setCost(page, "1.44", { currency: "CNY" })
   await expectCalls(page, "chain", ["expensive", "boundary"])
@@ -299,7 +301,9 @@ test("CNY and JPY thresholds use their saved unit and the unrounded projected co
 test("saved cost thresholds survive reload without leaking between account or Space and legacy presets still apply", async ({
   page,
 }) => {
-  const fixture = await costFilterPage(page)
+  const fixture = await costFilterPage(page, {
+    spacePermissions: ["model_pricing.read"],
+  })
   await loaded(page)
   const storageKey = 'aivision.span-filter-presets.v1:["reviewer","space-a"]'
   await page.evaluate(
@@ -375,7 +379,9 @@ test("saved cost thresholds survive reload without leaking between account or Sp
 test("a saved local-currency threshold stays explicit when its exchange rate is unavailable", async ({
   page,
 }) => {
-  const fixture = await costFilterPage(page)
+  const fixture = await costFilterPage(page, {
+    spacePermissions: ["model_pricing.read"],
+  })
   await loaded(page)
   await setCost(page, "1.44", { currency: "CNY" })
   await savePreset(page, "CNY needs a rate")

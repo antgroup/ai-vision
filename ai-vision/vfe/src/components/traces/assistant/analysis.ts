@@ -5,16 +5,18 @@ import { groupRows, type GroupKind } from "./grouping.ts"
 export type { GroupKind }
 
 export type Scope = "traces" | "spans" | "session"
-export type Topic =
-  | "latency"
-  | "errors"
-  | "tokens"
-  | "sequence"
-  | "overview"
-  | "skills"
-  | "media"
-  | "compare"
-  | "recovery"
+export const assistantTopics = [
+  "latency",
+  "errors",
+  "tokens",
+  "sequence",
+  "overview",
+  "skills",
+  "media",
+  "compare",
+  "recovery",
+] as const
+export type Topic = (typeof assistantTopics)[number]
 
 // Only this application-owned query runs in AVA. Neither the model nor the
 // question supplies code. References are local, one-based positions. Spans

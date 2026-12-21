@@ -14,16 +14,12 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
 import {
   ArrowUp,
+  ChartColumn,
+  Coins,
+  List,
   History,
   ArrowLeft,
-  Files,
-  Layers3,
-  Scale,
-  ChartNoAxesCombined,
   CircleAlert,
-  Clock3,
-  Coins,
-  GitBranch,
   Loader2,
   MessagesSquare,
   RotateCcw,
@@ -54,8 +50,8 @@ import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
 import {
   analyze,
   localTopic,
-  MODEL_ROW_LIMIT,
   type Analysis,
+  assistantTopics,
   type Topic,
   type Scope,
 } from "./analysis"
@@ -67,6 +63,10 @@ import {
   useExecutionPanel,
   usePanelState,
 } from "./observability/panel"
+import { QuestionStarters } from "./QuestionStarters"
+import { QuestionDraftDialog } from "./QuestionDraftDialog"
+import { AggregateStatus } from "./AggregateStatus"
+import { ModelDisclosure } from "./ModelDisclosure"
 import { TraceExcerpts } from "./TraceExcerpts"
 import { askModel, type Answer, type Excerpts } from "./answers"
 import { nativeSpans, langfuseSpans } from "./signals"
@@ -87,9 +87,10 @@ import {
 import { periodWindow } from "./period"
 import { asksCost } from "./costIntent"
 import { AggregateComposer, type AggregateDraft } from "./AggregateComposer"
-import type { AggregateRequest } from "./AggregateChat"
+import type { AggregateSession } from "./useAggregateSession"
+import type { WindowAnalysis } from "./windowAnalysis"
 import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
-import type { CostEvidence, CostSource } from "./costAnalysis"
+import type { CostAnalysis, CostEvidence, CostSource } from "./costAnalysis"
 import { TraceAnswer } from "./TraceAnswer"
 
 const CostInsights = lazy(() => import("./CostInsights"))
@@ -235,7 +236,6 @@ export function TraceAssistant({
     currentSpace.permissions.includes("telemetry.trace.read") &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     currentSpace.permissions.includes("model_connection.read")
-  const pricingAccess = currentSpace.permissions.includes("model_pricing.read")
   const canAttach = canAsk && !masked && !!preview && canReadSensitive
   return (
     <AssistantSession
@@ -245,7 +245,7 @@ export function TraceAssistant({
         source,
         currentSpace.permissions.includes("telemetry.trace.read"),
         canAsk,
-        pricingAccess,
+        currentSpace.permissions.includes("model_pricing.read"),
         masked,
         session,
       ])}
@@ -261,7 +261,6 @@ export function TraceAssistant({
         session ? "session" : source.endsWith("Traces") ? "traces" : "spans"
       }
       canAsk={canAsk}
-      pricingAccess={pricingAccess}
       traceSource={
         currentSpace.permissions.includes("telemetry.trace.read")
           ? source.startsWith("native")
@@ -271,18 +270,6 @@ export function TraceAssistant({
       }
     />
   )
-}
-
-const icons = {
-  latency: Clock3,
-  errors: CircleAlert,
-  tokens: Coins,
-  sequence: GitBranch,
-  skills: Layers3,
-  media: Files,
-  compare: Scale,
-  recovery: History,
-  overview: ChartNoAxesCombined,
 }
 
 type Draft = { text: string; suggestion?: Topic }
@@ -352,6 +339,12 @@ function AssistantSession({
         resume={delivered ? transfer.query : undefined}
         clearTransfer={clearTransfer}
         onValidated={(question, empty) => {
+          // An inactive editor's draft now belongs to this snapshot only.
+          if (
+            transfer?.query === question &&
+            aggregateDraft?.scope !== transfer.query.tab
+          )
+            setAggregateDraft(undefined)
           setTransfer((current) =>
             current?.query === question
               ? { ...current, empty, query: empty ? current.query : undefined }
@@ -389,7 +382,6 @@ function Conversation({
   period,
   costEvidence,
   demoCost,
-  pricingAccess,
   spaceId,
   hidden,
   preview,
@@ -402,7 +394,7 @@ function Conversation({
 }: Actions & {
   resume?: Query
   clearTransfer: () => void
-  onValidated: AggregateRequest["onValidated"]
+  onValidated: (question: AggregateQuestion, empty: boolean) => void
   transfer: (query: Query, target: Bounds) => void
   selected: string
   setSelected: (uuid: string) => void
@@ -413,7 +405,6 @@ function Conversation({
   rows: EvidenceRow[]
   scope: Scope
   canAsk: boolean
-  pricingAccess: boolean
   traceSource?: TraceSource
 }) {
   const { t } = useTranslation()
@@ -423,7 +414,7 @@ function Conversation({
       ? period.metrics
       : undefined
   const costSource: CostSource | undefined =
-    pricingAccess && traceSource === "signoz"
+    traceSource === "signoz"
       ? metrics && period
         ? { kind: "window", range: period, metrics }
         : scope !== "traces" && costEvidence?.coverage && rows.length
@@ -438,9 +429,10 @@ function Conversation({
   const [view, setView] = useState<"page" | "window" | "cost">(
     resume?.tab ?? aggregateDraft?.scope ?? "page"
   )
-  const [restored, setRestored] = useState(!!aggregateDraft)
-  const [aggregateQuestion, setAggregateQuestion] =
-    useState<AggregateRequest["initialQuestion"]>(resume)
+  const [restored, setRestored] = useState(!!aggregateDraft && !resume)
+  const [aggregateQuestion, setAggregateQuestion] = useState<
+    AggregateQuestion | undefined
+  >(resume)
   const [previewRange, setPreviewRange] = useState<{
     proposal: Proposal
     query: Query
@@ -449,6 +441,17 @@ function Conversation({
     canUseCurrent: boolean
   }>()
   const [queryId, setQueryId] = useState(0)
+  const [windowSession, setWindowSession] =
+    useState<AggregateSession<WindowAnalysis>>()
+  const [costSession, setCostSession] =
+    useState<AggregateSession<CostAnalysis>>()
+  // A confirmed date change may route the answer to a different tab.
+  // Keep the unsent text in the editor where it was typed.
+  const [drafts, setDrafts] = useState({
+    window: aggregateDraft?.scope === "window" ? aggregateDraft.text : "",
+    cost: aggregateDraft?.scope === "cost" ? aggregateDraft.text : "",
+  })
+  const activeDraft = aggregateDraft?.scope === view ? aggregateDraft.text : ""
   const [rangeNotice, setRangeNotice] = useState<
     "unavailable" | "askRange" | "askMetric"
   >()
@@ -462,7 +465,12 @@ function Conversation({
   const panel = useExecutionPanel()
   const inspecting = !!panel?.inspection
   const returnToChat = inspecting ? !browsing : browsing
-  const [conversation, setConversation] = useState(createConversation)
+  const [conversations, setConversations] = useState(() => ({
+    page: createConversation(),
+    window: createConversation(),
+    cost: createConversation(),
+  }))
+  const conversation = conversations[analyzing ? view : "page"]
   const [answers, setAnswers] = useState<Answer[]>([])
   const [pending, setPending] = useState<Draft>()
   const [problem, setProblem] = useState<
@@ -552,7 +560,7 @@ function Conversation({
       )
     )
       return { topic: "sequence" as const, sessionOrder: true }
-    const topic = (Object.keys(icons) as Topic[]).find((key) =>
+    const topic = assistantTopics.find((key) =>
       languageOptions.some(
         ({ locale }) =>
           t("traceAssistant.prompts." + key, { lng: locale }) === question
@@ -561,17 +569,41 @@ function Conversation({
     return { topic, sessionOrder: false }
   }
 
-  // History reuse and tab changes must discard the same stale draft before
-  // a list refresh can restore it over the active question.
+  // Only the active unsent aggregate draft may cross a list refresh. Other
+  // drafts and validated answers live inside this keyed evidence snapshot.
   function selectView(
     tab: typeof view,
-    initial?: AggregateRequest["initialQuestion"]
+    entry?: { source: "composer" | "preview"; question: AggregateQuestion }
   ) {
+    // The preview consumed its question when it opened. Any text now in
+    // the editor is a separate draft, even when the target tab is unchanged.
+    const submitted = entry?.source === "composer"
+    if (entry) {
+      setExcerpts({})
+      setNotice(undefined)
+    }
+    if (submitted && view === "page") setDraft({ text: "" })
     setPreviewRange(undefined)
     setRangeNotice(undefined)
     setRestored(false)
-    setAggregateDraft()
-    setAggregateQuestion(initial ?? (tab === resume?.tab ? resume : undefined))
+    if (view !== "page" && tab !== view) {
+      setDrafts({ ...drafts, [view]: submitted ? "" : activeDraft })
+      // A confirmed request with no matches must revalidate on return.
+      if (view === "window" && windowSession?.turns.at(-1)?.unanswered)
+        setWindowSession(undefined)
+      if (view === "cost" && costSession?.turns.at(-1)?.unanswered)
+        setCostSession(undefined)
+    }
+    if (tab !== view || submitted) {
+      setAggregateDraft(
+        tab !== "page" && tab !== view && drafts[tab]
+          ? { scope: tab, text: drafts[tab] }
+          : undefined
+      )
+    }
+    setAggregateQuestion(
+      entry?.question ?? (tab === resume?.tab ? resume : undefined)
+    )
     setView(tab)
   }
 
@@ -580,10 +612,7 @@ function Conversation({
     text: string,
     context?: AggregateReply
   ) {
-    setExcerpts({})
-    setNotice(undefined)
-    selectView(tab, { text, context })
-    setDraft({ text: "" })
+    selectView(tab, { source: "composer", question: { text, context } })
   }
 
   function checkQuestion(
@@ -599,7 +628,7 @@ function Conversation({
     if (!time && !previewRange && view === "page") return false
     if (!time && !previewRange && !metrics) return false
     if (previewRange && !time) {
-      setDraft({ text: "" })
+      if (view === "page") setDraft({ text: "" })
       if (/^(?:算了|取消|cancel|キャンセル)$/i.test(text.trim())) {
         setPreviewRange(undefined)
         return true
@@ -694,7 +723,8 @@ function Conversation({
           alternative,
         })
         setRangeNotice(undefined)
-        setDraft({ text: "" })
+        if (view === "page") setDraft({ text: "" })
+        else if (restored) setAggregateDraft()
         return true
       }
     }
@@ -855,6 +885,24 @@ function Conversation({
       }
     }
   }
+  const [replacement, setReplacement] = useState<Draft>()
+  if (hidden && replacement) setReplacement(undefined)
+
+  function stageQuestion(next: Draft) {
+    setDraft(next)
+    setProblem(null)
+    setNotice(undefined)
+    requestAnimationFrame(() => input.current?.focus())
+  }
+
+  function chooseQuestion(text: string, suggestion?: Topic) {
+    const next = { text, suggestion }
+    if (draft.text.trim() && draft.text !== text) setReplacement(next)
+    else if (draft.text.trim() || Object.keys(excerpts).length)
+      stageQuestion(next)
+    else void ask(text, suggestion)
+  }
+
   const suggestions = useMemo(() => topics(rows, scope), [rows, scope])
   const promptFor = (topic: Topic) =>
     scope === "session" && topic === "sequence"
@@ -892,19 +940,23 @@ function Conversation({
     )
   }
   function resetConversation() {
-    clearTransfer()
+    if (view === resume?.tab) clearTransfer()
     setAggregateQuestion(undefined)
     setPreviewRange(undefined)
     setRangeNotice(undefined)
+    setConversations({
+      ...conversations,
+      [analyzing ? view : "page"]: createConversation(),
+    })
+    if (analyzing) return
     setAnswers([])
-    setConversation(createConversation())
     setExcerpts({})
     setNotice(undefined)
     setProblem(null)
   }
   const controls = {
     startQuestion,
-    draft: aggregateDraft?.text ?? "",
+    draft: activeDraft,
     setDraft: (text: string) =>
       setAggregateDraft(
         text && view !== "page" ? { scope: view, text } : undefined
@@ -991,55 +1043,78 @@ function Conversation({
         </div>
       </header>
       {(metrics || costSource) && !browsing && !inspecting && (
-        <div className="mx-4 mt-3 flex shrink-0 rounded-lg bg-muted p-1 text-xs font-medium">
-          {(["page", "window", "cost"] as const).map((tab) => {
-            if (
-              (tab === "window" && !metrics) ||
-              (tab === "cost" && !costSource)
-            )
-              return null
-            const active = tab === "page" ? !analyzing : view === tab
-            return (
-              <button
-                type="button"
-                key={tab}
-                disabled={!!pending}
-                className={cn(
-                  "min-w-0 flex-1 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
-                  active && "bg-background text-foreground shadow-xs"
-                )}
-                aria-pressed={active}
-                data-testid={
-                  tab === "cost"
-                    ? "ask-cost"
-                    : tab === "window"
-                      ? "ask-period"
-                      : "page-scope"
-                }
-                onClick={() => {
-                  if (tab !== "page") setExcerpts({})
-                  if (tab !== view) selectView(tab)
-                  setNotice(undefined)
-                }}
-              >
-                {tab === "cost"
-                  ? t(
-                      metrics
-                        ? "traceAssistant.cost.rangeTab"
-                        : "traceAssistant.cost.tab"
-                    )
+        <div className="@container/scope mx-auto w-full max-w-xl shrink-0 px-4 pt-3">
+          <div className="flex rounded-xl bg-muted p-1 text-xs font-medium">
+            {(["page", "window", "cost"] as const).map((tab) => {
+              if (
+                (tab === "window" && !metrics) ||
+                (tab === "cost" && !costSource)
+              )
+                return null
+              const Icon =
+                tab === "cost"
+                  ? Coins
                   : tab === "window"
-                    ? t("traceAssistant.window.action")
+                    ? ChartColumn
                     : metrics
-                      ? t("traceAssistant.window.page", { count: rows.length })
-                      : t("traceAssistant.cost.chat")}
-              </button>
-            )
-          })}
+                      ? List
+                      : MessagesSquare
+              const active = tab === "page" ? !analyzing : view === tab
+              return (
+                <button
+                  type="button"
+                  key={tab}
+                  disabled={!!pending}
+                  className={cn(
+                    "flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-1 py-1 text-balance text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
+                    active && "bg-background text-foreground shadow-xs"
+                  )}
+                  aria-pressed={active}
+                  data-testid={
+                    tab === "cost"
+                      ? "ask-cost"
+                      : tab === "window"
+                        ? "ask-period"
+                        : "page-scope"
+                  }
+                  onClick={() => {
+                    if (tab !== "page") setExcerpts({})
+                    if (tab !== view) selectView(tab)
+                    setNotice(undefined)
+                  }}
+                >
+                  <Icon
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      active && "text-chart-1",
+                      metrics && "hidden @min-[27rem]/scope:block"
+                    )}
+                  />
+                  {tab === "cost"
+                    ? t(
+                        metrics
+                          ? "traceAssistant.cost.rangeTab"
+                          : "traceAssistant.cost.tab"
+                      )
+                    : tab === "window"
+                      ? t("traceAssistant.window.action")
+                      : metrics
+                        ? t("traceAssistant.window.page", {
+                            count: rows.length,
+                          })
+                        : t("traceAssistant.cost.chat")}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
       {rangeNotice && (
-        <p role="status" className="p-3 text-sm">
+        <p
+          role="status"
+          className="mx-auto w-full max-w-xl px-4 pt-3 text-sm text-muted-foreground"
+        >
           {t("traceAssistant.clarify." + rangeNotice)}
         </p>
       )}
@@ -1053,14 +1128,22 @@ function Conversation({
             !previewRange.canUseCurrent
               ? undefined
               : () => {
-                  const { tab, text, context } = previewRange.query
+                  const { query, display } = previewRange
                   setQueryId((id) => id + 1)
-                  openAggregate(tab, text, context)
+                  selectView(query.tab, {
+                    source: "preview",
+                    question: {
+                      ...query,
+                      confirmedText: [
+                        display,
+                        t("traceAssistant.clarify.current"),
+                      ].join("\n"),
+                    },
+                  })
                 }
           }
           onChoose={(target) => {
             setPreviewRange(undefined)
-            setAggregateDraft()
             const { query, display, alternative } = previewRange
             transfer(
               { ...query, confirmedText: alternative ? query.text : display },
@@ -1072,12 +1155,9 @@ function Conversation({
       {restored && analyzing && (
         <div hidden={browsing || inspecting} className="min-h-0 flex-1">
           <div className="flex h-full flex-col">
-            <p
-              role="status"
-              className="mx-auto w-full max-w-xl flex-1 overflow-auto p-4 text-sm text-muted-foreground"
-            >
-              {t("traceAssistant.aggregate.refreshed")}
-            </p>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <AggregateStatus scope={view} state="refreshed" />
+            </div>
             <AggregateComposer
               scope={view}
               text={controls.draft}
@@ -1102,15 +1182,11 @@ function Conversation({
           hidden={browsing || inspecting}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <Suspense
-            fallback={
-              <p role="status" className="p-4 text-sm">
-                {t("traceAssistant.cost.loading")}
-              </p>
-            }
-          >
+          <Suspense fallback={<AggregateStatus scope="cost" />}>
             <CostInsights
               key={queryId}
+              session={costSession}
+              setSession={setCostSession}
               initialQuestion={aggregateQuestion}
               {...controls}
               spaceId={spaceId}
@@ -1142,15 +1218,11 @@ function Conversation({
           hidden={browsing || inspecting}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <Suspense
-            fallback={
-              <p className="p-4 text-sm" role="status">
-                {t("traceAssistant.window.loading")}
-              </p>
-            }
-          >
+          <Suspense fallback={<AggregateStatus scope="window" />}>
             <WindowInsights
               key={queryId}
+              session={windowSession}
+              setSession={setWindowSession}
               initialQuestion={aggregateQuestion}
               {...controls}
               range={period}
@@ -1187,65 +1259,28 @@ function Conversation({
         ref={scroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        <div className="mx-auto flex min-h-full max-w-xl flex-col gap-6 px-5 py-6">
+        <div
+          className={cn(
+            "mx-auto flex min-h-full max-w-xl flex-col px-4 py-4",
+            !welcome && "gap-6"
+          )}
+        >
           <div
             className={cn(
               "space-y-2 empty:hidden",
               welcome &&
-                "mx-auto my-auto w-full max-w-sm [&:has([data-period-open])_.assistant-intro]:hidden"
+                "mx-auto my-auto w-full [&:has([data-period-open])_.assistant-intro]:hidden"
             )}
           >
             {welcome && (
-              <div className="space-y-5">
-                <div className="assistant-intro space-y-2 text-center">
-                  <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                    <ChartNoAxesCombined
-                      className="size-7"
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <h3 className="text-base font-semibold">
-                    {t(`traceAssistant.welcome.${scope}`)}
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    {rows.length
-                      ? t(`traceAssistant.intro.${scope}`)
-                      : t("traceAssistant.empty")}
-                  </p>
-                </div>
-                {rows.length > 0 && (
-                  <div className="space-y-3">
-                    {!connection && previewStats && (
-                      <LocalSuggestions
-                        stats={previewStats}
-                        scope={scope}
-                        ask={ask}
-                      />
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      {suggestions.map((topic) => {
-                        const Icon = icons[topic]
-                        const prompt = promptFor(topic)
-                        return (
-                          <button
-                            key={topic}
-                            type="button"
-                            data-testid={`ask-${topic}`}
-                            className="flex min-h-9 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs hover:border-chart-1/40 hover:bg-chart-1/5 focus-visible:outline-2 focus-visible:outline-ring"
-                            onClick={() => void ask(prompt, topic)}
-                          >
-                            <Icon
-                              aria-hidden="true"
-                              className="size-4 shrink-0 text-chart-1"
-                            />
-                            {prompt}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <QuestionStarters
+                scope={scope}
+                empty={!rows.length}
+                suggestions={suggestions}
+                stats={connection ? undefined : previewStats}
+                promptFor={promptFor}
+                choose={chooseQuestion}
+              />
             )}
             {period && !metrics && (
               <PeriodComparison
@@ -1304,7 +1339,7 @@ function Conversation({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void ask("P95")}
+                    onClick={() => chooseQuestion("P95")}
                   >
                     {t("traceAssistant.clarify.page")}
                   </Button>
@@ -1313,7 +1348,7 @@ function Conversation({
                 <LocalSuggestions
                   stats={previewStats}
                   scope={scope}
-                  ask={ask}
+                  ask={chooseQuestion}
                   after={answers[answers.length - 1].question}
                 />
               )}
@@ -1330,7 +1365,7 @@ function Conversation({
                     key={topic}
                     type="button"
                     className="rounded-full border px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                    onClick={() => void ask(promptFor(topic), topic)}
+                    onClick={() => chooseQuestion(promptFor(topic), topic)}
                   >
                     {promptFor(topic)}
                   </button>
@@ -1350,9 +1385,24 @@ function Conversation({
           className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
         >
           {notice && (
-            <p role="status" className="text-xs text-muted-foreground">
-              {t("traceAssistant." + notice)}
-            </p>
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-xs leading-5"
+            >
+              <CircleAlert
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+              />
+              <span>
+                {notice === "cost.unsupported"
+                  ? t(
+                      traceSource !== "signoz"
+                        ? "traceAssistant.compose.unsupportedSource"
+                        : "traceAssistant.cost.unsupported"
+                    )
+                  : t("traceAssistant." + notice)}
+              </span>
+            </div>
           )}
           {canAsk && models.isError && (
             <div className="text-xs text-muted-foreground">
@@ -1374,26 +1424,7 @@ function Conversation({
               {t("traceAssistant.setup")}
             </Link>
           )}
-          {!hidden && !browsing && connection && preview && (
-            <TraceExcerpts
-              key={connection.uuid}
-              preview={preview}
-              selected={excerpts}
-              onChange={setExcerpts}
-              disabled={!!pending}
-            />
-          )}
-          {traceSource && (
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("assistantTraces.notice")}
-            </p>
-          )}
-          {connection && (
-            <p className="text-xs text-muted-foreground">
-              {t("traceAssistant.disclosure", { limit: MODEL_ROW_LIMIT })}
-            </p>
-          )}
-          <div className="rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <div className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
             <textarea
               ref={input}
               disabled={!rows.length}
@@ -1436,6 +1467,7 @@ function Conversation({
                     className="max-w-full min-w-0 cursor-pointer truncate rounded-md border bg-background px-1 py-1 focus-visible:outline-2 focus-visible:outline-ring"
                     value={connection?.uuid ?? ""}
                     onChange={(e) => {
+                      setNotice(undefined)
                       setSelected(e.target.value)
                       setExcerpts({})
                       setProblem(null)
@@ -1452,6 +1484,15 @@ function Conversation({
                   <span className="text-muted-foreground">
                     {t("traceAssistant.local")}
                   </span>
+                )}
+                {!hidden && !browsing && connection && preview && (
+                  <TraceExcerpts
+                    key={connection.uuid}
+                    preview={preview}
+                    selected={excerpts}
+                    onChange={setExcerpts}
+                    disabled={!!pending}
+                  />
                 )}
               </div>
               {pending ? (
@@ -1476,7 +1517,16 @@ function Conversation({
               )}
             </div>
           </div>
+          {connection && <ModelDisclosure />}
         </footer>
+      )}
+      {replacement && (
+        <QuestionDraftDialog
+          input={input}
+          question={replacement.text}
+          onCancel={() => setReplacement(undefined)}
+          onReplace={() => stageQuestion(replacement)}
+        />
       )}
     </section>
   )

@@ -21,8 +21,20 @@ const spaces = [
     permissions: [],
     is_owner: true,
   },
-  { id: "space-a", name: "A", type: 2, permissions: [], is_owner: true },
-  { id: "space-b", name: "B", type: 2, permissions: [], is_owner: false },
+  {
+    id: "space-a",
+    name: "A",
+    type: 2,
+    permissions: ["model_pricing.read"],
+    is_owner: true,
+  },
+  {
+    id: "space-b",
+    name: "B",
+    type: 2,
+    permissions: ["model_pricing.read"],
+    is_owner: false,
+  },
 ]
 const pass = ({ children }: { children?: ReactNode }) => children
 const tabsContext = React.createContext("")
@@ -441,7 +453,7 @@ async function fixture(
           name !== "@/pages/settings/SettingsPage" &&
           name !== "@/pages/diagnose/DiagnoserPage" &&
           name !== "@/pages/SandboxConnectionsPage") ||
-        name.startsWith("@/labs/") ||
+        (name.startsWith("@/labs/") && name.endsWith("Page")) ||
         name === "@/agents/traces"
       )
         return new Proxy(

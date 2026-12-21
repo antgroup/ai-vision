@@ -1,11 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertTriangle, Database, FileJson, Loader2, Plug } from "lucide-react"
+import {
+  AlertTriangle,
+  Bookmark,
+  Database,
+  FileJson,
+  Loader2,
+  Plug,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { useSearchParams } from "react-router-dom"
+import { Link, useLocation, useSearchParams } from "react-router-dom"
 
-import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
+import { SpaceAgentGuard, SpaceGuard } from "@/components/error/SpaceAgentGuard"
 import { LabsAgentQueryNotice } from "@/components/labs/shared/LabsAgentQueryNotice"
 import {
   LabsCatalogueOverview,
@@ -18,6 +25,13 @@ import {
   type ServerInventoryFilter,
 } from "@/components/labs/shared/LabsServerCatalogueToolbar"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -36,6 +50,13 @@ import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
 
+import PowerContextPage from "@/pages/PowerContextPage"
+import {
+  isPowerContextView,
+  memoryUrl,
+  powerContextAccess,
+  powerContextUrl,
+} from "./memoryNavigation"
 import { MemoryIntroBanner } from "./MemoryIntroBanner"
 import { MemoryServerDrawer } from "./MemoryActivity"
 import { MemoryOverview } from "./MemoryOverview"
@@ -46,6 +67,9 @@ import { isNativeMemoryUnsupported, listMemoryObservations } from "./memoryApi"
 import { declaredMemorySemantics } from "./memoryDisplay"
 import type { MemoryServer } from "./types"
 
+const setupServiceRow =
+  "flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-labs-tag)] px-3 py-2"
+
 type MemoryScope = "agent" | "space"
 type ConnectFlow = {
   spaceId: string
@@ -53,10 +77,56 @@ type ConnectFlow = {
   token: number
 }
 
+function MemoryIcon() {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]">
+      <Database className="size-4" aria-hidden="true" />
+    </span>
+  )
+}
+
 export function MemoryPage() {
+  const { t } = useTranslation()
+  const location = useLocation()
+  if (!isPowerContextView(location)) return <MemoryCatalogue />
+
+  return (
+    <SpaceGuard>
+      <div className="flex min-w-0 flex-col gap-4 px-4 pt-3 pb-6">
+        <Breadcrumb>
+          <BreadcrumbList className="min-h-8 text-base">
+            <BreadcrumbItem>
+              <BreadcrumbLink asChild>
+                <Link
+                  className="inline-flex items-center gap-2.5"
+                  to={memoryUrl(location.search)}
+                >
+                  <MemoryIcon />
+                  {t("nav.labsMemory")}
+                </Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <h1 aria-current="page" className="font-semibold text-foreground">
+                {t("pcOutcome.nav")}
+              </h1>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <PowerContextPage />
+      </div>
+    </SpaceGuard>
+  )
+}
+
+function MemoryCatalogue() {
+  const { search } = useLocation()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { currentSpace } = useSpace()
+  const destinationAccess = powerContextAccess(currentSpace?.permissions)
+  const canManageDestinations = destinationAccess === "manage"
   const canManage = currentSpace?.role === 1
   const canManageServices =
     currentSpace?.role === 1 ||
@@ -135,8 +205,9 @@ export function MemoryPage() {
       }))
       .filter(({ agent }) => canManageServices || !!agent)
   }, [agents, agentTypes, canManageServices])
-  const canOpenSetup =
-    canManage || (canManageServices && memoryServiceSetups.length > 0)
+  const showServiceSetup =
+    canManageServices && (canManage || memoryServiceSetups.length > 0)
+  const canOpenSetup = showServiceSetup || !!destinationAccess
   const agentProduct =
     scope === "space" ? "" : (currentAgent?.agent_product ?? "")
   const agentUuid = scope === "space" ? undefined : currentAgent?.uuid
@@ -371,9 +442,7 @@ export function MemoryPage() {
       <div className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]">
-              <Database className="size-4" aria-hidden="true" />
-            </span>
+            <MemoryIcon />
             <PageBreadcrumb
               pageTitle={t("nav.labsMemory")}
               agentProduct={agentProduct}
@@ -621,24 +690,30 @@ export function MemoryPage() {
             }
           }}
         >
-          <DialogContent className="max-w-2xl">
+          <DialogContent size="detail">
             <DialogHeader>
               <DialogTitle>{t("labs.memory.setup.title")}</DialogTitle>
-              <DialogDescription>
-                {t("labs.memory.setup.description")}
+              <DialogDescription
+                className={destinationAccess ? "sr-only" : undefined}
+              >
+                {t(
+                  destinationAccess
+                    ? "labs.memory.setup.destinationHint"
+                    : "labs.memory.setup.description"
+                )}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-3">
               {canManage ? (
                 <div
                   data-testid="memory-setup-import-option"
-                  className="flex items-start gap-3 rounded-xl border border-[var(--color-border-labs)] bg-background p-4"
+                  className="flex flex-wrap items-start gap-3 rounded-xl border border-[var(--color-border-labs)] bg-background p-4"
                 >
                   <FileJson
                     className="mt-0.5 size-4 shrink-0 text-[var(--color-labs)]"
                     aria-hidden="true"
                   />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-56">
                     <h3 className="text-sm font-medium text-foreground">
                       {t("labs.memory.setup.importTitle")}
                     </h3>
@@ -658,7 +733,7 @@ export function MemoryPage() {
                   </Button>
                 </div>
               ) : null}
-              {canManageServices ? (
+              {showServiceSetup ? (
                 <div
                   data-testid="memory-setup-service-option"
                   className="flex items-start gap-3 rounded-xl border border-[var(--color-border-labs)] bg-background p-4"
@@ -690,7 +765,7 @@ export function MemoryPage() {
                             <div
                               key={product}
                               data-testid={`memory-setup-service-${product}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-labs-tag)] px-3 py-2"
+                              className={setupServiceRow}
                             >
                               <span className="flex flex-wrap items-center gap-2 text-xs">
                                 <span className="font-medium text-foreground">
@@ -726,6 +801,7 @@ export function MemoryPage() {
                               ) : (
                                 <Button
                                   size="sm"
+                                  className="h-auto min-h-8 max-w-full py-1 whitespace-normal"
                                   disabled={
                                     connectService.isPending &&
                                     connectService.variables?.spaceId ===
@@ -782,6 +858,52 @@ export function MemoryPage() {
                   </div>
                 </div>
               ) : null}
+              {destinationAccess && (
+                <div
+                  data-testid="memory-setup-destination-option"
+                  className="flex items-start gap-3 rounded-xl border border-[var(--color-border-labs)] bg-background p-4"
+                >
+                  <Bookmark
+                    className="mt-0.5 size-4 shrink-0 text-[var(--color-labs)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-medium text-foreground">
+                      {t(
+                        canManageDestinations
+                          ? "labs.memory.setup.destinationTitle"
+                          : "labs.memory.setup.savedTracesTitle"
+                      )}
+                    </h3>
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                      {t(
+                        canManageDestinations
+                          ? "labs.memory.setup.destinationDescription"
+                          : "labs.memory.setup.savedTracesDescription"
+                      )}
+                    </p>
+                    <div className={`mt-3 ${setupServiceRow}`}>
+                      <span className="text-xs font-medium text-foreground">
+                        {t("pcOutcome.nav")}
+                      </span>
+                      <Button
+                        size="sm"
+                        className="h-auto min-h-8 max-w-full py-1 text-center whitespace-normal"
+                        asChild
+                      >
+                        <Link to={powerContextUrl(search)}>
+                          {t(
+                            canManageDestinations
+                              ? "labs.memory.setup.manageDestination"
+                              : "labs.memory.setup.browseDestination",
+                            { name: t("pcOutcome.nav") }
+                          )}
+                        </Link>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </DialogContent>
         </Dialog>
