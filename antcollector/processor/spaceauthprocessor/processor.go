@@ -24,7 +24,6 @@ type spaceauthProcessor struct {
 	cfg       *Config
 	gate      *traceDeletionGate
 	spaceGate *spaceGate
-	split     bool
 }
 
 func newSpaceAuthProcessor(cfg *Config) *spaceauthProcessor {
@@ -60,10 +59,7 @@ func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces
 			}
 		}
 	}
-	if p.split {
-		return td, validatePublication(td, claims)
-	}
-	return td, nil
+	return td, validatePublication(td, claims)
 }
 
 func (p *spaceauthProcessor) processLogs(ctx context.Context, ld plog.Logs) (plog.Logs, error) {

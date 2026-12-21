@@ -60,7 +60,7 @@ processors:
   # unexpired. Admission that cannot be established returns a retryable error.
   spaceauth:
     require_claims: true
-    # In split mode spaceauth verifies the provider at startup and validates
+    # Spaceauth verifies the provider at startup and validates
     # every authenticated AgentLens output before it can enter batch.
     trace_deletion_gate_endpoint: ${env:SIGNOZ_INGEST_ENDPOINT}/v1/trace-deletions/gate
     trace_deletion_gate_key: ${env:SIGNOZ_INGEST_INTERNAL_KEY}
@@ -92,7 +92,7 @@ exporters:
     compression: none
     headers:
       X-Signoz-Ingest-Key: ${env:SIGNOZ_INGEST_INTERNAL_KEY}
-      X-AIVision-Diagnosis-Storage-Mode: ${env:AIVISION_DIAGNOSIS_STORAGE_MODE}
+      X-AIVision-Diagnosis-Storage-Mode: split
     retry_on_failure:
       enabled: true
       initial_interval: 1s

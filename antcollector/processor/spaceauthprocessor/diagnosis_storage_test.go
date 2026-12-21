@@ -35,8 +35,8 @@ func TestStoragePreflight(t *testing.T) {
 	}{
 		{"split", "split", "fixture-read", "", splitDescriptor, 200, true},
 		{"custom prefix", "split", "fixture-read", "custom_traces", strings.ReplaceAll(splitDescriptor, "signoz", "custom"), 200, true},
-		{"explicit legacy", "legacy", "fixture-read", "", strings.NewReplacer("split", "legacy", "diagnosis_outputs", "traces").Replace(splitDescriptor), 200, true},
-		{"legacy mismatch", "legacy", "fixture-read", "", splitDescriptor, 200, false},
+		{"implicit split", "", "fixture-read", "", splitDescriptor, 200, true},
+		{"explicit legacy", "legacy", "fixture-read", "", "", 0, false},
 		{"split mismatch", "split", "fixture-read", "", strings.ReplaceAll(splitDescriptor, "split", "legacy"), 200, false},
 		{"alias", "split", "fixture-read", "", strings.ReplaceAll(splitDescriptor, "diagnosis_outputs", "traces"), 200, false},
 		{"wrong table", "split", "fixture-read", "foo_traces", splitDescriptor, 200, false},
@@ -54,8 +54,8 @@ func TestStoragePreflight(t *testing.T) {
 		{"missing key", "split", "", "", "", 0, false},
 		{"ingest key", "split", "fixture-write", "", "", 0, false},
 		{"typo", "splitt", "fixture-read", "", "", 0, false},
-		{"compatible unset", "", "", "", "", 0, true},
-		{"compatible legacy", "legacy", "", "", "", 0, true},
+		{"missing config", "", "", "", "", 0, false},
+		{"unkeyed legacy", "legacy", "", "", "", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,9 +74,9 @@ func TestStoragePreflight(t *testing.T) {
 			t.Setenv("AIVISION_DIAGNOSIS_STORAGE_MODE", tc.mode)
 			t.Setenv("AIVISION_DIAGNOSIS_STORAGE_KEY", tc.key)
 			t.Setenv("SIGNOZ_SPANS_TABLE", tc.table)
-			split, err := VerifyDiagnosisStorage(context.Background())
-			if (err == nil) != tc.ok || split != (tc.ok && tc.mode == "split") {
-				t.Fatalf("split=%t err=%v", split, err)
+			err := VerifyDiagnosisStorage(context.Background())
+			if (err == nil) != tc.ok {
+				t.Fatalf("want success=%t, got %v", tc.ok, err)
 			}
 			if err != nil && (strings.Contains(err.Error(), "fixture") || strings.Contains(err.Error(), "private data")) {
 				t.Fatal("capability error contains a credential or response data")

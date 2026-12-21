@@ -18,14 +18,14 @@ code 0. It does not read downstream configuration or contact dependencies.
 With `--ready`, the command checks local liveness, sends an empty POST without
 credentials to `http://127.0.0.1:4318/v1/traces` and requires HTTP 401, then
 requires HTTP 200 from `${SIGNOZ_INGEST_ENDPOINT}/api/v1/ready`. The downstream
-environment variable is required in this mode. Split storage and legacy
-installations with a configured `AIVISION_DIAGNOSIS_STORAGE_KEY` repeat the
-startup check against `${SIGNOZ_INGEST_ENDPOINT}/v1/diagnosis-storage`.
+environment variable is required in this mode. The fourth request repeats the
+startup check against `${SIGNOZ_INGEST_ENDPOINT}/v1/diagnosis-storage` using
+the required `AIVISION_DIAGNOSIS_STORAGE_KEY`.
 Only this request sends the dedicated `X-AIVision-Diagnosis-Storage-Key`.
 The descriptor must match the schema version, mode and expected table names
 and include a 32-character lowercase hexadecimal installation ID.
 Each request has a two-second timeout. Allow at least ten seconds for four
-requests or eight seconds for three. A missing endpoint, connection error,
+requests. A missing endpoint, connection error,
 timeout, redirect, unexpected status or unsupported argument produces a
 nonzero exit code. Dependency failure affects readiness only, so Kubernetes
 liveness must use the local check.

@@ -113,7 +113,14 @@ func TestOnlySignedEvidencePublisherCanAttachSpanSourceReferences(t *testing.T) 
 		if err := req.UnmarshalJSON(payload); err != nil {
 			t.Fatal(err)
 		}
-		ctx := ingestidentity.WithClaims(context.Background(), &ingestidentity.Claims{SpaceID: "space", AgentID: "agent", EvidencePublisher: authorized})
+		claims := &ingestidentity.Claims{SpaceID: "space", AgentID: "agent", OrgID: "org"}
+		if authorized {
+			claims = publicationClaims()
+			resource := req.Traces().ResourceSpans().At(0)
+			resource.Resource().Attributes().PutStr("service.name", "agentlens")
+			publication(ptrace.NewTraces(), "diagnosis_record").CopyTo(resource.ScopeSpans().At(0).Spans().At(0))
+		}
+		ctx := ingestidentity.WithClaims(context.Background(), claims)
 		p := newSpaceAuthProcessor(&Config{RequireClaims: true})
 		out, err := p.processTraces(ctx, req.Traces())
 		if err != nil {
@@ -121,17 +128,18 @@ func TestOnlySignedEvidencePublisherCanAttachSpanSourceReferences(t *testing.T) 
 		}
 		resource := out.ResourceSpans().At(0)
 		attrs := resource.Resource().Attributes()
-		for _, key := range []string{"aivision.org.id", "aivision.internal.source_refs"} {
-			if _, ok := attrs.Get(key); ok {
-				t.Errorf("client attribute %q leaked (authorized=%t)", key, authorized)
-			}
+		if text(attrs, "aivision.org.id") != "org" {
+			t.Errorf("client organization leaked (authorized=%t)", authorized)
+		}
+		if _, ok := attrs.Get("aivision.internal.source_refs"); ok {
+			t.Errorf("client source references leaked (authorized=%t)", authorized)
 		}
 		publisher, present := attrs.Get("aivision.internal.evidence_publisher")
 		if present != authorized || (present && !publisher.Bool()) {
 			t.Errorf("evidence publisher marker present=%t, want %t", present, authorized)
 		}
 		span := resource.ScopeSpans().At(0).Spans().At(0)
-		if ref, present := span.Attributes().Get("aivision.internal.source_refs"); present != authorized || (present && ref.Str() != "span-ref") {
+		if ref, present := span.Attributes().Get("aivision.internal.source_refs"); present != authorized || (present && ref.Str() != sampleEvidence) {
 			t.Errorf("span source ref present=%t, want %t", present, authorized)
 		}
 	}
@@ -190,7 +198,7 @@ func TestProcessTraces_NoClaimsRequire(t *testing.T) {
 	}
 }
 
-func TestProcessTraces_NoClaimsPassthrough(t *testing.T) {
+func TestProcessTraces_NoClaimsCannotPublish(t *testing.T) {
 	td := ptrace.NewTraces()
 	attrs := td.ResourceSpans().AppendEmpty().Resource().Attributes()
 	attrs.PutStr("space.id", "x")
@@ -198,8 +206,8 @@ func TestProcessTraces_NoClaimsPassthrough(t *testing.T) {
 	attrs.PutBool(ingestidentity.TrustedEvidencePublisherKey, true)
 
 	p := newSpaceAuthProcessor(&Config{RequireClaims: false})
-	if _, err := p.processTraces(context.Background(), td); err != nil {
-		t.Fatalf("expected passthrough when RequireClaims=false, got %v", err)
+	if _, err := p.processTraces(context.Background(), td); err != errNoClaims {
+		t.Fatalf("unexpected result for unauthenticated trace, got %v", err)
 	}
 	if attrs.Len() != 1 {
 		t.Fatalf("compatibility input retained reserved identity attributes: %+v", attrs.AsRaw())

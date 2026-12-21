@@ -122,7 +122,6 @@ func TestSplitPublisherAdmissionBeforeBatch(t *testing.T) {
 func TestInvalidPublication(t *testing.T) {
 	storageConfig(t, "")
 	p := newSpaceAuthProcessor(&Config{RequireClaims: true})
-	p.split = true
 	for _, tc := range []struct {
 		name, kind string
 		edit       func(*ingestidentity.Claims, ptrace.Span)
@@ -173,7 +172,6 @@ func TestInvalidPublication(t *testing.T) {
 func TestPublisherRejectsConflictingServiceIdentity(t *testing.T) {
 	storageConfig(t, "")
 	p := newSpaceAuthProcessor(&Config{RequireClaims: true})
-	p.split = true
 	ctx := ingestidentity.WithClaims(context.Background(), publicationClaims())
 	request := ptraceotlp.NewExportRequest()
 	if err := request.UnmarshalJSON([]byte(`{"resourceSpans":[{"resource":{"attributes":[

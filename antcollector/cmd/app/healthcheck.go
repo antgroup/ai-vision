@@ -20,8 +20,7 @@ func runHealthcheck(args []string) error {
 		if err := readiness(live, "http://127.0.0.1:4318", os.Getenv("SIGNOZ_INGEST_ENDPOINT"), 2*time.Second); err != nil {
 			return err
 		}
-		_, err := spaceauthprocessor.VerifyDiagnosisStorage(context.Background())
-		return err
+		return spaceauthprocessor.VerifyDiagnosisStorage(context.Background())
 	default:
 		return fmt.Errorf("healthcheck: invalid arguments; usage: collector healthcheck [--ready]")
 	}
