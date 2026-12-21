@@ -58,8 +58,8 @@ TaskStats 始终保留完整诊断计数；保存策略不改变分母、分数�
 
 ```yaml
 record_id: diagnosis-record/persistence-policy@20261221-1705
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-12-21T17:05+08:00
 decided_at: 2026-12-21T17:05+08:00
 implemented_at: 2026-12-21T17:05+08:00
@@ -105,3 +105,53 @@ canonical_doc: docs/architecture.md
 ### 实施说明
 
 使用同一份启动配置解析存储角色。新库按部署选择启用，旧库不自动迁移。
+
+## diagnosis-record-persistence-policy@20261221-1802
+
+**Preserve verified historical versions in the dedicated result table**
+
+```yaml
+record_id: diagnosis-record/persistence-policy@20261221-1802
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-21T18:02+08:00
+decided_at: 2026-12-21T18:02+08:00
+implemented_at: 2026-12-21T18:21+08:00
+supersedes:
+  - diagnosis-record/persistence-policy@20261221-1705
+related_records:
+  - dataset/diagnosis-input-purpose@20261221-1802
+  - task-stats/persistence@20261221-1802
+  - security/ingest-credentials@20261221-1802
+affected_objects:
+  - job
+  - task-runner
+  - task-stats
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+Old output versions remain necessary for feedback, issue lists and diagnosis history after an upgrade.
+
+### Decision
+
+- Count terminal pre-evaluation GOOD, BAD and FAILED outcomes in statistics only. After evaluation count every outcome and apply the Job's `save_badcase_only` policy. The default persists BAD details. Disabling the filter also persists GOOD and FAILED details.
+- Publish each stored record as an independent `diagnosis_record` root span through the authenticated gateway. Read details, feedback, history and evidence withdrawal associations solely from the verified result table. Authorize original sources through the business table.
+- Preserve retained physical versions across migration. Feedback creates a new physical version of the same record UUID. Preserve attempt and time ordering and confirm feedback only after successful readback.
+
+### Unchanged
+
+Detail retention policy cannot change historical scores, sample denominators or execution results.
+
+### Impact and risks
+
+Transport success does not establish visibility. Falling back to the business table can revive stale results.
+
+### Validation
+
+Compare sparse and complete retention, feedback, latest attempts, historical visibility and withdrawal behavior.
+
+### Implementation notes
+
+Record stores resolve the same result destination as the worker and history APIs.

@@ -1840,24 +1840,19 @@ Record category 查询先按 attempt/反馈版本去重，再优先使用记录�
 内部输出 ID 在该来源缺失，快速和专项诊断整组拒绝。浏览器不能选择物理结果表。
 诊断明细、反馈和统计接口的参数和返回格式保持不变。
 
-旧库与未核验来源沿用原有输入规则。快速诊断的 preflight/validate/create 在任何资源写入前拒绝 internal-output-only Trace，错误为
-`QUICK_TRACE_SCOPE_REJECTED`。每个 span 必须同时有 service `agentlens`、名称 `diagnosis_record` 或
-`task_stats`、非空字符串 `record.body/job_uuid/task_uuid` 属性；service 的 resource/顶层值冲突时
-不匹配。不要求 instrumentation scope。仅全 spans 匹配的非空 Trace 被拒绝；同名业务及 mixed Trace
-保留完整。选择中只要包含一个内部输出 Trace 即整单拒绝，不悄悄缩减 ID 集合。
+快速诊断的 preflight/validate/create 在写入前核对整个选择。任一 ID 缺少获授权的业务输入时，
+返回 `QUICK_TRACE_SCOPE_REJECTED`。混合 Trace 仍可入选。AgentLens 依据迁移清单中的
+`org_id`、`space_id`、`trace_id`、`span_id` 精确排除保留的历史诊断 span，不按名称或属性推断。
+相同规则覆盖手动任务、定时任务、冻结快照的重试以及样本读取。
 
-AI Vision 的既有 native traces/list 请求可以携带 `purpose="diagnosis_input"`，同一用途规则在授权
-完整 window 上、分页/total/facets 前应用。省略时 raw native history 不变；非法值沿 native HTTP
-400/code3027 校验。该 browser 候选参数不能关闭 AL 的可信执行前门禁。
-
+AI Vision 的 native traces/list 请求可以携带 `purpose="diagnosis_input"`，只从核验过的原生
+业务源获取候选。省略时原始历史浏览不变，非法值沿用 HTTP 400/code3027 校验。
+该浏览器参数不能关闭 AgentLens 执行前的输入核验。
 
 TaskStats v3 的冻结定义保留十个必需公共字段，并可包含 `builtin_key`、`canonical_variant`、
 `prompt_version`、`result_boundary` 四个字符串元数据字段，每个不超过 512 字符。缺少可选字段的
 历史统计仍可读取；额外未知字段、错误类型及过长元数据拒绝写入或读取。该扩展只保存快照已有的
 安全摘要，不包含 Prompt、运行 spec 或模型凭证。
-
-Quick 输入类型判断在专用预检读取时保留三个标记原始 JSON 类型；数值、布尔、对象或数组不会因
-通用逻辑列文本化而被误判为非空字符串。普通查询与 Runner 的逻辑列表示不变。
 
 ## 专项诊断目录配置与试跑
 

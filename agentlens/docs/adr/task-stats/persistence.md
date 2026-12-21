@@ -57,8 +57,8 @@ stale attempt 不发布统计，保证统一分析每个逻辑 Task 只有权威
 
 ```yaml
 record_id: task-stats/persistence@20261221-1705
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-12-21T17:05+08:00
 decided_at: 2026-12-21T17:05+08:00
 implemented_at: 2026-12-21T17:05+08:00
@@ -103,3 +103,52 @@ canonical_doc: docs/architecture.md
 ### 实施说明
 
 使用同一份启动配置解析存储角色。新库按部署选择启用，旧库不自动迁移。
+
+## task-stats-persistence@20261221-1802
+
+**Retain terminal snapshots and business source identities across migration**
+
+```yaml
+record_id: task-stats/persistence@20261221-1802
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-21T18:02+08:00
+decided_at: 2026-12-21T18:02+08:00
+implemented_at: 2026-12-21T18:21+08:00
+supersedes:
+  - task-stats/persistence@20261221-1705
+related_records:
+  - dataset/diagnosis-input-purpose@20261221-1802
+  - diagnosis-record/persistence-policy@20261221-1802
+  - security/ingest-credentials@20261221-1802
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+Result storage moves independently of the historical source identities embedded in quality evidence.
+
+### Decision
+
+- The runner keeps running statistics in memory. A terminal compare-and-set stores complete statistics on the Task. Only the winning attempt can publish. Failure without a resolved window may finalize without inventing business time or a snapshot.
+- Publish global and eligible owner snapshots as independent `task_stats` roots through the gateway. Read retained versions solely from the verified result table. Preserve attempt, report-time, success and business-period selection. Migration must keep original scores, unavailable values and per-owner scopes.
+- Use the original business table and authorized filters for window checks, sample references, signatures and trace navigation. A missing owner view cannot use global values.
+
+### Unchanged
+
+Submission failures cannot undo committed task state. Sparse details do not determine coverage, skips or scores.
+
+### Impact and risks
+
+Using a result destination as the signed source would make existing evidence unverifiable.
+
+### Validation
+
+Check attempts, manual and scheduled windows, owner isolation, unavailable scores, signed examples and source authorization.
+
+### Implementation notes
+
+The result table and source table are passed independently to TaskStatsStore.

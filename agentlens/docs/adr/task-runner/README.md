@@ -33,6 +33,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Diagnoser → Task Runner | [diagnoser/model-reference@20261009-1945](../diagnoser/model-reference.md#diagnoser-model-reference20261009-1945) | Diagnoser 模型引用：通用 Core 与可信有界执行 |
 | Diagnosis Record → Task Runner | [diagnosis-record/persistence-policy@20260823-0234](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) | 按 Job 策略稀疏保存 evaluate 明细 |
 | Diagnosis Record → Task Runner | [diagnosis-record/persistence-policy@20261221-1705](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) | 按 Job 策略保存明细并从核验的结果表回读 |
+| Diagnosis Record → Task Runner | [diagnosis-record/persistence-policy@20261221-1802](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1802) | Preserve verified historical versions in the dedicated result table |
 | Executor → Task Runner | [executor/applicability@20261009-1345](../executor/applicability.md#executor-applicability20261009-1345) | Executor 完整轨迹适用性：完整材料与独立跳过 |
 | Executor → Task Runner | [executor/plugin-contract@20260823-0234](../executor/plugin-contract.md#executor-plugin-contract20260823-0234) | Executor 通过注册表实现统一插件合同 |
 | Executor → Task Runner | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
@@ -59,6 +60,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Task Stats → Task Runner | [task-stats/metric-counters@20260902-1729](../task-stats/metric-counters.md#task-stats-metric-counters20260902-1729) | 以 skipped 分离诊断器局部不适用目标 |
 | Task Stats → Task Runner | [task-stats/persistence@20260823-0234](../task-stats/persistence.md#task-stats-persistence20260823-0234) | 只持久化赢得终态 fence 的完整统计快照 |
 | Task Stats → Task Runner | [task-stats/persistence@20261221-1705](../task-stats/persistence.md#task-stats-persistence20261221-1705) | 按终态 fence 发布快照，区分结果表与业务窗口 |
+| Task Stats → Task Runner | [task-stats/persistence@20261221-1802](../task-stats/persistence.md#task-stats-persistence20261221-1802) | Retain terminal snapshots and business source identities across migration |
 | Task → Task Runner | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Task Runner | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
 | Task → Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |

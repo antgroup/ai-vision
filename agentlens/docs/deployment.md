@@ -111,6 +111,9 @@ Task 自动清理默认启用。按照
 
 ## 发布镜像
 
+集成版和原生版诊断服务镜像使用 `io.aivision.diagnosis-storage=split-v1` 标识分表存储和迁移期间暂停调度的能力。
+CLI 在进入维护窗口前检查镜像，启动时仍需使用专用密钥验证存储。沙箱插件镜像不能替代诊断服务镜像。
+
 整套 AI Vision 使用 `docker/Dockerfile.selfhost`，默认以 `AIVISION_ENV=dev` 选择单节点配置。
 其入口先读取可选的
 `SIGNOZ_ORG_ID_FILE`，再执行现有 Alembic 迁移与 Uvicorn 启动。该文件由平台 bootstrap

@@ -16,6 +16,7 @@ scope: Leader election, task dispatch, and failure recovery
 | [leader-election](leader-election.md) | [scheduler/leader-election@20260823-0234](leader-election.md#scheduler-leader-election20260823-0234) | [scheduler/leader-election@20260823-0234](leader-election.md#scheduler-leader-election20260823-0234) |
 | [task-dispatch](task-dispatch.md) | [scheduler/task-dispatch@20260909-1639](task-dispatch.md#scheduler-task-dispatch20260909-1639) | [scheduler/task-dispatch@20260909-1639](task-dispatch.md#scheduler-task-dispatch20260909-1639) |
 | [task-recovery](task-recovery.md) | [scheduler/task-recovery@20260823-0234](task-recovery.md#scheduler-task-recovery20260823-0234) | [scheduler/task-recovery@20260823-0234](task-recovery.md#scheduler-task-recovery20260823-0234) |
+| [upgrade-probe](upgrade-probe.md) | [scheduler/upgrade-probe@20261221-1802](upgrade-probe.md#scheduler-upgrade-probe20261221-1802) | [scheduler/upgrade-probe@20261221-1802](upgrade-probe.md#scheduler-upgrade-probe20261221-1802) |
 <!-- adr-index:end -->
 
 ## 相关跨对象决策
@@ -36,4 +37,6 @@ scope: Leader election, task dispatch, and failure recovery
 | Task → Scheduler | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Task → Scheduler | [task/lifecycle@20260823-0234](../task/lifecycle.md#task-lifecycle20260823-0234) | Task 使用明确状态机和非抢占式执行 |
 | Task → Scheduler | [task/retention@20260823-0234](../task/retention.md#task-retention20260823-0234) | Master 分批清理超过保留期的终态 Task |
+| Security ↔ Scheduler | [security/ingest-credentials@20261221-1802](../security/ingest-credentials.md#security-ingest-credentials20261221-1802) | Verify one storage installation and require scoped publication |
+| Security ↔ Scheduler | [security/service-authentication@20261020-1127](../security/service-authentication.md#security-service-authentication20261020-1127) | 匿名存活与数据库就绪探针，业务接口保留服务认证 |
 <!-- adr-related:end -->

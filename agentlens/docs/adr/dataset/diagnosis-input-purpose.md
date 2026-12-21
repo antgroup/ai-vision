@@ -127,8 +127,8 @@ flattenmarker/缩query会错误拒/扩输入；exactread不证明采集完整。
 
 ```yaml
 record_id: dataset/diagnosis-input-purpose@20261221-1705
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-12-21T17:05+08:00
 decided_at: 2026-12-21T17:05+08:00
 implemented_at: 2026-12-21T17:05+08:00
@@ -180,3 +180,59 @@ canonical_doc: docs/api.md
 ### 实施说明
 
 使用同一份启动配置解析存储角色。新库按部署选择启用，旧库不自动迁移。
+
+## dataset-diagnosis-input-purpose@20261221-1802
+
+**Select business spans from the verified input table**
+
+```yaml
+record_id: dataset/diagnosis-input-purpose@20261221-1802
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-21T18:02+08:00
+decided_at: 2026-12-21T18:02+08:00
+implemented_at: 2026-12-21T18:21+08:00
+supersedes:
+  - dataset/diagnosis-input-purpose@20261221-1705
+related_records:
+  - security/authorization-boundary@20261010-0350
+  - diagnoser/specialist-material-policy@20261010-0350
+  - job/quick-request-receipt@20261009-2200
+  - dataset/target-selection@20261009-2200
+  - diagnosis-record/persistence-policy@20261221-1802
+  - task-stats/persistence@20261221-1802
+  - security/ingest-credentials@20261221-1802
+affected_objects:
+  - trace-retrieval
+  - diagnoser
+  - job
+  - http-api
+canonical_doc: docs/api.md
+```
+
+### Background
+
+An upgraded trace can contain both business spans and diagnostic versions. Repeated names, attributes and even trace IDs are insufficient to establish ownership.
+
+### Decision
+
+- Django authorizes the user and resolves the Space, product and personal scope on the server. Browser parameters cannot supply a trusted connection, SQL, scope, completed selection or compressed trace.
+- Quick and specialist diagnosis use a read-only exact query with bound scope values and IDs, without a rolling cutoff or a user filter. Validate identifiers and the exact returned ID set. Accept up to ten distinct Quick IDs or one specialist ID matching `[A-Za-z0-9._:-]{1,128}`. Reject the entire selection on missing or unauthorized IDs before writing resources or consuming budget. Recheck the frozen plan on execution and retry.
+- Accept only the verified native business table or its qualified name in the same database. Before candidate limits, field reads, sampling and full hydration, exclude migrated diagnostic spans using the provider's exact organization, Space, trace and span key. Preserve same-shaped business spans. Do not infer ownership from message content or names.
+- Django's `purpose=diagnosis_input` lists authorized business traces on the verified service. The ordinary browser history keeps original mixed traces intact. AgentLens independently resolves the material for every execution.
+
+### Unchanged
+
+Exact misses use the existing validation errors. Specialist trials do not provision Quick jobs. Selection and model policy remain independent.
+
+### Impact and risks
+
+A missing locator table makes a migrated input unsafe. Storage checks must fail closed. Stale output IDs cannot be remapped to a different execution.
+
+### Validation
+
+Exercise exact, recent, scheduled, trial and replay reads with mixed inputs, tenant collisions, lookalikes and missing IDs.
+
+### Implementation notes
+
+TraceStore applies a correlated exclusion before each query reads business data.
