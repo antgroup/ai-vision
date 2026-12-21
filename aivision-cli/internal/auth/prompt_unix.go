@@ -35,7 +35,12 @@ func PromptSecret(label string) (string, error) {
 }
 
 func Interactive() bool {
+	return IsTerminal(os.Stdin)
+}
+
+// IsTerminal also lets a caller verify that its prompt will be visible.
+func IsTerminal(f *os.File) bool {
 	cmd := exec.Command("stty", "-g")
-	cmd.Stdin = os.Stdin
+	cmd.Stdin = f
 	return cmd.Run() == nil
 }

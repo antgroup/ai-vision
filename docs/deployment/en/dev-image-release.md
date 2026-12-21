@@ -251,6 +251,21 @@ aiv logs --namespace aivision -n 80 backend
 
 Retain the actual target, namespace, workdir and blueprint on subsequent operations. Repeat the same `cast` after configuration changes; an authorized rebuild uses `aiv redeploy --namespace aivision`, and a data-preserving stop uses `aiv destroy --namespace aivision`.
 
+For a release requiring separate diagnosis storage, verify the CLI, data backend,
+gateway, backend and diagnosis images together. For managed migration, the
+gateway, backend and diagnosis images must carry the build-time capability label
+`io.aivision.diagnosis-storage=split-v1`. Use matching builds and never add this
+label to older images. The source change alone does not update released image
+pins. For managed Docker, run the target CLI's `aiv cast` or `aiv redeploy` with the original
+selectors and the selected release overrides. When an upgrade requires
+migration, a terminal shows the impact and asks for approval before stopping
+services. Press Enter to postpone. Pause producers and drain tasks before
+confirming. If data changed during confirmation, services stay up. Repeat the
+command with writers paused. For automation or a separate assessment, stage the images and
+run `aiv migrate diagnosis-storage --dry-run`. Follow the
+[maintenance and recovery instructions](../../../aivision-cli/README.md#upgrading-diagnosis-storage).
+Keep other targets on their current release until their migration is verified.
+
 When upgrading an existing deployment, update all five image overrides and the release metadata in the original private vars file. Preserve the original database type and configuration, credentials, namespace and storage. If the file uses role aliases such as `DATA_BACKEND_IMAGE`, update that spelling since it takes precedence over `SIGNOZ_IMAGE` in the same file. Check environment and CLI overrides before casting. About checks each observed component against its own manifest entry, including reused builds that retain their original SHA and version.
 
 

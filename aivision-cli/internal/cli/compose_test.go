@@ -386,6 +386,10 @@ func TestComposeDockerProcess(t *testing.T) {
 		_ = os.WriteFile(os.Getenv("AIV_COMPOSE_TEST_DOCKER"), []byte("direct"), 0600)
 		os.Exit(91)
 	}
+	if args[0] == "exec" && strings.HasSuffix(strings.Join(args, " "), "/app/signoz migrate diagnosis-storage --action probe") {
+		fmt.Print(`{"state":"ready","installation_id":"11111111111111111111111111111111"}`)
+		os.Exit(0)
+	}
 	capture := os.Getenv("AIV_COMPOSE_TEST_ARGS")
 	if args[0] == "compose" {
 		_ = os.WriteFile(capture, []byte(strings.Join(args, "\n")+"\n"), 0600)
