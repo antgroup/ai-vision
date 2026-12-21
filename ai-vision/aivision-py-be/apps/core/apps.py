@@ -6,6 +6,11 @@ class CoreConfig(AppConfig):
     name = "apps.core"
 
     def ready(self):
+        from django.conf import settings
+
+        if settings.AIVISION_DIAGNOSIS_MAINTENANCE:
+            return
+
         from aivision_backend.observability import init_observability
 
         init_observability()
@@ -13,7 +18,3 @@ class CoreConfig(AppConfig):
         from .cache import connect_cache_signals
 
         connect_cache_signals()
-
-        from .trace_query.diagnosis_storage import verify_diagnosis_storage
-
-        verify_diagnosis_storage()

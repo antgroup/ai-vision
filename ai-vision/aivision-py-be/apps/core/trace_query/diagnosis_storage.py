@@ -11,17 +11,27 @@ def verify_diagnosis_storage():
     """Check the deployment endpoint once at startup, never a Space-provided URL."""
     mode = settings.AIVISION_DIAGNOSIS_STORAGE_MODE
     key = settings.AIVISION_DIAGNOSIS_STORAGE_KEY
-    if mode == "legacy" and not key:
-        return
     url = settings.SIGNOZ_INTERNAL_URL.rstrip("/")
     table = settings.SIGNOZ_SPANS_TABLE
     match = re.fullmatch(r"([A-Za-z][A-Za-z0-9_]{0,31})_traces", table)
-    if mode not in ("legacy", "split") or not key.strip() or not url or not match:
+    if mode != "split" or not key.strip() or not url or not match:
         raise ImproperlyConfigured("Invalid diagnosis storage configuration")
+    try:
+        endpoint = httpx.URL(url)
+    except httpx.InvalidURL:
+        raise ImproperlyConfigured("Invalid diagnosis storage endpoint") from None
+    if (
+        endpoint.scheme not in ("http", "https")
+        or not endpoint.host
+        or endpoint.userinfo
+        or endpoint.query
+        or endpoint.fragment
+    ):
+        raise ImproperlyConfigured("Invalid diagnosis storage endpoint")
     # Only the operator's internal URL receives the capability key. A different
     # query endpoint could point at legacy data even with the same table name.
     query_url = settings.AIVISION_SIGNOZ_QUERY_ENDPOINT.strip().rstrip("/")
-    if mode == "split" and query_url and query_url != url:
+    if query_url and query_url != url:
         raise ImproperlyConfigured(
             "Split diagnosis storage requires the verified SigNoz query endpoint"
         )
@@ -42,7 +52,7 @@ def verify_diagnosis_storage():
         "mode": mode,
         "prefix": prefix,
         "business_table": table,
-        "result_table": f"{prefix}_diagnosis_outputs" if mode == "split" else table,
+        "result_table": f"{prefix}_diagnosis_outputs",
     }
     if (
         not isinstance(descriptor, dict)
@@ -54,12 +64,11 @@ def verify_diagnosis_storage():
         raise ImproperlyConfigured("Incompatible diagnosis storage")
 
 
-def is_split_source(query):
-    if settings.AIVISION_DIAGNOSIS_STORAGE_MODE != "split":
-        return False
-    from .routing import resolve_signoz_runtime_config
+def require_diagnosis_source(config):
+    """Reject a different per-Space provider before reading candidate data."""
+    from .types import TraceQueryServiceError
 
-    config = resolve_signoz_runtime_config(query)
     endpoint = config.get("endpoint") or config.get("signoz_endpoint") or ""
     trusted = settings.SIGNOZ_INTERNAL_URL
-    return bool(trusted) and endpoint.rstrip("/") == trusted.rstrip("/")
+    if not trusted or not isinstance(endpoint, str) or endpoint.rstrip("/") != trusted.rstrip("/"):
+        raise TraceQueryServiceError("Unverified diagnosis source", 3011)

@@ -1,5 +1,6 @@
 """Project-level URL assembly."""
 
+from django.conf import settings
 from django.db import DatabaseError, connection
 from django.http import JsonResponse
 from django.urls import include, path, re_path
@@ -45,23 +46,27 @@ def readiness_check(request):
 
 
 urlpatterns = [
-    path(
-        "project/<str:project_id>/traces/<str:trace_id>",
-        NativeTraceURLView.as_view(),
-        name="native_trace_url",
-    ),
-    path("openapi/", include("apps.core.urls.openapi")),
     path("api/v1/health", health_check, name="health_check"),
     path("api/v1/ready", readiness_check, name="readiness_check"),
-    path("api/v1/version", version_info, name="version_info"),
-    path("api/v1/releases", release_info, name="release_info"),
-    path("api/", include("apps.core.urls.api")),
-    # Frontend static resources are proxied through the application origin.
-    path("assets/<path:asset_path>", CdnAssetProxyView.as_view(), name="cdn_assets"),
-    # All non-API/Admin/static paths fall back to the SPA index.
-    re_path(
-        r"^(?!api/|openapi/|aiv-panel/|static/|assets/).*$",
-        FrontendIndexView.as_view(),
-        name="frontend",
-    ),
 ]
+
+if not settings.AIVISION_DIAGNOSIS_MAINTENANCE:
+    urlpatterns += [
+        path(
+            "project/<str:project_id>/traces/<str:trace_id>",
+            NativeTraceURLView.as_view(),
+            name="native_trace_url",
+        ),
+        path("openapi/", include("apps.core.urls.openapi")),
+        path("api/v1/version", version_info, name="version_info"),
+        path("api/v1/releases", release_info, name="release_info"),
+        path("api/", include("apps.core.urls.api")),
+        # Frontend static resources are proxied through the application origin.
+        path("assets/<path:asset_path>", CdnAssetProxyView.as_view(), name="cdn_assets"),
+        # All non-API/Admin/static paths fall back to the SPA index.
+        re_path(
+            r"^(?!api/|openapi/|aiv-panel/|static/|assets/).*$",
+            FrontendIndexView.as_view(),
+            name="frontend",
+        ),
+    ]

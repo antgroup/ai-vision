@@ -72,7 +72,11 @@ from apps.core.management.commands import serve_with_projector as supervisor
 
 directory = Path(sys.argv[1])
 api_mode, projector_mode, catalog_mode, recovery_mode, admission, epoch, importing, importer_mode = sys.argv[2:]
+if settings.AIVISION_DIAGNOSIS_MAINTENANCE:
+    from aivision_backend.urls import urlpatterns
+    (directory / 'routes.json').write_text(json.dumps([str(route.pattern) for route in urlpatterns]))
 supervisor.settings = SimpleNamespace(
+    AIVISION_DIAGNOSIS_MAINTENANCE=settings.AIVISION_DIAGNOSIS_MAINTENANCE,
     AIVISION_NATIVE_TRACE_DELETE_ENABLED=admission == 'on',
     AIVISION_TRACE_DELETION_EPOCH=epoch,
     AIVISION_PILOT_CATALOG_REFRESH_ENABLED=False,
@@ -296,6 +300,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         epoch="",
         importing="off",
         importer="normal",
+        maintenance=False,
     ):
         self.process = subprocess.Popen(
             [
@@ -312,7 +317,11 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 importer,
             ],
             cwd=BACKEND,
-            env={**os.environ, "PYTHONPATH": str(BACKEND)},
+            env={
+                **os.environ,
+                "PYTHONPATH": str(BACKEND),
+                "AIVISION_DIAGNOSIS_MAINTENANCE": str(maintenance).lower(),
+            },
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -361,6 +370,21 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 return
             time.sleep(0.01)
         self.fail("Wake file did not trigger a second importer")
+
+    def test_upgrade_probe_serves_health_only_and_starts_no_workers(self):
+        self.launch(maintenance=True, admission="on", epoch="old", importing="on")
+        self.await_children("api")
+        self.process.send_signal(signal.SIGTERM)
+        self.process.communicate(timeout=5)
+        self.assertEqual(self.process.returncode, 0)
+        self.assertCountEqual(
+            json.loads((self.directory / "routes.json").read_text()),
+            ["api/v1/health", "api/v1/ready"],
+        )
+        self.assertFalse((self.directory / "wake-polled").exists())
+        for role in ("projector", "recovery", "catalog", "importer"):
+            self.assertEqual(self.events(role), [])
+        self.assert_children_reaped()
 
     def test_disabled_import_never_polls_wake_path_or_spawns(self):
         (self.directory / "wake").touch()

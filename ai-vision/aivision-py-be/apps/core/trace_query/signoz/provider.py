@@ -604,6 +604,10 @@ class SignozTraceProvider:
     @staticmethod
     def _context(query: BaseTraceQuery) -> tuple[_SigNozClient, dict[str, Any]]:
         config = resolve_signoz_runtime_config(query)
+        if query.query_params.get("purpose") == "diagnosis_input":
+            from apps.core.trace_query.diagnosis_storage import require_diagnosis_source
+
+            require_diagnosis_source(config)
         return _SigNozClient(config), config
 
     @staticmethod
@@ -863,14 +867,12 @@ class SignozTraceProvider:
                     if _snapshot and query.query_params.get("purpose") != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot
+        # Preserve the purpose locally so every page and detail checks the
+        # actual resolved endpoint. _params never forwards it to SigNoz.
+        if query.query_params.get("purpose") == "diagnosis_input":
+            params["purpose"] = "diagnosis_input"
         prices = get_space_model_prices(query.space)
         result = self.collect_traces(BaseTraceQuery(query.space, query.user, params), _prices=prices)
-        from apps.core.trace_query.diagnosis_storage import is_split_source
-        if query.query_params.get("purpose") == "diagnosis_input" and not is_split_source(query):
-            from apps.core.trace_query.diagnosis_input import is_internal_output_trace
-            result = {**result, "data": [detail for detail in result["data"]
-                                       if not is_internal_output_trace(detail.get("spans", []))]}
-            result["meta"] = {**result["meta"], "totalItems": len(result["data"])}
         try:
             window = NativeTraceWindow(result["data"], project_id=str(query.space.uuid),
                                        prices=prices,

@@ -11,6 +11,10 @@ import os
 
 from django.core.asgi import get_asgi_application
 
+from apps.core.trace_query.diagnosis_storage import verify_diagnosis_storage
+
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'aivision_backend.settings')
 
+# Offline management commands must still work while the provider is stopped.
+verify_diagnosis_storage()
 application = get_asgi_application()

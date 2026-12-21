@@ -45,6 +45,7 @@ RUN printf '%s' "$AIVISION_BUILD_INFO_BASE64" | base64 -d > aivision_backend/bui
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
 FROM python-base AS runtime
+LABEL io.aivision.diagnosis-storage="split-v1"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl tzdata \

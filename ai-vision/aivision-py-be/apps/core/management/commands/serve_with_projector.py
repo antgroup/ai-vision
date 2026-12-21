@@ -75,8 +75,9 @@ class Command(BaseCommand):
         }
         failed = False
         try:
-            commands = [
-                [*manage, "maintain_trace_read_model"],
+            probe = settings.AIVISION_DIAGNOSIS_MAINTENANCE
+            commands = [] if probe else [[*manage, "maintain_trace_read_model"]]
+            commands.append(
                 [
                     sys.executable,
                     "-m",
@@ -94,9 +95,9 @@ class Command(BaseCommand):
                     "240",
                     "--graceful-timeout",
                     "45",
-                ],
-            ]
-            if (
+                ]
+            )
+            if not probe and (
                 settings.AIVISION_TRACE_DELETION_EPOCH
                 or settings.AIVISION_NATIVE_TRACE_DELETE_ENABLED
             ):
@@ -105,7 +106,7 @@ class Command(BaseCommand):
                 if shutdown_signal is not None:
                     break
                 children.append(subprocess.Popen(command))
-            if shutdown_signal is None:
+            if shutdown_signal is None and not probe:
                 try:
                     catalog = subprocess.Popen(
                         [*manage, "sync_model_pricing", "--bundled", "--if-missing"]
@@ -149,7 +150,8 @@ class Command(BaseCommand):
                         pilot_sync = None
                         self.stderr.write("Pilot Agent catalog refresh timed out.")
                 if (
-                    settings.AIVISION_PILOT_CATALOG_REFRESH_ENABLED
+                    not probe
+                    and settings.AIVISION_PILOT_CATALOG_REFRESH_ENABLED
                     and pilot_sync is None
                     and time.time() >= next_pilot_sync
                 ):
