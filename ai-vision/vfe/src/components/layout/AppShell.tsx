@@ -91,6 +91,7 @@ import {
   modelConnectionsPath,
 } from "@/features/model-connections/navigation"
 import { isPluginsPath, pluginsPath } from "@/features/plugins/navigation"
+import { isPowerContextView } from "@/labs/memory/memoryNavigation"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
 import { useTheme } from "./theme-provider"
 import { AppLogo } from "@/components/layout/AppLogo"
@@ -542,6 +543,7 @@ export function AppShell() {
     location.pathname === "/settings" ||
     isTelemetryImportPath(location.pathname) ||
     isPricingPage ||
+    isPowerContextView(location) ||
     location.pathname === "/sandbox-connections" ||
     isPluginsPath(location.pathname) ||
     isModelConnectionsPath(location.pathname)

@@ -76,4 +76,5 @@ from .trace_deletion import TraceDeletionCommand as TraceDeletionCommand
 
 from .model_pricing import ModelPricingCatalogSnapshot, ModelPricingCatalogState, ModelPricingRule
 from .model_exchange_rates import ModelExchangeRateSnapshot, ModelExchangeRateState
+from .powercontext import PowerContextConnection as PowerContextConnection
 from .telemetry_import import TelemetryImportJob, TelemetryImportStage, TelemetryImportTrace

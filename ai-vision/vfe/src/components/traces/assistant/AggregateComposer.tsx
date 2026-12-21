@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { useRef, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { ArrowUp, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -15,14 +15,17 @@ export function AggregateComposer({
   onClear,
   onSubmit,
   disabled,
+  inputRef,
 }: AggregateDraft & {
   setText: (text: string) => void
   onClear?: () => void
   onSubmit: (question: string) => void
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   disabled?: boolean
 }) {
   const { t } = useTranslation()
-  const input = useRef<HTMLTextAreaElement>(null)
+  const fallback = useRef<HTMLTextAreaElement>(null)
+  const input = inputRef ?? fallback
   function submit() {
     if (!disabled && text.trim()) onSubmit(text.trim())
     input.current?.focus()

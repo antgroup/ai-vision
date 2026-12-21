@@ -113,12 +113,12 @@ For publicly nominated Members, record the GitHub handle, agreed area, effective
 |---|---|---|---|
 | [@knqiufan](https://github.com/knqiufan) | Web platform: triage user-reported issues and verify fixes against the original reports. | 2026-12-01 | [Approval](https://github.com/antgroup/ai-vision/issues/111#issuecomment-7298394546), [recommendation](https://github.com/antgroup/ai-vision/issues/111#issuecomment-7297688153) |
 | [@XiaoFeiASK](https://github.com/XiaoFeiASK) | Web platform: triage user-reported issues and verify fixes against the original reports, initially in Trace views and Space settings. | 2026-12-08 | [Approval](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515725888), [sponsorship](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515451425) |
+| [@kic635](https://github.com/kic635) | General project support: triage user reports, reproduce issues, verify fixes, and contribute focused changes across Trace views, the Web platform, and related backend and storage paths. | 2026-12-21 | [Approval](https://github.com/antgroup/ai-vision/issues/438#issuecomment-7903570973), [sponsorship](https://github.com/antgroup/ai-vision/issues/438#issuecomment-7900011988) |
 
 #### Internally confirmed Members
 
 | GitHub handle | Project role | Public focus area |
 |---|---|---|
-| [kic635](https://github.com/kic635) | Project Member (OceanBase) | General project support |
 | [longbingljw](https://github.com/longbingljw) | Project Member (OceanBase) | Diagnosis |
 | [sc-source](https://github.com/sc-source) | Project Member (OceanBase) | Tracing |
 

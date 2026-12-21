@@ -143,7 +143,7 @@ async function pricingPage(
             status: 1,
             gmt_create: "2026-10-26T00:00:00Z",
             role: 1,
-            permissions: [],
+            permissions: ["model_pricing.read"],
             collaboration_enabled: true,
           },
         ],

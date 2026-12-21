@@ -3,7 +3,7 @@
 import io
 import json
 import threading
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,12 +20,15 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 
 from apps.core.telemetry_import.fixtures.langfuse_v3_sample import (
     DEFAULT_AGENT_UUID,
+    PRIMARY_WINDOW_FROM,
+    PRIMARY_WINDOW_TO,
     build_expected_manifest,
     build_langfuse_v3_sample_dataset,
 )
 from apps.core.telemetry_import.fixtures.live_validation import (
     LiveOtlpProducer,
     ValidationConfig,
+    _ValidationServer,
     build_scaled_validation_datasets,
     main,
     run_live_validation,
@@ -74,6 +77,20 @@ class DatasetTests(TestCase):
                 self.assertTrue(row["parentObservationId"].endswith(row["id"][-9:]))
         with self.assertRaises(ValueError):
             build_scaled_validation_datasets(0)
+
+
+def fetch_source(port, resource, auth, params=None):
+    # The advertised origin is part of the import identity. Connect only to
+    # the loopback listener owned by this test, including for async reads.
+    with requests.Session() as session:
+        session.trust_env = False
+        return session.get(
+            f"http://127.0.0.1:{port}/api/public/{resource}",
+            params=params,
+            auth=auth,
+            allow_redirects=False,
+            timeout=2,
+        )
 
 
 class PlatformStub(BaseHTTPRequestHandler):
@@ -253,11 +270,14 @@ class PlatformStub(BaseHTTPRequestHandler):
         if not self.authenticated():
             return self.reply({}, status=401)
         if self.path in (JOBS, JOBS + "/test-connection"):
+            port = server.source_port
+            if port is None or data.get("host") not in (
+                f"http://127.0.0.1:{port}",
+                f"http://localhost:{port}",
+            ):
+                return self.reply({}, status=400)
             server.auth = (data["public_key"], data["secret_key"])
-            server.source = data["host"] + "/api/public"
-            projects = requests.get(
-                server.source + "/projects", auth=server.auth, timeout=2
-            ).json()["data"]
+            projects = fetch_source(port, "projects", server.auth).json()["data"]
             if self.path != JOBS:
                 return self.reply({"projects": projects})
             if (
@@ -274,12 +294,7 @@ class PlatformStub(BaseHTTPRequestHandler):
                     "fromTimestamp": data["window_from"],
                     "toTimestamp": data["window_to"],
                 }
-                traces = requests.get(
-                    server.source + "/traces",
-                    params=params,
-                    auth=server.auth,
-                    timeout=2,
-                ).json()["data"]
+                traces = fetch_source(port, "traces", server.auth, params).json()["data"]
                 alpha, _ = build_langfuse_v3_sample_dataset()
                 alpha.traces = traces
                 manifest = build_expected_manifest(origin=data["host"], dataset=alpha)
@@ -303,13 +318,9 @@ class PlatformStub(BaseHTTPRequestHandler):
             else:
                 server.state = "running"
                 thread = threading.Thread(
-                    target=requests.get,
-                    args=(server.source + "/observations",),
-                    kwargs={
-                        "params": {"traceId": "control-0"},
-                        "auth": server.auth,
-                        "timeout": 2,
-                    },
+                    target=fetch_source,
+                    args=(server.source_port, "observations", server.auth),
+                    kwargs={"params": {"traceId": "control-0"}},
                 )
                 server.threads.append(thread)
                 thread.start()
@@ -328,8 +339,23 @@ class PlatformStub(BaseHTTPRequestHandler):
 
 
 class LiveValidationTests(TestCase):
+    @contextmanager
+    def registered_source(self, datasets, **kwargs):
+        with (
+            _ValidationServer(datasets, **kwargs) as source,
+            patch.object(self.server, "source_port", source.port),
+        ):
+            yield source
+
     def setUp(self):
         server = self.server = ThreadingHTTPServer(("127.0.0.1", 0), PlatformStub)
+        server.source_port = None
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.fixtures.live_validation._ValidationServer",
+                self.registered_source,
+            )
+        )
         server.actions = []
         server.threads = []
         server.ready = True
@@ -507,6 +533,33 @@ class LiveValidationTests(TestCase):
         self.server.ready = False
         report = run_live_validation(self.config)
         self.assertFalse(report["passed"])
+        self.assertEqual(self.server.job, 0)
+
+    def test_platform_rejects_another_local_source_before_contacting_it(self):
+        datasets = build_scaled_validation_datasets()
+        with (
+            self.registered_source(datasets) as active,
+            _ValidationServer(datasets) as other,
+        ):
+            for path in (JOBS + "/test-connection", JOBS):
+                with self.subTest(path=path):
+                    response = requests.post(
+                        self.config.base_url + path,
+                        headers={"Authorization": f"Bearer {TOKEN}"},
+                        json={
+                            "host": other.base_url,
+                            "public_key": datasets.alpha.public_key,
+                            "secret_key": datasets.alpha.secret_key,
+                            "source_project_id": datasets.alpha.project_id,
+                            "target_agent_uuid": DEFAULT_AGENT_UUID,
+                            "window_from": PRIMARY_WINDOW_FROM.isoformat(),
+                            "window_to": PRIMARY_WINDOW_TO.isoformat(),
+                        },
+                        timeout=2,
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(other.request_log, [])
+                    self.assertEqual(active.request_log, [])
         self.assertEqual(self.server.job, 0)
 
     def test_missing_live_traffic_fails_even_when_imports_pass(self):

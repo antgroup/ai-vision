@@ -91,7 +91,9 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
     await page.addInitScript(() => {
       localStorage.setItem("modelPricing.displayCurrency", "CNY")
     })
-    const fixture = await mcpPage(page)
+    const fixture = await mcpPage(page, {
+      spacePermissions: ["model_pricing.read"],
+    })
     await page.route(
       "**/api/v1/spaces/space-a/model-pricing/exchange-rates",
       (route) =>

@@ -24,7 +24,7 @@ export function RangePreview({
   return (
     <div
       data-testid="assistant-range"
-      className="m-3 max-h-[50%] shrink-0 space-y-2 overflow-auto rounded-xl border bg-muted/40 p-3 text-sm"
+      className="mx-auto mt-3 max-h-[50%] w-[calc(100%-2rem)] max-w-[34rem] shrink-0 space-y-2 overflow-auto rounded-xl border bg-muted/40 p-3 text-sm"
     >
       <div role="status" className="font-medium">
         {tr(

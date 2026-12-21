@@ -148,6 +148,85 @@ async function mockModels(page: Page) {
   )
 }
 
+test("starters protect the draft and wait for explicit submission of excerpts", async ({
+  page,
+}) => {
+  await prepare(page, "zh-CN")
+  await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  await mockModels(page)
+  const requests: unknown[] = []
+  await page.route("**/spaces/space-a/trace-assistant/ask", (route) => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({
+      json: { code: 0, data: { supported: true, answer: "github.search [4]" } },
+    })
+  })
+  await page.goto(traceUrl + "&traceId=" + trace.traceId)
+  const detail = page.getByTestId("native-trace-detail")
+  await detail.getByTestId("trace-assistant-open").click()
+  const panel = detail.getByTestId("trace-assistant")
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  const input = panel.locator("textarea")
+  const preset = panel.getByTestId("ask-errors")
+  const question = uiText("zh-CN", "traceAssistant.prompts.errors")
+  await panel.getByTestId("more-questions").click()
+  await expect(panel.getByTestId("ask-compare")).toBeVisible()
+  await panel.getByTestId("more-questions").click()
+  await expect(panel.getByTestId("ask-compare")).toBeHidden()
+  await panel
+    .getByRole("button", {
+      name: uiText("zh-CN", "traceAssistant.compose.details"),
+    })
+    .click()
+  await expect(
+    page.getByText(uiText("zh-CN", "traceAssistant.compose.included"))
+  ).toBeVisible()
+  await page.keyboard.press("Escape")
+  await panel.getByTestId("trace-excerpts").click()
+  for (const field of ["input", "output"]) {
+    await page
+      .getByRole("checkbox", {
+        name: uiText("zh-CN", "traceSearch.types." + field),
+        exact: true,
+      })
+      .check()
+  }
+  await page.keyboard.press("Escape")
+  await preset.click()
+  await expect(input).toHaveValue(question)
+  await input.fill("保留这个问题")
+  await preset.click()
+  await expect(page.getByRole("alertdialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(input).toHaveValue("保留这个问题")
+  await expect(input).toBeFocused()
+  await panel.getByTestId("remove-excerpt-output").click()
+  await preset.click()
+  await page.getByTestId("replace-draft").click()
+  await expect(input).toHaveValue(question)
+  await expect(input).toBeFocused()
+  await expect(panel.getByTestId("remove-excerpt-input")).toBeVisible()
+  expect(requests).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect(panel.getByRole("log")).toContainText("github.search")
+  expect(requests).toHaveLength(1)
+  expect(requests[0]).toMatchObject({
+    question,
+    excerpts: { input: "Find the issue" },
+  })
+  expect(JSON.stringify(requests[0])).not.toContain("Verified answer")
+  await expect(panel.getByTestId("remove-excerpt-input")).toHaveCount(0)
+})
+
 test("model follow-ups link citations and only share approved excerpts once", async ({
   page,
 }, info) => {
@@ -244,6 +323,8 @@ test("model follow-ups link citations and only share approved excerpts once", as
     })
     .check()
   await composer.click()
+  await expect(composer).toBeFocused()
+  await expect(panel.getByTestId("remove-excerpt-input")).toBeVisible()
   await composer.fill("What did the user ask?")
   await composer.press("Enter")
   await expect(panel).toContainText("Trace input says Find the issue.")

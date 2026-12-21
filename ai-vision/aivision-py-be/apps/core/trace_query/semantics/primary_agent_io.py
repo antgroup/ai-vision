@@ -48,6 +48,11 @@ _LANGCHAIN_ROLES = {
 _PRIVATE_TEXT = re.compile(r"\[(?:REDACTED|FILTERED|MASKED)[^\]]*\]", re.IGNORECASE)
 
 
+def is_redaction_marker(value):
+    """Identify an entire field replaced by a telemetry privacy marker."""
+    return isinstance(value, str) and _PRIVATE_TEXT.fullmatch(value.strip()) is not None
+
+
 def _decode_json(value):
     if isinstance(value, str):
         text = value.strip()
@@ -151,7 +156,11 @@ def has_competing_primary_agents(spans):
     """
     if not isinstance(spans, list) or not spans:
         return False
-    from .observations import observation_source, reported_observation_kinds, timestamp_ns
+    from .observations import (
+        observation_source,
+        reported_observation_kinds,
+        timestamp_ns,
+    )
 
     observations = []
     for span in spans:
@@ -325,6 +334,8 @@ def _langchain_message(item):
     if role is None:
         return None
     converted = {"role": role}
+    if role == "user" and isinstance(data.get("id"), str):
+        converted["id"] = data["id"]
     for container in containers:
         if not isinstance(container, dict):
             continue
@@ -457,15 +468,57 @@ def _assistant_text(message):
     return text
 
 
-def _extract_input(value):
-    messages = [message for message in _messages(value) if _valid_message(message)]
-    users = [message for message in messages if _role(message) == "user"]
-    if len(users) != 1:
-        return None
-    return _message_text(users[0])
+def visible_message_text(message, *, default_role=None):
+    """Project one selected message using native text-part and final-answer rules."""
+    if (_role(message) or default_role) == "assistant":
+        return _assistant_text(message)
+    return _message_text(message)
 
 
-def _extract_output(value):
+def user_messages(value):
+    """Return user messages in recorded order, including turns without visible text."""
+    return [
+        message for message in _messages(value)
+        if _valid_message(message) and _role(message) == "user"
+    ]
+
+
+def _only_tool_results(message):
+    """Some agents report tool results as user messages between calls."""
+    if any(message.get(key) for key in ("attachments", "artifacts", "files")):
+        return False
+    found = False
+    for key in ("content", "parts"):
+        parts = message.get(key)
+        if parts in (None, "", []):
+            continue
+        if isinstance(parts, dict):
+            parts = [parts]
+        if not isinstance(parts, list) or not all(
+            isinstance(part, dict)
+            and part.get("type") in ("tool_result", "tool_call_response")
+            for part in parts
+        ):
+            return False
+        found = True
+    return found
+
+
+def user_turns(value):
+    """Only pure tool results continue a turn. Images and redactions start one."""
+    return [message for message in user_messages(value) if not _only_tool_results(message)]
+
+
+def _extract_input(value, *, allow_history=False):
+    if allow_history:
+        turns = user_turns(value)
+        return _message_text(turns[-1]) if turns else None
+    users = user_messages(value)
+    return _message_text(users[0]) if len(users) == 1 else None
+
+
+def final_assistant_text(value):
+    """Select only the last assistant reply after the most recent user message."""
     messages = [message for message in _messages(value) if _valid_message(message)]
     if not messages:
         return None
@@ -486,7 +539,7 @@ def _extract_output(value):
     return None
 
 
-def apply_primary_agent_io(trace, detail):
+def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
     """Fill absent native trace IO from one unambiguous primary agent Span.
 
     Explicit trace values, root values and earlier Hermes projections are
@@ -534,16 +587,21 @@ def apply_primary_agent_io(trace, detail):
         "output": existing_sources.get("output"),
     }
     attrs = agent["attributes"]
-    if needed["input"]:
-        value = _extract_input(_field_attribute(attrs, "input"))
-        if value is not None:
-            trace["input"] = value
-            derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
     if needed["output"]:
-        value = _extract_output(_field_attribute(attrs, "output"))
+        value = final_assistant_text(_field_attribute(attrs, "output"))
         if value is not None:
             trace["output"] = value
             derived["output"] = {"spanId": agent["id"], "rule": _RULES["output"]}
+    if needed["input"]:
+        # Outcome export can retain the last unanswered turn of a completed
+        # Agent. Native previews still require a single unambiguous question.
+        value = _extract_input(
+            _field_attribute(attrs, "input"),
+            allow_history=include_unanswered_input and trace.get("output") is None,
+        )
+        if value is not None:
+            trace["input"] = value
+            derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
     if any(derived.values()):
         trace["ioSources"] = (
             {**existing_sources, **{key: value for key, value in derived.items() if value is not None}}
