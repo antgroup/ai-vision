@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { LangfuseObservation } from "../src/agents/types/langfuse.ts"
 import {
   answerLocally,
   filteredAnswer,
@@ -13,9 +14,11 @@ import {
   modelRows,
 } from "../src/components/traces/assistant/analysis.ts"
 import {
+  langfuseSpans,
   nativeSpans,
   type EvidenceRow,
 } from "../src/components/traces/assistant/evidence.ts"
+import { nativeUiHarness } from "./nativeUiHarness.ts"
 
 const empty: EvidenceRow = {
   id: "raw",
@@ -56,6 +59,121 @@ test("AVA preserves zero, ignores missing measurements and uses nearest rank", a
   assert.deepEqual(analysis.latency, [21, 20, 19, 18, 17])
   assert.deepEqual(analysis.errors, [3])
   assert.deepEqual(analysis.tokens, [2])
+})
+
+test("span snapshots distinguish a missing parent from a root without sending IDs", async () => {
+  const model = { ...empty, callType: "model" as const, tokens: 15 }
+  const rows = [
+    { ...empty, id: "root-id" },
+    { ...model, id: "first-id", parentId: "root-id" },
+    { ...model, id: "second-id", parentId: "root-id" },
+  ]
+  const question = "How many tokens were recorded?"
+  const snapshot = async (data: EvidenceRow[], prompt = question) =>
+    modelRows(data, await run(data), prompt, [], "spans")
+
+  const siblings = await snapshot(rows)
+  assert.deepEqual(
+    siblings.map((row) => row.parent_ref),
+    [null, 1, 1]
+  )
+  assert.ok(siblings.every((row) => !("parent_missing" in row)))
+
+  const broken = [rows[0], rows[1], { ...rows[2], parentId: "unloaded-id" }]
+  const orphan = await snapshot(broken)
+  assert.deepEqual(orphan[2], {
+    ...siblings[2],
+    parent_ref: null,
+    parent_missing: true,
+  })
+  assert.doesNotMatch(JSON.stringify(orphan), /-id/)
+  const latency = await snapshot(broken, "Which call was slowest?")
+  assert.ok(!("parent_missing" in latency[2]))
+  const single = await snapshot([rows[0], broken[2]])
+  assert.ok(!("parent_missing" in single[1]))
+  const fractional = await snapshot([...broken, { ...empty, tokens: 0.5 }])
+  assert.ok(!("parent_missing" in fractional[2]))
+})
+
+test("native spans distinguish empty parent IDs from unresolved links", async () => {
+  const rows = nativeSpans(
+    ["   ", " 0000 ", " first ", "unloaded"].map((parent_span_id, i) => ({
+      trace_id: "trace",
+      span_id: i === 0 ? "first" : String(i),
+      parent_span_id,
+      name: "inference",
+      attributes: {
+        "gen_ai.span.kind": "LLM",
+        "gen_ai.usage.total_tokens": 15,
+      },
+    }))
+  )
+  const stats = await run(rows)
+  for (const [question, missing] of [
+    ["How many tokens?", [4]],
+    ["Which call failed?", []],
+  ] as const) {
+    const snapshot = modelRows(rows, stats, question, [], "spans")
+    assert.deepEqual(
+      snapshot.filter((row) => row.parent_missing).map((row) => row.ref),
+      missing
+    )
+    assert.deepEqual(
+      snapshot.map((row) => row.parent_ref),
+      [null, null, 1, null]
+    )
+  }
+})
+
+test("Ask marks unresolved Langfuse parents only for standalone token questions", async () => {
+  const requests: { rows: ReturnType<typeof modelRows> }[] = []
+  const { askModel } = nativeUiHarness({
+    "./analysis": { modelRows },
+    "@/lib/api": {
+      fetchWithAuth: async (_url: string, options: { body: string }) => {
+        requests.push(JSON.parse(options.body))
+        return Response.json({
+          data: { answer: "Recorded usage", supported: true },
+        })
+      },
+      throwOnApiError: (body: unknown) => body,
+    },
+  }).load<typeof import("../src/components/traces/assistant/answers.ts")>(
+    "components/traces/assistant/answers.ts"
+  )
+  const root = {
+    id: "root-id",
+    type: "GENERATION",
+    parentObservationId: null,
+    startTime: "2026-01-01T00:00:00Z",
+    usage: { total: 15 },
+  } as LangfuseObservation
+  const rows = langfuseSpans([
+    root,
+    { ...root, id: "orphan-id", parentMissing: true },
+  ])
+  const args = {
+    spaceId: "space",
+    connection: { uuid: "model", modelName: "model" },
+    scope: "spans" as const,
+    question: "How many tokens were recorded?",
+    rows,
+    stats: await run(rows),
+    signal: new AbortController().signal,
+    answers: [],
+    excerpts: {},
+  }
+  const first = await askModel(args)
+  await askModel({ ...args, answers: [first] })
+  await askModel({ ...args, excerpts: { input: "selected" } })
+  const [standalone, history, excerpt] = requests
+  assert.ok(!("parent_missing" in standalone.rows[0]))
+  assert.equal(standalone.rows[1].parent_ref, null)
+  assert.equal(standalone.rows[1].parent_missing, true)
+  for (const request of [history, excerpt]) {
+    assert.ok(request.rows.every((row) => !("parent_missing" in row)))
+  }
+  assert.doesNotMatch(JSON.stringify(requests), /-id|parentMissing/)
 })
 
 test("large traces retain sparse, stable source references without leaking IDs", async () => {

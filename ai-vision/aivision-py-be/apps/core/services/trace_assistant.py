@@ -108,16 +108,15 @@ later steps just because they occur nearby. Never append a second citation
 list. 缺少技能或媒体标记的行不能证明其存在。每条引用只放在对应的事实旁边。"""
 
 _TOKEN_RULE = """
-Use token_evidence only for aggregate token questions. For a single call
-or subset use matching rows. For recorded model usage, mark good when the
-subtotal is available, even zero or with partial coverage. Give
-reported_model_tokens with reported_model_calls out of model_calls.
-Explain missing reports separately. For trace-wide questions also give
-measured_rows out of total_rows. If measured_rows exceeds reported_model_calls,
-the model subtotal cannot establish a trace-wide sum. Never add overlapping
-reports because a parent may include child usage. Mark bad when the requested
-quantity is unknown. A recorded subtotal cannot prove actual consumption.
-Use plain language without field names."""
+Use token_evidence for aggregates only. For a call or subset use its rows.
+If subtotal_status is available, mark recorded model usage good, even
+for zero or partial coverage. Give reported_model_tokens (models only)
+and reported_model_calls out of model_calls. Explain missing reports
+separately. For trace-wide questions also give measured_rows out of
+total_rows and say actual consumption is unknown even with full model
+coverage. Mark bad for actual trace consumption or unavailable sums.
+Never sum for overlap (a parent may include child usage) or missing_parent
+(a broken link may hide overlap). Explain the risk without field names."""
 
 
 def _last_citations(snapshot):
@@ -189,12 +188,18 @@ def _validate_snapshot(snapshot):
             isinstance(row, dict)
             and _ROW_FIELDS
             <= row.keys()
-            <= _ROW_FIELDS | {"skill", "media", "call_type"}
+            <= _ROW_FIELDS | {"skill", "media", "call_type", "parent_missing"}
         )
         ref, parent = row["ref"], row["parent_ref"]
         _require(type(ref) is int and 1 <= ref <= total and ref not in refs)
         refs.add(ref)
         _require(parent is None or (type(parent) is int and 1 <= parent <= total))
+        if "parent_missing" in row:
+            _require(
+                snapshot["scope"] == "spans"
+                and parent is None
+                and row["parent_missing"] is True
+            )
         _require(isinstance(row["name"], str) and len(row["name"]) <= 120)
         model = row["model"]
         _require(model is None or (isinstance(model, str) and len(model) <= 120))
@@ -245,7 +250,26 @@ def _validate_snapshot(snapshot):
         _require(isinstance(turn["answer"], str) and 0 < len(turn["answer"]) <= 4000)
 
 
-def _token_evidence(snapshot):
+def _missing_parent_may_hide_overlap(observations, orphan_refs):
+    # A broken link can hide another reporter above this branch, but cannot
+    # make two siblings below the same visible root ancestors of each other.
+    if not orphan_refs:
+        return False
+    parents = {node["id"]: node["parentObservationId"] for node in observations}
+    roots = set()
+    for node in observations:
+        if "usage" not in node:
+            continue
+        ref = node["id"]
+        seen = set()
+        while parents[ref] is not None and ref not in seen:
+            seen.add(ref)
+            ref = parents[ref]
+        roots.add(ref)
+    return len(roots) > 1 and not roots.isdisjoint(orphan_refs)
+
+
+def _token_evidence(snapshot, orphan_refs):
     """Keep loaded-row coverage distinct from the model-only subtotal."""
     rows = snapshot["rows"]
     if (
@@ -282,6 +306,8 @@ def _token_evidence(snapshot):
         status = "unreported"
     elif ambiguous_call_ids(observations):
         status = "overlap"
+    elif _missing_parent_may_hide_overlap(observations, orphan_refs):
+        status = "missing_parent"
     elif total["value"] > _MAX_INTEGER:
         status = "unknown"
     else:
@@ -309,6 +335,10 @@ def build_trace_trial(space_id, payload):
     )
     _validate_snapshot(snapshot)
     snapshot["rows"] = [{**row, "cite": f"[{row['ref']}]"} for row in snapshot["rows"]]
+    # Consume the browser-only marker on the copies before building model input.
+    orphan_refs = {
+        row["ref"] for row in snapshot["rows"] if row.pop("parent_missing", False)
+    }
     # Provide a small, deterministic error index. A sibling with the same name
     # can succeed even if a different branch fails. Never link an omitted parent.
     refs = {row["ref"] for row in snapshot["rows"]}
@@ -324,7 +354,7 @@ def build_trace_trial(space_id, payload):
     # Keep every untrusted string in the raw JSON variable. AgentLens renders
     # this fixed template once, without interpreting expressions inside values.
     prompt = _PROMPT
-    token_evidence = _token_evidence(snapshot)
+    token_evidence = _token_evidence(snapshot, orphan_refs)
     if token_evidence is not None:
         snapshot["token_evidence"] = token_evidence
         prompt += _TOKEN_RULE

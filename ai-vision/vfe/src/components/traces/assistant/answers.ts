@@ -62,7 +62,8 @@ export async function askModel({
     stats,
     question,
     [...previous].reverse().flatMap((a) => a.refs),
-    scope
+    scope,
+    !previous.length && !attached
   )
   const history = previous.map(({ question, text }) => ({
     question,

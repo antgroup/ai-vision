@@ -151,6 +151,8 @@ def _find_fallback_parent_observation_id(
 
 def normalize_observation_tree_links(
     observations: list[dict[str, object]],
+    *,
+    mark_missing_parents: bool = False,
 ) -> list[object]:
     indexed_observations: list[tuple[int, Mapping[str, object]]] = [
         (index, observation)
@@ -190,6 +192,8 @@ def normalize_observation_tree_links(
             continue
 
         normalized_observation = dict(observation)
+        if mark_missing_parents:
+            normalized_observation.pop("parentMissing", None)
         observation_id = _observation_id(observation)
         if observation_id is None:
             normalized.append(normalized_observation)
@@ -213,15 +217,24 @@ def normalize_observation_tree_links(
             own_observation_id=observation_id,
         )
 
+        linked_parent = span_link_parent_span_ids.get(observation_id)
         if fallback_parent_observation_id is None and meta_span_id is None:
             fallback_parent_observation_id = _find_fallback_parent_observation_id(
-                span_link_parent_span_ids.get(observation_id),
+                linked_parent,
                 span_id_to_observation_id,
                 own_observation_id=observation_id,
                 include_self=True,
             )
 
         normalized_observation["parentObservationId"] = fallback_parent_observation_id
+        # Only an explicit parent reference establishes a missing link,
+        # even when the span's own path takes precedence for recovery.
+        if (
+            mark_missing_parents
+            and fallback_parent_observation_id is None
+            and (parent_observation_id is not None or linked_parent is not None)
+        ):
+            normalized_observation["parentMissing"] = True
         normalized.append(normalized_observation)
 
     return normalized
@@ -229,6 +242,8 @@ def normalize_observation_tree_links(
 
 def normalize_trace_detail_tree_links(
     trace_detail: dict[str, object],
+    *,
+    mark_missing_parents: bool = False,
 ) -> dict[str, object]:
     observations = trace_detail.get("observations")
     if not isinstance(observations, list):
@@ -236,6 +251,6 @@ def normalize_trace_detail_tree_links(
 
     normalized_trace_detail = dict(trace_detail)
     normalized_trace_detail["observations"] = normalize_observation_tree_links(
-        observations
+        observations, mark_missing_parents=mark_missing_parents
     )
     return normalized_trace_detail

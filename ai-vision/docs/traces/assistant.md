@@ -469,6 +469,22 @@ call type. The request summary still covers the full snapshot. Where possible,
 the client retains a measured P95 example, explicit references, recent model
 citations, adjacent session turns and parent branches. It replaces source IDs with numeric
 references. Names and questions can still contain sensitive text.
+
+When an explicit parent reference cannot be resolved, the internal Langfuse
+detail view sets `parentMissing: true` alongside `parentObservationId: null`.
+This includes an explicit span link when recovery via the span's own path
+fails. The path alone does not establish a missing parent. Roots and
+successfully relinked calls have no marker. Shared traces and public
+LangGraph responses keep their existing shape.
+
+For either data source, the client sends `parent_missing: true` alongside
+`parent_ref: null` for unresolved parents. It does so only for standalone
+token questions with all loaded spans, integer measurements and at least two
+reporting model calls. Requests with history or excerpts omit the marker.
+Django removes it before building the model input. Upgrade the backend first.
+Older servers reject unknown row fields and older clients cannot distinguish
+a missing parent from a root.
+
 For unmasked detail with `telemetry.trace.read_sensitive`, users can
 [preview and select](../../vfe/src/components/traces/assistant/TraceExcerpts.tsx)
 plain-text prefixes for one question. Selection resets on send. Excerpts can be
@@ -491,7 +507,10 @@ mismatch between the summary and the number of rows with token measurements.
 The model should give a recorded model subtotal alongside its reporting
 coverage and explain missing usage separately. An explicit zero counts as
 reported. The subtotal stays null if no model calls report usage, reports
-may overlap or their sum exceeds the safe integer range.
+may overlap or their sum exceeds the safe integer range. The model receives
+`subtotal_status: overlap` for overlapping call paths or `missing_parent`
+when a broken link could hide overlap between reporting branches. Both
+preserve the coverage counts. Independent siblings remain additive.
 
 For example, if the only identified model call reports 15 tokens and four
 other rows have no measurements, model coverage is 1/1 and loaded-row

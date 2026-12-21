@@ -174,7 +174,7 @@ class TraceAssistantTests(TestCase):
             self.assertEqual(self.ask({**self.payload, "scope": scope}).status_code, 422)
         self.post.assert_not_called()
 
-    def token_trial(self, calls, *, tokens_count=None, **overrides):
+    def token_trial(self, calls, *, tokens_count=None, orphan_ref=None, **overrides):
         rows = [
             {
                 **self.payload["rows"][0],
@@ -186,6 +186,8 @@ class TraceAssistantTests(TestCase):
             }
             for ref, (kind, parent, tokens) in enumerate(calls, 1)
         ]
+        if orphan_ref is not None:
+            rows[orphan_ref - 1]["parent_missing"] = True
         payload = {
             "scope": "spans",
             "connection_uuid": "model-1",
@@ -293,6 +295,44 @@ class TraceAssistantTests(TestCase):
                 self.assertEqual(evidence["reported_model_tokens"], subtotal)
                 self.assertEqual(evidence["subtotal_status"], status)
 
+    def test_missing_parent_can_hide_overlap_between_reporting_calls(self):
+        root = ("other", None, None)
+        first = ("model", 1, 15)
+        siblings = [root, first, ("model", 1, 15)]
+        orphan = [root, first, ("model", None, 15)]
+        for calls, orphan_ref, subtotal, status in (
+            (siblings, None, 30, "available"),
+            (orphan, 3, None, "missing_parent"),
+            ([root, first, root, ("model", 3, 15)], 3, None, "missing_parent"),
+            ([*siblings, root], 4, 30, "available"),
+            (siblings, 1, 30, "available"),
+        ):
+            with self.subTest(calls=calls, orphan_ref=orphan_ref):
+                snapshot, prompt = self.token_trial(calls, orphan_ref=orphan_ref)
+                evidence = snapshot["token_evidence"]
+                self.assertEqual(evidence["model_calls"], 2)
+                self.assertEqual(evidence["reported_model_calls"], 2)
+                self.assertEqual(evidence["missing_model_calls"], 0)
+                self.assertEqual(evidence["measured_rows"], 2)
+                self.assertEqual(evidence["reported_model_tokens"], subtotal)
+                self.assertEqual(evidence["subtotal_status"], status)
+                self.assertIn(status, prompt)
+                self.assertNotIn("parent_missing", str(snapshot))
+
+    def test_rejects_invalid_missing_parent_markers(self):
+        orphan = {**self.payload["rows"][0], "parent_ref": None, "parent_missing": True}
+        for scope, row in (
+            ("spans", {**orphan, "parent_ref": 1}),
+            ("spans", {**orphan, "parent_missing": 1}),
+            ("spans", {**orphan, "parent_missing": "raw-parent-id"}),
+            ("session", orphan),
+            ("traces", orphan),
+        ):
+            with self.subTest(scope=scope, row=row):
+                payload = {**self.payload, "scope": scope, "rows": [row]}
+                self.assertEqual(self.ask(payload).status_code, 422)
+        self.post.assert_not_called()
+
     def test_fractional_tokens_skip_evidence_without_changing_the_request(self):
         for calls in (
             [("model", None, 1.5), ("model", None, None)],
@@ -315,7 +355,9 @@ class TraceAssistantTests(TestCase):
         snapshot, _ = self.token_trial([("model", None, 0)])
         self.assertEqual(snapshot["token_evidence"]["reported_model_tokens"], 0)
         self.result["metrics"][0]["verdict"] = "good"
-        snapshot, _ = self.token_trial([("model", None, 7), ("model", 1, 7)])
+        snapshot, _ = self.token_trial(
+            [("model", None, 7), ("model", 1, 7), ("model", None, 15)], orphan_ref=3
+        )
         self.assertEqual(snapshot["token_evidence"]["subtotal_status"], "overlap")
 
     def test_no_token_evidence_for_samples_or_unrelated_context(self):
