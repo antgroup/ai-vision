@@ -1836,7 +1836,11 @@ Record category 查询先按 attempt/反馈版本去重，再优先使用记录�
 表示历史定义已冻结，也不借当前 catalog 推断旧 role。
 
 
-快速诊断输入用途：preflight/validate/create 在任何资源写入前拒绝 internal-output-only Trace，错误为
+分表部署使用已核验的业务 Trace 表做选择、采样和精确 ID 校验。同形业务 Trace 仍可入选。
+内部输出 ID 在该来源缺失，快速和专项诊断整组拒绝。浏览器不能选择物理结果表。
+诊断明细、反馈和统计接口的参数和返回格式保持不变。
+
+旧库与未核验来源沿用原有输入规则。快速诊断的 preflight/validate/create 在任何资源写入前拒绝 internal-output-only Trace，错误为
 `QUICK_TRACE_SCOPE_REJECTED`。每个 span 必须同时有 service `agentlens`、名称 `diagnosis_record` 或
 `task_stats`、非空字符串 `record.body/job_uuid/task_uuid` 属性；service 的 resource/顶层值冲突时
 不匹配。不要求 instrumentation scope。仅全 spans 匹配的非空 Trace 被拒绝；同名业务及 mixed Trace

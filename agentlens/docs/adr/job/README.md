@@ -26,9 +26,11 @@ scope: Definitions of recurring or manual diagnostic jobs
 | 对象关系 | 决策记录 | 标题 |
 |---|---|---|
 | Dataset → Job | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset → Job | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Diagnoser → Job | [diagnoser/builtin-definition-source@20261010-0350](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261010-0350) | 保留通用定义源并建立独立专项定义 |
 | Diagnoser → Job | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
 | Diagnosis Record → Job | [diagnosis-record/persistence-policy@20260823-0234](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) | 按 Job 策略稀疏保存 evaluate 明细 |
+| Diagnosis Record → Job | [diagnosis-record/persistence-policy@20261221-1705](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) | 按 Job 策略保存明细并从核验的结果表回读 |
 | Resource Sharing → Job | [resource-sharing/discovery@20260823-0234](../resource-sharing/discovery.md#resource-sharing-discovery20260823-0234) | 共享 Space 只扩展显式列表发现范围 |
 | Resource Sharing → Job | [resource-sharing/usage-policy@20260823-0234](../resource-sharing/usage-policy.md#resource-sharing-usage-policy20260823-0234) | 共享资源必须在同 Scope 合同下使用 |
 | Scope → Job | [scope/reference-consistency@20260823-0234](../scope/reference-consistency.md#scope-reference-consistency20260823-0234) | Job 只绑定完全相同 Scope 的资源 |
@@ -37,6 +39,7 @@ scope: Definitions of recurring or manual diagnostic jobs
 | Task → Job | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task → Job | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Dataset ↔ Job | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset ↔ Job | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Dataset ↔ Job | [dataset/target-selection@20261009-2200](../dataset/target-selection.md#dataset-target-selection20261009-2200) | 保留 Selector 合同并增加可信固定 Trace 选择 |
 | Diagnoser ↔ Job | [diagnoser/builtin-definition-source@20261010-0350](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261010-0350) | 保留通用定义源并建立独立专项定义 |
 | Diagnoser ↔ Job | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |

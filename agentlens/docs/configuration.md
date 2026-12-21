@@ -97,7 +97,9 @@ AgentLens 直接读取 SigNoz 使用的 OceanBase 表。平台观测查询仍通
 | `SIGNOZ_OB_URL` | 必填 | SigNoz 遥测数据库的 SQLAlchemy URL |
 | `SIGNOZ_ORG_ID` | 必填 | 当前组织隔离值 |
 | `SIGNOZ_ORG_ID_FILE` | `""` | self-hosted 镜像入口的可选组织文件；仅在 `SIGNOZ_ORG_ID` 为空时读取，必须包含单个非空组织 ID |
-| `SIGNOZ_SPANS_TABLE` | `signoz_traces` | 物理 spans 表 |
+| `SIGNOZ_SPANS_TABLE` | `signoz_traces` | 原生业务 Trace 表 |
+| `AIVISION_DIAGNOSIS_STORAGE_MODE` | `legacy` | 已有部署沿用原表。仅全新、兼容的部署可显式选择 `split` |
+| `AIVISION_DIAGNOSIS_STORAGE_KEY` | 空 | 读取 SigNoz 存储信息的内部密钥，分表必填。与采集及删除密钥分开保管 |
 | `SIGNOZ_QUERY_TIMEOUT_SEC` | `30` | 查询超时秒数 |
 
 Dataset 统一使用 `type="signoz"`，`spec.query` 由 `TraceQuerySpec` 解析。
@@ -204,8 +206,17 @@ Exporter 从 AgentLens 自己保存的 Job 解析 Scope，按 Space、Agent 拆�
 Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除对应缓存，下次回写重新获取；
 不会退回匿名上报。个人、团队均无需手工创建 SpaceKey，平台签名密钥不进入 AgentLens。
 
-诊断记录和 TaskStats 沿用 `SIGNOZ_SPANS_TABLE` 指定的查询表。任务计算完成与回写成功独立，
-验收应确认分析接口能读到统计和诊断记录。
+默认 `legacy` 使用原表。分表部署需要与平台、网关和 SigNoz 同步配置，禁止替换单个实例后直接放量。
+显式配置存储密钥时，启动会访问 `SIGNOZ_INGEST_ENDPOINT` 的 `GET /v1/diagnosis-storage`，
+用专用请求头 `X-AIVision-Diagnosis-Storage-Key` 核对版本、模式、物理表名与安装 ID。
+`SIGNOZ_OB_URL` 必须指向同一实例，读取账号须可查模式记录、业务表和结果表。
+选择 `split` 还需要服务凭证、组织、签发接口、OTLP 上报端点及启用的 OTel SDK。
+不一致时阻止启动，禁止改回单表绕过。任务计算与结果发布独立，验收要核对统计和明细回读。
+
+分表模式的 Dataset 仅可使用核验过的业务表或同库限定名。
+默认前缀下，`signoz_diagnosis_outputs` 保存结果版本，`signoz_diagnosis_storage` 保存部署标记。
+备份、恢复与保留策略须覆盖整个前缀、来源关联和删除记录。恢复时保留安装 ID，独立新部署不得复用该 ID。
+本阶段不搬迁历史数据。
 
 ## 调度内核参数
 

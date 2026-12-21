@@ -13,7 +13,7 @@ title: 快速诊断输入用途
 ```yaml
 record_id: dataset/diagnosis-input-purpose@20261009-2240
 decision_status: superseded
-implementation_status: implemented
+implementation_status: retired
 proposed_at: 2026-10-09T22:40+08:00
 decided_at: 2026-10-09T22:40+08:00
 implemented_at: 2026-10-09T22:40+08:00
@@ -73,7 +73,7 @@ preflight/validate/create HTTP、重试与多 ID 整单拒绝，断言零持久�
 
 ```yaml
 record_id: dataset/diagnosis-input-purpose@20261010-0350
-decision_status: accepted
+decision_status: superseded
 implementation_status: not_started
 proposed_at: 2026-10-10T03:50+08:00
 decided_at: 2026-10-10T09:06+08:00
@@ -120,3 +120,63 @@ flattenmarker/缩query会错误拒/扩输入；exactread不证明采集完整。
 ### 实施说明
 
 未实施。S窄liftquick/signoz/domain/Django只读授权builder；T5拥有Quick。
+
+## dataset-diagnosis-input-purpose@20261221-1705
+
+**按已核验的业务来源选择诊断输入**
+
+```yaml
+record_id: dataset/diagnosis-input-purpose@20261221-1705
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-21T17:05+08:00
+decided_at: 2026-12-21T17:05+08:00
+implemented_at: 2026-12-21T17:05+08:00
+supersedes:
+  - dataset/diagnosis-input-purpose@20261010-0350
+related_records:
+  - security/authorization-boundary@20261010-0350
+  - diagnoser/specialist-material-policy@20261010-0350
+  - job/quick-request-receipt@20261009-2200
+  - dataset/target-selection@20261009-2200
+  - diagnosis-record/persistence-policy@20261221-1705
+  - task-stats/persistence@20261221-1705
+  - security/ingest-credentials@20261221-1705
+affected_objects:
+  - trace-retrieval
+  - diagnoser
+  - job
+  - http-api
+canonical_doc: docs/api.md
+```
+
+### 背景
+
+同一采集身份会产生业务和诊断数据。只凭名称过滤会漏掉伪装数据，也会误拒同名业务。
+
+### 决策
+
+- 在 Django 完成当前用户鉴权后，由服务端选择真实产品过滤器、Space 和本人范围。禁止来自浏览器的连接、SQL、完成状态、Scope 或压缩 spans 替代真实查询。
+- 快速诊断和专项诊断共用只读精确查询。校验表、列和 ID，参数化范围及 ID，不使用用户 where 或滚动截止时间。ID 匹配 `[A-Za-z0-9._:-]{1,128}`，快速诊断至多十个，专项一个。分组得到的 ID 集必须完全匹配。预检、执行冻结计划和重试均重新校验。缺失和越权整组拒绝，保留各自错误码。专项不调用快速诊断写流程。
+- 分表部署的普通 Dataset、编辑器和执行器只接受核验过的物理业务表与同库限定形式。内部输出无法通过该来源命中。同形业务可以诊断。旧部署沿用完整 Trace 判断，仅排除所有 span 都满足下列条件的非空 Trace。服务为 `agentlens` 且顶层与资源无冲突，名称为 `diagnosis_record` 或 `task_stats`，`record.body`、`job_uuid`、`task_uuid` 均为非空字符串。不强转、不解析 body、不要求 instrumentation scope。
+- Django 的 `purpose=diagnosis_input` 在授权窗口分页和 facets 前执行对应规则。未核验来源保留旧判断。省略用途保持原行为，非法用途仍报错。
+
+### 保持不变
+
+保持 Quick 收据、预算、复测、模型选择与专项材料契约。查询完整不等于采集完整。
+
+### 影响与风险
+
+分表模式会拒绝不能证明来源的自定义表和视图。历史库保留原有选择行为。
+
+### 备选方案
+
+在 limit 之后过滤会把有效业务挤出候选集。
+
+### 验证
+
+验证同形业务、伪造标记、混合选择、旧库反例、跨用户拒绝与冻结任务。
+
+### 实施说明
+
+使用同一份启动配置解析存储角色。新库按部署选择启用，旧库不自动迁移。

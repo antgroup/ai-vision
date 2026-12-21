@@ -12,8 +12,8 @@ title: Security 诊断回写凭证
 
 ```yaml
 record_id: security/ingest-credentials@20260915-1750
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-09-15T17:50+08:00
 decided_at: 2026-09-15T17:50+08:00
 implemented_at: 2026-09-15T18:02+08:00
@@ -58,3 +58,56 @@ Job、DiagnosisRecord、TaskStats 的字段、保存策略、执行 fence 和业
 
 已完成服务端签发、按 Scope 回写、缓存与续期，以及拒绝越界/失效凭证的测试。
 本地真实整点任务已通过网关回写，SigNoz 中的两个空间归属正确，浏览器质量看板和 BadCase 列表均可读。
+
+## security-ingest-credentials@20261221-1705
+
+**由平台签发回写凭证并独立核验存储能力**
+
+```yaml
+record_id: security/ingest-credentials@20261221-1705
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-21T17:05+08:00
+decided_at: 2026-12-21T17:05+08:00
+implemented_at: 2026-12-21T17:05+08:00
+supersedes:
+  - security/ingest-credentials@20260915-1750
+related_records:
+  - security/authorization-boundary@20260823-0234
+  - security/service-authentication@20260823-0234
+  - dataset/diagnosis-input-purpose@20261221-1705
+  - diagnosis-record/persistence-policy@20261221-1705
+  - task-stats/persistence@20261221-1705
+affected_objects: []
+canonical_doc: docs/configuration.md
+```
+
+### 背景
+
+只有可信发布者可以向结果表写入。服务名、span 名和客户端上传的属性均不能证明身份。
+
+### 决策
+
+- AgentLens 从已保存的 Job 解析 Space 和 Agent 并按范围拆分。以 `AGENTLENS_TOKEN` 请求 AI Vision 校验归属、主体及有效性，获取短期 v2 Bearer。凭证按范围在内存有界缓存，到期前重新获取，失败不退回匿名请求。签名密钥只留在平台和网关。
+- 分表要求有效发布配置。网关剥离客户端身份并按可信凭证盖章，批处理前检查类型。SigNoz 对内部写入凭证、模式和每条发布身份与结构再次校验。普通凭证下的同形业务仍属于业务。旧库兼容原来的 X-Access 路径。
+- 能力查询独用 `AIVISION_DIAGNOSIS_STORAGE_KEY`，不授予写入权。开启分表必须确认提供方与读取库的持久化模式及物理表。服务不可用或配置矛盾时停止启动。
+
+### 保持不变
+
+AI Vision 不访问遥测数据库或转发诊断正文。执行 fence、业务时间和明细策略不变。
+
+### 影响与风险
+
+已缓存凭证在有效期内可用。依赖服务不可用时需修复该服务，不能切换存储模式绕过校验。
+
+### 备选方案
+
+将发布权限寄托于 span 字段允许普通调用方污染结果。
+
+### 验证
+
+验证签发拒绝、批次拆分、续期、凭证缺失、错误模式、客户端伪造和真实网关回读。
+
+### 实施说明
+
+使用同一份启动配置解析存储角色。新库按部署选择启用，旧库不自动迁移。

@@ -35,6 +35,7 @@ scope: Diagnoser types, modes, metric definitions, and runtime configuration sou
 | 对象关系 | 决策记录 | 标题 |
 |---|---|---|
 | Dataset → Diagnoser | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset → Diagnoser | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Executor → Diagnoser | [executor/llm-history-window@20261010-0350](../executor/llm-history-window.md#executor-llm-history-window20261010-0350) | 专项只消费同一实际来源的有界历史 |
 | Executor → Diagnoser | [executor/llm-input-attachments@20260826-1714](../executor/llm-input-attachments.md#executor-llm-input-attachments20260826-1714) | 以 image_vars 声明一次性 LLM 图片输入 |
 | Executor → Diagnoser | [executor/plugin-contract@20260823-0234](../executor/plugin-contract.md#executor-plugin-contract20260823-0234) | Executor 通过注册表实现统一插件合同 |
@@ -66,6 +67,7 @@ scope: Diagnoser types, modes, metric definitions, and runtime configuration sou
 | Security → Diagnoser | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
 | Task → Diagnoser | [task/execution-snapshot@20261009-1945](../task/execution-snapshot.md#task-execution-snapshot20261009-1945) | 创建 Task 时冻结有效执行定义与语义版本：通用 Core 与可信有界执行 |
 | Dataset ↔ Diagnoser | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset ↔ Diagnoser | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Rule Diagnoser ↔ Diagnoser | [diagnoser-rule/test-execution@20261009-1515](../diagnoser-rule/test-execution.md#diagnoser-rule-test-execution20261009-1515) | 最后修改后的真实验证结果 |
 | Executor ↔ Diagnoser | [executor/llm-history-window@20261010-0350](../executor/llm-history-window.md#executor-llm-history-window20261010-0350) | 专项只消费同一实际来源的有界历史 |
 | Executor ↔ Diagnoser | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |

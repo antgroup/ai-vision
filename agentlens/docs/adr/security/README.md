@@ -14,7 +14,7 @@ scope: Service authentication, authorization responsibilities, and sensitive-inf
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
 | [authorization-boundary](authorization-boundary.md) | [security/authorization-boundary@20261010-0350](authorization-boundary.md#security-authorization-boundary20261010-0350) | [security/authorization-boundary@20260823-0234](authorization-boundary.md#security-authorization-boundary20260823-0234) |
-| [ingest-credentials](ingest-credentials.md) | [security/ingest-credentials@20260915-1750](ingest-credentials.md#security-ingest-credentials20260915-1750) | [security/ingest-credentials@20260915-1750](ingest-credentials.md#security-ingest-credentials20260915-1750) |
+| [ingest-credentials](ingest-credentials.md) | [security/ingest-credentials@20261221-1705](ingest-credentials.md#security-ingest-credentials20261221-1705) | [security/ingest-credentials@20261221-1705](ingest-credentials.md#security-ingest-credentials20261221-1705) |
 | [private-check-policy](private-check-policy.md) | [security/private-check-policy@20261010-0350](private-check-policy.md#security-private-check-policy20261010-0350) | - |
 | [service-authentication](service-authentication.md) | [security/service-authentication@20261020-1127](service-authentication.md#security-service-authentication20261020-1127) | [security/service-authentication@20261020-1127](service-authentication.md#security-service-authentication20261020-1127) |
 <!-- adr-index:end -->
@@ -47,14 +47,17 @@ scope: Service authentication, authorization responsibilities, and sensitive-inf
 | Task Stats → Security | [task-stats/query-contract@20261009-2321](../task-stats/query-contract.md#task-stats-query-contract20261009-2321) | 保留趋势查询并提供精确持久 Task 统计点 |
 | Trace Retrieval → Security | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
 | Dataset ↔ Security | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset ↔ Security | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Diagnoser ↔ Security | [diagnoser/specialist-material-policy@20261010-0350](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261010-0350) | 五项可选专项的有限政策、真实材料与裁决范围 |
 | Diagnoser ↔ Security | [diagnoser/specialist-material-policy@20261117-1152](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | Specialist configuration, evidence, and seven executable checks |
+| Diagnosis Record ↔ Security | [diagnosis-record/persistence-policy@20261221-1705](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) | 按 Job 策略保存明细并从核验的结果表回读 |
 | Job ↔ Security | [job/quick-request-receipt@20261009-2200](../job/quick-request-receipt.md#job-quick-request-receipt20261009-2200) | 可信 quick Job 永久保留原 Task 身份 |
 | Job ↔ Security | [job/retirement-migration@20261010-0350](../job/retirement-migration.md#job-retirement-migration20261010-0350) | 退役资源迁移遵守授权、排空与回读边界 |
 | Metric Result ↔ Security | [metric-result/evidence@20260823-1933](../metric-result/evidence.md#metric-result-evidence20260823-1933) | 分离 Metric 判定证据与 Execution 执行观测 |
 | Resource Sharing ↔ Security | [resource-sharing/discovery@20260823-0234](../resource-sharing/discovery.md#resource-sharing-discovery20260823-0234) | 共享 Space 只扩展显式列表发现范围 |
 | Resource Sharing ↔ Security | [resource-sharing/usage-policy@20260823-0234](../resource-sharing/usage-policy.md#resource-sharing-usage-policy20260823-0234) | 共享资源必须在同 Scope 合同下使用 |
 | Scope ↔ Security | [scope/reference-consistency@20260823-0234](../scope/reference-consistency.md#scope-reference-consistency20260823-0234) | Job 只绑定完全相同 Scope 的资源 |
+| Task Stats ↔ Security | [task-stats/persistence@20261221-1705](../task-stats/persistence.md#task-stats-persistence20261221-1705) | 按终态 fence 发布快照，区分结果表与业务窗口 |
 | Task ↔ Security | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task ↔ Security | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 <!-- adr-related:end -->

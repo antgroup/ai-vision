@@ -22,6 +22,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | 对象关系 | 决策记录 | 标题 |
 |---|---|---|
 | Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Diagnoser → HTTP API | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
 | Diagnoser → HTTP API | [diagnoser/custom-prompt-stages@20261208-1751](../diagnoser/custom-prompt-stages.md#diagnoser-custom-prompt-stages20261208-1751) | Custom LLM prompt stages |
 | Diagnoser → HTTP API | [diagnoser/directory@20261208-1751](../diagnoser/directory.md#diagnoser-directory20261208-1751) | Directory paths and management status |

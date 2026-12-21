@@ -26,6 +26,11 @@ AgentLens
 SigNoz 遥测库 是诊断记录和分析统计的最终查询层；Antcollector 只承担写入通道。原始 Trace 的来源由
 Dataset 类型决定。
 
+在原生分表部署中，SigNoz 按网关验证的发布者身份隔离业务 Trace 和诊断根 span。
+AgentLens 用同一份启动时核验的存储配置服务 HTTP、本地和远程 Worker。
+业务窗口、诊断输入和样本签名引用原表，明细、反馈、统计、诊断历史和撤回关联读取结果表。
+任务统计仍以终态 CAS 决定发布权。旧库沿用原来的单表路径。见[部署配置](configuration.md)。
+
 ## 运行角色
 
 AgentLens 实例采用对等部署。每个实例都提供 HTTP API、心跳和 Worker 能力，通过 OceanBase lease

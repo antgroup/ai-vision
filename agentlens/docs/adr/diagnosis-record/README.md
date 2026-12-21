@@ -13,7 +13,7 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 <!-- adr-index:start -->
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
-| [persistence-policy](persistence-policy.md) | [diagnosis-record/persistence-policy@20260823-0234](persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) | [diagnosis-record/persistence-policy@20260823-0234](persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) |
+| [persistence-policy](persistence-policy.md) | [diagnosis-record/persistence-policy@20261221-1705](persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) | [diagnosis-record/persistence-policy@20261221-1705](persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) |
 | [query-contract](query-contract.md) | [diagnosis-record/query-contract@20261028-1518](query-contract.md#diagnosis-record-query-contract20261028-1518) | [diagnosis-record/query-contract@20261028-1518](query-contract.md#diagnosis-record-query-contract20261028-1518) |
 | [verdict-derivation](verdict-derivation.md) | [diagnosis-record/verdict-derivation@20260823-1933](verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | [diagnosis-record/verdict-derivation@20260823-1933](verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) |
 <!-- adr-index:end -->
@@ -57,10 +57,13 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Task → Diagnosis Record | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task → Diagnosis Record | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Trace Retrieval → Diagnosis Record | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
+| Dataset ↔ Diagnosis Record | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
 | Executor ↔ Diagnosis Record | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
 | Executor ↔ Diagnosis Record | [executor/result-parsing@20260823-1933](../executor/result-parsing.md#executor-result-parsing20260823-1933) | 直接解析 Metric verdict 并统一 Trial 合同 |
 | Metric Result ↔ Diagnosis Record | [metric-result/evaluation-status@20260823-1933](../metric-result/evaluation-status.md#metric-result-evaluation-status20260823-1933) | 以 Metric verdict 统一表达单指标结论 |
 | Metric Result ↔ Diagnosis Record | [metric-result/evidence@20260823-1933](../metric-result/evidence.md#metric-result-evidence20260823-1933) | 分离 Metric 判定证据与 Execution 执行观测 |
 | Metric Result ↔ Diagnosis Record | [metric-result/fact-model@20260823-1933](../metric-result/fact-model.md#metric-result-fact-model20260823-1933) | 以 Metric 保存最小单指标诊断事实 |
+| Security ↔ Diagnosis Record | [security/ingest-credentials@20261221-1705](../security/ingest-credentials.md#security-ingest-credentials20261221-1705) | 由平台签发回写凭证并独立核验存储能力 |
 | Task Runner ↔ Diagnosis Record | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
+| Task Stats ↔ Diagnosis Record | [task-stats/persistence@20261221-1705](../task-stats/persistence.md#task-stats-persistence20261221-1705) | 按终态 fence 发布快照，区分结果表与业务窗口 |
 <!-- adr-related:end -->
