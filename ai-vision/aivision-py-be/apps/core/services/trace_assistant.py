@@ -2,6 +2,8 @@
 
 import re
 
+from apps.core.trace_query.semantics.usage import ambiguous_call_ids, reported_usage
+
 _METRIC = "answer_supported"
 _PROMPT = """You are AI Vision's trace analysis assistant. Assess whether the
 current question can be answered from the supplied observation snapshot.
@@ -104,6 +106,18 @@ each kind of evidence. Use those links for claims about skills or media.
 Only cite the requested records. Do not cite unrelated errors, siblings or
 later steps just because they occur nearby. Never append a second citation
 list. 缺少技能或媒体标记的行不能证明其存在。每条引用只放在对应的事实旁边。"""
+
+_TOKEN_RULE = """
+Use token_evidence only for aggregate token questions. For a single call
+or subset use matching rows. For recorded model usage, mark good when the
+subtotal is available, even zero or with partial coverage. Give
+reported_model_tokens with reported_model_calls out of model_calls.
+Explain missing reports separately. For trace-wide questions also give
+measured_rows out of total_rows. If measured_rows exceeds reported_model_calls,
+the model subtotal cannot establish a trace-wide sum. Never add overlapping
+reports because a parent may include child usage. Mark bad when the requested
+quantity is unknown. A recorded subtotal cannot prove actual consumption.
+Use plain language without field names."""
 
 
 def _last_citations(snapshot):
@@ -231,6 +245,60 @@ def _validate_snapshot(snapshot):
         _require(isinstance(turn["answer"], str) and 0 < len(turn["answer"]) <= 4000)
 
 
+def _token_evidence(snapshot):
+    """Keep loaded-row coverage distinct from the model-only subtotal."""
+    rows = snapshot["rows"]
+    if (
+        snapshot["scope"] != "spans"
+        or len(rows) != snapshot["total_rows"]
+        or snapshot.get("history")
+        or snapshot.get("excerpts")
+        or not re.search(r"token|令牌|トークン", snapshot["question"], re.I)
+    ):
+        return None
+    model_calls = sum(row.get("call_type") == "model" for row in rows)
+    if not model_calls:
+        return None
+    measured_rows = sum(row["tokens"] is not None for row in rows)
+    if "summary" in snapshot and snapshot["summary"]["tokens_count"] != measured_rows:
+        return None
+
+    # Refs are unique within this snapshot. Keep intermediate parents, but
+    # mark only model rows with measurements as potential overlapping reporters.
+    observations = []
+    for row in rows:
+        tokens = row["tokens"]
+        if isinstance(tokens, float) and not tokens.is_integer():
+            return None
+        node = {"id": row["ref"], "parentObservationId": row["parent_ref"]}
+        if row.get("call_type") == "model" and tokens is not None:
+            node["type"] = "GENERATION"
+            node["usage"] = {"input": None, "output": None, "total": int(tokens)}
+        observations.append(node)
+
+    total = reported_usage(observations)["total"]
+    reported = total["reportedCalls"]
+    if not reported:
+        status = "unreported"
+    elif ambiguous_call_ids(observations):
+        status = "overlap"
+    elif total["value"] > _MAX_INTEGER:
+        status = "unknown"
+    else:
+        status = "available"
+    return {
+        "measured_rows": measured_rows,
+        "model_calls": model_calls,
+        "reported_model_calls": reported,
+        "missing_model_calls": model_calls - reported,
+        "unknown_call_types": sum(
+            row.get("call_type", "unknown") == "unknown" for row in rows
+        ),
+        "reported_model_tokens": total["value"] if status == "available" else None,
+        "subtotal_status": status,
+    }
+
+
 def build_trace_trial(space_id, payload):
     """AgentLens resolves the available model in this space at execution time."""
     _require(isinstance(payload, dict))
@@ -256,6 +324,10 @@ def build_trace_trial(space_id, payload):
     # Keep every untrusted string in the raw JSON variable. AgentLens renders
     # this fixed template once, without interpreting expressions inside values.
     prompt = _PROMPT
+    token_evidence = _token_evidence(snapshot)
+    if token_evidence is not None:
+        snapshot["token_evidence"] = token_evidence
+        prompt += _TOKEN_RULE
     if len(snapshot["rows"]) < snapshot["total_rows"]:
         links = {
             field: [row["cite"] for row in snapshot["rows"] if row.get(field)]

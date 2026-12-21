@@ -174,6 +174,169 @@ class TraceAssistantTests(TestCase):
             self.assertEqual(self.ask({**self.payload, "scope": scope}).status_code, 422)
         self.post.assert_not_called()
 
+    def token_trial(self, calls, *, tokens_count=None, **overrides):
+        rows = [
+            {
+                **self.payload["rows"][0],
+                "ref": ref,
+                "parent_ref": parent,
+                "status": "ok",
+                "tokens": tokens,
+                **({"call_type": kind} if kind else {}),
+            }
+            for ref, (kind, parent, tokens) in enumerate(calls, 1)
+        ]
+        payload = {
+            "scope": "spans",
+            "connection_uuid": "model-1",
+            "question": "How many tokens were recorded?",
+            "total_rows": len(rows),
+            "rows": rows,
+            **overrides,
+        }
+        if tokens_count is not None:
+            payload["summary"] = {
+                "status_count": len(rows),
+                "error_count": 0,
+                "duration_count": len(rows),
+                "duration_p95_ms": 0.25,
+                "tokens_count": tokens_count,
+            }
+        metric = self.result["metrics"][0]
+        metric["reason"] = "Model answer [1]."
+        response = self.ask(payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["data"],
+            {"answer": metric["reason"], "supported": metric["verdict"] == "good"},
+        )
+        trial = self.post.call_args.kwargs["json"]
+        return trial["test_input"]["spans"][0], trial["spec"]["prompt"]
+
+    def test_token_coverage_distinguishes_loaded_rows_from_model_calls(self):
+        calls = [
+            ("unknown", None, None),
+            (None, 1, None),
+            ("model", 1, 15),
+            ("tool", 1, None),
+            ("tool", 1, None),
+        ]
+        snapshot, prompt = self.token_trial(calls, tokens_count=1)
+        self.assertEqual(snapshot["total_rows"], 5)
+        self.assertEqual(snapshot["summary"]["tokens_count"], 1)
+        self.assertEqual(
+            snapshot["token_evidence"],
+            {
+                "measured_rows": 1,
+                "model_calls": 1,
+                "reported_model_calls": 1,
+                "missing_model_calls": 0,
+                "unknown_call_types": 2,
+                "reported_model_tokens": 15,
+                "subtotal_status": "available",
+            },
+        )
+        self.assertIn("token_evidence", prompt)
+        self.assertNotIn("{{trace_id}}", prompt)
+
+    def test_reported_model_subtotal_is_independent_of_the_question(self):
+        calls = [("other", None, None)] + [
+            ("model", 1, tokens) for tokens in (None, 15, None, None, None)
+        ]
+        recorded, _ = self.token_trial(calls)
+        actual, _ = self.token_trial(calls, question="实际一共消耗了多少 Token？")
+        evidence = recorded["token_evidence"]
+        self.assertEqual(actual["token_evidence"], evidence)
+        self.assertEqual(evidence["model_calls"], 5)
+        self.assertEqual(evidence["reported_model_calls"], 1)
+        self.assertEqual(evidence["missing_model_calls"], 4)
+        self.assertEqual(evidence["reported_model_tokens"], 15)
+
+    def test_other_reporters_only_contribute_to_loaded_row_coverage(self):
+        calls = [
+            ("other", None, 40),
+            ("model", 1, 7),
+            ("model", 1, None),
+            ("model", 1, 11),
+            ("unknown", 1, 0),
+            ("tool", 1, 0),
+        ]
+        snapshot, _ = self.token_trial(calls)
+        evidence = snapshot["token_evidence"]
+        self.assertEqual(evidence["measured_rows"], 5)
+        self.assertEqual(evidence["unknown_call_types"], 1)
+        self.assertEqual(evidence["model_calls"], 3)
+        self.assertEqual(evidence["reported_model_calls"], 2)
+        self.assertEqual(evidence["reported_model_tokens"], 18)
+
+    def test_token_subtotal_preserves_zero_and_withholds_overlapping_reports(self):
+        for calls, count, subtotal, status in (
+            ([("model", None, 0), ("model", None, None)], 1, 0, "available"),
+            ([("model", None, None)], 0, None, "unreported"),
+            ([("model", None, None), ("model", 1, 7)], 1, 7, "available"),
+            ([("model", None, 15), ("model", 1, 15)], 2, None, "overlap"),
+            ([("model", None, 15), ("model", 1, 0)], 2, None, "overlap"),
+            ([("model", None, 7), ("model", None, 7)], 2, 14, "available"),
+            ([("model", 2, 15), ("other", 1, None)], 1, None, "overlap"),
+            ([("model", None, 2**53 - 1), ("model", None, 1)], 2, None, "unknown"),
+            (
+                [("model", None, 15), ("other", 1, None), ("model", 2, 15)],
+                2,
+                None,
+                "overlap",
+            ),
+        ):
+            with self.subTest(calls=calls):
+                snapshot, _ = self.token_trial(calls)
+                evidence = snapshot["token_evidence"]
+                self.assertEqual(evidence["reported_model_calls"], count)
+                self.assertEqual(evidence["reported_model_tokens"], subtotal)
+                self.assertEqual(evidence["subtotal_status"], status)
+
+    def test_fractional_tokens_skip_evidence_without_changing_the_request(self):
+        for calls in (
+            [("model", None, 1.5), ("model", None, None)],
+            [("model", None, 1.5), ("model", None, 2.5)],
+            [("model", None, 15), ("tool", None, 0.5)],
+        ):
+            with self.subTest(calls=calls):
+                tokens = [value for _, _, value in calls]
+                snapshot, prompt = self.token_trial(calls)
+                self.assertEqual([row["tokens"] for row in snapshot["rows"]], tokens)
+                self.assertNotIn("token_evidence", snapshot)
+                self.assertNotIn("token_evidence", prompt)
+
+        snapshot, _ = self.token_trial([("model", None, 0.0), ("model", None, None)])
+        self.assertEqual(snapshot["token_evidence"]["reported_model_tokens"], 0)
+        self.assertEqual(snapshot["token_evidence"]["reported_model_calls"], 1)
+
+    def test_token_evidence_does_not_override_the_model_verdict(self):
+        self.result["metrics"][0]["verdict"] = "bad"
+        snapshot, _ = self.token_trial([("model", None, 0)])
+        self.assertEqual(snapshot["token_evidence"]["reported_model_tokens"], 0)
+        self.result["metrics"][0]["verdict"] = "good"
+        snapshot, _ = self.token_trial([("model", None, 7), ("model", 1, 7)])
+        self.assertEqual(snapshot["token_evidence"]["subtotal_status"], "overlap")
+
+    def test_no_token_evidence_for_samples_or_unrelated_context(self):
+        calls = [("model", None, 15)]
+        for options in (
+            {"total_rows": 101},
+            {"tokens_count": 0},
+            {"question": "Which tool took longest?"},
+            {"history": self.payload["history"]},
+            {"excerpts": {"input": "private excerpt"}},
+        ):
+            with self.subTest(options=options):
+                snapshot, prompt = self.token_trial(calls, **options)
+                self.assertNotIn("token_evidence", snapshot)
+                self.assertNotIn("token_evidence", prompt)
+                self.assertNotIn("private excerpt", prompt)
+        for scope in ("spans", "session", "traces"):
+            snapshot, prompt = self.token_trial([(None, None, 15)], scope=scope)
+            self.assertNotIn("token_evidence", snapshot)
+            self.assertNotIn("token_evidence", prompt)
+
     def test_optional_excerpts_are_data_for_one_question_only(self):
         for excerpts in (
             {"input": "reviewed {{runtime_type}}"},
@@ -352,6 +515,9 @@ class TraceAssistantTests(TestCase):
         row = self.payload["rows"][0]
         for updates in (
             {"space_uuid": "another"},
+            {"token_evidence": {"reported_model_tokens": 123}},
+            {"rows": [{**row, "token_evidence": {}}]},
+            {"rows": [{**row, "cost": 1}]},
             {"api_key": "fixture"},
             {"spec": {"model": "other"}},
             {"scope": "other"},

@@ -483,6 +483,22 @@ samples can include a skill and media index. For session follow-ups, it links
 only consecutive turn numbers actually present. For a follow-up on a single
 trace or call, it resolves a unique prior citation against the current rows.
 These fields are server-derived. The client cannot submit its own indexes.
+
+For a Trace detail question mentioning tokens, Django derives `token_evidence`
+when all loaded spans are present and at least one model call is identified.
+It skips this step for history, excerpts, fractional token counts or a
+mismatch between the summary and the number of rows with token measurements.
+The model should give a recorded model subtotal alongside its reporting
+coverage and explain missing usage separately. An explicit zero counts as
+reported. The subtotal stays null if no model calls report usage, reports
+may overlap or their sum exceeds the safe integer range.
+
+For example, if the only identified model call reports 15 tokens and four
+other rows have no measurements, model coverage is 1/1 and loaded-row
+coverage is 1/5. Reports from other call types count only toward the latter.
+These figures describe submitted rows. Numeric references cannot establish
+unique source IDs, complete trace capture or actual consumption.
+
 Success returns `{code: 0, message: "success", data: {answer, supported}}`.
 `supported` is the model's assessment of evidence sufficiency. The server checks
 numeric citations against submitted rows. It cannot verify the client's snapshot
