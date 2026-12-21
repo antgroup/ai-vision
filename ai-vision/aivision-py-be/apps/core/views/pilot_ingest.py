@@ -22,7 +22,7 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
-from apps.core.models.observation import PilotForwardReceipt, PilotHttpReceipt
+from apps.core.models.observation import PilotForwardReceipt, PilotHttpReceipt, PilotUpgradeReceipt
 from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.services.ingest_token import IngestTokenError, build_ingest_token
 from apps.core.services.key_cache import key_cache
@@ -330,7 +330,8 @@ def _legacy_receipts(events, project, topic):
             seed = [str(project[1]), "topic" if topic else "event", value]
             keys[hashlib.sha256(_json(seed).encode()).hexdigest()] = uid
     states = {}
-    for key, row in active.in_bulk(keys).items():
+    imported = PilotUpgradeReceipt.objects.filter(pk__in=keys).values('record_uid')
+    for key, row in active.exclude(pk__in=imported).in_bulk(keys).items():
         uid = keys[key]
         if states.get(uid) != PilotForwardReceipt.State.SETTLED:
             states[uid] = row.state
@@ -351,6 +352,8 @@ def _claim_events(group, project, app, topic, rejected):
         events.append((uid, digest, entry))
 
     with transaction.atomic():
+        if PilotUpgradeReceipt.objects.filter(disposition="pending").exists():
+            return _Claims(timezone.now(), busy=len(group))
         receipts = PilotHttpReceipt.objects
         existing = set(receipts.filter(pk__in=candidates).values_list("pk", flat=True))
         unmatched = [event for event in events if event[0] not in existing]

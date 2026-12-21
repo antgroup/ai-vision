@@ -89,15 +89,17 @@ While any delivery is unresolved or `evidence_pending` is nonzero, initial reque
 
 #### Upgrading legacy HTTP receipts
 
-Drain old workers and pause exports. From `ai-vision/aivision-py-be`, run `uv run python manage.py migrate core 0060` **before expiry** to snapshot active legacy hashes and states. Do not start workers or roll back the snapshot during reconciliation. Never run old writers alongside upgraded workers. On a new installation or with no active legacy receipts, normal `migrate` needs no input.
+Drain old workers, pause exports and stop legacy cleanup. From `ai-vision/aivision-py-be`, run `uv run python manage.py migrate` **before expiry**. `0060` creates the table and its recorded application time fixes the cutoff. `0061` copies and verifies active hashes and states in a separate transaction. Retry a failed copy with `migrate` without deleting rows, faking migrations or rolling back `0060`. Do not restart old writers. Schema migrations need no export file; Pilot HTTP alone returns retryable 503 while any snapshot row is pending. With no pending rows, skip the import.
 
-For each row of `aivision_pilot_upgrade_receipt`, supply one line in a restricted UTF-8 JSONL file using the original export, agent UUID and canonical Pilot app (after alias resolution). Preserve original object key order at every depth. Use individual ordinary entries, not the batch envelope. Ordinary legacy hashes verify only the event ID, so use trusted original content. Example:
+For each pending row of `aivision_pilot_upgrade_receipt`, supply one line in a restricted UTF-8 JSONL file using the original export, agent UUID and canonical Pilot app (after alias resolution). Preserve original object key order at every depth. Set `kind` to `topic` for standalone objects or `event` for individual entries from a batch, even if they contain a `topic` field. Ordinary legacy hashes verify only the event ID within the agent, so use trusted original content. The explicit app must agree with the entry, not just its shared route. Example:
 
 ```json
-{"agent":"<agent UUID>","app":"codex","entry":{"topic":"usage","event.id":"evt-1","count":1}}
+{"agent":"<agent UUID>","app":"codex","kind":"topic","entry":{"topic":"usage","event.id":"evt-1","count":1}}
 ```
 
-Run `PILOT_UPGRADE_JSONL=/secure/pilot.jsonl uv run python manage.py migrate` through `0062` before resuming traffic. `0061` verifies the old hash against the agent, derives the space from the database and imports canonical HTTP receipts without contacting the Collector. Missing, duplicate, mismatched or conflicting inputs stop the upgrade and roll back the import. Correct the file and retry; expiry does not clear the snapshot. Without reliable originals, keep the upgrade paused and recover them from backups. Do not fake migrations. Remove the sensitive file after success.
+For an original without a usable event ID, never invent one. Keep `entry` untouched and add outer `"disposition":"retire-settled"` for settled deliveries. For in-flight records without IDs, check the original project and Collector history first. Use `verified-delivered` or `verified-missing` only with independent confirmation; leave uncertain cases pending. These decisions remain on the snapshot by original hash and do not create HTTP identities or send anything. Recover confirmed omissions separately with a new valid ID.
+
+Run `uv run python manage.py import_pilot_receipts /secure/pilot.jsonl` before resuming exports. It verifies the old hash against the agent, derives the space from the database and imports canonical HTTP receipts without contacting the Collector. Missing, duplicate, mismatched or conflicting inputs roll back the import. Correct the file and retry; expiry does not clear the snapshot. Recover missing originals from backups. Remove the sensitive file after success.
 
 Settled replays now ignore object order but check content. In-flight imports return `collector_partial_unknown` on replay. Verify the **legacy** record in the original project using the export and collector history, not the new UID, then use `reconcile_pilot_http` as above. Expiry alone does not establish non-delivery.
 

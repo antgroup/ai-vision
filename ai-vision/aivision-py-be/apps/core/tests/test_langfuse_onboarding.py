@@ -35,7 +35,7 @@ from apps.core.models import (
     SpaceKey,
     SpaceObservationProject,
 )
-from apps.core.models.observation import PilotForwardReceipt, PilotHttpReceipt, PilotToolEvidence
+from apps.core.models.observation import PilotForwardReceipt, PilotHttpReceipt, PilotToolEvidence, PilotUpgradeReceipt
 from apps.core.views.pilot_ingest import _claim_events
 from apps.core.services.agent_routing import resolve_space_agent_for_query
 from apps.core.services.credential_service import encrypt_secret
@@ -549,6 +549,88 @@ class PilotIngestFixture:
     CREDENTIAL_ENCRYPTION_KEY=token_hex(32),
 )
 class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
+    @patch('apps.core.views.pilot_ingest.requests.post')
+    def test_shared_project_and_mixed_exports(self, post):
+        post.return_value = SimpleNamespace(status_code=200, content=b'')
+        route, cli = 'antigravity', 'antigravity-cli'
+        self.agent_type.config_guide = {'pilot': {'agent_id': route}}
+        self.agent_type.save(update_fields=['config_guide'])
+        records = []
+
+        def send(payload):
+            return self.client.post('/api/public/pilot/v1/events', payload, format='json',
+                                    HTTP_X_AIVISION_PILOT_ANTIGRAVITY=self.authorization)
+
+        def add(kind, entry, app, **extra):
+            records.append(dict(agent=str(self.agent.uuid), app=app, kind=kind, entry=entry, **extra))
+            value = json.dumps(entry, separators=(',', ':')) if kind == 'topic' else entry['event.id']
+            seed = json.dumps([str(self.agent.uuid), kind, value], separators=(',', ':'))
+            key = hashlib.sha256(seed.encode()).hexdigest()
+            PilotForwardReceipt.objects.create(record_uid=key, state='settled',
+                                               expires_at=timezone.now() + timedelta(hours=1))
+            PilotUpgradeReceipt.objects.create(record_uid=key, state='settled')
+
+        topic = {'topic': 'usage', 'event.id': 'topic', 'gen_ai.agent.type': cli,
+                 'versions': [{'v': 1}], 'model': 'm', 'source': 'a', 'count': 10}
+        add('topic', topic, cli)
+        add('topic', {'topic': 'usage', 'count': 4}, route, disposition='retire-settled')
+        for app in (route, cli):
+            add('event', {'event.id': app, 'gen_ai.agent.type': app, 'topic': 'extra',
+                          'event.name': 'other', 'time_unix_nano': '123456789'}, app)
+
+        def load(items):
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as stream:
+                for item in items:
+                    print(json.dumps(item), file=stream)
+                stream.flush()
+                call_command('import_pilot_receipts', stream.name)
+
+        with self.assertRaisesRegex(CommandError, 'Line 1: Wrong Pilot application'):
+            load([{**records[0], 'app': route}])
+        with self.assertRaisesRegex(CommandError, 'retire-settled'):
+            load([{key: value for key, value in records[1].items() if key != 'disposition'}])
+        load(records)
+        self.assertEqual(send(records[1]['entry']).status_code, 400)
+        topic['event.id'] = topic.pop('event.id')
+        self.assertEqual(send(topic).json(), {'accepted': 1})
+        for record in records[2:]:
+            self.assertEqual(send({'entries': [record['entry']]}).json(), {'accepted': 1})
+        post.assert_not_called()
+        for index, record in enumerate(records[2:], 1):
+            other = cli if record['app'] == route else route
+            payload = {'entries': [{**record['entry'], 'gen_ai.agent.type': other}]}
+            for _ in range(2):
+                self.assertEqual(send(payload).json(), {'accepted': 1})
+            self.assertEqual(post.call_count, index)
+
+    @patch('apps.core.views.pilot_ingest.requests.post')
+    def test_large_snapshot(self, post):
+        self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
+        self.agent_type.save(update_fields=['config_guide'])
+        latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
+        MigrationExecutor(connection).migrate([('core', '0059_powercontext_connection')])
+        rows = []
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as stream:
+            for index in range(2501):
+                entry = {'topic': 'usage', 'event.id': str(index), 'x': index, 'count': 1,
+                         'model': 'local', 'source': 'pilot', 'version': 1}
+                raw = json.dumps(entry, separators=(',', ':'))
+                seed = json.dumps([str(self.agent.uuid), 'topic', raw], separators=(',', ':'))
+                rows.append(PilotForwardReceipt(record_uid=hashlib.sha256(seed.encode()).hexdigest(),
+                                                state='settled', expires_at=timezone.now() + timedelta(hours=1)))
+                print(json.dumps({'agent': str(self.agent.uuid), 'app': 'codex', 'kind': 'topic',
+                                  'entry': entry}), file=stream)
+            stream.flush()
+            PilotForwardReceipt.objects.bulk_create(rows, batch_size=500)
+            MigrationExecutor(connection).migrate(latest)
+            self.assertEqual(dict(PilotUpgradeReceipt.objects.values_list('pk', 'state')),
+                             {row.pk: row.state for row in rows})
+            call_command('import_pilot_receipts', stream.name)
+        self.assertEqual(PilotHttpReceipt.objects.filter(delivered=True).count(), 2501)
+        entry['event.id'] = entry.pop('event.id')
+        self.assertEqual(self._pilot_codex(entry).json(), {'accepted': 1})
+        post.assert_not_called()
+
     @patch("apps.core.views.pilot_ingest.requests.post")
     def test_upgrade_before_first_replay(self, post):
         self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
@@ -561,7 +643,7 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
             entry = {"topic": "usage", "event.id": name, "count": 1}
             if name != "small":
                 entry.update(data=[{"in": 1, "out": 2}], model="local", source="pilot", version=1)
-            records.append({"agent": str(self.agent.uuid), "app": "codex", "entry": entry})
+            records.append({"agent": str(self.agent.uuid), "app": "codex", "kind": "topic", "entry": entry})
             raw = json.dumps(entry, separators=(",", ":"))
             seed = json.dumps([str(self.agent.uuid), "topic", raw], separators=(",", ":"))
             PilotForwardReceipt.objects.create(
@@ -576,21 +658,27 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
                     for item in items:
                         print(json.dumps(item), file=stream)
 
-            with patch.dict(os.environ, PILOT_UPGRADE_JSONL=""):
-                with self.assertRaisesRegex(RuntimeError, "PILOT_UPGRADE_JSONL"):
-                    MigrationExecutor(connection).migrate(latest)
-            PilotForwardReceipt.objects.all().delete()
-            with patch.dict(os.environ, PILOT_UPGRADE_JSONL=path):
-                write_manifest(records[:-1])
-                with self.assertRaisesRegex(RuntimeError, "Incomplete"):
-                    MigrationExecutor(connection).migrate(latest)
-                self.assertFalse(PilotHttpReceipt.objects.exists())
-                wrong = {**records[0], "entry": {**records[0]["entry"], "count": 2}}
-                write_manifest([wrong])
-                with self.assertRaisesRegex(RuntimeError, "Unmatched"):
-                    MigrationExecutor(connection).migrate(latest)
-                write_manifest(records)
+            def interrupt(execute, sql, params, many, context):
+                if sql.startswith('INSERT INTO aivision_pilot_upgrade_receipt'):
+                    raise OperationalError('interrupted')
+                return execute(sql, params, many, context)
+
+            with connection.execute_wrapper(interrupt), self.assertRaisesRegex(OperationalError, 'interrupted'):
                 MigrationExecutor(connection).migrate(latest)
+            MigrationExecutor(connection).migrate(latest)
+            self.assertEqual(PilotUpgradeReceipt.objects.count(), len(records))
+            self.assertEqual(self._pilot_codex(records[0]['entry']).status_code, 503)
+            PilotForwardReceipt.objects.all().delete()
+            write_manifest(records[:-1])
+            with self.assertRaisesRegex(CommandError, "Incomplete"):
+                call_command('import_pilot_receipts', path)
+            self.assertFalse(PilotHttpReceipt.objects.exists())
+            wrong = {**records[0], "entry": {**records[0]["entry"], "count": 2}}
+            write_manifest([wrong])
+            with self.assertRaisesRegex(CommandError, "Unmatched"):
+                call_command('import_pilot_receipts', path)
+            write_manifest(records)
+            call_command('import_pilot_receipts', path)
 
         for record in records:
             original = record["entry"]

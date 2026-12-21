@@ -28,6 +28,15 @@ class PilotToolEvidence(models.Model):
         db_table = "aivision_pilot_tool_evidence"
 
 
+class PilotUpgradeReceipt(models.Model):
+    record_uid = models.CharField(primary_key=True, max_length=64)
+    state = models.CharField(max_length=16)
+    disposition = models.CharField(max_length=32, default="pending", db_index=True)
+
+    class Meta:
+        db_table = "aivision_pilot_upgrade_receipt"
+
+
 class PilotForwardReceipt(models.Model):
     class State(models.TextChoices):
         IN_FLIGHT = "inflight", "In flight"
