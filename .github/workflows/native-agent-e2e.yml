@@ -141,6 +141,16 @@ jobs:
           }
           result=0
           codex_manifest=ai-vision/agent-plugins/codex/cdxhooks/Cargo.toml
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # The first benchmark follows a cold link. Finish build writeback
+            # before the hook synchronizes its own state and durable queue.
+            cargo test --locked --manifest-path "$codex_manifest" --no-default-features --features common \
+              --jobs 2 --test async_parent_integration --no-run
+            target_dir="${CARGO_TARGET_DIR:-${codex_manifest%/*}/target}"
+            if [[ -r /proc/meminfo ]]; then grep -E '^(Dirty|Writeback):' /proc/meminfo; fi
+            time timeout 60s sync -f "$target_dir"
+            if [[ -r /proc/meminfo ]]; then grep -E '^(Dirty|Writeback):' /proc/meminfo; fi
+          fi
           benchmark "$codex_manifest" async_parent_integration \
             pretool_parent_timing_p95_stays_within_budget || result=$?
           AIVISION_WINDOWS_HOOK_P95_REPORT_ONLY=false benchmark "$codex_manifest" async_parent_integration \
