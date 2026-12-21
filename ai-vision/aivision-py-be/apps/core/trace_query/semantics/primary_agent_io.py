@@ -48,6 +48,11 @@ _LANGCHAIN_ROLES = {
 _PRIVATE_TEXT = re.compile(r"\[(?:REDACTED|FILTERED|MASKED)[^\]]*\]", re.IGNORECASE)
 
 
+def is_redaction_marker(value):
+    """Identify an entire field replaced by a telemetry privacy marker."""
+    return isinstance(value, str) and _PRIVATE_TEXT.fullmatch(value.strip()) is not None
+
+
 def _decode_json(value):
     if isinstance(value, str):
         text = value.strip()

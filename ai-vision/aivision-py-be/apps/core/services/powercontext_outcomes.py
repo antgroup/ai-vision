@@ -18,6 +18,7 @@ from apps.core.trace_query.langfuse.native import NativeLangfuseService
 from apps.core.trace_query.native_query import root_status_and_error_marker
 from apps.core.trace_query.semantics.primary_agent_io import (
     final_assistant_text,
+    is_redaction_marker,
     user_turns,
     visible_message_text,
 )
@@ -252,13 +253,14 @@ def is_message_envelope(value):
 
 
 def _clean_text(text):
-    """Filter thinking tags without interpreting literal text as another message."""
-    return re.sub(
+    """Filter thinking tags and placeholders without reinterpreting literal JSON."""
+    text = re.sub(
         r"<think(?:ing)?\b[^>]*>.*?(?:</think(?:ing)?>|$)",
         "",
         text,
         flags=re.IGNORECASE | re.DOTALL,
     ).strip()
+    return "" if is_redaction_marker(text) else text
 
 
 def visible_text(value, role=None):
@@ -339,6 +341,9 @@ class _QuestionHistory:
 
 def _question_history(value, *, from_output=False):
     """Only explicit user messages in an output are evidence of its turn."""
+    if not from_output and is_redaction_marker(value):
+        # An explicitly hidden input owns the turn even when a model has text.
+        return _QuestionHistory(("",), None)
     questions = []
     ids = []
     for item in user_turns(value):

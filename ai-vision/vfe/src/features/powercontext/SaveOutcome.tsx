@@ -25,6 +25,17 @@ import {
   type Preview,
 } from "./api"
 
+function writeDialogProps(pending: boolean) {
+  function preventDismiss(event: Event) {
+    if (pending) event.preventDefault()
+  }
+  return {
+    showCloseButton: !pending,
+    onEscapeKeyDown: preventDismiss,
+    onInteractOutside: preventDismiss,
+  }
+}
+
 export function SaveOutcome({
   space,
   agent,
@@ -148,6 +159,7 @@ function SaveDialog({
   return (
     <DialogContent
       size={data ? "detail" : "form"}
+      {...writeDialogProps(submit.isPending)}
       className="flex flex-col gap-4 [overflow-wrap:anywhere]"
     >
       <DialogHeader className="shrink-0 pr-10">
@@ -293,13 +305,7 @@ function FirstBindingDialog({
   return (
     <DialogContent
       size="form"
-      showCloseButton={!busy}
-      onEscapeKeyDown={(event) => {
-        if (busy) event.preventDefault()
-      }}
-      onInteractOutside={(event) => {
-        if (busy) event.preventDefault()
-      }}
+      {...writeDialogProps(busy)}
       className="flex flex-col [overflow-wrap:anywhere]"
     >
       <DialogHeader className="shrink-0 pr-10">

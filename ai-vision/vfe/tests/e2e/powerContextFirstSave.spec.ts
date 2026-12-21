@@ -22,6 +22,7 @@ async function openFirstBinding(page: Page, admin: boolean) {
     sourceId: "bound-source",
     previewFailed: false,
     timeout: false,
+    submitResponse: Promise.resolve(),
     submissions: [] as string[],
     bindings: [] as string[],
   }
@@ -74,9 +75,10 @@ async function openFirstBinding(page: Page, admin: boolean) {
       },
     })
   })
-  await page.route(base + "/traces/labs-trace/submit", (route) => {
+  await page.route(base + "/traces/labs-trace/submit", async (route) => {
     const { source_id } = route.request().postDataJSON()
     state.submissions.push(source_id)
+    await state.submitResponse
     if (state.timeout) return route.abort("timedout")
     if (source_id !== state.sourceId)
       return route.fulfill({
@@ -229,6 +231,46 @@ test("a stale submission requires a fresh preview showing the new target and rep
   await expect(dialog).toHaveAccessibleName(label("submitted"))
   expect(state.submissions).toEqual(["bound-source", "changed-source"])
 })
+
+for (const result of ["success", "timeout"]) {
+  test(`a pending submission keeps the dialog open until ${result}`, async ({
+    page,
+  }) => {
+    const { state, dialog, bind, confirm, cancel, save, expectPreview } =
+      await openFirstBinding(page, false)
+    await bind.click()
+    await expectPreview("scp_new")
+    const close = dialog.getByRole("button", { name: "Close", exact: true })
+    await expect(close).toBeVisible()
+    const response = Promise.withResolvers<void>()
+    state.submitResponse = response.promise
+    state.timeout = result === "timeout"
+    try {
+      await confirm.click()
+      await expect.poll(() => state.submissions).toEqual(["bound-source"])
+      await expect(confirm).toBeDisabled()
+      await expect(cancel).toBeDisabled()
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveAccessibleName(label("preview"))
+      await expect(close).toBeHidden()
+      await page.mouse.click(5, 5)
+      await expect(dialog).toHaveAccessibleName(label("preview"))
+    } finally {
+      response.resolve()
+    }
+    if (state.timeout) {
+      await expect(dialog.getByRole("alert")).toBeVisible()
+      await expect(confirm).toBeEnabled()
+      await page.keyboard.press("Escape")
+    } else {
+      await expect(dialog).toHaveAccessibleName(label("submitted"))
+      await expect(dialog.getByText(state.sourceId)).toBeVisible()
+      await close.click()
+    }
+    await expect(save).toBeFocused()
+    expect(state.submissions).toEqual(["bound-source"])
+  })
+}
 
 test("a transient timeout allows an identical retry without a refresh", async ({
   page,

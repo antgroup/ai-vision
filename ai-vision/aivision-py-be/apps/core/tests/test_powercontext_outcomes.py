@@ -225,6 +225,15 @@ class OutcomeTests(TestCase):
         }
         return {"spans": [span("chat", attributes=attributes)]}
 
+    def assert_missing_question(self, tree):
+        for action, body in (("preview", {}), ("submit", {"source_id": "old"})):
+            with self.subTest(action=action), self.mock_trace_reads(tree) as remote:
+                result = self.client.post(
+                    self.action + "/" + action, body, format="json"
+                )
+                self.assertEqual(result.status_code, 422, result.data)
+                remote.assert_not_called()
+
     def test_latest_user_turn_without_text_blocks_preview_and_submit(self):
         history = [message("user", "Closing time?"), message("assistant", "At 5.")]
         image = {
@@ -237,22 +246,44 @@ class OutcomeTests(TestCase):
             message("user", "[REDACTED]"),
             message("user", text="[MASKED]"),
         ):
-            tree = self.chat_tree([*history, latest], reply)
-            for action, body in (("preview", {}), ("submit", {"source_id": "old"})):
-                with (
-                    self.subTest(latest=latest, action=action),
-                    self.mock_trace_reads(tree) as remote,
-                ):
-                    result = self.client.post(
-                        self.action + "/" + action, body, format="json"
-                    )
-                    self.assertEqual(result.status_code, 422, result.data)
-                    remote.assert_not_called()
+            with self.subTest(latest=latest):
+                self.assert_missing_question(self.chat_tree([*history, latest], reply))
 
         caption = "What is in this picture?"
         parts = [image, {"type": "text", "text": caption}]
         tree = self.chat_tree([*history, message("user", parts)], reply)
         self.assert_exported_turn(tree, caption, reply)
+
+    def test_whole_field_redactions_in_preview_and_submit(self):
+        for marker in (
+            "[REDACTED]",
+            "[FILTERED]",
+            "[MASKED]",
+            "  [filtered: private]  ",
+        ):
+            with self.subTest(marker=marker):
+                tree = self.chat_tree(marker, "At 5.")
+                self.assert_missing_question(tree)
+                attrs = tree["spans"][0]["attributes"]
+                attrs["gen_ai.output.messages"] = marker
+                self.assert_missing_question(tree)
+                attrs["gen_ai.input.messages"] = "When?"
+                self.assert_exported_turn(tree, "When?", "No final reply recorded.")
+
+    def test_redacted_root_does_not_fall_back_to_a_model_turn(self):
+        root = span("root", attributes={"input.value": "[MASKED]"})
+        model = self.chat_tree([message("user", "When?")], "At 5.")["spans"][0]
+        model["parent_span_id"] = "root"
+        tree = {"spans": [root, model]}
+        self.assert_missing_question(tree)
+        root["attributes"].update({"input.value": "When?", "output.value": "[MASKED]"})
+        self.assert_exported_turn(tree, "When?", "No final reply recorded.")
+
+    def test_plain_text_can_discuss_a_redaction_marker(self):
+        question = "What does [MASKED] mean?"
+        self.assert_exported_turn(
+            self.chat_tree(question, "Hidden."), question, "Hidden."
+        )
 
     def test_hidden_turn_cannot_borrow_a_model_question_or_match_by_id(self):
         hidden = message("user", "[REDACTED]", id="request-1")
