@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.core.models import Agent
 from apps.core.models.observation import PilotHttpReceipt, PilotUpgradeReceipt
@@ -68,9 +69,18 @@ def verify_record(item, number, groups, seen):
 
 
 def resolve_http(row, originals, lines):
-    if row.attempt or row.lease_until or row.partial_unknown or row.delivered == row.permanently_rejected:
+    if row.attempt or row.partial_unknown:
+        if row.attempt and row.lease_until and row.lease_until <= timezone.now():
+            raise CommandError(f'Lines {lines}: verify expired HTTP attempt before reconciliation: '
+                               f'uid={row.uid} attempt={row.attempt}')
         raise CommandError(f'Lines {lines}: reconcile unresolved HTTP receipt first')
-    state = 'delivered' if row.delivered else 'rejected'
+    if row.lease_until is not None and row.lease_until <= timezone.now() and not (
+            row.delivered or row.permanently_rejected):
+        state = 'retryable'
+    elif row.lease_until is None and row.delivered != row.permanently_rejected:
+        state = 'delivered' if row.delivered else 'rejected'
+    else:
+        raise CommandError(f'Lines {lines}: active lease or invalid HTTP receipt state')
     expected = {'digest': row.digest, 'state': state}
     decisions = [record.http for record in originals if record.http is not None]
     selected = [record for record in originals if record.retain]
@@ -83,6 +93,8 @@ def resolve_http(row, originals, lines):
     if len(selected) != int(not keep_http):
         raise CommandError(f'Lines {lines}: retain exactly one side')
     if keep_http:
+        if state == 'retryable':
+            raise CommandError(f'Lines {lines}: retryable HTTP receipt requires verified legacy delivery')
         if row.permanently_rejected and any(record.digest == row.digest and record.outcome == 'verified-delivered'
                                             for record in originals):
             raise CommandError(f'Lines {lines}: cannot reject verified delivered content')
@@ -96,7 +108,8 @@ def resolve_http(row, originals, lines):
             row.digest = chosen.digest
             row.delivered = True
             row.permanently_rejected = False
-            row.save(update_fields=['digest', 'delivered', 'permanently_rejected'])
+            row.lease_until = None
+            row.save(update_fields=['digest', 'delivered', 'permanently_rejected', 'lease_until'])
     for record in originals:
         record.legacy.disposition = ('retained-' if record.retain else 'excluded-') + record.outcome
         record.legacy.http_decision = json.dumps(dict(decision, uid=row.uid, legacy_digest=record.digest))
