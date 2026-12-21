@@ -172,3 +172,86 @@ class DiagnosisInputPurposeTests(TestCase):
                     self.assertEqual(response.data["data"]["meta"]["totalItems"], 1)
                 else:
                     self.assertEqual(response.data["code"], 3027)
+
+
+class DiagnosisStorageTests(TestCase):
+    def setUp(self):
+        from django.test import override_settings
+
+        self.enterContext(
+            override_settings(
+                AIVISION_DIAGNOSIS_STORAGE_MODE="split",
+                AIVISION_DIAGNOSIS_STORAGE_KEY="synthetic-key",
+                SIGNOZ_INTERNAL_URL="http://internal/",
+                AIVISION_SIGNOZ_QUERY_ENDPOINT="http://internal",
+                SIGNOZ_SPANS_TABLE="signoz_traces",
+            )
+        )
+
+    @patch("apps.core.trace_query.diagnosis_storage.httpx.get")
+    def test_fail_closed_at_startup(self, get):
+        from django.core.exceptions import ImproperlyConfigured
+        from django.test import override_settings
+
+        from apps.core.trace_query.diagnosis_storage import verify_diagnosis_storage
+
+        descriptor = {
+            "schema_version": 1,
+            "installation_id": "f" * 32,
+            "mode": "split",
+            "prefix": "signoz",
+            "business_table": "signoz_traces",
+            "result_table": "signoz_diagnosis_outputs",
+        }
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = descriptor
+        verify_diagnosis_storage()
+        get.assert_called_once_with(
+            "http://internal/v1/diagnosis-storage",
+            headers={"X-AIVision-Diagnosis-Storage-Key": "synthetic-key"},
+            timeout=2,
+            follow_redirects=False,
+            trust_env=False,
+        )
+        for change in (
+            {"mode": "legacy"},
+            {"installation_id": ""},
+            {"schema_version": True},
+            {"result_table": "signoz_traces"},
+            {"prefix": "other"},
+        ):
+            get.return_value.json.return_value = {**descriptor, **change}
+            with self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+        get.return_value.status_code = 302
+        with self.assertRaises(ImproperlyConfigured):
+            verify_diagnosis_storage()
+        get.reset_mock()
+        with override_settings(AIVISION_SIGNOZ_QUERY_ENDPOINT="http://other"):
+            with self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+        with override_settings(AIVISION_DIAGNOSIS_STORAGE_KEY=""):
+            with self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+            with override_settings(AIVISION_DIAGNOSIS_STORAGE_MODE="legacy"):
+                verify_diagnosis_storage()
+        get.assert_not_called()
+
+    @patch("apps.core.trace_query.routing.resolve_signoz_runtime_config")
+    @patch.object(SignozTraceProvider, "collect_traces")
+    def test_only_verified_native_source_accepts_same_shape_business_trace(
+        self, collect, config
+    ):
+        collect.return_value = {
+            "data": [output(1)],
+            "meta": {"complete": True, "totalItems": 1},
+        }
+        for endpoint, count in (("http://internal/", 1), ("http://other", 0)):
+            config.return_value = {"endpoint": endpoint}
+            query = TraceListQuery(
+                SimpleNamespace(uuid="space", type=2),
+                None,
+                {"purpose": "diagnosis_input"},
+            )
+            result = SignozTraceProvider().query_traces(query)
+            self.assertEqual(len(result["data"]), count)

@@ -167,6 +167,9 @@ AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS = env.list(
 # registration identity from the blueprint. These are deployment-internal
 # coordinates, never user-facing credentials, and never leave the backend.
 SIGNOZ_INTERNAL_URL = env("SIGNOZ_INTERNAL_URL", default="")
+AIVISION_DIAGNOSIS_STORAGE_MODE = env("AIVISION_DIAGNOSIS_STORAGE_MODE", default="legacy")
+AIVISION_DIAGNOSIS_STORAGE_KEY = env("AIVISION_DIAGNOSIS_STORAGE_KEY", default="")
+SIGNOZ_SPANS_TABLE = env("SIGNOZ_SPANS_TABLE", default="signoz_traces")
 SIGNOZ_TRACE_DELETION_KEY = env("SIGNOZ_TRACE_DELETION_KEY", default="")
 SIGNOZ_ROOT_EMAIL = env("SIGNOZ_ROOT_EMAIL", default="")
 SIGNOZ_ROOT_ORG_NAME = env("SIGNOZ_ROOT_ORG_NAME", default="AI Vision")

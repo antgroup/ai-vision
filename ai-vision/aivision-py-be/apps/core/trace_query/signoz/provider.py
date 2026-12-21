@@ -865,7 +865,8 @@ class SignozTraceProvider:
             return snapshot
         prices = get_space_model_prices(query.space)
         result = self.collect_traces(BaseTraceQuery(query.space, query.user, params), _prices=prices)
-        if query.query_params.get("purpose") == "diagnosis_input":
+        from apps.core.trace_query.diagnosis_storage import is_split_source
+        if query.query_params.get("purpose") == "diagnosis_input" and not is_split_source(query):
             from apps.core.trace_query.diagnosis_input import is_internal_output_trace
             result = {**result, "data": [detail for detail in result["data"]
                                        if not is_internal_output_trace(detail.get("spans", []))]}

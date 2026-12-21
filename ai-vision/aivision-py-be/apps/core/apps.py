@@ -13,3 +13,7 @@ class CoreConfig(AppConfig):
         from .cache import connect_cache_signals
 
         connect_cache_signals()
+
+        from .trace_query.diagnosis_storage import verify_diagnosis_storage
+
+        verify_diagnosis_storage()
