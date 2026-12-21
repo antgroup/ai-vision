@@ -105,6 +105,13 @@ Settled replays now ignore object order but check content. In-flight imports ret
 
 **Colliding legacy identities.** The importer reports the conflicting manifest line numbers. Preserve each original and verify every hash against project and Collector evidence; `settled` alone is not proof of delivery. For identical content with any in-flight row, or for different content sharing a UID, add outer `"disposition":"verified-delivered"` or `"disposition":"verified-missing"` to **every** line in the group. Leave uncertain groups pending. For different content only, also set `"retain":true` on exactly one original to choose the comparison baseline. The snapshot records each outcome and retained/excluded role. Excluded content conflicts on replay; recover confirmed omissions under fresh IDs. Identical all-settled originals need no overrides and share one replay guard.
 
+**Existing 0059 HTTP receipt.** Apply `0062` before importing. If a conflict reports an HTTP digest and state, verify both sides against the project and Collector records. Do not add an extra line for the HTTP receipt. Add a verified `disposition` to every legacy line for that UID and an `existing_http` object to exactly one of them, outside `entry`. Substitute the reported digest after verification:
+
+- For a rejected replay of a confirmed delivery, use `"existing_http":{"digest":"<digest>","state":"rejected","retain":"legacy"}`. Set `"retain":true` on the selected `"disposition":"verified-delivered"` legacy line.
+- If different content was delivered twice under one ID, use `"existing_http":{"digest":"<digest>","state":"delivered","retain":"http"}` with no legacy `retain` flags to keep the HTTP version. To keep the legacy version instead, change the nested `retain` to `"legacy"` and mark one verified delivery as above.
+
+Retry the complete manifest while writers remain stopped. The importer locks the HTTP row and validates its digest and state. Stale or incomplete choices roll back. Reconcile unresolved attempts first. The snapshot stores the old HTTP digest, state, UID, decision and legacy digest in `http_decision` alongside the legacy disposition. A different digest still conflicts on replay.
+
 The importer never sends. If no verified delivery matches the retained content, replay returns an unresolved attempt; use the reconciliation procedure above before any resend. Evidence for a different digest does not confirm the retained content.
 
 ### Deletion and deployment

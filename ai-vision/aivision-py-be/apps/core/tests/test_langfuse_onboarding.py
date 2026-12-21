@@ -550,6 +550,70 @@ class PilotIngestFixture:
 )
 class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
     @patch('apps.core.views.pilot_ingest.requests.post')
+    def test_resolve_existing_http_receipts(self, post):
+        self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
+        self.agent_type.save(update_fields=['config_guide'])
+        records, retained, excluded = [], [], []
+        for event_id in ('rejected', 'keep-http', 'keep-legacy'):
+            topic = {'topic': 'usage', 'event.id': event_id, 'x': 2, 'count': 1,
+                     'model': 'local', 'source': 'pilot', 'version': 1}
+            rejected = event_id == 'rejected'
+            if rejected:
+                payload = topic.copy()
+                payload['event.id'] = payload.pop('event.id')
+            else:
+                payload = {'entries': [{'event.id': event_id, 'gen_ai.agent.type': 'codex',
+                                        'event.name': 'agent.input', 'time_unix_nano': '123456789'}]}
+            post.return_value = SimpleNamespace(status_code=400 if rejected else 200, content=b'')
+            self._pilot_codex(payload)
+            row = PilotHttpReceipt.objects.exclude(pk__in=[item['uid'] for item in records]).get()
+            self.assertEqual(row.permanently_rejected, rejected)
+            keep = event_id == 'keep-http'
+            retained.append(payload if keep else topic)
+            excluded.append(topic if keep else {**topic, 'x': 3} if rejected else payload)
+            decision = dict(digest=row.digest, state='rejected' if rejected else 'delivered',
+                            retain='http' if keep else 'legacy')
+            record = dict(agent=str(self.agent.uuid), kind='topic', app='codex', entry=topic,
+                          disposition='verified-delivered', existing_http=decision, uid=row.uid)
+            if not keep:
+                record['retain'] = True
+            records.append(record)
+        self.assertEqual(post.call_count, 3)
+        post.reset_mock()
+        for record in records:
+            value = json.dumps(record['entry'], separators=(',', ':'))
+            seed = json.dumps([record['agent'], 'topic', value], separators=(',', ':'))
+            PilotUpgradeReceipt.objects.create(record_uid=hashlib.sha256(seed.encode()).hexdigest(), state='settled')
+            record.pop('uid')
+
+        def load():
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as stream:
+                for record in records:
+                    print(json.dumps(record), file=stream)
+                stream.flush()
+                call_command('import_pilot_receipts', stream.name)
+
+        decision = records[-1].pop('existing_http')
+        with self.assertRaises(CommandError):
+            load()
+        records[-1]['existing_http'] = dict(decision, digest='stale')
+        with self.assertRaises(CommandError):
+            load()
+        self.assertEqual(PilotUpgradeReceipt.objects.filter(disposition='pending').count(), 3)
+        self.assertEqual(PilotHttpReceipt.objects.filter(permanently_rejected=True).count(), 1)
+        records[-1]['existing_http'] = decision
+        load()
+        self.assertFalse(PilotUpgradeReceipt.objects.filter(disposition='pending').exists())
+        self.assertCountEqual([json.loads(row.http_decision)['digest'] for row in PilotUpgradeReceipt.objects.all()],
+                              [record['existing_http']['digest'] for record in records])
+        for payload in retained:
+            self.assertEqual(self._pilot_codex(payload).json(), {'accepted': 1})
+        for payload in excluded:
+            self.assertEqual(self._pilot_codex(payload).json()['rejected'][0]['reason'], 'event_id_conflict')
+        post.assert_not_called()
+        self.check_other_space(post, topic)
+
+    @patch('apps.core.views.pilot_ingest.requests.post')
     def test_resolve_colliding_legacy_receipts(self, post):
         self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
         self.agent_type.save(update_fields=['config_guide'])
@@ -597,6 +661,9 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
         for payload in ({'entries': [ordinary]}, {**topic, 'x': 3}):
             self.assertEqual(self._pilot_codex(payload).json()['rejected'][0]['reason'], 'event_id_conflict')
         post.assert_not_called()
+        self.check_other_space(post, topic)
+
+    def check_other_space(self, post, topic):
         space = Space.objects.create(name='Other', type=2, scope=1, creator=self.user, status=1)
         agent = create_test_agent(space=space, agent_type=self.agent_type, agent_product='langfuse',
                                   name='Other', custom_name='Other', status=2)

@@ -20,6 +20,7 @@ class Original:
     outcome: str | None
     retain: bool
     line: int
+    http: dict | None
 
 
 def verify_record(item, number, groups, seen):
@@ -42,9 +43,12 @@ def verify_record(item, number, groups, seen):
     if not app or app != item['app'] or (app != route and _PILOT_SHARED_PROJECTS.get(app) != route):
         raise ValueError('Wrong Pilot application')
     settled = legacy.state == 'settled'
+    http = item.get('existing_http')
+    if 'existing_http' in item and not isinstance(http, dict):
+        raise ValueError('Invalid existing_http decision')
     if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 255:
         allowed = ('retire-settled',) if settled else ('verified-delivered', 'verified-missing')
-        if 'retain' in item or item.get('disposition') not in allowed:
+        if http is not None or 'retain' in item or item.get('disposition') not in allowed:
             raise ValueError('Unrepresentable identity; require ' + ' or '.join(allowed))
         legacy.disposition = item['disposition']
     else:
@@ -58,13 +62,53 @@ def verify_record(item, number, groups, seen):
             entry.pop('observed_time_unix_nano', None)
         canonical = json.dumps([topic, entry], sort_keys=True, separators=(',', ':'), allow_nan=False)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
-        groups[uid].append(Original(legacy, digest, item.get('disposition'), 'retain' in item, number))
+        groups[uid].append(Original(legacy, digest, item.get('disposition'), 'retain' in item, number, http))
         return
     legacy.save(update_fields=['disposition'])
 
 
+def resolve_http(row, originals, lines):
+    if row.attempt or row.lease_until or row.partial_unknown or row.delivered == row.permanently_rejected:
+        raise CommandError(f'Lines {lines}: reconcile unresolved HTTP receipt first')
+    state = 'delivered' if row.delivered else 'rejected'
+    expected = {'digest': row.digest, 'state': state}
+    decisions = [record.http for record in originals if record.http is not None]
+    selected = [record for record in originals if record.retain]
+    if (len(decisions) != 1 or decisions[0] not in [dict(expected, retain=role) for role in ('http', 'legacy')]
+            or not all(record.outcome for record in originals)):
+        raise CommandError(f'Lines {lines}: conflicting existing HTTP receipt {row.digest} ({state}); '
+                           'verify each original and supply one existing_http decision')
+    decision = decisions[0]
+    keep_http = decision['retain'] == 'http'
+    if len(selected) != int(not keep_http):
+        raise CommandError(f'Lines {lines}: retain exactly one side')
+    if keep_http:
+        if row.permanently_rejected and any(record.digest == row.digest and record.outcome == 'verified-delivered'
+                                            for record in originals):
+            raise CommandError(f'Lines {lines}: cannot reject verified delivered content')
+    else:
+        chosen = selected[0]
+        if chosen.outcome != 'verified-delivered':
+            raise CommandError(f'Lines {lines}: retain verified-delivered legacy content only')
+        if row.digest != chosen.digest or not row.delivered:
+            row.digest = chosen.digest
+            row.delivered = True
+            row.permanently_rejected = row.evidence_pending = False
+            row.save(update_fields=['digest', 'delivered', 'permanently_rejected', 'evidence_pending'])
+    for record in originals:
+        record.legacy.disposition = ('retained-' if record.retain else 'excluded-') + record.outcome
+        record.legacy.http_decision = json.dumps(dict(decision, uid=row.uid, legacy_digest=record.digest))
+        record.legacy.save(update_fields=['disposition', 'http_decision'])
+
+
 def import_group(uid, originals):
     lines = ', '.join(str(record.line) for record in originals)
+    receipts = PilotHttpReceipt.objects.select_for_update()
+    row = receipts.filter(pk=uid).first()
+    if any(record.http is not None for record in originals):
+        if not row:
+            raise CommandError(f'Lines {lines}: missing existing HTTP receipt')
+        return resolve_http(row, originals, lines)
     different = len({record.digest for record in originals}) > 1
     settled = all(record.legacy.state == 'settled' for record in originals)
     selected = [record for record in originals if record.retain]
@@ -77,12 +121,11 @@ def import_group(uid, originals):
         settled = any(record.outcome == 'verified-delivered' and record.digest == (selected or originals)[0].digest
                       for record in originals)
     digest = (selected or originals)[0].digest
-    row, created = PilotHttpReceipt.objects.get_or_create(uid=uid, defaults={
-        'digest': digest, 'delivered': settled, 'partial_unknown': not settled,
-        'attempt': None if settled else uuid4(),
-    })
-    if not created and (row.digest != digest or row.delivered != settled or row.partial_unknown == settled):
-        raise CommandError(f'Lines {lines}: conflicting existing HTTP receipt')
+    if row is None:
+        PilotHttpReceipt.objects.create(uid=uid, digest=digest, delivered=settled,
+                                        partial_unknown=not settled, attempt=None if settled else uuid4())
+    elif row.digest != digest or row.delivered != settled or row.partial_unknown == settled:
+        return resolve_http(row, originals, lines)
     for record in originals:
         role = ('retained-' if record.retain else 'excluded-') if different else ''
         record.legacy.disposition = role + (record.outcome or 'imported')

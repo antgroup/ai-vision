@@ -29,6 +29,7 @@ class PilotToolEvidence(models.Model):
 
 
 class PilotUpgradeReceipt(models.Model):
+    http_decision = models.TextField(null=True)
     record_uid = models.CharField(primary_key=True, max_length=64)
     state = models.CharField(max_length=16)
     disposition = models.CharField(max_length=32, default="pending", db_index=True)
