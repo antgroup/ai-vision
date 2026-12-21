@@ -22,7 +22,6 @@ import { RelayOnboardingPage } from "@/pages/RelayOnboardingPage"
 import SettingsPage from "@/pages/settings/SettingsPage"
 import ModelConnectionsPage from "@/pages/ModelConnectionsPage"
 import SandboxConnectionsPage from "@/pages/SandboxConnectionsPage"
-import PowerContextPage from "@/pages/PowerContextPage"
 import PluginsPage, {
   SandboxPluginPage,
   OpenShellPluginPage,
@@ -44,6 +43,7 @@ import { JobPage } from "@/pages/diagnose/JobPage"
 import { McpPage } from "@/labs/mcp/McpPage"
 import AboutPage from "@/pages/about/AboutPage"
 import { MemoryPage } from "@/labs/memory/MemoryPage"
+import { powerContextUrl } from "@/labs/memory/memoryNavigation"
 import { SkillPage } from "@/labs/skill/SkillPage"
 import { TraceComparePage } from "@/pages/traces-otel/TraceComparePage"
 import { MemoryObservabilityDesignPage } from "@/pages/design/MemoryObservabilityDesignPage"
@@ -54,7 +54,18 @@ function RootRedirect() {
   return <Navigate to={`/dashboard${location.search}`} replace />
 }
 
+// Redirect before AgentProvider normalizes query parameters on non-Agent routes.
+// eslint-disable-next-line react-refresh/only-export-components
+function PowerContextRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={powerContextUrl(search)} replace />
+}
+
 const routes: RouteObject[] = [
+  {
+    path: "/powercontext",
+    element: <PowerContextRedirect />,
+  },
   {
     path: "/about",
     element: (
@@ -190,7 +201,6 @@ const routes: RouteObject[] = [
         path: "model-connections",
         element: <ModelConnectionsPage />,
       },
-      { path: "powercontext", element: <PowerContextPage /> },
       {
         path: "plugins",
         element: <PluginsPage />,

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { isServiceIdentityAgent, useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
+import { powerContextUrl } from "@/labs/memory/memoryNavigation"
 import { ApiBusinessError } from "@/lib/api"
 import {
   Dialog,
@@ -187,7 +188,12 @@ function SaveDialog({
             canBind && (
               <Link
                 className="underline"
-                to={`/powercontext?spaceId=${space}&agent_uuid=${agent}`}
+                to={powerContextUrl(
+                  new URLSearchParams({
+                    spaceId: space,
+                    agent_uuid: agent,
+                  }).toString()
+                )}
               >
                 {t("pcOutcome.settings")}
               </Link>

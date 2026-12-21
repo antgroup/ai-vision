@@ -90,6 +90,7 @@ import {
   modelConnectionsPath,
 } from "@/features/model-connections/navigation"
 import { isPluginsPath, pluginsPath } from "@/features/plugins/navigation"
+import { isPowerContextView } from "@/labs/memory/memoryNavigation"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
 import { useTheme } from "./theme-provider"
 import { AppLogo } from "@/components/layout/AppLogo"
@@ -138,7 +139,6 @@ const integrationItems: {
 }[] = [
   { to: "/access", labelKey: "nav.access", icon: Store },
   { to: "/model-connections", labelKey: "nav.modelConnections", icon: Network },
-  { to: "/powercontext", labelKey: "pcOutcome.nav", icon: Database },
   { to: "/plugins", labelKey: "nav.plugins", icon: Puzzle },
   {
     to: "/model-pricing",
@@ -541,6 +541,7 @@ export function AppShell() {
     location.pathname === "/access/relay-onboarding" ||
     location.pathname === "/settings" ||
     isPricingPage ||
+    isPowerContextView(location) ||
     location.pathname === "/sandbox-connections" ||
     isPluginsPath(location.pathname) ||
     isModelConnectionsPath(location.pathname)

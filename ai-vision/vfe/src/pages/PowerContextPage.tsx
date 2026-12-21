@@ -27,6 +27,7 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { ApiBusinessError } from "@/lib/api"
+import { powerContextAccess } from "@/labs/memory/memoryNavigation"
 import { useSpace } from "@/contexts/SpaceContext"
 import { isServiceIdentityAgent, useAgent } from "@/contexts/AgentContext"
 import { Button } from "@/components/ui/button"
@@ -67,25 +68,13 @@ import { SavedTraces } from "@/features/powercontext/SavedTraces"
 export default function PowerContextPage() {
   const { t } = useTranslation()
   const { currentSpace } = useSpace()
-  const canManage = currentSpace?.permissions.includes("space.settings.manage")
-  const canView = currentSpace?.permissions.includes(
-    "telemetry.trace.read_sensitive"
-  )
-  return (
-    <section className="mx-auto w-full max-w-[100rem] min-w-0 space-y-7 px-4 py-7 sm:px-8 sm:py-8">
-      <h1 className="text-2xl font-semibold tracking-tight">
-        {t(canManage ? "pcOutcome.settings" : "pcOutcome.nav")}
-      </h1>
-      {currentSpace &&
-        (canManage ? (
-          <SpaceConnection key={currentSpace.id} space={currentSpace.id} />
-        ) : canView ? (
-          <TraceBrowser key={currentSpace.id} space={currentSpace.id} />
-        ) : (
-          <p>{t("pcOutcome.noAccess")}</p>
-        ))}
-    </section>
-  )
+  if (!currentSpace) return null
+  const access = powerContextAccess(currentSpace.permissions)
+  if (access === "manage")
+    return <SpaceConnection key={currentSpace.id} space={currentSpace.id} />
+  if (access === "browse")
+    return <TraceBrowser key={currentSpace.id} space={currentSpace.id} />
+  return <p>{t("pcOutcome.noAccess")}</p>
 }
 
 function TraceBrowser({ space }: { space: string }) {

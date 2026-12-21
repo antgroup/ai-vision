@@ -1,5 +1,20 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
+
+async function mockMemoryCatalogue(page: Page) {
+  await page.route("**/labs/memory/observations?*", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          overview: { serverCount: 0, calls: 0, scanned: 0, errorRate: null },
+          servers: [],
+          entries: [],
+        },
+      },
+    })
+  )
+}
 
 test("bind an existing Scope before the first trace and edit the binding", async ({
   page,
@@ -78,7 +93,23 @@ test("bind an existing Scope before the first trace and edit the binding", async
       json: { code: 0, data: { revision, scope: scopes[id] } },
     })
   })
-  await page.goto("/powercontext?spaceId=space-a")
+  await mockMemoryCatalogue(page)
+  await page.goto("/labs/memory?spaceId=space-a")
+  await page
+    .getByRole("button", { name: text("labs.memory.setup.open") })
+    .click()
+  const setup = page.getByRole("dialog")
+  await expect(setup.getByTestId("memory-setup-import-option")).toBeVisible()
+  await expect(setup.getByTestId("memory-setup-service-option")).toBeVisible()
+  await setup
+    .getByRole("link", {
+      name: text("labs.memory.setup.manageDestination").replace(
+        "{{name}}",
+        "PowerContext"
+      ),
+    })
+    .click()
+  await expect(setup).toHaveCount(0)
   const add = page.getByRole("button", { name: text("pcOutcome.addBinding") })
   await add.click()
   const dialog = page.getByRole("dialog")
@@ -159,7 +190,33 @@ test("developers can browse a binding and reopen its trace without loading conne
       })
     return route.abort()
   })
-  await page.goto("/powercontext?spaceId=space-a")
+  await mockMemoryCatalogue(page)
+  const context = "spaceId=space-a&agent=Codex&agent_uuid=agent&range=24h"
+  const expectMemoryView = (view: string | null) =>
+    expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/labs/memory" &&
+        url.searchParams.get("view") === view &&
+        Array.from(new URLSearchParams(context)).every(
+          ([key, value]) => url.searchParams.get(key) === value
+        )
+    )
+  await page.goto("/labs/memory?" + context)
+  await page
+    .getByRole("button", { name: text("labs.memory.setup.open") })
+    .click()
+  const setup = page.getByRole("dialog")
+  await expect(setup.getByTestId("memory-setup-service-option")).toHaveCount(0)
+  await expect(setup.getByTestId("memory-setup-import-option")).toHaveCount(0)
+  await setup
+    .getByRole("link", {
+      name: text("labs.memory.setup.browseDestination").replace(
+        "{{name}}",
+        "PowerContext"
+      ),
+    })
+    .click()
+  await expectMemoryView("powercontext")
   const row = page.getByRole("row").filter({ hasText: "scp_codex" })
   await expect(row).toContainText("Codex")
   for (const key of [
@@ -188,6 +245,15 @@ test("developers can browse a binding and reopen its trace without loading conne
     "GET bindings",
     "GET agents/agent/saved-traces?revision=5",
   ])
+
+  await page.goto("/powercontext?" + context)
+  await expect(row).toContainText("Codex")
+  await expectMemoryView("powercontext")
+  await page
+    .getByRole("link", { name: text("nav.labsMemory"), exact: true })
+    .click()
+  await expectMemoryView(null)
+  await expect(page.getByRole("link", { name: /PowerContext/ })).toHaveCount(0)
 })
 
 test("members without sensitive trace or management access do not load bindings", async ({
@@ -204,6 +270,17 @@ test("members without sensitive trace or management access do not load bindings"
     requests.push(route.request().url())
     return route.abort()
   })
+  await mockMemoryCatalogue(page)
+  await page.goto("/labs/memory?spaceId=space-a")
+  await expect(
+    page.getByText(uiText("en-US", "labs.memory.list.noInventory"))
+  ).toBeVisible()
+  await expect(
+    page.getByRole("button", {
+      name: uiText("en-US", "labs.memory.setup.open"),
+    })
+  ).toHaveCount(0)
+  await expect(page.getByRole("link", { name: /PowerContext/ })).toHaveCount(0)
   await page.goto("/powercontext?spaceId=space-a")
   await expect(
     page.getByText(uiText("en-US", "pcOutcome.noAccess"))

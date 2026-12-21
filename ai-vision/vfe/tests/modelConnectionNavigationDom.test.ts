@@ -441,7 +441,7 @@ async function fixture(
           name !== "@/pages/settings/SettingsPage" &&
           name !== "@/pages/diagnose/DiagnoserPage" &&
           name !== "@/pages/SandboxConnectionsPage") ||
-        name.startsWith("@/labs/") ||
+        (name.startsWith("@/labs/") && name.endsWith("Page")) ||
         name === "@/agents/traces"
       )
         return new Proxy(
