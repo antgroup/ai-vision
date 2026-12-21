@@ -505,6 +505,83 @@ test("plain tool names use complete local labels and keep every matching call", 
   }
 })
 
+test("tool exclusions apply to recommendations, explicit plans and citation fallbacks", () => {
+  const sample = ["Read", "Bash", "Write", "Write", "ReadFile"].map((name, i) =>
+    row(i + 1, { name, call_type: "tool", duration_ms: i * 100 })
+  )
+  const pair = [
+    { key: "r1", value: 0 },
+    { key: "r2", value: 100 },
+  ]
+  for (const plan of [
+    undefined,
+    { dimension: "record", metric: "durationMs" },
+  ]) {
+    const compare = (selection: string) =>
+      buildModelCharts(
+        `Compare the latency of ${selection}. Show a horizontal bar chart.`,
+        sample,
+        "spans",
+        [4, 2, 3, 1],
+        plan
+      )
+    for (const selection of [
+      'Read and Bash only. Exclude "Write"',
+      'Read and Bash only. Exclude: "Write"',
+      "Read and Bash only. Exclude the Write tool",
+      "Read with Bash",
+      "Read with Bash only",
+      'all tools except Write and "ReadFile"',
+      "all tools excluding Write, ReadFile",
+    ]) {
+      const result = compare(selection)
+      assert.deepEqual(result.analysis?.data, pair, selection)
+      assert.deepEqual(
+        result.citationChart?.data,
+        [...pair].reverse(),
+        selection
+      )
+    }
+    for (const query of [
+      'Read with Missing only. Exclude "Write"',
+      "Unknown and Missing tools. Exclude Write",
+    ]) {
+      const uncertain = compare(query)
+      assert.equal(uncertain.analysis, undefined)
+      assert.deepEqual(uncertain.citationChart?.data, [...pair].reverse())
+    }
+    assert.equal(compare("all tools").analysis?.covered, 5)
+  }
+})
+
+test("excluding a tool from a mixed comparison preserves the other span types", () => {
+  const sample = [
+    row(1, { call_type: "tool", name: "Read", duration_ms: 20 }),
+    row(2, { call_type: "tool", name: "Write", duration_ms: 9000 }),
+    row(3, { call_type: "model", duration_ms: 30 }),
+    row(4, { call_type: "other", duration_ms: 40 }),
+  ]
+  for (const [scope, keys] of [
+    ["all tools and models", ["r1", "r3"]],
+    ["all spans", ["r1", "r3", "r4"]],
+  ] as const) {
+    const result = buildModelCharts(
+      `Compare the latency of ${scope}. Exclude "Write".`,
+      sample,
+      "spans",
+      [1, 2, 3, 4]
+    )
+    assert.deepEqual(
+      result.analysis?.data.map((point) => point.key),
+      keys
+    )
+    assert.deepEqual(
+      result.citationChart?.data.map((point) => point.key),
+      keys
+    )
+  }
+})
+
 test("a missing parent in the loaded trace does not turn a token reporter into a root", async () => {
   const span = (span_id: string, parent_span_id?: string, tokens?: number) => ({
     trace_id: "trace",

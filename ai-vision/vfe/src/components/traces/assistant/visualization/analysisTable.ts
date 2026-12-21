@@ -72,66 +72,95 @@ const aggregate =
 type ChartEvidence = Pick<EvidenceRow, "tool" | "name"> &
   Partial<Pick<EvidenceRow, "parentId">>
 
-// Resolve complete names against the sampled calls. Never interpret telemetry
-// as a pattern, or expand a partially recognized list to every tool.
+// Match complete identifiers literally. Quoted names can contain spaces.
+const identifier = /[`"'“「]([^`"'”」]+)[`"'”」]|\w+(?:[.:/-]+\w+)*/g
+const join =
+  /^\s*(?:[,，、]\s*(?:and\b)?|and|or|with|vs\.?|versus|[&和与と])\s*$/i
+const exclude =
+  /(?:\b(?:exclude|excluding|except(?: for)?|without|omit|but not)\b|排除|不含)\s*[:：]?\s*(?:the\s+)?(?:tools?\b\s*[:：]?\s*)?$/i
+const allTools = /\ball tools?\b|所有工具|全部工具|すべてのツール|全ツール/i
+const subset =
+  /\b(?:only|just|these|those|selected|specific|named|between|first|last|two)\b|仅|只|指定|这些|这两|だけ|のみ|選択|この/i
+
+// Resolve each list as a unit. Unknown operands make the recommendation
+// uncertain, but explicit exclusions still apply to the cited measurements.
+function toolLists(question: string, available: Set<string>) {
+  const included = new Set<string>()
+  const excluded = new Set<string>()
+  const terms = Array.from(question.matchAll(identifier), (match) => ({
+    name: match[1] ?? match[0],
+    marked: !!match[1] || /[_.:/-]/.test(match[0]),
+    start: match.index,
+    end: match.index + match[0].length,
+  })).filter((term) => term.marked || !join.test(term.name))
+  let intent = ""
+  let offset = 0
+  for (let i = 0; i < terms.length; i++) {
+    const first = terms[i]
+    const prefix = question.slice(offset, first.start)
+    const omission = prefix.match(exclude)
+    const list = [first]
+    while (i + 1 < terms.length) {
+      const gap = question.slice(terms[i].end, terms[i + 1].start)
+      if (!join.test(gap)) break
+      list.push(terms[++i])
+    }
+    const known = list.some((term) => available.has(term.name))
+    if (omission && known) {
+      for (const term of list) excluded.add(term.name)
+      // Only remove a recognized tool exclusion from outcome detection.
+      // "without errors" must still be treated as a negated status.
+      intent += prefix.slice(0, omission.index)
+      offset = terms[i].end
+    } else if (
+      list.some((term) => term.marked) ||
+      (list.length > 1 && /^\s*tools?\b/i.test(question.slice(terms[i].end))) ||
+      (known &&
+        (list.length > 1 ||
+          /\b(?:only|tools?)\s*$/i.test(prefix) ||
+          /^\s*(?:only|tools?)\b/i.test(question.slice(first.end))))
+    ) {
+      for (const term of list) included.add(term.name)
+    }
+  }
+  intent += question.slice(offset)
+  return { included, excluded, intent }
+}
+
 function requestedTools(
   question: string,
   sample: Row[],
-  explicit: boolean,
+  refs: number[],
   evidence?: ChartEvidence[]
 ) {
   const tools = sample.filter((row) => row.call_type === "tool")
-  if (!tools.length && !explicit) return sample
-  if (
-    /\ball tools?\b|所有工具|全部工具|すべてのツール|全ツール/i.test(question)
-  )
-    return tools
   const nameOf = (row: Row) => {
     const local = evidence?.[row.ref - 1]
     return (local?.tool ?? local?.name ?? row.name).trim()
   }
+  if (!tools.length)
+    return { population: sample, intent: question, canRecommend: true }
   const available = new Set(tools.map(nameOf))
-  const identifier =
-    /[`"'“「]([^`"'”」]+)[`"'”」]|\w+(?:[.:/-]+\w+)*|[,，、&和与と]/g
-  const names = new Set<string>()
-  const words = Array.from(question.matchAll(identifier), ([word, quoted]) => {
-    if (quoted || /[_.:/-]/.test(word)) names.add(quoted ?? word)
-    return quoted ?? word
+  const { included, excluded, intent } = toolLists(question, available)
+  const callType = requestedCallType(intent)
+  const all = allTools.test(intent)
+  const named = [...included].some((name) => available.has(name))
+  const toolsOnly = callType === "tool" || (!callType && named)
+  const uncertain =
+    (!all && !named && subset.test(intent)) ||
+    ((toolsOnly || named || excluded.size > 0) &&
+      [...included, ...excluded].some((name) => !available.has(name)))
+
+  // Exclusions apply even to a fallback citation. A mixed comparison can
+  // still contain model calls and other spans after excluding a tool.
+  const population = sample.filter((row) => {
+    if (uncertain && !refs.includes(row.ref)) return false
+    if (row.call_type !== "tool") return !toolsOnly
+    const name = nameOf(row)
+    if (excluded.has(name)) return false
+    return uncertain || all || !named || included.has(name)
   })
-  // A plain name can also be ordinary prose. Match it in a list or beside
-  // a tool qualifier, never as part of a longer identifier.
-  const join = /^(?:and|or|vs|versus|[&和与と])$/i
-  const qualifier = /^(?:only|tools?|[,，、])$/i
-  for (const [i, word] of words.entries()) {
-    const previous = words[i - 1]
-    const next = words[i + 1]
-    if (
-      available.has(word) &&
-      (qualifier.test(previous) || qualifier.test(next))
-    )
-      names.add(word)
-    if (!join.test(word) || !previous || !next) continue
-    if (available.has(previous) || available.has(next)) {
-      names.add(previous)
-      names.add(next)
-    }
-  }
-  const selected = tools.filter((row) => names.has(nameOf(row)))
-  if (!selected.length) {
-    if (!explicit)
-      return /\bonly\b|仅|だけ|のみ/i.test(question) &&
-        words.some((word) => join.test(word))
-        ? null
-        : sample
-    const subset =
-      /\b(?:only|just|these|those|selected|specific|named|between|first|last|two)\b|仅|只|指定|这些|这两|だけ|のみ|選択|この/i
-    const aliases =
-      /\b(?:and|vs|versus) \w+ tools?\b|\b(?:of|for) (?:the )?(?!successful\b|failed\b)\w+ (?:tools?|and|vs|versus)\b/i
-    return names.size || subset.test(question) || aliases.test(question)
-      ? null
-      : tools
-  }
-  return [...names].every((name) => available.has(name)) ? selected : null
+  return { population, intent, canRecommend: !uncertain }
 }
 
 // Django returns text and a support flag. Infer only explicit record-level
@@ -144,16 +173,13 @@ export function buildModelCharts(
   input?: unknown,
   evidence?: ChartEvidence[]
 ) {
-  const topic = localTopic(question, scope)
-  const callType = requestedCallType(question)
-  const status = mediaOutcome(question)
-  const selected =
-    scope === "spans" && (!callType || callType === "tool")
-      ? requestedTools(question, sample, !!callType, evidence)
-      : sample
-  const population =
-    selected ??
-    sample.filter((row) => row.call_type === "tool" && refs.includes(row.ref))
+  const { population, intent, canRecommend } =
+    scope === "spans"
+      ? requestedTools(question, sample, refs, evidence)
+      : { population: sample, intent: question, canRecommend: true }
+  const callType = requestedCallType(intent)
+  const topic = localTopic(intent, scope)
+  const status = mediaOutcome(intent)
   const provided =
     input === undefined
       ? undefined
@@ -164,10 +190,10 @@ export function buildModelCharts(
     (callType && scope !== "spans") ||
     status === null
   )
-    return { analysis: selected ? provided : undefined }
+    return { analysis: canRecommend ? provided : undefined }
   const paired =
     topic === "tokens" &&
-    (asksForLatency(question) || /\btake longer\b/i.test(question))
+    (asksForLatency(intent) || /\btake longer\b/i.test(intent))
   const metric = paired
     ? "tokensDuration"
     : topic === "tokens"
@@ -188,10 +214,10 @@ export function buildModelCharts(
       evidence
     )
   const infer =
-    !requestedRefs(question, scope).size &&
-    !aggregate.test(question) &&
-    (comparison.test(question) || (paired && relationship.test(question)))
-  const analysis = selected && (provided || infer) ? table : undefined
+    !requestedRefs(intent, scope).size &&
+    !aggregate.test(intent) &&
+    (comparison.test(intent) || (paired && relationship.test(intent)))
+  const analysis = canRecommend && (provided || infer) ? table : undefined
   // A fallback may show only cited records from the same measured series.
   if (
     !table ||

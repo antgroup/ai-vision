@@ -518,8 +518,16 @@ async function recommend(
   return prompts
 }
 
-const horizontal =
-  "only. Show a horizontal bar chart of their durations in milliseconds."
+const barComparison = (scenario: string, selection: string) =>
+  [
+    scenario,
+    "Read",
+    "Bash",
+    "Write",
+    `${selection}. Show a horizontal bar chart of their durations in milliseconds.`,
+    "bar",
+  ] as const
+
 for (const [scenario, first, second, third, selection, type] of [
   [
     "two dotted names",
@@ -529,22 +537,11 @@ for (const [scenario, first, second, third, selection, type] of [
     "cache.lookup and github.search tools only",
     "column",
   ],
-  [
-    "plain names",
-    "Read",
-    "Bash",
-    "Write",
-    `Read and Bash ${horizontal}`,
-    "bar",
-  ],
-  [
-    "quoted names",
-    "Read",
-    "Bash",
-    "Write",
-    `"Read" and "Bash" ${horizontal}`,
-    "bar",
-  ],
+  barComparison("plain names", "Read and Bash only"),
+  barComparison("explicit exclusion", 'Read and Bash only. Exclude "Write"'),
+  barComparison("with", "Read with Bash"),
+  barComparison("with and only", "Read with Bash only"),
+  barComparison("quoted names", '"Read" and "Bash" only'),
   [
     "mixed names",
     "cache.lookup",
@@ -599,6 +596,7 @@ for (const [scenario, first, second, third, selection, type] of [
     await expect(charts).toHaveCount(2)
     const all = charts.last()
     await expect(all.locator("canvas")).toBeVisible()
+    expect(prompts[2]).toMatch(/^Rows: 3$/m)
     await expect(all.getByRole("listitem")).toHaveText([
       ...pair,
       `[3] ${third} · 9.00s`,

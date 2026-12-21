@@ -74,6 +74,11 @@ once per completed answer. The [recommendation function](../../vfe/src/component
 uses the answer's original model connection to choose between AVA and local ranking rules.
 Both paths save a result for [AnswerChart](../../vfe/src/components/traces/assistant/visualization/charts/AnswerChart.tsx)
 to render. Fixed cost and time window plots reuse the renderer directly.
+Sorting filtered local calls by duration or tokens updates the chart in
+citation order. Expanding the list adds the newly visible measurements
+without changing the original execution record or model context. Returning
+to trace order removes the ranking chart. Clearing the conversation cancels
+pending recommendations.
 
 Ask “Compare tool latency in a chart” in trace detail or “Do traces with
 more tokens take longer?” on a trace list. The [Django endpoint](../../aivision-py-be/apps/core/services/trace_assistant.py)
@@ -84,14 +89,14 @@ relationships. It builds the chart table from the same sample of up to 100
 rows submitted with the question, including uncited records that match the
 requested filters. A scatter plot requires both measurements on each record.
 
-In trace detail, “Compare the latency of Read and Bash only” and “Compare
-the latency of cache.lookup and Bash tools only” match complete tool names
-with or without quotes. Chart selection and rendering use the same matching
-calls, including repeated calls to either tool.
-“Compare the latency of all tools” includes other measured tools in the
-sample. If a requested subset cannot be identified reliably, the assistant
-can still show the measured citations. Matching happens in the browser and
-adds no tool labels to the recommendation table.
+In trace detail, “Compare the latency of Read with Bash” and “Compare the
+latency of Read and Bash only. Exclude "Write".” select the same measured
+calls, including repeated calls to either tool. Chart selection and rendering
+use that same subset. “Compare the latency of all tools” includes every
+measured tool in the sample unless explicitly excluded. When a name in the
+list is ambiguous, the assistant can still show cited measurements that
+respect the exclusions. Matching happens in the browser and adds no tool
+labels to the recommendation table.
 
 The browser also accepts an optional `analysis` plan from compatible servers.
 It validates the dimension, metric, filters and scope before computing any
