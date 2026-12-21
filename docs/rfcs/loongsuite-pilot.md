@@ -112,6 +112,8 @@ Settled replays now ignore object order but check content. In-flight imports ret
 
 Retry the complete manifest while writers remain stopped. The importer locks the HTTP row and validates its digest and state. Stale or incomplete choices roll back. Reconcile unresolved attempts first. The snapshot stores the old HTTP digest, state, UID, decision and legacy digest in `http_decision` alongside the legacy disposition. A different digest still conflicts on replay.
 
+If the importer reports pending evidence, the Collector accepted the HTTP event but local evidence still needs repair. Keep the HTTP version (`"retain":"http"`), remove the legacy `retain` flag and retry the complete import. Once the snapshot clears, replay the original HTTP event unchanged to repair local evidence without forwarding it again.
+
 The importer never sends. If no verified delivery matches the retained content, replay returns an unresolved attempt; use the reconciliation procedure above before any resend. Evidence for a different digest does not confirm the retained content.
 
 ### Deletion and deployment

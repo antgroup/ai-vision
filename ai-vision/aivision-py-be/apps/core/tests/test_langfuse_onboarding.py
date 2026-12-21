@@ -554,7 +554,7 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
         self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
         self.agent_type.save(update_fields=['config_guide'])
         records, retained, excluded = [], [], []
-        for event_id in ('rejected', 'keep-http', 'keep-legacy'):
+        for event_id in ('rejected', 'keep-http', 'keep-legacy', 'pending-evidence'):
             topic = {'topic': 'usage', 'event.id': event_id, 'x': 2, 'count': 1,
                      'model': 'local', 'source': 'pilot', 'version': 1}
             rejected = event_id == 'rejected'
@@ -567,6 +567,9 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
             post.return_value = SimpleNamespace(status_code=400 if rejected else 200, content=b'')
             self._pilot_codex(payload)
             row = PilotHttpReceipt.objects.exclude(pk__in=[item['uid'] for item in records]).get()
+            if event_id == 'pending-evidence':
+                row.evidence_pending = True
+                row.save(update_fields=['evidence_pending'])
             self.assertEqual(row.permanently_rejected, rejected)
             keep = event_id == 'keep-http'
             retained.append(payload if keep else topic)
@@ -578,7 +581,7 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
             if not keep:
                 record['retain'] = True
             records.append(record)
-        self.assertEqual(post.call_count, 3)
+        self.assertEqual(post.call_count, len(records))
         post.reset_mock()
         for record in records:
             value = json.dumps(record['entry'], separators=(',', ':'))
@@ -599,15 +602,28 @@ class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
         records[-1]['existing_http'] = dict(decision, digest='stale')
         with self.assertRaises(CommandError):
             load()
-        self.assertEqual(PilotUpgradeReceipt.objects.filter(disposition='pending').count(), 3)
+        self.assertEqual(PilotUpgradeReceipt.objects.filter(disposition='pending').count(), len(records))
         self.assertEqual(PilotHttpReceipt.objects.filter(permanently_rejected=True).count(), 1)
         records[-1]['existing_http'] = decision
+        with self.assertRaisesRegex(CommandError, 'pending evidence'):
+            load()
+        row.refresh_from_db()
+        self.assertEqual(row.digest, decision['digest'])
+        self.assertTrue(row.delivered and row.evidence_pending)
+        self.assertEqual(PilotUpgradeReceipt.objects.filter(disposition='pending').count(), len(records))
+        self.assertEqual(PilotHttpReceipt.objects.filter(permanently_rejected=True).count(), 1)
+        post.assert_not_called()
+        records[-1].pop('retain')
+        decision['retain'] = 'http'
+        retained[-1], excluded[-1] = excluded[-1], retained[-1]
         load()
+        self.assertEqual(PilotHttpReceipt.objects.get(evidence_pending=True).pk, row.pk)
         self.assertFalse(PilotUpgradeReceipt.objects.filter(disposition='pending').exists())
         self.assertCountEqual([json.loads(row.http_decision)['digest'] for row in PilotUpgradeReceipt.objects.all()],
                               [record['existing_http']['digest'] for record in records])
         for payload in retained:
             self.assertEqual(self._pilot_codex(payload).json(), {'accepted': 1})
+        self.assertFalse(PilotHttpReceipt.objects.filter(evidence_pending=True).exists())
         for payload in excluded:
             self.assertEqual(self._pilot_codex(payload).json()['rejected'][0]['reason'], 'event_id_conflict')
         post.assert_not_called()

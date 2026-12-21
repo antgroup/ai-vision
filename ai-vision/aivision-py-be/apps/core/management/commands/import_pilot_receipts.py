@@ -91,10 +91,12 @@ def resolve_http(row, originals, lines):
         if chosen.outcome != 'verified-delivered':
             raise CommandError(f'Lines {lines}: retain verified-delivered legacy content only')
         if row.digest != chosen.digest or not row.delivered:
+            if row.evidence_pending:
+                raise CommandError(f'Lines {lines}: pending evidence; retain the HTTP receipt and replay it after import')
             row.digest = chosen.digest
             row.delivered = True
-            row.permanently_rejected = row.evidence_pending = False
-            row.save(update_fields=['digest', 'delivered', 'permanently_rejected', 'evidence_pending'])
+            row.permanently_rejected = False
+            row.save(update_fields=['digest', 'delivered', 'permanently_rejected'])
     for record in originals:
         record.legacy.disposition = ('retained-' if record.retain else 'excluded-') + record.outcome
         record.legacy.http_decision = json.dumps(dict(decision, uid=row.uid, legacy_digest=record.digest))
