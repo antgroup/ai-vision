@@ -110,12 +110,12 @@ class _CapturingTracer:
         self.calls = []
         self.explicit_calls = []
 
-    def start_as_current_span(self, *, name, attributes):
+    def start_as_current_span(self, *, name, context, attributes):
         span = _CapturingSpan()
         self.calls.append((name, attributes, span))
         return span
 
-    def start_span(self, *, name, attributes, start_time=None):
+    def start_span(self, *, name, context, attributes, start_time=None):
         span = _CapturingSpan()
         self.explicit_calls.append((name, attributes, start_time, span))
         return span
@@ -294,3 +294,36 @@ def test_dry_run_write_logs_allowlisted_metadata_only(capsys):
     log_text = capsys.readouterr().out
     for expected in ("r-abc12345", "t-def67890", "j-ghi11111"):
         assert expected in log_text
+
+
+def test_diagnostic_publications_start_independent_roots_under_an_active_trace(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    exporter = InMemorySpanExporter()
+    client = HttpAntcollectorClient("http://collector/v1/traces", span_exporter=exporter)
+    caller = TracerProvider()
+    try:
+        with caller.get_tracer("business").start_as_current_span("request") as parent:
+            client.write_span("results", "diagnosis_record", {"uuid": "r"}, {"attempt": 1})
+            client.write_span("results", "diagnosis_record", {"uuid": "r"}, {"attempt": 2})
+            client.write_span(
+                "results",
+                "task_stats",
+                {},
+                {},
+                start_time=datetime(2026, 12, 1, 10),
+                end_time=datetime(2026, 12, 1, 11),
+            )
+        assert client.force_flush()
+        spans = exporter.get_finished_spans()
+        assert len(spans) == 3
+        assert all(span.parent is None and span.context.is_valid for span in spans)
+        assert all(span.context.trace_id != parent.context.trace_id for span in spans)
+        assert len({span.context.trace_id for span in spans}) == 3
+        assert len({span.context.span_id for span in spans}) == 3
+        assert spans[2].end_time - spans[2].start_time == 3600 * 10**9
+    finally:
+        client.close()
+        caller.shutdown()
