@@ -117,7 +117,7 @@ Retry the complete manifest while writers remain stopped. The importer locks the
 
 If the importer reports pending evidence, the Collector accepted the HTTP event but local evidence still needs repair. Keep the HTTP version (`"retain":"http"`), remove the legacy `retain` flag and retry the complete import. Once the snapshot clears, replay the original HTTP event unchanged to repair local evidence without forwarding it again.
 
-The importer never sends. If no verified delivery matches the retained content, replay returns an unresolved attempt; use the reconciliation procedure above before any resend. Evidence for a different digest does not confirm the retained content.
+The importer never sends. If replay reports an unresolved attempt, verify and reconcile that attempt before resending. If both deliveries were confirmed missing and import retained the retryable HTTP receipt, replay the unchanged HTTP event directly. Evidence for a different digest does not confirm the retained content.
 
 ### Deletion and deployment
 
