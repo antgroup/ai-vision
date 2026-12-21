@@ -64,6 +64,7 @@ type containerInfo struct {
 	ID     string `json:"Id"`
 	Config struct {
 		Labels map[string]string `json:"Labels"`
+		Env    []string          `json:"Env"`
 	} `json:"Config"`
 	Mounts []struct {
 		Type        string `json:"Type"`
@@ -212,6 +213,14 @@ func (c *lifecycleController) checkMetadataOwner(directory string) error {
 		if json.Unmarshal(data, &owner) != nil || !reflect.DeepEqual(owner, storageOwner(c.identity)) {
 			return fmt.Errorf("metadata storage belongs to another deployment or state directory")
 		}
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			return err
+		}
+		if len(entries) > 1 {
+			// The ownership marker alone can exist before the first successful cast.
+			c.hasMetadata = true
+		}
 		return nil
 	}
 	if !os.IsNotExist(err) {
@@ -302,6 +311,9 @@ func (c *lifecycleController) checkOwnership() error {
 		if container.Config.Labels["com.docker.compose.project"] != c.config.Name || container.Config.Labels["com.docker.compose.service"] != role {
 			return fmt.Errorf("container %s belongs to another deployment; automatic adoption is disabled", service.ContainerName)
 		}
+		if role == "data-backend" {
+			c.provider = &container
+		}
 		for _, mount := range service.Volumes {
 			found := false
 			for _, actual := range container.Mounts {
@@ -352,6 +364,7 @@ func (c *lifecycleController) checkStorageOwnership() error {
 		}
 	}
 	if len(existing) > 0 {
+		c.retained = true
 		sort.Strings(existing)
 		result, err := c.checked(append([]string{"volume", "inspect"}, existing...), true)
 		if err != nil {

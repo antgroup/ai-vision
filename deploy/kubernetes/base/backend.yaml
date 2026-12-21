@@ -27,9 +27,7 @@ spec:
           imagePullPolicy: {{.IMAGE_PULL | quote}}
           ports: [{containerPort: 8001, name: http}]
           envFrom:
-{{if eq .AIVISION_DIAGNOSIS_STORAGE_MODE "split"}}
             - secretRef: {name: aivision-diagnosis-storage}
-{{end}}
             - configMapRef: {name: aivision-backend}
             - secretRef: {name: aivision-backend}
             - secretRef: {name: aivision-trace-deletion, optional: true}

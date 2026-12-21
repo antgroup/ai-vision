@@ -50,9 +50,7 @@ spec:
             - {name: SIGNOZ_INSTRUMENTATION_METRICS_ENABLED, value: "false"}
             - {name: SIGNOZ_USER_ROOT_ENABLED, value: "false"}
           envFrom:
-{{if eq .AIVISION_DIAGNOSIS_STORAGE_MODE "split"}}
             - secretRef: {name: aivision-diagnosis-storage}
-{{end}}
             - secretRef: {name: aivision-signoz}
             - secretRef: {name: aivision-trace-deletion, optional: true}
           volumeMounts:

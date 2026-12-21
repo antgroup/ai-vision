@@ -11,10 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/diagnosis"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
@@ -24,10 +26,14 @@ type dockerResult struct {
 }
 type dockerRun func(args []string, capture bool) (dockerResult, error)
 type lifecycleController struct {
-	run      dockerRun
-	config   composeConfig
-	identity deploymentIdentity
-	command  []string
+	provider       *containerInfo
+	installationID string
+	retained       bool
+	hasMetadata    bool
+	run            dockerRun
+	config         composeConfig
+	identity       deploymentIdentity
+	command        []string
 }
 
 // RunLifecycle keeps configuration acceptance, storage ownership and bounded
@@ -58,6 +64,62 @@ func RunLifecycle(ctx context.Context, docker, composeFile, envFile, action stri
 	return runLifecycle(run, composeFile, envFile, action, purge)
 }
 
+func (c *lifecycleController) verifyProvider(container string) error {
+	args := append([]string{"exec", container}, diagnosis.Probe()...)
+	result, err := c.checked(args, true)
+	report, parseErr := diagnosis.Parse([]byte(result.stdout))
+	if err != nil || parseErr != nil || report.State != "ready" {
+		return fmt.Errorf("Compose requires verified separate diagnosis storage; verify the data backend or complete offline migration")
+	}
+	if c.installationID != "" && c.installationID != report.InstallationID {
+		return fmt.Errorf("Compose diagnosis storage installation changed")
+	}
+	c.installationID = report.InstallationID
+	return nil
+}
+
+func (c *lifecycleController) checkDiagnosisStorage() error {
+	// An existing-file invocation can bypass the blueprint entirely. Verify
+	// the resolved settings before allowing any currently healthy service to stop.
+	const dsn = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
+	provider := c.config.Services["data-backend"]
+	key := provider.Environment["AIVISION_DIAGNOSIS_STORAGE_KEY"]
+	if provider.ContainerName == "" || provider.Environment[dsn] == "" {
+		return fmt.Errorf("missing Compose data-backend identity")
+	}
+	if key == "" || key != strings.TrimSpace(key) || strings.ContainsAny(key, "\r\n\x00") {
+		return fmt.Errorf("Compose requires a dedicated AIVISION_DIAGNOSIS_STORAGE_KEY")
+	}
+	for _, name := range []string{"data-backend", "ingest-gateway", "backend", "backend-bootstrap", "diagnosis"} {
+		env := c.config.Services[name].Environment
+		if env["AIVISION_DIAGNOSIS_STORAGE_MODE"] != "split" || env["AIVISION_DIAGNOSIS_STORAGE_KEY"] != key ||
+			key == env["SIGNOZ_INGEST_INTERNAL_KEY"] || key == env["SIGNOZ_TRACE_DELETION_KEY"] {
+			return fmt.Errorf("Compose service %s requires split storage with the same dedicated discovery key", name)
+		}
+	}
+	// A prior guarded down can retain the database without a running provider.
+	data, err := os.ReadFile(filepath.Join(c.identity.StateDir, ".compose-diagnosis.json"))
+	if err == nil {
+		report, parseErr := diagnosis.Parse(data)
+		if parseErr != nil || report.State != "ready" {
+			return fmt.Errorf("invalid saved Compose diagnosis storage identity")
+		}
+		c.installationID = report.InstallationID
+	} else if !os.IsNotExist(err) || c.provider == nil && (c.retained || c.hasMetadata) {
+		return fmt.Errorf("unverified retained Compose storage requires offline diagnosis storage migration")
+	}
+	if c.identity.Managed && c.hasMetadata && !c.retained {
+		return fmt.Errorf("retained Compose metadata without managed database volumes; restore the original deployment")
+	}
+	if c.provider != nil {
+		if c.provider.ID == "" || !slices.Contains(c.provider.Config.Env, dsn+"="+provider.Environment[dsn]) {
+			return fmt.Errorf("Compose database connection differs from installed data backend")
+		}
+		return c.verifyProvider(c.provider.ID)
+	}
+	return nil
+}
+
 func lifecycleEnvironment() []string {
 	var environment []string
 	for _, value := range os.Environ() {
@@ -82,6 +144,10 @@ func (c *lifecycleController) compose(args ...string) []string {
 }
 
 func runLifecycle(run dockerRun, composeFile, envFile, action string, purge bool) error {
+	preflight := action == "preflight"
+	if preflight {
+		action = "check"
+	}
 	if action != "up" && action != "down" && action != "check" {
 		return fmt.Errorf("unsupported guarded Compose action")
 	}
@@ -150,6 +216,11 @@ func runLifecycle(run dockerRun, composeFile, envFile, action string, purge bool
 	if err := c.checkOwnership(); err != nil {
 		return err
 	}
+	if action == "up" || preflight {
+		if err := c.checkDiagnosisStorage(); err != nil {
+			return err
+		}
+	}
 	if action == "check" {
 		fmt.Println("AI Vision Compose prerequisites, configuration and ownership checks passed.")
 		return nil
@@ -184,7 +255,23 @@ func runLifecycle(run dockerRun, composeFile, envFile, action string, purge bool
 				return err
 			}
 		}
+		if c.provider == nil && c.installationID != "" {
+			// After a guarded down there was no live provider to check. Start
+			// only its dependencies and verify storage before enabling writers.
+			if _, err := c.checked(c.compose("up", "--detach", "--wait", "--wait-timeout", "1200", "data-backend"), false); err != nil {
+				return err
+			}
+			if err := c.verifyProvider(c.config.Services["data-backend"].ContainerName); err != nil {
+				return err
+			}
+		}
 		if _, err := c.checked(c.compose("up", "--detach", "--wait", "--wait-timeout", "1200"), false); err != nil {
+			return err
+		}
+		if err := c.verifyProvider(c.config.Services["data-backend"].ContainerName); err != nil {
+			return err
+		}
+		if err := writeLifecycleJSON(filepath.Join(c.identity.StateDir, ".compose-diagnosis.json"), map[string]string{"state": "ready", "installation_id": c.installationID}); err != nil {
 			return err
 		}
 		if err := saveCLIConfiguration(c.identity.StateDir, file, variables, "ready"); err != nil {

@@ -2,12 +2,12 @@
   "assets": [
     {
       "destination": "aivision-cli/blueprints/aivision-source.yaml",
-      "sha256": "8cdf31d31b9f20f9ed1982715b94d2d945e6e533e5598bc990bd8aeb7f66cd18",
+      "sha256": "972d9964e88b704127793ece02307afef8a9a1d20078d7bde0d13d6953661274",
       "source": "deploy/blueprints/aivision-source.yaml"
     },
     {
       "destination": "aivision-cli/blueprints/aivision.yaml",
-      "sha256": "04b291a1aadf37886ed63adf4f7f4098d2881951a3fcb4950941930a86ce7e11",
+      "sha256": "1dd7daf560e01d04d4151368e07f06dcb246120420ba5fe83cd0d326aa313888",
       "source": "deploy/blueprints/aivision.yaml"
     },
     {
@@ -47,22 +47,22 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/README.md",
-      "sha256": "410e9c0fbc4dce5d97acf7b158bf3b927d903f1d2f2c78e3fcd431077a3e95b7",
+      "sha256": "b758b8f6939ec0fea2edbe854564ddf092720626fc785b08819f4b1686d671d2",
       "source": "deploy/kubernetes/README.md"
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/agentlens.yaml",
-      "sha256": "515cf9f7b0db33fb5f004417d65eb832f340b08877bf119db9dbebd1a3de8b6b",
+      "sha256": "4fe27f1f87185bed9916e07de81a32ab921e944f95d253e14eb7c14cf7aeac36",
       "source": "deploy/kubernetes/base/agentlens.yaml"
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/backend.yaml",
-      "sha256": "eb9888497da45c828909a076e353ca13f7c4e8a6125051c781a2ab7b129d337f",
+      "sha256": "f7398f4b107dd3020dac6c9dcadc1435c3133f5166120be4509ba28f211f96cf",
       "source": "deploy/kubernetes/base/backend.yaml"
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/bootstrap.yaml",
-      "sha256": "bf71d5e65c6b430f43cdce51e17524fc874e2a643a5c4c9d8f2a9757afd9ff84",
+      "sha256": "fee003a62213e3351ebd5ba1d086f086cc3a64244a6d8812c68b3627281ce56a",
       "source": "deploy/kubernetes/base/bootstrap.yaml"
     },
     {
@@ -92,7 +92,7 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/gateway.yaml",
-      "sha256": "30a25a7607f6462902c39d15afdcfbab748ae1b9f0a5ec33a3eb8956a9cce83e",
+      "sha256": "d36ae6d3398f1362d45e3e9146c57534322e05ede7befeb46d4ecd089048a88d",
       "source": "deploy/kubernetes/base/gateway.yaml"
     },
     {
@@ -112,7 +112,7 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/signoz.yaml",
-      "sha256": "25da33721fdcda51f8bb9d200f9f86cf30d45571a7da3922520520146a618466",
+      "sha256": "7c1dcacbe4345ac4ace2ce0bb0fbf1769407b2a02624c699b0f1b9d4dbe78a8f",
       "source": "deploy/kubernetes/base/signoz.yaml"
     },
     {
@@ -152,14 +152,14 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/lifecycle.md",
-      "sha256": "0a317ec20aae5e525ef9753ddbe30c61d308c5f72db5ec865691ba34a9c8be28",
+      "sha256": "bfc3553dc4725c1af17c43da6513f77db1f378f82ca74b492232f512fceeef0b",
       "source": "deploy/kubernetes/lifecycle.md"
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/native/bootstrap.yaml",
-      "sha256": "989850c88bc23d32c929abee6520e10c5a8e1df1edd4c8ed880068708ba26181",
+      "sha256": "e61cd1bbf2fc38820264cee9dc620379717135bc877efbda6587e6663b2d26a1",
       "source": "deploy/kubernetes/base/bootstrap.yaml",
-      "source_sha256": "bf71d5e65c6b430f43cdce51e17524fc874e2a643a5c4c9d8f2a9757afd9ff84",
+      "source_sha256": "fee003a62213e3351ebd5ba1d086f086cc3a64244a6d8812c68b3627281ce56a",
       "transform": "select NATIVE_PYTHON_RUNTIME=true template branch"
     },
     {

@@ -109,8 +109,8 @@ config:
     SIGNOZ_INGEST_INTERNAL_KEY: local-dev-signoz-ingest-key
     SIGNOZ_TRACE_DELETION_KEY: ""
     AIVISION_TRACE_DELETION_EPOCH: ""
-    # Only opt in on a fresh namespace with matching split-capable services.
-    AIVISION_DIAGNOSIS_STORAGE_MODE: legacy
+    # Split storage requires a matching provider. The CLI provisions a private key.
+    AIVISION_DIAGNOSIS_STORAGE_MODE: split
     AIVISION_DIAGNOSIS_STORAGE_KEY: ""
     AIVISION_NATIVE_TRACE_DELETE_ENABLED: "false"
     # Expose new Archive actions only after gateways that enforce archived-Space
@@ -389,7 +389,7 @@ components:
       # No OCEANBASE_DSN / SIGNOZ_ORG_ID: the gateway does not write to OB directly,
       # and org flows via the token (spaceauth stamps aivision.org.id).
     health:
-      # Four bounded checks including the optional diagnosis storage handshake.
+      # Four bounded checks including the diagnosis storage handshake.
       execArgv: ["/app/collector", "healthcheck", "--ready"]
       retries: 30
       interval: 2s

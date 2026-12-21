@@ -72,7 +72,7 @@ func (a *App) createSecret(ctx context.Context, name string, data map[string]str
 	return nil
 }
 
-// Optional capabilities keep a stable, dedicated key across recasts. Do not
+// Capabilities keep a stable, dedicated key across recasts. Do not
 // add new required fields to the database Secret of an existing installation.
 func (a *App) ensureCapabilityKey(ctx context.Context, name, key string) error {
 	values, obj, err := a.secretData(ctx, name)
@@ -142,10 +142,8 @@ func (a *App) ensureSecrets(ctx context.Context) error {
 			return err
 		}
 	}
-	if a.Config.Values["AIVISION_DIAGNOSIS_STORAGE_MODE"] == "split" {
-		if err := a.ensureCapabilityKey(ctx, "aivision-diagnosis-storage", "AIVISION_DIAGNOSIS_STORAGE_KEY"); err != nil {
-			return err
-		}
+	if err := a.ensureCapabilityKey(ctx, "aivision-diagnosis-storage", "AIVISION_DIAGNOSIS_STORAGE_KEY"); err != nil {
+		return err
 	}
 	password := data["OB_TENANT_PASSWORD"]
 	// Passwords created by aiv are URL-safe. Do not insert a manually rotated,

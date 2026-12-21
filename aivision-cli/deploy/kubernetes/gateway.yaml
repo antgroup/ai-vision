@@ -37,9 +37,7 @@ spec:
             - {name: AIVISION_DIAGNOSIS_STORAGE_MODE, value: {{.AIVISION_DIAGNOSIS_STORAGE_MODE | quote}}}
             - {name: GOMEMLIMIT, value: 576MiB}
           envFrom:
-{{if eq .AIVISION_DIAGNOSIS_STORAGE_MODE "split"}}
             - secretRef: {name: aivision-diagnosis-storage}
-{{end}}
             - secretRef: {name: aivision-gateway}
           startupProbe:
             exec:

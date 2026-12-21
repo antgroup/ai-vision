@@ -476,6 +476,8 @@ def main():
     values.update({key: namespace + "-" + service for service, key in ROLE_VARS.items()})
     values["OB_HOST"] = namespace + "-external-database" if args.external else values["OB_CONTAINER"]
     values.update({key: secrets.token_hex(24) for key in SECRET_VARS})
+    # Standalone Compose has no CLI-managed credential store.
+    values["AIVISION_DIAGNOSIS_STORAGE_KEY"] = secrets.token_hex(32)
     values["SIGNOZ_USER_ROOT_PASSWORD"] = "Ci-9" + secrets.token_hex(24) + "!"
     values.update({IMAGE_VARS[key]: image for key, image in args.images_json.items()})
     env_file = runtime / "private.env"
@@ -484,6 +486,7 @@ def main():
         (runtime / directory).mkdir(parents=True, exist_ok=True)
     compose_file = snapshot_assets(runtime, compose_name)
     smoke = ComposeSmoke(out, runtime, values, compose_file, env_file, args.external, args.aiv.resolve())
+    smoke.private.append(values["AIVISION_DIAGNOSIS_STORAGE_KEY"])
     summary = {"status": "failed", "namespace": namespace, "backend": args.backend,
                "external": args.external, "from_images": args.images_json,
                "database_image": values["OB_IMAGE"], "stops": smoke.stop_events,

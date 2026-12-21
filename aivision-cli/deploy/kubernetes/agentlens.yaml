@@ -40,9 +40,7 @@ spec:
               valueFrom:
                 configMapKeyRef: {name: aivision-runtime, key: SIGNOZ_ORG_ID}
           envFrom:
-{{if eq .AIVISION_DIAGNOSIS_STORAGE_MODE "split"}}
             - secretRef: {name: aivision-diagnosis-storage}
-{{end}}
             - secretRef: {name: aivision-agentlens}
             - secretRef: {name: aivision-trace-deletion, optional: true}
           startupProbe:

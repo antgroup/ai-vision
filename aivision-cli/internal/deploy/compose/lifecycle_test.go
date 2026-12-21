@@ -31,6 +31,17 @@ func lifecycleFixture(t *testing.T) (string, map[string]any) {
 				"volumes": []map[string]any{{"type": "bind", "source": filepath.Join(root, "metadata"), "target": "/var/lib/signoz"}}},
 		},
 	}
+	services := config["services"].(map[string]any)
+	for _, role := range []string{"data-backend", "backend", "backend-bootstrap", "diagnosis", "ingest-gateway"} {
+		if services[role] == nil {
+			services[role] = map[string]any{}
+		}
+		env := map[string]string{"AIVISION_DIAGNOSIS_STORAGE_MODE": "split", "AIVISION_DIAGNOSIS_STORAGE_KEY": "private-credential"}
+		if role == "data-backend" {
+			env["SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"] = "root:private_password@tcp(sample-database:2881)/signoz?charset=utf8mb4"
+		}
+		services[role].(map[string]any)["environment"] = env
+	}
 	return filepath.Join(root, "compose.yaml"), config
 }
 
@@ -55,11 +66,120 @@ func fixtureExecutor(t *testing.T, config map[string]any, calls *[][]string) doc
 			return dockerResult{stdout: "29.0.0"}, nil
 		case strings.Contains(joined, "config --format json"):
 			return dockerResult{stdout: encodedFixture(t, config)}, nil
+		case strings.HasSuffix(joined, "/app/signoz migrate diagnosis-storage --action probe"):
+			return dockerResult{stdout: `{"state":"ready","installation_id":"11111111111111111111111111111111"}`}, nil
 		case len(args) > 1 && args[0] == "container" && args[1] == "inspect":
 			return dockerResult{code: 1, stderr: "No such container: " + args[len(args)-1]}, nil
 		default:
 			return dockerResult{}, nil
 		}
+	}
+}
+
+func TestComposeUpgradeValidatesTargetBeforeReplacement(t *testing.T) {
+	const dsn = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
+	for _, scenario := range []string{"compatible", "legacy", "missing", "different", "reused", "database", "unmigrated", "identity"} {
+		t.Run(scenario, func(t *testing.T) {
+			file, config := lifecycleFixture(t)
+			deployment := config["x-aivision"].(map[string]any)
+			deployment["managed"] = false
+			services := config["services"].(map[string]any)
+			provider := services["data-backend"].(map[string]any)["environment"].(map[string]string)
+			consumer := services["backend-bootstrap"].(map[string]any)["environment"].(map[string]string)
+			live := provider[dsn]
+			switch scenario {
+			case "legacy":
+				consumer["AIVISION_DIAGNOSIS_STORAGE_MODE"] = "legacy"
+			case "missing":
+				delete(provider, "AIVISION_DIAGNOSIS_STORAGE_KEY")
+			case "different":
+				consumer["AIVISION_DIAGNOSIS_STORAGE_KEY"] = "other-private"
+			case "reused":
+				provider["SIGNOZ_INGEST_INTERNAL_KEY"] = provider["AIVISION_DIAGNOSIS_STORAGE_KEY"]
+			case "database":
+				provider[dsn] = "other-private"
+			case "identity":
+				path := deployment["state_dir"].(string)
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := writeLifecycleJSON(filepath.Join(path, ".compose-diagnosis.json"), map[string]string{"state": "ready", "installation_id": strings.Repeat("2", 32)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var calls [][]string
+			base := fixtureExecutor(t, config, &calls)
+			run := func(args []string, capture bool) (dockerResult, error) {
+				if reflect.DeepEqual(args, []string{"container", "inspect", "sample-data-backend"}) {
+					container := map[string]any{
+						"Id": "a1",
+						"Config": map[string]any{
+							"Labels": map[string]string{"com.docker.compose.project": "sample", "com.docker.compose.service": "data-backend"},
+							"Env":    []string{dsn + "=" + live},
+						},
+						"Mounts": []map[string]string{{"Type": "bind", "Source": filepath.Join(filepath.Dir(file), "metadata"), "Destination": "/var/lib/signoz"}},
+					}
+					return dockerResult{stdout: encodedFixture(t, []any{container})}, nil
+				}
+				if args[0] == "exec" && scenario == "unmigrated" {
+					return dockerResult{stdout: `{"state":"legacy"}`}, nil
+				}
+				return base(args, capture)
+			}
+			if err := runLifecycle(run, file, os.DevNull, "check", false); err != nil {
+				t.Fatalf("read-only check must stay available: %v", err)
+			}
+			for _, action := range []string{"preflight", "up"} {
+				err := runLifecycle(run, file, os.DevNull, action, false)
+				if scenario == "compatible" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if err == nil || strings.Contains(err.Error(), "private") {
+					t.Fatalf("%s accepted unsafe settings or exposed credentials", action)
+				}
+				for _, call := range calls {
+					if strings.Contains(strings.Join(call, " "), " stop") {
+						t.Fatal("unsafe upgrade reached shutdown")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestComposeColdStartValidatesRetainedStorageBeforeWriters(t *testing.T) {
+	file, config := lifecycleFixture(t)
+	deployment := config["x-aivision"].(map[string]any)
+	deployment["managed"] = false
+	var calls [][]string
+	run := fixtureExecutor(t, config, &calls)
+	if err := runLifecycle(run, file, os.DevNull, "up", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "metadata", "signoz.db"), []byte("retained"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(deployment["state_dir"].(string), ".compose-diagnosis.json")
+	if err := writeLifecycleJSON(marker, map[string]string{"state": "ready", "installation_id": strings.Repeat("2", 32)}); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if err := runLifecycle(run, file, os.DevNull, "up", false); err == nil || !strings.Contains(err.Error(), "installation changed") {
+		t.Fatalf("cold start accepted a different database: %v", err)
+	}
+	for _, command := range calls {
+		if joined := strings.Join(command, " "); strings.Contains(joined, " up ") && !strings.HasSuffix(joined, " data-backend") {
+			t.Fatal("storage identity mismatch reached writers")
+		}
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := runLifecycle(run, file, os.DevNull, "preflight", false); err == nil {
+		t.Fatal("retained metadata without a verified provider was treated as fresh")
 	}
 }
 

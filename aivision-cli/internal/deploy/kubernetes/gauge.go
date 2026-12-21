@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/diagnosis"
 )
 
 func (a *App) Gauge(ctx context.Context) error {
@@ -40,10 +42,61 @@ func (a *App) Gauge(ctx context.Context) error {
 	if err := a.inspectDependencies(ctx); err != nil {
 		return err
 	}
+	if err := a.checkDiagnosisStorage(ctx); err != nil {
+		return err
+	}
 	if err := a.checkPermissions(ctx); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "    preflight passed; StorageClass=%s (PVC requests: 130Gi; provision at least 140Gi of backing disk)\n", a.Config.Values["STORAGE_CLASS"])
+	return nil
+}
+
+const storageIdentity = "AIVISION_DIAGNOSIS_INSTALLATION_ID"
+
+// Existing data requires the offline migration procedure for this target.
+// Probe before the first apply, including when images have not changed.
+func (a *App) checkDiagnosisStorage(ctx context.Context) error {
+	ns := a.Config.Namespace
+	runtime, err := a.get(ctx, ns, "configmap", "aivision-runtime")
+	if err != nil {
+		return err
+	}
+	if runtime != nil && !owned(runtime) {
+		return fmt.Errorf("ConfigMap aivision-runtime exists and is not managed by aiv")
+	}
+	a.installationID = str(runtime, "data", storageIdentity)
+	deployment, err := a.get(ctx, ns, "deployment", "signoz-ob")
+	if err != nil {
+		return err
+	}
+	if deployment == nil {
+		pvc, err := a.get(ctx, ns, "persistentvolumeclaims", "signoz-metastore")
+		if err != nil {
+			return err
+		}
+		if pvc == nil && !a.hasCluster && runtime == nil {
+			return nil
+		}
+		return fmt.Errorf("existing storage without a data-backend deployment requires offline verification before upgrade")
+	}
+	if !owned(deployment) {
+		return fmt.Errorf("data-backend deployment is not managed by aiv")
+	}
+	return a.verifyProvider(ctx)
+}
+
+func (a *App) verifyProvider(ctx context.Context) error {
+	args := append([]string{"exec", "deployment/signoz-ob", "--"}, diagnosis.Probe()...)
+	out, err := a.run(ctx, a.Config.Namespace, nil, args...)
+	report, parseErr := diagnosis.Parse(out)
+	if err != nil || parseErr != nil || report.State != "ready" {
+		return fmt.Errorf("Kubernetes deployment requires verified split diagnosis storage before upgrade; use the offline migration procedure")
+	}
+	if a.installationID != "" && report.InstallationID != a.installationID {
+		return fmt.Errorf("Kubernetes diagnosis storage installation changed")
+	}
+	a.installationID = report.InstallationID
 	return nil
 }
 

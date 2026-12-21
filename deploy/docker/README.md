@@ -23,6 +23,18 @@ deletion. There is no host Python dependency or additional control script.
 Bootstrap Python remains inside the applicable application images. Native
 inspection does not establish bare up/down as an equivalent guarded lifecycle.
 
+This source requires a matching data backend with separate diagnosis storage.
+CLI-managed Compose generates a private discovery credential in the namespace
+state directory and reuses it on subsequent casts. A resolved private
+`aiv generate --target compose` export includes its own credential. Supply an
+independent random `AIVISION_DIAGNOSIS_STORAGE_KEY` in the private environment
+file when using the parameterized templates. Keep existing deployments on
+their original release until their database and table prefix have a verified
+migration. The managed Docker migration command cannot migrate a Compose project.
+The guard checks the running data backend and configured connection before
+stopping services. After a guarded shutdown it starts the data backend and
+checks its installation ID against the retained state before starting writers.
+
 For a new CLI-managed Compose project, prepare private vars and a fixed UTC
 history start using the [Docker tutorial](https://aivision.mintlify.site/en/deployment/docker),
 then keep the explicit target on every operation:
