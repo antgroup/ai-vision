@@ -33,6 +33,7 @@ const (
 )
 
 const traceDeletionKeyEnv = "SIGNOZ_TRACE_DELETION_KEY"
+const diagnosisStorageKeyEnv = "AIVISION_DIAGNOSIS_STORAGE_KEY"
 const traceHistoryStartEnv = "AIVISION_NATIVE_TRACE_HISTORY_START"
 const traceFutureSkewEnv = "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS"
 const traceMaxWindowsEnv = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
@@ -207,8 +208,8 @@ func envWith(values map[string]string) []string {
 	var env []string
 	for _, pair := range os.Environ() {
 		key, _, _ := strings.Cut(pair, "=")
-		// The deletion credential is passed only by the service maps that need it.
-		if key == traceDeletionKeyEnv {
+		// Capability credentials go only to services that explicitly request them.
+		if key == traceDeletionKeyEnv || key == diagnosisStorageKeyEnv {
 			continue
 		}
 		if _, replaced := values[key]; !replaced {
@@ -436,6 +437,7 @@ func run(ctx context.Context) (result error) {
 		"SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED": "true",
 		"SIGNOZ_INGEST_INTERNAL_KEY":                     state.SignozKey,
 		traceDeletionKeyEnv:                              os.Getenv(traceDeletionKeyEnv),
+		diagnosisStorageKeyEnv:                           os.Getenv(diagnosisStorageKeyEnv),
 		"AIVISION_TRACE_DELETION_EPOCH":                  os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
 	if err := s.service("SigNoz", signoz, signozEnv, signoz+"/signoz", "server"); err != nil {
@@ -446,9 +448,10 @@ func run(ctx context.Context) (result error) {
 	}
 	collectorEnv := map[string]string{
 		"AIVISION_INGEST_SECRET": state.IngestSecret, "GOMEMLIMIT": "576MiB",
-		"AIVISION_BACKEND_ENDPOINT": "http://127.0.0.1:8001",
+		"AIVISION_BACKEND_ENDPOINT":      "http://127.0.0.1:8001",
 		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
-		"SIGNOZ_INGEST_ENDPOINT": "http://127.0.0.1:8080", "SIGNOZ_INGEST_INTERNAL_KEY": state.SignozKey,
+		"SIGNOZ_INGEST_ENDPOINT":         "http://127.0.0.1:8080", "SIGNOZ_INGEST_INTERNAL_KEY": state.SignozKey,
+		diagnosisStorageKeyEnv:          os.Getenv(diagnosisStorageKeyEnv),
 		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
 	if err := s.service("Collector", "/", collectorEnv, "/opt/aivision/collector/collector", "--config", "/etc/otelcol/config.yaml"); err != nil {
@@ -465,6 +468,7 @@ func run(ctx context.Context) (result error) {
 		"AIVISION_LOG_DIR":                     dataDir + "/logs/backend",
 		traceHistoryStartEnv:                   state.TraceHistoryStart,
 		"AIVISION_NATIVE_TRACE_DELETE_ENABLED": os.Getenv("AIVISION_NATIVE_TRACE_DELETE_ENABLED"),
+		diagnosisStorageKeyEnv:                 os.Getenv(diagnosisStorageKeyEnv),
 		"AIVISION_TRACE_DELETION_EPOCH":        os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 		traceDeletionKeyEnv:                    os.Getenv(traceDeletionKeyEnv),
 		"AIVISION_INGEST_SECRET":               state.IngestSecret, "SECRET_KEY": state.SecretKey,
@@ -472,8 +476,8 @@ func run(ctx context.Context) (result error) {
 		"DB_HOST":   socket, "DB_NAME": "aivision", "DB_USER": "root", "DB_PASSWORD": "", "DB_PORT": "2881",
 		"BE_PORT": "8001", "AGENTLENS_BASE_URL": "http://127.0.0.1:8081", "AGENTLENS_TOKEN": state.AgentLensToken,
 		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
-		"ALLOWED_HOSTS":        "localhost,127.0.0.1," + publicURL.Hostname(),
-		"CSRF_TRUSTED_ORIGINS": public, "CORS_ALLOWED_ORIGINS": public,
+		"ALLOWED_HOSTS":                  "localhost,127.0.0.1," + publicURL.Hostname(),
+		"CSRF_TRUSTED_ORIGINS":           public, "CORS_ALLOWED_ORIGINS": public,
 		"AIVISION_PUBLIC_BASE_URL": public, "SITE_URL": public,
 		"AIVISION_OTLP_INGEST_ENDPOINT": ingest, "AIVISION_OTLP_UPSTREAM_ENDPOINT": "http://127.0.0.1:4318",
 		"SIGNOZ_INTERNAL_URL": "http://127.0.0.1:8080", "SIGNOZ_ROOT_EMAIL": "aivision@example.invalid",
@@ -505,6 +509,7 @@ func run(ctx context.Context) (result error) {
 		"AGENTLENS_PORT": "8081", "AGENTLENS_TOKEN": state.AgentLensToken,
 		"SIGNOZ_INGEST_ENDPOINT":        "http://127.0.0.1:8080",
 		traceDeletionKeyEnv:             os.Getenv(traceDeletionKeyEnv),
+		diagnosisStorageKeyEnv:          os.Getenv(diagnosisStorageKeyEnv),
 		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 		"SIGNOZ_ORG_ID_FILE":            runDir + "/org-id",
 		"AIVISION_INGEST_TOKEN_URL":     "http://127.0.0.1:8001/api/internal/agentlens/ingest-tokens",
