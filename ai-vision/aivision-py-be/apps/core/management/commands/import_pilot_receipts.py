@@ -1,5 +1,7 @@
 import hashlib
 import json
+from collections import defaultdict
+from dataclasses import dataclass
 from uuid import uuid4
 
 from django.core.management.base import BaseCommand, CommandError
@@ -11,7 +13,16 @@ from apps.core.views.langfuse_ingest import _PILOT_APP_ALIASES, _PILOT_SHARED_PR
 from apps.core.views.pilot_ingest import _json, _uid
 
 
-def import_record(item):
+@dataclass
+class Original:
+    legacy: PilotUpgradeReceipt
+    digest: str
+    outcome: str | None
+    retain: bool
+    line: int
+
+
+def verify_record(item, number, groups, seen):
     agent = Agent.objects.select_related('space', 'agent_type').get(uuid=item['agent'])
     entry = item['entry']
     kind = item['kind']
@@ -22,8 +33,9 @@ def import_record(item):
     seed = [str(agent.uuid), kind, _json(entry) if topic else event_id]
     key = hashlib.sha256(_json(seed).encode()).hexdigest()
     legacy = PilotUpgradeReceipt.objects.select_for_update().filter(pk=key, disposition='pending').first()
-    if not legacy:
+    if not legacy or key in seen:
         raise ValueError('Unmatched or repeated Pilot input')
+    seen.add(key)
     route = agent.agent_type.config_guide['pilot']['agent_id']
     explicit = entry.get('gen_ai.agent.type') or entry.get('agent.type')
     app = _PILOT_APP_ALIASES.get(explicit, explicit) or (route if topic else None)
@@ -32,26 +44,49 @@ def import_record(item):
     settled = legacy.state == 'settled'
     if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 255:
         allowed = ('retire-settled',) if settled else ('verified-delivered', 'verified-missing')
-        if item.get('disposition') not in allowed:
+        if 'retain' in item or item.get('disposition') not in allowed:
             raise ValueError('Unrepresentable identity; require ' + ' or '.join(allowed))
         legacy.disposition = item['disposition']
     else:
-        if 'disposition' in item:
-            raise ValueError('Cannot retire an identified event')
+        if 'disposition' in item and item['disposition'] not in ('verified-delivered', 'verified-missing'):
+            raise ValueError('Invalid identified event disposition')
+        if 'retain' in item and item['retain'] is not True:
+            raise ValueError('Use retain: true only on the selected original')
         project = (str(agent.space.uuid), str(agent.uuid))
         uid = _uid(project, app, entry)
         if not topic:
             entry.pop('observed_time_unix_nano', None)
         canonical = json.dumps([topic, entry], sort_keys=True, separators=(',', ':'), allow_nan=False)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
-        row, created = PilotHttpReceipt.objects.get_or_create(uid=uid, defaults={
-            'digest': digest, 'delivered': settled, 'partial_unknown': not settled,
-            'attempt': None if settled else uuid4(),
-        })
-        if not created and (row.digest != digest or row.delivered != settled or row.partial_unknown == settled):
-            raise ValueError('Conflicting Pilot receipt')
-        legacy.disposition = 'imported'
+        groups[uid].append(Original(legacy, digest, item.get('disposition'), 'retain' in item, number))
+        return
     legacy.save(update_fields=['disposition'])
+
+
+def import_group(uid, originals):
+    lines = ', '.join(str(record.line) for record in originals)
+    different = len({record.digest for record in originals}) > 1
+    settled = all(record.legacy.state == 'settled' for record in originals)
+    selected = [record for record in originals if record.retain]
+    explicit = any(record.outcome for record in originals) or bool(selected)
+    if different or (len(originals) > 1 and not settled) or explicit:
+        if len(originals) == 1 or not all(record.outcome for record in originals):
+            raise CommandError(f'Lines {lines}: verify each conflicting original; no overrides on singletons')
+        if len(selected) != int(different):
+            raise CommandError(f'Lines {lines}: retain exactly one original only for different content')
+        settled = any(record.outcome == 'verified-delivered' and record.digest == (selected or originals)[0].digest
+                      for record in originals)
+    digest = (selected or originals)[0].digest
+    row, created = PilotHttpReceipt.objects.get_or_create(uid=uid, defaults={
+        'digest': digest, 'delivered': settled, 'partial_unknown': not settled,
+        'attempt': None if settled else uuid4(),
+    })
+    if not created and (row.digest != digest or row.delivered != settled or row.partial_unknown == settled):
+        raise CommandError(f'Lines {lines}: conflicting existing HTTP receipt')
+    for record in originals:
+        role = ('retained-' if record.retain else 'excluded-') if different else ''
+        record.legacy.disposition = role + (record.outcome or 'imported')
+        record.legacy.save(update_fields=['disposition'])
 
 
 class Command(BaseCommand):
@@ -62,11 +97,15 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        groups = defaultdict(list)
+        seen = set()
         with open(options['manifest'], encoding='utf-8') as source:
             for number, line in enumerate(source, 1):
                 try:
-                    import_record(json.loads(line))
+                    verify_record(json.loads(line), number, groups, seen)
                 except (ValueError, TypeError, KeyError, AttributeError, Agent.DoesNotExist) as error:
                     raise CommandError(f'Line {number}: {error}') from error
+        for uid, originals in groups.items():
+            import_group(uid, originals)
         if PilotUpgradeReceipt.objects.filter(disposition='pending').exists():
             raise CommandError('Incomplete Pilot snapshot import')

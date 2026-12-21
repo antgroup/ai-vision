@@ -550,6 +550,64 @@ class PilotIngestFixture:
 )
 class PilotReceiptUpgradeTests(PilotIngestFixture, TransactionTestCase):
     @patch('apps.core.views.pilot_ingest.requests.post')
+    def test_resolve_colliding_legacy_receipts(self, post):
+        self.agent_type.config_guide = {'pilot': {'agent_id': 'codex'}}
+        self.agent_type.save(update_fields=['config_guide'])
+        post.return_value = SimpleNamespace(status_code=200, content=b'')
+
+        def original(entry, kind='topic', state='settled'):
+            value = json.dumps(entry, separators=(',', ':')) if kind == 'topic' else entry['event.id']
+            seed = json.dumps([str(self.agent.uuid), kind, value], separators=(',', ':'))
+            key = hashlib.sha256(seed.encode()).hexdigest()
+            PilotUpgradeReceipt.objects.create(record_uid=key, state=state)
+            return dict(agent=str(self.agent.uuid), kind=kind, app='codex', entry=entry)
+
+        def load(records):
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as stream:
+                for record in records:
+                    print(json.dumps(record), file=stream)
+                stream.flush()
+                call_command('import_pilot_receipts', stream.name)
+
+        topic = {'topic': 'usage', 'event.id': 'same', 'x': 2, 'count': 1,
+                 'model': 'local', 'source': 'pilot', 'version': 1}
+        reordered = topic.copy()
+        reordered['event.id'] = reordered.pop('event.id')
+        control = [original({**entry, 'event.id': 'control'}) for entry in (topic, reordered)]
+        mixed = [original(topic), original(reordered, state='inflight')]
+        ordinary = {'event.id': 'collision', 'event.name': 'other', 'time_unix_nano': '123456789',
+                    'gen_ai.agent.type': 'codex'}
+        different = [original(ordinary, 'event'), original({**topic, 'event.id': 'collision'})]
+        for order in (mixed, mixed[::-1]):
+            with self.assertRaisesRegex(CommandError, 'verify each'):
+                load(control + order + different)
+        mixed[0]['disposition'] = 'verified-delivered'
+        mixed[1]['disposition'] = 'verified-missing'
+        for record in different:
+            record['disposition'] = 'verified-delivered'
+        with self.assertRaisesRegex(CommandError, 'retain exactly one'):
+            load(control + mixed + different)
+        self.assertFalse(PilotHttpReceipt.objects.exists())
+        different[1]['retain'] = True
+        load(control + mixed[::-1] + different)
+        self.assertEqual(PilotHttpReceipt.objects.filter(delivered=True).count(), 3)
+        self.assertTrue(PilotUpgradeReceipt.objects.filter(disposition='excluded-verified-delivered').exists())
+        for entry in (topic, reordered, control[1]['entry'], different[1]['entry']):
+            self.assertEqual(self._pilot_codex(entry).json(), {'accepted': 1})
+        for payload in ({'entries': [ordinary]}, {**topic, 'x': 3}):
+            self.assertEqual(self._pilot_codex(payload).json()['rejected'][0]['reason'], 'event_id_conflict')
+        post.assert_not_called()
+        space = Space.objects.create(name='Other', type=2, scope=1, creator=self.user, status=1)
+        agent = create_test_agent(space=space, agent_type=self.agent_type, agent_product='langfuse',
+                                  name='Other', custom_name='Other', status=2)
+        raw, prefix, hashed = SpaceKey.generate_key()
+        SpaceKey.objects.create(space=space, key_prefix=prefix, key_hash=hashed, name='Other')
+        self.authorization = 'Basic ' + base64.b64encode(f'{agent.uuid}:{raw}'.encode()).decode()
+        for _ in range(2):
+            self.assertEqual(self._pilot_codex(topic).json(), {'accepted': 1})
+        post.assert_called_once()
+
+    @patch('apps.core.views.pilot_ingest.requests.post')
     def test_shared_project_and_mixed_exports(self, post):
         post.return_value = SimpleNamespace(status_code=200, content=b'')
         route, cli = 'antigravity', 'antigravity-cli'
