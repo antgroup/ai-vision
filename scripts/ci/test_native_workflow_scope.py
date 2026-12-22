@@ -360,26 +360,33 @@ class NativeWorkflowScopeTests(unittest.TestCase):
                 _, commands = source_commands(dict(tier=tier, units=False, source=True, platform=False))
                 self.assert_isolated_hook_commands(commands)
 
-    def test_linux_finishes_the_codex_build_and_writeback_before_measuring(self):
+    def test_linux_finishes_both_hook_builds_and_writeback_before_measuring(self):
         for tier, runner_os in (('daily', 'Linux'), ('release', 'Linux'),
                                 ('release', 'macOS'), ('release', 'Windows')):
             with self.subTest(tier=tier, runner_os=runner_os):
                 _, commands = source_commands(dict(tier=tier, units=False, source=True,
                                                     platform=False, runner_os=runner_os))
                 first = next(cmd for cmd in commands if '--nocapture' in cmd)
+                first_claude = next(cmd for cmd in commands
+                                    if '--nocapture' in cmd
+                                    and any('claudecode/cchooks' in arg for arg in cmd))
                 preparation = [cmd for cmd in commands
                                if '--no-run' in cmd or 'sync' in cmd]
                 if runner_os != 'Linux':
                     self.assertEqual(preparation, [])
                     continue
-                self.assertEqual(len(preparation), 2)
-                build, flush = preparation
-                self.assertEqual(build, first[:-4] + ['--no-run'])
-                self.assertEqual(flush[:4], ['timeout', '60s', 'sync', '-f'])
-                manifest = Path(first[first.index('--manifest-path') + 1])
-                self.assertEqual(Path(flush[4]), manifest.parent / 'target')
-                self.assertLess(commands.index(build), commands.index(flush))
-                self.assertLess(commands.index(flush), commands.index(first))
+                self.assertEqual(len(preparation), 4)
+                codex_build, claude_build, codex_flush, claude_flush = preparation
+                for build, flush, benchmark in (
+                    (codex_build, codex_flush, first),
+                    (claude_build, claude_flush, first_claude),
+                ):
+                    self.assertEqual(build, benchmark[:-4] + ['--no-run'])
+                    self.assertEqual(flush[:4], ['timeout', '60s', 'sync', '-f'])
+                    manifest = Path(benchmark[benchmark.index('--manifest-path') + 1])
+                    self.assertEqual(Path(flush[4]), manifest.parent / 'target')
+                    self.assertLess(commands.index(build), commands.index(flush))
+                    self.assertLess(commands.index(flush), commands.index(first))
 
     def test_codex_p95_allowance_applies_only_to_the_daily_linux_benchmark(self):
         variable = 'AIVISION_DAILY_LINUX_CODEX_P95'

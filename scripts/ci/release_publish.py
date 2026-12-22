@@ -458,10 +458,38 @@ def require_daily_dependency(plan, image, repository):
         raise ValueError("Daily candidate differs from the reviewed SigNoz lock at its source commit")
 
 
+def changed_daily_workflows(repository, source_sha):
+    """Return the new develop SHA only when its workflow tree differs from the candidate."""
+    root = f"repos/{repository}"
+    ref = api(f"{root}/git/ref/heads/develop")["object"]
+    head = ref["sha"]
+    if ref["type"] != "commit" or not re.fullmatch(r"[a-f0-9]{40}", head):
+        raise ValueError("cannot identify the live develop commit for Daily publication")
+    if head == source_sha:
+        return None
+    if api(f"{root}/compare/{source_sha}...{head}")["status"] != "ahead":
+        raise ValueError("Daily source is outside the current develop history")
+
+    # The compare endpoint can truncate its file list. Compare immutable directory
+    # identities instead, including additions, removals and renamed workflows.
+    def workflows(sha):
+        entries = api(f"{root}/contents/.github?ref={sha}")
+        trees = [entry["sha"] for entry in entries
+                 if entry["name"] == "workflows" and entry["type"] == "dir"]
+        if len(trees) != 1 or not re.fullmatch(r"[a-f0-9]{40}", trees[0]):
+            raise ValueError(f"cannot identify the workflow tree at {sha}")
+        return trees[0]
+
+    return head if workflows(source_sha) != workflows(head) else None
+
+
 def check_scheduled_daily():
-    """Check whether the published Daily covers this commit or snapshot day."""
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or os.environ.get("GITHUB_REF") != "refs/heads/develop":
-        raise ValueError("Scheduled Daily provenance requires a schedule event on develop")
+    """Check whether a scheduled Daily or queued replacement is already covered."""
+    retry_version = os.environ.get("DAILY_RETRY_VERSION")
+    event = "workflow_dispatch" if retry_version else "schedule"
+    if os.environ.get("GITHUB_EVENT_NAME") != event or os.environ.get("GITHUB_REF") != "refs/heads/develop":
+        raise ValueError(f"Daily provenance requires a {event} event on develop")
+    requested = daily_version_order(retry_version) if retry_version else None
     source_sha = os.environ.get("GITHUB_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
         raise ValueError("Scheduled Daily requires the exact event commit SHA")
@@ -480,10 +508,16 @@ def check_scheduled_daily():
         print("No rolling Daily Release or tag exists. Continuing with the scheduled candidate.")
     else:
         tag, manifest = read_published_daily(existing, repository)
-        run_info = api(f"{endpoint}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
-        snapshot = workflow_date(run_info["created_at"])
-        published_snapshot = daily_version_order(manifest["product_version"])[3]
-        skip_candidate = manifest["source_sha"] == source_sha or published_snapshot >= int(snapshot)
+        published = daily_version_order(manifest["product_version"])
+        if requested:
+            # A scheduled run ahead of the replacement in the queue may have
+            # already published this version. Preserve explicit later revisions.
+            target = retry_version
+            skip_candidate = published >= requested
+        else:
+            run_info = api(f"{endpoint}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+            target = workflow_date(run_info["created_at"])
+            skip_candidate = manifest["source_sha"] == source_sha or published[3] >= int(target)
         if skip_candidate:
             repositories = product_image_repositories(repository)
             images = manifest.get("images")
@@ -494,9 +528,9 @@ def check_scheduled_daily():
             # when two publications use the same source commit.
             for name, package in repositories.items():
                 public_registry.verify_public_tag(f"{package}:daily", images[name])
-            print(f"Skipping scheduled {snapshot} at {source_sha}: {tag} publishes {manifest['source_sha']}.")
+            print(f"Skipping Daily {target} at {source_sha}: {tag} publishes {manifest['source_sha']}.")
         else:
-            print(f"Scheduled event commit {source_sha} differs from {tag}. Continuing with the candidate.")
+            print(f"{tag} does not cover this Daily. Continuing with the candidate.")
 
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"skip_candidate={json.dumps(skip_candidate)}\n")
@@ -947,7 +981,7 @@ def main():
     if stable:
         preflight(plan, images, repository)
     else:
-        check_version_tags(plan, images, repository=repository)
+        missing_tags = check_version_tags(plan, images, repository=repository)
     if args.command == "preflight":
         return
 
@@ -1050,10 +1084,31 @@ def main():
             verify_remote_assets(args.directory, plan, repository)
     if plan["alias"] == "dev" and existing:
         require_known_dev_assets(args.directory, repository, existing)
+    # GITHUB_TOKEN cannot create a Release at a commit with different workflows
+    # from the default branch. Never retarget already-qualified bytes to HEAD.
+    direct_daily = args.acceptance is not None and plan["alias"] == "daily"
+    if direct_daily:
+        if live_repository.get("default_branch") != "develop":
+            raise ValueError("Daily publication requires develop as the default branch")
+        head = changed_daily_workflows(repository, source_sha)
+        if head:
+            if (versioned or len(missing_tags) != len(images)
+                    or api(f"repos/{repository}/git/ref/tags/{plan['release_tag']}", missing=True)):
+                raise ValueError("Daily workflows changed after publication started. Inspect the existing version.")
+            if (os.environ.get("DAILY_RETRY_VERSION") or not os.environ.get("GITHUB_OUTPUT")
+                    or os.environ.get("GITHUB_REF") != "refs/heads/develop"
+                    or os.environ.get("GITHUB_EVENT_NAME") not in {"schedule", "workflow_dispatch"}):
+                raise ValueError("Daily workflows changed. Qualify a fresh run from develop.")
+            print(f"::notice::Daily deferred without publishing. Workflows changed from {source_sha} to {head}.")
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write("requalify=true\n")
+            return
     generated = (generate_rolling_notes(plan, repository, existing, daily_history_cutover=daily_history_cutover)
                  if rolling and not recovery else None)
     publish_version_tags(plan, images, repository=repository)
     if rolling and versioned is None:
+        if direct_daily and changed_daily_workflows(repository, source_sha):
+            raise ValueError("Daily workflows changed while publishing image tags. Inspect the version before creating the Release.")
         run(
             "gh",
             "release",
@@ -1087,6 +1142,8 @@ def main():
         current = require_unchanged_dev_release(existing, repository)
         if recovery:
             require_same_dev_candidate(current, plan, repository)
+    if direct_daily and changed_daily_workflows(repository, source_sha):
+        raise ValueError("Daily workflows changed during publication. Inspect the version before moving aliases.")
     # No alias is written until every required check has passed. Registry aliases
     # are not a cross-image transaction: a publishing outage may require reconciliation.
     for name, image in product_image_repositories(repository).items():
