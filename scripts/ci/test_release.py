@@ -44,8 +44,17 @@ SHA = "a" * 40
 PACKAGES = product_image_repositories()
 DIGEST = "sha256:" + "b" * 64
 PUBLIC_IMAGES = {name: f"{package}@{DIGEST}" for name, package in PACKAGES.items()}
-LIVE_REPOSITORY = {"full_name": PUBLIC_REPOSITORY, "visibility": "public"}
+LIVE_REPOSITORY = {"full_name": PUBLIC_REPOSITORY, "visibility": "public", "default_branch": "develop"}
 REF = PUBLIC_IMAGES["aivision-be"]
+
+
+def empty_release_api(path, **kwargs):
+    if path == f"repos/{PUBLIC_REPOSITORY}":
+        return LIVE_REPOSITORY
+    if path.endswith("/git/ref/heads/develop"):
+        return {"object": {"type": "commit", "sha": SHA}}
+    if path.endswith("/generate-notes"):
+        return {"body": "## Changes\n* Fixture"}
 
 
 @contextmanager
@@ -433,6 +442,7 @@ class PublicationTests(unittest.TestCase):
         images = PUBLIC_IMAGES
         product_plan = plan()
         events = []
+
         with (
             tempfile.TemporaryDirectory() as directory,
             mock_inline_acceptance(directory),
@@ -442,7 +452,7 @@ class PublicationTests(unittest.TestCase):
             patch("release_publish.validate_bundle", return_value=(product_plan, images)),
             patch("release_publish.require_live_tag"),
             patch("release_publish.verify_remote_assets", side_effect=lambda *args, **kwargs: events.append(("remote-verified",))),
-            patch("release_publish.api", side_effect=lambda path, **kwargs: {"body": "## Changes\n* Fixture"} if path.endswith("/generate-notes") else (LIVE_REPOSITORY if path == f"repos/{PUBLIC_REPOSITORY}" else None)),
+            patch("release_publish.api", side_effect=empty_release_api),
             patch("release_publish.inspect_digest", return_value=None),
             patch("release_publish.run", side_effect=lambda *args, **kwargs: events.append(("write", args)) or ""),
             patch("public_registry.verify_public_tag", side_effect=lambda ref, expected: events.append(("verified", ref))),
@@ -670,8 +680,7 @@ class PublicationTests(unittest.TestCase):
                 patch("release_publish.validate_bundle", return_value=(plan(), images)),
             patch("release_publish.check_version_tags"),
             patch("release_publish.publish_version_tags"),
-            patch("release_publish.api", side_effect=lambda path, **kwargs:
-                  {"body": "Changes"} if path.endswith("/generate-notes") else (LIVE_REPOSITORY if path == f"repos/{PUBLIC_REPOSITORY}" else None)),
+            patch("release_publish.api", side_effect=empty_release_api),
             patch("release_publish.verify_remote_assets", side_effect=ValueError("remote bytes differ")),
             patch("release_publish.run") as writes,
         ):
@@ -789,6 +798,8 @@ class GeneratedRollingNotesTests(unittest.TestCase):
             events.append(("api", path, kwargs))
             if path == f"repos/{PUBLIC_REPOSITORY}":
                 return LIVE_REPOSITORY
+            if path.endswith("/git/ref/heads/develop"):
+                return {"object": {"type": "commit", "sha": SHA}}
             if path.endswith("/releases/generate-notes"):
                 if generator_error:
                     raise generator_error
@@ -1222,7 +1233,10 @@ class DailyPublicationFixture(DevPublicationFixture):
         self.lock = {"product_version": product_plan["product_version"].split("-", 1)[0],
                      "signoz": {"image": f"{UPSTREAM_SIGNOZ}@{DIGEST}"}}
 
-        self.default_branch = "main"
+        self.default_branch = "develop"
+        self.head = SHA
+        self.version_digest = DIGEST
+        self.workflow_trees = {SHA: "e" * 40}
         self.scheduled_run_created_at = "2026-11-17T16:00:00Z"
         self.comparison_refs = []
         self.comparison_results = {}
@@ -1248,6 +1262,11 @@ class DailyPublicationFixture(DevPublicationFixture):
             return {"created_at": self.scheduled_run_created_at}
         if path == f"repos/{self.repository}":
             return {**LIVE_REPOSITORY, "default_branch": self.default_branch}
+        if path == f"repos/{self.repository}/git/ref/heads/develop":
+            return {"object": {"type": "commit", "sha": self.head}}
+        if "/contents/.github?ref=" in path:
+            tree = self.workflow_trees.get(path.split("?ref=")[1])
+            return [{"name": "workflows", "type": "dir", "sha": tree}] if tree else []
         if kwargs.get("data") is not None and path.endswith("/releases/200"):
             self.events.append(("write", path, copy.deepcopy(kwargs["data"])))
             self.releases["daily"].update(kwargs["data"])
@@ -1337,7 +1356,7 @@ class DailyPublicationTests(unittest.TestCase):
               patch("public_registry.verify_public_tag", side_effect=verify_tag),
               patch("release_publish.api", side_effect=self.remote.api),
               patch("release_publish.run", side_effect=self.remote.run),
-              patch("release_publish.inspect_digest", return_value="sha256:" + "b" * 64),
+              patch("release_publish.inspect_digest", return_value=self.remote.version_digest),
               patch("release_publish.subprocess.run", side_effect=self.remote.download)):
             publish_main()
 
@@ -1376,6 +1395,18 @@ class DailyPublicationTests(unittest.TestCase):
         self.assertCountEqual(reads, [(f"{package}:daily", manifest["images"][name])
                                      for name, package in PACKAGES.items()])
         self.assertEqual(self.check_scheduled_daily(SHA), ("skip_candidate=false\n", []))
+        self.assert_no_publication_writes()
+
+    def test_requalification_uses_frozen_version_even_if_a_schedule_published_while_queued(self):
+        self.prepare()
+        # The current pointer is revision 2. A queued retry of it must verify and
+        # skip, but an explicitly requested revision 3 still needs qualification.
+        for revision, skip in ((1, True), (2, True), (3, False)):
+            version = "0.1.0-daily.20261117" + (f".{revision}" if revision > 1 else "")
+            with self.subTest(version=version), patch.dict(os.environ, DAILY_RETRY_VERSION=version):
+                output, reads = self.check_scheduled_daily(SHA, event="workflow_dispatch")
+                self.assertEqual(output, f"skip_candidate={json.dumps(skip)}\n")
+                self.assertEqual(len(reads), 5 if skip else 0)
         self.assert_no_publication_writes()
 
     def test_later_schedule_with_new_commits_waits_for_next_shanghai_snapshot(self):
@@ -1491,6 +1522,75 @@ class DailyPublicationTests(unittest.TestCase):
 
     def assert_no_publication_writes(self):
         self.assertFalse(any(event[0] == "write" for event in self.remote.events), self.remote.events)
+
+    def prepare_changed_head(self, *, same_workflows=False):
+        self.prepare(incoming={"daily_revision": "3"})
+        tag = self.bundle_incoming.plan["release_tag"]
+        del self.remote.releases[tag], self.remote.tags[tag]
+        self.remote.head = "d" * 40
+        self.remote.version_digest = None
+        self.remote.workflow_trees[self.remote.head] = "e" * 40 if same_workflows else "f" * 40
+        self.output = self.acceptance.parent / "outputs"
+        env = patch.dict(os.environ, GITHUB_OUTPUT=str(self.output), GITHUB_REF="refs/heads/develop",
+                         GITHUB_EVENT_NAME="workflow_dispatch", DAILY_RETRY_VERSION="")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_workflow_change_defers_daily_before_any_version_or_alias_write(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.prepare_changed_head()
+                os.environ["GITHUB_EVENT_NAME"] = event
+                self.publish()
+                self.assert_no_publication_writes()
+                self.assertIn("requalify=true", self.output.read_text().splitlines())
+
+    def test_code_only_change_keeps_the_qualified_daily_source(self):
+        self.prepare_changed_head(same_workflows=True)
+        self.publish()
+        self.assertEqual(self.remote.tags["daily"], SHA)
+        self.assertEqual(self.remote.tags[self.bundle_incoming.plan["release_tag"]], SHA)
+
+    def test_repeated_drift_or_unknown_workflow_state_cannot_requeue_or_write(self):
+        for reason in ("retry", "missing", "malformed", "diverged", "existing_image", "existing_tag"):
+            with self.subTest(reason=reason):
+                self.prepare_changed_head()
+                if reason == "retry":
+                    os.environ["DAILY_RETRY_VERSION"] = self.bundle_incoming.plan["product_version"]
+                elif reason == "missing":
+                    del self.remote.workflow_trees[self.remote.head]
+                elif reason == "malformed":
+                    self.remote.workflow_trees[SHA] = "short"
+                elif reason == "existing_image":
+                    self.remote.version_digest = DIGEST
+                elif reason == "existing_tag":
+                    self.remote.tags[self.bundle_incoming.plan["release_tag"]] = SHA
+                else:
+                    self.remote.comparison_results[f"{SHA}...{self.remote.head}"] = "diverged"
+                with self.assertRaises(ValueError):
+                    self.publish()
+                self.assert_no_publication_writes()
+                self.assertFalse(self.output.exists())
+
+    def test_late_workflow_change_stops_before_the_next_publication_phase(self):
+        for phase in ("image_tags", "asset_readback"):
+            with self.subTest(phase=phase):
+                self.prepare_changed_head(same_workflows=True)
+                previous = self.remote.tags["daily"]
+                tag = self.bundle_incoming.plan["release_tag"]
+
+                def advance():
+                    self.remote.head = "1" * 40
+                    self.remote.workflow_trees[self.remote.head] = "f" * 40
+
+                if phase == "asset_readback":
+                    self.remote.after_download = lambda: tag in self.remote.releases and advance()
+                with self.assertRaisesRegex(ValueError, "workflow"):
+                    self.publish(verify_tag=(lambda ref, digest: advance()) if phase == "image_tags" else None)
+                self.assertEqual(tag in self.remote.releases, phase == "asset_readback")
+                self.assertEqual(self.remote.tags["daily"], previous)
+                self.assertFalse(self.output.exists())
+                self.assertFalse(any(":daily" in str(event) for event in self.remote.events if event[0] == "write"))
 
     def update_previous_manifest(self, **changes):
         files = self.remote.assets[300]

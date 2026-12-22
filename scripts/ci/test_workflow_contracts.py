@@ -133,12 +133,55 @@ def caller_selected(job, plan):
 
 
 class WorkflowGateTests(unittest.TestCase):
+    def test_daily_requalification_dispatches_once_with_frozen_inputs_and_no_checkout(self):
+        document = workflow("release-images.yml")
+        jobs = document["jobs"]
+        publisher = jobs["publish-development"]
+        retry = jobs["requalify-daily"]
+        self.assertEqual(retry["permissions"], {"actions": "write"})
+        self.assertNotIn("actions", publisher["permissions"])
+        self.assertEqual(len(retry["steps"]), 1)
+        self.assertIn("needs.publish-development.outputs.requalify == 'true'", retry["if"])
+        self.assertIn("!inputs.daily_retry_version", retry["if"])
+        self.assertIn("needs.publish-development.outputs.requalify != 'true'", jobs["daily-retention"]["if"])
+        self.assertEqual(publisher["outputs"]["requalify"], "${{ steps.publish.outputs.requalify }}")
+        self.assertEqual(next(s for s in publisher["steps"] if s.get("id") == "publish")["env"]["DAILY_RETRY_VERSION"],
+                         "${{ inputs.daily_retry_version }}")
+        step = retry["steps"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gh = root / "gh"
+            gh.write_text('#!/bin/bash\nset -eu\necho "$*" >> "$LOG"\ncat >> "$PAYLOAD"\n'
+                          'echo \'{"html_url":"https://github.com/antgroup/ai-vision/actions/runs/789"}\'\n')
+            gh.chmod(0o700)
+            for personal, rebuild in (("true", ""), ("false", "true")):
+                inputs = {"tag": "daily", "publish": "true", "snapshot_date": "20261221",
+                          "daily_revision": "2", "personal_edition": personal, "force_rebuild": rebuild or "false",
+                          "signoz_image": "", "reuse_release": "v0.7.0", "daily_retry_version": "0.7.1-daily.20261221.2"}
+                values = {"secrets.GITHUB_TOKEN": "fixture", "needs.prepare.outputs.product_version": inputs["daily_retry_version"]}
+                for name in ("snapshot_date", "daily_revision", "personal_edition"):
+                    values["needs.prepare.outputs." + name] = inputs[name]
+                values["inputs.force_rebuild"] = rebuild
+                for name in ("signoz_image", "reuse_release"):
+                    values["inputs." + name] = inputs[name]
+                env = {key: values[EXPRESSION.fullmatch(value)[1]] for key, value in step["env"].items()}
+                log, payload, summary = (root / (name + personal) for name in ("log", "payload", "summary"))
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+                    env=dict(os.environ, **env, GITHUB_REPOSITORY="antgroup/ai-vision",
+                             PATH=directory + os.pathsep + os.environ["PATH"], LOG=str(log), PAYLOAD=str(payload),
+                             GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(log.read_text().splitlines()), 1)
+                self.assertIn("repos/antgroup/ai-vision/actions/workflows/release-images.yml/dispatches", log.read_text())
+                self.assertEqual(json.loads(payload.read_text()), {"ref": "develop", "inputs": inputs})
+                self.assertIn("/actions/runs/789", summary.read_text())
+
     def test_scheduled_daily_provenance_precedes_preparation_and_leaves_manual_path_open(self):
         jobs = workflow("release-images.yml")["jobs"]
         self.assertIn("check-scheduled-daily", jobs)
         gate = jobs["check-scheduled-daily"]
         self.assertEqual(gate["if"], "github.repository == 'antgroup/ai-vision'")
-        self.assertEqual(gate["steps"][0]["if"], "github.event_name == 'schedule'")
+        self.assertEqual(gate["steps"][0]["if"], "github.event_name == 'schedule' || inputs.daily_retry_version")
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "result"
             for event in ("workflow_dispatch", "push"):
@@ -146,6 +189,11 @@ class WorkflowGateTests(unittest.TestCase):
                 subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], check=True, cwd=directory,
                                env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
                 self.assertEqual(output.read_text(), "skip_candidate=false\n")
+            invalid = subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], cwd=directory,
+                env=dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", DAILY_RETRY_VERSION="0.7.1-daily.20261221",
+                         RETRY_ALLOWED="false"), capture_output=True, text=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("daily_retry_version", invalid.stdout)
         self.assertEqual(gate["permissions"], {"contents": "read", "actions": "read"})
         self.assertIn("release_publish.py check-scheduled-daily", str(gate["steps"]))
         self.assertEqual(jobs["prepare"]["needs"], ["check-scheduled-daily"])
@@ -228,6 +276,14 @@ class WorkflowGateTests(unittest.TestCase):
                                     env=env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Scheduled Daily requires develop", result.stdout)
+            env.update(DEFAULT_BRANCH="develop", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/develop",
+                       INPUT_TAG="daily", INPUT_SNAPSHOT_DATE="20261221", INPUT_DAILY_REVISION="2", PUBLISH="true")
+            for version, allowed in (("0.0.2-daily.20261221.2", True), ("0.0.2-daily.20261221", False),
+                                     ("0.0.3-daily.20261221.2", False)):
+                with self.subTest(retry_version=version):
+                    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], cwd=root,
+                        env=dict(env, DAILY_RETRY_VERSION=version), capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
     def test_formal_release_requires_both_personal_bundles_and_final_receipt(self):
         document = workflow("release-images.yml")

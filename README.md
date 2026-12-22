@@ -36,19 +36,22 @@
 
 Two runs of the same task both succeeded. Why did one take so much longer? Pull up the traces side by side to see what retried and where token usage went up. Once you've made a change, run the same checks on new traces to see if the problem comes back.
 
-> Jointly developed by Ant Group’s observability team and OceanBase.
+> We **build in public**. Join the discussion in [Issues](https://github.com/antgroup/ai-vision/issues) or open a [pull request](https://github.com/antgroup/ai-vision/pulls).
 
 https://github.com/user-attachments/assets/d1976037-ac4b-42ba-aa10-238df307e871
 
-> [!NOTE]
-> **Personal deployment** · Send this message to an AI assistant that can run terminal commands.
->
-> Use the `aivision-deploy` skill from `ob-labs/ai-vision-skills` to deploy Ant AI Vision All-in-One locally and verify that it’s running.
+<a id="quick-start"></a>
 
-**Connect your agent**
+## 🚀 Quick start
 
-- **Building your own?** Reuse supported instrumentation or follow the [integration examples](https://aivision.mintlify.site/en/integrations/frameworks) for LangGraph, Deep Agents, or Go with Eino.
-- **Using an existing app?** Install the [collection plugin](https://aivision.mintlify.site/en/integrations/agents) for an app such as Codex, Claude Code, or OpenClaw to see what happens during everyday tasks.
+Send this to **Codex** or **Claude Code**. You can replace Codex with another agent or a framework such as **LangChain**.
+
+```text
+Install AI Vision All-in-One, connect Codex, and send me a link to the first trace.
+https://github.com/antgroup/ai-vision
+```
+
+[Step-by-step walkthrough](https://aivision.mintlify.site/en/web-quickstart) · [Connect an agent you built](https://aivision.mintlify.site/en/integrations/frameworks) · [Try sample data](https://aivision.mintlify.site/en/try-sample#import-sample) · [Skills for assistants](skills/README.md)
 
 <a id="capabilities"></a>
 
@@ -134,20 +137,19 @@ Ant AI Vision focuses on investigating real runs and checking fixes on similar t
 **Already instrumented with Langfuse?** Reuse a supported SDK and send new traces to Ant AI Vision. See the [integration guide](https://aivision.mintlify.site/en/integrations/langfuse) for supported versions, collection settings, and query coverage. Space Admins can import a bounded window of self-hosted Langfuse v3 history under **Space settings → Historical data import** (`/settings/telemetry-import`). The deployment switch (`AIVISION_TELEMETRY_IMPORT_ENABLED`) is off by default.
 
 <a id="self-hosting"></a>
-<a id="quick-start"></a>
 
-## 🚀 Get to your first trace
+## 🐳 Deployment options and sample data
 
 <a id="personal-deployment"></a>
 
-- **Personal deployment.** Use [All-in-One](https://aivision.mintlify.site/en/deployment/all-in-one) to run Ant AI Vision and embedded seekdb in one Docker container on Linux x86-64 or ARM64. Online installation requires [read access to the Skills repository](skills/README.md). An authorized offline bundle also works.
+- **Personal deployment.** Use [All-in-One](https://aivision.mintlify.site/en/deployment/all-in-one) to run Ant AI Vision and embedded seekdb in one Docker container on Linux x86-64 or ARM64. An authorized offline bundle also works.
 - <a id="team-deployment"></a>**Team deployment.** Run the services separately with OceanBase CE and use spaces, members, and roles to share observability and diagnostics. Deploy with [Docker](https://aivision.mintlify.site/en/deployment/docker) or follow the [Kubernetes CLI guide](https://aivision.mintlify.site/en/deployment/kubernetes) on an existing cluster with OB Operator managing OceanBase CE.
 - <a id="deploy-with-skills"></a>**Use a skill or the CLI.** Use `aivision-deploy` to deploy and check the service, or `aivision-quickstart` to try collection and diagnostics on a running instance. You can also use the CLI to [deploy](https://aivision.mintlify.site/en/deployment/overview) or [query traces](https://aivision.mintlify.site/en/guides/cli).
 
 > [!TIP]
 > **[Start with the demo.](https://aivision.mintlify.site/en/try-sample#import-sample)** After you sign in, open **Demo examples** in your personal space, choose **Full walkthrough**, and create the demo data. Try trace comparison and rule checks without configuring a model. In a team space, you’ll need permission to manage Agents, issue ingest tokens, and run diagnoses.
 
-**Send a real trace.** Use **Agent Access** to configure an SDK or runtime for [an agent you built](https://aivision.mintlify.site/en/integrations/frameworks). For an existing app, install its [plugin](https://aivision.mintlify.site/en/integrations/agents) on the machine where it runs and restart the app. In Codex, review and trust the Ant AI Vision hooks in `/hooks`, then start a new session. Run a task that calls a model and a tool, then open the new trace in **Agent traces** and check the tool call’s arguments and status.
+**Connect an app manually.** [Install `aiv`](https://aivision.mintlify.site/en/guides/install-cli) on the machine running the app. Open **Agent Access → Agent Market**, choose the app, generate the installation command, and run it on that machine. Restart the app. In Codex CLI, use `/hooks` to review and trust the Ant AI Vision hooks. Start a new session, ask the app to read a test project’s README, and [verify the trace](https://aivision.mintlify.site/en/web-quickstart#first-trace). [No data yet?](https://aivision.mintlify.site/en/help/no-data)
 
 Supported plugins offer a [Privacy collection mode](https://aivision.mintlify.site/en/guides/privacy) that filters prompts, responses, and tool inputs and outputs on the agent’s machine while retaining call structure and usage.
 
@@ -165,8 +167,18 @@ Privacy mode applies to new data collected after you enable it. Handle previousl
 > [!TIP]
 > **When did you last get stuck debugging an agent?** [Open an issue](https://github.com/antgroup/ai-vision/issues) and tell us what you were looking for and where you got stuck. One concrete example is enough. If you can share the agent version, the steps you took, or a redacted trace, that helps us reproduce it.
 
-Have an idea you’d like to try? Start a discussion or open a [pull request](https://github.com/antgroup/ai-vision/pulls) to improve integrations, views, diagnostic rules, or docs. The [contribution guide](CONTRIBUTING.md) explains how to get involved. The [source and developer index](docs/README.md) points to the implementation, and the [governance guide](GOVERNANCE.md) explains how the project is maintained. Thanks to everyone who [contributes](https://github.com/antgroup/ai-vision/graphs/contributors).
+Have an idea you’d like to try? Start a discussion or open a [pull request](https://github.com/antgroup/ai-vision/pulls) to improve integrations, views, diagnostic rules, or docs. The [source and developer index](docs/README.md) points to the implementation, and the [governance guide](GOVERNANCE.md) explains how the project is maintained.
 
 ### Release cadence
 
 Ant AI Vision follows a tick-tock cadence inspired by Intel. Even-numbered minor versions are **Tick** releases that introduce major features. Each following odd-numbered minor version is a **Tock** release that refines the preceding even-numbered version through bug fixes, stability improvements, and a few small features. Each milestone lists the planned scope and target date. See the [release governance](GOVERNANCE.md#tick-tock-release-cadence) for details.
+
+## ❤️ Contributors
+
+Thank you to everyone who helps build Ant AI Vision! Join us by sharing steps to reproduce a bug or making the installation guide easier to follow.
+
+<a href="https://github.com/antgroup/ai-vision/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=antgroup/ai-vision&amp;max=100&amp;columns=12" alt="Ant AI Vision contributors">
+</a>
+
+[See all contributors](https://github.com/antgroup/ai-vision/graphs/contributors) · [Start contributing](CONTRIBUTING.md)
