@@ -31,6 +31,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { AlertDialogContent } from "@/components/dialogs/AlertDialogContent"
+import { useDialogFocus } from "@/components/dialogs/useDialogFocus"
 import MemberManagement from "./MemberManagement"
 import OperationLogs from "./OperationLogs"
 import UnifiedKeysSection from "./UnifiedKeysSection"
@@ -328,6 +329,7 @@ function SpaceSettingsPage() {
   const spaceId = currentSpace?.id ?? ""
   const [copyState, setCopyState] = useState<string | null>(null)
   const [revealModal, setRevealModal] = useState<RevealModalState | null>(null)
+  const revealFocus = useDialogFocus()
 
   // inline edit state for space name
   const [editingName, setEditingName] = useState(false)
@@ -922,6 +924,7 @@ function SpaceSettingsPage() {
           onOpenChange={(open) => !open && setRevealModal(null)}
         >
           <SheetContent
+            {...revealFocus}
             side="right"
             className="w-full max-w-[560px] overflow-y-auto p-0"
             showCloseButton={false}
