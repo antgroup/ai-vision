@@ -36,7 +36,7 @@
 
 Two runs of the same task both succeeded. Why did one take so much longer? Pull up the traces side by side to see what retried and where token usage went up. Once you've made a change, run the same checks on new traces to see if the problem comes back.
 
-> Jointly developed by Ant Group’s observability team and OceanBase. We **build in public**. Join the discussion in [Issues](https://github.com/antgroup/ai-vision/issues) or open a [pull request](https://github.com/antgroup/ai-vision/pulls).
+> We **build in public**. Join the discussion in [Issues](https://github.com/antgroup/ai-vision/issues) or open a [pull request](https://github.com/antgroup/ai-vision/pulls).
 
 https://github.com/user-attachments/assets/d1976037-ac4b-42ba-aa10-238df307e871
 

@@ -36,7 +36,7 @@
 
 同じタスクを 2 回実行して、どちらも成功した。なのに、片方だけずいぶん時間がかかったのはなぜでしょう。トレースを並べると、どの呼び出しを再試行したか、どこでトークンの消費が増えたかが分かります。修正したら、新しいトレースに同じルールを適用して再発していないか確かめられます。
 
-> Ant Group の可観測性チームと OceanBase が共同で開発しています。**Build in Public** を掲げ、[Issue](https://github.com/antgroup/ai-vision/issues) でのご意見や [PR](https://github.com/antgroup/ai-vision/pulls) を歓迎しています。
+> **Build in Public** を掲げ、[Issue](https://github.com/antgroup/ai-vision/issues) でのご意見や [PR](https://github.com/antgroup/ai-vision/pulls) を歓迎しています。
 
 https://github.com/user-attachments/assets/d1ceb5ea-fc3b-4ed9-98df-8270cc219db4
 

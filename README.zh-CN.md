@@ -36,7 +36,7 @@
 
 同一个任务跑了两次，都成功了，为什么这次慢了这么多？筛出两条 Trace（执行轨迹），并排看看哪些调用重试了、哪一步花了更多 Token。改完 Agent，再用规则检查问题有没有复发。
 
-> 由蚂蚁集团可观测团队与 OceanBase 联合研发。我们坚持 **Build in Public**，欢迎在 [Issue](https://github.com/antgroup/ai-vision/issues) 里讨论想法，也欢迎提交 [PR](https://github.com/antgroup/ai-vision/pulls) 参与共建。
+> 我们坚持 **Build in Public**，欢迎在 [Issue](https://github.com/antgroup/ai-vision/issues) 里讨论想法，也欢迎提交 [PR](https://github.com/antgroup/ai-vision/pulls) 参与共建。
 
 https://github.com/user-attachments/assets/6759491d-092c-467d-bcb9-0171353051d1
 
