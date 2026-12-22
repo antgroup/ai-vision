@@ -412,8 +412,16 @@ func TestComposeDockerProcess(t *testing.T) {
 						}
 						config = composeFixtureValues(config).(map[string]any)
 						services := config["services"].(map[string]any)
-						for _, raw := range services {
+						containers := map[string]any{}
+						for role, raw := range services {
 							service := raw.(map[string]any)
+							if name, ok := service["container_name"].(string); ok {
+								containers[name] = []any{map[string]any{
+									"Id":     name + "-id",
+									"Config": map[string]any{"Labels": map[string]any{"com.docker.compose.project": config["name"], "com.docker.compose.service": role}},
+									"State":  map[string]any{"Running": true, "Status": "running", "Health": map[string]string{"Status": "healthy"}},
+								}}
+							}
 							if mounts, ok := service["volumes"].([]any); ok {
 								for j, rawMount := range mounts {
 									if mount, ok := rawMount.(string); ok {
@@ -429,6 +437,10 @@ func TestComposeDockerProcess(t *testing.T) {
 									}
 								}
 							}
+						}
+						data, _ = json.Marshal(containers)
+						if os.WriteFile(capture+".inspect", data, 0600) != nil {
+							os.Exit(96)
 						}
 						data, _ = json.Marshal(config)
 						_, _ = os.Stdout.Write(data)
@@ -450,6 +462,15 @@ func TestComposeDockerProcess(t *testing.T) {
 				os.Exit(91)
 			}
 			if len(args) > 2 {
+				last, _ := os.ReadFile(capture)
+				if strings.Contains(string(last), "\nup\n") {
+					data, _ := os.ReadFile(capture + ".inspect")
+					var containers map[string]json.RawMessage
+					if json.Unmarshal(data, &containers) == nil && containers[args[2]] != nil {
+						_, _ = os.Stdout.Write(containers[args[2]])
+						os.Exit(0)
+					}
+				}
 				fmt.Fprintln(os.Stderr, "Error: No such object: "+args[2])
 			}
 			os.Exit(1)

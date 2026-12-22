@@ -78,6 +78,12 @@ func (c *lifecycleController) verifyProvider(container string) error {
 	return nil
 }
 
+func (c *lifecycleController) saveDiagnosisStorage() error {
+	return writeLifecycleJSON(filepath.Join(c.identity.StateDir, ".compose-diagnosis.json"), map[string]string{
+		"state": "ready", "installation_id": c.installationID,
+	})
+}
+
 func (c *lifecycleController) checkDiagnosisStorage() error {
 	// An existing-file invocation can bypass the blueprint entirely. Verify
 	// the resolved settings before allowing any currently healthy service to stop.
@@ -115,7 +121,33 @@ func (c *lifecycleController) checkDiagnosisStorage() error {
 		if c.provider.ID == "" || !slices.Contains(c.provider.Config.Env, dsn+"="+provider.Environment[dsn]) {
 			return fmt.Errorf("Compose database connection differs from installed data backend")
 		}
+		if c.provider.State.Running == nil || !*c.provider.State.Running {
+			// A recast interrupted after stop can leave the original container.
+			// Defer its probe to provider-only startup, with the saved ID pinned.
+			if c.installationID != "" && c.provider.stoppedCleanly() {
+				return nil
+			}
+			return fmt.Errorf("cannot verify stopped Compose data backend; a clean exit and saved installation ID are required")
+		}
 		return c.verifyProvider(c.provider.ID)
+	}
+	return nil
+}
+
+func (c *lifecycleController) checkStorageHealth() error {
+	roles := []string{"data-backend"}
+	if c.identity.Managed {
+		roles = append(roles, "database")
+	}
+	for _, role := range roles {
+		container, err := c.inspectService(role)
+		if err != nil {
+			return err
+		}
+		if container == nil || container.State.Running == nil || !*container.State.Running ||
+			container.State.Status != "running" || container.State.Health.Status != "healthy" {
+			return fmt.Errorf("Compose service %s is missing or unhealthy after startup", role)
+		}
 	}
 	return nil
 }
@@ -244,6 +276,13 @@ func runLifecycle(run dockerRun, composeFile, envFile, action string, purge bool
 				}
 			}
 		}
+		// A live provider may be the only record of the original installation.
+		// Preserve it across failed replacements and subsequent retries.
+		if c.provider != nil && !c.provider.stoppedCleanly() {
+			if err := c.saveDiagnosisStorage(); err != nil {
+				return err
+			}
+		}
 		if err := c.stopServices(); err != nil {
 			return err
 		}
@@ -255,24 +294,36 @@ func runLifecycle(run dockerRun, composeFile, envFile, action string, purge bool
 				return err
 			}
 		}
-		if c.provider == nil && c.installationID != "" {
-			// After a guarded down there was no live provider to check. Start
-			// only its dependencies and verify storage before enabling writers.
-			if _, err := c.checked(c.compose("up", "--detach", "--wait", "--wait-timeout", "1200", "data-backend"), false); err != nil {
+		up := c.compose("up", "--detach", "--wait", "--wait-timeout", "1200")
+		knownInstallation := c.installationID != ""
+		if knownInstallation {
+			// Even an unchanged DSN can reach a different database after restart.
+			if _, err := c.checked(append(up, "data-backend"), false); err != nil {
 				return err
 			}
 			if err := c.verifyProvider(c.config.Services["data-backend"].ContainerName); err != nil {
 				return err
 			}
+			// Keep the verified provider and database out of the second up.
+			// Explicitly select the application jobs and services together so
+			// Compose applies their updates and honors their dependency gates.
+			up = append(up, "--no-deps", "data-backend-ready", "ingest-gateway", "backend", "backend-bootstrap", "diagnosis", "frontend")
 		}
-		if _, err := c.checked(c.compose("up", "--detach", "--wait", "--wait-timeout", "1200"), false); err != nil {
+		if _, err := c.checked(up, false); err != nil {
 			return err
 		}
 		if err := c.verifyProvider(c.config.Services["data-backend"].ContainerName); err != nil {
 			return err
 		}
-		if err := writeLifecycleJSON(filepath.Join(c.identity.StateDir, ".compose-diagnosis.json"), map[string]string{"state": "ready", "installation_id": c.installationID}); err != nil {
+		// The application-only --wait cannot observe a dependency that lost
+		// health during startup. Inspect it without another mutating up.
+		if err := c.checkStorageHealth(); err != nil {
 			return err
+		}
+		if !knownInstallation {
+			if err := c.saveDiagnosisStorage(); err != nil {
+				return err
+			}
 		}
 		if err := saveCLIConfiguration(c.identity.StateDir, file, variables, "ready"); err != nil {
 			return err
@@ -444,8 +495,7 @@ func (c *lifecycleController) stopServices() error {
 			return fmt.Errorf("could not verify stopped services; containers and storage were retained")
 		}
 		for _, container := range stopped {
-			s := container.State
-			if s.Running == nil || *s.Running || s.Restarting || s.Dead || s.OOMKilled == nil || *s.OOMKilled || s.ExitCode == nil || *s.ExitCode != 0 || s.Status != "exited" {
+			if !container.stoppedCleanly() {
 				return fmt.Errorf("service %s failed to stop cleanly; containers and storage were retained. Inspect logs; restart and stop successfully or explicitly remove the failed container before retrying", selected[container.ID])
 			}
 		}

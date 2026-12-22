@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,7 @@ func encodedFixture(t *testing.T, value any) string {
 
 func fixtureExecutor(t *testing.T, config map[string]any, calls *[][]string) dockerRun {
 	t.Helper()
+	started := false
 	return func(args []string, capture bool) (dockerResult, error) {
 		*calls = append(*calls, append([]string{}, args...))
 		joined := strings.Join(args, " ")
@@ -65,15 +67,48 @@ func fixtureExecutor(t *testing.T, config map[string]any, calls *[][]string) doc
 		case len(args) > 0 && args[0] == "version":
 			return dockerResult{stdout: "29.0.0"}, nil
 		case strings.Contains(joined, "config --format json"):
+			started = false
 			return dockerResult{stdout: encodedFixture(t, config)}, nil
+		case slices.Contains(args, "up"):
+			started = true
+			return dockerResult{}, nil
 		case strings.HasSuffix(joined, "/app/signoz migrate diagnosis-storage --action probe"):
 			return dockerResult{stdout: `{"state":"ready","installation_id":"11111111111111111111111111111111"}`}, nil
 		case len(args) > 1 && args[0] == "container" && args[1] == "inspect":
+			if started {
+				return storageInspection(t, strings.TrimPrefix(args[2], "sample-"), "healthy"), nil
+			}
 			return dockerResult{code: 1, stderr: "No such container: " + args[len(args)-1]}, nil
 		default:
 			return dockerResult{}, nil
 		}
 	}
+}
+
+func storageInspection(t *testing.T, role, health string) dockerResult {
+	t.Helper()
+	return dockerResult{stdout: encodedFixture(t, []any{map[string]any{
+		"Id":     role + "-id",
+		"Config": map[string]any{"Labels": map[string]string{"com.docker.compose.project": "sample", "com.docker.compose.service": role}},
+		"State":  map[string]any{"Running": true, "Status": "running", "Health": map[string]string{"Status": health}},
+	}})}
+}
+
+func providerFixture(t *testing.T, file, dsn string, state map[string]any) dockerResult {
+	t.Helper()
+	if state == nil {
+		state = map[string]any{"Running": true, "Status": "running", "Health": map[string]string{"Status": "healthy"}}
+	}
+	container := map[string]any{
+		"Id": "a1",
+		"Config": map[string]any{
+			"Labels": map[string]string{"com.docker.compose.project": "sample", "com.docker.compose.service": "data-backend"},
+			"Env":    []string{"SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN=" + dsn},
+		},
+		"Mounts": []map[string]string{{"Type": "bind", "Source": filepath.Join(filepath.Dir(file), "metadata"), "Destination": "/var/lib/signoz"}},
+		"State":  state,
+	}
+	return dockerResult{stdout: encodedFixture(t, []any{container})}
 }
 
 func TestComposeUpgradeValidatesTargetBeforeReplacement(t *testing.T) {
@@ -111,15 +146,7 @@ func TestComposeUpgradeValidatesTargetBeforeReplacement(t *testing.T) {
 			base := fixtureExecutor(t, config, &calls)
 			run := func(args []string, capture bool) (dockerResult, error) {
 				if reflect.DeepEqual(args, []string{"container", "inspect", "sample-data-backend"}) {
-					container := map[string]any{
-						"Id": "a1",
-						"Config": map[string]any{
-							"Labels": map[string]string{"com.docker.compose.project": "sample", "com.docker.compose.service": "data-backend"},
-							"Env":    []string{dsn + "=" + live},
-						},
-						"Mounts": []map[string]string{{"Type": "bind", "Source": filepath.Join(filepath.Dir(file), "metadata"), "Destination": "/var/lib/signoz"}},
-					}
-					return dockerResult{stdout: encodedFixture(t, []any{container})}, nil
+					return providerFixture(t, file, live, nil), nil
 				}
 				if args[0] == "exec" && scenario == "unmigrated" {
 					return dockerResult{stdout: `{"state":"legacy"}`}, nil
@@ -145,6 +172,168 @@ func TestComposeUpgradeValidatesTargetBeforeReplacement(t *testing.T) {
 						t.Fatal("unsafe upgrade reached shutdown")
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestComposeRecastChecksReplacementBeforeStartingWriters(t *testing.T) {
+	for _, scenario := range []string{"same", "changed", "changed-without-marker", "stopped-same", "stopped-changed"} {
+		t.Run(scenario, func(t *testing.T) {
+			retry := strings.HasPrefix(scenario, "stopped-")
+			same := scenario == "same" || scenario == "stopped-same"
+			file, config := lifecycleFixture(t)
+			deployment := config["x-aivision"].(map[string]any)
+			deployment["managed"] = false
+			marker := filepath.Join(deployment["state_dir"].(string), ".compose-diagnosis.json")
+			var calls [][]string
+			base := fixtureExecutor(t, config, &calls)
+			if scenario != "changed-without-marker" {
+				if err := runLifecycle(base, file, os.DevNull, "up", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			services := config["services"].(map[string]any)
+			env := services["data-backend"].(map[string]any)["environment"].(map[string]string)
+			var state map[string]any
+			if retry {
+				state = map[string]any{"Running": false, "Status": "exited", "OOMKilled": false, "ExitCode": 0}
+			}
+			provider := providerFixture(t, file, env["SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"], state)
+			var stopped, providerStarted, verified, writersStarted bool
+			run := func(args []string, capture bool) (dockerResult, error) {
+				switch {
+				case !providerStarted && reflect.DeepEqual(args, []string{"container", "inspect", "sample-data-backend"}):
+					return provider, nil
+				case args[0] == "exec" && retry && !providerStarted:
+					t.Fatal("attempted to probe a stopped provider before restart")
+				case slices.Contains(args, "stop"):
+					stopped = true
+				case args[0] == "exec" && stopped:
+					if !providerStarted || args[1] != "sample-data-backend" {
+						t.Fatal("probe did not target the restarted provider")
+					}
+					if !same {
+						return dockerResult{stdout: `{"state":"ready","installation_id":"22222222222222222222222222222222"}`}, nil
+					}
+					verified = true
+				case slices.Contains(args, "up"):
+					if !verified {
+						if !stopped || args[len(args)-1] != "data-backend" || slices.Contains(args, "--no-deps") {
+							t.Fatalf("writers enabled before storage verification: %v", args)
+						}
+						providerStarted = true
+						break
+					}
+					if !slices.Contains(args, "--no-deps") || slices.Contains(args, "data-backend") || slices.Contains(args, "--no-recreate") {
+						t.Fatalf("application update could replace verified storage or retain stale configuration: %v", args)
+					}
+					for _, role := range []string{"data-backend-ready", "ingest-gateway", "backend", "backend-bootstrap", "diagnosis", "frontend"} {
+						if !slices.Contains(args, role) {
+							t.Fatalf("missing service %s during recast", role)
+						}
+					}
+					writersStarted = true
+				}
+				return base(args, capture)
+			}
+			if err := runLifecycle(run, file, os.DevNull, "preflight", false); err != nil {
+				t.Fatal(err)
+			}
+			err := runLifecycle(run, file, os.DevNull, "up", false)
+			if same {
+				if err != nil || !writersStarted {
+					t.Fatalf("failed to update applications after verification: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "installation changed") || writersStarted {
+				t.Fatalf("recast accepted another installation behind the same DSN: %v", err)
+			}
+			if data, err := os.ReadFile(marker); err != nil || !strings.Contains(string(data), strings.Repeat("1", 32)) {
+				t.Fatal("recast lost the original storage identity")
+			}
+		})
+	}
+}
+
+func TestComposeStoppedProviderRequiresCleanExitAndSavedIdentity(t *testing.T) {
+	for _, scenario := range []string{"no-marker", "different-dsn", "nonzero", "oom", "missing-exit"} {
+		t.Run(scenario, func(t *testing.T) {
+			file, config := lifecycleFixture(t)
+			var calls [][]string
+			base := fixtureExecutor(t, config, &calls)
+			if scenario != "no-marker" {
+				if err := runLifecycle(base, file, os.DevNull, "up", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			service := config["services"].(map[string]any)["data-backend"].(map[string]any)
+			dsn := service["environment"].(map[string]string)["SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"]
+			state := map[string]any{"Running": false, "Status": "exited", "OOMKilled": false, "ExitCode": 0}
+			switch scenario {
+			case "different-dsn":
+				dsn = "private-other"
+			case "nonzero":
+				state["ExitCode"] = 42
+			case "oom":
+				state["OOMKilled"] = true
+			case "missing-exit":
+				delete(state, "ExitCode")
+			}
+			run := func(args []string, capture bool) (dockerResult, error) {
+				if reflect.DeepEqual(args, []string{"container", "inspect", "sample-data-backend"}) {
+					return providerFixture(t, file, dsn, state), nil
+				}
+				if !capture || args[0] == "exec" {
+					t.Fatalf("unverified stopped provider reached %v", args)
+				}
+				return base(args, capture)
+			}
+			for _, action := range []string{"preflight", "up"} {
+				if err := runLifecycle(run, file, os.DevNull, action, false); err == nil || strings.Contains(err.Error(), "private") {
+					t.Fatalf("%s accepted unsafe retry or exposed the DSN: %v", action, err)
+				}
+			}
+		})
+	}
+}
+
+func TestComposeRecastRejectsStorageHealthLossDuringApplicationStartup(t *testing.T) {
+	for _, role := range []string{"data-backend", "database"} {
+		t.Run(role, func(t *testing.T) {
+			_, config := lifecycleFixture(t)
+			deployment := config["x-aivision"].(map[string]any)
+			deployment["managed"] = role == "database"
+			file := sidecarFixture(t, config)
+			var calls [][]string
+			base := fixtureExecutor(t, config, &calls)
+			if err := runLifecycle(base, file, os.DevNull, "up", false); err != nil {
+				t.Fatal(err)
+			}
+			appsStarted, probed := false, false
+			run := func(args []string, capture bool) (dockerResult, error) {
+				if appsStarted && !capture {
+					t.Fatalf("rechecking health mutated services: %v", args)
+				}
+				if slices.Contains(args, "up") && slices.Contains(args, "diagnosis") {
+					appsStarted = true
+				}
+				if appsStarted && args[0] == "exec" {
+					probed = true
+				}
+				if appsStarted && reflect.DeepEqual(args, []string{"container", "inspect", "sample-" + role}) {
+					return storageInspection(t, role, "unhealthy"), nil
+				}
+				return base(args, capture)
+			}
+			err := runLifecycle(run, file, os.DevNull, "up", false)
+			if !probed || err == nil || !strings.Contains(err.Error(), role) {
+				t.Fatalf("a successful storage probe hid lost %s health: %v", role, err)
+			}
+			data, err := os.ReadFile(filepath.Join(deployment["state_dir"].(string), pointerName))
+			var project savedProject
+			if err != nil || json.Unmarshal(data, &project) != nil || project.Status != "pending" {
+				t.Fatal("failed recast must leave the selected project pending")
 			}
 		})
 	}
@@ -311,8 +500,8 @@ func TestFailedStopRetainsPendingIDsAndBlocksInitializationAndPurgeAcrossRetries
 	}
 }
 
-func TestSidecarAcceptedFailurePersistsRetryButIdentityRejectionPreservesRecords(t *testing.T) {
-	file, config := lifecycleFixture(t)
+func sidecarFixture(t *testing.T, config map[string]any) string {
+	t.Helper()
 	state := config["x-aivision"].(map[string]any)["state_dir"].(string)
 	vars := map[string]string{"SECRET_KEY": "literal-$TOKEN-${OTHER}", "OB_BACKEND": "seekdb"}
 	sidecar := configuration{Schema: 1, Namespace: "sample", StateDir: state, Vars: vars}
@@ -324,7 +513,13 @@ func TestSidecarAcceptedFailurePersistsRetryButIdentityRejectionPreservesRecords
 	if err := writeFiles(bundle, files); err != nil {
 		t.Fatal(err)
 	}
-	file = filepath.Join(bundle, "compose.yaml")
+	return filepath.Join(bundle, "compose.yaml")
+}
+
+func TestSidecarAcceptedFailurePersistsRetryButIdentityRejectionPreservesRecords(t *testing.T) {
+	_, config := lifecycleFixture(t)
+	state := config["x-aivision"].(map[string]any)["state_dir"].(string)
+	file := sidecarFixture(t, config)
 	var calls [][]string
 	base := fixtureExecutor(t, config, &calls)
 	run := func(args []string, capture bool) (dockerResult, error) {

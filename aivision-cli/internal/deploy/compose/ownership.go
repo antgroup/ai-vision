@@ -79,7 +79,16 @@ type containerInfo struct {
 		OOMKilled  *bool  `json:"OOMKilled"`
 		ExitCode   *int   `json:"ExitCode"`
 		Status     string `json:"Status"`
+		Health     struct {
+			Status string `json:"Status"`
+		} `json:"Health"`
 	} `json:"State"`
+}
+
+func (container *containerInfo) stoppedCleanly() bool {
+	s := container.State
+	return s.Running != nil && !*s.Running && !s.Restarting && !s.Dead &&
+		s.OOMKilled != nil && !*s.OOMKilled && s.ExitCode != nil && *s.ExitCode == 0 && s.Status == "exited"
 }
 
 func parseComposeConfig(data []byte) (composeConfig, deploymentIdentity, error) {
@@ -275,6 +284,31 @@ func (c *lifecycleController) reserveMetadata() error {
 	return nil
 }
 
+func (c *lifecycleController) inspectService(role string) (*containerInfo, error) {
+	name := c.config.Services[role].ContainerName
+	result, err := c.run([]string{"container", "inspect", name}, true)
+	if err != nil {
+		return nil, fmt.Errorf("could not inspect deployment container")
+	}
+	if result.code != 0 {
+		// Only an explicit not-found response is absence. Permission and
+		// daemon errors must not permit a second resource to be created.
+		if !missingInspect(result, []string{name}, false) {
+			return nil, fmt.Errorf("could not inspect deployment container")
+		}
+		return nil, nil
+	}
+	containers, err := decodeContainers(result.stdout)
+	if err != nil || len(containers) != 1 {
+		return nil, fmt.Errorf("could not read existing deployment container")
+	}
+	container := &containers[0]
+	if container.Config.Labels["com.docker.compose.project"] != c.config.Name || container.Config.Labels["com.docker.compose.service"] != role {
+		return nil, fmt.Errorf("container %s belongs to another deployment; automatic adoption is disabled", name)
+	}
+	return container, nil
+}
+
 func (c *lifecycleController) checkOwnership() error {
 	for _, name := range []string{"datastore-backend", "meta.json", state.DeferredStateFile} {
 		if _, err := os.Lstat(filepath.Join(c.identity.StateDir, name)); err == nil {
@@ -291,28 +325,15 @@ func (c *lifecycleController) checkOwnership() error {
 		if service.ContainerName == "" {
 			continue
 		}
-		result, err := c.run([]string{"container", "inspect", service.ContainerName}, true)
+		container, err := c.inspectService(role)
 		if err != nil {
-			return fmt.Errorf("could not inspect deployment container")
+			return err
 		}
-		if result.code != 0 {
-			// Only an explicit not-found response is absence. Permission and
-			// daemon errors must not permit a second resource to be created.
-			if !missingInspect(result, []string{service.ContainerName}, false) {
-				return fmt.Errorf("could not inspect deployment container")
-			}
+		if container == nil {
 			continue
 		}
-		containers, err := decodeContainers(result.stdout)
-		if err != nil || len(containers) != 1 {
-			return fmt.Errorf("could not read existing deployment container")
-		}
-		container := containers[0]
-		if container.Config.Labels["com.docker.compose.project"] != c.config.Name || container.Config.Labels["com.docker.compose.service"] != role {
-			return fmt.Errorf("container %s belongs to another deployment; automatic adoption is disabled", service.ContainerName)
-		}
 		if role == "data-backend" {
-			c.provider = &container
+			c.provider = container
 		}
 		for _, mount := range service.Volumes {
 			found := false
