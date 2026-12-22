@@ -30,6 +30,7 @@ class DiagnosisStorage:
     result_table: str
     business_schema: str | None = None
     installation_id: str | None = None
+    has_mixed_outputs: bool | None = None
 
     @property
     def mixed_table(self) -> str:
@@ -107,14 +108,21 @@ def _check_reader(settings: Settings, storage: DiagnosisStorage) -> DiagnosisSto
                 "schema_version": 1,
                 "installation_id": storage.installation_id,
             }
+            # Only offline migration can add mixed spans. Check the same installation
+            # in one statement on every startup. Empty span IDs reserve retired traces.
             marker = reader.query(
-                f"SELECT {', '.join(expected)} FROM `{marker_table}` WHERE id = 1 AND ready = TRUE",
+                f"SELECT {', '.join(expected)}, "
+                f"EXISTS (SELECT 1 FROM `{storage.mixed_table}` WHERE span_id <> '') "
+                f"AS has_mixed_outputs FROM `{marker_table}` WHERE id = 1 AND ready = TRUE",
                 log_sql=False,
             )
-            if marker != [expected]:
+            if len(marker) != 1 or any(marker[0].get(k) != v for k, v in expected.items()):
                 raise DiagnosisStorageError(
                     "Incompatible SigNoz reader storage mode or installation"
                 )
+            mixed = marker[0].get("has_mixed_outputs")
+            if mixed not in (0, 1):
+                raise DiagnosisStorageError("Invalid SigNoz mixed-span check")
             for table in (storage.business_table, storage.result_table, storage.mixed_table):
                 reader.query(
                     f"SELECT org_id, space_id, trace_id, span_id FROM `{table}` LIMIT 0",
@@ -124,7 +132,7 @@ def _check_reader(settings: Settings, storage: DiagnosisStorage) -> DiagnosisSto
             reader.close()
     except (SignozQueryError, SQLAlchemyError):
         raise DiagnosisStorageError("SigNoz diagnosis storage unavailable") from None
-    return replace(storage, business_schema=schema)
+    return replace(storage, business_schema=schema, has_mixed_outputs=bool(mixed))
 
 
 def load_diagnosis_storage(settings: Settings) -> DiagnosisStorage:

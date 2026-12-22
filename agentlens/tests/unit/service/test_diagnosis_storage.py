@@ -35,12 +35,14 @@ from tests.unit.service.test_quick_runs import scoped_payload
 BUSINESS = "signoz_traces"
 RESULTS = "signoz_diagnosis_outputs"
 INSTALLATION_ID = "c" * 32
-SPLIT = storage.DiagnosisStorage("split", BUSINESS, RESULTS, "telemetry", INSTALLATION_ID)
+SPLIT = storage.DiagnosisStorage(
+    "split", BUSINESS, RESULTS, "telemetry", INSTALLATION_ID, has_mixed_outputs=False
+)
 DIALECT = SignozObDialect(org_id="org")
 
 
 @pytest.fixture
-def configured(monkeypatch):
+def configured(monkeypatch, tmp_path):
     monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
     monkeypatch.setattr("agentlens.config._resolve_env_file", lambda: "")
     for key, value in {
@@ -71,7 +73,7 @@ def configured(monkeypatch):
         )
     )
     monkeypatch.setattr(storage.httpx, "get", get)
-    engine = create_engine("sqlite://")
+    engine = create_engine(f"sqlite:///{tmp_path}/telemetry.db")
     with engine.begin() as connection:
         connection.exec_driver_sql(
             "CREATE TABLE signoz_diagnosis_storage "
@@ -145,6 +147,46 @@ async def test_same_split_destinations_for_api_remote_and_local_workers(configur
         trust_env=False,
         timeout=5,
     )
+
+
+def test_each_startup_rechecks_mixed_spans_before_omitting_locator_reads(configured):
+    _, engine = configured
+
+    def check_queries(*, mixed):
+        reader = Mock()
+        reader.query.return_value = []
+        store = TraceStore(reader, dialect=DIALECT, storage=Settings().diagnosis_storage)
+        store.read_trace_targets(TraceQuerySpec(BUSINESS), set(), set())
+        store.read_explicit_trace_rows(scoped_payload()["dataset_spec"], ["trace-a"])
+        for call in (reader.query, reader.query_select):
+            assert (SPLIT.mixed_table in str(call.call_args.args[0])) is mixed
+
+    check_queries(mixed=False)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO signoz_diagnosis_mixed VALUES ('org','s','retired','')")
+    check_queries(mixed=False)
+    # A new offline migration can introduce mixed spans under the same installation ID.
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO signoz_diagnosis_mixed VALUES ('org','s','trace-a','result')"
+        )
+    check_queries(mixed=True)
+
+
+def test_indeterminate_locator_probe_prevents_startup(configured, monkeypatch):
+    reader = Mock()
+    reader.query.return_value = [
+        {
+            "storage_mode": "split",
+            "schema_version": 1,
+            "installation_id": INSTALLATION_ID,
+            "has_mixed_outputs": None,
+        }
+    ]
+    monkeypatch.setattr(storage, "SignozObClient", lambda *args, **kwargs: reader)
+    with pytest.raises(storage.DiagnosisStorageError, match="mixed-span"):
+        build_app()
+    reader.close.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -443,7 +485,15 @@ def test_native_startup_distinguishes_old_schema_and_split_marker(engine, mysql_
             _ = reader().diagnosis_record_table
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE probe_diagnosis_mixed LIKE probe_traces")
-        assert reader().diagnosis_record_table == "probe_diagnosis_outputs"
+        clean = reader()
+        assert clean.diagnosis_record_table == "probe_diagnosis_outputs"
+        assert clean.diagnosis_storage.has_mixed_outputs is False
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO probe_diagnosis_mixed VALUES ('org','s','old',''), "
+                "('org','s','trace-a','result')"
+            )
+        assert reader().diagnosis_storage.has_mixed_outputs is True
         with engine.begin() as conn:
             conn.exec_driver_sql(
                 "UPDATE probe_diagnosis_storage SET installation_id=%s", ("b" * 32,)

@@ -139,6 +139,8 @@ class TraceStore:
         if self.storage is None:
             # Standalone adapters used without a native provider.
             return ()
+        if self.storage.has_mixed_outputs is False:
+            return ()
         source = quote_identifier(self.storage.business_table)
         mixed = quote_identifier(self.storage.mixed_table)
         keys = ("org_id", "space_id", "trace_id", "span_id")
