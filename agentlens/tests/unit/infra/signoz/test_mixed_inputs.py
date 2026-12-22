@@ -13,7 +13,7 @@ from agentlens.infra.signoz.ob_client import SignozObClient
 from agentlens.service.datasource.diagnosis_input import read_authorized_diagnosis_rows
 from agentlens.service.datasource.signoz import TraceStore
 from agentlens.service.diagnosis_storage import DiagnosisStorage
-from agentlens.service.quick_runs import preflight, validate_plan_current
+from agentlens.service.quick_runs import preflight, validate_option_selection, validate_plan_current
 from tests.unit.service.test_quick_runs import scoped_payload
 
 STORAGE = DiagnosisStorage("split", "signoz_traces", "signoz_diagnosis_outputs")
@@ -98,6 +98,30 @@ def test_mixed_exclusions_apply_before_limits_and_again_on_hydration(source):
     assert [r["span_id"] for r in store.read_trace_spans_batch_range(spec, ids, START, END)] == [
         "input"
     ]
+
+
+def test_option_selection_uses_scoped_business_ids_without_a_time_window(source):
+    engine, store = source
+    payload = scoped_payload()
+    payload["trace_ids"] = ["aaa-old", "trace-b", "trace-a"]
+    validate_option_selection(store, payload)
+    # Only an old diagnostic copy remains for the selected product and subject.
+    for field in ("agent_product", "user_id"):
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                f"UPDATE signoz_traces SET {field}='other' "
+                "WHERE trace_id='trace-a' AND span_id='input'"
+            )
+        with pytest.raises(Validation, match="QUICK_TRACE_SCOPE_REJECTED"):
+            validate_option_selection(store, payload)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE signoz_traces SET agent_product='p', user_id='u'")
+    # The check at submission remains authoritative even after a successful preview.
+    validate_option_selection(store, payload)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM signoz_traces WHERE trace_id='trace-b'")
+    with pytest.raises(Validation, match="QUICK_TRACE_SCOPE_REJECTED"):
+        preflight(Mock(), store, payload)
 
 
 def test_exact_reads_and_frozen_plans_fail_closed_if_selection_moves(source):

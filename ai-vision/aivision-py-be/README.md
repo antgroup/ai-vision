@@ -19,6 +19,13 @@ uv sync --frozen --python 3.12
 和部署专用的 `AIVISION_DIAGNOSIS_STORAGE_KEY`。存储模式仅支持 `split`，
 `AIVISION_SIGNOZ_QUERY_ENDPOINT` 可留空或与内部地址一致。
 服务启动时校验存储描述，诊断候选仅接受同一地址的原生业务数据源。离线管理命令不要求服务在线。
+SigNoz 的轨迹列表、详情及计数接口须支持 `purpose=diagnosis_input`，并返回
+`X-AIVision-Trace-Purpose: diagnosis_input`。请确保代理保留该响应头，否则后端会拒绝
+无法确认已过滤历史诊断 Span 的候选结果。普通轨迹查询仍展示完整历史。
+从列表或详情打开诊断时，前端在 `runs/options` 请求中为每条轨迹传入一个 `trace_id`。
+后端使用当前 Agent 的授权范围，请 AgentLens 一次核对所有选中 ID。任一轨迹缺少可诊断的
+业务数据时，整批返回 `422 QUICK_TRACE_SCOPE_REJECTED`。提交和执行时仍会重新校验。
+
 升级验证阶段可设置 `AIVISION_DIAGNOSIS_MAINTENANCE=true`。此时
 `serve_with_projector` 只提供 `/api/v1/health` 和 `/api/v1/ready`，
 暂停投影、删除恢复、导入和目录同步。镜像入口仍会执行数据库迁移和平台初始化。

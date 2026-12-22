@@ -13,11 +13,14 @@ const base = (spaceId: string, agentUuid: string) =>
 
 export async function getDiagnosisRunOptions(
   spaceId: string,
-  agentUuid: string
+  agentUuid: string,
+  traceIds: readonly string[]
 ): Promise<DiagnosisRunOptions> {
+  const params = new URLSearchParams({ agent_uuid: agentUuid })
+  for (const id of traceIds) params.append("trace_id", id)
   return throwOnApiError(
     await api.get<Envelope<DiagnosisRunOptions>>(
-      base(spaceId, agentUuid).replace("runs?", "runs/options?")
+      `/spaces/${spaceId}/diagnose/runs/options?${params}`
     )
   ).data
 }

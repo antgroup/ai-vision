@@ -528,7 +528,8 @@ test("the Trace diagnosis dialog preserves selections, bounds trials, and refres
     globalThis.fetch = async (url, init) => {
       const path = String(url)
       if (
-        path === "/api/v1/spaces/space/diagnose/runs/options?agent_uuid=agent"
+        path ===
+        `/api/v1/spaces/space/diagnose/runs/options?agent_uuid=agent&trace_id=${encodeURIComponent(traceId)}`
       )
         return success(options)
       if (path === "/api/v1/spaces/space/diagnose/model-connections") {
@@ -1950,6 +1951,9 @@ test("saved diagnoser selection submits only its UUID and exact Trace IDs", asyn
     ])
     assert.equal(bodies[0].diagnoser_uuid, "saved-rule")
     assert.deepEqual(bodies[0].trace_ids, ["trace-a"])
+    assert.deepEqual(requests[0].url.searchParams.getAll("trace_id"), [
+      "trace-a",
+    ])
     assert.deepEqual(
       requests.map(({ url, method }) => ({
         path: url.pathname,
@@ -2022,6 +2026,42 @@ test("Quick panel executes exactly the supplied selection without requesting ano
       requests.some((path) => path.includes("traces/list")),
       false
     )
+  })
+})
+
+test("Quick diagnosis checks the entire selection before offering a run, including a single trace", async () => {
+  await withQuickDOM(async ({ dom, render, button }) => {
+    const requests: string[][] = []
+    globalThis.fetch = async (url) => {
+      const parsed = new URL(String(url), "https://test.invalid")
+      assert.ok(parsed.pathname.endsWith("/runs/options"))
+      const ids = parsed.searchParams.getAll("trace_id")
+      requests.push(ids)
+      return ids.includes("output-only")
+        ? quickError(422, "QUICK_TRACE_SCOPE_REJECTED")
+        : success(options)
+    }
+    const { TraceDiagnosisPanel } = load(
+      "components/diagnose/TraceDiagnosisPanel.tsx"
+    ) as typeof import("../src/components/diagnose/TraceDiagnosisPanel.tsx")
+    const select = (traceIds: string[]) =>
+      render(createElement(TraceDiagnosisPanel, { ...panelProps, traceIds }))
+    await select(["business"])
+    await selectSavedDiagnoser(dom)
+    assert.equal(button("diagnose.quick.run").disabled, false)
+    for (const ids of [["output-only"], ["business", "output-only"]]) {
+      await select(ids)
+      assert.match(
+        dom.window.document.body.textContent ?? "",
+        /QUICK_TRACE_SCOPE_REJECTED/
+      )
+      assert.equal(button("diagnose.quick.run"), undefined)
+    }
+    assert.deepEqual(requests, [
+      ["business"],
+      ["output-only"],
+      ["business", "output-only"],
+    ])
   })
 })
 
@@ -2438,8 +2478,16 @@ for (const custom of [false, true])
       })
       await settle()
       assert.deepEqual(
-        client.getQueryData(["quick-options", "user:space:agent"]),
-        currentOptions
+        client
+          .getQueriesData({
+            queryKey: [
+              "quick-options",
+              "user:space:agent",
+              panelProps.traceIds,
+            ],
+          })
+          .map(([, value]) => value),
+        [currentOptions]
       )
       await act(async () => button("diagnose.run.refresh").click())
       await settle()

@@ -2066,7 +2066,7 @@
         "QUICK_PERMISSION_DENIED": "当前没有执行此检查的权限。",
         "QUICK_AGENT_UNAVAILABLE": "Agent 或本人绑定不可用。",
         "QUICK_DATASOURCE_UNAVAILABLE": "此 Agent 没有可用于诊断的 SigNoz 数据源。",
-        "QUICK_TRACE_SCOPE_REJECTED": "所选轨迹不完整或不属于当前授权范围，请重新选择。",
+        "QUICK_TRACE_SCOPE_REJECTED": "部分轨迹在当前 Agent 的授权范围内没有可诊断的业务数据，请重新选择。",
         "QUICK_MODEL_UNAVAILABLE": "该诊断器的模型连接不完整或不可用，请在诊断器页面检查配置。",
         "QUICK_BEFORE_UNSUPPORTED": "原检查条件已不受当前服务支持，不能按原条件复测。",
         "QUICK_REQUEST_CONFLICT": "这次选择与原请求不同。请明确更改选择后开始新检查。",

@@ -149,9 +149,10 @@ function TraceDiagnosisPanelContent({
     }
   }, [intent])
   const optionsQuery = useQuery({
-    queryKey: ["quick-options", identity],
-    queryFn: () => getDiagnosisRunOptions(spaceId, agentUuid),
+    queryKey: ["quick-options", identity, traceIds, readId],
+    queryFn: () => getDiagnosisRunOptions(spaceId, agentUuid, traceIds),
     enabled: !!spaceId && !!agentUuid && !!userUuid && !revoked,
+    gcTime: 0,
     staleTime: 0,
     retry: false,
     refetchOnWindowFocus: true,
@@ -575,6 +576,7 @@ function TraceDiagnosisPanelContent({
                 disabled={
                   busy ||
                   provisioning ||
+                  optionsQuery.isFetching ||
                   !validSelection ||
                   !selectedDiagnoser?.selectable
                 }

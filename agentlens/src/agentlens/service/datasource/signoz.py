@@ -165,6 +165,15 @@ class TraceStore:
     def _business_spec(self, spec: TraceQuerySpec) -> TraceQuerySpec:
         return replace(spec, table=business_table_name(spec.table, self.storage))
 
+    def read_explicit_trace_ids(self, dataset_spec: dict, trace_ids: list[str]) -> set[str]:
+        """Check eligibility without loading the selected traces' span payloads."""
+        statement = (
+            self._explicit_trace_query(dataset_spec, trace_ids)
+            .with_only_columns(self.dialect.column("trace_id").label("trace_id"))
+            .distinct()
+        )
+        return {row["trace_id"] for row in self.client.query_select(statement, log_sql=False)}
+
     def read_explicit_trace_rows(self, dataset_spec: dict, trace_ids: list[str]) -> list[dict]:
         """Complete exact IDs in a server-owned scope, without a relative time cutoff."""
         statement = self._explicit_trace_query(dataset_spec, trace_ids).order_by(

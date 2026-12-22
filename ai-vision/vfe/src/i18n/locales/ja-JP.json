@@ -2053,7 +2053,7 @@
         "QUICK_PERMISSION_DENIED": "このチェックを実行する権限がありません。",
         "QUICK_AGENT_UNAVAILABLE": "エージェントまたはご本人の紐付けを利用できません。",
         "QUICK_DATASOURCE_UNAVAILABLE": "このエージェントには診断に利用できる SigNoz データソースがありません。",
-        "QUICK_TRACE_SCOPE_REJECTED": "選択したトレースが不完全か、権限の対象範囲外です。選択し直してください。",
+        "QUICK_TRACE_SCOPE_REJECTED": "現在のエージェントの権限範囲内に診断可能な業務データがないトレースが含まれています。選択し直してください。",
         "QUICK_MODEL_UNAVAILABLE": "この診断器のモデル接続が未設定または利用できません。診断器ページで設定を確認してください。",
         "QUICK_BEFORE_UNSUPPORTED": "元のチェック条件には対応していないため、同じ条件で再チェックできません。",
         "QUICK_REQUEST_CONFLICT": "選択内容が元のリクエストと異なります。新しいチェックを開始するには、選択を明示的に変更してください。",

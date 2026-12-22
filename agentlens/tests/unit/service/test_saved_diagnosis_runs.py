@@ -98,14 +98,29 @@ def test_personal_core_options_provision_then_require_available_model(monkeypatc
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
         default_builtin_scenario_list=("common", "coding")
     )
-    app.dependency_overrides[get_trace_store] = source
+    traces = source()
+    traces.read_explicit_trace_ids.return_value = {"trace-a"}
+    app.dependency_overrides[get_trace_store] = lambda: traces
     with TestClient(app) as client:
+        for ids, error in (
+            (["out"], "QUICK_TRACE_SCOPE_REJECTED"),
+            (["trace-a", "out"], "QUICK_TRACE_SCOPE_REJECTED"),
+            (["trace-a", "trace-a"], "QUICK_INPUT_INVALID"),
+        ):
+            rejected = client.post(
+                "/api/v1/runs/options",
+                json={**options_input, "trace_ids": ids, "ensure_core_presets": True},
+            )
+            assert rejected.status_code == 422, rejected.text
+            assert rejected.json()["msg"] == error
+        # A rejected selection cannot even create the personal presets.
         otherwise = client.post("/api/v1/runs/options", json=options_input)
         assert otherwise.status_code == 200, otherwise.text
         assert otherwise.json()["diagnosers"] == []
-        preset_options = {**options_input, "ensure_core_presets": True}
+        preset_options = {**options_input, "ensure_core_presets": True, "trace_ids": ["trace-a"]}
         provisioned = client.post("/api/v1/runs/options", json=preset_options)
         assert provisioned.status_code == 200, provisioned.text
+        traces.read_explicit_trace_rows.assert_not_called()
         saved_choices = provisioned.json()["diagnosers"]
         assert len([choice for choice in saved_choices if choice["mode"] == "rule"]) == 8
         choices = [choice for choice in saved_choices if choice["mode"] == "llm"]

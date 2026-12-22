@@ -16,6 +16,7 @@ from agentlens.service.quick_runs import (
     run_quick,
     saved_options,
     task_context,
+    validate_option_selection,
     validate_plan_current,
 )
 from agentlens.service.trace_deletion import NativeTraceDeletion
@@ -71,6 +72,7 @@ class SavedScopeInput(BaseModel):
 
 class SavedOptionsInput(SavedScopeInput):
     ensure_core_presets: bool = False
+    trace_ids: list[str] | None = Field(default=None, min_length=1, max_length=10)
 
 
 class SavedPreflightInput(SavedScopeInput):
@@ -80,8 +82,15 @@ class SavedPreflightInput(SavedScopeInput):
 
 @diagnosis_runs_router.post("/options")
 def saved_choices(
-    payload: SavedOptionsInput, session: SessionDep, table: TableDep, settings: SettingsDep
+    payload: SavedOptionsInput,
+    session: SessionDep,
+    table: TableDep,
+    settings: SettingsDep,
+    traces: TraceDep,
 ):
+    scope = payload.model_dump(exclude={"ensure_core_presets"}, exclude_none=True)
+    if payload.trace_ids is not None:
+        validate_option_selection(traces, scope)
     if payload.ensure_core_presets:
         ensure_diagnoser_presets(
             table,
@@ -90,7 +99,7 @@ def saved_choices(
             settings.default_builtin_scenario_list,
             include_core=True,
         )
-    return saved_options(session, payload.model_dump(exclude={"ensure_core_presets"}))
+    return saved_options(session, scope)
 
 
 @diagnosis_runs_router.post("/preflight")

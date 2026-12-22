@@ -266,17 +266,33 @@ def preflight(session, traces, payload, deletion: NativeTraceDeletion | None = N
         return {"plan": plan, "plan_digest": digest(plan)}
 
 
-def _preflight(session, traces, payload):
-    """Read only. Every returned plan is credential/body-free and versioned."""
-    ids = payload["trace_ids"]
-    bounded_core_execution_policy(ids)
+def _selection_spec(traces, payload):
     from agentlens.web.routes.dataset import _validate_dataset_spec
 
+    try:
+        bounded_core_execution_policy(payload["trace_ids"])
+    except ValueError as exc:
+        raise Validation("QUICK_INPUT_INVALID") from exc
     spec = _validate_dataset_spec(
         payload["dataset_spec"], DatasetType.SIGNOZ, storage=getattr(traces, "storage", None)
     )
     if spec.get("space_filter") != payload["space_uuid"]:
         raise Validation("QUICK_TRACE_SCOPE_REJECTED")
+    return spec
+
+
+def validate_option_selection(traces, payload):
+    """Reject the entire selection before offering checks or provisioning presets."""
+    spec = _selection_spec(traces, payload)
+    ids = payload["trace_ids"]
+    if traces.read_explicit_trace_ids(spec, ids) != set(ids):
+        raise Validation("QUICK_TRACE_SCOPE_REJECTED")
+
+
+def _preflight(session, traces, payload):
+    """Read only. Every returned plan is credential/body-free and versioned."""
+    ids = payload["trace_ids"]
+    spec = _selection_spec(traces, payload)
     _validate_input_traces(traces, spec, ids)
     spec["trace_selection"] = {"mode": "explicit", "trace_ids": list(ids)}
     # Exact-ID queries deliberately do not inherit the old relative two-minute window.

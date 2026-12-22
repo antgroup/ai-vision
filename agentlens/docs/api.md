@@ -1766,6 +1766,13 @@ The browser calls `GET /v1/spaces/{space}/diagnose/runs/options?agent_uuid=...` 
 model, Prompt, policy or spec override. Configured Specialist checks are ordinary saved Diagnoser
 UUIDs; configuration remains in the existing diagnoser management and Specialist APIs.
 
+For a selection, the options GET includes one `trace_id` parameter per Trace. Django forwards
+the normalized IDs as `trace_ids` with the server-resolved dataset to AgentLens. Before creating
+presets or offering a run, AgentLens checks the whole set of 1–10 distinct IDs against the same
+authorized business spans as preflight. This reads only IDs, with no relative time window.
+An unavailable selection returns `422 QUICK_TRACE_SCOPE_REJECTED`. Omitting IDs still permits
+a catalog read. A successful options read never replaces preflight or execution checks.
+
 Options return `can_execute`, `denial_reason`, `limits` (`max_traces=10`, `max_diagnosers=1`)
 and `diagnosers`. Each choice exposes only `uuid`, `name`, `description`, `type`, `mode`, `version`,
 `category`, `is_specialist`, `builtin_key`, `canonical_variant`, `executor`, `selectable` and
