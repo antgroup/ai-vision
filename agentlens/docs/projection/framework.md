@@ -1,5 +1,7 @@
 # Framework Projector
 
+已有类型证据优先。按操作名回退时，`workflow`、`invoke_workflow`、`chain`、`memory` 和 `rerank` 归入 CHAIN，`skill` 和 `invoke_skill` 保留为 SPAN，不作为模型生成。缺少正文时不从节点名称推断答案或检索文档。
+
 `langchain`、`langgraph`、`deepagents`、`deep-agents`、`langfuse-sdk` 路由到 Framework family，只声明
 Common 场景。保留原 runtime 与原始 spans，不使用其它 family 的 fallback。未知 runtime 的
 CUSTOM 原始 spans 路径继续可用。来源形状以仓库接入代码及脱敏 SDK 形状测试为界，未声明通用保真。

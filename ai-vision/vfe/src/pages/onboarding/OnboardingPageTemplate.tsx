@@ -136,6 +136,8 @@ function CodeBlock({
   const { t } = useTranslation()
   const copied = copiedLabel === label
   const languageLabel = {
+    java: "Java",
+    xml: "XML",
     python: "Python",
     typescript: "TypeScript",
     go: "Go",

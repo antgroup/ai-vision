@@ -18,6 +18,7 @@ import { LocalAuthPage } from "@/pages/LocalAuthPage"
 import { DashboardPage } from "@/pages/DashboardPage"
 import AccessPage from "@/pages/AgentsPage"
 import { LangfuseOnboardingPage } from "@/pages/LangfuseOnboardingPage"
+import { LoongSuiteOnboardingPage } from "@/pages/LoongSuiteOnboardingPage"
 import { RelayOnboardingPage } from "@/pages/RelayOnboardingPage"
 import SettingsPage from "@/pages/settings/SettingsPage"
 import ModelConnectionsPage from "@/pages/ModelConnectionsPage"
@@ -184,6 +185,10 @@ const routes: RouteObject[] = [
       {
         path: "access",
         element: <AccessPage />,
+      },
+      {
+        path: "access/loongsuite-onboarding",
+        element: <LoongSuiteOnboardingPage />,
       },
       {
         path: "access/langfuse-onboarding",

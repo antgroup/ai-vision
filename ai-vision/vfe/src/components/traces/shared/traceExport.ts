@@ -83,13 +83,11 @@ function exportQuery(query?: ExportQuery | null): ExportQuery | null {
  * 父节点不存在于本 trace 时，该 span 视为根。
  */
 export function buildSpanTree(spans: OTelSpan[]): SpanTreeNode[] {
-  const spanIds = new Set<string>()
-  for (const span of spans) {
-    if (span.span_id) spanIds.add(span.span_id)
-  }
+  const unique = new Map(spans.map((span) => [span.span_id, span]))
+  const spanIds = new Set([...unique.keys()].filter(Boolean))
 
   const childrenMap = new Map<string, string[]>()
-  for (const span of spans) {
+  for (const span of unique.values()) {
     const sid = span.span_id
     if (!sid) continue
     const pid = span.parent_span_id

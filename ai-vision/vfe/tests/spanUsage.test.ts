@@ -53,6 +53,25 @@ test("container totals never double count children or turn explicit cache zero i
   assert.equal(computeTraceUsage([agent]).totalTokens, 40)
 })
 
+test("replaying a workflow does not duplicate roots or model calls", () => {
+  const root = span("workflow", {
+    "gen_ai.operation.name": "invoke_workflow",
+    "gen_ai.usage.total_tokens": 380,
+  })
+  const calls = [[100, 30], [200, 50]].map(([input, output], index) => ({
+    ...span(`call-${index}`, {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": input,
+      "gen_ai.usage.output_tokens": output,
+    }),
+    parent_span_id: root.span_id,
+  }))
+  const usage = computeTraceUsage([root, ...calls, root, ...calls])
+  assert.equal(usage.inputTokens, 300)
+  assert.equal(usage.outputTokens, 80)
+  assert.equal(usage.totalTokens, 380)
+})
+
 test("a producer-reported total survives missing input and output buckets", () => {
   // Exercise the real producer boundary: the provider can report only total.
   const attrs = usageAttributes({}, { total: 37 })

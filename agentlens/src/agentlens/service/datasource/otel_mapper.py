@@ -113,8 +113,12 @@ def build_observation_type(row: Mapping[str, object]) -> str:
             return "TOOL"
         if normalized_operation == "retrieval":
             return "RETRIEVER"
-        if normalized_operation == "embeddings":
+        if normalized_operation in {"embed", "embedding", "embeddings", "create_embedding"}:
             return "EMBEDDING"
+        if normalized_operation in {"workflow", "invoke_workflow", "chain", "memory", "rerank"}:
+            return "CHAIN"
+        if normalized_operation in {"skill", "invoke_skill"}:
+            return "SPAN"
         return "GENERATION"
 
     return "SPAN"

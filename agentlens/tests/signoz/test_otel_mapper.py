@@ -44,6 +44,19 @@ def test_observation_type_from_operation_name() -> None:
     assert build_observation_type(agent_row) == "AGENT"
 
 
+def test_workflow_operations_do_not_create_extra_generations() -> None:
+    cases = {
+        "CHAIN": ["workflow", "invoke_workflow", "chain", "memory", "rerank"],
+        "SPAN": ["skill", "invoke_skill"],
+        "EMBEDDING": ["embed", "embedding", "embeddings", "create_embedding"],
+        "GENERATION": ["chat"],
+    }
+    for expected, operations in cases.items():
+        for operation in operations:
+            row = _row(**{"attributes.gen_ai.operation.name": operation})
+            assert build_observation_type(row) == expected
+
+
 def test_observation_type_default_span() -> None:
     assert build_observation_type(_row()) == "SPAN"
 

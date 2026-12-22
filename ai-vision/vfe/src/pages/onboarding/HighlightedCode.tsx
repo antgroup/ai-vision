@@ -4,12 +4,16 @@ import { typescriptLanguage } from "@codemirror/lang-javascript"
 import { StreamLanguage } from "@codemirror/language"
 import { shell } from "@codemirror/legacy-modes/mode/shell"
 import { go } from "@codemirror/legacy-modes/mode/go"
+import { java } from "@codemirror/legacy-modes/mode/clike"
+import { xml } from "@codemirror/legacy-modes/mode/xml"
 import { classHighlighter, highlightTree } from "@lezer/highlight"
 
-export type CodeLanguage = "python" | "typescript" | "go" | "shell" | "dotenv"
+export type CodeLanguage = keyof typeof parsers
 
 const shellParser = StreamLanguage.define(shell).parser
 const parsers = {
+  java: StreamLanguage.define(java).parser,
+  xml: StreamLanguage.define(xml).parser,
   python: pythonLanguage.parser,
   typescript: typescriptLanguage.parser,
   go: StreamLanguage.define(go).parser,

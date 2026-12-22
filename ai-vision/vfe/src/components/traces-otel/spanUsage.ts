@@ -171,7 +171,7 @@ export function extractReportedSpanUsage(
   }
 }
 
-const usageContainers = new Set(["ENTRY", "AGENT", "CHAIN", "STEP"])
+const usageContainers = new Set(["ENTRY", "AGENT", "CHAIN", "STEP", "WORKFLOW"])
 
 function carriesSubtreeUsage(span: OTelSpan | undefined) {
   return usageContainers.has(

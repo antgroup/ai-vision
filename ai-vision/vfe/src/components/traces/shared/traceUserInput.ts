@@ -128,6 +128,9 @@ const OPERATION_KINDS: Record<string, string> = {
   embedding: "EMBEDDING",
   execute_tool: "TOOL",
   invoke_agent: "AGENT",
+  invoke_workflow: "WORKFLOW",
+  workflow: "WORKFLOW",
+  chain: "CHAIN",
   retrieval: "RETRIEVER",
 }
 

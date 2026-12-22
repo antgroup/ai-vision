@@ -59,6 +59,9 @@ const GEN_AI_KIND_MAP: Record<string, SpanKind> = {
 
 const GEN_AI_OP_MAP: Record<string, SpanKind> = {
   invoke_agent: "agent",
+  invoke_workflow: "workflow",
+  retrieval: "retriever",
+  memory: "chain",
   execute_tool: "tool",
   embed: "embedding",
   embedding: "embedding",

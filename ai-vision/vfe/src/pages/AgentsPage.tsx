@@ -1151,6 +1151,18 @@ function AgentMarketContent({
           </h3>
           <div className={CARD_GRID}>
             {integrations.map(renderIntegrationCard)}
+            {integrations.some((item) => item.product === "langfuse") &&
+              renderProductFrameworkCard({
+                testId: "loongsuite-market-card",
+                iconSrc: null,
+                title: "LoongSuite",
+                description: t("loongsuite.description"),
+                frameworks: [],
+                kindLabel: t("integrationKinds.observability_sdk"),
+                actionLabel: t("langfuseOnboarding.marketCardAction"),
+                onAction: () => navigate("/access/loongsuite-onboarding"),
+                gradientCss: getMarketTheme("loongsuite", integrations.length).gradientCss,
+              })}
           </div>
         </div>
       )}
