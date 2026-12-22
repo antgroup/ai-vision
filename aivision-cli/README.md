@@ -1024,10 +1024,12 @@ approve a migration. Automation and advance reviews use the procedure below.
    The dry run checks the running installation with the **staged** data
    backend. It reports affected rows, blockers and estimated additional space.
    Add `--report /srv/private/inventory.jsonl` to the dry run for a new private
-   file of identifiers, digests and classification details. Protect this file
-   like the deployment state. The Docker daemon must support a bind mount of
-   the local destination directory. Keep the old services in place until
-   preflight succeeds and all blockers have been resolved.
+   file of identifiers, digests and classification details. On an already
+   migrated installation, the report includes rollback checks even when the
+   storage state is `ready`. Protect this file like the deployment state.
+   The Docker daemon must support a bind mount of the local destination
+   directory. Keep the old services in place until preflight succeeds and
+   all blockers have been resolved.
 3. Schedule downtime. Pause producers and external writers, disable scheduling,
    and drain accepted events and running tasks. Account for buffered events
    before proceeding. Run the following with the same settings.
@@ -1066,7 +1068,17 @@ After traffic has resumed, pause and drain it again before rollback. Rollback
 reconciles new writes through the provider and restarts the original
 containers. A mismatch must be repaired before traffic resumes. A missing
 archive, replaced container, mismatched installation or active writer blocks
-the initial rollback check on a running upgraded installation.
+rollback on a running upgraded installation. Before stopping services, the CLI
+checks live diagnosis results, their source links and the destination spans.
+It repeats this check on retries while upgraded services are still running.
+The provider checks again under the rollback lock before changing storage.
+
+If `withdrawn`, `unverified_links` or `uncertain` is nonzero, investigate the
+affected evidence before retrying. A nonzero `destination_conflicts` count
+means an existing business span has the same organization, Space, trace and
+span IDs as a diagnosis result but different contents. Inspect the
+`destination_conflict` entries in the private report and preserve both rows.
+Draining writers alone cannot resolve these conflicts.
 
 Keep `state/diagnosis-migration.json`, `state/diagnosis-<run>.tar.gz`, the
 namespace secrets and the stopped `aiv-retained-<run>-*` containers private

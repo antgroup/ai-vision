@@ -76,7 +76,8 @@ func TestDiagnosisUpgradeConfirmation(t *testing.T) {
 	}
 }
 
-func TestGuidedDiagnosisUpgradeAdmission(t *testing.T) {
+func diagnosisInventoryApp(t *testing.T) (*App, string) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("LAB", dir)
 	t.Setenv("IMAGE", "sha256:"+fingerprint("image"))
@@ -85,7 +86,11 @@ func TestGuidedDiagnosisUpgradeAdmission(t *testing.T) {
 	t.Setenv("SCAN", `{"state":"legacy","plan":"`+fingerprint("plan")+`","counts":{"business_traces":5,"record_versions":3,"feedback":1}}`)
 	a := diagnosisTestApp(t, `
 case "$1 $2" in
- "container inspect") cat "$LAB/$3";;
+ "container inspect")
+   if [ ! -f "$LAB/$3" ]; then echo "No such container: $3" >&2; exit 1; fi
+   cat "$LAB/$3";;
+ "inspect --format") test "$4" = "$RECOVERY_DB"; echo "$DB_STATE";;
+ "rename "*|"start "*) test -f "$LAB/$2"; echo "$*" >> "$LAB/restores";;
  "volume inspect") echo '[{"Name":"'"$3"'","Labels":{}}]';;
  "exec "*) test "$PROBE" != unavailable || exit 1; echo "$PROBE";;
  "image inspect")
@@ -95,12 +100,17 @@ case "$1 $2" in
  "run --rm")
    case "$*" in
     *"--action scan --managed")
+      echo scan >> "$LAB/scans"
       if [ -n "$UPDATED_SCAN" ] && [ -f "$LAB/recheck" ]; then
         echo "$UPDATED_SCAN"
       else
         if [ -n "$UPDATED_SCAN" ]; then touch "$LAB/recheck"; fi
         echo "$SCAN"
       fi;;
+    *"--action probe") echo "$RECOVERY_PROBE";;
+    *"--action rollback --managed --run-id "*)
+      if [ -n "$REFUSAL" ]; then echo "$REFUSAL"; exit 1; fi
+      echo "$REVERTED";;
     *"du -sk"*) printf '12\tdata\n1\tmeta\nfs 1000000 13 999987 0%% /\n';;
     *) echo run >> "$LAB/unexpected"; exit 2;;
    esac;;
@@ -140,6 +150,11 @@ esac`)
 		t.Fatal(err)
 	}
 	a.VarsFile = "upgrade settings.yaml"
+	return a, dir
+}
+
+func TestGuidedDiagnosisUpgradeAdmission(t *testing.T) {
+	a, dir := diagnosisInventoryApp(t)
 	// Old providers may not implement the probe. All normal upgrades must
 	// stop here, before redeploy can destroy the installed containers.
 	var check *DiagnosisUpgradeCheck

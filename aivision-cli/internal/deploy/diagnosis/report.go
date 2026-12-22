@@ -31,8 +31,8 @@ func Parse(data []byte) (Report, error) {
 	return parse(data, false)
 }
 
-// ParseScan also accepts ready installations with work that would prevent
-// rollback. Only the offline inventory command can report those counts.
+// ParseScan accepts rollback blockers on a ready installation. The offline
+// scan and a refused rollback can report these counts. Probes use Parse.
 func ParseScan(data []byte) (Report, error) {
 	return parse(data, true)
 }

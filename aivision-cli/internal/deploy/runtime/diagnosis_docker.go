@@ -119,7 +119,7 @@ func (a *App) scanStorage(image, report string) (diagnosis.Report, error) {
 	}
 	defer os.RemoveAll(dir)
 	scan, err := a.runStorageToolWithReport(image, "scan", "", "", dir)
-	if err != nil || scan.State != "legacy" {
+	if err != nil || (scan.State != "legacy" && scan.State != "ready") {
 		return scan, err
 	}
 	src := filepath.Join(dir, "manifest.jsonl")
@@ -156,7 +156,7 @@ func (a *App) runStorageToolWithReport(image, action, id, plan, reportDir string
 	cmd.Env = append(os.Environ(), "OCEANBASE_DSN="+a.Vars["OCEANBASE_DSN"])
 	out, err := cmd.Output()
 	parse := diagnosis.Parse
-	if action == "scan" {
+	if action == "scan" || (action == "rollback" && err != nil) {
 		parse = diagnosis.ParseScan
 	}
 	report, parseErr := parse(out)
@@ -166,7 +166,7 @@ func (a *App) runStorageToolWithReport(image, action, id, plan, reportDir string
 	return report, nil
 }
 
-func (a *App) validateRun(r *migrationRun, stageImages bool) error {
+func (a *App) validateRun(r *migrationRun, opts DiagnosisMigrationOptions) error {
 	if a.Vars["OB_HOST"] != a.Vars["OB_CONTAINER"] || a.Vars["OB_HOST_PORT"] != "2881" ||
 		a.Vars["OCEANBASE_DSN"] != a.Vars["OB_USER"]+":"+a.Vars["OB_TENANT_PASSWORD"]+"@tcp("+a.Vars["OB_CONTAINER"]+":2881)/signoz?charset=utf8mb4" {
 		return errors.New("migration requires the original managed database and default signoz schema")
@@ -174,6 +174,7 @@ func (a *App) validateRun(r *migrationRun, stageImages bool) error {
 	if len(a.BP.OrderedComponents()) != len(appNames)+1 {
 		return errors.New("custom deployment topology requires offline migration")
 	}
+	var liveStaged bool
 	for _, role := range append([]string{databaseName}, appNames...) {
 		c := a.BP.Component(role)
 		if c == nil || c.Kind != "container" || a.ContainerName(*c) != r.Previous.Containers[role] {
@@ -204,9 +205,11 @@ func (a *App) validateRun(r *migrationRun, stageImages bool) error {
 			if !databaseStoppedCleanly(original.State) {
 				return fmt.Errorf("retained %s is not safely stopped", role)
 			}
-			if _, err := a.stagedContainer(r, role); err != nil {
+			staged, err := a.stagedContainer(r, role)
+			if err != nil {
 				return err
 			}
+			liveStaged = liveStaged || staged.State.Running
 		}
 		if r.ID == "" && (!original.State.Running || original.State.Restarting || original.State.Dead || original.NetworkSettings.Networks[a.DockerNetwork()] == nil) {
 			return fmt.Errorf("restore original healthy deployment before migrating %s", name)
@@ -245,7 +248,7 @@ func (a *App) validateRun(r *migrationRun, stageImages bool) error {
 		ref := expand(c.Image, a.ComponentVars(*c))
 		// Only the initial interactive upgrade may fetch application images.
 		// Recovery and the maintenance window use the exact pinned image IDs.
-		if stageImages && role != databaseName {
+		if opts.guided && role != databaseName {
 			if err := a.prepareDeploymentImage(ref); err != nil {
 				return fmt.Errorf("could not stage %s; verify the selected release and registry access", role)
 			}
@@ -270,13 +273,23 @@ func (a *App) validateRun(r *migrationRun, stageImages bool) error {
 			return fmt.Errorf("image identity changed for %s; keep the current database image and restore staged service images", role)
 		}
 	}
+	// Opening can already serve traffic, and Reverting is recorded before
+	// the first stop. Once the staged services are gone, recovery must also
+	// work with a fenced provider or partially restored original containers.
+	if opts.Rollback && (liveStaged || (r.Phase == complete && !r.Reverting)) {
+		scan, err := a.runStorageTool(r.Images[dataBackend], "scan", "", "")
+		if err != nil || !r.matchesReady(scan) {
+			return errors.New("rollback preflight failed; verify the matching installation")
+		}
+		return rollbackBlockers("rollback preflight", scan)
+	}
 	return nil
 }
 
 func (r *migrationRun) parked(role string) string { return "aiv-retained-" + r.ID + "-" + role }
 
 func (a *App) parkConsumers(r *migrationRun) error {
-	if err := a.validateRun(r, false); err != nil {
+	if err := a.validateRun(r, DiagnosisMigrationOptions{}); err != nil {
 		return err
 	}
 	for _, role := range slices.Backward(appNames) {
@@ -330,20 +343,20 @@ func (a *App) startDatabase(r *migrationRun) error {
 // before confirming recovery, then check again immediately before stopping
 // each one. Older containers parked under their original names can occur
 // when resuming a partially completed rollback.
-func (a *App) stagedContainer(r *migrationRun, role string) (string, error) {
+func (a *App) stagedContainer(r *migrationRun, role string) (migrationContainer, error) {
 	name := a.ContainerName(*a.BP.Component(role))
 	exists, err := a.checkPhysicalOwner("container", name)
 	if err != nil || !exists {
-		return "", err
+		return migrationContainer{}, err
 	}
 	c, err := a.inspectMigrationContainer(name)
 	if err != nil || c.ID == r.Containers[role] {
-		return "", err
+		return migrationContainer{}, err
 	}
 	if !c.stagedBy(a.State.Namespace, role, r.ID, r.Images[role]) {
-		return "", fmt.Errorf("%s was replaced outside this migration; refusing to stop it", role)
+		return migrationContainer{}, fmt.Errorf("%s was replaced outside this migration; refusing to stop it", role)
 	}
-	return c.ID, nil
+	return c, nil
 }
 
 func (c migrationContainer) stagedBy(namespace, role, id, image string) bool {
@@ -353,17 +366,17 @@ func (c migrationContainer) stagedBy(namespace, role, id, image string) bool {
 
 func (a *App) removeStaged(r *migrationRun) error {
 	for _, role := range slices.Backward(appNames) {
-		id, err := a.stagedContainer(r, role)
+		staged, err := a.stagedContainer(r, role)
 		if err != nil {
 			return err
 		}
-		if id == "" {
+		if staged.ID == "" {
 			continue
 		}
 		if err = a.stopProductContainer(*a.BP.Component(role), false); err != nil {
 			return err
 		}
-		if _, err = a.Docker.Run(a.Ctx, true, "rm", id); err != nil {
+		if _, err = a.Docker.Run(a.Ctx, true, "rm", staged.ID); err != nil {
 			return fmt.Errorf("cannot remove staged %s", role)
 		}
 	}
@@ -492,6 +505,11 @@ func (a *App) revertMigration(r *migrationRun) error {
 			}
 			if current.State != "legacy" && !r.Reconciled {
 				current, err = a.runStorageTool(image, "rollback", r.ID, "")
+				// Writers may have changed the evidence since the live scan.
+				// Only relay counts from this installation's locked check.
+				if err != nil && current.Blocked > 0 && r.matchesReady(current) {
+					return rollbackBlockers("locked rollback check", current)
+				}
 			}
 			if err != nil {
 				return err

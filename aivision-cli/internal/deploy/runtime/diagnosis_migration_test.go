@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -129,6 +130,124 @@ func TestDiagnosisJournalDurabilityAndRecovery(t *testing.T) {
 	}
 }
 
+func prepareRollbackContainers(t *testing.T, a *App, dir string, live, reconciled bool) *migrationRun {
+	t.Helper()
+	// The Docker fixture has no service endpoints.
+	for i := range a.BP.Components {
+		a.BP.Components[i].Health = &Health{}
+	}
+	r := testMigrationRun(a)
+	r.Previous.Containers = map[string]string{}
+	write := func(key string, c migrationContainer) {
+		t.Helper()
+		raw, err := json.Marshal([]migrationContainer{c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, key), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, role := range append([]string{databaseName}, appNames...) {
+		name := a.ContainerName(*a.BP.Component(role))
+		c, err := a.inspectMigrationContainer(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Previous.Containers[role] = name
+		r.Containers[role], r.Images[role] = c.ID, c.Image
+		if role == databaseName || (reconciled && role == dataBackend) {
+			write(c.ID, c)
+			continue
+		}
+		old := c
+		old.Name = "/" + r.parked(role)
+		old.State = containerLifecycleState{Status: "exited"}
+		write(old.ID, old)
+		if live {
+			c.ID = fingerprint("new-" + name)
+			c.Config.Labels[migrationLabel] = r.ID
+			write(name, c)
+		} else if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := []byte("snapshot")
+	r.BackupSHA = fmt.Sprintf("%x", sha256.Sum256(data))
+	if err := os.WriteFile(a.snapshotPath(r), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestDiagnosisRollbackPreflightIncludesLiveEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase                          string
+		reverting, live, reconciled, refusal bool
+	}{
+		{name: "first rollback", phase: complete, live: true},
+		{name: "retry before stopping services", phase: complete, reverting: true, live: true},
+		{name: "traffic open before final checkpoint", phase: opening, live: true},
+		{name: "locked check blocked after shutdown", phase: complete, reverting: true, refusal: true},
+		{name: "retry after removing staged services", phase: complete, reverting: true},
+		{name: "original provider already restored", phase: complete, reverting: true, reconciled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, dir := diagnosisInventoryApp(t)
+			r := prepareRollbackContainers(t, a, dir, tc.live, tc.reconciled)
+			r.Reverting, r.Reconciled = tc.reverting, tc.reconciled
+			if err := a.checkpoint(r, tc.phase); err != nil {
+				t.Fatal(err)
+			}
+			identity := fmt.Sprintf(`"run_id":%q,"plan":%q,"installation_id":%q`, r.ID, r.Plan, r.Installation)
+			t.Setenv("SCAN", `{"state":"ready","stage":"done",`+identity+`,"blocked":5,"counts":{"withdrawn":1,"unverified_links":2,"running_tasks":1,"destination_conflicts":1}}`)
+			t.Setenv("RECOVERY_DB", a.Vars["OB_CONTAINER"])
+			t.Setenv("DB_STATE", `{"ID":"`+r.Containers[databaseName]+`","State":{"Running":true}}`)
+			t.Setenv("REVERTED", `{"state":"legacy","stage":"reverted",`+identity+`}`)
+			t.Setenv("REFUSAL", "")
+			t.Setenv("RECOVERY_PROBE", `{"state":"interrupted","stage":"reversing",`+identity+`}`)
+			if tc.reconciled {
+				t.Setenv("RECOVERY_PROBE", os.Getenv("REVERTED"))
+			} else if tc.refusal {
+				t.Setenv("RECOVERY_PROBE", `{"state":"ready","stage":"done",`+identity+`}`)
+				t.Setenv("REFUSAL", os.Getenv("SCAN"))
+			}
+			code := fingerprint([]any{"rollback", r.ID, r.Target, r.Plan, r.Images, r.Containers, r.Phase, r.Installation})[:20]
+			input := strings.NewReader(code + "\n")
+			err := a.MigrateDiagnosisStorage(DiagnosisMigrationOptions{Rollback: true}, input)
+			blocked := tc.live || tc.refusal
+			if blocked {
+				for _, want := range []string{"withdrawn=1", "unverified_links=2", "running_tasks=1", "destination_conflicts=1"} {
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("expected %s, got %v", want, err)
+					}
+				}
+				if (input.Len() != 0) != tc.live {
+					t.Fatalf("unexpected confirmation for live=%t", tc.live)
+				}
+			} else if err != nil {
+				t.Fatalf("failed to resume recovery: %v", err)
+			}
+			journal, err := a.readMigration()
+			if err != nil || journal == nil {
+				t.Fatalf("missing rollback journal: %v", err)
+			}
+			if (blocked && (journal.Phase != tc.phase || journal.Reverting != tc.reverting)) || (!blocked && journal.Phase != restored) {
+				t.Fatalf("unexpected state after rollback: %s reverting=%t", journal.Phase, journal.Reverting)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "scans")); (err == nil) != tc.live {
+				t.Fatalf("unexpected managed scan for live=%t: %v", tc.live, err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "restores")); (err == nil) == blocked {
+				t.Fatalf("unexpected restore commands for blocked=%t: %v", blocked, err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "unexpected")); !os.IsNotExist(err) {
+				t.Fatal("unexpected Docker action")
+			}
+		})
+	}
+}
+
 func TestDiagnosisResumeBindsApprovalAndSnapshot(t *testing.T) {
 	a := diagnosisTestApp(t, "exit 1")
 	r := testMigrationRun(a)
@@ -186,18 +305,27 @@ for arg; do
         type=bind,source=*) d=${arg#type=bind,source=};d=${d%,target=/report}; echo '{"trace_id":"fixture"}' > "$d/manifest.jsonl";;
     esac
 done
-echo '{"state":"legacy","counts":{"business_traces":1}}'
+echo "$SCAN"
 `)
-	report := filepath.Join(t.TempDir(), "report.jsonl")
-	if _, err := a.scanStorage("image", report); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(report)
-	if err != nil || st.Mode().Perm() != 0600 {
-		t.Fatal("report must be private")
-	}
-	if _, err := a.scanStorage("image", report); err == nil {
-		t.Fatal("replaced a previous inventory")
+	for _, scan := range []string{
+		`{"state":"legacy","counts":{"business_traces":1}}`,
+		`{"state":"ready","installation_id":"11111111111111111111111111111111","blocked":1,"counts":{"destination_conflicts":1}}`,
+	} {
+		t.Setenv("SCAN", scan)
+		report := filepath.Join(t.TempDir(), "report.jsonl")
+		if _, err := a.scanStorage("image", report); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(report)
+		if err != nil || st.Mode().Perm() != 0600 {
+			t.Fatalf("missing or unprotected report for %s: %v", scan, err)
+		}
+		if _, err := a.scanStorage("image", report); err == nil {
+			t.Fatal("replaced a previous inventory")
+		}
+		if data, err := os.ReadFile(report); err != nil || strings.TrimSpace(string(data)) != `{"trace_id":"fixture"}` {
+			t.Fatalf("provider manifest missing or changed: %v", err)
+		}
 	}
 }
 

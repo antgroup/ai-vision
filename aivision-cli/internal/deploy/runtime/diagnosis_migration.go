@@ -268,29 +268,17 @@ func (a *App) MigrateDiagnosisStorage(opts DiagnosisMigrationOptions, in io.Read
 		if r.Target != a.migrationTarget() {
 			return errors.New("deployment settings changed; reuse the original release, blueprint and selectors")
 		}
-		if err = a.validateRun(r, false); err != nil {
-			return err
-		}
-		action := "resume"
 		if r.BackupSHA != "" {
 			if err = a.verifySnapshot(r); err != nil {
 				return err
 			}
 		}
+		if err = a.validateRun(r, opts); err != nil {
+			return err
+		}
+		action := "resume"
 		if opts.Rollback {
 			action = "rollback"
-			if r.Phase == complete && !r.Reverting {
-				// Check accepted work before pausing a live split stack. The
-				// provider repeats this check under its own rollback lock.
-				scan, err := a.runStorageTool(r.Images[dataBackend], "scan", "", "")
-				if err != nil || !r.matchesReady(scan) {
-					return errors.New("rollback preflight failed; verify the matching installation")
-				}
-				if scan.Blocked != 0 {
-					return fmt.Errorf("rollback preflight failed; drain pending work (blockers=%d, active_writers=%d, active_deletions=%d, running_tasks=%d)",
-						scan.Blocked, scan.Counts["active_writers"], scan.Counts["active_deletions"], scan.Counts["running_tasks"])
-				}
-			}
 		}
 		if err = a.confirmMigration(opts, in, r, action); err != nil {
 			return err
@@ -352,6 +340,21 @@ func (a *App) MigrateDiagnosisStorage(opts DiagnosisMigrationOptions, in io.Read
 	return nil
 }
 
+func rollbackBlockers(check string, scan diagnosis.Report) error {
+	if scan.Blocked == 0 {
+		return nil
+	}
+	var details strings.Builder
+	fmt.Fprintf(&details, "blockers=%d", scan.Blocked)
+	for _, key := range []string{
+		"active_writers", "active_deletions", "running_tasks",
+		"unverified_links", "withdrawn", "uncertain", "destination_conflicts",
+	} {
+		fmt.Fprintf(&details, ", %s=%d", key, scan.Counts[key])
+	}
+	return fmt.Errorf("%s failed (%s). Drain active work and resolve any evidence conflicts before retrying", check, details.String())
+}
+
 func (a *App) migrationInventory(opts DiagnosisMigrationOptions) (*migrationRun, error) {
 	meta, err := a.State.LoadMeta()
 	if err != nil || meta.Namespace != a.State.Namespace || meta.DatastoreBackend != a.Vars["OB_BACKEND"] {
@@ -365,7 +368,7 @@ func (a *App) migrationInventory(opts DiagnosisMigrationOptions) (*migrationRun,
 	if opts.guided {
 		a.Log.Step("Checking diagnosis storage and preparing the selected release before stopping services.")
 	}
-	if err = a.validateRun(r, opts.guided); err != nil {
+	if err = a.validateRun(r, opts); err != nil {
 		return nil, err
 	}
 	scan, err := a.scanStorage(r.Images[dataBackend], opts.Report)
