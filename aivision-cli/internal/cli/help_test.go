@@ -42,7 +42,7 @@ func TestHelpWithoutConfiguration(t *testing.T) {
 		"agent -h", "agent status --help", "agent status codex --help",
 		"plugin --help", "plugin install openshell --help", "plugin status openshell --help",
 		"plugin logs openshell --help", "plugin remove openshell --help",
-		"query help", "query trace list --help", "query trace get example --help", "query trace metrics --help",
+		"query help", "query span list --help", "query trace list --help", "query trace get example --help", "query trace metrics --help",
 		"query metadata help", "query metadata --help",
 		"trace --help", "trace session-ids --help", "trace delete --help",
 		"cast --help", "destroy --help", "logs --help", "logs be --help",
@@ -68,6 +68,17 @@ func TestHelpWithoutConfiguration(t *testing.T) {
 				output, err := child.CombinedOutput()
 				if err != nil {
 					t.Fatalf("help failed: %v\n%s", err, output)
+				}
+				if command == "query help" || (command == "--help" && strings.Contains(string(output), "aiv query span list")) {
+					if !strings.Contains(string(output), "aiv query span list TRACE_ID SPAN_ID") {
+						t.Fatalf("batch lookup example needs a trace ID and a span ID:\n%s", output)
+					}
+				}
+				if command == "query span list --help" {
+					if !strings.Contains(string(output), "aiv query span list <trace-id> <span-id>") ||
+						!strings.Contains(string(output), "aiv query trace get <trace-id>") {
+						t.Fatalf("batch lookup help must explain how to supply and find span IDs:\n%s", output)
+					}
 				}
 				if command == "help" || command == "--help" || command == "-h" ||
 					strings.HasPrefix(command, "cast ") || strings.HasPrefix(command, "generate ") {
