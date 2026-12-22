@@ -178,6 +178,8 @@ Runner 跳过该 Task 中该诊断器的后续 trace。
 ## Antcollector 参数（数据上报）
 
 诊断记录和任务统计通过 Antcollector 上报（OTLP Trace 协议），由 SigNoz 验证发布者并写入结果表。
+AgentLens 使用专用的 OTel TracerProvider，将每条待保存的诊断记录和终态统计作为独立的根 span
+全量采样。业务链路的采样决定及 `OTEL_TRACES_SAMPLER`、`OTEL_TRACES_SAMPLER_ARG` 不影响回写。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|

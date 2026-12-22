@@ -7,6 +7,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 from agentlens.logging import get_logger
 
@@ -95,7 +96,8 @@ class HttpAntcollectorClient:
                 headers=headers,
             )
             self._span_exporter = exporter
-            self._tracer_provider = TracerProvider(resource=resource)
+            # Application trace sampling must never discard persisted records or task stats.
+            self._tracer_provider = TracerProvider(resource=resource, sampler=ALWAYS_ON)
             self._tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
             self._tracer = self._tracer_provider.get_tracer("agentlens.records")
 
