@@ -6,9 +6,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
@@ -86,6 +89,15 @@ func fixtureCLIArchive(t *testing.T, exe string) string {
 	return archive.String()
 }
 
+func TestStagedVersionDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	err := verifyStagedCLIVersion(ctx, filepath.Join(t.TempDir(), "aiv"), "0.8.0")
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "--version timed out") {
+		t.Fatalf("expected version timeout diagnostic, got %v", err)
+	}
+}
+
 func TestPrepareReleaseVerifiesBeforePublishing(t *testing.T) {
 	const exe = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'aiv 0.6.2-rc.2'\n"
 	archive := fixtureCLIArchive(t, exe)
@@ -98,6 +110,7 @@ func TestPrepareReleaseVerifiesBeforePublishing(t *testing.T) {
 		name              string
 		change            func(releaseTransport)
 		wantErr           string
+		wantSignal        syscall.Signal
 		trailingSeparator bool
 	}{
 		{name: "valid kit"},
@@ -117,6 +130,14 @@ func TestPrepareReleaseVerifiesBeforePublishing(t *testing.T) {
 			a[cli] = fixtureCLIArchive(t, "not a host executable")
 			a["SHA256SUMS"] = makeReleaseChecksums(a)
 		}, wantErr: "verify staged CLI version"},
+		{name: "version check terminated by signal", change: func(a releaseTransport) {
+			a[cli] = fixtureCLIArchive(t, "#!/bin/sh\necho 'aiv 0.6.2-rc.2'\nkill -KILL $$\n")
+			a["SHA256SUMS"] = makeReleaseChecksums(a)
+		}, wantErr: "No upgrade kit was published", wantSignal: syscall.SIGKILL},
+		{name: "version check nonzero exit", change: func(a releaseTransport) {
+			a[cli] = fixtureCLIArchive(t, "#!/bin/sh\nexit 7\n")
+			a["SHA256SUMS"] = makeReleaseChecksums(a)
+		}, wantErr: "verify staged CLI version: exit status 7"},
 		{name: "missing archive", change: func(a releaseTransport) {
 			delete(a, cli)
 		}, wantErr: "HTTP 404"},
@@ -153,6 +174,16 @@ func TestPrepareReleaseVerifiesBeforePublishing(t *testing.T) {
 			if test.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 					t.Fatalf("expected %q, got %v", test.wantErr, err)
+				}
+				if test.wantSignal != 0 {
+					var exitErr *exec.ExitError
+					if !errors.As(err, &exitErr) || exitErr.Pid() <= 0 {
+						t.Fatalf("missing child exit status: %v", err)
+					}
+					want := fmt.Sprintf("pid=%d, signal=%d", exitErr.Pid(), test.wantSignal)
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("expected %q, got %v", want, err)
+					}
 				}
 				entries, err := os.ReadDir(work)
 				if err != nil || len(entries) != 0 {
