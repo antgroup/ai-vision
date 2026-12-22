@@ -529,11 +529,10 @@ func querySpanList(args []string) error {
 	fs := flag.NewFlagSet("query span list", flag.ContinueOnError)
 	c := registerCommon(fs)
 	c.noTime = true
-	leading, rest := splitLeadingPos(args)
-	if err := fs.Parse(rest); err != nil {
+	flags, pos := splitInterspersedFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
 		return err
 	}
-	pos := append(leading, fs.Args()...)
 	if len(pos) < 1 {
 		return fmt.Errorf("usage: aiv query span list <trace-id> [span-id...] [flags]")
 	}
