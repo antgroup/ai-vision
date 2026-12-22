@@ -20,12 +20,16 @@ import type { OTelSpan } from "@/components/traces-otel/types"
 import { throwOnApiError } from "@/lib/api"
 import { telemetryImportApi } from "./api"
 import { ImportIssues, ImportRequestError } from "./feedback"
+import {
+  DAY_MS,
+  HOUR_MS,
+  localDateTime,
+  presetWindowRange,
+} from "./windowRange"
 
 import type { TestedSource } from "./LangfuseConnectStep"
 import type { ImportJobDetail, ImportReadiness, EligibleAgent } from "./types"
 
-const HOUR_MS = 60 * 60 * 1000
-const DAY_MS = 24 * HOUR_MS
 const LIVE_LOOKBACK_DAYS = 7
 const LIVE_LOOKUP_LIMIT = 3
 
@@ -95,14 +99,6 @@ async function earliestLiveTrace(
     if (typeof ns === "bigint") return Number(ns / 1_000_000n)
   }
   return null
-}
-
-function localDateTime(milliseconds: number) {
-  return new Date(
-    milliseconds - new Date(milliseconds).getTimezoneOffset() * 60_000
-  )
-    .toISOString()
-    .slice(0, 23)
 }
 
 export function ImportTargetStep({
@@ -221,13 +217,14 @@ export function ImportTargetStep({
   const applyDays = (days: number, now: number) => {
     lookup.current?.abort()
     setLookupState(undefined)
-    const end = new Date(now - HOUR_MS)
-    end.setHours(0, 0, 0, 0)
-    const start = new Date(end)
-    start.setDate(start.getDate() - days)
+    const range = presetWindowRange(
+      days,
+      now,
+      readiness.job_limits.max_window_days
+    )
     setPreset(days)
-    setFrom(localDateTime(start.getTime()))
-    setTo(localDateTime(end.getTime()))
+    setFrom(range.from)
+    setTo(range.to)
     setValidation([])
   }
   return (

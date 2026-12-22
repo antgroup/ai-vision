@@ -8,6 +8,7 @@ import { act, createElement, type ComponentType, type ReactNode } from "react"
 import { JSDOM } from "jsdom"
 import ts from "typescript"
 
+import { presetWindowRange } from "../src/features/telemetry-import/windowRange.ts"
 import type {
   ImportJobDetail,
   ImportJobState,
@@ -1211,6 +1212,56 @@ test("readiness refresh drops a tested source that disappeared and can reuse a n
   assert.equal(document.querySelector("#import-langfuse-host"), null)
   await ui.click("connect.test")
   assert.equal(ui.requests.at(-1)?.body?.source_datasource_id, 73)
+})
+
+test("preset windows preserve local midnight within the UTC duration limit", () => {
+  const previousTZ = process.env.TZ
+  try {
+    for (const [zone, now, expectedFrom, expectedTo, expectedHours] of [
+      [
+        "America/New_York",
+        "2026-11-05T12:00",
+        "2026-10-06T01:00",
+        "2026-11-05T00:00",
+        720,
+      ],
+      // In Havana the clamped start lands in the second occurrence of midnight.
+      [
+        "America/Havana",
+        "2026-12-01T12:00",
+        "2026-11-01T01:00",
+        "2026-12-01T00:00",
+        719,
+      ],
+      [
+        "America/New_York",
+        "2026-03-12T12:00",
+        "2026-02-10T00:00",
+        "2026-03-12T00:00",
+        719,
+      ],
+      [
+        "America/New_York",
+        "2026-01-15T00:30",
+        "2025-12-15T00:00",
+        "2026-01-14T00:00",
+        720,
+      ],
+    ] as const) {
+      process.env.TZ = zone
+      const nowMs = Date.parse(now)
+      const { from, to } = presetWindowRange(30, nowMs, 30)
+      assert.equal(from, `${expectedFrom}:00.000`, now)
+      assert.equal(to, `${expectedTo}:00.000`, now)
+      const elapsed = Date.parse(to) - Date.parse(from)
+      assert.equal(elapsed, expectedHours * 3_600_000, now)
+      assert.ok(elapsed > 0 && elapsed <= 720 * 3_600_000, now)
+      assert.ok(Date.parse(to) <= nowMs - 3_600_000, now)
+    }
+  } finally {
+    if (previousTZ === undefined) delete process.env.TZ
+    else process.env.TZ = previousTZ
+  }
 })
 
 test("target lookup is on demand and draft creation automatically checks then renders blockers and warnings", async (context) => {

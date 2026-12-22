@@ -58,6 +58,7 @@ import type {
   ImportJobSummary,
   JobList,
   ImportReadiness,
+  ImportStage,
   PreflightResult,
 } from "./types"
 
@@ -83,6 +84,11 @@ const closeStates: ImportJobState[] = [
   "failed",
   "cancelled",
 ]
+const settledStageStates = new Set<ImportStage["state"]>([
+  "completed",
+  "failed",
+  "skipped",
+])
 const retryOutcomes = [
   "source_failed",
   "delivery_uncertain",
@@ -736,7 +742,11 @@ export function TelemetryImportJobDetail({
                           found: stage.discovered_count,
                           fetched: stage.fetched_count,
                           verified: stage.verified_count,
-                          failed: stage.failed_count,
+                          failed:
+                            stage.failed_count > 0 ||
+                            settledStageStates.has(stage.state)
+                              ? stage.failed_count
+                              : "—",
                         })}
                       </span>
                     </li>

@@ -272,6 +272,55 @@ for (const { title, role, personal } of [
   })
 }
 
+test.describe("presets across a fall-back transition", () => {
+  test.use({ timezoneId: "America/New_York" })
+
+  test("the 30-day preset submits a window within the duration limit", async ({
+    page,
+  }) => {
+    const { imports } = await fixture(page, { saved: false })
+    await page.clock.setFixedTime(new Date("2026-11-05T17:00:00Z"))
+    await page.goto(wizard)
+    await importButton(page, "flow.checkEnv").click()
+    await importButton(page, "connect.test").click()
+    await importButton(page, "flow.next").click()
+    await page
+      .getByRole("combobox", { name: t("target.agent"), exact: true })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days").replace("{{count}}", "30"),
+        exact: true,
+      })
+      .click()
+    await expect(
+      page.getByLabel(t("target.from"), { exact: true })
+    ).toHaveValue("2026-10-06T01:00")
+    await expect(page.getByLabel(t("target.to"), { exact: true })).toHaveValue(
+      "2026-11-05T00:00"
+    )
+    await capture(page, "preset-fall-back-en")
+
+    await importButton(page, "target.createCheck").click()
+    await expect
+      .poll(() =>
+        imports
+          .filter(({ method }) => method === "POST")
+          .slice(-2)
+          .map(({ url }) => url.pathname)
+      )
+      .toEqual([importApi, `${importApi}/${jobId}/check`])
+    const create = imports.find(
+      ({ method, url }) => method === "POST" && url.pathname === importApi
+    )
+    expect(create?.body).toMatchObject({
+      window_from: "2026-10-06T05:00:00.000Z",
+      window_to: "2026-11-05T05:00:00.000Z",
+    })
+  })
+})
+
 test("connects a saved or manual source, checks a closed window, and controls the job lifecycle", async ({
   page,
 }) => {
@@ -815,7 +864,19 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
       .replace("{{unchanged}}", "0")
       .replace("{{failed}}", "6")
     await expect(page.getByText(counts, { exact: true })).toBeVisible()
-    await capture(page, `06-paused-circuit-breaker-${locale}`)
+    const stageFailure = {
+      "en-US": { completed: "0 failed", fetching: "— failed" },
+      "zh-CN": { completed: "失败 0", fetching: "失败 —" },
+      "ja-JP": { completed: "失敗 0", fetching: "失敗 —" },
+    }[locale]
+    for (const [state, failure] of Object.entries(stageFailure)) {
+      const stage = page.getByRole("listitem").filter({
+        hasText: `${t(`stage.${state}`, locale)} ·`,
+      })
+      await expect(stage).toBeVisible()
+      await expect(stage).toContainText(failure)
+    }
+    await capture(page, `06-paused-circuit-breaker-${locale}`, { height: 1350 })
 
     await importButton(page, "flow.history", locale).click()
     await expect(row.getByRole("cell").nth(3)).toHaveText("6")
