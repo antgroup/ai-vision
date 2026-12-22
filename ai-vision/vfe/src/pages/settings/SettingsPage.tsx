@@ -19,7 +19,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Sheet, SheetContent } from "@/components/ui/sheet"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   AlertDialog,
@@ -935,17 +940,18 @@ function SpaceSettingsPage() {
                         <KeyRound className="size-4" />
                         {t("spaceSettings.credentials.title")}
                       </div>
-                      <h3 className="mt-2 text-xl font-medium">
+                      <SheetTitle className="mt-2 text-xl font-medium">
                         {revealModal.title}
-                      </h3>
-                      <p className="mt-1 text-sm text-muted-foreground">
+                      </SheetTitle>
+                      <SheetDescription className="mt-1">
                         {t("spaceSettings.page.secretHint")}
-                      </p>
+                      </SheetDescription>
                     </div>
                     <Button
                       variant="ghost"
                       size="icon"
                       className="size-9 shrink-0 rounded-full"
+                      aria-label={t("common.close")}
                       onClick={() => setRevealModal(null)}
                     >
                       <X className="size-4" />
