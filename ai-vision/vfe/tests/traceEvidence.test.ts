@@ -14,6 +14,11 @@ import {
 } from "../src/components/traces/shared/traceExport.ts"
 import { reportedTotal } from "../src/components/traces-otel/usage.ts"
 import {
+  compactTraceUsage,
+  getSessionListUsageSummary,
+  traceUsageNotes,
+} from "../src/components/traces-otel/traceUsage.ts"
+import {
   formatDurationMs,
   formatNanoDuration,
   formatWholeSecondNanoDuration,
@@ -26,6 +31,7 @@ import {
   uiElements,
   uiText,
 } from "./nativeUiHarness.ts"
+import type { NativeTraceDetailResponse } from "../src/components/traces-otel/types.ts"
 
 const traceI18n = createInstance()
 await traceI18n.init({
@@ -54,6 +60,25 @@ function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     ...boundaries,
   })
 }
+
+const {
+  getNativeSessionIOPreview,
+  getNativeTraceIOPreview,
+  resolveNativeOutputSourceSpanId,
+} = nativeUiHarness().load<{
+  getNativeSessionIOPreview: (value: unknown) => {
+    inputSource?: { spanId?: string } | null
+    outputSource?: { traceId?: string } | null
+  } | null
+  getNativeTraceIOPreview: (value: unknown) => {
+    inputSource?: { spanId?: string } | null
+  } | null
+  resolveNativeOutputSourceSpanId: (props: {
+    spans: Array<Record<string, unknown>>
+    rootSpan: Record<string, unknown>
+    semantics: Record<string, unknown>
+  }) => string | undefined
+}>("components/traces-otel/nativeTracePreview.ts")
 
 test("redacted trace tags never count as visible tags", () => {
   assert.deepEqual(parseTags("[REDACTED]"), [])
@@ -502,7 +527,8 @@ async function renderIO(props: Record<string, unknown>) {
 
 function traceUi(
   semantics: Record<string, unknown> | undefined,
-  spans?: Array<Record<string, unknown>>
+  spans?: Array<Record<string, unknown>>,
+  meta?: NativeTraceDetailResponse["meta"]
 ) {
   const harness = nativeUiHarness()
   const { NativeTraceDetail } = harness.load<{ NativeTraceDetail: Component }>(
@@ -527,11 +553,80 @@ function traceUi(
         },
       ],
       ...(semantics ? { semantics } : {}),
+      ...(meta ? { meta } : {}),
     },
   })
   const preview = uiElements(tree, "TracePreview")[0]
   return { tree, preview: (preview.type as Component)(preview.props) }
 }
+
+function queryTraceUi(
+  response: NativeTraceDetailResponse | null,
+  state: { isLoading?: boolean; isFetching?: boolean } = {}
+) {
+  const harness = nativeUiHarness({
+    "@tanstack/react-query": {
+      useQueryClient: () => ({
+        getQueryData: () => undefined,
+        removeQueries: () => {},
+      }),
+      useQuery: ({
+        queryKey,
+        enabled,
+      }: {
+        queryKey: unknown[]
+        enabled?: boolean
+      }) =>
+        queryKey[0] === "nativeTraceDetail" && enabled !== false
+          ? {
+              data: response
+                ? { code: 0, message: "success", data: response }
+                : undefined,
+              dataUpdatedAt: 0,
+              isLoading: state.isLoading ?? false,
+              isFetching: state.isFetching ?? false,
+              error: null,
+              isError: false,
+              refetch: () => {},
+            }
+          : {
+              data: [],
+              error: null,
+              isFetching: false,
+              isError: false,
+              refetch: () => {},
+            },
+    },
+  })
+  const { NativeTraceDetail } = harness.load<{ NativeTraceDetail: Component }>(
+    "components/traces-otel/NativeTraceDetail.tsx"
+  )
+  return NativeTraceDetail({
+    spaceId: "space",
+    traceId: "trace",
+    onClose: () => {},
+  })
+}
+
+function previewBadge(preview: unknown, testId: string) {
+  const node = uiElements(preview, "TraceBadge").find(
+    (badge) => badge.props["data-testid"] === testId
+  )
+  return node ? { text: uiText(node), tone: node.props.tone as string } : null
+}
+
+const evidenceSpan = (
+  spanId: string,
+  overrides: Record<string, unknown> = {}
+) => ({
+  trace_id: "trace",
+  span_id: spanId,
+  source_row_revision: `revision-${spanId}`,
+  name: spanId,
+  start_time_unix_nano: "2026-10-16T00:00:00Z",
+  end_time_unix_nano: "2026-10-16T00:00:01Z",
+  ...overrides,
+})
 
 const canonical = {
   rootObservationId: "root",
@@ -543,6 +638,351 @@ const canonical = {
   environment: null,
   outputState: "unknown",
 }
+
+test("outline preview shows only backend-confirmed terminal output", () => {
+  const root = evidenceSpan("root", {
+    parent_span_id: undefined,
+    attributes: {},
+  })
+  const agent = evidenceSpan("agent", {
+    parent_span_id: "root",
+    name: "invoke_agent Codex",
+    attributes: {
+      "gen_ai.span.kind": "AGENT",
+      "gen_ai.output.messages": [
+        { role: "assistant", content: "Confirmed answer" },
+      ],
+    },
+  })
+  const outlinePreview = (semantics: Record<string, unknown>) => {
+    const tree = queryTraceUi({
+      traceId: "trace",
+      view: "outline",
+      spans: [root, agent],
+      meta: { complete: true, expectedSpanCount: 2 },
+      semantics: semantics as NonNullable<
+        NativeTraceDetailResponse["semantics"]
+      >,
+    })
+    const node = uiElements(tree, "TracePreview")[0]
+    return (node.type as Component)(node.props)
+  }
+  const confirmed = outlinePreview({
+    ...canonical,
+    output: "Confirmed answer",
+    outputState: "available",
+    ioSources: {
+      output: { spanId: "agent", rule: "pilot_assistant_message" },
+    },
+  })
+  const overview = uiElements(confirmed, "TraceOverviewValue")[0]
+  assert.equal(overview.props.value, "Confirmed answer")
+  assert.equal(typeof overview.props.onViewSource, "function")
+
+  const unconfirmed = outlinePreview({
+    ...canonical,
+    output: null,
+    outputState: "unknown",
+  })
+  assert.equal(uiElements(unconfirmed, "TraceOverviewValue").length, 0)
+
+  const cancelled = outlinePreview({
+    ...canonical,
+    output: null,
+    outputState: "cancelled",
+    ioSources: { output: null },
+  })
+  assert.equal(uiElements(cancelled, "TraceOverviewValue").length, 0)
+})
+
+test("trace preview validator rejects missing, malformed, or unprovenanced sources", () => {
+  const valid = {
+    version: "native-trace-preview-v2",
+    complete: true,
+    rootObservationId: "root",
+    input: "Question",
+    output: "Answer",
+    inputTruncated: false,
+    outputTruncated: false,
+    inputSource: {
+      spanId: "agent",
+      rule: "primary_agent_input_user_message",
+    },
+    outputSource: {
+      spanId: "agent",
+      rule: "primary_agent_output_final_assistant",
+    },
+  }
+  assert.equal(getNativeTraceIOPreview(valid)?.inputSource?.spanId, "agent")
+  assert.ok(
+    getNativeTraceIOPreview({ ...valid, rootSelectionReason: "hermes_turn" })
+  )
+  const without = (key: string) =>
+    Object.fromEntries(Object.entries(valid).filter(([field]) => field !== key))
+  for (const invalid of [
+    without("inputSource"),
+    without("outputSource"),
+    { ...valid, inputSource: "bad" },
+    { ...valid, inputSource: { spanId: "agent" } },
+    {
+      ...valid,
+      inputSource: { ...valid.inputSource, extra: true },
+    },
+    {
+      ...valid,
+      outputSource: { ...valid.outputSource, spanId: 7 },
+    },
+    {
+      ...valid,
+      inputSource: { ...valid.inputSource, rule: " " },
+    },
+    { ...valid, input: null },
+    { ...valid, output: "x".repeat(1025) },
+    { ...valid, rootSelectionReason: "trace_root:explicit" },
+  ])
+    assert.equal(getNativeTraceIOPreview(invalid), null)
+})
+
+test("session preview validator enforces exact sources and matching trace identities", () => {
+  const inputSource = {
+    traceId: "trace-input",
+    spanId: "agent-input",
+    rule: "session_first_trace/rule",
+  }
+  const outputSource = {
+    traceId: "trace-output",
+    spanId: "agent-output",
+    rule: "session_last_trace/rule",
+  }
+  const valid = {
+    version: "native-session-preview-v2",
+    complete: true,
+    input: "Question",
+    output: "Answer",
+    inputTruncated: false,
+    outputTruncated: false,
+    inputTraceId: inputSource.traceId,
+    outputTraceId: outputSource.traceId,
+    inputSource,
+    outputSource,
+  }
+  assert.equal(
+    getNativeSessionIOPreview(valid)?.outputSource?.traceId,
+    "trace-output"
+  )
+  const without = (key: string) =>
+    Object.fromEntries(Object.entries(valid).filter(([field]) => field !== key))
+  assert.ok(getNativeSessionIOPreview(without("inputTraceId") as typeof valid))
+  assert.ok(getNativeSessionIOPreview(without("outputTraceId") as typeof valid))
+  for (const invalid of [
+    without("inputSource"),
+    without("outputSource"),
+    { ...valid, inputSource: { ...inputSource, extra: true } },
+    { ...valid, outputSource: { ...outputSource, spanId: {} } },
+    { ...valid, inputSource: { ...inputSource, rule: "" } },
+    { ...valid, inputTraceId: "trace-other" },
+    { ...valid, outputTraceId: "trace-other" },
+    { ...valid, inputTraceId: 7 },
+    { ...valid, input: null },
+    { ...valid, output: "x".repeat(1025) },
+  ])
+    assert.equal(getNativeSessionIOPreview(invalid), null)
+})
+
+test("native trace preview renders root completion evidence without rewriting UNSET as OK", () => {
+  const cases = [
+    {
+      name: "ended UNSET",
+      root: evidenceSpan("root", {
+        status: { code: "UNSET", message: "" },
+      }),
+      text: "Ended · No error marked on the root span",
+      tone: "default",
+    },
+    {
+      name: "unfinished UNSET",
+      root: evidenceSpan("root", {
+        status: { code: "UNSET", message: "" },
+        end_time_unix_nano: undefined,
+      }),
+      text: "Unfinished · Root status UNSET",
+      tone: "warning",
+    },
+    {
+      name: "OK",
+      root: evidenceSpan("root", { status: { code: "OK", message: "" } }),
+      text: "Root status OK",
+      tone: "success",
+    },
+    {
+      name: "ERROR",
+      root: evidenceSpan("root", { status: { code: "ERROR", message: "" } }),
+      text: "Root status ERROR",
+      tone: "error",
+    },
+    {
+      name: "explicit error marker on UNSET",
+      root: evidenceSpan("root", {
+        status: { code: "UNSET", message: "" },
+        attributes: { "langfuse.observation.level": "ERROR" },
+      }),
+      text: "Explicit error marked on the root span",
+      tone: "error",
+    },
+  ]
+  for (const { name, root, text, tone } of cases) {
+    const { preview } = traceUi(canonical, [root], {
+      complete: true,
+      expectedSpanCount: 1,
+    })
+    assert.deepEqual(
+      previewBadge(preview, "root-completion-badge"),
+      { text, tone },
+      name
+    )
+    assert.deepEqual(
+      previewBadge(preview, "child-tool-errors-badge"),
+      { text: "No child tool call errors recorded", tone: "default" },
+      name
+    )
+  }
+})
+
+test("native trace preview keeps earlier child tool errors after retries and final answers", () => {
+  const spans = [
+    evidenceSpan("root", {
+      status: { code: "UNSET", message: "" },
+      attributes: { "gen_ai.operation.name": "invoke_agent" },
+    }),
+    evidenceSpan("agent", {
+      parent_span_id: "root",
+      status: { code: "UNSET", message: "" },
+      attributes: { "gen_ai.operation.name": "invoke_agent" },
+    }),
+    evidenceSpan("failed-tool", {
+      parent_span_id: "agent",
+      status: { code: "ERROR", message: "lookup failed" },
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "lookup_hours",
+      },
+    }),
+    evidenceSpan("retried-tool", {
+      parent_span_id: "agent",
+      status: { code: "OK", message: "" },
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "lookup_hours",
+      },
+    }),
+    evidenceSpan("final-answer", {
+      parent_span_id: "agent",
+      status: { code: "OK", message: "" },
+      attributes: { "gen_ai.operation.name": "chat" },
+    }),
+  ]
+  const { preview } = traceUi(canonical, spans, {
+    complete: true,
+    expectedSpanCount: spans.length,
+  })
+  assert.deepEqual(previewBadge(preview, "root-completion-badge"), {
+    text: "Ended · No error marked on the root span",
+    tone: "default",
+  })
+  assert.deepEqual(previewBadge(preview, "child-tool-errors-badge"), {
+    text: "1 tool call reported an error",
+    tone: "error",
+  })
+})
+
+test("native trace preview never reports zero child tool errors from an unverified tree", () => {
+  const spans = [
+    evidenceSpan("root", {
+      status: { code: "UNSET", message: "" },
+    }),
+    evidenceSpan("failed-tool", {
+      parent_span_id: "root",
+      status: { code: "ERROR", message: "lookup failed" },
+      attributes: { "gen_ai.operation.name": "execute_tool" },
+    }),
+  ]
+  const cases: Array<{
+    name: string
+    spans: Array<Record<string, unknown>>
+    meta?: NativeTraceDetailResponse["meta"]
+  }> = [
+    {
+      name: "incomplete tree",
+      spans,
+      meta: { complete: false, expectedSpanCount: 2 },
+    },
+    {
+      name: "count mismatch",
+      spans,
+      meta: { complete: true, expectedSpanCount: 3 },
+    },
+    { name: "missing meta", spans },
+    {
+      name: "missing source revision",
+      spans: spans.map((span) => ({ ...span, source_row_revision: "" })),
+      meta: { complete: true, expectedSpanCount: 2 },
+    },
+  ]
+  for (const { name, spans: candidate, meta } of cases) {
+    const { preview } = traceUi(canonical, candidate, meta)
+    assert.deepEqual(
+      previewBadge(preview, "root-completion-badge"),
+      { text: "Ended · No error marked on the root span", tone: "default" },
+      name
+    )
+    assert.deepEqual(
+      previewBadge(preview, "child-tool-errors-badge"),
+      { text: "Child tool errors unavailable", tone: "default" },
+      name
+    )
+  }
+})
+
+test("native trace detail hides completion badges while loading and labels outline child evidence unloaded", () => {
+  const loadingTree = queryTraceUi(null, { isLoading: true, isFetching: true })
+  assert.equal(uiElements(loadingTree, "TracePreview").length, 0)
+  const loadingText = uiText(loadingTree)
+  assert.doesNotMatch(loadingText, /No child tool call errors recorded/)
+  assert.doesNotMatch(loadingText, /tool calls? reported an error/)
+
+  const spans = [
+    evidenceSpan("root", {
+      status: { code: "UNSET", message: "" },
+    }),
+    evidenceSpan("failed-tool", {
+      parent_span_id: "root",
+      status: { code: "ERROR", message: "lookup failed" },
+      attributes: { "gen_ai.operation.name": "execute_tool" },
+    }),
+  ]
+  const outlineTree = queryTraceUi({
+    traceId: "trace",
+    view: "outline",
+    spans,
+    meta: {
+      complete: true,
+      expectedSpanCount: spans.length,
+      fullPreviewAvailable: false,
+    },
+    semantics: { ...canonical, outputState: "unknown" },
+  })
+  const previewNode = uiElements(outlineTree, "TracePreview")[0]
+  assert.ok(previewNode)
+  const preview = (previewNode.type as Component)(previewNode.props)
+  assert.deepEqual(previewBadge(preview, "root-completion-badge"), {
+    text: "Ended · No error marked on the root span",
+    tone: "default",
+  })
+  assert.deepEqual(previewBadge(preview, "child-tool-errors-badge"), {
+    text: "Child spans have not been loaded",
+    tone: "default",
+  })
+})
 
 test("trace preview respects canonical environment while preserving conflicting raw attributes", () => {
   const spans = [
@@ -640,6 +1080,210 @@ test("native trace input uses the canonical update while retaining original root
       )
     )
   }
+})
+
+test("unresolved canonical input retains recorded evidence and only marks truly absent input", () => {
+  const spans = [
+    {
+      trace_id: "trace",
+      span_id: "root",
+      attributes: { "gen_ai.operation.name": "invoke_agent" },
+    },
+    {
+      trace_id: "trace",
+      span_id: "agent-a",
+      parent_span_id: "root",
+      attributes: {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.input.messages": [
+          { role: "user", content: "Earlier question" },
+          { role: "user", content: "Competing question A" },
+        ],
+      },
+    },
+    {
+      trace_id: "trace",
+      span_id: "agent-b",
+      parent_span_id: "root",
+      attributes: {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.input.messages": [
+          { role: "user", content: "Competing question B" },
+        ],
+      },
+    },
+  ]
+  const unresolved = traceUi(
+    { ...canonical, input: null, ioSources: { input: null, output: null } },
+    spans
+  ).preview
+  const unresolvedInput = uiElements(unresolved, "TraceUserInput")[0]
+  const sources = unresolvedInput.props.sources as Array<{
+    id: string
+    messages: Array<{ text: string }>
+  }>
+  assert.deepEqual(
+    sources.map((source) => source.id),
+    ["agent-a", "agent-b"]
+  )
+  assert.equal(sources[0].messages[1].text, "Competing question A")
+  assert.equal(unresolvedInput.props.emptyMessage, undefined)
+  assert.equal(typeof unresolvedInput.props.onViewMessage, "function")
+
+  const absent = traceUi(
+    { ...canonical, input: null, ioSources: { input: null, output: null } },
+    [spans[0]]
+  ).preview
+  const absentInput = uiElements(absent, "TraceUserInput")[0]
+  assert.deepEqual(absentInput.props.sources, [])
+  assert.equal(absentInput.props.emptyMessage, "Input not recorded")
+})
+
+test("derived canonical input preserves source navigation when its span is not loaded", () => {
+  const { preview } = traceUi(
+    {
+      ...canonical,
+      input: "Canonical question",
+      ioSources: {
+        input: {
+          spanId: "missing-agent",
+          rule: "primary_agent_input_user_message",
+        },
+        output: null,
+      },
+    },
+    [
+      {
+        trace_id: "trace",
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+    ]
+  )
+  const input = uiElements(preview, "TraceUserInput")[0]
+  const sources = input.props.sources as Array<{
+    id: string
+    name: string
+    messages: Array<{ text: string }>
+  }>
+  assert.equal(sources[0].id, "missing-agent")
+  assert.equal(sources[0].name, "missing-agent")
+  assert.equal(sources[0].messages[0].text, "Canonical question")
+  assert.equal(input.props.onViewMessage, undefined)
+  assert.equal(typeof input.props.onViewSource, "function")
+})
+
+test("derived canonical input uses the tool-name fallback for known tool spans", () => {
+  const { preview } = traceUi(
+    {
+      ...canonical,
+      input: [{ role: "user", content: "Canonical question" }],
+      ioSources: {
+        input: {
+          spanId: "tool",
+          rule: "primary_agent_input_user_message",
+        },
+        output: null,
+      },
+    },
+    [
+      {
+        trace_id: "trace",
+        span_id: "tool",
+        name: "execute_tool",
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": "lookup_order",
+        },
+      },
+    ]
+  )
+  const sources = uiElements(preview, "TraceUserInput")[0].props
+    .sources as Array<{ name: string }>
+  assert.equal(sources[0].name, "execute_tool lookup_order")
+})
+
+test("process output source agrees with preview and never borrows an unrelated root", () => {
+  const root = {
+    trace_id: "trace",
+    span_id: "root",
+    name: "root",
+    attributes: {
+      "gen_ai.operation.name": "invoke_agent",
+      "langfuse.observation.output": "Root answer",
+    },
+  }
+  const child = {
+    trace_id: "trace",
+    span_id: "child",
+    parent_span_id: "root",
+    name: "child",
+    attributes: {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.output.messages": [
+        { role: "assistant", content: "Child answer" },
+      ],
+    },
+  }
+  const semantics = {
+    ...canonical,
+    output: "Child answer",
+    outputState: "available",
+    ioSources: { input: null, output: null },
+  }
+  const preview = traceUi(semantics, [root, child]).preview
+  assert.equal(
+    uiElements(preview, "TraceOverviewValue")[0].props.onViewSource,
+    undefined
+  )
+  assert.equal(
+    resolveNativeOutputSourceSpanId({
+      spans: [root, child],
+      rootSpan: root,
+      semantics,
+    }),
+    undefined
+  )
+
+  const matching = { ...semantics, output: "Root answer" }
+  const matchingPreview = traceUi(matching, [root, child]).preview
+  assert.equal(
+    typeof uiElements(matchingPreview, "TraceOverviewValue")[0].props
+      .onViewSource,
+    "function"
+  )
+  assert.equal(
+    resolveNativeOutputSourceSpanId({
+      spans: [root, child],
+      rootSpan: root,
+      semantics: matching,
+    }),
+    "root"
+  )
+
+  const derived = {
+    ...semantics,
+    ioSources: {
+      input: null,
+      output: { spanId: "child", rule: "primary_agent_output_final_assistant" },
+    },
+  }
+  assert.equal(
+    resolveNativeOutputSourceSpanId({
+      spans: [root, child],
+      rootSpan: root,
+      semantics: derived,
+    }),
+    "child"
+  )
+  assert.equal(
+    resolveNativeOutputSourceSpanId({
+      spans: [root],
+      rootSpan: root,
+      semantics: derived,
+    }),
+    undefined
+  )
 })
 
 test("native user input honors original SDK kind and normalization provenance", () => {
@@ -1810,6 +2454,52 @@ test("share generation keys and HTTP payload distinguish instances of the same p
   assert.equal(requests[0].path, "/spaces/space/share-links/generate")
 })
 
+test("share generation sends a selected span only when the trace link targets it", async () => {
+  type Query = { queryKey: unknown[]; queryFn: () => Promise<unknown> }
+  const queries: Query[] = []
+  const requests: { payload: Record<string, unknown> }[] = []
+  const harness = nativeUiHarness({
+    "@tanstack/react-query": {
+      useQuery: (query: Query) => {
+        queries.push(query)
+        return { isLoading: true }
+      },
+    },
+    "@/lib/api": {
+      api: {
+        post: async (_path: string, payload: Record<string, unknown>) => {
+          requests.push({ payload })
+          return { code: 0, data: { url: "/share/trace" } }
+        },
+      },
+    },
+  })
+  const { ShareDialog } = harness.load<{ ShareDialog: Component }>(
+    "components/traces/ShareDialog.tsx"
+  )
+  const baseProps = {
+    open: true,
+    spaceId: "space",
+    resourceType: "trace",
+    resourceId: "shared-trace",
+    protocol: "signoz",
+  }
+  ShareDialog({
+    ...baseProps,
+    focusSpanId: "span-1",
+    focusSpanLabel: "knowledge_search",
+    focusSpanHasError: true,
+  })
+  await queries.at(-1)!.queryFn()
+  ShareDialog(baseProps)
+  await queries.at(-1)!.queryFn()
+
+  assert.ok(queries[0].queryKey.includes("span-1"))
+  assert.ok(!queries[1].queryKey.includes("span-1"))
+  assert.equal(requests[0].payload.focus_span_id, "span-1")
+  assert.ok(!("focus_span_id" in requests[1].payload))
+})
+
 for (const viewMode of ["json", "formatted"]) {
   for (const preserveValue of [false, true]) {
     test(`absent shared IO is safe and cannot copy a fabricated value: ${viewMode}/${preserveValue}`, () => {
@@ -1979,4 +2669,73 @@ test("formatted IO distinguishes nested empty arrays from empty objects", async 
   } finally {
     await ui.cleanup()
   }
+})
+
+test("session list usage summary shows known token subtotal and partial coverage", () => {
+  const partial = getSessionListUsageSummary({
+    session_id: "session-partial",
+    created_at: "2026-12-08T00:00:00Z",
+    last_activity: "2026-12-08T00:00:01Z",
+    trace_count: 3,
+    span_count: 25,
+    total_tokens: null,
+    scenes: [],
+    usage: {
+      input: null,
+      output: null,
+      total: null,
+      cacheReadInput: null,
+      cacheWriteInput: null,
+      inputIncludesCache: null,
+      unknownReason: "usage_missing",
+    },
+    coverage: {
+      billableCalls: 21,
+      knownUsageCalls: 20,
+      knownTokens: 1_217_881,
+      knownCostCalls: 0,
+    },
+  })
+  assert.equal(partial.hasUsage, true)
+  assert.equal(partial.totalTokens, null)
+  assert.equal(partial.knownSubtotal, 1_217_881)
+  assert.equal(partial.reportedCalls, 20)
+  assert.equal(partial.modelCalls, 21)
+  const compact = compactTraceUsage(partial, traceI18n.t.bind(traceI18n))
+  assert.equal(compact.amount, "1.2M tokens")
+  assert.deepEqual(compact.indicators, ["Known subtotal", "20/21 reported"])
+  assert.deepEqual(traceUsageNotes(partial, traceI18n.t.bind(traceI18n)), [
+    "20 / 21 calls reported total tokens",
+  ])
+
+  const allUnknown = getSessionListUsageSummary({
+    session_id: "session-unknown",
+    created_at: "2026-12-08T00:00:00Z",
+    last_activity: "2026-12-08T00:00:01Z",
+    trace_count: 1,
+    span_count: 3,
+    total_tokens: null,
+    scenes: [],
+    usage: {
+      input: null,
+      output: null,
+      total: null,
+      cacheReadInput: null,
+      cacheWriteInput: null,
+      inputIncludesCache: null,
+      unknownReason: "usage_missing",
+    },
+    coverage: {
+      billableCalls: 2,
+      knownUsageCalls: 0,
+      knownTokens: 0,
+      knownCostCalls: 0,
+    },
+  })
+  assert.equal(allUnknown.hasUsage, true)
+  assert.equal(allUnknown.knownSubtotal, null)
+  assert.deepEqual(compactTraceUsage(allUnknown, traceI18n.t.bind(traceI18n)), {
+    amount: "Unknown",
+    indicators: ["0/2 reported"],
+  })
 })

@@ -137,3 +137,240 @@ test("a trace run with a configured job's name still shows its start time", asyn
   await expect(options.first()).toHaveText("Response Check")
   await expect(options.last()).toContainText("Dec 1, 2:32:08 PM")
 })
+
+function fixedBatch() {
+  const category = { id: "outcome", name: "Outcome" }
+  const stats = {
+    categories: [category],
+    tasks: [
+      {
+        task_uuid: "batch",
+        time: "2026-11-01T13:55:00+08:00",
+        target_type: "trace" as const,
+        target_count: 4,
+        definition_source: "task_snapshot" as const,
+        global: {
+          score: 75,
+          categories: [
+            {
+              ...category,
+              score: 75,
+              diagnosers: [
+                {
+                  uuid: "delivery",
+                  name: "Delivery",
+                  weight: 1,
+                  score: 75,
+                  score_role: "quality" as const,
+                  metrics: [
+                    {
+                      id: "delivery",
+                      name: "Delivery",
+                      good: 3,
+                      bad: 1,
+                      total: 4,
+                      failed: 0,
+                      score: 75,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  }
+  return {
+    jobs: [
+      job("job", {
+        check_name: "Delivery",
+        started_at: stats.tasks[0].time,
+        task_uuid: "batch",
+      }),
+      job("ordinary"),
+    ],
+    stats,
+  }
+}
+
+test("a fixed score survives a trend error and both charts recover on range change", async ({
+  page,
+}, info) => {
+  const { jobs, stats } = fixedBatch()
+  const from = "2026-11-01T13:50:00+08:00"
+  const fixture = await qualityPage(page, "en-US", "overview", {
+    jobs,
+    now: "2026-11-01T14:20:00+08:00",
+    timeRange: { from, to: "2026-11-01T14:10:00+08:00" },
+    triggerName: /2026-11-01/,
+    invalidTrendStart: from,
+    stats,
+    pointStats: { ...stats },
+  })
+  const score = page.locator("article[data-quality-guide=scores] strong")
+  const errors = page
+    .getByRole("alert")
+    .filter({ hasText: uiText("en-US", "diagnose.overview.invalidTrendRange") })
+  const empty = page.getByText(uiText("en-US", "diagnose.overview.trendNoTask"))
+  await expect(score).toHaveText("75.0")
+  await expect(errors).toHaveCount(2)
+  await expect(empty).toHaveCount(0)
+  await page.screenshot({
+    path: info.outputPath("trend-error.png"),
+    animations: "disabled",
+  })
+  await fixture.trigger.click()
+  await page
+    .getByRole("tab", { name: uiText("en-US", "timeFilter.quickSelect") })
+    .click()
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "timeFilter.presets.1h"),
+      exact: true,
+    })
+    .click()
+  await expect(page.locator("main .recharts-wrapper")).toHaveCount(2)
+  await expect(errors).toHaveCount(0)
+  await expect(score).toHaveText("75.0")
+  await page.screenshot({
+    path: info.outputPath("trend-recovered.png"),
+    animations: "disabled",
+  })
+  stats.tasks = []
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "common.refresh"),
+      exact: true,
+    })
+    .click()
+  await expect(empty).toHaveCount(2)
+  await expect(score).toHaveText("75.0")
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("a one-shot list explains the fixed scope without locking the job picker", async ({
+  page,
+}, info) => {
+  const { jobs, stats } = fixedBatch()
+  const fixture = await qualityPage(page, "en-US", "list", {
+    jobs,
+    pointStats: stats,
+    timeRange: { range: "7d" },
+    triggerName: "Last 7 days",
+  })
+  const hint = page.getByText(
+    uiText("en-US", "diagnose.badcase.fixedTaskScope")
+  )
+  await expect(hint).toBeVisible()
+  const picker = page.getByRole("combobox", { name: /Diagnosis Job/ })
+  await expect(picker).toBeEnabled()
+  await page.screenshot({
+    path: info.outputPath("fixed-list.png"),
+    animations: "disabled",
+  })
+  await picker.click()
+  await page.getByRole("option", { name: "Nightly review" }).click()
+  await expect(hint).toBeHidden()
+  await expect
+    .poll(() => fixture.recordsRequests.at(-1)?.searchParams.has("start_time"))
+    .toBe(true)
+  expect(fixture.unexpected).toEqual([])
+})
+
+for (const failure of ["point", "metadata"] as const) {
+  test(`a loaded trend survives a fixed ${failure} failure after switching jobs`, async ({
+    page,
+  }, info) => {
+    const { jobs, stats } = fixedBatch()
+    const { statsRequests, unexpected } = await qualityPage(
+      page,
+      "en-US",
+      "overview",
+      {
+        jobs,
+        stats,
+        pointStats: stats,
+        now: "2026-11-01T14:20:00+08:00",
+        timeRange: { range: "1h" },
+        triggerName: "Last hour",
+      }
+    )
+    const score = page.locator("main article strong").first()
+    const charts = page.locator("main .recharts-wrapper")
+    const picker = page.getByRole("combobox", { name: /Diagnosis Job/ })
+    await expect(score).toHaveText("75.0")
+    await picker.click()
+    await page.getByRole("option", { name: "Nightly review" }).click()
+    await expect(picker).toContainText("Nightly review")
+    let attempts = 0
+    let finishRetry!: () => void
+    const pendingRetry = new Promise<void>((resolve) => {
+      finishRetry = resolve
+    })
+    await page.route("**/diagnose/**", async (route) => {
+      const url = new URL(route.request().url())
+      const matches =
+        failure === "metadata"
+          ? url.pathname.endsWith("/tasks/batch")
+          : url.pathname.endsWith("/stats") &&
+            url.searchParams.get("task_uuid") === "batch"
+      if (matches) attempts++
+      if (matches && attempts === 1)
+        return route.fulfill({
+          status: 503,
+          json: { code: 5001, message: "Batch unavailable" },
+        })
+      if (matches) await pendingRetry
+      return route.fallback()
+    })
+    const start = statsRequests.length
+    const windowReads = () =>
+      statsRequests
+        .slice(start)
+        .filter(
+          (url) =>
+            url.searchParams.get("job_uuid") === "job" &&
+            !url.searchParams.has("task_uuid")
+        )
+    await picker.click()
+    await page.getByRole("option", { name: /Delivery/ }).click()
+    const retry = page.getByRole("button", { name: "Retry", exact: true })
+    await expect(retry).toBeVisible()
+    await expect(
+      page.getByText(uiText("en-US", "diagnose.overview.batchLoadError"))
+    ).toBeVisible()
+    expect(new URL(page.url()).searchParams.has("task")).toBe(false)
+    await expect.poll(() => windowReads().length).toBe(1)
+    await expect(score).toHaveText("—")
+    await expect(charts).toHaveCount(2)
+    await expect(
+      page.getByText(uiText("en-US", "diagnose.overview.trendNoTask"))
+    ).toHaveCount(0)
+    await page.screenshot({
+      path: info.outputPath(`batch-${failure}-error.png`),
+      animations: "disabled",
+    })
+    await retry.click()
+    try {
+      await expect.poll(() => attempts).toBe(2)
+      await expect(
+        page.getByText(uiText("en-US", "common.loading"), { exact: true })
+      ).toBeVisible()
+      await expect(charts).toHaveCount(2)
+      await expect(score).toHaveText("—")
+    } finally {
+      finishRetry()
+    }
+    await expect(score).toHaveText("75.0")
+    await expect(retry).toBeHidden()
+    await expect(charts).toHaveCount(2)
+    expect(attempts).toBe(2)
+    expect(windowReads()).toHaveLength(1)
+    expect(unexpected).toEqual([])
+    await page.screenshot({
+      path: info.outputPath(`batch-${failure}-recovered.png`),
+      animations: "disabled",
+    })
+  })
+}

@@ -1,5 +1,7 @@
 # 开发构建与版本发布验证
 
+手动同步 v0.7.1 和用 Docker Hub 镜像冒烟，请参阅 [Docker Hub 镜像同步](dockerhub-mirror.md)。
+
 [部署文档](../README.md) · 简体中文 | [English](../en/dev-image-release.md)
 
 [`Release images`](../../../.github/workflows/release-images.yml) 构建并验收固定的产品候选版。手动运行默认 **`publish=false`**，保留可审阅的制品和验收记录，不创建产品 Release，也不移动滚动标签。标准公开渠道使用源码兼容的服务镜像和普通 CLI，GitHub 仓库为 `antgroup/ai-vision`。当前产品目标为 `0.6.1`，实际可下载版本以 Releases 页面为准。
@@ -30,6 +32,10 @@ Daily 发布说明按 PR 标签分类。`enhancement`、`bug`、`documentation` 
 
 手动 Daily／Dev 设置 `publish=true` 后，可在相同源码和制品检查通过后发布。也可以先审阅手动候选，再用推进工作流发布原有的冻结制品。
 
+定时 Daily 和设置了 `publish=true` 的手动 Daily 在写入版本标签前，会比对候选提交与 `develop` 的 `.github/workflows` 目录。两者不同时，[GitHub 会限制创建 Release](https://docs.github.com/en/rest/releases/releases#create-a-release)。如果只有其他文件变化，仍发布已验收的提交。如果工作流有变化且该版本尚未使用，独立作业会用 `actions: write` 权限从最新 `develop` 自动发起一次新运行，保留快照日期和修订号。手动运行时请将 `daily_retry_version` 留空。
+
+原运行摘要会给出新运行的链接。触发成功只表示已排队。新运行会核验排队期间已发布的版本，或重新完成验收后发布。如果工作流再次变化，或者发现变化时已经开始写入版本，发布会停止。重试前请先核对 GHCR 版本镜像、Git 标签和 Release。已有版本标签时，变更内容需要使用新的修订号。
+
 Daily 使用固定的快照日期。按 `YYYYMMDD` 设置 `snapshot_date`，重试或跨午夜时保留它。首个快照使用 `0.6.0-daily.YYYYMMDD`，当天第二个验收快照使用 `0.6.0-daily.YYYYMMDD.2`。重跑保留所选版本，run ID／attempt 用于区分构建身份。已验收的内容改变时，必须使用新的当日修订号。
 
 正式 RC 使用 `0.6.0-rc.1` 作为 VERSION，Git 标签为 `v0.6.0-rc.1`。推送该标签会进入带审批的 RC 流程。验证 CI 时手动运行 Daily 或 Dev 分支试跑，GHCR 暂存标签按运行 ID 和尝试次数生成。
@@ -44,7 +50,7 @@ PR 按改动路径选择 Linux 基础检查，包括版本和 release PR。集�
 2. 发起手动候选前，确认所选源码通过基础 CI。工作流构建插件及配套普通 CLI。
 3. 在 Linux amd64／arm64 构建器上构建变化的自有镜像，或验证从已发布 Release 复用的两个架构。记录实际构建身份和 digest，使用唯一候选 tag。
 4. 生成带校验和的 CLI／制品、`release-manifest.json` 和两份固定变量文件。manifest 绑定 `source_repository`、`release_tag`、`product_version`、源码 SHA 和原始 build ID。
-5. 验证五个公开候选镜像引用均可匿名读取。Daily 的 SDK 矩阵直接部署本次候选的 data-backend 镜像，并在写入数据前核对运行容器的镜像 ID。浏览器、诊断和原生插件源码测试沿用各自的精度测试镜像。制品验收使用打包后的 Linux amd64 CLI 和准确发布镜像，分别部署 OceanBase CE 和 seekdb，验证健康、认证、OTLP 写入和 API 回读（含原生记忆操作）、重新部署后的数据持久性、镜像身份及清理。
+5. 验证五个公开候选镜像引用均可匿名读取。SDK、浏览器、诊断和原生 Agent 测试使用同一份候选清单，在写入数据前核对运行容器的镜像 ID，验证当前后端源码与候选 data-backend 镜像的兼容性。制品验收使用打包后的 Linux amd64 CLI 和准确发布镜像，分别部署 OceanBase CE 和 seekdb，验证健康、认证、OTLP 写入和 API 回读（含原生记忆操作）、重新部署后的数据持久性、镜像身份及清理。
 6. 将准确的制品大小、哈希及两份脱敏后的成功 smoke 回执冻结到 `candidate-acceptance.json`。包含个人版的运行还会验收双架构制品，并在最终验收记录中加入回执。仅构建候选的运行在验收后结束。
 7. 发布时，校验候选来源及当前远端状态，为五个公开镜像添加版本标签，再发布带版本号的 Release。下载并比较实际附件字节后移动滚动标签。正式版和 RC 另需已审阅的说明和受保护审批。
 
@@ -123,7 +129,7 @@ Agent 测试由独立手动工作流 [Intel macOS Docker](../../../.github/workf
 待工作流进入默认分支后，从候选源码检出目录执行。将 `SOURCE_REF` 设为指向清单中
 `source_sha` 的分支或标签，将 `MANIFEST` 设为 **Release images** 工作流中已核验的候选
 `release-manifest.json`。传入完整清单后，工作流会核对清单记录的源码 SHA 与实际检出提交，
-并生成与正式 CI 相同的源码测试镜像列表，其中包含按摘要固定的 SigNoz 精度 fixture。
+并使用与正式 CI 相同的固定镜像，包括已核验的 data-backend 镜像。
 
 ```bash
 SOURCE_REF=...
@@ -234,7 +240,7 @@ aiv logs --namespace aivision -n 80 backend
 
 默认复用基线是最近发布的带版本号产品 Release，`reuse_release` 可明确指定。CI 校验 manifest、校验和和源码 tag。构建上下文未变时可保留镜像 digest 与真实原始身份；元数据缺失或输入改变时重新构建。`force_rebuild=true` 用于刷新构建／基础镜像。源码测试和部署验收结论始终重新获取。
 
-源码检查独立于发布准备。缺少 SigNoz 配置或镜像仓库权限会阻止制品生产，源码回归仍运行。源码 fixture 的 SigNoz v1 回读不等于候选的原生 Langfuse v1 回读。
+发布流程中的源码检查依赖镜像仓库校验任务输出的候选镜像列表。如果准备或校验失败，先修复对应步骤再重新验收。制品部署冒烟测试会在不挂载源码的环境下单独验证 Langfuse v1 回读。
 
 候选验收失败后使用 **Re-run all jobs**，确保 CLI、镜像和检查属于同一 attempt。Daily 保留快照日期及修订号。已接受内容改变时使用下一个修订号。失败后唯一候选镜像 tag 可能保留。
 

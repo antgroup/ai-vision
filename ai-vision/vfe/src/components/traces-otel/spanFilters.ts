@@ -3,6 +3,8 @@ import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPr
 import { nanoDurationMs } from "./format"
 import { resolveToolOutcome } from "./spanContent"
 import { resolveSpanKind, type SpanKind } from "./spanKind"
+import { hasExplicitErrorMarker, normalizedStatusCode } from "./spanStatus"
+import { reportedToolName } from "./toolSpanPresentation"
 import { extractReportedSpanUsage } from "./spanUsage"
 import {
   matchesSpanCostThreshold,
@@ -56,6 +58,24 @@ export function hasSpanFilters(filters: SpanFilters): boolean {
   )
 }
 
+/** A declared tool call; wrappers and model calls do not become tools by name alone. */
+export function isReportedToolCallSpan(span: OTelSpan): boolean {
+  const attrs = span.attributes ?? {}
+  const is = (value: unknown, ...choices: string[]) =>
+    typeof value === "string" && choices.includes(value.trim().toLowerCase())
+  const operation =
+    typeof attrs["gen_ai.operation.name"] === "string"
+      ? attrs["gen_ai.operation.name"].trim().toLowerCase()
+      : ""
+  return (
+    operation === "execute_tool" ||
+    operation === "tool" ||
+    (!operation &&
+      (is(attrs["gen_ai.span.kind"], "tool", "mcp") ||
+        is(attrs["langfuse.observation.type"], "tool")))
+  )
+}
+
 /** Hide only explicitly declared tool errors under a verified successful root. */
 export function getCompletedTurnToolErrorIds(
   spans: readonly OTelSpan[],
@@ -64,13 +84,12 @@ export function getCompletedTurnToolErrorIds(
 ): Set<string> {
   const result = new Set<string>()
   const root = spans.find((span) => span.span_id === rootSpanId)
+  const rootCode = root ? normalizedStatusCode(root) : null
   if (
     !root ||
-    (root.parent_span_id && !/^0+$/.test(root.parent_span_id)) ||
-    isErrorSpan(root) ||
-    !["1", "OK", "STATUS_CODE_OK"].includes(
-      String(root.status?.code ?? "").toUpperCase()
-    )
+    (root.parent_span_id && !/^0+$/.test(root.parent_span_id.trim())) ||
+    hasExplicitErrorMarker(root) ||
+    !["1", "OK", "STATUS_CODE_OK"].includes(rootCode ?? "")
   )
     return result
   const rootSubtreeIds = getSpanSubtreeIds(tree, rootSpanId)
@@ -78,46 +97,13 @@ export function getCompletedTurnToolErrorIds(
     if (
       span.span_id === rootSpanId ||
       !rootSubtreeIds.has(span.span_id) ||
-      !isErrorSpan(span)
+      !hasExplicitErrorMarker(span) ||
+      !isReportedToolCallSpan(span)
     )
       continue
-    const attrs = span.attributes ?? {}
-    const is = (value: unknown, ...choices: string[]) =>
-      typeof value === "string" && choices.includes(value.trim().toLowerCase())
-    const operation =
-      typeof attrs["gen_ai.operation.name"] === "string"
-        ? attrs["gen_ai.operation.name"].trim().toLowerCase()
-        : ""
-    if (
-      operation === "execute_tool" ||
-      operation === "tool" ||
-      (!operation &&
-        (is(attrs["gen_ai.span.kind"], "tool", "mcp") ||
-          is(attrs["langfuse.observation.type"], "tool")))
-    )
-      result.add(span.span_id)
+    result.add(span.span_id)
   }
   return result
-}
-
-/** A tool name is evidence only on a declared tool call, not a wrapper or decision. */
-function reportedToolName(span: OTelSpan): string | null {
-  const attrs = span.attributes ?? {}
-  const value = attrs["gen_ai.tool.name"]
-  if (typeof value !== "string" || !value.trim()) return null
-  const kind = resolveSpanKind(span)
-  if (kind !== "tool" && kind !== "mcp" && kind !== "skill") return null
-  const text = (key: string) =>
-    typeof attrs[key] === "string" ? attrs[key].trim().toLowerCase() : ""
-  const operation = text("gen_ai.operation.name")
-  if (operation) {
-    if (operation !== "execute_tool" && operation !== "tool") return null
-  } else {
-    const declaredKind =
-      text("gen_ai.span.kind") || text("langfuse.observation.type")
-    if (declaredKind !== "tool" && declaredKind !== "mcp") return null
-  }
-  return value.trim()
 }
 
 /** Each dimension constrains the same original span, never its descendants. */
@@ -311,6 +297,7 @@ function plainToolName(
 ): string | null {
   if (
     !span ||
+    span.contentUnavailableReason ||
     node.children.length ||
     span.parent_span_id !== parentId ||
     resolveSpanKind(span) !== "tool" ||

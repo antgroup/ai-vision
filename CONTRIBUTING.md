@@ -4,10 +4,11 @@ Contributions through usage feedback, issues, reproductions, documentation, test
 
 ## Start with the problem
 
+- Not sure what to work on, or which record an observation needs? Follow [finding contribution opportunities](docs/contributing/finding-opportunities.md) to establish the evidence and describe what you observed; if you plan to implement it, bound the change there too. Then use the matching path below. A defect is one kind of contribution; capability gaps, documentation, verification, and maintainability also count.
 - Usage questions or defects: check existing [issues](https://github.com/antgroup/ai-vision/issues), then use the [bug report form](https://github.com/antgroup/ai-vision/issues/new?template=1-bug-report.yml) to describe the scenario, minimal reproduction, expected and actual results, environment, and actual version. If the version cannot be determined, write `unknown` and explain why.
 - Feature requests: use the [feature request form](https://github.com/antgroup/ai-vision/issues/new?template=2-feature-request.yml) to explain the use case and desired outcome. Blank issues remain available for questions and other feedback; reporting does not commit you to implementing a fix.
 - For a change to the internal structure that preserves observable behavior, use the [refactor form](https://github.com/antgroup/ai-vision/issues/new?template=4-refactor.yml). Describe what makes the code hard to maintain and how reviewers can verify that callers get the same results. If the work also changes behavior, use `enhancement` for a new or improved capability and `bug` for a correction to expected behavior.
-- To help look after an area on an ongoing basis, read about [project Members](GOVERNANCE.md#project-members) and use the [Member nomination form](https://github.com/antgroup/ai-vision/issues/new?template=3-member-nomination.yml). Self-nominations are welcome.
+- To help look after an area on an ongoing basis, read about [project Members](GOVERNANCE.md#project-members) and use the [Member nomination form](https://github.com/antgroup/ai-vision/issues/new?template=3-member-nomination.yml). Self-nominations are welcome. This public form is for community nominations. Do not include records from [internally confirmed appointments](GOVERNANCE.md#internally-confirmed-appointments).
 - Focused fixes, tests, and documentation corrections: use or open a related issue, then submit a focused PR. An RFC is not required first.
 - Cross-component protocols, public contracts, major architecture changes, or governance changes: align on scope and tradeoffs in an issue or RFC first. See the [RFC index](docs/rfcs/README.md) for process proposals. Existing [AgentLens ADRs](agentlens/docs/adr/README.md) retain their structure.
 
@@ -63,6 +64,23 @@ Maintainers use `release/<major.minor.patch>` with title type `release` and `hot
 The PR check validates the current source branch name and title. If an open PR has an older name, fix its title and use a correctly named branch. If GitHub cannot update the PR's source branch, open a replacement PR and link the original. Dependabot PRs from its own generated branches are exempt from the naming rule; the PR body requirement still applies.
 
 Keep each PR focused on one clear problem. Do not include unrelated refactoring, dependencies, or lockfile updates. Use the four [PR template](.github/PULL_REQUEST_TEMPLATE.md) sections: **Problem and impact**, **Validation**, **Screenshots and interaction**, and **Compatibility and unverified scope**. Larger changes may start as draft PRs. Merging requires review by a relevant maintainer other than the author; changes spanning components need confirmation from the relevant maintainers.
+
+### Track RFCs and delivery milestones
+
+Keep one umbrella GitHub issue per RFC. Reuse its existing issue instead of opening a second tracker. Record the proposal, decisions, and overall scope there, and link the RFC document if it lives separately. For an RFC that ships in stages, create a separate feature issue for each independently deliverable slice and add it to the RFC as a GitHub sub-issue. Give each feature its own scope, acceptance criteria, and target milestone once scheduled. Keep the RFC parent outside release milestones, even if its features ship in a single release. Use the child feature issues to track milestone progress, and keep the parent open while any agreed scope remains. An RFC is not required for routine fixes or documentation changes.
+
+### Reference or close an issue
+
+Put an issue line under **Problem and impact**. Verify the target is the intended issue, not a PR, and check the PR's base against the repository's current default branch. AI Vision currently uses `develop` as its default; do not infer this from the name `main`.
+
+| Use | When |
+| --- | --- |
+| `Refs #123` | The PR delivers part of the issue, is a prerequisite or a stacked change, links a broader parent tracker, targets a non-default branch, or cannot yet establish that the issue's acceptance criteria are covered. State what remains and link the follow-up if one exists. |
+| `Closes #123` | The PR targets the current default branch, the merge is intended to close the issue, and the PR delivers the remaining agreed scope with appropriate verification. For explicitly approved deferrals, link the follow-up and record the scope decision before using a closing keyword. |
+
+`Refs` is a plain reference, not an automatic close. GitHub also recognizes variants of `Fixes` and `Resolves`; use `Closes` here for consistency. Give each issue its own line when intent differs, and use `owner/repo#123` for an issue in another repository. Close only the completed child issue, not its parent, unless the merge completes the entire parent scope. For a non-default base, keep the reference non-closing and revisit closure when the complete fix reaches the default branch. Do not use closing keywords in commit messages as a workaround.
+
+When a PR completes a feature issue under an RFC, use `Closes #123` for the feature and `Refs #100` for the RFC parent. If both lines currently say `Refs`, promote the feature line to `Closes` once the PR meets its acceptance criteria and targets the default branch. Recheck the issue line if the PR's scope or base changes. Before merging, verify that each auto-close is intended; after merging, verify the affected issues are in the expected state. Do not close an issue manually just because a partial PR merged. See [GitHub's issue-linking rules](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
 
 Reviewers follow [REVIEW.md](REVIEW.md), separating required fixes from non-blocking suggestions. For an RFC, start with the [proposal template](docs/rfcs/TEMPLATE.md). Authorized decision makers can use the [decision-comment example](docs/rfcs/decision-comment.md). A PR implementing an RFC or ADR links that record and its tracking issue, and states the scope delivered and remaining work.
 

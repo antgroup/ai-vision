@@ -16,6 +16,11 @@ Read the root [AGENTS.md](../AGENTS.md) first. These rules cover changes under
   and seekdb to upstream references independently of the product version.
 - Keep user-facing Skills in the separate `ob-labs/ai-vision-skills` catalog.
   Preserve dated delivery records as evidence for their own snapshots.
+- The manual [Docker Hub mirror](../.github/workflows/dockerhub-mirror.yml)
+  may import an already published All-in-One archive into GHCR and copy the
+  six exact release images to Docker Hub. Follow the
+  [mirror contract](../docs/deployment/en/dockerhub-mirror.md); it does not
+  authorize rebuilding releases or moving rolling aliases.
 - Keep deployment assets authoritative here. Follow [README.md](README.md) for
   CLI lifecycle, ownership, generated assets, and platform boundaries.
 - OpenShell is an optional third-party sandbox installed separately on the

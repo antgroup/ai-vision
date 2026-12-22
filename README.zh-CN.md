@@ -15,9 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/antgroup/ai-vision/releases/latest"><img src="https://img.shields.io/github/v/release/antgroup/ai-vision?display_name=tag&amp;label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&amp;color=287A52&amp;style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 当前版本"></a>
-  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 功能版发布计划（Tick）"></a>
+  <a href="https://github.com/antgroup/ai-vision/releases/latest"><img src="https://img.shields.io/github/v/release/antgroup/ai-vision?display_name=tag&amp;label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&amp;color=287A52&amp;style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 当前稳定版"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/3"><img src="https://img.shields.io/badge/%E4%BF%AE%E8%AE%A2%E8%AE%A1%E5%88%92-0.9-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.9 修订版发布计划（Tock）"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/4"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.10-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.10 功能版发布计划（Tick）"></a>
   <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E9%83%A8%E7%BD%B2-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="个人部署，All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/%E5%9B%A2%E9%98%9F%E9%83%A8%E7%BD%B2-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="团队部署，支持 Docker 或 Kubernetes"></a>
@@ -36,19 +36,26 @@
 
 同一个任务跑了两次，都成功了，为什么这次慢了这么多？筛出两条 Trace（执行轨迹），并排看看哪些调用重试了、哪一步花了更多 Token。改完 Agent，再用规则检查问题有没有复发。
 
-> 由蚂蚁集团可观测团队与 OceanBase 联合研发。
+> 我们坚持 **Build in Public**，欢迎在 [Issue](https://github.com/antgroup/ai-vision/issues) 里讨论想法，也欢迎提交 [PR](https://github.com/antgroup/ai-vision/pulls) 参与共建。
 
 https://github.com/user-attachments/assets/6759491d-092c-467d-bcb9-0171353051d1
 
-> [!NOTE]
-> **个人部署** · 把这句话发给能执行命令的 AI 助手。
->
-> 请用 `ob-labs/ai-vision-skills` 中的 `aivision-deploy` Skill，在本机部署 Ant AI Vision All-in-One 并确认服务可用。
+<p align="center">
+  <a href="https://www.bilibili.com/video/BV1cHkQzuERJ/"><strong>▶ 0.6 开源发布 · 在 B 站观看</strong></a> · <a href="#release-videos">版本视频</a>
+</p>
 
-**接入你的 Agent**
+<a id="quick-start"></a>
 
-- **自建应用**可以沿用受支持的埋点，或参考 LangGraph、Deep Agents 和 Go / Eino 的[接入示例](https://aivision.mintlify.site/zh-CN/integrations/frameworks)添加埋点。
-- **现成应用**如 Codex、Claude Code、OpenClaw，可以安装[对应插件](https://aivision.mintlify.site/zh-CN/integrations/agents)，查看日常运行。
+## 🚀 快速上手
+
+把下面这句话发给 **WorkBuddy** 或 **Qoder**。Codex 可以换成你用的智能体或框架，比如 **LangChain**。
+
+```text
+帮我安装 AI Vision 个人版，接入 Codex，发给我第一条 Trace 的链接。
+https://github.com/antgroup/ai-vision
+```
+
+[图文接入教程](https://aivision.mintlify.site/zh-CN/web-quickstart) · [自建 Agent 接入示例](https://aivision.mintlify.site/zh-CN/integrations/frameworks) · [先看内置示例](https://aivision.mintlify.site/zh-CN/try-sample#import-sample) · [助手技能指南](skills/README.md)
 
 <a id="capabilities"></a>
 
@@ -134,20 +141,19 @@ Ant AI Vision 目前更侧重从实际运行里排查问题，改完再用同类
 **已有 Langfuse 埋点？** 可以沿用受支持的 SDK 和埋点，把新的 Trace 发到 Ant AI Vision。版本、采集配置和查询范围见[接入指南](https://aivision.mintlify.site/zh-CN/integrations/langfuse)。历史数据迁移需要另行评估。
 
 <a id="self-hosting"></a>
-<a id="quick-start"></a>
 
-## 🚀 选一种方式，看到第一条 Trace
+## 🐳 部署方式与内置示例
 
 <a id="personal-deployment"></a>
 
-- **个人部署。** 推荐 [All-in-One](https://aivision.mintlify.site/zh-CN/deployment/all-in-one)，在 Linux x86-64 或 ARM64 上用单个 Docker 容器运行平台和内置 seekdb。在线安装需要 [Skills 仓库读取权限](skills/README.md)，也可以使用已获准的离线制品。
+- **个人部署。** 推荐 [All-in-One](https://aivision.mintlify.site/zh-CN/deployment/all-in-one)，在 Linux x86-64 或 ARM64 上用单个 Docker 容器运行平台和内置 seekdb。也可以使用已获准的离线制品。
 - <a id="team-deployment"></a>**团队 / 共享部署。** 推荐分服务部署并使用 OceanBase CE，通过空间、成员和角色共享观测与诊断。可以使用 [Docker](https://aivision.mintlify.site/zh-CN/deployment/docker)，或用 CLI [部署到已有 Kubernetes 集群](https://aivision.mintlify.site/zh-CN/deployment/kubernetes)，由 OB Operator 管理 OceanBase CE。
 - <a id="deploy-with-skills"></a>**用 Skill 或 CLI 操作。** `aivision-deploy` 用于部署和检查状态，`aivision-quickstart` 用于在已有实例上体验采集与诊断。也可以直接使用 CLI [部署](https://aivision.mintlify.site/zh-CN/deployment/overview)或[查询轨迹](https://aivision.mintlify.site/zh-CN/guides/cli)。
 
 > [!TIP]
 > **[先用示例看看。](https://aivision.mintlify.site/zh-CN/try-sample#import-sample)** 部署并登录后，在个人空间打开 **演示示例**，选择「完整引导」并创建示例数据。无需配置模型，就能体验 Trace 对比和规则诊断。在团队空间导入示例需要管理 Agent、签发采集令牌和运行诊断的权限。
 
-**接入真实运行。** 进入 **Agent 接入**，按向导为[自建 Agent](https://aivision.mintlify.site/zh-CN/integrations/frameworks) 配置 SDK 或运行时，或在现成应用所在机器安装[对应插件](https://aivision.mintlify.site/zh-CN/integrations/agents)并重启。Codex 还需要在 `/hooks` 中检查并信任 Ant AI Vision hooks，再开启新会话。完成一次带模型和工具调用的任务后，在 **Agent 轨迹** 中打开新 Trace，核对工具调用的参数和状态。
+**手动接入。** 在运行客户端的机器上[安装 `aiv`](https://aivision.mintlify.site/zh-CN/guides/install-cli)。打开 **Agent 接入 → Agent 市场**，选择应用，生成安装命令并在这台机器上执行。重启后，Codex CLI 用户还需在 `/hooks` 中检查并信任 Ant AI Vision 的钩子。新开会话，让它读取测试项目的 README，然后[查看这次任务的 Trace](https://aivision.mintlify.site/zh-CN/web-quickstart#first-trace)。[没看到数据？](https://aivision.mintlify.site/zh-CN/help/no-data)
 
 受支持的应用插件提供 [Privacy 采集模式](https://aivision.mintlify.site/zh-CN/guides/privacy)，在本机过滤提示词、回答和工具输入输出等内容，同时保留调用结构与用量。
 
@@ -158,6 +164,13 @@ Privacy 模式适用于启用后的采集；已经存储的数据和 Agent 自�
 
 </details>
 
+<a id="release-videos"></a>
+
+## 🎬 版本视频
+
+- **0.8** · [查看版本计划](https://github.com/antgroup/ai-vision/milestone/2)（视频暂未发布）
+- **0.7** · [Trace 自主清理与诊断溯源](https://www.bilibili.com/video/BV11XUFz2EPm/)（B 站，2026-12-15）
+
 <a id="repository"></a>
 
 ## 🤝 参与贡献
@@ -165,8 +178,18 @@ Privacy 模式适用于启用后的采集；已经存储的数据和 Agent 自�
 > [!TIP]
 > **哪一次 Agent 运行让你查不下去了？** 欢迎在 [Issue](https://github.com/antgroup/ai-vision/issues) 里说说你当时想查什么、卡在哪一步。一个具体场景就够了，我们想和你一起看看怎么查。如果方便，附上 Agent 版本、执行步骤或脱敏后的 Trace，会帮助我们理解和复现。
 
-如果已经有想尝试的思路，也欢迎讨论或提交 [Pull Request](https://github.com/antgroup/ai-vision/pulls)，一起改进接入、视图、诊断规则和文档。[贡献指南](CONTRIBUTING.md)介绍了参与方式，[源码与开发索引](docs/README.md)可以帮助你找到实现入口。感谢每一位[贡献者](https://github.com/antgroup/ai-vision/graphs/contributors)，[项目治理](GOVERNANCE.md)说明了维护方式。
+如果已经有想尝试的思路，也欢迎讨论或提交 [Pull Request](https://github.com/antgroup/ai-vision/pulls)，一起改进接入、视图、诊断规则和文档。[源码与开发索引](docs/README.md)可以帮助你找到实现入口，[项目治理](GOVERNANCE.md)说明了维护方式。
 
 ### 发布节奏
 
 Ant AI Vision 采用受 Intel 启发的 Tick-Tock 发布节奏。版本号的中间一段为偶数时，发布主要新功能（**Tick**）。随后的奇数版本修订前一个偶数版本，以缺陷修复和稳定性改进为主，也包含少量小功能（**Tock**）。发布范围和目标日期见各版本的里程碑，具体规则参见[发布治理](GOVERNANCE.md#tick-tock-release-cadence)。
+
+## ❤️ 贡献者墙
+
+感谢每一位为 Ant AI Vision 做出贡献的伙伴！欢迎你也来参与共建。补充复现步骤、改进安装说明，都能帮到下一个遇到同样问题的人。
+
+<a href="https://github.com/antgroup/ai-vision/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=antgroup/ai-vision&amp;max=100&amp;columns=12" alt="Ant AI Vision 贡献者">
+</a>
+
+[查看全部贡献者](https://github.com/antgroup/ai-vision/graphs/contributors) · [贡献指南](CONTRIBUTING.md)

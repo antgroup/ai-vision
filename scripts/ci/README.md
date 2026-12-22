@@ -48,7 +48,7 @@ Use `--body-file` alone for a body-only preflight, or supply `--branch` and `--t
 
 | Profile | Selection and platform scope | Purpose |
 |---|---|---|
-| `basic` (automatic PR/push and manual default) | Affected source checks on Linux; both isolated databases when database tests apply; native production unit contracts without the isolated Agent installer or fake49 execution | Required PR feedback without deploying a product stack |
+| `basic` (automatic PR/push and manual default) | Affected source checks on Linux; both isolated databases when database tests apply; native production unit contracts without the isolated Agent installer or fake49 execution; one representative collector deployment smoke when collector or a shared collection path changes | Required PR feedback without running the full deployment matrix |
 | `integration` (explicit manual run) | Framework and diagnostic platforms, official native fake49 and Weaver, native platform fake49, and deployment smoke on Linux | Validate deployment and cross-service contracts separately |
 | `full` (explicit caller) | All checks; `daily` uses Linux and `release` expands supported OS matrices | Existing complete-tier compatibility; separate from the private native delivery pipeline |
 
@@ -87,10 +87,11 @@ For ordinary PRs:
 
 - Prose and Issue forms run the metadata/policy checks. ADR changes also validate the AgentLens records, generated indexes, and English/legacy authoring compatibility. Executable deployment configuration is not treated as prose.
 - Metadata checks validate capability evidence and generated semantic-policy documentation on every PR. They run after scope selection even if planning fails; the final gate still rejects a failed planner. Go setup, compiler-backed build/CI regressions and actionlint run when the plan selects a source, deployment or ADR family. Documentation-only plans retain the lightweight validators.
-- Frontend changes run lint, unit tests, type checking, and the production build once. The Linux job also builds the development-mode fixture bundle once and uploads it under an artifact name containing the workflow run ID and source SHA. Failed browser checks reuse that bundle on retry. Rerunning the producer replaces the bundle for the same source. Four disjoint Playwright shards download that exact bundle, with at most two shards running concurrently. Every shard must pass. The shards use a digest-pinned Playwright Noble image with Chromium, system libraries, and fonts built in. Update the image tag and digest together when upgrading the locked Playwright version. Each CI shard gets 12 minutes for tests within the 20-minute job, which includes image setup and dependency installation. Individual tests retain their own timeouts (30 seconds by default).
+- Frontend changes run lint, unit tests, type checking, and the production build once. The Linux job also builds the development-mode fixture bundle once and uploads it under an artifact name containing the workflow run ID and source SHA. Failed browser checks reuse that bundle on retry. Rerunning the producer replaces the bundle for the same source. Four disjoint Playwright shards download that exact bundle, with at most two shards running concurrently. Every shard must pass. The shards use a digest-pinned Playwright Noble image with Chromium, system libraries, and fonts built in. Update the image tag and digest together when upgrading the locked Playwright version. Each CI shard gets 15 minutes for tests within the 20-minute job, which includes image setup and dependency installation. Individual tests retain their own timeouts (30 seconds by default).
 - Backend changes run API contracts and both database backends. Schema, authentication, ingestion, and trace-query changes also record the affected integration checks as deferred.
-- AgentLens changes run diagnostics contracts and database tests; affected platform checks are deferred. Collector changes compile and test the current gateway and select source ingestion contracts.
-- CLI changes run the Go unit suite and installer checks. The same job repeats the destroy, concurrent registry update, and lock tests three times with the Go race detector and shuffled test order. Basic PRs run these checks on Linux. The release tier also runs them on macOS. Blueprints, deployment code, and deployment configuration record deployment smoke as deferred.
+- AgentLens changes run diagnostics contracts and database tests; affected platform checks are deferred. Collector changes compile and test the current gateway; the Linux collector job also runs one representative Linux amd64 deployment smoke. The smoke builds the current gateway, backend, and CLI, layers the checked-out `ai-vision/vfe/docker/nginx.conf.template` onto the digest-pinned baseline frontend image, and deploys seekdb with the digest-pinned unchanged-service baseline from `deploy/config/collector-smoke.json`. It sends a token-authenticated OTLP trace through the gateway and a second OTLP protobuf trace through the current frontend Nginx route to the backend compatibility endpoint, both containing forged client identity attributes, and verifies authenticated readback plus isolation: each trace belongs to the authenticated Agent, an observer Agent receives 404, and wrong or tampered ingest tokens return 401 without leaving a trace. It also reads stored span/resource attributes to confirm platform-stamped Space, Agent, product, observation subject, ingest key, and organization identities match the authenticated values and replaced forged values. Sanitized evidence records the tested source revision, all three local image identities, and the frontend template digest, then is uploaded as `collector-smoke-linux-amd64-<attempt>`. Collector-only changes no longer select the framework, native, frontend, or full cross-agent matrices.
+- Shared collection-path changes also select `collector`, even outside `antcollector/`. These include backend startup, migrations, models, permissions, authentication, token issuance, OTLP ingest, onboarding and attachment APIs, telemetry import, agent onboarding scripts and the Langfuse and NeMo Relay onboarding examples baked into the backend, native memory and trace-query readback, frontend OTLP proxy routing, digest-pinned unchanged services, deployment bootstrap and components, blueprints, CLI startup and deployment commands with embedded assets, deployment asset packaging, shared agent collection modules, and `agentic-otel-common`. The baseline release cannot be newer than `VERSION`; mutable or incomplete image pins fail before deployment. The release tier compiles and tests the gateway on macOS without Docker, while the representative deployment smoke requires a native Linux amd64 Docker server and runs only on hosted Ubuntu after reclaiming unused hosted-runner disk capacity. Its baseline images are public and it creates ephemeral credentials, so fork PRs need no repository secrets. In PR planning, this smoke is selected only for collector and shared collection-path changes; relevant plugin and harness changes continue to select their framework or native source/platform checks, while explicit `profile=full` manual runs and Daily/Release qualification retain the smoke with the complete cross-platform and cross-agent matrices.
+- CLI changes run the Go unit suite and installer checks. The same job repeats the destroy, concurrent registry update, and lock tests three times with the Go race detector and shuffled test order. Basic PRs run these checks on Linux. The release tier also runs them on macOS. Blueprints, deployment code, and deployment configuration record the full deployment smoke as deferred; the compact collector deployment smoke runs on Linux for shared collection and deployment paths.
 - Native integrations install their unit-test SDK/engine dependencies and run production TypeScript/Rust/Hermes and harness contracts, including locked common-edition Codex and Claude builds/tests and the production installer/onboarding suite. The isolated official Agent installer, fake49, resumed Hermes processes and Weaver remain source-integration checks. Framework SDK contracts still run locally with their fake providers. Workflow/policy changes select all Linux basic checks and record the full integration requirement.
 
 Codex and Claude basic checks compile their common-edition binaries and run `cargo test --lib --bins`. Source integration selects `--all-targets`, including async process and latency contracts. Claude source integration uses release optimization to measure the shipped hook's execution path, with debug assertions and overflow checks enabled for the test build. These Rust tests use one test thread because their fixtures share process environment and local I/O state. The production onboarding tests run with the basic native checks.
@@ -132,7 +133,7 @@ database and platform checks, including the Linux SDK/browser suite.
 To run the Intel gate, match the workflow ref to the candidate's source SHA and
 pass the full verified `release-manifest.json` from that candidate. The workflow
 checks the manifest's source SHA against the checkout and uses the same public
-image projection and pinned SigNoz precision fixture as release source CI. Follow the
+image set and verified data-backend mirror as release source CI. Follow the
 [dispatch recipe](../../docs/deployment/en/dev-image-release.md#qualify-docker-on-intel-macos).
 
 The hosted OceanBase container on Intel macOS 15 reached Observer's first
@@ -159,12 +160,22 @@ Codex prompt-seed parent latency, Codex internal p95, and Claude internal and
 process wall p95 below 50 ms. It also requires Claude's 1 MiB PostToolUse
 parent latency below 100 ms.
 Daily and formal release source jobs measure hook latency before the remaining
-Rust suites. Each benchmark runs once and must pass. The Linux Daily runner
+Rust suites. Linux first compiles the Codex integration target and the Claude
+release integration target without running them, then waits up to 60 seconds
+per target for the build filesystems to flush pending writes.
+Preparation failures fail the latency gate. Each benchmark runs once with the
+hook's normal durable writes and must pass. The Linux Daily runner
 requires Codex PreToolUse parent p95 below 65 ms. On formal Linux release
-runs the limit is 50 ms. On macOS release
-runners, the Codex delayed-worker startup test requires the parent to return
-in under 120 ms, ahead of the injected 150 ms delay, and verifies that the
-queue drains. Claude PreToolUse requires internal p95 below 100 ms and process
+runs the limit is 50 ms.
+
+The Codex delayed-worker test warms the executable in a separate session and
+waits for its queue to drain. It then measures one fresh session with a 150 ms
+worker startup delay. The parent must return in under 50 ms on Linux, 100 ms
+on Windows debug builds and 120 ms on macOS release runners. Both sessions
+must enqueue the event, record one worker event and drain their own queue
+within five seconds. The test logs parent phase timings for both sessions.
+
+Claude PreToolUse requires internal p95 below 100 ms and process
 wall p95 below 120 ms on macOS release runners. Codex PreToolUse p95 remains
 strictly below 50 ms. For the 1 MiB handoff, parent latency must be below
 100 ms on Linux and below 200 ms on macOS release runners.
@@ -187,7 +198,7 @@ RC, manual default coverage, missing baselines, changed dependencies, and
 unclassified paths retain the full 110-case Docker matrix. Any selected
 platform job that is missing, skipped, or failed blocks qualification.
 
-To reproduce the CI browser matrix locally, run `pnpm test:e2e --shard=N/4 --global-timeout=720000` from `ai-vision/vfe/` for each `N` from 1 through 4. This builds the fixture bundle and serves it through Vite preview. Complete validation requires all four shards. Local runs without the override use the eight-minute Playwright default.
+To reproduce the CI browser matrix locally, run `pnpm test:e2e --shard=N/4 --global-timeout=900000` from `ai-vision/vfe/` for each `N` from 1 through 4. This builds the fixture bundle and serves it through Vite preview. Complete validation requires all four shards. Local runs without the override use the eight-minute Playwright default.
 
 Each profile gate requires the plan, metadata checks, and every selected family to succeed. Reusable families reject failure, cancellation, missing results, and unexpected skips. Private-image integration remains an explicit trusted-branch operation; a fork does not receive project secrets or an implied integration pass. A separate manual integration run cannot satisfy the ordinary PR's basic check. Basic database jobs use disposable hosted runners rather than the configurable persistent integration runner.
 
@@ -225,7 +236,7 @@ Source-mounted platform suites and fake-provider scenarios verify their stated c
 
 The public Daily run passes its verified candidate image digests directly to source CI. For a manually selected platform suite, set the repository variable `AIVISION_E2E_PLATFORM_IMAGES_JSON` to a JSON object with pinned image references for `oceanbase`, `signoz`, `gateway`, `backend`, `agentlens`, and `frontend`. Basic CI needs no image fixture variable.
 
-The standalone seekdb workflow and the candidate smoke use the production blueprint, native executable probes and authenticated Langfuse v1 trace readback. For a standalone seekdb run, set `AIVISION_E2E_DEPLOY_IMAGES_JSON` to the five pinned service images built for this contract. The Daily SDK Docker matrix and seekdb deployment both use the candidate data-backend digest. The SDK gate verifies the running SigNoz image ID before running the selected cases. Browser and diagnostic source fixtures retain their independent precision coverage.
+The standalone seekdb workflow and the candidate smoke use the production blueprint, native executable probes and authenticated Langfuse v1 trace readback. For a standalone seekdb run, set `AIVISION_E2E_DEPLOY_IMAGES_JSON` to the five pinned service images built for this contract. Release qualification passes one verified image set to the SDK, browser, diagnostics, native Agent and seekdb suites. The platform harness verifies the running image IDs before ingestion. The candidate data backend must support prepared Trace lists and preserve original OTLP nanoseconds. For a standalone run of these checks, use all five public product digests and the OceanBase CE digest from one compatible manifest.
 
 ## Daily and release handoff
 

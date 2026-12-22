@@ -42,13 +42,33 @@ export function formatNanoTimestamp(
   return new Date(ms).toLocaleString(locale)
 }
 
-function parseTimestampNs(value: string): bigint | null {
-  if (/^\d{16,20}$/.test(value)) return BigInt(value)
+export function parseTimestampNs(value: string): bigint | null {
+  if (/^-?\d+$/.test(value)) return BigInt(value)
   const milliseconds = Date.parse(value)
   if (!Number.isFinite(milliseconds)) return null
   const fraction = value.match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/i)?.[1] ?? ""
   const remainder = fraction.padEnd(9, "0").slice(3, 9)
   return BigInt(milliseconds) * 1_000_000n + BigInt(remainder || "0")
+}
+
+// Assign references before projecting to milliseconds. Epoch numbers lose
+// low bits and Date.parse alone discards RFC3339 submillisecond precision.
+export function chronological<T>(
+  items: T[],
+  timestamp: (item: T) => string | undefined
+) {
+  return items
+    .map((item) => {
+      const value = timestamp(item)
+      const ns = value ? parseTimestampNs(value) : null
+      return { item, ns: ns !== null && ns >= 0n ? ns : null }
+    })
+    .sort(({ ns: a }, { ns: b }) => {
+      if (a === b) return 0
+      if (a === null) return 1
+      if (b === null) return -1
+      return a < b ? -1 : 1
+    })
 }
 
 function nanoDuration(
@@ -302,4 +322,11 @@ export function spanKindLabel(kind: string | undefined): string {
     CONSUMER: "CONSUMER",
   }
   return map[normalized] ?? normalized
+}
+export function isCodexEntry(name: unknown, product: unknown): boolean {
+  return isGenericAgentEntry(name) && product === "Codex"
+}
+
+export function isGenericAgentEntry(name: unknown): boolean {
+  return name === "enter_ai_application_system"
 }

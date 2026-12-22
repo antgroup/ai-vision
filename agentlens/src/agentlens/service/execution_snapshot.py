@@ -33,14 +33,16 @@ from agentlens.domain.errors import Validation
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import (
     COPIED_RULE_EXECUTOR_REVISION,
+    CUSTOM_PROMPT_REVISION,
     SUPPORTED_EXECUTOR_REVISIONS,
 )
 from agentlens.domain.execution_revision import (
     EXECUTOR_REVISION as EXECUTOR_REVISION,
 )
 from agentlens.domain.job import Job, effective_job_spec
-from agentlens.domain.metric_definition import metric_definitions
+from agentlens.domain.metric_definition import METRIC_FIELD_MAX_LENGTH, metric_definitions
 from agentlens.domain.sandbox import PROFILE_FIELDS, SandboxError
+from agentlens.service.datasource.projection.expressions import iter_template_expressions
 
 SCORE_POLICY_VERSION = "lightweight-v1"
 _DATASET_FIELDS = {
@@ -77,6 +79,11 @@ _DIAGNOSER_FIELDS = {
     "code",
     "prompt",
     "prompt_version",
+    "system_prompt",
+    "classification_enabled",
+    "classification_system_prompt",
+    "classification_user_prompt",
+    "logprobs",
     "required_vars",
     "image_vars",
     "model_connection_uuid",
@@ -263,6 +270,25 @@ def sandbox_profiles_from_session(
         raise Validation(str(exc)) from exc
 
 
+def _has_padded_llm_placeholders(mode: DiagnoserMode, spec: dict) -> bool:
+    prompt = spec.get("prompt")
+    if mode != DiagnoserMode.LLM or not isinstance(prompt, str):
+        return False
+    # Compare the original placeholder body with the expression the executor resolves.
+    return any(
+        prompt[start + 2 : end - 2] != expression
+        for start, end, expression in iter_template_expressions(prompt)
+    )
+
+
+def _uses_custom_prompt_options(spec: dict) -> bool:
+    return bool(
+        spec.get("system_prompt")
+        or spec.get("classification_enabled")
+        or spec.get("logprobs") is not None
+    )
+
+
 def build_execution_snapshot(
     job: Job,
     dataset: Dataset,
@@ -302,6 +328,13 @@ def build_execution_snapshot(
         uuid in by_uuid and is_copied_rule_spec(by_uuid[uuid].spec) for uuid in job.diagnoser_uuids
     ):
         executor_revision = COPIED_RULE_EXECUTOR_REVISION
+    if any(
+        (d.mode == DiagnoserMode.LLM and _uses_custom_prompt_options(d.spec))
+        or _has_padded_llm_placeholders(d.mode, d.spec)
+        for d in by_uuid.values()
+        if d.uuid in job.diagnoser_uuids
+    ):
+        executor_revision = CUSTOM_PROMPT_REVISION
     frozen = []
     for uuid in job.diagnoser_uuids:
         d = by_uuid.get(uuid)
@@ -560,13 +593,28 @@ def restore_execution_snapshot(snapshot: dict) -> tuple[Job, Dataset, list[Diagn
         spec = copy.deepcopy(entry["spec"])
         diagnoser_type = DiagnoserType(entry["type"])
         mode = DiagnoserMode(entry["mode"])
+        if entry["revision"] != CUSTOM_PROMPT_REVISION:
+            if _uses_custom_prompt_options(spec):
+                raise Validation("legacy executor revision cannot select custom prompt options")
+            if _has_padded_llm_placeholders(mode, spec):
+                raise Validation(
+                    "legacy snapshot with padded LLM placeholders requires a compatible worker "
+                    "or a new task"
+                )
         python_rule = is_python_rule(diagnoser_type, mode, spec)
-        if is_copied_rule_spec(spec) and entry["revision"] != COPIED_RULE_EXECUTOR_REVISION:
+        if is_copied_rule_spec(spec) and entry["revision"] not in (
+            COPIED_RULE_EXECUTOR_REVISION,
+            CUSTOM_PROMPT_REVISION,
+        ):
             raise Validation("legacy executor revision cannot select a copied Rule")
         if any(key in spec for key in ("rule_runtime", "rule_runtime_manifest", "materials")):
             if not python_rule:
                 raise Validation("rule_runtime is only supported for Custom Rule")
-            if entry["revision"] not in {EXECUTOR_REVISION, COPIED_RULE_EXECUTOR_REVISION}:
+            if entry["revision"] not in {
+                EXECUTOR_REVISION,
+                COPIED_RULE_EXECUTOR_REVISION,
+                CUSTOM_PROMPT_REVISION,
+            }:
                 raise Validation("legacy executor revision cannot select enhanced runtime")
             from agentlens.service.rule_runtime import normalize_rule_runtime
 
@@ -663,7 +711,8 @@ def snapshot_definitions(snapshot: dict | None) -> dict:
             raise Validation("invalid Task snapshot metric metadata")
         for metric in metrics:
             if not isinstance(metric, dict) or any(
-                not isinstance(metric.get(key, ""), str) or len(metric.get(key, "")) > 512
+                not isinstance(metric.get(key, ""), str)
+                or len(metric.get(key, "")) > METRIC_FIELD_MAX_LENGTH
                 for key in ("name", "desc")
             ):
                 raise Validation("invalid Task snapshot metric metadata")

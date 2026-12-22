@@ -105,7 +105,11 @@ export interface DiagnoserDTO {
 }
 
 export interface JobDTO {
-  trace_run?: { check_name: string | null; started_at: string | null }
+  trace_run?: {
+    check_name: string | null
+    started_at: string | null
+    task_uuid?: string | null
+  }
   uuid: string
   space_uuid: string
   agent_uuid: string
@@ -251,6 +255,7 @@ export interface BadCaseResult {
 
 export interface BadCaseDetail {
   uuid: string
+  verdict: DiagnosisVerdict
   reviewStatus: ReviewStatus
   diagnoserUuid: string
   diagnoserName: string
@@ -283,6 +288,11 @@ export interface BusinessImpactData {
 }
 
 export interface Diagnoser {
+  managementStatus?:
+    | import("./diagnoser/management").ManagementStatus
+    | "unknown"
+  categoryPath?: string[]
+  legacyCategoryLabelKey?: string
   uuid: string
   spaceUuid: string
   name: string

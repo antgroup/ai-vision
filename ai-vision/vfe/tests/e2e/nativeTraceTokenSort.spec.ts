@@ -2,12 +2,79 @@ import { expect, test } from "@playwright/test"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
 const endpoint = "**/api/v1/spaces/space-a/signoz/traces/list"
+
+test("generic OpenCode trace names show the app and short trace ID", async ({
+  page,
+}) => {
+  await prepare(page, "zh-CN")
+  await mcpPage(page)
+  await page.route("**/api/v2/spaces/space-a/agents", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          agents: [
+            {
+              uuid: "agent",
+              agent_product: "OpenCode",
+              agent_name: "OpenCode",
+              category: "agent",
+            },
+          ],
+          agent_types: [],
+        },
+      },
+    })
+  )
+  await page.route(endpoint, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [
+            {
+              trace_id: "e8b3d511".padEnd(32, "1"),
+              name: "enter_ai_application_system",
+              span_count: 2,
+              start_time_unix_nano: "2026-11-13T00:00:00Z",
+            },
+            {
+              trace_id: "a".repeat(32),
+              name: "Custom workflow",
+              span_count: 1,
+              start_time_unix_nano: "2026-11-13T00:00:01Z",
+            },
+          ],
+          facets: { env: [], scene: [], username: [], tags: [] },
+          meta: {
+            page: 1,
+            limit: 20,
+            totalItems: 2,
+            totalPages: 1,
+            complete: true,
+          },
+        },
+      },
+    })
+  )
+  await page.route("**/signoz/traces/io", (route) =>
+    route.fulfill({ json: { code: 0, data: { data: [] } } })
+  )
+  await page.goto("/trace?spaceId=space-a&agent=OpenCode&agent_uuid=agent")
+  await expect(
+    page.getByRole("cell", { name: "OpenCode 任务 · e8b3d511", exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("cell", { name: "Custom workflow", exact: true })
+  ).toBeVisible()
+})
+
 const records = [
   { id: "old-heavy", tokens: 9000, ms: 1200 },
   { id: "old-slow", tokens: 4000, ms: 7500 },
   { id: "new-moderate", tokens: 2000, ms: 2500 },
   { id: "new-short", tokens: 1800, ms: 800 },
-  { id: "no-usage", tokens: null, ms: 9000 },
+  { id: "no-usage", name: "no-usage display name", tokens: null, ms: 9000 },
 ]
 type Predicate = { field: string; op: string; value: number | string }
 type TraceRequest = {
@@ -95,7 +162,7 @@ for (const [language, width] of [
         )
         .map((record) => ({
           trace_id: record.id,
-          name: record.id,
+          name: record.name ?? record.id,
           span_count: 2,
           status_code: 1,
           start_time_unix_nano: "2026-11-13T00:00:00.000Z",
@@ -139,6 +206,22 @@ for (const [language, width] of [
       page.getByRole("row").filter({ hasText: name })
     await page.goto(`/trace?${query}`)
     await expect(row("no-usage")).toBeVisible()
+
+    if (width === 1440) {
+      const nameHeader = page.getByRole("columnheader", {
+        name: label("traceLabels.name"),
+        exact: true,
+      })
+      await expect(nameHeader).toBeVisible()
+      await expect(nameHeader.getByRole("button")).toHaveCount(0)
+      await expect(
+        row("no-usage").getByRole("cell", {
+          name: "no-usage display name",
+          exact: true,
+        })
+      ).toBeVisible()
+      expect(requests.at(-1)?.orderBy).toBe("start_time_unix_nano.desc")
+    }
 
     const tokens = page.getByRole("button", {
       name: label("sessionFilters.tokens"),
@@ -307,10 +390,18 @@ for (const [language, width] of [
     await input.fill("2K")
     await input.press("Enter")
     const capacityMessage = {
-      "en-US": "Too many traces to query. Shorten the time range.",
-      "zh-CN": "轨迹过多，无法完成查询。请缩小时间范围。",
+      "en-US": "Trace data exceeds the query capacity. Shorten the time range.",
+      "zh-CN": "轨迹数据超出查询容量。请缩小时间范围。",
     }
     await expect(page.getByText(capacityMessage[language])).toBeVisible()
+    if ((await tokens.getAttribute("aria-expanded")) === "true")
+      await tokens.click()
+    await expect(tokens).toHaveAttribute("aria-expanded", "false")
+    await page.screenshot({
+      path: testInfo.outputPath(`trace-query-capacity-${language}.png`),
+      fullPage: true,
+      animations: "disabled",
+    })
     expect(requests.slice(previousRequestCount)).toEqual([
       expect.objectContaining({
         orderBy: "start_time_unix_nano.desc",

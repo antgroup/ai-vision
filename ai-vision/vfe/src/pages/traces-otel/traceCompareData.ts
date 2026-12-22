@@ -63,11 +63,7 @@ import {
 } from "@/labs/skill/skillDisplay"
 
 export type CompareGroup =
-  | "conversation"
-  | "decision"
-  | "mcp"
-  | "memory"
-  | "skill"
+  "conversation" | "decision" | "mcp" | "memory" | "skill"
 
 export interface CompareEnhancedCall {
   group: CompareGroup
@@ -182,6 +178,7 @@ function taskInputText(
       name: root?.name ?? "",
       input: detail.semantics?.input ?? undefined,
       attributes: root?.attributes,
+      resource: root?.resource,
       isRoot: true,
     },
   ])
@@ -376,7 +373,7 @@ function recognizeSpan(
       spanIO(attrs, "input")?.value,
       output
     )
-    if (conversation?.kind === "conversation") {
+    if (conversation?.kind === "conversation" && conversation.user) {
       return {
         ...base,
         group: "conversation",

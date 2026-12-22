@@ -43,6 +43,11 @@ ENV_FILE_MAP = {
 ENV_FILE = ENV_FILE_MAP.get(AIVISION_ENV, f".env.{AIVISION_ENV}")
 ENV_FILE_PATH = BASE_DIR / ENV_FILE
 
+# 已设置的进程环境优先，其次是本机私有覆盖，再读取环境模板。
+LOCAL_ENV_FILE = BASE_DIR / ".env.local"
+if LOCAL_ENV_FILE.is_file():
+    environ.Env.read_env(LOCAL_ENV_FILE)
+
 # 优先读取环境对应的 .env 文件，回退到默认 .env
 if ENV_FILE_PATH.exists():
     environ.Env.read_env(ENV_FILE_PATH)
@@ -116,10 +121,43 @@ AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS = env.int(
 AIVISION_NATIVE_TRACE_MAX_WINDOWS = env.int(
     "AIVISION_NATIVE_TRACE_MAX_WINDOWS", default=120
 )
+AIVISION_TELEMETRY_IMPORT_ENABLED = env.bool(
+    "AIVISION_TELEMETRY_IMPORT_ENABLED", default=False
+)
+AIVISION_TELEMETRY_IMPORT_WORKER_MODE = env(
+    "AIVISION_TELEMETRY_IMPORT_WORKER_MODE", default="embedded"
+)
+AIVISION_TELEMETRY_IMPORT_MAX_RUNNING = env.int(
+    "AIVISION_TELEMETRY_IMPORT_MAX_RUNNING", default=1
+)
+AIVISION_TELEMETRY_IMPORT_WAKE_FILE = env(
+    "AIVISION_TELEMETRY_IMPORT_WAKE_FILE", default=""
+)
+AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS = env.int(
+    "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS", default=1
+)
+AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS = env.int(
+    "AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS", default=30
+)
+AIVISION_TELEMETRY_IMPORT_MAX_TRACES = env.int(
+    "AIVISION_TELEMETRY_IMPORT_MAX_TRACES", default=100000
+)
+AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS = env.float(
+    "AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS", default=2.0
+)
 AIVISION_NATIVE_TRACE_DELETE_ENABLED = env.bool(
     "AIVISION_NATIVE_TRACE_DELETE_ENABLED", default=False
 )
+AIVISION_SPACE_ARCHIVE_ENABLED = env.bool(
+    "AIVISION_SPACE_ARCHIVE_ENABLED", default=False
+)
 AIVISION_TRACE_DELETION_EPOCH = env("AIVISION_TRACE_DELETION_EPOCH", default="")
+# Operator allowlist of hostnames, wildcard suffixes (*.example.internal), CIDRs,
+# or explicit plain-HTTP entries (http://...) permitted for outbound historical
+# telemetry import requests to private or loopback addresses.
+AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS = env.list(
+    "AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS", default=[]
+)
 # --- SigNoz integration bootstrap (`bootstrap_signoz_integration` command) ---
 # The local forge stack starts signoz UNREGISTERED; the backend bootstrap command
 # registers the root user (=> produces the single deployment org), mints an
@@ -318,6 +356,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "space_key": "1000/min",
         "external_api": "1000/min",
+        "ava_trace_write": "120/min",
         "local_register": "10/hour",
         "local_login": "10/min",
         "local_refresh": "30/min",
@@ -369,6 +408,7 @@ AIVISION_OBSERV_AGENTS_DIR = env.str("AIVISION_OBSERV_AGENTS_DIR", default="")
 AIVISION_AGENT_PLUGINS_DIR = env.str("AIVISION_AGENT_PLUGINS_DIR", default="")
 AIVISION_PLUGIN_ARTIFACTS_DIR = env.str("AIVISION_PLUGIN_ARTIFACTS_DIR", default="")
 AIVISION_PUBLIC_BASE_URL = env.str("AIVISION_PUBLIC_BASE_URL", default="")
+AIVISION_PILOT_CATALOG_REFRESH_ENABLED = env.bool("AIVISION_PILOT_CATALOG_REFRESH_ENABLED", default=True)
 
 # Logging
 AIVISION_LOG_DIR = os.environ.get("AIVISION_LOG_DIR", "/tmp")
@@ -412,6 +452,8 @@ LOGGING = {
         "level": "INFO",
     },
     "loggers": {
+        # HTTPX's info records contain the full upstream URL and filter parameters.
+        "httpx": {"level": "WARNING"},
         "django": {
             "handlers": ["console", "file", "error_file"],
             "level": env("DJANGO_LOG_LEVEL"),
@@ -440,3 +482,6 @@ AIVISION_TRACE_QUERY_CONCURRENCY = env.int("AIVISION_TRACE_QUERY_CONCURRENCY", d
 
 # Independent request budget: a batch can contain multiple attachments.
 AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES = env.int("AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES", default=64 * 1024 * 1024)
+
+# Optional per-Space restrictions and exceptions to public HTTPS.
+POWERCONTEXT_SERVERS = env.json("AIVISION_POWERCONTEXT_SERVERS", default={})

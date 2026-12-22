@@ -1,6 +1,7 @@
 /** OTel-native span and trace types returned by the signoz provider. */
 
 import type { CostCoverage } from "@/features/model-pricing/types"
+import type { TraceContentType } from "@/agents/traces/traceContentFilter"
 
 import type { TraceFacetValue } from "@/agents/types/langfuse"
 import type {
@@ -15,6 +16,14 @@ export interface OTelSpan {
   span_id: string
   /** Opaque storage revision shared by bounded outline and preview reads. */
   source_row_revision?: string
+  previewSkill?: {
+    name: string
+    derived: boolean
+    native: boolean
+    usage: "counted" | "failedRead"
+  }
+  /** The node belongs in the tree, but its body cannot be read. */
+  contentUnavailableReason?: "span_payload_limit"
   parent_span_id?: string
   name: string
   kind?: string
@@ -76,6 +85,9 @@ export interface NativeTraceUsageEvidence {
 }
 
 export interface NativeTraceListItem extends NativeTraceUsageEvidence {
+  summaryPartial?: boolean
+  summaryReason?: string
+  matchedContentTypes?: TraceContentType[]
   io?: NativeIOItem
   ioPreview?: NativeTraceIOPreview | null
   environment?: string | null
@@ -99,6 +111,11 @@ export interface NativeTraceListItem extends NativeTraceUsageEvidence {
 }
 
 /** Canonical display preview only; truncated text must never drive content search. */
+export interface NativeTracePreviewSource {
+  spanId: string
+  rule: string
+}
+
 export interface NativeTraceIOPreview {
   input: string | null
   output: string | null
@@ -106,7 +123,9 @@ export interface NativeTraceIOPreview {
   outputTruncated: boolean
   rootObservationId: string
   complete: true
-  version: "native-trace-preview-v1"
+  version: "native-trace-preview-v2"
+  inputSource: NativeTracePreviewSource | null
+  outputSource: NativeTracePreviewSource | null
 }
 
 export type NativeIOState =
@@ -122,12 +141,26 @@ export interface NativeIOSource {
   rule: string
 }
 
+export interface NativeSessionIOPreview {
+  version: "native-session-preview-v2"
+  complete: boolean
+  input: string | null
+  output: string | null
+  inputTruncated: boolean
+  outputTruncated: boolean
+  inputTraceId?: string
+  outputTraceId?: string
+  inputSource: NativeIOSource | null
+  outputSource: NativeIOSource | null
+}
+
 export interface NativeIOItem {
   id: string
   input: string | null
   output: string | null
   inputValue?: unknown
   outputValue?: unknown
+  ioPreview?: NativeTraceIOPreview | null
   inputSource?: NativeIOSource | null
   outputSource?: NativeIOSource | null
   inputState?: NativeIOState
@@ -141,15 +174,32 @@ export interface NativeTraceListResponse {
     limit: number
     totalItems: number
     totalPages: number
-    /** False means legacy storage cannot provide canonical environment facets. */
+    /** Summary limits in the authorized time window, before filters. */
+    partialItems?: number
+    /** Excluded from results because their filter match is unknown. */
+    incompleteItems?: number
+    complete?: boolean
+    /** Too many distinct values to offer a complete picker in this window. */
+    unavailableFacets?: (keyof TraceFacets)[]
+    /** Legacy storage or a read limit can leave these values incomplete. */
     environmentFacetsComplete?: boolean
     /** Complete canonical SDK user identity facets for this query scope. */
     userIdentityFacetsComplete?: boolean
     userIdentitySemantics?: "trace-sdk-user-id-v1"
     /** Every current-page row carries a verified canonical display preview. */
     ioPreviewComplete?: boolean
+    /** One authorized list-match source per topic for each returned Trace. */
+    matchedContentSources?: Record<string, NativeTraceContentMatch[]>
   }
   facets?: TraceFacets | null
+}
+
+export interface NativeTraceContentMatch {
+  topic: TraceContentType
+  spanId: string
+  spanStartNs: string
+  direction?: "input" | "output"
+  sourceRevision?: string
 }
 
 import type { TraceFacets } from "@/agents/types/langfuse"
@@ -165,6 +215,8 @@ export interface NativeTraceDetailResponse {
     complete: boolean
     expectedSpanCount?: number
     fullPreviewAvailable?: boolean
+    canReadSensitiveContent?: boolean
+    previewEvidenceSpanIds?: string[]
     from?: string | number
     to?: string | number
   }
@@ -192,18 +244,22 @@ export interface NativeSessionListItem {
   session_status?: "error" | "ok" | "unset"
   /** Root states for every Trace in this Session's selected time/Agent scope. */
   trace_status_counts?: { unset: number; ok: number; error: number }
+  /** Explicit root OTel statuses; unknown distinguishes missing/unrecognized status. */
+  root_status_counts?: {
+    unset: number
+    ok: number
+    error: number
+    unknown: number
+  }
+  /** Selected root end-time evidence, distinct from maximum observation end time. */
+  root_ended_counts?: { ended: number; unfinished: number }
+  /** Roots that also carry an explicit error marker. */
+  root_error_marked_count?: number
   tags?: string[]
   user_ids?: string[]
   matched_trace_ids?: string[]
   matched_trace_count?: number
-  ioPreview?: {
-    version: "native-session-preview-v1"
-    complete: boolean
-    input: string | null
-    output: string | null
-    inputTruncated: boolean
-    outputTruncated: boolean
-  }
+  ioPreview?: NativeSessionIOPreview
   created_at: string
   last_activity: string | null
   /** Historical names; native session timestamps contain RFC3339Nano text. */

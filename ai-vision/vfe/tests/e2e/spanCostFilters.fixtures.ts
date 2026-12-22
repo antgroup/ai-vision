@@ -136,7 +136,7 @@ export const costTrace = {
   },
 }
 
-const space = (id: string) => ({
+const space = (id: string, permissions: string[]) => ({
   space_id: id,
   name: `Cost filter ${id}`,
   type: 2,
@@ -152,13 +152,18 @@ const space = (id: string) => ({
   status: 1,
   gmt_create: "2026-10-16T00:00:00Z",
   role: 1,
-  permissions: [],
+  permissions,
   collaboration_enabled: true,
 })
 
 export async function costFilterPage(
   page: Page,
-  options: { language?: string; theme?: string; rates?: boolean } = {}
+  options: {
+    language?: string
+    theme?: string
+    rates?: boolean
+    spacePermissions?: string[]
+  } = {}
 ) {
   const language = options.language ?? "en-US"
   await prepare(page, language)
@@ -183,8 +188,11 @@ export async function costFilterPage(
       email: `${viewerId}@example.invalid`,
     })
   )
+  const permissions = options.spacePermissions ?? []
   await page.route(/\/api\/v1\/spaces(?:\?.*)?$/, (route) =>
-    ok(route, { items: [space("space-a"), space("space-b")] })
+    ok(route, {
+      items: [space("space-a", permissions), space("space-b", permissions)],
+    })
   )
   await page.route(/\/api\/v2\/spaces\/[^/]+\/agents(?:\?.*)?$/, (route) =>
     ok(route, {

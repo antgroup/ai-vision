@@ -9,12 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +33,11 @@ const (
 )
 
 const traceDeletionKeyEnv = "SIGNOZ_TRACE_DELETION_KEY"
+const traceHistoryStartEnv = "AIVISION_NATIVE_TRACE_HISTORY_START"
+const traceFutureSkewEnv = "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS"
+const traceMaxWindowsEnv = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
+
+var utcTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|\+00:00)$`)
 
 type settings struct {
 	SecretKey         string
@@ -49,16 +57,68 @@ func randomSecret() (string, error) {
 }
 
 func loadSettings(dir string, now time.Time) (settings, error) {
-	path := filepath.Join(dir, "settings.json")
 	var state settings
-	if raw, err := os.ReadFile(path); err == nil {
-		err = json.Unmarshal(raw, &state)
-		if err == nil && (state.SecretKey == "" || state.IngestSecret == "" || state.AgentLensToken == "" ||
-			state.SignozKey == "" || state.SignozPassword == "" || state.TraceHistoryStart == "") {
-			err = errors.New("persisted settings are incomplete")
+	override := os.Getenv(traceHistoryStartEnv)
+	var origin time.Time
+	if override != "" {
+		var err error
+		origin, err = time.Parse(time.RFC3339Nano, override)
+		if err != nil || !utcTimestamp.MatchString(override) {
+			return state, fmt.Errorf("%s must be a UTC RFC3339 timestamp", traceHistoryStartEnv)
 		}
+		if origin.Before(time.Unix(0, 0)) {
+			return state, fmt.Errorf("%s must be at or after 1970-01-01T00:00:00Z", traceHistoryStartEnv)
+		}
+		if origin.After(now) {
+			return state, fmt.Errorf("%s must not be in the future", traceHistoryStartEnv)
+		}
+	}
+
+	// Lock the stable directory inode across the read and atomic replacement.
+	// Concurrent starts must share secrets and keep the earliest accepted origin.
+	directory, err := os.Open(dir)
+	if err != nil {
 		return state, err
+	}
+	defer directory.Close()
+	if err := syscall.Flock(int(directory.Fd()), syscall.LOCK_EX); err != nil {
+		return state, fmt.Errorf("lock settings directory: %w", err)
+	}
+
+	path := filepath.Join(dir, "settings.json")
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return state, err
+		}
+		if state.SecretKey == "" || state.IngestSecret == "" || state.AgentLensToken == "" ||
+			state.SignozKey == "" || state.SignozPassword == "" || state.TraceHistoryStart == "" {
+			return state, errors.New("persisted settings are incomplete")
+		}
+		if override == "" {
+			return state, nil
+		}
+		persisted, err := time.Parse(time.RFC3339Nano, state.TraceHistoryStart)
+		if err != nil {
+			return state, fmt.Errorf("parse persisted trace history start: %w", err)
+		}
+		if origin.After(persisted) {
+			return state, fmt.Errorf("%s must not be later than the persisted history start %s", traceHistoryStartEnv, state.TraceHistoryStart)
+		}
+		if origin.Equal(persisted) {
+			return state, nil
+		}
+		if err := validateHistoryWindowCapacity(origin, now); err != nil {
+			return state, err
+		}
+		state.TraceHistoryStart = origin.UTC().Format(time.RFC3339Nano)
+		return state, writeSettings(path, state)
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return state, err
+	}
+	if override == "" {
+		origin = now.UTC().Truncate(24 * time.Hour)
+	}
+	if err := validateHistoryWindowCapacity(origin, now); err != nil {
 		return state, err
 	}
 	for _, field := range []*string{&state.SecretKey, &state.IngestSecret, &state.AgentLensToken,
@@ -70,10 +130,46 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 		*field = secret
 	}
 	state.SignozPassword = "Local-9!" + state.SignozPassword
-	state.TraceHistoryStart = now.UTC().Truncate(24 * time.Hour).Format(time.RFC3339)
-	file, err := os.CreateTemp(dir, ".settings-")
+	state.TraceHistoryStart = origin.UTC().Format(time.RFC3339Nano)
+	return state, writeSettings(path, state)
+}
+
+func validateHistoryWindowCapacity(origin, now time.Time) error {
+	skew, err := historyWindowEnvInt(traceFutureSkewEnv, 300)
+	if err != nil || skew < 0 || skew > 86_400 {
+		return fmt.Errorf("%s must be an integer from 0 through 86400", traceFutureSkewEnv)
+	}
+	maxWindows, err := historyWindowEnvInt(traceMaxWindowsEnv, 120)
+	if err != nil || maxWindows < 1 {
+		return fmt.Errorf("%s must be a positive integer", traceMaxWindowsEnv)
+	}
+
+	// Match the native Langfuse API's millisecond bounds and 31-day windows.
+	const windowMs int64 = 31 * 86_400_000
+	startMs := origin.UnixMilli()
+	endMs := now.UnixMilli() + skew*1000
+	if startMs >= endMs {
+		return fmt.Errorf("%s must be earlier than the end of the native trace query window", traceHistoryStartEnv)
+	}
+	windows := (endMs - startMs + windowMs - 1) / windowMs
+	if windows > maxWindows {
+		return fmt.Errorf("%s requires %d native 31-day windows, exceeding %s=%d", traceHistoryStartEnv, windows, traceMaxWindowsEnv, maxWindows)
+	}
+	return nil
+}
+
+func historyWindowEnvInt(key string, fallback int64) (int64, error) {
+	value, set := os.LookupEnv(key)
+	if !set {
+		return fallback, nil
+	}
+	return strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+}
+
+func writeSettings(path string, state settings) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".settings-")
 	if err != nil {
-		return state, err
+		return err
 	}
 	defer os.Remove(file.Name())
 	err = json.NewEncoder(file).Encode(state)
@@ -82,15 +178,29 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 	}
 	err = errors.Join(err, file.Close())
 	if err != nil {
-		return state, err
+		return err
 	}
-	// Link rather than overwrite a concurrent initialization of the same volume.
-	if err := os.Link(file.Name(), path); errors.Is(err, os.ErrExist) {
-		return loadSettings(dir, now)
-	} else if err != nil {
-		return state, err
+	return os.Rename(file.Name(), path)
+}
+
+func telemetryImportEnv() map[string]string {
+	values := map[string]string{
+		"AIVISION_TELEMETRY_IMPORT_ENABLED":              "false",
+		"AIVISION_TELEMETRY_IMPORT_WORKER_MODE":          "embedded",
+		"AIVISION_TELEMETRY_IMPORT_MAX_RUNNING":          "1",
+		"AIVISION_TELEMETRY_IMPORT_WAKE_FILE":            "",
+		"AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS":        "",
+		"AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS":      "30",
+		"AIVISION_TELEMETRY_IMPORT_MAX_TRACES":           "100000",
+		"AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS": "2.0",
 	}
-	return state, nil
+	for key := range values {
+		if value := os.Getenv(key); value != "" {
+			values[key] = value
+		}
+	}
+	values["AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS"] = "1"
+	return values
 }
 
 func envWith(values map[string]string) []string {
@@ -336,6 +446,8 @@ func run(ctx context.Context) (result error) {
 	}
 	collectorEnv := map[string]string{
 		"AIVISION_INGEST_SECRET": state.IngestSecret, "GOMEMLIMIT": "576MiB",
+		"AIVISION_BACKEND_ENDPOINT": "http://127.0.0.1:8001",
+		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
 		"SIGNOZ_INGEST_ENDPOINT": "http://127.0.0.1:8080", "SIGNOZ_INGEST_INTERNAL_KEY": state.SignozKey,
 		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
@@ -351,7 +463,7 @@ func run(ctx context.Context) (result error) {
 		"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "AIVISION_ENV": "container",
 		"AIVISION_AGENT_PLUGINS_DIR": "/agent-plugins", "AIVISION_PLUGIN_ARTIFACTS_DIR": "/agent-plugins/dist",
 		"AIVISION_LOG_DIR":                     dataDir + "/logs/backend",
-		"AIVISION_NATIVE_TRACE_HISTORY_START":  state.TraceHistoryStart,
+		traceHistoryStartEnv:                   state.TraceHistoryStart,
 		"AIVISION_NATIVE_TRACE_DELETE_ENABLED": os.Getenv("AIVISION_NATIVE_TRACE_DELETE_ENABLED"),
 		"AIVISION_TRACE_DELETION_EPOCH":        os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 		traceDeletionKeyEnv:                    os.Getenv(traceDeletionKeyEnv),
@@ -359,6 +471,7 @@ func run(ctx context.Context) (result error) {
 		"DB_ENGINE": "aivision_backend.db_backends.mysql_connector_oceanbase",
 		"DB_HOST":   socket, "DB_NAME": "aivision", "DB_USER": "root", "DB_PASSWORD": "", "DB_PORT": "2881",
 		"BE_PORT": "8001", "AGENTLENS_BASE_URL": "http://127.0.0.1:8081", "AGENTLENS_TOKEN": state.AgentLensToken,
+		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
 		"ALLOWED_HOSTS":        "localhost,127.0.0.1," + publicURL.Hostname(),
 		"CSRF_TRUSTED_ORIGINS": public, "CORS_ALLOWED_ORIGINS": public,
 		"AIVISION_PUBLIC_BASE_URL": public, "SITE_URL": public,
@@ -366,6 +479,7 @@ func run(ctx context.Context) (result error) {
 		"SIGNOZ_INTERNAL_URL": "http://127.0.0.1:8080", "SIGNOZ_ROOT_EMAIL": "aivision@example.invalid",
 		"SIGNOZ_ROOT_ORG_NAME": "AI Vision", "SIGNOZ_USER_ROOT_PASSWORD": state.SignozPassword,
 	}
+	maps.Copy(backendEnv, telemetryImportEnv())
 	if err := s.service("Django", backend, backendEnv, backend+"/docker-entrypoint.sh"); err != nil {
 		return err
 	}

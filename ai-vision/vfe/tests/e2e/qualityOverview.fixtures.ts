@@ -10,9 +10,12 @@ import { localVersionObservation } from "./version.fixtures"
 
 type QualityPageOptions = {
   jobs?: JobDTO[]
+  jobsUnavailable?: () => boolean
   taskUuid?: string
   stats?: DiagnosisStatsResponse
   pointStats?: DiagnosisStatsResponse
+  refreshIntervalMs?: number
+  invalidTrendStart?: string
   now?: string
   timeRange?: { from: string; to: string } | { range: string }
   storedRange?: string
@@ -36,7 +39,17 @@ export async function qualityPage(
       options.storedRange
     )
   }
-  await page.clock.setFixedTime(new Date(options.now ?? "2026-10-28T12:00:00Z"))
+  const now = new Date(options.now ?? "2026-10-28T12:00:00Z")
+  if (options.refreshIntervalMs === undefined) {
+    await page.clock.setFixedTime(now)
+  } else {
+    await page.clock.install({ time: now })
+    await page.addInitScript(
+      (interval) =>
+        localStorage.setItem("autoRefreshInterval", String(interval)),
+      options.refreshIntervalMs
+    )
+  }
   await page.addInitScript(() => {
     localStorage.setItem(
       "ai-vision:onboarding:quality-overview:v2:reviewer",
@@ -45,6 +58,7 @@ export async function qualityPage(
   })
   const statsRequests: URL[] = []
   const recordsRequests: URL[] = []
+  const taskRequests: URL[] = []
   const unexpected: string[] = []
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
@@ -113,7 +127,14 @@ export async function qualityPage(
       })
     if (path.endsWith("/datasource-config"))
       return ok({ traceSources: ["signoz"], defaultSource: "signoz" })
+    if (path.endsWith("/diagnose/datasets/dataset"))
+      return ok({ uuid: "dataset", spec: {} })
     if (path.endsWith("/diagnose/jobs")) {
+      if (options.jobsUnavailable?.())
+        return route.fulfill({
+          status: 503,
+          json: { code: 503, message: "Diagnosis jobs unavailable" },
+        })
       const items = options.jobs ?? [
         {
           uuid: "job",
@@ -139,6 +160,19 @@ export async function qualityPage(
           ),
         })
       }
+      if (
+        options.invalidTrendStart &&
+        url.searchParams.get("start_time") === options.invalidTrendStart
+      ) {
+        return route.fulfill({
+          status: 400,
+          json: {
+            code: 4000,
+            message: "Invalid range",
+            data: { agentlens_code: "invalid_time_range" },
+          },
+        })
+      }
       return ok(options.stats ?? { categories: [], tasks: [] })
     }
     const task = [
@@ -149,6 +183,7 @@ export async function qualityPage(
         path === `/api/v1/spaces/space-a/diagnose/tasks/${task_uuid}`
     )
     if (task && route.request().method() === "GET" && !url.search) {
+      taskRequests.push(url)
       return ok({
         uuid: task.task_uuid,
         job_uuid: "job",
@@ -193,5 +228,5 @@ export async function qualityPage(
     .locator("header")
     .getByRole("button", { name: options.triggerName ?? /2026-10-13/ })
   await expect(trigger).toBeVisible()
-  return { statsRequests, recordsRequests, unexpected, trigger }
+  return { statsRequests, recordsRequests, taskRequests, unexpected, trigger }
 }

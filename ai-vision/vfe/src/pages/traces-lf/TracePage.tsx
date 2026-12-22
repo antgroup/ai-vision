@@ -1,3 +1,8 @@
+import {
+  TraceAssistant,
+  TraceAssistantButton,
+  TraceListWorkspace,
+} from "@/components/traces/assistant/TraceAssistant"
 import { ReportedCost } from "@/features/model-pricing/ReportedCost"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
@@ -13,7 +18,7 @@ import {
   type ReactNode,
 } from "react"
 import { useLocation, useSearchParams } from "react-router-dom"
-import { useQuery, useQueries } from "@tanstack/react-query"
+import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUp,
   ArrowDown,
@@ -77,15 +82,25 @@ import {
 import { UsageBadge } from "@/components/traces-lf"
 import { TraceTagsCell } from "./TraceTagsCell"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
+import { TraceContentMarker } from "@/components/traces/shared/TraceContentMarker"
+import { useTraceContentMarkerLabels } from "@/components/traces/shared/traceContentIcons"
+import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import { parseTraceListFilters } from "@/agents/traces/sofaTraceTime"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
   keepTraceListPage,
   useTraceListDetailsQuery,
   useTraceListRefresh,
+  useTraceListRetention,
   type TraceListRefresh,
   type TraceListWindow,
 } from "@/agents/traces/useTraceListRefresh"
+import { TraceListRetryNotice } from "@/agents/traces/TraceListRetryNotice"
+import {
+  isTraceBusyError,
+  isTraceCapacityError,
+  traceListRetryPolicy,
+} from "@/agents/traces/tracePreparation"
 
 type TraceViewMode = "trace" | "session"
 
@@ -99,6 +114,7 @@ function supportedListFilters(filters: TraceListFilters, view: TraceViewMode) {
   if (view === "session") {
     delete supported.scene
     delete supported.tags
+    delete supported.content
   }
   return supported
 }
@@ -348,8 +364,10 @@ export default function TracePage({
   onTraceDeselect,
 }: TracePageContext & { listRefresh?: TraceListRefresh }) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const { currentSpace } = useSpace()
   const { user } = useUser()
+  const queryClient = useQueryClient()
   const fromTimestamp = timeRangeProp.fromTimestamp
   const toTimestamp = timeRangeProp.toTimestamp
 
@@ -372,6 +390,7 @@ export default function TracePage({
   // View state
   const [view, setView] = useState<TraceViewMode>(initialView)
   const [page, setPage] = useState(1)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const pageTimeKey = `${fromTimestamp}/${toTimestamp}`
   const [previousPageTimeKey, setPreviousPageTimeKey] = useState(pageTimeKey)
   if (previousPageTimeKey !== pageTimeKey) {
@@ -599,54 +618,93 @@ export default function TracePage({
     listFilters.scene,
     listFilters.username,
     listFilters.tags ?? [],
+    listFilters.content,
     listWindow,
   ] as const
+  const traceSortIdentity = `${sortField}.${sortOrder}`
+
+  function loadTracePage(
+    range: { from: string; to: string },
+    signal: AbortSignal
+  ) {
+    const body: Record<string, unknown> = {
+      page,
+      limit,
+      from: range.from,
+      orderBy: serverOrderBy,
+      ...traceContentQuery(listFilters.content),
+    }
+    if (range.to) body.to = range.to
+    if (agentProduct) body.agent_product = agentProduct
+    if (agentUuid) body.agent_uuid = agentUuid
+    if (inputKeyword) body.input_keyword = inputKeyword
+    if (traceIdKeyword) body.trace_id = traceIdKeyword
+    if (view === "trace" && listFilters.env) body.env = listFilters.env
+    if (view === "trace" && listFilters.scene) body.scene = listFilters.scene
+    if (view === "trace" && listFilters.username)
+      body.username = listFilters.username
+    if (view === "trace" && listFilters.tags && listFilters.tags.length > 0)
+      body.tags = listFilters.tags
+    return api
+      .post<
+        ListResponse<TraceListResponse>
+      >(`/spaces/${spaceId}/lf/traces/list`, body, { signal })
+      .then(throwOnApiError)
+  }
 
   // Trace query
   const {
     data: tracesData,
     isLoading: tracesLoading,
     isError: tracesError,
+    error: tracesQueryError,
+    failureReason: tracesFailureReason,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
+    dataUpdatedAt: traceReadAt,
   } = useQuery<
     ListResponse<TraceListResponse> & { listWindow: TraceListWindow }
   >({
     queryKey: traceQueryKey,
     placeholderData: (previousData, previousQuery) =>
       keepTraceListPage(traceQueryKey, previousData, previousQuery?.queryKey),
-    queryFn: ({ signal }) => {
-      const body: Record<string, unknown> = {
-        page: page,
-        limit: limit,
-        from: fromTimestamp,
-        orderBy: serverOrderBy,
-      }
-      if (toTimestamp) body.to = toTimestamp
-      if (agentProduct) body.agent_product = agentProduct
-      if (agentUuid) body.agent_uuid = agentUuid
-      if (inputKeyword) body.input_keyword = inputKeyword
-      if (traceIdKeyword) body.trace_id = traceIdKeyword
-      if (view === "trace" && listFilters.env) body.env = listFilters.env
-      if (view === "trace" && listFilters.scene) body.scene = listFilters.scene
-      if (view === "trace" && listFilters.username)
-        body.username = listFilters.username
-      if (view === "trace" && listFilters.tags && listFilters.tags.length > 0)
-        body.tags = listFilters.tags
-      return api
-        .post<ListResponse<TraceListResponse>>(
-          `/spaces/${spaceId}/lf/traces/list`,
-          body,
-          { signal }
-        )
-        .then(throwOnApiError)
-        .then((response) => ({ ...response, listWindow }))
+    queryFn: async ({ signal }) => {
+      const response = await loadTracePage(
+        { from: fromTimestamp, to: toTimestamp },
+        signal
+      )
+      return { ...response, listWindow }
     },
     enabled: !!spaceId && view === "trace",
     refetchOnWindowFocus: false,
+    refetchOnReconnect: ({ state }) => !isTraceBusyError(state.error),
+    ...traceListRetryPolicy(queryClient, traceQueryKey),
   })
+  const traceListRetention = useTraceListRetention({
+    queryKey: traceQueryKey,
+    identity: traceSortIdentity,
+    data: tracesData,
+    dataUpdatedAt: traceReadAt,
+    error: tracesQueryError,
+    failureReason: tracesFailureReason,
+    isError: tracesError,
+  })
+  const traceDisplayData = traceListRetention.isStale
+    ? traceListRetention.staleData
+    : traceListRetention.busyError || tracesError
+      ? undefined
+      : tracesData
+  const traceDisplayError =
+    !traceListRetention.isStale &&
+    (!!traceListRetention.busyError || tracesError)
 
-  const tracesResp = tracesData?.data as TraceListResponse | undefined
+  const tracesResp = traceDisplayError
+    ? undefined
+    : (traceDisplayData?.data as TraceListResponse | undefined)
+  const contentQueryCapacityExceeded =
+    view === "trace" &&
+    !!listFilters.content &&
+    isTraceCapacityError(tracesQueryError)
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
 
   const sessionQueryKey = [
@@ -662,14 +720,18 @@ export default function TracePage({
     listFilters.username,
     listWindow,
   ] as const
+  const sessionSortIdentity = `${sessionSortField}.${sessionSortOrder}`
 
   // Session query
   const {
     data: sessionsData,
     isLoading: sessionsLoading,
     isError: sessionsError,
+    error: sessionsQueryError,
+    failureReason: sessionsFailureReason,
     refetch: refetchSessions,
     fetchStatus: sessionFetchStatus,
+    dataUpdatedAt: sessionReadAt,
   } = useQuery<
     ListResponse<SessionListResponse> & { listWindow: TraceListWindow }
   >({
@@ -699,27 +761,57 @@ export default function TracePage({
     },
     enabled: !!spaceId && view === "session",
     refetchOnWindowFocus: false,
+    refetchOnReconnect: ({ state }) => !isTraceBusyError(state.error),
+    ...traceListRetryPolicy(queryClient, sessionQueryKey),
   })
+  const sessionListRetention = useTraceListRetention({
+    queryKey: sessionQueryKey,
+    identity: sessionSortIdentity,
+    data: sessionsData,
+    dataUpdatedAt: sessionReadAt,
+    error: sessionsQueryError,
+    failureReason: sessionsFailureReason,
+    isError: sessionsError,
+  })
+  const sessionDisplayData = sessionListRetention.isStale
+    ? sessionListRetention.staleData
+    : sessionListRetention.busyError || sessionsError
+      ? undefined
+      : sessionsData
+  const sessionDisplayError =
+    !sessionListRetention.isStale &&
+    (!!sessionListRetention.busyError || sessionsError)
+  const activeListKey = view === "trace" ? traceQueryKey : sessionQueryKey
+  const refetchList = view === "trace" ? refetchTraces : refetchSessions
+  const activeQueryError =
+    view === "trace" ? tracesQueryError : sessionsQueryError
+  const activeFailureReason =
+    view === "trace" ? tracesFailureReason : sessionsFailureReason
+  const activeRetention =
+    view === "trace" ? traceListRetention : sessionListRetention
+  const activeBusyError = activeRetention.busyError
 
   useTraceListRefresh({
     refresh: listRefresh,
-    queryKey: view === "trace" ? traceQueryKey : sessionQueryKey,
+    queryKey: activeListKey,
     fetchStatus: view === "trace" ? traceFetchStatus : sessionFetchStatus,
-    localSort:
-      view === "trace"
-        ? `${sortField}.${sortOrder}`
-        : `${sessionSortField}.${sessionSortOrder}`,
+    localSort: view === "trace" ? traceSortIdentity : sessionSortIdentity,
+    error: activeQueryError,
+    failureReason: activeFailureReason,
+    cooldownUntil: activeRetention.cooldownUntil,
     enabled: !!spaceId,
   })
 
   // Session-level facets: aggregated from session list response (counts sessions, not traces)
   const sessionFacets = useMemo(() => {
-    const resp = sessionsData?.data
+    const resp = sessionDisplayError ? undefined : sessionDisplayData?.data
     return resp?.facets ?? { env: undefined, username: undefined }
-  }, [sessionsData?.data])
+  }, [sessionDisplayData?.data, sessionDisplayError])
 
   // Extract raw data
-  const traceResponse = tracesData?.data ?? null
+  const traceResponse = traceDisplayError
+    ? null
+    : (traceDisplayData?.data ?? null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const rawTraces: LangfuseTrace[] = traceResponse?.data ?? []
 
@@ -738,7 +830,9 @@ export default function TracePage({
     [rawTraces]
   )
 
-  const sessionResponse = sessionsData?.data ?? null
+  const sessionResponse = sessionDisplayError
+    ? null
+    : (sessionDisplayData?.data ?? null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const rawSessions: LangfuseSession[] = sessionResponse?.data ?? []
   const sessionMeta = sessionResponse?.meta
@@ -754,7 +848,7 @@ export default function TracePage({
   const includeTraceIO = !desensitized
 
   // Keep hydrated cells in the window of the rows currently displayed.
-  const traceIoWindow = tracesData?.listWindow ?? listWindow
+  const traceIoWindow = traceDisplayData?.listWindow ?? listWindow
   const traceIOQuery = useTraceListDetailsQuery({
     queryKey: [
       "traceListHydration",
@@ -893,7 +987,7 @@ export default function TracePage({
 
   // Async token usage hydration for sessions
   const sessionUsageScope = JSON.stringify(sessionQueryKey.slice(0, -1))
-  const sessionUsageWindow = sessionsData?.listWindow ?? listWindow
+  const sessionUsageWindow = sessionDisplayData?.listWindow ?? listWindow
   const [sessionUsageFrom, sessionUsageTo, sessionUsageTick] =
     sessionUsageWindow
   const usageBatch = useMemo(
@@ -987,7 +1081,12 @@ export default function TracePage({
     </Button>
   )
   const totalPages = activeMeta?.totalPages ?? 1
-  const isLoading = view === "trace" ? tracesLoading : sessionsLoading
+  const activeDisplayError =
+    view === "trace" ? traceDisplayError : sessionDisplayError
+  const isLoading =
+    !activeRetention.isStale &&
+    !activeBusyError &&
+    (view === "trace" ? tracesLoading : sessionsLoading)
   const showEmptyBanner =
     !isLoading &&
     !hasActiveListFilters &&
@@ -1103,8 +1202,76 @@ export default function TracePage({
       ? `${langfuseProjectUrl}/users/${encodeURIComponent(userUuid)}?dateRange=${encodeURIComponent(`${fromTimestamp}...${toTimestamp}`)}`
       : `${langfuseProjectUrl}/users/${encodeURIComponent(userUuid)}?tab=Sessions`
 
+  const openListTrace = (trace: LangfuseTrace) => {
+    const startMs = new Date(trace.timestamp).getTime()
+    const latencyMs =
+      typeof trace.latency === "number" && trace.latency > 0
+        ? trace.latency * 1000
+        : 0
+    detailNavigation.openFromList({
+      kind: "trace",
+      id: trace.id,
+    })
+    onTraceSelect?.(trace.id, startMs, startMs + latencyMs)
+  }
+
+  // Keep the visible order without using legacy hydration's inferred totals.
+  const assistantRows = useMemo(() => {
+    if (!assistantOpen || tracesError || traceFetchStatus === "fetching")
+      return []
+    const originals = new Map(rawTraces.map((item) => [item.id, item]))
+    return sortedTraces.map((item) => originals.get(item.id)!)
+  }, [assistantOpen, tracesError, traceFetchStatus, rawTraces, sortedTraces])
+
   return (
-    <div className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6">
+    <TraceListWorkspace
+      assistant={
+        assistantOpen &&
+        view === "trace" && (
+          <TraceAssistant
+            snapshotKey={JSON.stringify([
+              timeSelectionKey,
+              pageTimeKey,
+              refreshTick,
+              inputKeyword,
+              traceIdKeyword,
+              listFilters,
+              page,
+              limit,
+              sortField,
+              sortOrder,
+              traceReadAt,
+            ])}
+            source="langfuseTraces"
+            items={assistantRows}
+            period={
+              // Langfuse's direct ID lookup bypasses the time filter.
+              !traceIdKeyword &&
+              traceFetchStatus === "idle" &&
+              !tracesError &&
+              traceMeta?.page === page &&
+              traceMeta.limit === limit
+                ? {
+                    source: "langfuse",
+                    from: fromTimestamp,
+                    to: toTimestamp,
+                    meta: traceMeta,
+                    load: loadTracePage,
+                  }
+                : undefined
+            }
+            spaceId={spaceId}
+            onClose={() => setAssistantOpen(false)}
+            onInspect={(id) => {
+              const trace = rawTraces.find((row) => row.id === id)
+              if (trace) openListTrace(trace)
+            }}
+          />
+        )
+      }
+      onDismiss={() => setAssistantOpen(false)}
+      className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6"
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="max-w-full min-w-0 [overflow-wrap:anywhere]">
           <PageBreadcrumb
@@ -1149,6 +1316,12 @@ export default function TracePage({
               </Button>
             )}
           {sourceToggle}
+          {view === "trace" && (
+            <TraceAssistantButton
+              open={assistantOpen}
+              onClick={() => setAssistantOpen((v) => !v)}
+            />
+          )}
         </div>
       </div>
 
@@ -1222,11 +1395,20 @@ export default function TracePage({
                       username: facets?.username,
                       tags: facets?.tags,
                     }}
-                    loading={tracesLoading}
-                    error={!!tracesError}
+                    loading={
+                      !traceListRetention.isStale &&
+                      !traceListRetention.busyError &&
+                      tracesLoading
+                    }
+                    error={
+                      tracesError &&
+                      !traceListRetention.isStale &&
+                      !contentQueryCapacityExceeded
+                    }
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     usernameSemantics="collector"
+                    contentFilters
                     hasExternalSearch={hasExternalSearch}
                     onClearAll={clearAll}
                     onFilterChange={(next) => {
@@ -1329,8 +1511,12 @@ export default function TracePage({
                       env: sessionFacets.env,
                       username: sessionFacets.username,
                     }}
-                    loading={sessionsLoading}
-                    error={sessionsError}
+                    loading={
+                      !sessionListRetention.isStale &&
+                      !sessionListRetention.busyError &&
+                      sessionsLoading
+                    }
+                    error={sessionsError && !sessionListRetention.isStale}
                     onRetry={() => void refetchSessions()}
                     filters={listFilters}
                     usernameSemantics="collector"
@@ -1390,23 +1576,52 @@ export default function TracePage({
         </CardHeader>
 
         <CardContent>
-          {(view === "trace" ? tracesError : sessionsError) ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-center">
-              <OctagonAlert className="size-5 text-destructive" />
-              <p className="text-sm text-muted-foreground">
-                {t("traceLabels.dataLoadFailed")}
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void (view === "trace" ? refetchTraces() : refetchSessions())
-                }
-              >
-                {t("common.retry")}
-              </Button>
-              {previousTracePage}
-            </div>
+          {activeRetention.isStale ? (
+            <TraceListRetryNotice
+              stale
+              updatedAt={activeRetention.staleUpdatedAt}
+              retryAfter={activeRetention.retryAfter}
+              cooldownUntil={activeRetention.cooldownUntil}
+              errorDetail={(activeFailureReason ?? activeQueryError)?.message}
+              onRetry={() => void refetchList()}
+              className="mb-3"
+            />
+          ) : null}
+          {activeDisplayError ? (
+            activeBusyError || isTraceBusyError(activeQueryError) ? (
+              <div className="mx-auto max-w-2xl py-6">
+                <TraceListRetryNotice
+                  retryAfter={activeRetention.retryAfter}
+                  cooldownUntil={activeRetention.cooldownUntil}
+                  errorDetail={
+                    (activeBusyError ?? activeFailureReason ?? activeQueryError)
+                      ?.message
+                  }
+                  onRetry={() => void refetchList()}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2 py-16 text-center">
+                <OctagonAlert className="size-5 text-destructive" />
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    contentQueryCapacityExceeded
+                      ? "traceFilters.queryCapacity"
+                      : "traceLabels.dataLoadFailed"
+                  )}
+                </p>
+                {!contentQueryCapacityExceeded && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchList()}
+                  >
+                    {t("common.retry")}
+                  </Button>
+                )}
+                {previousTracePage}
+              </div>
+            )
           ) : isLoading ? (
             <div className="flex flex-col gap-3">
               {Array.from({ length: 5 }).map((_, index) => (
@@ -1419,7 +1634,9 @@ export default function TracePage({
                 {t(
                   totalIncomplete || page > 1
                     ? "traceSearch.incompleteEmptyTitle"
-                    : "traceSearch.emptyRangeTitle"
+                    : listFilters.content
+                      ? "traceContentFilter.empty"
+                      : "traceSearch.emptyRangeTitle"
                 )}
               </p>
               {!totalIncomplete && page === 1 && (
@@ -1501,23 +1718,7 @@ export default function TracePage({
                       {sortedTraces.map((trace) => (
                         <tr
                           key={trace.id}
-                          onClick={() => {
-                            const startMs = new Date(trace.timestamp).getTime()
-                            const latencyMs =
-                              typeof trace.latency === "number" &&
-                              trace.latency > 0
-                                ? trace.latency * 1000
-                                : 0
-                            detailNavigation.openFromList({
-                              kind: "trace",
-                              id: trace.id,
-                            })
-                            onTraceSelect?.(
-                              trace.id,
-                              startMs,
-                              startMs + latencyMs
-                            )
-                          }}
+                          onClick={() => openListTrace(trace)}
                           className={`cursor-pointer border-b border-border transition-colors hover:bg-accent ${
                             selectedTraceId === trace.id ? "bg-accent" : ""
                           }`}
@@ -1530,11 +1731,21 @@ export default function TracePage({
                           <td
                             className={`max-w-[150px] px-3 align-top text-foreground ${densityConfig.cellPaddingClassName}`}
                           >
-                            <ClampedCellText
-                              className="break-words"
-                              lines={densityConfig.textLines}
-                              value={trace.name || "-"}
-                            />
+                            <div className="flex min-w-0 items-start gap-1.5">
+                              <ClampedCellText
+                                className="min-w-0 break-words"
+                                lines={densityConfig.textLines}
+                                value={trace.name || "-"}
+                              />
+                              {!desensitized &&
+                                !!trace.matchedContentTypes?.length && (
+                                  <TraceContentMarker
+                                    types={trace.matchedContentTypes}
+                                    labels={markerLabels}
+                                    showDetails
+                                  />
+                                )}
+                            </div>
                           </td>
                           <td
                             className={`max-w-[200px] px-3 align-top text-muted-foreground ${densityConfig.cellPaddingClassName}`}
@@ -1813,6 +2024,6 @@ export default function TracePage({
           })
         }}
       />
-    </div>
+    </TraceListWorkspace>
   )
 }

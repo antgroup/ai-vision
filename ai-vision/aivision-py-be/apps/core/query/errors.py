@@ -29,9 +29,12 @@ class AgentQueryError(Exception):
         self,
         message: str | None = None,
         details: dict[str, Any] | None = None,
+        *,
+        retry_after: str | None = None,
     ) -> None:
         self.message = message or self.default_message
         self.details = details or {}
+        self.retry_after = retry_after
         super().__init__(self.message)
 
     def to_response(self) -> Response:
@@ -43,7 +46,16 @@ class AgentQueryError(Exception):
                 "details": self.details,
             },
         }
-        return Response(body, status=self.http_status)
+        response = Response(body, status=self.http_status)
+        if (
+            self.http_status == 429
+            and isinstance(self.retry_after, str)
+            and self.retry_after.strip()
+            and "\r" not in self.retry_after
+            and "\n" not in self.retry_after
+        ):
+            response["Retry-After"] = self.retry_after.strip()
+        return response
 
 
 class AgentQueryConfigNotFoundError(AgentQueryError):
@@ -104,3 +116,20 @@ class AgentQueryBusyError(AgentQueryError):
     http_status = 429
     type_str = "AGENT_QUERY_BUSY"
     default_message = "Query capacity is busy; retry shortly"
+
+
+class AgentQueryPreparingError(AgentQueryError):
+    http_status = 503
+    type_str = "AGENT_QUERY_PREPARING"
+    default_message = "Trace summaries are being prepared"
+
+    def to_response(self):
+        response = super().to_response()
+        response['Retry-After'] = '2'
+        return response
+
+
+class AgentQueryPreparationFailedError(AgentQueryError):
+    http_status = 409
+    type_str = "AGENT_QUERY_PREPARATION_FAILED"
+    default_message = "Trace summaries could not be prepared"

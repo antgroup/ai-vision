@@ -8,6 +8,33 @@ import {
   memoryHitsFromResult,
   isMemorySpanCall,
 } from "../src/labs/memory/memoryDisplay.ts"
+import { memoryResultFromOutput } from "../src/labs/memory/memoryResult.ts"
+
+test("memory cards decode transport envelopes without mining stdout or failed results", () => {
+  const prefix = "Wall time: 0.125 seconds\nOutput:\n"
+  const payload = JSON.stringify({ hits: [{ memory: { text: "fixture" } }] })
+  for (const result of [payload, JSON.stringify({ result: payload })]) {
+    const card = memoryResultFromOutput(prefix + result, "search")
+    assert.equal(card?.count, 1)
+    assert.equal(card?.entries[0]?.content, "fixture")
+  }
+  assert.equal(
+    memoryResultFromOutput(prefix + '{"hits":[]}', "search")?.count,
+    0
+  )
+  assert.equal(
+    memoryResultFromOutput(prefix + '{"items":[],"has_more":true}', "list")
+      ?.partial,
+    true
+  )
+  for (const invalid of [
+    "log\n" + prefix + payload,
+    prefix + payload + "\ntrailing",
+    prefix + '{"isError":true,"hits":[]}',
+  ]) {
+    assert.equal(memoryResultFromOutput(invalid, "search"), null)
+  }
+})
 
 test("builtin memory products are declared on fresh deployments and imports override them", () => {
   // Zero imported configs: the known products still count as memory servers.

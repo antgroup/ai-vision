@@ -168,11 +168,12 @@ export function TimeFilterControl({
   const [draftRange, setDraftRange] = useState<DateRange | undefined>()
   const [startTime, setStartTime] = useState("00:00")
   const [endTime, setEndTime] = useState("23:59")
-  const [optimisticLabel, setOptimisticLabel] = useState<string | null>(null)
   const rangeHintId = useId()
   const calendarLocale = getCalendarLocale(i18n.language)
 
-  const resolvedButtonLabel = useMemo(() => {
+  // Browser Back can supersede a pending preset before the router commits it.
+  // Display the same window as the query even when that intermediate render is skipped.
+  const buttonLabel = useMemo(() => {
     if (isCustom) {
       return (
         formatCustomLabel(fromTimestamp, toTimestamp) ||
@@ -182,14 +183,6 @@ export function TimeFilterControl({
     const labelKey = getTimeRangeLabelKey(timeRange)
     return labelKey ? t(labelKey) : timeRange
   }, [fromTimestamp, isCustom, t, timeRange, toTimestamp])
-  const buttonLabel = optimisticLabel ?? resolvedButtonLabel
-
-  useEffect(() => {
-    if (optimisticLabel && optimisticLabel === resolvedButtonLabel) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setOptimisticLabel(null)
-    }
-  }, [optimisticLabel, resolvedButtonLabel])
 
   useEffect(() => {
     if (isCustom && fromTimestamp && toTimestamp) {
@@ -235,9 +228,6 @@ export function TimeFilterControl({
 
     const from = toLocalISOString(fromDate)
     const to = toLocalISOString(toDate)
-    setOptimisticLabel(
-      formatCustomLabel(from, to) || t("timeFilter.customTime")
-    )
     setCustomTime(from, to)
     setOpen(false)
   }
@@ -298,7 +288,6 @@ export function TimeFilterControl({
                       "border-primary/50 bg-primary/15 text-primary shadow-sm hover:bg-primary/20 hover:text-primary"
                   )}
                   onClick={() => {
-                    setOptimisticLabel(t(option.labelKey))
                     setTimeRange(option.value)
                     setOpen(false)
                   }}

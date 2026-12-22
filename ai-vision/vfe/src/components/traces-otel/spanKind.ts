@@ -1,7 +1,7 @@
 import type { OTelSpan } from "./types"
 import { resolveDecisionSpanInfo } from "@/components/labs/decision/decisionDisplay"
 import { resolveMcpSpanInfo } from "@/labs/mcp/mcpDisplay"
-import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import { resolveSpanSkill } from "@/labs/skill/skillDisplay"
 import {
   hasSynthesizedOperation,
   resolveOperationKind,
@@ -94,10 +94,7 @@ export function resolveSpanKind(span: OTelSpan): SpanKind | null {
 
   // Skill calls outrank the generic TOOL kind their spans also carry; both
   // native reports and shape-derived matches render as skills in the tree.
-  const skillInfo = span.attributes
-    ? resolveSkillSpanInfo(span.attributes)
-    : null
-  if (skillInfo) return "skill"
+  if (resolveSpanSkill(span)) return "skill"
 
   const attributes = span.attributes ?? {}
   const operation = attributes["gen_ai.operation.name"]

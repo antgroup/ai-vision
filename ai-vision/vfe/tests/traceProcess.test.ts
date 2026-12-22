@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildTraceProcess } from "../src/components/traces-otel/traceProcess.ts"
+import {
+  buildTraceProcess,
+  resolveRecordedOutput,
+} from "../src/components/traces-otel/traceProcess.ts"
+import { resolveToolSpanOutcome } from "../src/components/traces-otel/spanContent.ts"
 import { spanIO } from "../src/components/traces-otel/spanIO.ts"
 import {
   collectSpanToolDefinitions,
@@ -49,6 +53,161 @@ function model(
   )
 }
 const user = { role: "user", content: "inspect" }
+
+test("a replayed tool call anchors a shared request across context changes", () => {
+  const dev = { role: "developer", content: "instructions" }
+  const env = {
+    role: "user",
+    content:
+      "<environment_context><cwd>/test</cwd><shell>sh</shell></environment_context>",
+  }
+  const call = {
+    role: "assistant",
+    tool_calls: [{ id: "read", function: { name: "read" } }],
+  }
+  const result = buildTraceProcess([
+    model("first", [dev, env, user], [call]),
+    model(
+      "second",
+      [dev, env, user, { ...dev, content: "update" }, call],
+      [],
+      "root",
+      4
+    ),
+  ])
+  assert.deepEqual(
+    result.entries
+      .filter((entry) => entry.role === "user")
+      .map((entry) => entry.content),
+    ["inspect"]
+  )
+})
+
+test("keeps user-authored XML as the latest user process message", () => {
+  const content =
+    "Explain the following XML:\n" +
+    "<skill><name>checkout</name><path>/dev/test</path>Review me.</skill>"
+  const process = buildTraceProcess([
+    model(
+      "model",
+      [
+        { role: "user", content: "old question" },
+        { role: "assistant", content: "old answer" },
+        { role: "user", content },
+      ],
+      [{ role: "assistant", content: "done" }]
+    ),
+  ])
+  assert.ok(
+    process.entries.some(
+      (entry) => entry.role === "user" && entry.content === content
+    )
+  )
+  assert.equal(
+    process.entries.some(
+      (entry) =>
+        entry.role === "system" &&
+        typeof entry.content === "string" &&
+        entry.content.includes("<skill>")
+    ),
+    false
+  )
+})
+
+// Synthetic Codex Desktop exec output as exported by LoongSuite Pilot.
+function codexExecResult(exitCode: number, output = "") {
+  return [
+    {
+      type: "text",
+      content: "Script completed\nWall time 1.9 seconds\nOutput:\n",
+    },
+    {
+      type: "text",
+      content: JSON.stringify({
+        chunk_id: "sample",
+        wall_time_seconds: 0.4,
+        exit_code: exitCode,
+        original_token_count: 0,
+        output,
+      }),
+    },
+  ]
+}
+
+function checkExecOutcome(
+  blocks: { type: string; content: string }[],
+  expected: "ok" | "error" | "unknown",
+  status = "UNSET"
+) {
+  const tool = span("exec", {
+    "aivision.agent.product": "Codex",
+    "gen_ai.span.kind": "TOOL",
+    "gen_ai.tool.name": "exec",
+    "gen_ai.tool.call.id": "call-1",
+    "gen_ai.tool.call.result": JSON.stringify(blocks),
+  })
+  tool.status = { code: status, message: "" }
+  const { entries } = buildTraceProcess([tool])
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].kind, "tool")
+  assert.deepEqual(entries[0].result, blocks)
+  assert.deepEqual(
+    {
+      process: entries[0].outcome,
+      detail: resolveToolSpanOutcome(tool, blocks),
+    },
+    { process: expected, detail: expected }
+  )
+}
+
+test("Codex exec reports success for a zero exit with empty stdout", () => {
+  checkExecOutcome(codexExecResult(0), "ok")
+})
+
+test("Codex exec reports a nonzero exit even when stdout claims success", () => {
+  checkExecOutcome(codexExecResult(7, '{"exit_code":0}'), "error")
+})
+
+test("Codex exec ignores exit codes printed as ordinary text", () => {
+  checkExecOutcome([{ type: "text", content: '{"exit_code":0}' }], "unknown")
+  const [header] = codexExecResult(0)
+  checkExecOutcome(
+    [header, { type: "text", content: '{"exit_code":7}' }],
+    "unknown"
+  )
+})
+
+test("Codex exec keeps an explicit span error despite a zero exit", () => {
+  checkExecOutcome(codexExecResult(0), "error", "ERROR")
+})
+
+test("metadata-only Codex model calls and tool calls appear in recorded order", () => {
+  const process = buildTraceProcess(
+    [
+      span("tool", { "gen_ai.span.kind": "TOOL" }, "root", 3),
+      span("last", { "gen_ai.span.kind": "LLM" }, "root", 4),
+      span(
+        "first",
+        { "gen_ai.span.kind": "LLM", "gen_ai.request.model": "m" },
+        "root",
+        2
+      ),
+      span("root", {}, "", 1),
+    ],
+    { includeModelCallsWithoutMessages: true }
+  )
+  assert.deepEqual(
+    process.entries.map(({ kind, spanId }) => [kind, spanId]),
+    [
+      ["model", "first"],
+      ["tool", "tool"],
+      ["model", "last"],
+    ]
+  )
+  assert.equal(process.entries[0].model, "m")
+  assert.equal(process.entries[0].content, undefined)
+  assert.equal(process.unrepresentedSpanCount, 1)
+})
 const call = {
   role: "assistant",
   content: "",
@@ -1016,6 +1175,28 @@ test("standalone tool executions follow their recorded start times among model e
   assert.equal(out.entries[1].outcome, "error")
 })
 
+test("outer tool failure envelopes with nested tool roles retain the complete result", () => {
+  for (const nestedContent of [{ status: "completed" }, "partial"] as const) {
+    const output = {
+      status: "error",
+      error: "timeout",
+      data: { role: "tool", content: nestedContent },
+    }
+    const out = buildTraceProcess([
+      span("lookup", {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "lookup",
+        "output.value": output,
+      }),
+    ])
+    assert.equal(out.entries.length, 1)
+    assert.equal(out.entries[0].kind, "tool")
+    assert.equal(out.entries[0].outcome, "error")
+    assert.deepEqual(out.entries[0].result, output)
+    assert.equal(out.entries[0].sources.at(-1)?.attributeKey, "output.value")
+  }
+})
+
 test("tool-only execution order uses exact recorded times with stable ties and untimed records last", () => {
   const tool = (id: string, time: number) =>
     span(
@@ -1709,6 +1890,110 @@ test("Hermes skills notices are scoped to Relay streams and OpenInference replie
     out.entries.find((entry) => entry.role === "assistant")?.sources.at(-1)
       ?.attributeKey,
     "llm.output_messages.0.message.content"
+  )
+})
+
+test("Hermes recorded output matching handles structured text and prefers the final eligible reply", () => {
+  const structured = span("relay-structured", {
+    "openinference.span.kind": "LLM",
+    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+    "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.content": [
+      { type: "output_text", text: "Answer" },
+    ],
+  })
+  const structuredResult = resolveRecordedOutput(structured, "Answer")
+  assert.equal(
+    structuredResult.outputKey,
+    "llm.output_messages.0.message.content"
+  )
+  assert.equal(structuredResult.hermesOutput?.index, 0)
+
+  const duplicated = span("relay-duplicated", {
+    "openinference.span.kind": "LLM",
+    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+    "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.content": "Same reply",
+    "llm.output_messages.1.message.role": "assistant",
+    "llm.output_messages.1.message.content": "Same reply",
+  })
+  const duplicateResult = resolveRecordedOutput(duplicated, "Same reply")
+  assert.equal(
+    duplicateResult.outputKey,
+    "llm.output_messages.1.message.content"
+  )
+  assert.equal(duplicateResult.hermesOutput?.index, 1)
+})
+
+test("Hermes recorded output matching ignores ineligible tool requests without falling back", () => {
+  const mixedCaseToolRequest = span("relay-mixed-case-tool-request", {
+    "openinference.span.kind": "LLM",
+    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+    "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.content": "Same text",
+    "llm.output_messages.1.message.role": "Assistant",
+    "llm.output_messages.1.message.content": "Same text",
+    "llm.output_messages.1.message.tool_calls.0.tool_call.id": "lookup-call",
+    "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
+      "lookup",
+    "llm.output_messages.1.message.tool_calls.0.tool_call.function.arguments":
+      "{}",
+  })
+  const mixedResult = resolveRecordedOutput(mixedCaseToolRequest, "Same text")
+  assert.equal(mixedResult.outputKey, "llm.output_messages.0.message.content")
+  assert.equal(mixedResult.hermesOutput?.index, 0)
+
+  const exactToolRequests: Record<string, unknown>[] = [
+    {
+      "llm.output_messages.1.message.tool_calls.0.tool_call.id": "lookup-call",
+      "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
+        "lookup",
+    },
+    {
+      "llm.output_messages.1.message.function_call.0.function.name": "lookup",
+    },
+  ]
+  for (const toolAttributes of exactToolRequests) {
+    const exactToolRequest = span("relay-exact-tool-request", {
+      "openinference.span.kind": "LLM",
+      "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+      "llm.output_messages.0.message.role": "assistant",
+      "llm.output_messages.0.message.content": "Same text",
+      "llm.output_messages.1.message.role": "assistant",
+      "llm.output_messages.1.message.content": "Same text",
+      ...toolAttributes,
+    })
+    const exactResult = resolveRecordedOutput(exactToolRequest, "Same text")
+    assert.equal(exactResult.hermesOutput, undefined)
+    assert.equal(exactResult.outputKey, undefined)
+  }
+})
+
+test("Hermes structured output attaches canonical provenance without duplicating the recorded message", () => {
+  const source = span("relay-structured", {
+    "openinference.span.kind": "LLM",
+    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+    "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.content": [
+      { type: "output_text", text: "Answer" },
+    ],
+  })
+  const out = buildTraceProcess([source], {
+    output: "Answer",
+    outputSourceSpanId: source.span_id,
+    outputState: "available",
+  })
+  const assistants = out.entries.filter(
+    (entry) => entry.kind === "message" && entry.role === "assistant"
+  )
+  assert.equal(assistants.length, 1)
+  assert.ok(
+    assistants[0].sources.some(
+      (entrySource) =>
+        entrySource.spanId === source.span_id &&
+        entrySource.messageIndex === 0 &&
+        entrySource.attributeKey === "llm.output_messages.0.message.content"
+    )
   )
 })
 

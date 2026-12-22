@@ -40,6 +40,11 @@ export type GuideSection =
 export interface ConfigGuideV2 {
   schema: "v2"
   preview?: boolean
+  pilot?: {
+    agent_id: string
+    platforms: ("macos" | "linux" | "windows")[]
+    cli_command?: string
+  }
   plugin_key?: string
   host?: string
   windows_cli_install?: boolean

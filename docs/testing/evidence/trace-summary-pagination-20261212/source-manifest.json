@@ -1,0 +1,49 @@
+{
+  "ai-vision": {
+    "baseline": "9be8608de4fa2a76814ae6a5aa4402926c0548ad",
+    "files": {
+      "ai-vision/aivision-py-be/apps/core/query/errors.py": "b606b5c10dee5166749b957bab6dc945137307893d138ac8390caceb1ccc3129",
+      "ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py": "ee085ceaf4974cbc064849a33ea3431dfde19f21fb0b363473c3eebc09e31b68",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py": "184fb157c3bef860dfe661a5859726f87e5b54fd30373920bc920bd9a8293f7f",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py": "0eacaffe1f04f9b333a341de5c3c739dfec49aff7e2770231fe5795bfb9d262b",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py": "e1f34af6feab6e836689f74f97bfab9f2fec964dbbd8663a34c11663b32291e5",
+      "ai-vision/aivision-py-be/apps/core/tests/test_v2_query.py": "a895ceb5efeba2d66e6ccf0b1901b42a34e48217868dee1b3421b99739638415",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py": "04f15898b7090b9bc5df4fcbdf7365d68d941176d95dc229a6752eebbc41d20b",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py": "6dd5614644db1937e9d12bec5da8def78eff5b72a12f8684ed851c025db35da9",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py": "c863848694c3c9851ea6ac135b4e9a359ab29644e2cebe6a124e7940bd0b84fb",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py": "ec1349e67f7abaed0077d93733f89d3a21ce35cbe82c0b4cf26b2d97ceaf517b",
+      "ai-vision/aivision-py-be/apps/core/trace_query/types.py": "7084780db06bff1f23f4f722ab1313207f8ea1fc02ae1577c2586aae47327d5d",
+      "ai-vision/aivision-py-be/apps/core/views/trace_handlers.py": "49731fdf825d1f52a6c58124c8377e7a8ca4f479af3a609db73bd70d13468018",
+      "ai-vision/aivision-py-be/apps/core/views/v2_query.py": "bb7f235197a3bfdae6b0479a43e6080cc6ff4336b1ab92fc33069d1a0bcd2142",
+      "ai-vision/vfe/src/i18n/locales/en-US.json": "4f75bab86c252a7c575e15afe3bc1b7a9d146d575f51c3db19653e2954f4fc5b",
+      "ai-vision/vfe/src/i18n/locales/ja-JP.json": "53afbbce7565563514f51fdcced01fe95fba01aa5474f2fd0d08a651161ce6b4",
+      "ai-vision/vfe/src/i18n/locales/zh-CN.json": "26f2e1d44c05a32ec4edde58e24066892cc0a6d3c9a73dfeb2b1c502eebca661",
+      "ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx": "d555b9f3178767763ab380ba82739eae91ee46bdf500c5856d652d7a733532ce",
+      "ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts": "2a0c71075f8e686c541f0bf058efe0981f0404d0d2400388185b1a96a0d42d1f",
+      "ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts": "dcd04fcd36f19b2a10d6c54438569b65eaa6bfc77903ab9dffe69ab1fe8b42dc",
+      "ai-vision/vfe/tests/e2e/nativeTraceTokenSort.spec.ts": "b9e6dedfb9cd8e2d9ae447c83d3b16f55354ef5eea8bffbdc23a3f214a9b0896",
+      "aivision-cli/internal/cli/trace_preparation_test.go": "e8bf2430f881d9b8f6ee34a3a0bab87d331344c5c6a444229fbe524053e426ef",
+      "aivision-cli/internal/query/client.go": "93d87a9871ddb175ea66abbfe8446e6c2d2bba136028be1fc3fe6f637b0a116a",
+      "aivision-cli/internal/query/preparation.go": "935f6cc630aff62bfa3052c28fee67db755a838778927f2f8a76a17abf8fc359",
+      "aivision-cli/internal/query/preparation_test.go": "5c7f61e616797d3f7809fd612390268f7ab67824f4efa6563dfe74f43d70715d"
+    }
+  },
+  "signoz": {
+    "baseline": "541454b1892598a60fb468052d94271f2ff9b2f5",
+    "files": {
+      "pkg/apiserver/signozapiserver/aivision.go": "5deba5b4ba404ec024f8cc0d8f0fd80bec00f0105608ce58c316e13ba2df99c6",
+      "pkg/apiserver/signozapiserver/aivision_source_page_test.go": "351216661505323241cf30d601c05c252ed2b4cb8cce9e2246c5f8d22c5d96cc",
+      "pkg/ingest/ingest.go": "e20c0cb75828c9dc89a183a0daf13dcd747ed0e07b9a557e3bd4919f64f291ee",
+      "pkg/ingest/trace_list_preparation.go": "dafbafd0a3c33cd6f6976d7829b68913491789948bbb58854dfa5523e2d7e0e4",
+      "pkg/modules/aivision/read_model.go": "f93e501e3490ccc1704dad6f7ec74e7a43cf77016ebb46c8725a8ea17a565774",
+      "pkg/modules/aivision/read_model_capabilities_test.go": "58393123e0a9f81c358dc6bd8389646d1c41ccb7c9ce2df406fb8ca2491289a1",
+      "pkg/modules/aivision/testdata/trace_list_preparation_probe.py": "e149dc360c9e6ffc69b9191b3441f8bef8b470cce72a551372ca8538d93e85dd",
+      "pkg/modules/aivision/trace_list_preparation_integration_test.go": "7ca535e3706ce76ff65d30bb4f504d5a3e3eafa6758d89073b748a384f2c24ff",
+      "pkg/modules/aivision/trace_list_prepared.go": "c17d655357bcff443e6c17b2866b96dcf216edaea77d127a5a298c964325c10e",
+      "pkg/modules/aivision/trace_list_prepared_test.go": "f2f84a38f5dfb47ee9069a6e1751abdfc70cd48d3ed9a712f0912bfeff3f662c",
+      "pkg/telemetrystore/oceanbasetelemetrystore/projection_lifecycle_test.go": "a3ab056ed1a880434de02e92f488c288bbb86e938bc4c589b90addc9e219e5ec",
+      "pkg/telemetrystore/oceanbasetelemetrystore/provider.go": "82e939a4e0ae7247654900cdece1833fb45840cbbf137814ec9d78c3d3e68ad1"
+    },
+    "tested_commit": "b78edf1819f4c2ff73fe1ab587b64e461854f429"
+  }
+}

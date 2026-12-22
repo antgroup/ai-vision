@@ -9,9 +9,15 @@ import json
 import math
 from collections import defaultdict
 
-from .semantics.observations import io_attribute, timestamp_ns
+from .content import CONTENT_PARAMS, native_trace_content_types, parse_content_filter
 from .native_projection import canonical_trace, io_preview
-from .semantics.usage import aggregate_usage, indexed_model_prices, reported_usage, usage_coverage
+from .semantics.observations import io_attribute, timestamp_ns
+from .semantics.usage import (
+    aggregate_usage,
+    indexed_model_prices,
+    reported_usage,
+    usage_coverage,
+)
 from .types import TraceQueryServiceError
 
 ENVIRONMENT_SEMANTICS = "root-span-resource-v1"
@@ -92,11 +98,12 @@ def validate_params(params):
         not isinstance(params["purpose"], str) or params["purpose"] not in VALID_PURPOSES
     ):
         error("Unknown trace query purpose")
-    unknown = set(params) - PARAMS
+    unknown = set(params) - PARAMS - CONTENT_PARAMS
     if unknown:
         error("Unknown trace query parameter: " + ", ".join(sorted(unknown)))
     from .query_limits import validate_trace_lower_bounds
     validate_trace_lower_bounds(params.get("filters"))
+    parse_content_filter(params)
     if params.get("purpose") == SESSION_MEMBERS_PURPOSE and selected_trace_ids(params) is None:
         error("session_members purpose requires an explicit trace_id filter")
 
@@ -217,6 +224,51 @@ def _status(observation):
     return 1 if code in {"1", "OK", "STATUS_CODE_OK"} else 0
 
 
+def _root_status(observation):
+    """Classify only an explicit root OTel status; missing/unrecognized is unknown."""
+    status = observation.get("otelStatus")
+    if not isinstance(status, dict) or "code" not in status or status["code"] is None:
+        return "unknown"
+    code = str(status["code"]).upper()
+    if code in {"2", "ERROR", "STATUS_CODE_ERROR"}:
+        return "error"
+    if code in {"1", "OK", "STATUS_CODE_OK"}:
+        return "ok"
+    if code in {"0", "UNSET", "STATUS_CODE_UNSET"}:
+        return "unset"
+    return "unknown"
+
+
+def root_status_and_error_marker(root):
+    """Return the root's OTel status and whether OTel or Langfuse marked it failed."""
+    status = _root_status(root)
+    return status, status == "error" or root.get("level") == "ERROR"
+
+
+def _root_completion_end(observation):
+    """Return a root-owned end only when its own interval is valid."""
+    start = timestamp_ns(observation.get("startTime"))
+    end = timestamp_ns(observation.get("endTime"))
+    if (
+        start is None
+        or end is None
+        or not 0 <= start < 2**64
+        or not 0 <= end < 2**64
+        or end < start
+    ):
+        return None
+    return end
+
+
+def _content_source(topic, span, direction):
+    source = {"topic": topic, "spanId": span["id"], "spanStartNs": str(timestamp_ns(span["startTime"]))}
+    if direction:
+        source["direction"] = direction
+    if revision := span.get("_sourceRowRevision"):
+        source["sourceRevision"] = revision
+    return source
+
+
 class NativeTraceWindow:
     @classmethod
     def from_summary_rows(cls, rows, *, include_previews=False, include_metrics=False):
@@ -249,6 +301,8 @@ class NativeTraceWindow:
         self.traces = [canonical_trace(detail, project_id=project_id, prices=prices) for detail in details]
         self.include_previews = include_previews
         self.prices = prices
+        self.content_matches = {}
+        self.content_sources = {}
         self.fields = dict(FIELDS)
         self.rows = []
         self.observation_values = []
@@ -257,10 +311,15 @@ class NativeTraceWindow:
             attrs = {"attributes." + k: v for k, v in root["attributes"].items()}
             resource = {"resource.attributes." + k: v for k, v in root["resourceAttributes"].items()}
             last_end = max((timestamp_ns(o["endTime"]) for o in trace["observations"] if o["endTime"]), default=None)
+            root_status, root_error_marked = root_status_and_error_marker(root)
+            root_end = _root_completion_end(root)
             row = {**attrs, **resource, "trace_id": trace["id"], "name": trace["name"], "session_id": trace["sessionId"],
                    "start_time_unix_nano": str(timestamp_ns(trace["timestamp"])),
                    "end_time_unix_nano": str(last_end) if last_end is not None else None,
                    "status_code": _status(root), "span_count": len(trace["observations"]),
+                   "root_status": root_status,
+                   "root_end_time_unix_nano": str(root_end) if root_end is not None else None,
+                   "root_error_marked": root_error_marked,
                    "duration_ms": trace["latency"] * 1000 if trace["latency"] is not None else None,
                    "environment": trace["environment"], "environmentSource": trace["environmentSource"],
                    "reportedUsage": trace["reportedUsage"], "coverage": trace["coverage"],
@@ -357,8 +416,9 @@ class NativeTraceWindow:
             return json.dumps(value, sort_keys=True, ensure_ascii=False)
         return str(value)
 
-    def _filtered(self, params):
+    def _filtered(self, params, *, allow_media=True):
         validate_params(params)
+        content = parse_content_filter(params)
         search = params.get("searchType", params.get("search_type", "traceId"))
         search_column = {"traceId": "trace_id", "input": "attributes.gen_ai.input.messages", "output": "attributes.gen_ai.output.messages", "name": "name", "sessionId": "session_id"}.get(search)
         if search_column is None:
@@ -420,13 +480,30 @@ class NativeTraceWindow:
             input_keyword = params.get("input_keyword")
             if input_keyword and str(input_keyword).lower() not in str(row.get("attributes.gen_ai.input.messages") or "").lower():
                 continue
-            if tags and not set(tags).intersection(self.traces[index]["tags"]): continue
+            trace = self.traces[index]
+            if tags and not set(tags).intersection(trace["tags"]): continue
+            if content.active:
+                key = (index, content, allow_media)
+                if key not in self.content_matches:
+                    sources = {}
+                    observed = native_trace_content_types(trace, content, allow_media=allow_media, sources=sources)
+                    types = content.matching_types(observed)
+                    self.content_matches[key] = types
+                    if types:
+                        self.content_sources[key] = sources
+                if self.content_matches[key] is None:
+                    continue
             matches.append(index)
         return matches
 
-    def facets(self, params):
+    def matched_sources(self, index, content, *, allow_media):
+        key = (index, content, allow_media)
+        return [_content_source(topic, *self.content_sources[key][topic])
+                for topic in self.content_matches[key]]
+
+    def facets(self, params, *, allow_media=True):
         counts = {key: defaultdict(int) for key in ("env", "scene", "username", "tags")}
-        for index in self._filtered(params):
+        for index in self._filtered(params, allow_media=allow_media):
             for name, field in (("env", "environment"), ("scene", "resource.attributes.ant.agent.scene"), ("username", "userId")):
                 values = [self.rows[index][field]] if field in TRACE_FIELDS else self.observation_values[index].get(field, [])
                 for value in {str(v) for v in values if v not in (None, "")}:
@@ -435,8 +512,8 @@ class NativeTraceWindow:
                 counts["tags"][value] += 1
         return {name: [{"value": value, "count": count} for value, count in sorted(values.items())] for name, values in counts.items()}
 
-    def list(self, params):
-        indices = self._filtered(params)
+    def list(self, params, *, allow_media=True):
+        indices = self._filtered(params, allow_media=allow_media)
         order = params.get("orderBy", params.get("order_by", "start_time_unix_nano.desc"))
         if not isinstance(order, str): error("orderBy must be a string")
         descending = order.startswith("-") or order.endswith(".desc")
@@ -470,8 +547,21 @@ class NativeTraceWindow:
         if fields:
             rows = [{**{field: row.get(field) for field in fields},
                      **({"ioPreview": row["ioPreview"]} if self.include_previews else {})} for row in rows]
+        content = parse_content_filter(params)
+        content_meta = {}
+        if content.active:
+            rows = [
+                {**row, "matchedContentTypes": self.content_matches[(index, content, allow_media)]}
+                for index, row in zip(selected, rows, strict=True)
+            ]
+            if selected:
+                content_meta["matchedContentSources"] = {
+                    self.rows[index]["trace_id"]: self.matched_sources(index, content, allow_media=allow_media)
+                    for index in selected
+                }
         return {"data": rows, "meta": {"page": page, "limit": limit, "totalItems": len(indices), "totalPages": math.ceil(len(indices) / limit), "complete": True,
                                        "environmentSemantics": ENVIRONMENT_SEMANTICS, "environmentFacetsComplete": True,
+                                       **content_meta,
                                        **({"ioPreviewComplete": True} if self.include_previews else {})}}
 
     def metrics(self, params):
@@ -517,6 +607,7 @@ class NativeTraceWindow:
                 "timeseries": [{"timestamp": iso_timestamp(start), "usage": aggregate_usage(items, prices=self.prices, context=observations), "callCount": len(items)} for start, items in sorted(buckets.items())],
                 "groups": [{"dimension": group_by, "value": key, "usage": aggregate_usage(items, prices=self.prices, context=observations), "callCount": len(items)} for key, items in sorted(grouped.items(), key=lambda pair: str(pair[0] or ""))],
                 "coverage": usage_coverage(observations),
-                "latencyMs": {"mean": sum(latencies) / len(latencies) if latencies else None,
+                "latencyMs": {"count": len(latencies),
+                              "mean": sum(latencies) / len(latencies) if latencies else None,
                               "p95": latencies[max(0, math.ceil(len(latencies) * .95) - 1)] if latencies else None}}
         return result if include_cost else {**without_costs(result), "costsIncluded": False}

@@ -13,7 +13,10 @@ import { useTranslation } from "react-i18next"
 
 import { useSpace } from "@/contexts/SpaceContext"
 import { AuthStatusScreen } from "@/components/layout/AuthStatusScreen"
-import { getSpaceAgents } from "@/agents/lib/observabilityV2Api"
+import {
+  getSpaceAgents,
+  type V2SpaceAgentsResponse,
+} from "@/agents/lib/observabilityV2Api"
 import {
   getAgentProductFromDashboardPath,
   getAgentProductFromSearch,
@@ -73,6 +76,7 @@ type AgentContextState = {
 type AgentRefreshOptions = {
   silent?: boolean
   signal?: AbortSignal
+  inventory?: V2SpaceAgentsResponse
 }
 
 const AgentContext = createContext<AgentContextState | undefined>(undefined)
@@ -157,7 +161,7 @@ function findAgentByUuid(agents: Agent[], uuid: string): Agent | null {
   return agents.find((agent) => agent.uuid === uuid) ?? null
 }
 
-function isServiceIdentityAgent(
+export function isServiceIdentityAgent(
   agent: Agent,
   agentTypes: AgentType[]
 ): boolean {
@@ -184,7 +188,7 @@ function findDefaultAgent(
 
 export function AgentProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
-  const { currentSpace } = useSpace()
+  const { currentSpace, refreshSpaces } = useSpace()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const [agents, setAgents] = useState<Agent[]>([])
@@ -245,7 +249,8 @@ export function AgentProvider({ children }: { children: ReactNode }) {
       const isSpaceSwitch = loadedSpace !== null && loadedSpace !== spaceId
 
       try {
-        const v2Data = await getSpaceAgents(spaceId, options?.signal)
+        const v2Data =
+          options?.inventory ?? (await getSpaceAgents(spaceId, options?.signal))
         if (!canPublish()) return
         const items: Agent[] = v2Data.agents.map((a) => ({
           id: a.id,
@@ -397,7 +402,13 @@ export function AgentProvider({ children }: { children: ReactNode }) {
           setAgentTypes([])
           setCurrentAgent(null)
           setLoadedSpaceId(spaceId)
-          setError("appState.agentsFailed")
+          const errorCode = (err as { code?: number | string } | null)?.code
+          if (String(errorCode) === "3001") {
+            setError("appState.spaceUnavailable")
+            void refreshSpaces()
+          } else {
+            setError("appState.agentsFailed")
+          }
         }
         console.error("Failed to fetch agents:", err)
       } finally {
@@ -407,7 +418,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [spaceId]
+    [spaceId, refreshSpaces]
   )
 
   useEffect(() => {

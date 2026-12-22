@@ -67,6 +67,7 @@ import {
 import { isUserSharedSpace } from "../resourceScopes"
 
 const ALL_VALUE = "__all__"
+const NON_PASSING_VERDICTS: DiagnosisVerdict[] = ["bad", "failed"]
 const PAGE_SIZES = [10, 20, 50, 100]
 
 type SortField = "traceTime" | "detectedAt"
@@ -150,8 +151,16 @@ export function BadCaseListView({
   const statusFilter = searchParams.get("status") ?? ALL_VALUE
   const effectiveVerdictFilter =
     statusFilter === "pending" ? "bad" : verdictFilter
-  const verdictParam: DiagnosisVerdict | undefined =
-    effectiveVerdictFilter === ALL_VALUE ? undefined : effectiveVerdictFilter
+  // Keep All selected. Confirmed and False Positive include execution failures,
+  // while passes reuse these API statuses for Confirmed Pass and False Negative.
+  const isFinalReview =
+    statusFilter === "confirmed" || statusFilter === "falsePositive"
+  const verdictParam =
+    effectiveVerdictFilter !== ALL_VALUE
+      ? effectiveVerdictFilter
+      : isFinalReview
+        ? NON_PASSING_VERDICTS
+        : undefined
   const jobFilterParam = searchParams.get("job")
   const selectedJobUuid = taskUuid
     ? jobUuid
@@ -216,8 +225,10 @@ export function BadCaseListView({
       : 10
   const sortBy =
     sortField === "traceTime" ? "target_created_at" : "diagnosed_at"
-  // A selected Task owns the complete batch, including older source Traces.
-  const recordTimeRange = taskUuid ? undefined : timeRange
+  // A selected Task or one-shot trace_run owns its complete batch, including older source Traces.
+  const effectiveTaskUuid =
+    taskUuid || selectedJob?.trace_run?.task_uuid || undefined
+  const recordTimeRange = effectiveTaskUuid ? undefined : timeRange
 
   const recordsQuery = useQuery({
     queryKey: [
@@ -227,7 +238,7 @@ export function BadCaseListView({
       agentUuid,
       queryJobUuids,
       ownerIdParam,
-      taskUuid,
+      effectiveTaskUuid,
       recordTimeRange?.start_time,
       recordTimeRange?.end_time,
       verdictParam,
@@ -248,7 +259,7 @@ export function BadCaseListView({
         {
           job_uuid: queryJobUuids,
           owner_id: ownerIdParam,
-          task_uuid: taskUuid,
+          task_uuid: effectiveTaskUuid,
           start_time: recordTimeRange?.start_time,
           end_time: recordTimeRange?.end_time,
           verdict: verdictParam,
@@ -286,15 +297,19 @@ export function BadCaseListView({
       spaceId,
       user?.user_uuid,
       selectedJobUuid,
-      taskUuid,
+      effectiveTaskUuid,
       refreshTick,
     ],
     queryFn: async () =>
-      taskUuid
-        ? getTask(spaceId, taskUuid)
+      effectiveTaskUuid
+        ? getTask(spaceId, effectiveTaskUuid)
         : (await listTasks(spaceId, { job_uuid: selectedJobUuid!, limit: 1 }))
             .items[0],
-    enabled: !!spaceId && !!selectedJobUuid && !!user?.user_uuid,
+    enabled:
+      !!spaceId &&
+      !!selectedJobUuid &&
+      !!user?.user_uuid &&
+      (!!taskUuid || queriedJobScopesResolved),
     retry: false,
   })
   const allRecords = useMemo(
@@ -351,6 +366,15 @@ export function BadCaseListView({
     const next = new URLSearchParams(searchParams)
     if (value === ALL_VALUE) {
       next.delete(key)
+    } else if (
+      key === "status" &&
+      (value === "confirmedGood" || value === "falseNegative")
+    ) {
+      next.set("verdict", "good")
+      next.set(
+        "status",
+        value === "confirmedGood" ? "confirmed" : "falsePositive"
+      )
     } else {
       next.set(key, value)
       if (key === "status" && value === "pending") {
@@ -452,6 +476,28 @@ export function BadCaseListView({
     (!!selectedDatasetUuid && datasetQuery.isLoading) ||
     (includesUserSharedJob && userLoading && !ownerIdParam)
 
+  // Mounting JobSelector on a failed read would retry the same query on mount.
+  if (jobsQuery.isError) {
+    return (
+      <BadCaseQueryError
+        message={t("diagnose.badcase.jobsLoadFailed")}
+        onRetry={() => void jobsQuery.refetch()}
+      />
+    )
+  }
+
+  // A cold retry can pause offline without an error or a loading state.
+  if (jobsQuery.isPending && jobsQuery.isPaused) {
+    return (
+      <div
+        role="status"
+        className="px-4 py-16 text-center text-sm text-muted-foreground"
+      >
+        {t("diagnose.badcase.jobsWaitingForNetwork")}
+      </div>
+    )
+  }
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
@@ -463,7 +509,7 @@ export function BadCaseListView({
 
   return (
     <Card className="overflow-hidden">
-      {taskUuid ? (
+      {effectiveTaskUuid ? (
         <p className="border-b px-4 py-3 text-xs text-muted-foreground">
           {t("diagnose.badcase.fixedTaskScope")}
         </p>
@@ -589,11 +635,29 @@ export function BadCaseListView({
                 {t("diagnose.badcase.statusCannotJudge")}
               </SelectItem>
               <SelectItem value="confirmed">
-                {t("diagnose.badcase.statusConfirmed")}
+                {t(
+                  effectiveVerdictFilter === "good"
+                    ? "diagnose.badcase.statusConfirmedGood"
+                    : "diagnose.badcase.statusConfirmed"
+                )}
               </SelectItem>
               <SelectItem value="falsePositive">
-                {t("diagnose.badcase.statusFalsePositive")}
+                {t(
+                  effectiveVerdictFilter === "good"
+                    ? "diagnose.badcase.statusFalseNegative"
+                    : "diagnose.badcase.statusFalsePositive"
+                )}
               </SelectItem>
+              {effectiveVerdictFilter === ALL_VALUE && (
+                <>
+                  <SelectItem value="confirmedGood">
+                    {t("diagnose.badcase.statusConfirmedGood")}
+                  </SelectItem>
+                  <SelectItem value="falseNegative">
+                    {t("diagnose.badcase.statusFalseNegative")}
+                  </SelectItem>
+                </>
+              )}
             </SelectContent>
           </Select>
 
@@ -638,7 +702,10 @@ export function BadCaseListView({
             </Button>
           </div>
         ) : recordsQuery.isError ? (
-          <BadCaseQueryError onRetry={() => void recordsQuery.refetch()} />
+          <BadCaseQueryError
+            message={t("diagnose.badcase.loadFailed")}
+            onRetry={() => void recordsQuery.refetch()}
+          />
         ) : isEmpty ? (
           <BadCaseEmptyState
             hasAnyFilter={hasAnyFilter}
@@ -732,15 +799,22 @@ export function BadCaseListView({
   )
 }
 
-function BadCaseQueryError({ onRetry }: { onRetry: () => void }) {
+function BadCaseQueryError({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry: () => void
+}) {
   const { t } = useTranslation()
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center gap-3 py-16 text-center"
+    >
       <CircleAlert className="size-7 text-destructive" />
-      <p className="text-sm text-muted-foreground">
-        {t("diagnose.badcase.loadFailed")}
-      </p>
+      <p className="text-sm text-muted-foreground">{message}</p>
       <Button variant="outline" size="sm" onClick={onRetry}>
         {t("common.retry")}
       </Button>
@@ -932,10 +1006,7 @@ function BadCaseRow({
         </td>
       ) : null}
       <td className="px-3 py-3 align-top whitespace-nowrap">
-        <BadCaseStatusBadge
-          status={item.reviewStatus}
-          tone={item.verdict === "good" ? "noAction" : "review"}
-        />
+        <BadCaseStatusBadge status={item.reviewStatus} verdict={item.verdict} />
       </td>
       <td className="px-3 py-3 align-top text-xs whitespace-nowrap text-muted-foreground">
         {item.diagnoserName}

@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import io
+import re
 import tempfile
 from contextvars import copy_context
 from dataclasses import replace
@@ -14,6 +15,7 @@ import requests
 from apps.core.services.model_pricing import get_space_model_prices
 
 from apps.core.metrics import external_call_timer
+from apps.core.trace_query.rate_limit import upstream_rate_limit_error
 from apps.core.trace_query.memory_budget import (
     admit_query,
     consume_bytes,
@@ -28,7 +30,16 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
-from apps.core.trace_query.semantics.observations import io_attribute
+from apps.core.trace_query.semantics.observations import (
+    _pilot_has_envelope,
+    _value_state,
+    io_attribute,
+    observation_source,
+    project_observation,
+    pilot_terminal_text,
+    span_resource,
+    trace_output_state,
+)
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
@@ -49,51 +60,6 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
-
-
-_CANCEL_EXCEPTION_TYPES = {
-    "cancellederror", "cancelederror",
-    "cancellationexception", "operationcanceledexception", "taskcanceledexception",
-    "aborterror", "messageabortederror",
-}
-_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
-_LEGACY_CANCEL_MESSAGES = {
-    "cancelled", "cancelled by user",
-    "request cancelled", "request cancelled by user", "request was cancelled",
-    "operation cancelled", "operation cancelled by user", "operation was cancelled",
-    "turn cancelled", "turn cancelled by user", "turn aborted or cancelled",
-}
-
-
-def _value_state(value):
-    return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
-
-
-def _output_state(value, observation):
-    if observation is None:
-        return _value_state(value)
-
-    status = observation["otelStatus"]
-    if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
-        error_type = observation["attributes"].get("error.type")
-        if isinstance(error_type, str) and error_type.strip():
-            # OTel error.type may contain a qualified exception name.
-            cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
-        else:
-            # Relay can report just the class, and Langfuse streaming can append
-            # its message. Check the exact leading class without reading the message as evidence.
-            message = str(status.get("message", "")).strip().casefold()
-            exception, separator, detail = message.partition(":")
-            legacy_message = " ".join(message.rstrip(".").split())
-            cancelled = (
-                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
-                or legacy_message in _CANCEL_ERROR_TYPES
-                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
-            )
-        if cancelled:
-            return "cancelled"
-
-    return "unfinished" if not observation["endTime"] else _value_state(value)
 
 
 def _detail_user_id(value):
@@ -142,6 +108,327 @@ def _span_source_revision(span):
     return revision if isinstance(revision, str) and revision.strip() else None
 
 
+def _reconciled_pilot_tool_status(outline_span, span):
+    """Allow a late OK/ERROR tool outcome on a verified Pilot tool row.
+
+    The outline keeps the stored status, while the data plane can resolve the
+    final outcome from the uniquely matched Pilot evidence on a direct read.
+    Everything else must match, including the storage revision.
+    """
+    _, attributes = observation_source(span)
+    resource = span_resource(span)
+    if (
+        resource.get("service.namespace") != "loongsuite-pilot"
+        or attributes.get("gen_ai.operation.name") != "execute_tool"
+        or not attributes.get("gen_ai.tool.call.id")
+    ):
+        return None
+    outline_status = (outline_span.get("status") or {}).get("code")
+    direct_status = (span.get("status") or {}).get("code")
+    if outline_status != "UNSET" or direct_status not in ("OK", "ERROR"):
+        return None
+    return direct_status
+
+
+_PREVIEW_BATCH_LIMIT = 24
+_PREVIEW_TEXT_LIMIT = 16384
+
+
+def _pilot_direct_agent_span(span):
+    attributes = span.get("attributes") or {}
+    if str(attributes.get("agentic.tool.type") or "").strip().lower() == "subagent":
+        return False
+    if any(str(key).startswith("agentic.subagent.") for key in attributes):
+        return False
+    name = span.get("name") if isinstance(span.get("name"), str) else ""
+    return (
+        attributes.get("gen_ai.span.kind") in ("AGENT", "CHAIN")
+        or attributes.get("gen_ai.operation.name") == "invoke_agent"
+        or name.startswith("invoke_agent ")
+    )
+
+
+def _preview_is_tool_span(attributes):
+    kind = str(attributes.get("gen_ai.span.kind") or "").upper()
+    return (
+        attributes.get("gen_ai.operation.name") == "execute_tool"
+        or kind in ("TOOL", "MCP")
+        or str(attributes.get("agentic.tool.type") or "").lower() in ("mcp", "skill")
+    )
+
+
+def _preview_is_mcp(attributes):
+    if str(attributes.get("agentic.tool.type") or "").strip().lower() == "mcp":
+        return True
+    if str(attributes.get("gen_ai.span.kind") or "").upper() == "MCP":
+        return True
+    for key in (
+        "agentic.tool.raw_name",
+        "gen_ai.tool.name",
+        "gen_ai.tool.call.name",
+        "gen_ai.tool.namespace",
+    ):
+        value = attributes.get(key)
+        if isinstance(value, str) and value.startswith("mcp__"):
+            return True
+    return any(
+        isinstance(attributes.get(key), str) and attributes[key].strip()
+        for key in ("mcp.server_id", "mcp.server_name", "gen_ai.mcp.server.name", "mcp.server.name")
+    )
+
+
+def _preview_is_skill(attributes):
+    if str(attributes.get("agentic.tool.type") or "").strip().lower() == "skill":
+        return True
+    if any(
+        isinstance(attributes.get(key), str) and attributes[key].strip()
+        for key in ("gen_ai.skill.name", "agentic.skill.name")
+    ):
+        return True
+    tool = str(
+        attributes.get("gen_ai.tool.name")
+        or attributes.get("agentic.tool.raw_name")
+        or ""
+    ).lower()
+    return tool in ("load_skill", "skill", "read_skill")
+
+
+def _preview_is_failed(span, attributes):
+    status = span.get("status") if isinstance(span.get("status"), dict) else {}
+    if str(status.get("code") or "").upper() in ("2", "ERROR", "STATUS_CODE_ERROR"):
+        return True
+    if str(attributes.get("pilot.tool.outcome") or "").lower() in ("error", "cancelled", "blocked"):
+        return True
+    return bool(attributes.get("error.type") or attributes.get("gen_ai.tool.call.error"))
+
+
+def _preview_evidence_ids(spans):
+    entries = []
+    tools = []
+    agent_fallback = []
+    for span in spans:
+        if span.get("contentUnavailableReason"):
+            continue
+        attributes = span.get("attributes") or {}
+        if attributes.get("gen_ai.span.kind") == "ENTRY":
+            entries.append(span)
+        elif _preview_is_tool_span(attributes):
+            tools.append(span)
+    if not entries or len(entries) > _PREVIEW_BATCH_LIMIT:
+        return []
+    for entry in entries:
+        if _preview_reply(_preview_messages(entry.get("attributes", {}).get("gen_ai.output.messages"))) is not None:
+            continue
+        if _pilot_has_envelope(
+            (entry.get("attributes") or {}).get("gen_ai.output.messages")
+        ):
+            continue
+        children = [
+            span for span in spans
+            if span.get("parent_span_id") == entry["span_id"]
+            and _pilot_direct_agent_span(span)
+        ]
+        if len(children) == 1:
+            agent_fallback.append(children[0])
+    candidates = list(entries) + agent_fallback
+    if len(candidates) + len(tools) <= _PREVIEW_BATCH_LIMIT:
+        candidates += tools
+    else:
+        seen = {span["span_id"] for span in candidates}
+        for priority in (
+            lambda span: _preview_is_mcp(span.get("attributes") or {}),
+            lambda span: _preview_is_skill(span.get("attributes") or {}),
+            lambda span: _preview_is_failed(span, span.get("attributes") or {}),
+        ):
+            for span in tools:
+                if len(candidates) >= _PREVIEW_BATCH_LIMIT:
+                    break
+                if span["span_id"] in seen or not priority(span):
+                    continue
+                candidates.append(span)
+                seen.add(span["span_id"])
+        for span in tools:
+            if len(candidates) >= _PREVIEW_BATCH_LIMIT:
+                break
+            if span["span_id"] in seen:
+                continue
+            candidates.append(span)
+            seen.add(span["span_id"])
+    candidates = candidates[:_PREVIEW_BATCH_LIMIT]
+    if not all(_span_source_revision(span) for span in candidates):
+        return []
+    return [span["span_id"] for span in candidates]
+
+
+def _preview_messages(value):
+    if isinstance(value, str) and len(value) <= 65536:
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return []
+    return value if isinstance(value, list) else []
+
+
+def _preview_reply(messages):
+    return pilot_terminal_text(messages, "assistant")
+
+
+def _preview_evidence(span):
+    from apps.core.trace_query.semantics.skill_recognition import project_preview_skill
+
+    fields = {}
+    projected = {
+        **{key: span[key] for key in (
+            "trace_id", "span_id", "parent_span_id",
+            "source_row_revision", "contentUnavailableReason",
+        ) if key in span},
+        "attributes": fields,
+    }
+    source_resource = span_resource(span)
+    resource = {
+        key: source_resource[key]
+        for key in (
+            "service.namespace",
+            "aivision.agent.product",
+            "ant.agent.product",
+            "gen_ai.agent.type",
+        )
+        if isinstance(source_resource.get(key), str) and source_resource[key]
+    }
+    if resource:
+        projected["resource"] = resource
+    events = span.get("events")
+    if isinstance(events, list):
+        relevant_events = [
+            event for event in events
+            if isinstance(event, dict)
+            and (
+                event.get("name") in ("compaction", "compaction.attempt")
+                or any(
+                    str(key).startswith("nemo_relay.mark.")
+                    for key in (event.get("attributes") or {})
+                )
+            )
+        ]
+        if relevant_events and len(json.dumps(relevant_events, ensure_ascii=False)) <= 16384:
+            projected["events"] = relevant_events
+    attributes = span.get("attributes") or {}
+    if _preview_is_tool_span(attributes):
+        status = span.get("status") or {}
+        if status.get("code") in ("OK", "ERROR"):
+            projected["status"] = {"code": status["code"]}
+        for key in (
+            "agentic.tool.name",
+            "pilot.tool.outcome",
+            "gen_ai.tool.name",
+            "gen_ai.skill.name",
+            "agentic.tool.type",
+            "agentic.skill.name",
+            "gen_ai.mcp.server.name",
+            "mcp.server.name",
+            "gen_ai.operation.name",
+            "gen_ai.span.kind",
+            "mcp.server_id",
+            "mcp.tool_name",
+            "gen_ai.tool.namespace",
+            "agentic.tool.raw_name",
+            "gen_ai.tool.call.id",
+            "pilot.mcp.source",
+            "error.type",
+        ):
+            value = attributes.get(key)
+            if isinstance(value, str) and len(value) <= 512:
+                fields[key] = value
+        if skill := project_preview_skill(span):
+            projected["previewSkill"] = skill
+    elif attributes.get("gen_ai.span.kind") == "ENTRY":
+        reply = _preview_reply(_preview_messages(attributes.get("gen_ai.output.messages")))
+        if reply and len(json.dumps(reply)) <= _PREVIEW_TEXT_LIMIT:
+            fields["gen_ai.output.messages"] = [{"role": "assistant", "content": reply}]
+        if messages := _preview_messages(attributes.get("gen_ai.input.messages")):
+            users = [
+                {key: message[key] for key in ("role", "content", "parts") if key in message}
+                for message in messages if isinstance(message, dict) and message.get("role") == "user"
+            ]
+            if users and len(json.dumps(users)) <= _PREVIEW_TEXT_LIMIT:
+                fields["gen_ai.input.messages"] = users
+    elif _pilot_direct_agent_span(span):
+        # The bounded fallback to the unique direct agent. Its terminal reply
+        # stays absent when the ENTRY itself recorded one, so it never wins.
+        reply = _preview_reply(_preview_messages(attributes.get("gen_ai.output.messages")))
+        if reply and len(json.dumps(reply)) <= _PREVIEW_TEXT_LIMIT:
+            fields["gen_ai.output.messages"] = [{"role": "assistant", "content": reply}]
+    return projected
+
+
+def _preview_output_semantics(spans):
+    """Carry the confirmed Pilot terminal reply into outline preview evidence."""
+    entries = [
+        span for span in spans
+        if not span.get("contentUnavailableReason")
+        and observation_source(span)[1].get("gen_ai.span.kind") == "ENTRY"
+    ]
+    if len(entries) != 1:
+        return None
+    root_span = entries[0]
+    root_resource = span_resource(root_span)
+    if (
+        root_span.get("name") != "enter_ai_application_system"
+        or root_resource.get("service.namespace") != "loongsuite-pilot"
+    ):
+        return None
+    if any("langfuse.trace.output" in observation_source(span)[1] for span in spans):
+        return None
+    try:
+        root = project_observation(root_span, project_id="")
+    except ValueError:
+        return None
+    text = pilot_terminal_text(root["output"], "assistant")
+    source = root
+    if text is not None and len(json.dumps(text)) > _PREVIEW_TEXT_LIMIT:
+        return None
+    if text is None and _pilot_has_envelope(root["output"]):
+        return {
+            "output": None,
+            "outputState": trace_output_state(None, root),
+            "ioSources": {"output": None},
+        }
+    if text is None and trace_output_state(None, root) == "cancelled":
+        return {
+            "output": None,
+            "outputState": "cancelled",
+            "ioSources": {"output": None},
+        }
+    if text is None:
+        agents = []
+        for span in spans:
+            if (
+                span.get("contentUnavailableReason")
+                or span.get("parent_span_id") != root["id"]
+            ):
+                continue
+            _, attributes = observation_source(span)
+            if _pilot_direct_agent_span({**span, "attributes": attributes}):
+                agents.append(span)
+        if len(agents) != 1:
+            return None
+        try:
+            agent = project_observation(agents[0], project_id="")
+        except ValueError:
+            return None
+        text = pilot_terminal_text(agent["output"], "assistant")
+        if text is None or len(json.dumps(text)) > _PREVIEW_TEXT_LIMIT:
+            return None
+        source = agent
+    return {
+        "output": text,
+        "outputState": trace_output_state(text, root),
+        "ioSources": {
+            "output": {"spanId": source["id"], "rule": "pilot_assistant_message"},
+        },
+    }
+
+
 class _SigNozClient:
     def __init__(self, config: dict[str, Any]) -> None:
         endpoint = config.get("endpoint") or config.get("signoz_endpoint")
@@ -163,14 +450,16 @@ class _SigNozClient:
         return headers
 
     @staticmethod
-    def _decode(response: requests.Response) -> dict[str, Any]:
+    def _decode(response: requests.Response, *, bounded_content=False) -> dict[str, Any]:
         limit = positive_setting("AIVISION_TRACE_RESPONSE_MAX_BYTES", 32 * 1024 * 1024)
         try:
             if response.status_code == 404:
                 raise TraceQueryServiceError("Telemetry record not found", 3019)
-            if response.status_code in (413, 429):
-                code = 3036 if response.status_code == 413 else 3037
-                raise TraceQueryServiceError("Trace query exceeds capacity; narrow the time range/page size or retry shortly", code)
+            if response.status_code == 413:
+                raise TraceQueryServiceError("Trace query exceeds capacity; narrow the time range/page size or retry shortly", 3036)
+            busy = upstream_rate_limit_error(response)
+            if busy is not None:
+                raise busy
             if response.status_code == 400:
                 # Older SigNoz uses invalid_input/400 for bounded recovery.
                 # Inspect only a small error body; never turn arbitrary 400s
@@ -184,6 +473,13 @@ class _SigNozClient:
                     error = json.loads(error_body).get("error", {}) if len(error_body) <= 8192 else {}
                 except (ValueError, AttributeError, RecursionError):
                     error = {}
+                # Older stores ignore bounded_content and fail in the generic
+                # row reader. Only a list's exact body read may recover this way.
+                if (bounded_content and isinstance(error, dict) and error.get("code") == "invalid_input"
+                        and isinstance(error.get("message"), str)
+                        and re.fullmatch(r"query exceeds the [1-9][0-9]* row result limit; narrow the time range or filters",
+                                         error["message"])):
+                    raise TraceQueryServiceError("Trace exceeds the content-filter Span limit", 3036)
                 if (isinstance(error, dict) and error.get("code") == "invalid_input"
                         and isinstance(error.get("message"), str)
                         and error["message"].startswith("complete recovery window exceeds ")):
@@ -244,7 +540,7 @@ class _SigNozClient:
                 timeout=30,
                 stream=True,
             )
-            return self._decode(response)
+            return self._decode(response, bounded_content=(params or {}).get("bounded_content") == "1")
 
     def session_recovery(self, *, params):
         from .session_recovery import (
@@ -279,14 +575,21 @@ class _SigNozClient:
             # The normal API middleware defaults to 60 seconds. Use its existing
             # seconds-valued override only for the bounded maintenance action.
             request_headers["timeout"] = "240"
+        body = {"json": payload}
+        if path == "/api/v1/ai-vision/traces/read-model/list-publish":
+            # Go retains the raw JSON of each published row. Default ASCII
+            # escapes would inflate multilingual previews beyond the byte check.
+            request_headers["Content-Type"] = "application/json"
+            body = {"data": json.dumps(payload, ensure_ascii=False, allow_nan=False,
+                                       separators=(",", ":")).encode("utf-8")}
         admit_query()
         with external_call_timer("signoz", path):
             response = requests.post(
                 f"{self.endpoint}{path}",
-                json=payload,
                 headers=request_headers,
                 timeout=timeout,
                 stream=True,
+                **body,
             )
             return self._decode(response)
 
@@ -579,28 +882,62 @@ class SignozTraceProvider:
         from .pagination import query_trace_page
         return query_trace_page(self, query)
 
+    def _exact_content_result(self, query, *, facets_only, allow_preparation):
+        from .content_trace import query_content_window
+
+        try:
+            scoped_window = query_content_window(self, query, facets_only=facets_only, bounded_content=allow_preparation)
+            if scoped_window is None:
+                return None
+            render = self._facet_window if facets_only else self._list_trace_window
+            return render(query, *scoped_window)
+        except TraceQueryServiceError as exc:
+            # A single body or media scan can exceed its limit. Release the
+            # detail before trying the same scoped predicate against summaries.
+            if exc.code != 3036 or not allow_preparation or request_byte_budget_exhausted():
+                raise
+            return None
+
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import query_read_model
+        from ..content import parse_content_filter
+        from ..native_query import (
+            SESSION_MEMBERS_PURPOSE,
+            normalized_agent_params,
+            validate_params,
+        )
         from .query_control import query_mode
+        from .read_model import query_read_model
+
         mode = query_mode()
-        from ..native_query import SESSION_MEMBERS_PURPOSE, normalized_agent_params, validate_params
-        frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
+        frozen = replace(query, query_params=normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
+        from .list_preparation import ordinary_list, query_prepared_list, summary_params
+        bounded = ordinary_list(frozen.query_params)
+        if mode != "raw" and bounded:
+            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        if parse_content_filter(frozen.query_params).active:
+            exact = self._exact_content_result(frozen, facets_only=False, allow_preparation=mode != "raw" and bounded)
+            if exact is not None:
+                return exact
         if mode == "raw":
             return self._query_traces_legacy(frozen)
         try:
-            candidate, diagnostic = query_read_model(self, frozen)
+            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
         except TraceQueryServiceError as exc:
             if (
                 exc.code != 3036
                 or request_byte_budget_exhausted()
-                or frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE
+                or (not bounded and frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE)
             ):
                 raise
             candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
+        if bounded:
+            result = query_prepared_list(self, frozen)
+            result['meta']['readModel'] = {'mode': mode, **diagnostic}
+            return result
         result = self._query_traces_legacy(frozen)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
@@ -641,7 +978,11 @@ class SignozTraceProvider:
             window, meta = self._window(query, _snapshot=False)
         else:
             window, meta = snapshot
-        result = window.list(query.query_params)
+        return self._list_trace_window(query, window, meta)
+
+    @staticmethod
+    def _list_trace_window(query, window, meta):
+        result = window.list(query.query_params, allow_media=query.allow_sensitive_media)
         result["meta"].update({k: v for k, v in meta.items() if k != "totalItems"})
         result["meta"]["filters"] = query.get_param("filters", [])
         result["meta"]["agent_uuid"] = query.agent_uuid
@@ -649,11 +990,14 @@ class SignozTraceProvider:
         result["meta"].setdefault("queryMode", "compatibility_scan")
         from apps.core.trace_query.native_query import USER_IDENTITY_SEMANTICS
         result["meta"].update(userIdentityFacetsComplete=True, userIdentitySemantics=USER_IDENTITY_SEMANTICS)
-        result["facets"] = window.facets(query.query_params)
+        result["facets"] = window.facets(query.query_params, allow_media=query.allow_sensitive_media)
         return result
 
     def query_metrics(self, query: BaseTraceQuery) -> dict[str, Any]:
+        from ..content import parse_content_filter
         from .statistics_aggregate import query_metrics_aggregate
+        if parse_content_filter(query.query_params).active:
+            raise TraceQueryServiceError("Trace content filters apply to trace lists and facets", 3027)
         aggregate = query_metrics_aggregate(self, query)
         if aggregate is not None:
             result = aggregate['metrics']
@@ -665,29 +1009,45 @@ class SignozTraceProvider:
                 "agent_uuid": query.agent_uuid, "agent_product": query.agent_product}}
 
     def list_facets(self, query: TraceListQuery) -> dict[str, Any]:
+        from .list_preparation import ordinary_list, query_prepared_list
         from .read_model import facet_result, query_read_model
         from .query_control import query_mode
         mode = query_mode()
-        frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        frozen = replace(query, query_params=self._freeze_window_params(query))
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        witness = TraceListQuery(query.space, query.user,
-            {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
-        candidate, diagnostic = query_read_model(self, witness)
+        bounded = ordinary_list(frozen.query_params)
+        exact = self._exact_content_result(frozen, facets_only=True, allow_preparation=bounded)
+        if exact is not None:
+            return exact
+        witness = replace(frozen, query_params={
+            **frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
+        try:
+            candidate, diagnostic = query_read_model(self, witness, bounded_summary=True)
+        except TraceQueryServiceError as exc:
+            if exc.code != 3036 or not bounded or request_byte_budget_exhausted():
+                raise
+            candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             projected = facet_result(candidate)
             if projected is not None:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        result = facet_result(query_prepared_list(self, witness))
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
-        window, meta = self._window(query)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, query, facets_only=True)
+        window, meta = scoped_window if scoped_window is not None else self._window(query)
+        return self._facet_window(query, window, meta)
+
+    @staticmethod
+    def _facet_window(query, window, meta):
         from apps.core.trace_query.native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
-        return {"data": window.facets(query.query_params), "meta": {
+        return {"data": window.facets(query.query_params, allow_media=query.allow_sensitive_media), "meta": {
             **meta, "supported": True, "environmentSemantics": ENVIRONMENT_SEMANTICS,
             "environmentFacetsComplete": True, "filters": query.get_param("filters", []),
             "userIdentityFacetsComplete": True, "userIdentitySemantics": USER_IDENTITY_SEMANTICS,
@@ -790,7 +1150,14 @@ class SignozTraceProvider:
                               "timeBoundary": "fromInclusiveToExclusive"}
             is_outline = result.get("view") == "outline"
             if is_outline:
-                result["meta"]["fullPreviewAvailable"] = result.pop("fullPreviewAvailable", None) is True
+                # Completeness proves membership only. Keep per-span exclusions
+                # on the tree and never fetch all bodies when one is unavailable.
+                result["meta"]["fullPreviewAvailable"] = (
+                    result.pop("fullPreviewAvailable", None) is True
+                    and not any(span.get("contentUnavailableReason") for span in spans)
+                )
+                if not result["meta"]["fullPreviewAvailable"] and (ids := _preview_evidence_ids(spans)):
+                    result["meta"]["previewEvidenceSpanIds"] = ids
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
             canonical = project_native_trace(result, project_id=str(query.space.uuid), prices=prices)
@@ -800,7 +1167,7 @@ class SignozTraceProvider:
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
             # A complete outline proves span membership, but omits output and
             # error.type. Its status text alone cannot establish cancellation.
-            result["semantics"]["outputState"] = "unknown" if is_outline else _output_state(canonical["output"], root)
+            result["semantics"]["outputState"] = "unknown" if is_outline else trace_output_state(canonical["output"], root)
             result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
@@ -823,15 +1190,7 @@ class SignozTraceProvider:
             return ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
         return result
 
-    @staticmethod
-    def _span_resource(span):
-        resource = span.get("resource") or {}
-        resource = dict(resource.get("attributes", resource))
-        resource.update(span.get("resource_attributes") or {})
-        for key, value in span.items():
-            if key.startswith("resource.attributes."):
-                resource[key[len("resource.attributes."):]] = value
-        return resource
+    _span_resource = staticmethod(span_resource)
 
     @classmethod
     def _verify_scope(cls, query, spans, *, verify_agent=True):
@@ -1020,7 +1379,7 @@ class SignozTraceProvider:
         return {"id": identifier, "input": text(input_value), "output": text(output_value),
                 "inputValue": input_value, "outputValue": output_value,
                 "inputSource": input_source, "outputSource": output_source,
-                "inputState": _value_state(input_value), "outputState": _output_state(output_value, root)}
+                "inputState": _value_state(input_value), "outputState": trace_output_state(output_value, root)}
 
     def _projected_traces(self, query, trace_ids, *, parallel=True):
         """Project distinct traces in request order with one frozen price book."""
@@ -1317,9 +1676,10 @@ class SignozTraceProvider:
         span_ids = list(dict.fromkeys(query.span_ids))
         if not span_ids:
             return {"spans": []}
-        skill_relations = query.get_param("view") == "skill_relations"
-        if skill_relations and (query.get_param("lookup") != "direct" or len(span_ids) > 24):
-            raise TraceQueryServiceError("Skill relations require a direct lookup of at most 24 spans", 3027)
+        projection = query.get_param("view")
+        bounded = projection in ("skill_relations", "preview_evidence")
+        if bounded and (query.get_param("lookup") != "direct" or len(span_ids) > _PREVIEW_BATCH_LIMIT):
+            raise TraceQueryServiceError("Projection requires a direct lookup of at most 24 spans", 3027)
         if query.get_param("lookup") == "direct":
             client, config = self._context(query)
             query = replace(query, query_params=self._freeze_window_params(query))
@@ -1339,24 +1699,56 @@ class SignozTraceProvider:
                     raise TraceQueryServiceError("filters must be an array", 3027)
                 payload["filters"] = filters
             path = "/api/v1/ai-vision/spans/batch"
-            if skill_relations or query.get_param("media_view") == "1":
+            if bounded or query.get_param("media_view") == "1":
                 path += "?media_view=1"
-            result = client.post(path, payload={
-                **payload, "trace_id": query.trace_id, "span_ids": span_ids,
-            })
-            spans = result.get("spans")
-            if not isinstance(spans, list) or any(
-                not isinstance(span, dict) or span.get("trace_id") != query.trace_id
-                or span.get("span_id") not in span_ids for span in spans
-            ):
-                raise TraceQueryServiceError("Invalid span batch response", 3035)
-            self._verify_scope(query, spans)
-            if skill_relations:
-                if len({span["span_id"] for span in spans}) != len(spans):
-                    raise TraceQueryServiceError("Duplicate Skill relation span IDs", 3035)
-                from apps.core.trace_query.semantics.skill_recognition import project_hermes_skill_relation
+            def read_batch(ids):
+                try:
+                    result = client.post(path, payload={
+                        **payload, "trace_id": query.trace_id, "span_ids": ids,
+                    })
+                except TraceQueryServiceError as exc:
+                    if exc.code != 3036:
+                        raise
+                    if len(ids) == 1:
+                        return [{
+                            "trace_id": query.trace_id,
+                            "span_id": ids[0],
+                            "contentUnavailableReason": "span_payload_limit",
+                        }]
+                    middle = len(ids) // 2
+                    return read_batch(ids[:middle]) + read_batch(ids[middle:])
+                batch_spans = result.get("spans")
+                if not isinstance(batch_spans, list) or any(
+                    not isinstance(span, dict) or span.get("trace_id") != query.trace_id
+                    or span.get("span_id") not in ids for span in batch_spans
+                ):
+                    raise TraceQueryServiceError("Invalid span batch response", 3035)
+                self._verify_scope(
+                    query,
+                    [span for span in batch_spans if not span.get("contentUnavailableReason")],
+                )
+                return batch_spans
 
-                return {"spans": [project_hermes_skill_relation(span) for span in spans]}
+            spans = read_batch(span_ids)
+            if len({span["span_id"] for span in spans}) != len(spans):
+                raise TraceQueryServiceError("Duplicate span batch response", 3035)
+            if bounded:
+                if len({span["span_id"] for span in spans}) != len(spans):
+                    raise TraceQueryServiceError("Duplicate projected span IDs", 3035)
+                if projection == "preview_evidence":
+                    response = {"view": projection, "spans": [
+                        span if span.get("contentUnavailableReason") else _preview_evidence(span)
+                        for span in spans
+                    ]}
+                    if semantics := _preview_output_semantics(spans):
+                        response["semantics"] = semantics
+                    return response
+                from apps.core.trace_query.semantics.skill_recognition import project_skill_relation
+
+                return {"spans": [
+                    span if span.get("contentUnavailableReason") else project_skill_relation(span)
+                    for span in spans
+                ]}
             self._add_direct_span_usage(query, client, params, spans)
             return {"spans": spans}
         detail = self.get_trace_detail(TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id))
@@ -1392,6 +1784,9 @@ class SignozTraceProvider:
             outline_span = outline_spans.get(sid, {})
             revision = _span_source_revision(span)
             outline_revision = _span_source_revision(outline_span)
+            reconciled = _reconciled_pilot_tool_status(outline_span, span)
+            if reconciled is not None and revision == outline_revision:
+                outline_span = {**outline_span, 'status': {'code': reconciled}}
             if (_span_snapshot_identity(outline_span) != _span_snapshot_identity(span)
                     or (revision and outline_revision and revision != outline_revision)):
                 raise TraceQueryServiceError(

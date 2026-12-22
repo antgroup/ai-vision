@@ -3,10 +3,12 @@ from collections.abc import Callable
 from datetime import datetime
 
 from croniter import croniter
+from sqlalchemy.exc import DBAPIError
 
 from agentlens.domain.enums import JobStatus, JobTriggerType, TaskStatus
 from agentlens.domain.errors import Validation
 from agentlens.domain.task import Task
+from agentlens.infra.ob.engine import is_lock_conflict
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
@@ -14,6 +16,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.logging import get_logger
 from agentlens.service.execution_snapshot import snapshot_from_tables
+from agentlens.service.space_admission import space_write_allowed
 from agentlens.utils.uuid_gen import new_task_uuid
 
 
@@ -69,9 +72,11 @@ class ScheduleScanner:
                         expected_cron=cron,
                         expected_modified=job.gmt_modified,
                     )
-                except Validation as exc:
-                    # A rejected definition/policy belongs to this Job. Release
-                    # its freeze locks and allow unrelated Spaces to schedule.
+                except (Validation, DBAPIError) as exc:
+                    if isinstance(exc, DBAPIError) and not is_lock_conflict(exc):
+                        raise
+                    # Release this Job's locks and let the next tick recheck it.
+                    # Other Spaces can still schedule in this tick.
                     self.jobs.s.rollback()
                     if self.tasks.s is not self.jobs.s:
                         self.tasks.s.rollback()
@@ -110,6 +115,9 @@ class ScheduleScanner:
             or (expected_cron is not None and job.schedule_cron != expected_cron)
             or (expected_modified is not None and job.gmt_modified != expected_modified)
         ):
+            self.jobs.s.rollback()
+            return False
+        if not space_write_allowed(self.jobs.s, job.space_uuid):
             self.jobs.s.rollback()
             return False
         snapshot = snapshot_from_tables(

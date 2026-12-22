@@ -10,6 +10,7 @@ from ..services.trace_query_service import (
     TraceQueryServiceError,
     get_default_trace_query_service,
 )
+from ..trace_query.rate_limit import upstream_rate_limit_error
 from .common import (
     SpaceObservationCredentialDecryptionError,
     error_response,
@@ -92,9 +93,18 @@ def handle_query_error(exc, method_label: str):
     if isinstance(exc, SpaceObservationCredentialDecryptionError):
         return read_credential_error_response()
     if isinstance(exc, TraceQueryServiceError):
+        if exc.code in (3039, 3040):
+            return Response({'code': exc.code, 'message': exc.message,
+                             'data': {**exc.details, **({'reason': exc.reason} if exc.reason else {})} or None},
+                            status=503 if exc.code == 3039 else 409,
+                            headers={'Retry-After': '2'} if exc.code == 3039 else None)
         if exc.code in (3036, 3037):
-            return Response({"code": exc.code, "message": exc.message, "data": None}, status=413 if exc.code == 3036 else 429,
-                            headers={'Retry-After': '1'} if exc.code == 3037 else None)
+            retry_after = exc.public_retry_after()
+            return Response(
+                {"code": exc.code, "message": exc.message, "data": exc.details or None},
+                status=413 if exc.code == 3036 else 429,
+                headers={"Retry-After": retry_after} if retry_after is not None else None,
+            )
         if exc.code == 3019:
             return Response(
                 {"code": exc.code, "message": exc.message, "data": None},
@@ -102,6 +112,9 @@ def handle_query_error(exc, method_label: str):
             )
         return error_response(exc.message, exc.code, data={"reason": exc.reason} if exc.reason else None)
     if isinstance(exc, http_requests.RequestException):
+        upstream_busy = upstream_rate_limit_error(getattr(exc, "response", None))
+        if upstream_busy is not None:
+            return handle_query_error(upstream_busy, method_label)
         logger.error("%s error (%s)", method_label, type(exc).__name__)
         return error_response(f"Failed to {method_label}", 3012)
     raise exc
@@ -343,8 +356,10 @@ def _result_data_list(result):
     return []
 
 
-def _get_trace_item_id(item):
-    if not isinstance(item, dict):
+def _enrichment_trace_id(item):
+    # Both enrichment batches read full detail. Retrying a known oversized
+    # Trace here would fail an otherwise usable summary page.
+    if not isinstance(item, dict) or item.get("summaryPartial") is True:
         return None
     for key in ("trace_id", "traceId", "id"):
         value = item.get(key)
@@ -385,16 +400,16 @@ def enrich_list_with_io(data, space, user, query_params, source_system, max_trac
     items = data.get("data") if isinstance(data, dict) else data
     if not items or not isinstance(items, list):
         return data
-    trace_ids = [_get_trace_item_id(item) for item in items]
+    trace_ids = [_enrichment_trace_id(item) for item in items]
     trace_ids = [trace_id for trace_id in trace_ids if trace_id][:max_traces]
     if not trace_ids:
         return data
     io_result = query_trace_io_batch(space, user, trace_ids, query_params, source_system)
     io_list = _result_data_list(io_result)
     if io_list:
-        io_map = {item.get("id"): item for item in io_list}
+        io_map = {item["id"]: item for item in io_list if item.get("id")}
         for item in items:
-            io_item = io_map.get(_get_trace_item_id(item))
+            io_item = io_map.get(_enrichment_trace_id(item))
             if io_item:
                 item["input"] = io_item.get("input")
                 item["output"] = io_item.get("output")
@@ -405,16 +420,16 @@ def enrich_list_with_usage(data, space, user, query_params, source_system, max_t
     items = data.get("data") if isinstance(data, dict) else data
     if not items or not isinstance(items, list):
         return data
-    trace_ids = [_get_trace_item_id(item) for item in items]
+    trace_ids = [_enrichment_trace_id(item) for item in items]
     trace_ids = [trace_id for trace_id in trace_ids if trace_id][:max_traces]
     if not trace_ids:
         return data
     usage_result = query_trace_usage_batch(space, user, trace_ids, query_params, source_system)
     usage_list = _result_data_list(usage_result)
     if usage_list:
-        usage_map = {item.get("id"): item for item in usage_list}
+        usage_map = {item["id"]: item for item in usage_list if item.get("id")}
         for item in items:
-            usage_item = usage_map.get(_get_trace_item_id(item))
+            usage_item = usage_map.get(_enrichment_trace_id(item))
             if usage_item:
                 item["usage"] = usage_item.get("usage")
     return data

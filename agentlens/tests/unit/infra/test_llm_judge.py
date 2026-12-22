@@ -1,6 +1,7 @@
 """N0：LLMJudge —— 正常打分 / <think> 剥离 / 429 重试 / 解析失败降级。"""
 
 import json
+import math
 
 import httpx
 import pytest
@@ -292,6 +293,68 @@ def test_metrics_ok():
     }
 
 
+def _judge_with_tokens(parts):
+    choice = {
+        "message": {"content": "".join(text for text, _ in parts)},
+        "logprobs": {
+            "content": [{"bytes": list(text.encode()), "logprob": score} for text, score in parts]
+        },
+    }
+    judge = _judge(lambda _: httpx.Response(200, json={"choices": [choice]}))
+    try:
+        return judge.judge("check", logprobs=True)
+    finally:
+        judge.close()
+
+
+@pytest.mark.parametrize("key", ["verdict", r"verd\u0069ct"])
+def test_probability_uses_the_metric_verdict_even_with_a_matching_evidence_key(key):
+    result = _judge_with_tokens(
+        [
+            ('{"metrics":[{"name":"quality","reason":"遗漏","evidence":{"verdict":"', -1),
+            ("bad", -2),
+            ('"},"' + key + '" : "', -1),
+            ("bad", -0.05),
+            ('"}]}', -1),
+        ]
+    )
+    assert result["metrics"][0]["verdict"] == "bad"
+    assert result["label_probability"]["value"] == pytest.approx(math.exp(-0.05))
+
+
+def test_probability_uses_the_selected_json_after_thinking_and_markdown():
+    prefix = '{"metrics":[{"name":"quality","reason":"问题","verdict":"'
+    result = _judge_with_tokens(
+        [
+            ("<think>" + prefix, -1),
+            ("bad", -2),
+            ('"}]}</think>\n~~~json\n' + prefix, -1),
+            ("bad", -0.05),
+            ('"}]}\n~~~', -1),
+        ]
+    )
+    assert result["label_probability"]["value"] == pytest.approx(math.exp(-0.05))
+
+
+@pytest.mark.parametrize(
+    "extra,tokens",
+    [
+        (r'"verd\u0069ct":"good",', [("bad", -0.05)]),
+        ("", [("b", -0.05), ("ad", -0.2)]),
+    ],
+)
+def test_ambiguous_verdict_or_split_token_omits_only_probability(extra, tokens):
+    result = _judge_with_tokens(
+        [
+            ('{"metrics":[{"name":"quality","reason":"gap",' + extra + '"verdict":"', -1),
+            *tokens,
+            ('"}]}', -1),
+        ]
+    )
+    assert result["metrics"][0]["verdict"] == "bad"
+    assert "label_probability" not in result
+
+
 def test_metrics_protocol_is_in_system_message():
     captured = {}
 
@@ -415,6 +478,29 @@ def test_strips_think_block():
     )
     out = j.judge("p")
     assert out["metrics"][0]["reason"] == "未达成"
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        "```json\n%s\n```",
+        '<think>{"classifications": []}</think>\n%s',
+    ],
+)
+def test_attribution_reads_the_final_classifications(wrapper):
+    items = [{"name": "quality", "classification": "missing", "classification_reason": "gap"}]
+    content = wrapper % json.dumps({"classifications": items})
+    judge = _judge(lambda _: _chat(content), enable_thinking=True)
+
+    assert judge.judge("classify", attribution=True) == {"classifications": items}
+
+
+def test_attribution_rejects_a_diagnosis_after_a_think_block():
+    content = '<think>{"classifications": []}</think>\n{"metrics": []}'
+    judge = _judge(lambda _: _chat(content), enable_thinking=True)
+
+    with pytest.raises(JudgeUnavailable):
+        judge.judge("classify", attribution=True)
 
 
 def test_accepts_content_parts():

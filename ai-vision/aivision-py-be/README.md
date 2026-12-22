@@ -13,7 +13,9 @@ uv sync --frozen --python 3.12
 .venv/bin/python manage.py runserver 127.0.0.1:8001
 ```
 
-`AIVISION_ENV` 选择 `.env.development`、`.env.prepub`、`.env.gray` 或 `.env.prod`；shell 环境变量优先于文件。提交的文件仅为模板，账号与凭据存放在仓库外。前端使用 `VITE_DEV_API_TARGET` 指向后端。
+`AIVISION_ENV` 选择 `.env.development`、`.env.prepub`、`.env.gray` 或 `.env.prod`。配置优先级为进程环境、未纳入 Git 的私有 `.env.local`、所选环境文件（不存在时回退到 `.env`）。提交的文件仅为模板。前端使用 `VITE_DEV_API_TARGET` 指向后端。
+
+如需回显新签发的 Pilot 项目 Space Key，在后端进程环境或权限为 `0600` 的 `.env.local` 中设置高熵、持久的 `CREDENTIAL_ENCRYPTION_KEY`，然后重载后端。对共享数据库的后端使用相同的配置；历史上仅保存哈希的 Space Key 无法通过此设置恢复。
 
 镜像默认入口每次启动先执行幂等迁移、平台配置与 seed，再启动 Gunicorn：一个 `gthread` worker、
 四个线程，绑定 `BE_PORT`（默认 8001），请求超时 240 秒、退出排空上限 45 秒。
@@ -129,6 +131,32 @@ MCP 配置导入会在后端再次脱敏；密钥通过同步请求中的 `heade
 
 stdio 配置仍可导入和查看，但默认不启动命令。确需在可信单机部署中同步时，设置 `MCP_STDIO_SYNC_ENABLED=true` 并重启后端。进程只继承 PATH、HOME、locale 等基础环境，不继承后端密钥；此开关**不提供进程或文件系统沙箱**，命令仍以后端 OS 账号执行。需要密钥的 stdio 配置不能从已脱敏的配置中恢复凭据，应改用带临时请求头的 HTTP/SSE 服务。
 
+## Pilot MCP tool outcome evidence
+
+Pilot HTTP `tool.result` events and OTLP `execute_tool` spans may arrive in
+any order or be replayed. `PilotToolEvidence` correlates them by project,
+trace, session, turn, agent instance, tool name, and call ID. Normal
+`ok`/`error` outcomes and server declarations remain for 30 minutes of delivery
+skew. Explicit `cancelled` and `blocked` outcomes have no time cutoff. When
+native storage confirms deletion, Django removes evidence for the confirmed
+Space/Agent/trace keys and keeps a hashed deletion marker to prevent replay.
+Absent IDs are not marked. Out-of-band storage expiry does not notify Django;
+budget for retained evidence until coordinated deletion, and for one persistent
+marker per deleted trace.
+
+Drain Pilot writers and pending deletions before applying `core.0056`, then
+upgrade all readers and writers before resuming. Older fingerprints cannot
+be mapped back to traces; untouched legacy rows retain their original expiry.
+Replay available terminal events for retained traces to populate scoped rows.
+Do not roll back to readers that require a non-null expiry with durable rows.
+
+Expired temporary rows are removed in bounded batches during correlation
+writes. Operators can also drain them with:
+
+```bash
+python manage.py prune_pilot_tool_evidence --batch-size 1000 --max-batches 10
+```
+
 ## Native Trace deletion
 
 The native API accepts `DELETE /api/public/traces` with a JSON body containing
@@ -163,6 +191,24 @@ resubmit it after that interval. A batch with mixed or unverified ownership
 returns `409 trace_not_deletable` without deleting any of its members. A
 successful response includes an `X-Request-ID` that operators can use to
 locate the durable command. A new read excludes the deleted content.
+
+## Archive a Space
+
+A Space owner can archive a business Space with
+`POST /api/v1/spaces/{space_id}/archive`. Archiving keeps stored data, hides
+the Space from every member's switcher, and revokes its SpaceKeys, Agent
+installation credentials and observation credentials. Upstream Langfuse keys
+created for the Space are deleted after the archive transaction commits, with
+the durable cleanup queue as fallback. Restore and permanent deletion are not
+part of this flow.
+
+Set `AIVISION_SPACE_ARCHIVE_ENABLED` on Django to expose new archive actions;
+without it the endpoint refuses the action and the settings response reports
+`can_archive: false`. Deploy gateways that enforce archived-Space admission
+before enabling this setting. A gateway with `AIVISION_BACKEND_ENDPOINT`
+configured keeps enforcing archived Spaces even if the setting is disabled
+later, so disabling new actions does not reopen already-archived Spaces.
+
 Numerical dashboard summaries refresh on their ordinary schedule.
 
 ### Recover an interrupted deletion

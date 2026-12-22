@@ -438,7 +438,8 @@ export async function listMcpCallHistory(
   page: number,
   status: string,
   sort: string,
-  pageSize = 5
+  pageSize = 5,
+  signal?: AbortSignal
 ): Promise<McpCallHistory> {
   if (!params.from || !params.to)
     throw new Error(
@@ -457,7 +458,8 @@ export async function listMcpCallHistory(
     ...(params.sourceSystem ? { source_system: params.sourceSystem } : {}),
   })
   const result = (await mcpFetch(
-    `/api/v2/spaces/${encodeURIComponent(params.spaceId)}/labs/mcp/observations?${search}`
+    `/api/v2/spaces/${encodeURIComponent(params.spaceId)}/labs/mcp/observations?${search}`,
+    { signal }
   )) as McpCallHistory
   if (
     !result ||

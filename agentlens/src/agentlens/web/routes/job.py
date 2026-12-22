@@ -1,16 +1,19 @@
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from agentlens.diagnoser.registry import is_copied_rule_spec, is_specialist_builtin
+from agentlens.domain.dataset import Dataset
 from agentlens.domain.enums import DiagnoserType, TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.job import Job, effective_job_spec
 from agentlens.domain.scope import visible_space_uuids
 from agentlens.domain.task import Task
+from agentlens.infra.ob.engine import is_lock_conflict
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
@@ -26,6 +29,7 @@ from agentlens.service.execution_snapshot import (
     validate_current_managed_definitions,
 )
 from agentlens.service.job_schedule import validate_job_schedule
+from agentlens.service.space_admission import lock_space_write
 from agentlens.utils.uuid_gen import new_job_uuid, new_task_uuid
 from agentlens.web.deps import (
     SettingsDep,
@@ -34,14 +38,36 @@ from agentlens.web.deps import (
     get_job_table,
     get_task_table,
 )
+from agentlens.web.routes.dataset import _out as dataset_out
+from agentlens.web.routes.dataset import _validate_dataset_spec
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.job import JobCreate, JobOut, JobTriggerResponse, JobUpdate
+from agentlens.web.schemas.job import (
+    JobConfigurationOut,
+    JobConfigurationUpdate,
+    JobCreate,
+    JobOut,
+    JobTriggerResponse,
+    JobUpdate,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["job"])
 JobsDep = Annotated[JobTable, Depends(get_job_table)]
 TasksDep = Annotated[TaskTable, Depends(get_task_table)]
 DatasetsDep = Annotated[DatasetTable, Depends(get_dataset_table)]
 DiagnosersDep = Annotated[DiagnoserTable, Depends(get_diagnoser_table)]
+
+
+def _job_writer(table: JobsDep) -> Iterator[JobTable]:
+    try:
+        yield table
+    except DBAPIError as exc:
+        table.s.rollback()
+        if is_lock_conflict(exc):
+            raise Conflict("job bindings are being updated; retry saving") from None
+        raise
+
+
+JobWriterDep = Annotated[JobTable, Depends(_job_writer)]
 
 
 def _validate_job_bindings(
@@ -53,7 +79,7 @@ def _validate_job_bindings(
     diagnosers: DiagnoserTable,
     *,
     lock_resources: bool = False,
-) -> None:
+) -> Dataset:
     """Validate exact-scope Dataset and Diagnoser bindings.
 
     Raises Validation (422) — this is caller-provided-binding rejection, not
@@ -104,6 +130,7 @@ def _validate_job_bindings(
         raise Validation(
             f"runtime_type {runtime_type!r} 不适用内置诊断器：" + ", ".join(unsupported_builtins)
         )
+    return dataset
 
 
 def _out(j: Job) -> JobOut:
@@ -128,9 +155,10 @@ def _out(j: Job) -> JobOut:
 
 @router.post("/job", status_code=201, response_model=JobOut)
 def create_job(
-    payload: JobCreate, table: JobsDep, datasets: DatasetsDep, diagnosers: DiagnosersDep
+    payload: JobCreate, table: JobWriterDep, datasets: DatasetsDep, diagnosers: DiagnosersDep
 ) -> JobOut:
     validate_job_schedule(payload.trigger_type, payload.schedule_cron)
+    _lock_table_space(table, payload.space_uuid)
     _validate_job_bindings(
         payload.space_uuid,
         payload.agent_uuid,
@@ -195,31 +223,13 @@ def list_jobs(
 def update_job(
     uuid: str,
     payload: JobUpdate,
-    table: JobsDep,
+    table: JobWriterDep,
     datasets: DatasetsDep,
     diagnosers: DiagnosersDep,
 ) -> JobOut:
-    # Share the Job lock with trigger/schedule and retirement phases, then use
-    # the fresh bindings while Dataset/Diagnoser locks remain in this transaction.
-    current = table.get_by_uuid_for_update(uuid)
-    if current is None:
-        raise NotFound(f"job {uuid!r} not found")
-    if (current.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
-        raise Conflict("managed quick Job cannot be edited")
-    fields: dict = {}
-    for k, v in payload.model_dump(exclude_unset=True).items():
-        if k == "spec":
-            if v:
-                fields[k] = {**current.spec, **v}
-            continue
-        if k == "status" and v is not None:
-            fields[k] = v.value if hasattr(v, "value") else v
-        else:
-            fields[k] = v
-    validate_job_schedule(
-        fields.get("trigger_type", current.trigger_type),
-        fields.get("schedule_cron", current.schedule_cron),
-    )
+    current = _lock_editable_job(table, uuid)
+    _lock_table_space(table, current.space_uuid)
+    fields = _job_update_fields(current, payload)
     # A status-only enable is also execution authorization, including old saved Jobs.
     if "dataset_uuid" in fields or "diagnoser_uuids" in fields or fields.get("status") == "enabled":
         next_dataset_uuid = fields.get("dataset_uuid", current.dataset_uuid)
@@ -233,11 +243,99 @@ def update_job(
             diagnosers,
             lock_resources=True,
         )
-    if fields.get("modifier") and not current.creator:
-        fields["creator"] = fields["modifier"]
     if fields:
         table.update_by_uuid(uuid, fields)
     return _out(table.get_by_uuid(uuid))
+
+
+def _lock_table_space(holder, space_uuid: str) -> None:
+    session = getattr(holder, "s", None)
+    if session is not None:
+        lock_space_write(session, space_uuid)
+
+
+def _lock_editable_job(table: JobTable, uuid: str) -> Job:
+    # Share the Job lock with trigger/schedule and retirement phases, then use
+    # the fresh bindings while Dataset/Diagnoser locks remain in this transaction.
+    current = table.get_by_uuid_for_update(uuid)
+    if current is None:
+        raise NotFound(f"job {uuid!r} not found")
+    if (current.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
+        raise Conflict("managed quick Job cannot be edited")
+    return current
+
+
+def _job_update_fields(current: Job, payload: JobUpdate) -> dict:
+    fields: dict = {}
+    for k, v in payload.model_dump(exclude_unset=True, exclude={"dataset_query"}).items():
+        if k == "spec":
+            if v:
+                fields[k] = {**current.spec, **v}
+            continue
+        if k == "status" and v is not None:
+            fields[k] = v.value if hasattr(v, "value") else v
+        else:
+            fields[k] = v
+    validate_job_schedule(
+        fields.get("trigger_type", current.trigger_type),
+        fields.get("schedule_cron", current.schedule_cron),
+    )
+    if fields.get("modifier") and not current.creator:
+        fields["creator"] = fields["modifier"]
+    return fields
+
+
+@router.patch("/job/{uuid}/configuration", response_model=JobConfigurationOut)
+def update_job_configuration(
+    uuid: str,
+    payload: JobConfigurationUpdate,
+    table: JobWriterDep,
+    datasets: DatasetsDep,
+    diagnosers: DiagnosersDep,
+) -> JobConfigurationOut:
+    try:
+        current = _lock_editable_job(table, uuid)
+        _lock_table_space(table, current.space_uuid)
+        if current.dataset_uuid != payload.dataset_uuid:
+            raise Conflict("job dataset binding changed; reload before saving")
+        fields = _job_update_fields(current, payload)
+        fields.pop("dataset_uuid")  # A precondition, never a rebind.
+        dataset = _validate_job_bindings(
+            current.space_uuid,
+            current.agent_uuid,
+            current.dataset_uuid,
+            fields.get("diagnoser_uuids", current.diagnoser_uuids),
+            datasets,
+            diagnosers,
+            lock_resources=True,
+        )
+        if dataset.spec.get("managed_by") == "aivision.quick_diagnosis":
+            raise Conflict("managed quick Dataset cannot be edited")
+        if payload.dataset_query:
+            spec = {
+                **dataset.spec,
+                "query": {**dataset.spec.get("query", {}), **payload.dataset_query},
+            }
+            changes = {"spec": _validate_dataset_spec(spec, dataset.type)}
+            if payload.modifier:
+                changes["modifier"] = payload.modifier
+                if not dataset.creator:
+                    changes["creator"] = payload.modifier
+            datasets.update_by_uuid(dataset.uuid, changes, commit=False)
+        if fields:
+            table.update_by_uuid(uuid, fields, commit=False)
+        result = JobConfigurationOut(
+            job=_out(table.get_by_uuid(uuid)),
+            dataset=dataset_out(datasets.get_by_uuid(dataset.uuid)),
+        )
+        table.s.commit()
+        return result
+    except IntegrityError as exc:
+        table.s.rollback()
+        raise Conflict("job configuration conflicts with an existing record") from exc
+    except Exception:
+        table.s.rollback()
+        raise
 
 
 @router.delete("/job/{uuid}", status_code=204)
@@ -246,16 +344,22 @@ def delete_job(
     table: JobsDep,
     tasks: TasksDep,
 ) -> None:
-    current = table.get_by_uuid(uuid)
-    if current is None:
-        raise NotFound(f"job {uuid!r} not found")
-    if (current.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
-        raise Conflict("managed quick Job retains its request receipt")
-    if tasks.find_active_by_job(uuid) is not None:
-        raise Conflict("job has an active task; deletion is blocked")
-    tasks.delete_by_job_uuid(uuid)
-    if not table.delete_by_uuid(uuid):
-        raise NotFound(f"job {uuid!r} not found")
+    try:
+        current = table.get_by_uuid_for_update(uuid)
+        if current is None:
+            raise NotFound(f"job {uuid!r} not found")
+        if (current.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
+            raise Conflict("managed quick Job retains its request receipt")
+        _lock_table_space(table, current.space_uuid)
+        if tasks.find_active_by_job(uuid) is not None:
+            raise Conflict("job has an active task; deletion is blocked")
+        tasks.delete_by_job_uuid(uuid, commit=False)
+        if not table.delete_by_uuid(uuid, commit=False):
+            raise NotFound(f"job {uuid!r} not found")
+        table.s.commit()
+    except Exception:
+        table.s.rollback()
+        raise
 
 
 @router.post("/job/{uuid}/trigger", status_code=202, response_model=JobTriggerResponse)
@@ -300,6 +404,7 @@ async def trigger_job(
         if active is not None:
             tasks.s.commit()
             return JobTriggerResponse(task_uuid=active.uuid)
+        _lock_table_space(tasks, j.space_uuid)
         snapshot = snapshot_from_tables(j, datasets, diagnosers, ModelConnectionTable(tasks.s))
         t = Task(
             uuid=new_task_uuid(),
@@ -318,9 +423,9 @@ async def trigger_job(
             execution_snapshot=snapshot,
         )
         tasks.insert(t)
-    except OperationalError as exc:
+    except DBAPIError as exc:
         tasks.s.rollback()
-        if getattr(exc.orig, "args", ()) and exc.orig.args[0] == 6235:
+        if is_lock_conflict(exc):
             raise Conflict("configuration changed while creating task; retry") from None
         raise
     # best-effort notify master; RescueLoop covers if this fails

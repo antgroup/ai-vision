@@ -1,6 +1,7 @@
 """No DB initialization: targeted service authorization and gateway failure tests."""
 
 import unittest
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -30,6 +31,53 @@ from apps.core.services.diagnosis_quick_input import QuickRunError
 
 
 class QuickOfflineTests(unittest.TestCase):
+    def test_job_configuration_scopes_write_and_sets_trusted_modifier(self):
+        from rest_framework.response import Response
+        from apps.core.views import agentlens_proxy as proxy
+
+        request = SimpleNamespace(
+            user=SimpleNamespace(uuid="editor"),
+            data={
+                "dataset_uuid": "ds",
+                "dataset_query": {"time_range": "10m"},
+                "modifier": "other",
+            },
+        )
+        for owner in ("space", "elsewhere"):
+            with (
+                self.subTest(owner=owner),
+                patch.object(proxy, "_check_space", return_value=(object(), None)),
+                patch.object(
+                    proxy,
+                    "_forward_get",
+                    return_value=Response({"data": {"space_uuid": owner}}),
+                ),
+                patch.object(proxy, "_audit_log"),
+                patch.object(
+                    proxy,
+                    "transaction",
+                    SimpleNamespace(atomic=nullcontext),
+                ),
+                patch.object(
+                    proxy, "_forward_patch", return_value=Response(status=200)
+                ) as write,
+            ):
+                response = proxy.DiagnoseJobConfigurationView().patch(
+                    request, "space", "job"
+                )
+                if owner == "space":
+                    self.assertEqual(response.status_code, 200)
+                    write.assert_called_once_with(
+                        "/api/v1/job/job/configuration",
+                        {
+                            **request.data,
+                            "modifier": "editor",
+                        },
+                    )
+                else:
+                    self.assertEqual(response.status_code, 404)
+                    write.assert_not_called()
+
     def test_operation_denial_precedes_remote_lookup_even_when_upstream_is_down(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -66,6 +114,12 @@ class QuickOfflineTests(unittest.TestCase):
                 "post",
                 {"record_uuid": "record"},
                 DIAGNOSIS_MANAGE,
+            ),
+            (
+                proxy.DiagnoseJobConfigurationView,
+                "patch",
+                {"job_uuid": "job"},
+                DIAGNOSIS_JOB_MANAGE,
             ),
             (
                 proxy.DiagnoseJobDetailView,
@@ -364,14 +418,46 @@ class QuickOfflineTests(unittest.TestCase):
         self.assertEqual(
             [(row["uuid"], row["trace_run"]) for row in payload["items"][1:]],
             [
-                ("saved", {"check_name": "Response Check", "started_at": started_at}),
+                (
+                    "saved",
+                    {
+                        "check_name": "Response Check",
+                        "started_at": started_at,
+                        "task_uuid": "task-saved",
+                    },
+                ),
                 (
                     "specialist",
-                    {"check_name": "Protected Content Check", "started_at": None},
+                    {
+                        "check_name": "Protected Content Check",
+                        "started_at": None,
+                        "task_uuid": "task-specialist",
+                    },
                 ),
-                ("legacy", {"check_name": None, "started_at": started_at}),
-                ("unsupported", {"check_name": None, "started_at": started_at}),
-                ("mismatched", {"check_name": None, "started_at": started_at}),
+                (
+                    "legacy",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-legacy",
+                    },
+                ),
+                (
+                    "unsupported",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-unsupported",
+                    },
+                ),
+                (
+                    "mismatched",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-mismatched",
+                    },
+                ),
             ],
         )
         self.assertNotIn("synthetic private field", str(payload))

@@ -236,6 +236,68 @@ test("Japanese covers English resources, arrays, placeholders and rich-text tags
   assert.equal(resource("ja-JP").language.ja, "日本語")
 })
 
+test("Pilot summaries use plain language separate from legacy guidance in every locale", () => {
+  for (const locale of ["en-US", "zh-CN", "ja-JP"]) {
+    const pilotOnboarding = resource(locale).pilotOnboarding
+    const summary = resource(locale).pilotMerge
+    for (const key of [
+      "addOn",
+      "addOff",
+      "keepOn",
+      "keepOff",
+      "start",
+      "stop",
+      "moved",
+    ]) {
+      assert.match(summary[key], /{{app}}/)
+      assert.doesNotMatch(
+        summary[key],
+        /captureMessageContent|Authorization|otlpTrace/
+      )
+    }
+    assert.ok(pilotOnboarding.codex.legacyConfigSummary.trim())
+    assert.match(pilotOnboarding.codex.configChecks, /Authorization/)
+  }
+})
+
+test("trace recovery guidance stays data-source neutral in every supported locale", () => {
+  const expected = {
+    "en-US": {
+      connection: /data source connection/i,
+      space: /Space access/,
+    },
+    "zh-CN": {
+      connection: /数据源连接/,
+      space: /空间权限/,
+    },
+    "ja-JP": {
+      connection: /データソースの接続/,
+      space: /スペースへのアクセス/,
+    },
+  } as const
+  const keys = [
+    "traceLoadRetryHelp",
+    "traceLoadRetryWaitHelp",
+    "traceLoadNoRetryHelp",
+  ] as const
+  for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
+    const labels = resource(locale).traceLabels
+    for (const key of keys) {
+      assert.doesNotMatch(labels[key], /langfuse/i, `${locale}: ${key}`)
+      assert.match(
+        labels[key],
+        expected[locale].connection,
+        `${locale}: ${key}`
+      )
+    }
+    assert.match(
+      labels.traceLoadNoRetryHelp,
+      expected[locale].space,
+      `${locale}: Space guidance`
+    )
+  }
+})
+
 test("saved languages and unsupported storage values initialize deterministically", () => {
   for (const [saved, expected] of [
     [undefined, "zh-CN"],

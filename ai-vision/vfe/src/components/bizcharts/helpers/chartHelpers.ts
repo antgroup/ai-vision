@@ -175,8 +175,11 @@ function bucketTimestamp(
   timeWindow: { start: number; end: number } | null,
   bucketSizeMs: number
 ) {
-  if (!timeWindow || bucketSizeMs <= LEGACY_TIMESERIES_BUCKET_MS)
-    return timestamp
+  if (!timeWindow || bucketSizeMs <= 0) return timestamp
+  if (bucketSizeMs <= LEGACY_TIMESERIES_BUCKET_MS) {
+    if (timestamp === timeWindow.end) return timestamp
+    return Math.floor(timestamp / bucketSizeMs) * bucketSizeMs
+  }
 
   const offset = timestamp - timeWindow.start
   if (offset <= 0) return timeWindow.start
@@ -255,16 +258,26 @@ export function prepareTimeseriesRows(
       : LEGACY_TIMESERIES_BUCKET_MS)
 
   const timeMap = new Map<number, ChartDatum>()
+  // An interval whose metrics are all null or zero is a padded interval, not
+  // a report. Its nulls must not hide the measurements of intervals that did
+  // report the same metric within one render bucket.
+  const carriesReport = (row: Record<string, unknown>) =>
+    metrics.some((m) => {
+      const value = measuredNumber(row[m.key])
+      return value !== null && value !== 0
+    })
 
   for (const row of rows) {
     const ts = parseTimestamp(row.time ?? row.timestamp)
     if (ts === null) continue
     if (!timeMap.has(ts)) timeMap.set(ts, { timestamp: ts })
     const entry = timeMap.get(ts)!
+    const reported = carriesReport(row)
     for (const m of metrics) {
       const value = preserveMissingValues
         ? measuredNumber(row[m.key])
         : asNumber(row[m.key])
+      if (preserveMissingValues && value === null && !reported) continue
       entry[m.key] =
         value === null || entry[m.key] === null
           ? null
@@ -290,13 +303,20 @@ export function prepareTimeseriesRows(
     const rawTs = Number(row.timestamp)
     const ts = bucketTimestamp(rawTs, timeWindow, renderBucketSizeMs)
     const target = bucketedMap.get(ts) ?? { timestamp: ts }
+    const reported = carriesReport(row)
     for (const m of metrics) {
+      if (preserveMissingValues && row[m.key] === null && !reported) continue
       target[m.key] =
         preserveMissingValues && (target[m.key] === null || row[m.key] === null)
           ? null
           : asNumber(target[m.key]) + asNumber(row[m.key])
     }
     bucketedMap.set(ts, target)
+  }
+  for (const target of bucketedMap.values()) {
+    for (const m of metrics) {
+      if (target[m.key] === undefined) target[m.key] = null
+    }
   }
 
   const data = Array.from(bucketedMap.values())

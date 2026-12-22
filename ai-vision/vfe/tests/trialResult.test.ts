@@ -291,3 +291,48 @@ test("sandbox input failure shows measured bytes and action instead of a connect
   assert.match(text, /输入过大.*2200000.*2097152.*减少测试材料/)
   assert.doesNotMatch(text, /raw provider error/)
 })
+
+test("trial attribution reads the named execution outcome and keeps primary evidence separate", () => {
+  const render = loadRenderer(
+    "../src/components/diagnose/diagnoser/TrialResultView.tsx",
+    "TrialResultView"
+  ).TrialResultView
+  const text = uiText(
+    render({
+      result: {
+        ...baseline,
+        verdict: "bad",
+        metrics: [
+          {
+            name: "quality",
+            verdict: "bad",
+            reason: "original finding",
+            evidence: {
+              classification: "primary field",
+              classification_reason: "primary value",
+            },
+          },
+        ],
+        execution: {
+          ...baseline.execution,
+          evidence: {
+            classification: {
+              metrics: {
+                quality: {
+                  status: "succeeded",
+                  classification: "missing topic",
+                  classification_reason: "unanswered request",
+                },
+                other: { status: "succeeded", classification: "other finding" },
+              },
+            },
+          },
+        },
+      },
+    })
+  )
+  assert.match(text, /original finding/)
+  assert.match(text, /missing topic/)
+  assert.match(text, /unanswered request/)
+  assert.doesNotMatch(text, /primary field|primary value|other finding/)
+})

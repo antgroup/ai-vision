@@ -42,6 +42,7 @@ function load<T>(file: string, cache = new Map<string, unknown>()): T {
 
 const {
   hermesSkillRelationCandidates,
+  skillRelationCandidates,
   resolveSkillSpanInfo,
   resolveSkillDetailFields,
   nativeSkillName,
@@ -51,6 +52,8 @@ const {
   resolveSkillRelatedSpans,
   resolveSkillReadEvidence,
   resolveSkillSpanDetail,
+  resolveSkillCardDetail,
+  relatedSkillName,
   splitSkillFrontmatter,
   stripRepeatedTitleHeading,
 } = load<typeof import("../src/labs/skill/skillDisplay.ts")>(
@@ -58,6 +61,137 @@ const {
 )
 
 const TOOL = { "gen_ai.span.kind": "TOOL" }
+
+test("A complete file receipt confirms only the requested Skill path", () => {
+  const path = "/var/tmp/skills/deploy/SKILL.md"
+  const receipt = `<path>/private${path}</path>\n<type>file</type>\n<content>\n1: Deploy\n</content>`
+  for (const [content, expected] of [
+    [receipt, "ok"],
+    [receipt.replace("deploy", "other"), "unknown"],
+    [receipt.slice(0, -2), "unknown"],
+  ]) {
+    const attributes = {
+      ...TOOL,
+      "gen_ai.tool.name": "read",
+      "gen_ai.tool.call.arguments": JSON.stringify({ file_path: path }),
+      "gen_ai.tool.call.result": JSON.stringify([
+        { role: "tool", parts: [{ type: "text", content }] },
+      ]),
+    }
+    assert.equal(resolveSkillReadEvidence({ attributes }).read, expected)
+  }
+})
+
+test("Skill file evidence is scoped to a unique successful entry and literal path in the same turn", () => {
+  const root = "/project/skills/check"
+  const operation = (
+    id: string,
+    command: string,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    trace_id: "trace",
+    span_id: id,
+    name: "shell",
+    start_time_unix_nano: "2026-01-01T00:00:01.000Z",
+    end_time_unix_nano: "2026-01-01T00:00:02.000Z",
+    attributes: {
+      ...TOOL,
+      "gen_ai.turn.id": "turn",
+      "gen_ai.skill.name": "check",
+      "gen_ai.tool.name": "shell",
+      "gen_ai.tool.call.arguments": JSON.stringify({ command, workdir: root }),
+      "gen_ai.tool.call.result": '{"exit_code":0}',
+      ...extra,
+    },
+  })
+  const entry = {
+    ...operation("load", `cat ${root}/SKILL.md`),
+    end_time_unix_nano: "2026-01-01T00:00:01.000Z",
+  }
+  const sibling = {
+    ...operation("read", "cat references/test.md"),
+    attributes: TOOL,
+  }
+  assert.deepEqual(
+    skillRelationCandidates(entry, [
+      entry,
+      sibling,
+      { ...sibling, trace_id: "other" },
+      { ...sibling, attributes: { "gen_ai.span.kind": "LLM" } },
+    ]),
+    [sibling]
+  )
+  assert.deepEqual(skillRelationCandidates(entry, Array(97).fill(sibling)), [])
+  const spans = [
+    entry,
+    operation("read", "cat references/test.md scripts/run.py"),
+    operation("script", `python3 ${root}/scripts/run.py 42`),
+    operation("mention", `echo ${root}/scripts/run.py`),
+    operation("other-dir", "cat /other/skills/check/references/test.md"),
+    operation("unsafe", "cat references/../secret"),
+    operation("other-turn", "cat references/test.md", {
+      "gen_ai.turn.id": "later",
+    }),
+    operation("other-owner", "cat references/test.md", {
+      "gen_ai.skill.name": "other",
+    }),
+    operation("other-agent", "cat references/test.md", {
+      "gen_ai.agent.id": "other",
+    }),
+  ]
+  assert.deepEqual(
+    resolveSkillRelatedSpans(entry, spans).files.map((file) => [
+      file.path,
+      file.action,
+    ]),
+    [
+      ["SKILL.md", "read"],
+      ["references/test.md", "read"],
+      ["scripts/run.py", "read"],
+      ["scripts/run.py", "execute"],
+    ]
+  )
+  assert.equal(
+    resolveSkillRelatedSpans(entry, [...spans, { ...entry, span_id: "second" }])
+      .files.length,
+    1
+  )
+  const relative = {
+    ...operation("relative", "cat skills/check/SKILL.md", {
+      "gen_ai.tool.call.arguments": JSON.stringify({
+        command: "cat skills/check/SKILL.md",
+        cwd: "/project",
+      }),
+    }),
+    end_time_unix_nano: entry.end_time_unix_nano,
+  }
+  const next = {
+    ...entry,
+    span_id: "next",
+    start_time_unix_nano: "2026-01-01T00:00:03Z",
+    end_time_unix_nano: "2026-01-01T00:00:04Z",
+  }
+  const script = operation("args", "python3 -u scripts/run.py --limit=42")
+  const later = {
+    ...script,
+    span_id: "later",
+    start_time_unix_nano: "2026-01-01T00:00:05Z",
+    end_time_unix_nano: "2026-01-01T00:00:06Z",
+  }
+  const repeated = [relative, script, next, later]
+  assert.deepEqual(
+    resolveSkillRelatedSpans(relative, repeated).files.map(
+      (file) => file.span.span_id
+    ),
+    ["relative", "args"]
+  )
+  assert.deepEqual(
+    resolveSkillRelatedSpans(next, repeated).files.map(
+      (file) => file.span.span_id
+    ),
+    ["next", "later"]
+  )
+})
 
 test("named OpenTelemetry loads are reported without an entry path or arguments", () => {
   const attrs = {
@@ -521,6 +655,74 @@ test("a shell's successful exit cannot mask a file error or imply a conditional 
   }
 })
 
+test("compound read-only commands and same-Skill fallback reads count without accepting listings", () => {
+  const shell = (
+    name: string,
+    command: string,
+    result: string,
+    status = "OK"
+  ) => ({
+    ...skillRead("read", name, 0, 30),
+    status: { code: status, message: "" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.tool.call.arguments": JSON.stringify({ command }),
+      "gen_ai.tool.call.result": result,
+      "gen_ai.skill.name": name,
+      "pilot.tool.outcome": "ok",
+    },
+  })
+
+  const compound = shell(
+    "ai-vision-frontend",
+    "cd ~/.codex/worktrees/issue-219/ai-vision/ai-vision/vfe; " +
+      "head -15 ../.codex/skills/ai-vision-frontend/SKILL.md; " +
+      "sed -n '741,772p' src/components/traces-otel/SpanDetailPanel.tsx; " +
+      "rg 'relatedSkillOnly|relatedActions' src/i18n/locales/zh-CN.json | tail -9",
+    "Chunk ID: 1\nWall time: 0.03 seconds\nProcess exited with code 0\nOutput:\n# skill"
+  )
+  assert.equal(resolveSkillReadEvidence(compound).read, "ok")
+  assert.deepEqual(resolveCountedSkillSpans([compound]).counted, [compound])
+
+  const pwdRead = shell(
+    "dws",
+    "pwd && cat /Users/sunchong/.agents/skills/dws/SKILL.md",
+    "Chunk ID: 2\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\n# dws"
+  )
+  assert.equal(resolveSkillReadEvidence(pwdRead).read, "ok")
+
+  const fallbackFailed = shell(
+    "dws",
+    "cat /Users/sunchong/.agents/skills/dws/SKILL.md || " +
+      "cat /Users/sunchong/.codex/skills/dws/SKILL.md",
+    'exec_command failed: CreateProcess { message: "No such file" }'
+  )
+  assert.deepEqual(resolveCountedSkillSpans([fallbackFailed]), {
+    counted: [],
+    linkedNames: new Map(),
+    failedReads: [fallbackFailed],
+    nativeSeen: new Set(),
+  })
+
+  const fallbackOk = shell(
+    "dws",
+    "cat /Users/sunchong/.agents/skills/dws/SKILL.md || " +
+      "cat /Users/sunchong/.codex/skills/dws/SKILL.md",
+    "Chunk ID: 3\nWall time: 0.02 seconds\nProcess exited with code 0\nOutput:\n# dws"
+  )
+  assert.deepEqual(resolveCountedSkillSpans([fallbackOk]).counted, [fallbackOk])
+
+  const listing = shell(
+    "ai-vision-frontend",
+    "cd ~/.codex/worktrees/issue-219/ai-vision/ai-vision/vfe; " +
+      "ls ../.codex/skills/ai-vision-frontend/",
+    "Chunk ID: 4\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\nSKILL.md"
+  )
+  assert.equal(resolveSkillReadEvidence(listing).read, "unknown")
+  assert.equal(resolveCountedSkillSpans([listing]).counted.length, 0)
+})
+
 test("linked entry reads survive redaction and custom roots without creating another call", () => {
   const { call, read, reference } = linkedCallFixture()
   reference.attributes["gen_ai.skill.name"] = "calendar"
@@ -640,6 +842,44 @@ test("a native report reads gen_ai.skill.name before the legacy column", () => {
   }
   assert.equal(resolveSkillSpanInfo(attrs)?.name, "code-review")
   assert.equal(nativeSkillName(attrs), "code-review")
+})
+
+test("wildcard skill names are ignored by cards and related spans", () => {
+  const related = {
+    attributes: {
+      ...TOOL,
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.skill.name": "*",
+    },
+  }
+  assert.equal(relatedSkillName(related), null)
+  assert.equal(
+    resolveSkillCardDetail({
+      trace_id: "t",
+      span_id: "s",
+      name: "exec_command",
+      start_time_unix_nano: "1",
+      end_time_unix_nano: "2",
+      ...related,
+    }),
+    null
+  )
+  const wildcardReport = {
+    ...TOOL,
+    "agentic.tool.type": "skill",
+    "agentic.tool.name": "*",
+    "gen_ai.skill.name": "code-review",
+  }
+  assert.equal(nativeSkillName(wildcardReport), "code-review")
+  assert.equal(
+    nativeSkillName({
+      ...TOOL,
+      "agentic.tool.type": "skill",
+      "gen_ai.skill.name": "skills/*",
+    }),
+    null
+  )
 })
 
 test("a physical span attributed to a loaded Skill is a related file, not a call", () => {
@@ -1274,6 +1514,27 @@ test("Hermes links explicitly owned companion reads without counting them as loa
     attributes: { ...file.attributes, "gen_ai.skill.name": null },
   }
   const spans = [load, file, missing, otherTurn, noOwner]
+  const clipped = {
+    ...load,
+    span_id: "clipped",
+    name: "execute_tool skill_view",
+    attributes: {},
+    contentUnavailableReason: "span_payload_limit" as const,
+  }
+  for (const sibling of [
+    clipped,
+    { ...clipped, parent_span_id: otherTurn.parent_span_id },
+    { ...clipped, trace_id: "other-trace" },
+    { ...clipped, attributes: { "gen_ai.tool.name": "unrelated" } },
+  ]) {
+    const group = [load, file, sibling]
+    const expected = sibling === clipped ? [] : [file]
+    assert.deepEqual(hermesSkillRelationCandidates(load, group), expected)
+    assert.deepEqual(
+      resolveSkillRelatedSpans(load, group).files.map(({ span }) => span),
+      expected
+    )
+  }
   assert.deepEqual(resolveCountedSkillSpans(spans).counted, [load])
   assert.deepEqual(resolveCountedSkillSpans(spans).failedReads, [missing])
   assert.deepEqual(
@@ -1318,7 +1579,7 @@ test("Hermes links explicitly owned companion reads without counting them as loa
   )
 })
 
-test("Hermes relation discovery declines a same-parent set beyond four 24-span batches", () => {
+test("Hermes relation discovery skips oversized siblings and sets beyond four 24-span batches", () => {
   const load = {
     trace_id: "trace-hermes",
     span_id: "load",
@@ -1346,6 +1607,14 @@ test("Hermes relation discovery declines a same-parent set beyond four 24-span b
   )
   assert.deepEqual(
     hermesSkillRelationCandidates(load, [load, ...candidates]),
+    []
+  )
+  assert.deepEqual(
+    hermesSkillRelationCandidates(load, [
+      load,
+      candidates[0],
+      { ...candidates[1], contentUnavailableReason: "span_payload_limit" },
+    ]),
     []
   )
 })
@@ -2344,4 +2613,38 @@ test("Skill trace exits retain source/window and only applicable Agent instance 
   assert.equal(other.get("agent_uuid"), null)
   assert.equal(other.get("agent"), "ClaudeCode")
   assert.equal(other.get("spaceId"), "space-a")
+})
+
+test("a loader tool derives the Skill from its name argument", () => {
+  const attrs = {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": "skill",
+    "gen_ai.tool.call.arguments": JSON.stringify({
+      name: "skill-aiv219-alpha",
+    }),
+  }
+  assert.deepEqual(resolveSkillSpanInfo(attrs), {
+    name: "skill-aiv219-alpha",
+    id: null,
+    derived: true,
+  })
+  for (const arguments_ of [
+    JSON.stringify({ name: "../escape" }),
+    JSON.stringify({ name: ["a", "b"] }),
+    JSON.stringify({ command: "echo hello" }),
+  ]) {
+    assert.equal(
+      resolveSkillSpanInfo({
+        ...attrs,
+        "gen_ai.tool.call.arguments": arguments_,
+      }),
+      null,
+      arguments_
+    )
+  }
+  assert.equal(
+    resolveSkillSpanInfo({ ...attrs, "gen_ai.tool.name": "bash" }),
+    null,
+    "other tools ignore a bare name argument"
+  )
 })

@@ -91,7 +91,9 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
     await page.addInitScript(() => {
       localStorage.setItem("modelPricing.displayCurrency", "CNY")
     })
-    const fixture = await mcpPage(page)
+    const fixture = await mcpPage(page, {
+      spacePermissions: ["model_pricing.read"],
+    })
     await page.route(
       "**/api/v1/spaces/space-a/model-pricing/exchange-rates",
       (route) =>
@@ -131,12 +133,14 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
               scenes: [],
               total_tokens: 26,
               ioPreview: {
-                version: "native-session-preview-v1",
+                version: "native-session-preview-v2",
                 complete: true,
                 input: "Question",
                 output: "Answer",
                 inputTruncated: false,
                 outputTruncated: false,
+                inputSource: null,
+                outputSource: null,
               },
               usage: {
                 input: 20,

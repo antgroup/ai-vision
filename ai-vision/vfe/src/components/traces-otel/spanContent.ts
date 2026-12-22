@@ -22,7 +22,7 @@ export interface RecordedChange {
 export type SpanContentModel =
   | {
       kind: "conversation"
-      user: ContentMessage & { content: unknown }
+      user: (ContentMessage & { content: unknown }) | null
       inputHistory: ContentMessage[]
       latestOutput: ContentMessage | null
       outputHistory: ContentMessage[]
@@ -184,19 +184,137 @@ function structuredToolOutcome(
   return failed ? "error" : succeeded ? "ok" : "unknown"
 }
 
+/**
+ * Harnesses that render a tool result as one tool-role text message append the
+ * process exit status as the last line, and prefix a failed MCP call with an
+ * "Error: Error executing tool <name>:" wrapper. Both are transport text, so
+ * only the closing line and the opening prefix are inspected.
+ */
+const TOOL_MESSAGE_EXIT = /(?:^|\r?\n)\[exit code: (-?[0-9]{1,20})\]$/
+const TOOL_TRANSPORT_ERROR =
+  /^Error: Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):/
+const CODEX_EXEC_FAILED = /^exec_command failed:/
+const MCP_TOOL_ERROR =
+  /^(?:Error:\s*)?Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):/
+const WALL_TIME_OUTPUT_HEADER =
+  /^Wall time: [0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?/
+const SCRIPT_OUTPUT_HEADER =
+  /^Script completed\r?\nWall time:?[ \t]+[0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?/
+
+function toolMessageText(result: unknown): string | null {
+  if (!Array.isArray(result) || result.length !== 1) return null
+  const message = result[0]
+  if (!record(message) || message.role !== "tool") return null
+  const parts = message.parts
+  if (
+    !Array.isArray(parts) ||
+    parts.length !== 1 ||
+    !record(parts[0]) ||
+    parts[0].type !== "text"
+  )
+    return null
+  return typeof parts[0].content === "string" ? parts[0].content : null
+}
+
+function transportTextOutcome(text: string): "error" | "ok" | "unknown" {
+  if (TOOL_TRANSPORT_ERROR.test(text) || CODEX_EXEC_FAILED.test(text))
+    return "error"
+  const match = TOOL_MESSAGE_EXIT.exec(text)
+  return match ? (Number(match[1]) ? "error" : "ok") : "unknown"
+}
+
+function transportArrayText(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 2) return null
+  const texts: string[] = []
+  for (const block of value) {
+    if (
+      !record(block) ||
+      (block.type !== "text" && block.type !== "output_text")
+    )
+      return null
+    const content =
+      typeof block.content === "string" ? block.content : block.text
+    if (typeof content !== "string") return null
+    texts.push(content)
+  }
+  if (texts.length === 2) {
+    if (
+      !WALL_TIME_OUTPUT_HEADER.test(texts[0]) &&
+      !SCRIPT_OUTPUT_HEADER.test(texts[0])
+    )
+      return null
+    return texts[1]
+  }
+  const text = texts[0]
+  for (const header of [WALL_TIME_OUTPUT_HEADER, SCRIPT_OUTPUT_HEADER]) {
+    const match = header.exec(text)
+    if (match) return text.slice(match[0].length)
+  }
+  return text
+}
+
+// Codex exec puts command metadata in the second block. Never interpret
+// arbitrary stdout or a JSON fragment inside the command's output as status.
+function codexExecOutcome(
+  blocks: unknown,
+  text: string | null
+): "error" | "ok" | "unknown" {
+  if (text === null || !Array.isArray(blocks) || blocks.length !== 2)
+    return "unknown"
+  const header = blocks[0].content ?? blocks[0].text
+  if (
+    typeof header !== "string" ||
+    SCRIPT_OUTPUT_HEADER.exec(header)?.[0] !== header
+  )
+    return "unknown"
+
+  let command: unknown
+  try {
+    command = JSON.parse(text)
+  } catch {
+    return "unknown"
+  }
+  if (
+    !record(command) ||
+    typeof command.chunk_id !== "string" ||
+    !command.chunk_id ||
+    !Number.isFinite(command.wall_time_seconds) ||
+    !Number.isSafeInteger(command.exit_code) ||
+    typeof command.output !== "string"
+  )
+    return "unknown"
+  return structuredToolOutcome(command, true)
+}
+
 export function resolveToolOutcome(
   output: unknown,
   requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
   const result = decode(output)
+  const wrappedText = transportArrayText(result)
+  const transportFailure =
+    (typeof result === "string" && CODEX_EXEC_FAILED.test(result)) ||
+    (wrappedText !== null &&
+      (CODEX_EXEC_FAILED.test(wrappedText) ||
+        MCP_TOOL_ERROR.test(wrappedText)))
   const direct = structuredToolOutcome(result, requireExitForSuccess)
   const message = structuredToolOutcome(
     relayToolMessageData(result),
     requireExitForSuccess
   )
-  return direct === "error" || message === "error"
+  const transportText = toolMessageText(result)
+  const transport =
+    transportText === null ? "unknown" : transportTextOutcome(transportText)
+  const outcomes = [
+    direct,
+    message,
+    transport,
+    codexExecOutcome(result, wrappedText),
+    transportFailure ? "error" : "unknown",
+  ]
+  return outcomes.includes("error")
     ? "error"
-    : direct === "ok" || message === "ok"
+    : outcomes.includes("ok")
       ? "ok"
       : "unknown"
 }
@@ -228,6 +346,39 @@ export function resolveSdkToolMessageOutcome(
       : "unknown"
 }
 
+function completedFileRead(attrs: Record<string, unknown>, output: unknown) {
+  if (
+    !["read", "read_file", "readfile"].includes(
+      String(attrs["gen_ai.tool.name"])
+    )
+  )
+    return false
+  const result = decode(output)
+  if (
+    !Array.isArray(result) ||
+    result.length !== 1 ||
+    result[0]?.role !== "tool"
+  )
+    return false
+  const parts = result[0].parts
+  if (!Array.isArray(parts) || parts.length !== 1 || parts[0]?.type !== "text")
+    return false
+  const content = parts[0].content
+  if (typeof content !== "string") return false
+  const receipt =
+    /^<path>([^<>\r\n]+)<\/path>\r?\n<type>file<\/type>\r?\n<content>\r?\n[\s\S]+<\/content>$/.exec(
+      content
+    )
+  const args = decode(attrs["gen_ai.tool.call.arguments"])
+  if (!receipt || !record(args)) return false
+  const path = args.file_path || args.filePath || args.path
+  return (
+    typeof path === "string" &&
+    (receipt[1] === path ||
+      (path.startsWith("/var/") && receipt[1] === "/private" + path))
+  )
+}
+
 /** A missing error is not evidence of success; preserve explicit failures. */
 export function resolveToolSpanOutcome(
   span: Pick<OTelSpan, "attributes" | "status">,
@@ -235,11 +386,14 @@ export function resolveToolSpanOutcome(
   requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
   const code = String(span.status?.code ?? "").toUpperCase()
+  const reported = span.attributes?.["pilot.tool.outcome"]
   if (
     ["2", "ERROR", "STATUS_CODE_ERROR"].includes(code) ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR"
+    span.attributes?.["langfuse.observation.level"] === "ERROR" ||
+    reported === "error"
   )
     return "error"
+  if (reported === "blocked" || reported === "cancelled") return "unknown"
   const reportedExit = span.attributes?.["code.tool.exit_code"]
   const exitCode =
     typeof reportedExit === "string" &&
@@ -254,9 +408,12 @@ export function resolveToolSpanOutcome(
       exitCode !== 0)
   )
     return "error"
+  if (reported === "ok") return "ok"
   return exitCode === 0 ||
     outcome === "ok" ||
-    (!requireExitForSuccess && ["1", "OK", "STATUS_CODE_OK"].includes(code))
+    (!requireExitForSuccess &&
+      (["1", "OK", "STATUS_CODE_OK"].includes(code) ||
+        completedFileRead(span.attributes ?? {}, output)))
     ? "ok"
     : "unknown"
 }
@@ -333,39 +490,44 @@ export function resolveSpanContent(
     }
   }
   const source = collectTraceUserInput([
-    { id: span.span_id, name: span.name, attributes: attrs, input },
+    { id: span.span_id, name: span.name, attributes: attrs, resource: span.resource, input },
   ])[0]
   const user = source?.messages.at(-1)
-  if (!user) return null
   const inputs = sequence(input) ?? []
   // A derived message array can differ from its original source. Only attach
   // indices/history when the displayed payload itself carries the same user.
   const displayed = collectTraceUserInput([
-    { id: span.span_id, name: span.name, input },
+    { id: span.span_id, name: span.name, resource: span.resource, input },
   ])[0]?.messages.at(-1)
   if (
-    !displayed ||
-    !Object.hasOwn(inputs, user.index) ||
-    displayed.index !== user.index ||
-    JSON.stringify(displayed.content) !== JSON.stringify(user.content)
+    user &&
+    (!displayed ||
+      !Object.hasOwn(inputs, user.index) ||
+      displayed.index !== user.index ||
+      JSON.stringify(displayed.content) !== JSON.stringify(user.content))
   )
     return null
   const candidateOutputs = sequence(output)
   const outputs =
-    candidateOutputs && isRecordedMessageSequence(candidateOutputs)
+    candidateOutputs && isOutputMessageSequence(candidateOutputs)
       ? candidateOutputs
       : null
+  if (!user && !outputs?.length) return null
   const latest = outputs?.at(-1)
   return {
     kind: "conversation",
-    user: {
-      index: user.index,
-      content: user.content,
-      value: inputs[user.index],
-    },
-    inputHistory: inputs.flatMap((value, index) =>
-      index === user.index ? [] : [{ index, value }]
-    ),
+    user: user
+      ? {
+          index: user.index,
+          content: user.content,
+          value: inputs[user.index],
+        }
+      : null,
+    inputHistory: user
+      ? inputs.flatMap((value, index) =>
+          index === user.index ? [] : [{ index, value }]
+        )
+      : [],
     latestOutput: outputs?.length
       ? { index: outputs.length - 1, value: latest }
       : output !== undefined
@@ -393,6 +555,24 @@ function messageBody(value: Record<string, unknown>) {
       : value
 }
 
+function emptyMessageContent(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  )
+}
+
+function hasMessageParts(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    value !== "" &&
+    (!Array.isArray(value) || value.length > 0)
+  )
+}
+
 /** Extract presentation content while leaving the full message available on expansion. */
 export function messageContent(
   value: unknown,
@@ -400,9 +580,12 @@ export function messageContent(
 ): unknown {
   if (!record(value)) return value
   const message = messageBody(value)
-  const content = Object.hasOwn(message, "content")
-    ? message.content
-    : message.parts
+  const hasContent = Object.hasOwn(message, "content")
+  const content = !hasContent
+    ? message.parts
+    : emptyMessageContent(message.content) && hasMessageParts(message.parts)
+      ? message.parts
+      : message.content
   const calls =
     message.tool_calls ??
     (record(message.additional_kwargs)
@@ -413,11 +596,122 @@ export function messageContent(
   return content === undefined ? value : content
 }
 
+function recordedText(value: unknown): string | null {
+  if (typeof value === "string") return value
+  const parts = record(value) ? [value] : Array.isArray(value) ? value : null
+  if (!parts?.length) return null
+  const text: string[] = []
+  for (const part of parts) {
+    if (typeof part === "string") {
+      text.push(part)
+      continue
+    }
+    if (!record(part)) continue
+    const kind = part.type
+    if (
+      kind !== undefined &&
+      kind !== null &&
+      !["text", "input_text", "output_text"].includes(String(kind))
+    )
+      continue
+    const body =
+      typeof part.text === "string"
+        ? part.text
+        : typeof part.content === "string"
+          ? part.content
+          : null
+    if (body !== null) text.push(body)
+  }
+  return text.length ? text.join("\n") : null
+}
+
+/** Normalize supported message text with the same content used for presentation. */
+export function messageText(value: unknown): string | null {
+  return recordedText(messageContent(value, { includeToolCalls: false }))
+}
+
+const LANGCHAIN_MESSAGE_ROLES = new Set([
+  "human",
+  "chat",
+  "ai",
+  "tool",
+  "function",
+  "system",
+  "developer",
+  "user",
+  "assistant",
+])
+
+function isEligibleMessageRecord(value: unknown): boolean {
+  if (!record(value)) return false
+  const message = messageBody(value)
+  const type = message.type ?? value.type
+  if (type === undefined || type === null || type === "message") return true
+  return (
+    typeof type === "string" &&
+    LANGCHAIN_MESSAGE_ROLES.has(type.trim().toLowerCase())
+  )
+}
+
+function isOutputMessageSequence(value: readonly unknown[]): boolean {
+  return (
+    isRecordedMessageSequence(value) ||
+    value.some(
+      (item) =>
+        record(item) &&
+        isEligibleMessageRecord(item) &&
+        replyMessageRole(item) !== null &&
+        (messageContent(item) !== item ||
+          typeof messageBody(item).reasoning_content === "string")
+    )
+  )
+}
+
+/** Locate the recorded assistant message that supplied a canonical trace output. */
+export function findAssistantOutputMessage(
+  messages: readonly ContentMessage[],
+  output: unknown
+): ContentMessage | undefined {
+  if (typeof output !== "string") return undefined
+  for (let position = messages.length - 1; position >= 0; position--) {
+    const message = messages[position]
+    if (
+      isEligibleMessageRecord(message.value) &&
+      replyMessageRole(message.value) === "assistant" &&
+      messageText(message.value) === output
+    )
+      return message
+  }
+  return undefined
+}
+
+const PROTOCOL_ROLES = new Set([
+  "system",
+  "developer",
+  "user",
+  "assistant",
+  "tool",
+])
+
+function normalizeMessageRole(role: string): string {
+  const normalized = role.trim().toLowerCase()
+  return PROTOCOL_ROLES.has(normalized) ? normalized : role
+}
+
 /** Known protocol roles share the existing message labels; custom roles stay raw. */
-export function messageRole(value: unknown): string | null {
+function recordedMessageRole(
+  value: unknown,
+  includeNestedRole: boolean
+): string | null {
   if (!record(value)) return null
-  if (typeof value.role === "string") return value.role
-  const message = record(value.data) ? value.data : value
+  const message = messageBody(value)
+  const reportedRole =
+    typeof value.role === "string"
+      ? value.role
+      : includeNestedRole && typeof message.role === "string"
+        ? message.role
+        : null
+  if (reportedRole !== null) return normalizeMessageRole(reportedRole)
   let type = message.type ?? value.type
   if (
     type === "constructor" &&
@@ -429,15 +723,25 @@ export function messageRole(value: unknown): string | null {
     type = value.id.at(-1)
   const roles: Record<string, string> = {
     human: "user",
-    HumanMessage: "user",
+    humanmessage: "user",
     ai: "assistant",
-    AIMessage: "assistant",
+    aimessage: "assistant",
     system: "system",
-    SystemMessage: "system",
+    systemmessage: "system",
     tool: "tool",
-    ToolMessage: "tool",
+    toolmessage: "tool",
   }
-  return typeof type === "string" ? (roles[type] ?? null) : null
+  const normalizedType =
+    typeof type === "string" ? type.trim().toLowerCase() : ""
+  return normalizedType ? (roles[normalizedType] ?? null) : null
+}
+
+export function messageRole(value: unknown): string | null {
+  return recordedMessageRole(value, false)
+}
+
+function replyMessageRole(value: unknown): string | null {
+  return recordedMessageRole(value, true)
 }
 
 export function isRecordedMessageSequence(value: readonly unknown[]): boolean {

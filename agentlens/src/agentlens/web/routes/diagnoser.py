@@ -3,9 +3,9 @@ import json
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, status
 from sqlalchemy.exc import IntegrityError
 
 from agentlens.diagnoser.base import (
@@ -52,7 +52,7 @@ from agentlens.domain.diagnosis_record import (
 from agentlens.domain.enums import DatasetType, DiagnoserMode, DiagnoserType, Verdict
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.llm_options import llm_runtime_options
-from agentlens.domain.metric_definition import metric_definitions
+from agentlens.domain.metric_definition import METRIC_FIELD_MAX_LENGTH, metric_definitions
 from agentlens.domain.sandbox import SandboxError, SandboxExecutionContext, validate_sandbox_policy
 from agentlens.domain.scope import SHARED_SPACE_UUIDS, is_concrete_scope, visible_space_uuids
 from agentlens.domain.secrets import redact_spec
@@ -74,8 +74,10 @@ from agentlens.service.datasource.trace import Trace
 from agentlens.service.datasource.variables import (
     available_image_vars_for,
     available_vars_for,
+    is_unsupported_trace_subpath,
     resolve_prompt_vars,
 )
+from agentlens.service.diagnoser_deletion import delete_diagnoser as delete_diagnoser_with_bindings
 from agentlens.service.execution_snapshot import validate_current_managed_rules
 from agentlens.service.rule_runtime import RUNTIME_FIELDS, normalize_rule_runtime
 from agentlens.service.sandbox import resolve_sandbox_profile
@@ -128,10 +130,17 @@ def _prompt_var_root(expression: str) -> str | None:
     return match.group(1) if match else ""
 
 
-def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
+def _validate_prompt_vars(
+    prompt: str, runtime_type: str = "other", *, system_prompt: bool = False
+) -> None:
     """校验 prompt 里的 {{var}} 变量名在该 runtime_type 投影器的可用变量集内。"""
     available = available_vars_for(runtime_type)
     for _, _, expression in iter_template_expressions(prompt):
+        if system_prompt and is_unsupported_trace_subpath(expression):
+            raise Validation(
+                "system_prompt requires whole Trace fields for trace_id, runtime_type, "
+                "source_type and source_meta"
+            )
         root = _prompt_var_root(expression)
         if root is not None and root not in available:
             raise Validation(
@@ -139,12 +148,85 @@ def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
             )
 
 
+_DIRECTORY_FIELDS = ("category", "category_path", "status")
+
+
+def _apply_directory_fields(target: dict, changes: dict) -> None:
+    # Older rows could store null for an unset status. Explicit changes still go through validation.
+    if target.get("status") is None:
+        target.pop("status", None)
+    # Legacy clients move directories by changing the slash-delimited category.
+    # Echoing the existing scoring category in a full spec is not a move.
+    if (
+        changes.get("category") is not None
+        and changes["category"] != target.get("category")
+        and "category_path" not in changes
+    ):
+        target.pop("category_path", None)
+    target.update({key: changes[key] for key in _DIRECTORY_FIELDS if key in changes})
+
+
+def _directory_levels(field: str, path: object) -> list[str]:
+    if (
+        not isinstance(path, list)
+        or not 1 <= len(path) <= 8
+        or any(not isinstance(part, str) or not 1 <= len(part.strip()) <= 80 for part in path)
+    ):
+        raise Validation(f"{field} requires 1–8 non-empty category names of up to 80 characters")
+    return [part.strip() for part in path]
+
+
+def _validate_management_status(spec: dict, previous: dict | None = None) -> None:
+    if "status" not in spec or spec["status"] in ("调试中", "上线", "下线"):
+        return
+    value = spec["status"]
+    if value is not None and previous is not None and "status" in previous:
+        # Older clients could store any JSON value. Compare JSON types as well as values.
+        if json.dumps(value, sort_keys=True) == json.dumps(previous["status"], sort_keys=True):
+            return
+    raise Validation("Invalid diagnoser management status")
+
+
+def _validate_directory_metadata(spec: dict, previous: dict | None = None) -> None:
+    category = spec.get("category")
+    if category is None:
+        spec.pop("category", None)
+    elif not isinstance(category, str):
+        raise Validation("category must be a string")
+    elif "category_path" not in spec and (previous is None or previous.get("category") != category):
+        # Only the legacy directory representation needs path normalization.
+        spec["category"] = "/".join(_directory_levels("category", category.split("/")))
+    _validate_management_status(spec, previous)
+    if "category_path" in spec:
+        spec["category_path"] = _directory_levels("category_path", spec["category_path"])
+
+
 def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
     """Validate custom LLM fields beyond the shared metrics contract."""
     if not spec.get("prompt"):
         raise Validation("custom LLM diagnoser spec 缺必填字段：prompt")
-    _validate_prompt_vars(spec.get("prompt", ""), runtime_type)
+    if not isinstance(spec["prompt"], str):
+        raise Validation("prompt must be text")
+    _validate_prompt_vars(spec["prompt"], runtime_type)
+    if "classification_enabled" in spec and not isinstance(spec["classification_enabled"], bool):
+        raise Validation("classification_enabled must be boolean")
     normalized = dict(spec)
+    if not normalized.get("classification_enabled"):
+        normalized.pop("classification_system_prompt", None)
+        normalized.pop("classification_user_prompt", None)
+    for key in ("system_prompt", "classification_system_prompt", "classification_user_prompt"):
+        template = normalized.get(key)
+        if template is not None:
+            if not isinstance(template, str):
+                raise Validation(f"{key} must be text")
+            _validate_prompt_vars(template, runtime_type, system_prompt=key == "system_prompt")
+    if (
+        spec.get("classification_enabled")
+        and not (spec.get("classification_user_prompt") or "").strip()
+    ):
+        raise Validation("Attribution requires a user prompt")
+    if spec.get("logprobs") is not None and not isinstance(spec["logprobs"], bool):
+        raise Validation("logprobs must be boolean or null")
     _validate_image_vars(normalized, runtime_type)
     return normalized
 
@@ -203,6 +285,7 @@ def _validate_executor_spec(
     mode: DiagnoserMode,
     *,
     runtime_type: str | None = None,
+    previous_spec: dict | None = None,
 ) -> dict[str, Any]:
     """One public validator for executor identity and metric shape.
 
@@ -211,6 +294,18 @@ def _validate_executor_spec(
     """
     normalized = dict(spec or {})
     _reject_rule_source(normalized)
+    if not (diagnoser_type == DiagnoserType.CUSTOM and mode == DiagnoserMode.LLM) and any(
+        key in normalized
+        for key in (
+            "system_prompt",
+            "classification_enabled",
+            "classification_user_prompt",
+            "classification_system_prompt",
+            "logprobs",
+        )
+    ):
+        raise Validation("Custom LLM settings require a custom LLM diagnoser")
+    _validate_directory_metadata(normalized, previous_spec)
     if "sandbox" in normalized:
         if diagnoser_type != DiagnoserType.CUSTOM or mode != DiagnoserMode.RULE:
             raise Validation("sandbox execution is only supported for Custom Rule")
@@ -272,6 +367,13 @@ def _validate_executor_spec(
             raise Validation(str(exc)) from exc
     _validate_metric_shape(normalized, executor)
     normalized["metrics"] = [definition.to_dict() for definition in metric_definitions(normalized)]
+    if executor == "llm_custom":
+        for metric in normalized["metrics"]:
+            for field in ("name", "desc"):
+                if len(metric[field]) > METRIC_FIELD_MAX_LENGTH:
+                    raise Validation(
+                        f"metrics.{field} must not exceed {METRIC_FIELD_MAX_LENGTH} characters"
+                    )
     if executor in _LLM_EXECUTORS:
         prompt = normalized.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
@@ -327,6 +429,7 @@ def _resolve_builtin_create_spec(
     requested_spec: dict[str, Any],
 ) -> dict[str, Any]:
     resolved = copy.deepcopy(definition_spec)
+    _apply_directory_fields(resolved, requested_spec)
     if "model_connection_uuid" in requested_spec:
         resolved["model_connection_uuid"] = requested_spec["model_connection_uuid"]
     if "enable_thinking" in requested_spec:
@@ -395,6 +498,7 @@ def create_diagnoser(
         # 按 spec.runtime_type 校验 prompt 变量集（不同 agent 投影器变量不同）。
         runtime_type = (spec or {}).get("runtime_type") or "other"
         spec = _validate_custom_llm_spec(spec or {}, runtime_type)
+    spec.setdefault("status", "调试中")
     _validate_model_connection_reference(
         spec,
         payload.mode,
@@ -426,8 +530,8 @@ def create_diagnoser(
         else payload.version,
         gmt_create=datetime.now(),
         gmt_modified=datetime.now(),
-        creator=None,
-        modifier=None,
+        creator=payload.creator,
+        modifier=payload.modifier,
     )
     try:
         table.insert(d)
@@ -464,10 +568,16 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
     spec = copy.deepcopy(
         {
             key: source.spec[key]
-            for key in {*definition.to_builtin_definition()["spec"], *_RULE_THRESHOLD_EXECUTORS}
+            for key in {
+                *definition.to_builtin_definition()["spec"],
+                *_RULE_THRESHOLD_EXECUTORS,
+                "category_path",
+            }
             if key in source.spec
         }
     )
+    spec["status"] = "调试中"
+    _validate_directory_metadata(spec, previous=source.spec)
     spec[BUILTIN_RULE_SOURCE] = {"key": definition.key, "version": source.version}
     now = datetime.now()
     copied = replace(
@@ -478,8 +588,8 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
         spec=spec,
         gmt_create=now,
         gmt_modified=now,
-        creator=None,
-        modifier=None,
+        creator=payload.creator,
+        modifier=payload.modifier,
     )
     try:
         table.insert(copied)
@@ -557,18 +667,51 @@ def update_diagnoser(
         fields.pop("version", None)
     elif "name" in fields and fields["name"] is None:
         raise Validation("diagnoser name must not be null")
+    modifier = fields.pop("modifier", None)
     next_spec = fields.get("spec")
+    if "spec_patch" in fields:
+        patch = fields.pop("spec_patch")
+        if not isinstance(patch, dict) or "spec" in fields:
+            raise Validation("supply either a spec object or a spec_patch object")
+        if existing.type != DiagnoserType.CUSTOM or is_copied_rule_spec(existing.spec):
+            raise Validation("spec_patch requires a custom LLM or Python Rule")
+        _reject_rule_source(patch)
+        if (
+            patch
+            and existing.mode == DiagnoserMode.LLM
+            and patch.keys() <= {"status", "category_path"}
+        ):
+            # Keep legacy definitions manageable without rewriting their execution fields.
+            _validate_directory_metadata(patch)
+            merged = dict(existing.spec)
+            _apply_directory_fields(merged, patch)
+            fields["spec"] = merged
+        elif patch:
+            _validate_management_status(patch)
+            next_spec = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
+            next_spec.update(patch)
+            if patch.get("model_connection_uuid", "") is None:
+                next_spec.pop("model_connection_uuid", None)
     copied_rule = is_copied_rule_spec(existing.spec)
     if copied_rule:
         fields.pop("version", None)
         if "spec" in fields and not isinstance(next_spec, dict):
             raise Validation("copied Rule spec must be an object")
     if isinstance(next_spec, dict):
+        # Older editors echo the stored status when saving the whole spec.
+        if (
+            payload.spec is not None
+            and "status" in existing.spec
+            and existing.spec["status"] is None
+            and next_spec.get("status") is None
+        ):
+            next_spec.pop("status", None)
         _reject_rule_source(next_spec)
         spec_type = existing.type
         if existing.type == DiagnoserType.BUILTIN:
             requested_spec = next_spec
             next_spec = copy.deepcopy(existing.spec)
+            _apply_directory_fields(next_spec, requested_spec)
             if "model_connection_uuid" in requested_spec:
                 next_spec["model_connection_uuid"] = requested_spec["model_connection_uuid"]
             if "enable_thinking" in requested_spec:
@@ -586,6 +729,8 @@ def update_diagnoser(
         elif copied_rule:
             if "code" in next_spec:
                 allowed = {
+                    "category_path",
+                    "status",
                     "category",
                     "scenario",
                     "weight",
@@ -598,25 +743,30 @@ def update_diagnoser(
                     raise Validation(
                         "unsupported spec field for replacing a copied Rule with Python"
                     )
+                requested_spec = next_spec
                 next_spec = {
-                    **{
-                        key: existing.spec[key]
-                        for key in ("category", "scenario", "weight", "metrics")
-                        if key in existing.spec
-                    },
-                    **next_spec,
-                    "score_role": existing.spec["score_role"],
+                    key: existing.spec[key]
+                    for key in (*_DIRECTORY_FIELDS, "scenario", "weight", "metrics", "score_role")
+                    if key in existing.spec
                 }
+                _apply_directory_fields(next_spec, requested_spec)
+                next_spec.update(requested_spec)
                 fields["version"] = "v1"
             else:
-                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS):
+                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS) - set(_DIRECTORY_FIELDS):
                     raise Validation("copied Rule only supports editing its applicable threshold")
                 requested_spec = next_spec
                 next_spec = copy.deepcopy(existing.spec)
+                _apply_directory_fields(next_spec, requested_spec)
                 next_spec.pop(BUILTIN_RULE_SOURCE)
                 _apply_rule_thresholds(next_spec, requested_spec)
                 spec_type = DiagnoserType.BUILTIN
         else:
+            directory = {
+                key: existing.spec[key] for key in _DIRECTORY_FIELDS if key in existing.spec
+            }
+            _apply_directory_fields(directory, next_spec)
+            next_spec = {**directory, **next_spec}
             next_spec.pop("model", None)
         if existing.type == DiagnoserType.CUSTOM and existing.mode == DiagnoserMode.LLM:
             runtime_type = next_spec.get("runtime_type") or "other"
@@ -632,6 +782,7 @@ def update_diagnoser(
             spec_type,
             existing.mode,
             runtime_type=str(next_spec.get("runtime_type") or "other"),
+            previous_spec=existing.spec,
         )
         if copied_rule and spec_type == DiagnoserType.BUILTIN:
             next_spec[BUILTIN_RULE_SOURCE] = copy.deepcopy(existing.spec[BUILTIN_RULE_SOURCE])
@@ -640,6 +791,8 @@ def update_diagnoser(
         fields["spec"] = next_spec
     if fields:
         try:
+            if modifier is not None:
+                fields["modifier"] = modifier
             table.update_by_uuid(uuid, fields)
         except IntegrityError as exc:
             table.rollback()
@@ -651,19 +804,22 @@ def update_diagnoser(
 
 
 @router.delete("/diagnoser/{uuid}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_diagnoser(uuid: str, table: TableDep, jobs: JobsDep) -> None:
-    existing = table.get_by_uuid_for_update(uuid)
-    if existing is None:
-        raise NotFound(f"diagnoser {uuid!r} not found")
-    references = jobs.list_referencing_diagnosers(
-        existing.space_uuid,
-        existing.agent_uuid,
-        {existing.uuid},
+def delete_diagnoser(
+    uuid: str,
+    session: SessionDep,
+    unbind_jobs: bool = False,
+    modifier: Annotated[str | None, Query(max_length=64)] = None,
+    confirmed_jobs: Annotated[
+        dict[str, Literal["unbind", "disable"]] | None, Body(embed=True)
+    ] = None,
+) -> None:
+    delete_diagnoser_with_bindings(
+        session,
+        uuid,
+        unbind_jobs=unbind_jobs,
+        confirmed_jobs=confirmed_jobs or {},
+        modifier=modifier,
     )
-    if references:
-        raise Conflict(f"diagnoser {uuid!r} is referenced by job {references[0].uuid!r}")
-    if not table.delete_by_uuid(uuid):
-        raise NotFound(f"diagnoser {uuid!r} not found")
 
 
 @router.delete("/diagnosers", response_model=DiagnoserBulkDeleteResponse)
@@ -727,6 +883,7 @@ _MANAGED_SPEC_KEYS = (
     "prompt_version",
     "metric_key",
     "category",
+    "status",
     "label",
     "weight",
     "sampling",
@@ -826,6 +983,13 @@ def _sync_builtin(
         # current contract. New provisioning only manages the target type.
         if ensure_only or existing.type != diagnoser_type:
             return existing, "unchanged"
+        # Management and runtime settings may have changed since the identity lookup.
+        existing = table.get_by_uuid_for_update(existing.uuid)
+        if existing is None:
+            raise Conflict("builtin disappeared during sync; retry")
+        _apply_directory_fields(new_spec, existing.spec)
+        if new_spec.get("status") is None:
+            new_spec.pop("status", None)
         if mode == DiagnoserMode.LLM:
             existing_enable_thinking = existing.spec.get("enable_thinking")
             if "enable_thinking" in existing.spec and (
@@ -852,7 +1016,9 @@ def _sync_builtin(
             for key in ("tool_success_min_rate", "latency_budget_ms"):
                 if key in existing.spec:
                     new_spec[key] = existing.spec[key]
-            new_spec = _validate_executor_spec(new_spec, diagnoser_type, mode)
+            new_spec = _validate_executor_spec(
+                new_spec, diagnoser_type, mode, previous_spec=existing.spec
+            )
         if (
             _managed_spec_signature(existing.spec) == _managed_spec_signature(new_spec)
             and existing.description == description
@@ -874,6 +1040,7 @@ def _sync_builtin(
             raise RuntimeError(f"diagnoser {existing.uuid!r} disappeared after update")
         return updated, "updated"
 
+    new_spec.setdefault("status", "调试中")
     now = datetime.now()
     d = Diagnoser(
         uuid=new_diagnoser_uuid(),
@@ -1276,7 +1443,7 @@ def _sample_custom_input(rows: list[dict[str, Any]], runtime_type: str) -> dict[
             source_type=DatasetType.SIGNOZ,
         )
     )
-    return trace.to_python_value()
+    return {**trace.to_python_value(), "source_type": DatasetType.SIGNOZ.value}
 
 
 def _sample_trace_query_spec(
@@ -1408,6 +1575,11 @@ def trace_sample(
     )
 
 
+def _custom_trial_spec(spec: dict[str, Any]) -> dict[str, Any]:
+    """Exclude saved directory metadata before validating a preview or trial."""
+    return {key: value for key, value in spec.items() if key not in _DIRECTORY_FIELDS}
+
+
 def _prepare_rule_trial(payload: RuleTrialRequest, session):
     """Resolve identical source facts, runtime and scope for preview and execution."""
     from dataclasses import replace
@@ -1419,7 +1591,9 @@ def _prepare_rule_trial(payload: RuleTrialRequest, session):
     )
     from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
 
-    spec = _validate_executor_spec(dict(payload.spec), DiagnoserType.CUSTOM, DiagnoserMode.RULE)
+    spec = _validate_executor_spec(
+        _custom_trial_spec(payload.spec), DiagnoserType.CUSTOM, DiagnoserMode.RULE
+    )
     policy = validate_sandbox_policy(spec.get("sandbox"))
     sf = None
     if payload.space_uuid is not None:
@@ -1573,7 +1747,7 @@ def llm_trial(
     else:
         if payload.canonical_variant is not None:
             raise Validation("canonical_variant requires builtin_key")
-        spec = dict(payload.spec)
+        spec = _custom_trial_spec(payload.spec)
         diagnoser_type = DiagnoserType.CUSTOM
     try:
         trace = project_trial_input(test_input)
@@ -1631,7 +1805,7 @@ def llm_trial(
             _trial_failure(spec, ExecutorFailure("model_unavailable", "模型配置不完整"))
         )
     executor = ExecutorRegistry.create("llm", executor_name, runtime_spec)
-    if trusted_core:
+    if trusted_core or spec.get("classification_enabled"):
         from agentlens.infra.llm_judge.attempts import TrialAttempts
 
         attempts = TrialAttempts()

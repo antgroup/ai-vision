@@ -99,6 +99,10 @@ SKILL_WRITER_TOOL_NAMES = frozenset(
         "str_replace",
     }
 )
+# Tools whose only job is loading a Skill by name: harnesses without a native
+# Skill report call one of these with the Skill name as the `name` argument.
+SKILL_LOADER_TOOL_NAMES = frozenset({"skill", "load_skill", "read_skill"})
+SKILL_LOADER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,255}")
 # Some serializers escape the slash itself (\/skills\/x\/SKILL.md).
 ESCAPED_SLASH = re.compile(r"\\/")
 
@@ -338,6 +342,8 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
         if _is_fallback_invocation(attributes):
             return None
         name = _reported_skill_name(attributes)
+        if not name:
+            return None
         derived = str(attributes.get("agentic.tool.derived", "")).strip().lower() in {
             "true",
             "1",
@@ -366,18 +372,31 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
     return None
 
 
+def _valid_skill_name(name: str | None) -> str | None:
+    if name is None:
+        return None
+    value = name.strip()
+    if not value or len(value) > 256:
+        return None
+    if any(ch in "*?[]" or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None
+    return value
+
+
 def _reported_skill_name(attributes: object) -> str | None:
     if not isinstance(attributes, dict):
         return None
     tool_type = _attribute_text(attributes, "agentic.tool.type")
     if tool_type and tool_type.lower() == "skill":
-        return (
-            _attribute_text(attributes, "agentic.tool.name")
-            or _attribute_text(attributes, "gen_ai.skill.name")
-            or _attribute_text(attributes, "agentic.skill.name")
-        )
-    stored_name = _attribute_text(attributes, "agentic.skill.name")
-    return stored_name or _otel_skill_load_name(attributes)
+        for key in ("agentic.tool.name", "gen_ai.skill.name", "agentic.skill.name"):
+            name = _valid_skill_name(_attribute_text(attributes, key))
+            if name:
+                return name
+        return None
+    return _valid_skill_name(
+        _attribute_text(attributes, "agentic.skill.name")
+        or _otel_skill_load_name(attributes)
+    )
 
 
 def _otel_skill_load_name(attributes: dict) -> str | None:
@@ -462,7 +481,9 @@ _MAIN_STATIC_EXEC = re.compile(
     rf'await\s+{_STATIC_EXEC_CALL}\s*;?\s*\}}'
 )
 _LEADING_EXEC_COMMENTS = re.compile(r'\A(?:(?://[^\r\n\u2028\u2029]*|/\*(?:[^*]|\*(?!/))*\*/)\s*)*')
-_LITERAL_SHELL_WORD = re.compile(r'''(?:[A-Za-z0-9_./-]+|'[^']*'|"[^"\\$`]*")''')
+_LITERAL_SHELL_WORD = re.compile(r'''(?:[A-Za-z0-9_.~/-]+|'[^']*'|"[^"\\$`]*")''')
+_SHELL_OPTION_ASSIGNMENT = re.compile(r"--[A-Za-z0-9_-]+=[A-Za-z0-9_./:*-]+")
+_COMPOUND_READ_PROGRAMS = SKILL_READER_PROGRAMS | frozenset({"cd", "pwd", "ls", "wc"})
 
 
 def _reader_operands(program: str, paths: list[str]) -> list[str] | None:
@@ -521,10 +542,19 @@ def _argument_values(attributes: dict) -> list[object]:
     return values
 
 
+def _argument_string(value: object) -> object:
+    if isinstance(value, str) and value.startswith('"') and value.endswith('"'):
+        try:
+            return json.loads(value)
+        except (ValueError, RecursionError):
+            return None
+    return value
+
+
 def _shell_command(value: object, attributes: dict) -> object:
     """The shell command text an argument payload carries, if any."""
     if isinstance(value, dict):
-        return value.get("command") or value.get("cmd")
+        return value.get("command") or value.get("cmd") or _argument_string(value.get("CommandLine"))
     if isinstance(value, str) and _raw_tool_name(attributes) == "exec":
         source = _LEADING_EXEC_COMMENTS.sub("", value.strip(), count=1)
         match = (
@@ -563,17 +593,83 @@ def _carries_shell_command(attributes: dict) -> bool:
 
 
 def _skill_path_name(text: object) -> str | None:
-    match = SKILL_MD_PATH.search(ESCAPED_SLASH.sub("/", text)) if isinstance(text, str) else None
+    match = SKILL_MD_PATH.search(ESCAPED_SLASH.sub("/", text).replace("\\", "/")) if isinstance(text, str) else None
     return match[1] if match else None
 
 
 def _file_path_argument(value: object) -> str | None:
     if isinstance(value, dict):
-        for key in ("path", "file_path", "filePath"):
-            path = value.get(key)
+        for key in ("path", "file_path", "filePath", "Path"):
+            path = _argument_string(value.get(key))
             if isinstance(path, str) and path:
                 return path
     return None
+
+
+def _relation_file_argument(value: object, attributes: dict) -> dict | None:
+    args = value if isinstance(value, dict) else {}
+    if _raw_tool_name(attributes) in SKILL_PATH_READER_TOOLS:
+        path = _file_path_argument(value)
+        fields = {"path": path}
+    else:
+        command = _shell_command(value, attributes)
+        if isinstance(command, str):
+            tokens = _shell_tokens(command, require_complete=True)
+            if not all(_LITERAL_SHELL_WORD.fullmatch(token) for token in tokens):
+                return None
+            command = [_unquote(token) for token in tokens]
+        if not isinstance(command, list) or not command or not all(isinstance(item, str) for item in command):
+            return None
+        program = command[0].rsplit("/", 1)[-1]
+        if program in {"cat", "head", "tail", "bat"} and len(command) == 2:
+            path = command[1]
+            fields = {"command": [program, path]}
+        elif re.fullmatch(r"python(?:\d+(?:\.\d+)?)?|node|ruby|perl|sh|bash|zsh|bun", program):
+            path = next((item for item in command[1:] if not re.fullmatch(r"-[BuEIqsS]|--", item)), "")
+            if path.startswith("-") or "/scripts/" not in "/" + path.replace("\\", "/"):
+                return None
+            fields = {"command": [program, path]}
+        else:
+            return None
+    if not path or len(path) > 2048 or not re.search(r"(?:^|/)(?:SKILL\.md$|references/|scripts/)", path.replace("\\", "/")):
+        return None
+    cwd = args.get("workdir") or args.get("cwd")
+    if isinstance(cwd, str) and len(cwd) <= 2048 and not path.startswith("/"):
+        fields["cwd"] = cwd
+    return fields
+
+
+def project_skill_relation(span: dict) -> dict:
+    attributes = span.get("attributes") or {}
+    fallback = project_hermes_skill_relation(span)
+    if not isinstance(attributes, dict) or fallback["attributes"] or span.get("links"):
+        return fallback
+    tool = _raw_tool_name(attributes)
+    if (
+        not tool or tool in SKILL_WRITER_TOOL_NAMES or tool.startswith("mcp__")
+        or attributes.get("agentic.tool.type") == "mcp" or not _is_skill_tool_span(attributes)
+        or not _attribute_text(attributes, "gen_ai.turn.id")
+        or attributes.get("agentic.skill.file.action") or attributes.get("gen_ai.skill.resource.name")
+    ):
+        return fallback
+    values = _argument_values(attributes)
+    if len(values) != 1 or not (args := _relation_file_argument(values[0], attributes)):
+        return fallback
+    fields = {
+        "gen_ai.tool.name": tool,
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.call.arguments": json.dumps(args),
+    }
+    for key in ("gen_ai.session.id", "gen_ai.agent.id", "gen_ai.turn.id", "gen_ai.skill.name", "agentic.skill.name"):
+        if key in attributes:
+            if not isinstance(attributes[key], str) or len(attributes[key]) > 512:
+                return fallback
+            fields[key] = attributes[key]
+    outcome = tool_span_outcome(span, codex_shell=tool in ("exec_command", "exec"))
+    return {
+        **fallback, "name": tool, "attributes": fields,
+        "status": {"code": {"ok": "OK", "error": "ERROR"}.get(outcome, "UNSET")},
+    }
 
 
 def _path_reader_name(value: object, attributes: dict) -> str | None:
@@ -590,6 +686,11 @@ def _inferred_skill_read(attributes: dict) -> tuple[str, bool] | None:
     ):
         return None
     possible = None
+    if _raw_tool_name(attributes) in SKILL_LOADER_TOOL_NAMES:
+        for value in _argument_values(attributes):
+            name = _argument_string(value.get("name")) if isinstance(value, dict) else None
+            if isinstance(name, str) and SKILL_LOADER_NAME.fullmatch(name):
+                return name, True
     for value in _argument_values(attributes):
         command = _shell_command(value, attributes)
         if isinstance(command, str):
@@ -625,7 +726,9 @@ def _read_setup_attribution(segment: str, operator: str) -> _ReadAttribution:
         and tokens[0] == "cd"
         and bool(_LITERAL_SHELL_WORD.fullmatch(tokens[1]))
     )
-    if operator == "&&" and (literal_cd or tokens in (["true"], [":"])):
+    if operator == "&&" and (
+        literal_cd or tokens in (["true"], [":"], ["pwd"])
+    ):
         return "success-only"
     return "unattributed"
 
@@ -645,6 +748,15 @@ def _single_read_argv(
 
 
 def _single_read_command(
+    command: str, *, allow_shell_wrapper: bool = True
+) -> tuple[str, _ReadAttribution] | None:
+    simple = _simple_read_command(command, allow_shell_wrapper=allow_shell_wrapper)
+    if simple is not None:
+        return simple
+    return _compound_read_command(command, allow_shell_wrapper=allow_shell_wrapper)
+
+
+def _simple_read_command(
     command: str, *, allow_shell_wrapper: bool = True
 ) -> tuple[str, _ReadAttribution] | None:
     segments = [
@@ -676,6 +788,114 @@ def _single_read_command(
     if read is None:
         return None
     return (read[0], "success-only") if attribution == "success-only" else read
+
+
+def _without_stderr_dev_null(segment: str) -> str:
+    return re.sub(r"\s+2>[ \t]*/dev/null\s*\Z", "", segment.strip())
+
+
+def _command_segments(command: str) -> list[tuple[str, bool, str]]:
+    return [
+        (segment.strip(), conditional, operator)
+        for segment, conditional, operator in _split_unquoted_operators(command.strip())
+        if segment.strip() or operator not in {"\n", ""}
+    ]
+
+
+def _direct_shell_read(segment: str) -> str | None:
+    cleaned = _without_stderr_dev_null(segment)
+    raw_tokens = _shell_tokens(cleaned, split_redirects=True, require_complete=True)
+    if not raw_tokens or any(token in {"<", ">"} for token in raw_tokens):
+        return None
+    tokens = _shell_tokens(cleaned, require_complete=True)
+    argv = [_unquote(token) for token in tokens]
+    if _is_single_read_shell_wrapper(argv):
+        if not all(_LITERAL_SHELL_WORD.fullmatch(token) for token in tokens):
+            return None
+        read = _single_read_command(argv[2], allow_shell_wrapper=False)
+        return read[0] if read else None
+    if re.search(r"[;|&<>\r\n`]|\$\(", cleaned):
+        return None
+    read = _single_read_argv(argv, allow_shell_wrapper=False)
+    return read[0] if read else None
+
+
+def _compound_safe_segment(segment: str) -> bool:
+    cleaned = _without_stderr_dev_null(segment)
+    raw_tokens = _shell_tokens(cleaned, split_redirects=True, require_complete=True)
+    if not raw_tokens or any(token in {"<", ">"} for token in raw_tokens):
+        return False
+    if not all(
+        _LITERAL_SHELL_WORD.fullmatch(token)
+        or _SHELL_OPTION_ASSIGNMENT.fullmatch(token)
+        for token in raw_tokens
+    ):
+        return False
+    argv = [_unquote(token) for token in raw_tokens]
+    program = argv[0].rsplit("/", 1)[-1]
+    if program == "cd":
+        return (
+            len(argv) == 2
+            and argv[1] != "-"
+            and bool(_LITERAL_SHELL_WORD.fullmatch(raw_tokens[1]))
+        )
+    if program == "pwd":
+        return len(argv) == 1
+    if program not in _COMPOUND_READ_PROGRAMS:
+        return False
+    return not (program == "sed" and _edits_in_place(argv))
+
+
+def _compound_read_command(
+    command: str, *, allow_shell_wrapper: bool = True
+) -> tuple[str, _ReadAttribution] | None:
+    segments = _command_segments(command)
+    if not segments:
+        return None
+    if len(segments) == 1 and segments[0][2] in {"", ";", "\n"}:
+        tokens = _shell_tokens(
+            _without_stderr_dev_null(segments[0][0]), require_complete=True
+        )
+        argv = [_unquote(token) for token in tokens]
+        if allow_shell_wrapper and _is_single_read_shell_wrapper(argv):
+            if all(_LITERAL_SHELL_WORD.fullmatch(token) for token in tokens):
+                return _compound_read_command(argv[2], allow_shell_wrapper=False)
+    if any(operator == "||" for _segment, _conditional, operator in segments):
+        names = set()
+        for index, (segment, _conditional, operator) in enumerate(segments):
+            last = index == len(segments) - 1
+            if (last and operator not in {"", ";", "\n"}) or (
+                not last and operator != "||"
+            ):
+                return None
+            name = _direct_shell_read(segment)
+            if name is None:
+                return None
+            names.add(name)
+        if len(names) != 1:
+            return None
+        return next(iter(names)), "both"
+    names = set()
+    for segment, _conditional, operator in segments:
+        if operator not in {"", ";", "\n", "&&", "|"}:
+            return None
+        cleaned = _without_stderr_dev_null(segment)
+        if not cleaned.strip():
+            return None
+        if _read_setup_attribution(cleaned, operator) != "unattributed":
+            tokens = _shell_tokens(cleaned, require_complete=True)
+            if tokens and tokens[0] in {"true", ":"}:
+                return None
+            continue
+        name = _direct_shell_read(cleaned)
+        if name is not None:
+            names.add(name)
+            continue
+        if not _compound_safe_segment(cleaned):
+            return None
+    if len(names) != 1:
+        return None
+    return next(iter(names)), "success-only"
 
 
 def _read_outcome_attribution(attributes: dict, name: str) -> _ReadAttribution:
@@ -802,6 +1022,20 @@ def _skill_read_outcome(
     ):
         return tool_span_outcome(span, codex_shell=codex_shell)
     return "unknown"
+
+
+def project_preview_skill(span: dict) -> dict | None:
+    info = _skill_span_info(span)
+    if not info or not info[0] or len(info[0]) > 256:
+        return None
+    native = _native_skill_name(span["attributes"]) is not None
+    outcome = _skill_read_outcome(span, info, reported=native)
+    if outcome == "unknown":
+        return None
+    return {
+        "name": info[0], "derived": info[1], "native": native,
+        "usage": "failedRead" if outcome == "error" else "counted",
+    }
 
 
 def trace_skill_tag_changes(spans: object) -> tuple[list[str], set[str]]:

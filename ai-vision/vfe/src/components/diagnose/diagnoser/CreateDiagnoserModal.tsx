@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Sparkles, Code2 } from "lucide-react"
 
+import { useDialogFocus } from "@/components/dialogs/useDialogFocus"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -12,6 +13,7 @@ import {
 import { SpecialistConfigurationForm } from "./SpecialistConfigurationForm"
 import { CreateLlmDiagnoserModal } from "./CreateLlmDiagnoserModal"
 import { CreateRuleDiagnoserForm } from "./CreateRuleDiagnoserForm"
+import type { CategoryOption } from "./management"
 import type { ModelConnection } from "../types"
 
 export type DiagnoserEditTarget = {
@@ -20,7 +22,8 @@ export type DiagnoserEditTarget = {
   name: string
   description: string
   spec: Record<string, unknown>
-  writePython?: boolean
+  version?: string
+  copyAsDraft?: boolean
 }
 
 interface CreateDiagnoserModalProps {
@@ -28,7 +31,7 @@ interface CreateDiagnoserModalProps {
   onClose: () => void
   spaceId: string
   agentUuid: string
-  existingScenarios: string[]
+  categoryOptions: CategoryOption[]
   modelConnections: ModelConnection[]
   canCreateRuleDiagnoser: boolean
   editing?: DiagnoserEditTarget | null
@@ -39,12 +42,13 @@ export function CreateDiagnoserModal({
   onClose,
   spaceId,
   agentUuid,
-  existingScenarios,
+  categoryOptions,
   modelConnections,
   canCreateRuleDiagnoser,
   editing,
 }: CreateDiagnoserModalProps) {
   const { t } = useTranslation()
+  const focusHandlers = useDialogFocus()
   const [activeTab, setActiveTab] = useState<"llm" | "rule" | "specialist">(
     editing?.mode ?? "llm"
   )
@@ -59,16 +63,15 @@ export function CreateDiagnoserModal({
       }}
     >
       <SheetContent
+        {...focusHandlers}
         aria-describedby={undefined}
         className="flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-0 overflow-hidden p-0 data-[side=right]:!w-[calc(100vw-24px)] data-[side=right]:!max-w-[calc(100vw-24px)] lg:w-[clamp(800px,52vw,1080px)] lg:max-w-[clamp(800px,52vw,1080px)] lg:data-[side=right]:!w-[clamp(800px,52vw,1080px)] lg:data-[side=right]:!max-w-[clamp(800px,52vw,1080px)]"
       >
         <div className="shrink-0 border-b px-6 py-4 pr-14">
           <SheetTitle>
-            {editing?.writePython
-              ? t("diagnose.diagnoser.ruleManagement.writePython")
-              : editing
-                ? t("diagnose.diagnoser.form.editTitle")
-                : t("diagnose.diagnoser.createTitle")}
+            {editing && !editing.copyAsDraft
+              ? t("diagnose.diagnoser.form.editTitle")
+              : t("diagnose.diagnoser.createTitle")}
           </SheetTitle>
         </div>
         <Tabs
@@ -140,7 +143,7 @@ export function CreateDiagnoserModal({
               spaceId={spaceId}
               agentUuid={agentUuid}
               editing={editing?.mode === "llm" ? editing : null}
-              existingScenarios={existingScenarios}
+              categoryOptions={categoryOptions}
               modelConnections={modelConnections}
               onClose={onClose}
             />
@@ -154,7 +157,7 @@ export function CreateDiagnoserModal({
               spaceId={spaceId}
               agentUuid={agentUuid}
               editing={editing?.mode === "rule" ? editing : null}
-              existingScenarios={existingScenarios}
+              categoryOptions={categoryOptions}
               onClose={onClose}
             />
           </TabsContent>

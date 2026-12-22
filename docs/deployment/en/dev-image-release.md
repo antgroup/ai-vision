@@ -1,5 +1,8 @@
 # Development builds and release validation
 
+For the manually triggered v0.7.1 Docker Hub mirror and registry-source smoke,
+see [Docker Hub mirroring](dockerhub-mirror.md).
+
 [Deployment guides](../README.md) · [简体中文](../zh-CN/dev-image-release.md) | English
 
 [`Release images`](../../../.github/workflows/release-images.yml) builds and qualifies a fixed product candidate. Manual runs default to **`publish=false`**. They retain reviewable assets and acceptance without creating a product Release or moving product aliases. The standard public channel uses source-compatible service images and the ordinary CLI. Its GitHub repository is `antgroup/ai-vision`. The current product target is `0.6.1`; check the Releases page for available downloads.
@@ -30,6 +33,10 @@ Cleanup runs after a successful rolling Daily publication or recovery, and when 
 
 An explicit `publish=true` manual Daily/Dev run still publishes after the same source and artifact gates. Use the separate promotion workflow to review a manual candidate and publish its frozen assets.
 
+For scheduled and manual `publish=true` Daily runs, the publisher compares the candidate's `.github/workflows` directory with the one on `develop` before writing version tags. [GitHub restricts Release creation](https://docs.github.com/en/rest/releases/releases#create-a-release) when those files differ. If only other files changed, publication keeps the verified commit. If workflows changed and the version is still unused, a separate job with `actions: write` queues one fresh run on `develop` with the same snapshot date and revision. Leave `daily_retry_version` blank on manual runs.
+
+Follow the replacement link in the original run summary. A successful dispatch only confirms queuing. The replacement verifies an already published version or repeats qualification before publishing. If workflows change again or publication has started when a change is detected, the publisher stops. Check the versioned GHCR images, Git tag and Release before retrying. Use a new revision for changed content once any version tags exist.
+
 Daily uses a fixed snapshot date. Set `snapshot_date` as `YYYYMMDD` and retain it through retries or work crossing midnight. Revision `1` omits the suffix; the next accepted snapshot for the same date uses `.2`. The version format is `0.6.0-daily.YYYYMMDD`, or `0.6.0-daily.YYYYMMDD.2` for revision 2. A rerun keeps the selected version; run ID/attempt only distinguish build identity. Changed accepted content requires a fresh Daily revision.
 
 A formal RC uses `0.6.0-rc.1` in VERSION and the matching Git tag `v0.6.0-rc.1`. Pushing that tag starts the reviewed RC workflow. Use a manual Daily/Dev branch trial when validating CI setup. Its GHCR staging tags identify the exact run and attempt.
@@ -44,7 +51,7 @@ PRs select Linux basic checks by changed paths, including version/release PRs. I
 2. Before a manual candidate run, confirm basic CI passed on the selected source. The workflow builds plugins and the matching ordinary CLI.
 3. Build changed product-owned images on Linux amd64/arm64 builders, or verify both architectures reused from a published Release. Record their actual build identities and digests under unique candidate tags.
 4. Assemble checksummed CLI/assets, `release-manifest.json` and both pinned vars files. The manifest binds `source_repository`, `release_tag`, `product_version`, source SHA and original build ID.
-5. Verify anonymous access to all five public candidate image references. The Daily SDK matrix runs directly on the candidate data-backend mirror and checks the running container image ID before ingestion. The browser, diagnostic and native source suites use their precision fixtures. Deploy the packaged Linux amd64 CLI and exact release images separately against OceanBase CE and seekdb. Require health, authentication, OTLP ingestion and API readback (including native memory operations), recast persistence, image identity and cleanup checks.
+5. Verify anonymous access to all five public candidate image references. The SDK, browser, diagnostics and native Agent suites share the manifest's verified data-backend mirror. They check the running image IDs before ingestion and exercise the current backend source against that mirror. Deploy the packaged Linux amd64 CLI and exact release images separately against OceanBase CE and seekdb. Require health, authentication, OTLP ingestion and API readback (including native memory operations), recast persistence, image identity and cleanup checks.
 6. Freeze the exact asset sizes and hashes and both sanitized passed smoke receipts in `candidate-acceptance.json`. When the run includes Personal Edition, qualify both kits and add their receipts to final acceptance. Candidate-only runs stop after acceptance.
 7. During publication, validate candidate provenance and current remote state, tag the five public packages, publish the versioned Release, then download and compare its actual asset bytes before moving rolling aliases. Stable and RC additionally require reviewed notes and protected approval.
 
@@ -137,8 +144,8 @@ Run from a checkout of the candidate source after the workflow reaches the defau
 branch. Set `SOURCE_REF` to a branch or tag at the manifest's `source_sha` and
 `MANIFEST` to that candidate's verified `release-manifest.json` from **Release images**.
 Pass the full manifest. The workflow checks its source SHA against the checkout
-and uses the same pinned source fixtures as formal CI, including the SigNoz
-precision fixture.
+and uses the same pinned images as formal CI, including the verified
+data-backend mirror.
 
 ```bash
 SOURCE_REF=...
@@ -267,7 +274,7 @@ longer confirm its registration, generate a new command from the
 
 The latest published versioned product Release is the default reuse baseline; `reuse_release` selects one explicitly. CI verifies its manifest, checksum and source tag. Unchanged tracked build contexts may retain their image digest and actual original identity; missing metadata or changed inputs trigger a new build. `force_rebuild=true` refreshes builds/base images. Source and deployment test success are never reused.
 
-Source checks run independently of release preparation. Missing SigNoz configuration or registry access blocks artifact production, while source regressions still run. Source-fixture SigNoz v1 readback is not the candidate's native Langfuse v1 readback.
+Release source checks require the candidate image set from the registry verification job. If preparation or registry verification fails, fix that step before rerunning qualification. The packaged deployment smokes separately verify Langfuse v1 readback without source mounts.
 
 If candidate qualification fails, use **Re-run all jobs** to keep CLI, images and checks within one attempt. Preserve the Daily snapshot date and revision. Changed accepted content requires the next revision. Unique candidate image tags can remain after failure.
 

@@ -3,8 +3,14 @@ import { writeClipboardText } from "@/lib/clipboard"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
 import { TraceRecordControls } from "@/components/traces/shared/TraceRecordControls"
 import { TraceMarkdownLink } from "@/components/traces/shared/TraceTextContent"
-import { TraceMediaContent } from "@/components/traces/shared/TraceMedia"
-import { traceMediaParts } from "@/components/traces/shared/traceMediaProjection"
+import {
+  TraceMediaContent,
+  TraceMediaPartsContent,
+} from "@/components/traces/shared/TraceMedia"
+import {
+  traceArtifactMediaParts,
+  traceMediaParts,
+} from "@/components/traces/shared/traceMediaProjection"
 import {
   TraceCodeSnippet,
   TraceFencedText,
@@ -860,8 +866,7 @@ function ChatMessageBlock({ message }: { message: ChatMessage }) {
     ? (message.tool_calls as ToolCall[])
     : (() => {
         const ak = message.additional_kwargs as
-          | Record<string, unknown>
-          | undefined
+          Record<string, unknown> | undefined
         return Array.isArray(ak?.tool_calls)
           ? (ak!.tool_calls as ToolCall[])
           : null
@@ -1017,6 +1022,11 @@ export function IOSection({
       ? extractChatMessages(data)
       : null
   const additionalInput = chatMessages ? extractAdditionalInput(data) : null
+  const formatMedia = !isCollapsed && !rawText && viewMode === "formatted"
+  const directMedia = formatMedia ? traceMediaParts(data) : null
+  const artifactMedia = formatMedia
+    ? traceArtifactMediaParts(data, directMedia ?? [])
+    : []
 
   const previewChars =
     viewMode === "json" || isStructuredObject ? jsonText.length : content.length
@@ -1078,7 +1088,13 @@ export function IOSection({
       data-testid={`trace-io-${variant}`}
     >
       <div className="mb-1 flex items-center gap-2">
-        <h4 className="text-sm font-medium text-foreground">{title}</h4>
+        <h4
+          data-output-heading={isOutput || undefined}
+          tabIndex={isOutput ? -1 : undefined}
+          className="text-sm font-medium text-foreground"
+        >
+          {title}
+        </h4>
         {preserveValue &&
           !isExplicitNull &&
           (data === null || data === undefined) && (
@@ -1122,6 +1138,11 @@ export function IOSection({
         value={data}
         enabled={!isCollapsed && !rawText && viewMode === "formatted"}
       >
+        {artifactMedia.length > 0 && (
+          <div className="mb-3">
+            <TraceMediaPartsContent parts={artifactMedia} />
+          </div>
+        )}
         <div
           ref={contentRef}
           data-testid="trace-io-content"
@@ -1153,7 +1174,7 @@ export function IOSection({
                 <PrivacyMarkedText text={data} />
               </code>
             </pre>
-          ) : !rawText && traceMediaParts(data) ? (
+          ) : directMedia ? (
             <TraceMediaContent value={data} />
           ) : chatMessages ? (
             <div className="flex flex-col gap-3">

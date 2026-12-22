@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next"
 import { useState } from "react"
 
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { RunScope } from "@/components/traces/assistant/RunScope"
 import type { TraceQueryTimeRange } from "@/agents/types/langfuse"
 
 import { NativeTraceDetail } from "../NativeTraceDetail"
@@ -34,7 +35,7 @@ export type NativeDetailDrawerProps = {
   sessionTimeRange?: TraceQueryTimeRange | null
   focusTraceId?: string | null
   onClose: () => void
-  onOpenTrace: (traceId: string) => void
+  onOpenTrace: (traceId: string, spanId?: string) => void
   onOpenSession: (sessionId: string, focusTraceId?: string) => void
 }
 
@@ -57,13 +58,25 @@ export function NativeDetailDrawer({
   onOpenSession,
 }: NativeDetailDrawerProps) {
   const { t } = useTranslation()
+  const [desensitized] = useState(() => {
+    try {
+      return localStorage.getItem("trace-desensitized") === "1"
+    } catch {
+      return true
+    }
+  })
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false)
 
   return (
-    <>
+    <RunScope
+      agentUuid={agentUuid}
+      source={sourceSystem}
+      key={JSON.stringify([spaceId, agentProduct, agentUuid, sourceSystem])}
+    >
       {/* Trace detail — self-managed Sheet driven by traceId */}
       <NativeTraceDetail
         userUuid={userUuid}
+        allowAssistantEvidence={!desensitized}
         spaceId={spaceId}
         traceId={traceId}
         focusSpanId={focusSpanId}
@@ -127,14 +140,14 @@ export function NativeDetailDrawer({
                 setIsSessionFullscreen(false)
                 onClose()
               }}
-              onNavigateToTrace={(tid) => {
+              onNavigateToTrace={(tid, _startMs, _endMs, spanId) => {
                 setIsSessionFullscreen(false)
-                onOpenTrace(tid)
+                onOpenTrace(tid, spanId)
               }}
             />
           )}
         </SheetContent>
       </Sheet>
-    </>
+    </RunScope>
   )
 }

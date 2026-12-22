@@ -27,12 +27,13 @@ from ..serializers import (
     AgentTypeConfigSerializer,
     CreateAgentSerializer,
 )
+from ..services.agent_onboarding import reconcile_agent_onboarding_metadata
 from ..services.credential_service import project_onboarding_credential_cipher
 from ..services.observation_subject_service import require_default_subject
 from ..services.onboarding_demo import DEMO_METADATA_KEY
 from ..services.operation_log_service import log_op
 from ..services.personal_diagnosis import sync_personal_diagnosis_after_commit
-from ..services.plugin_artifacts import market_display_fields, preview_plugin_available
+from ..services.plugin_artifacts import is_pilot_only_guide, market_display_fields, plugin_catalog, preview_plugin_available
 from ..services.space_key_policy import (
     atomic_space_key_creation,
     key_count_exceeded,
@@ -64,6 +65,19 @@ def _is_market_plugin(config):
     )
 
 
+def _is_pilot_project(config):
+    if not config or not isinstance(config.config_guide, dict):
+        return False
+    if config.agent_product == "Hermes" or is_pilot_only_guide(config.config_guide):
+        return _is_manual_plugin_guide(config)
+    return _is_market_plugin(config) and any(
+        item.get("pilot")
+        and item["product"] == config.agent_product
+        and item["key"] == config.config_guide["plugin_key"]
+        for item in plugin_catalog()
+    )
+
+
 def _is_manual_plugin_guide(config):
     if not config or config.category != "CUSTOM" or config.agent_name == "CUSTOM":
         return False
@@ -83,7 +97,7 @@ def _is_manual_plugin_guide(config):
             and isinstance(native.get("integrations"), list)
             and "hermes-relay" in native["integrations"]
         )
-    return bool(guide["sections"])
+    return bool(guide["sections"]) or is_pilot_only_guide(guide)
 
 
 def _is_self_built_integration(config):
@@ -278,6 +292,11 @@ class SpaceAgentsCreateView(APIView):
         name = (serializer.validated_data.get("name") or "").strip()
         instance_id = serializer.validated_data.get("instance_id")
         metadata = serializer.validated_data.get("metadata")
+        incoming_metadata = (
+            {k: v for k, v in metadata.items() if k != DEMO_METADATA_KEY}
+            if isinstance(metadata, dict)
+            else None
+        )
 
         ctx = require_space_permission(
             user=request.user, space_id=space_id, permission=AGENT_MANAGE
@@ -288,17 +307,12 @@ class SpaceAgentsCreateView(APIView):
         # must receive the same market Agent instead of creating duplicates.
         Space.objects.select_for_update().get(pk=space.pk)
 
+        creatable_types = AgentTypeConfig.objects.active_shared_runtime().exclude(
+            display_scope="HIDDEN"
+        )
         agent_type_config = (
-            AgentTypeConfig.objects.active_shared_runtime()
-            .filter(
-                agent_product=agent_product,
-            )
-            .first()
-            or AgentTypeConfig.objects.active_shared_runtime()
-            .filter(
-                agent_name=agent_product,
-            )
-            .first()
+            creatable_types.filter(agent_product=agent_product).first()
+            or creatable_types.filter(agent_name=agent_product).first()
         )
         if not agent_type_config or not preview_plugin_available(agent_type_config.config_guide):
             return error_response(f"Agent type not found: {agent_product}", 1006)
@@ -318,14 +332,29 @@ class SpaceAgentsCreateView(APIView):
         }
         existing_agent = Agent.objects.filter(**existing_filters).first()
         if existing_agent and not _is_self_built_integration(agent_type_config):
+            merged_metadata = (
+                reconcile_agent_onboarding_metadata(
+                    existing_agent.metadata, incoming_metadata
+                )
+                if incoming_metadata is not None
+                else existing_agent.metadata
+            )
+            metadata_changed = merged_metadata != existing_agent.metadata
             if existing_agent.status == 0:
                 existing_agent.status = _initial_agent_status(agent_type_config)
-                existing_agent.save(update_fields=["status", "gmt_modified"])
+                update_fields = ["status", "gmt_modified"]
+                if metadata_changed:
+                    existing_agent.metadata = merged_metadata
+                    update_fields.append("metadata")
+                existing_agent.save(update_fields=update_fields)
                 sync_personal_diagnosis_after_commit(existing_agent)
                 return success_response(AgentSerializer(existing_agent).data)
             if _is_market_plugin(agent_type_config):
                 # Plugin registration is resumable: re-running the guide dialog
                 # must reuse the existing management record.
+                if metadata_changed:
+                    existing_agent.metadata = merged_metadata
+                    existing_agent.save(update_fields=["metadata", "gmt_modified"])
                 return success_response(AgentSerializer(existing_agent).data)
             return error_response("Agent already exists in this space", 1005)
 
@@ -346,9 +375,7 @@ class SpaceAgentsCreateView(APIView):
             name=name,
             custom_name=name,
             instance_id=instance_id,
-            metadata={k: v for k, v in metadata.items() if k != DEMO_METADATA_KEY}
-            if isinstance(metadata, dict)
-            else {},
+            metadata=reconcile_agent_onboarding_metadata(None, incoming_metadata),
             observation_subject_binding=binding,
             status=initial_status,
         )
@@ -402,13 +429,16 @@ class SpaceAgentDisableView(APIView):
 
 
 class ProjectOnboardingCredentialView(APIView):
-    """Return one reusable credential for the selected self-built project."""
+    """Return one reusable credential for an eligible onboarding project."""
 
     @log_op(category=SpaceOperationLog.CATEGORY_KEY_OPERATION, action="reveal_key")
     @atomic_space_key_creation
     def post(self, request, space_id, agent_uuid):
         ctx = require_space_permission(
             user=request.user, space_id=space_id, permission=AGENT_INGEST_TOKEN_MINT
+        )
+        connection_details = (
+            isinstance(request.data, dict) and request.data.get("connection_details") is True
         )
         lock_space_key_creation(ctx.space)
         agent = (
@@ -421,7 +451,10 @@ class ProjectOnboardingCredentialView(APIView):
             )
             .first()
         )
-        if agent is None or not _is_self_built_integration(agent.agent_type):
+        if agent is None or not (
+            (not connection_details and _is_self_built_integration(agent.agent_type))
+            or ((connection_details or agent.status == 2) and _is_pilot_project(agent.agent_type))
+        ):
             return error_response("Project not found", 1006, status=404)
 
         key = (

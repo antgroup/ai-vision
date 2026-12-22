@@ -135,6 +135,19 @@ def test_previous_abi_history_is_readable_without_execution_fall_forward():
     assert old == before
 
 
+def test_missing_diagnoser_at_snapshot_time_is_a_binding_error():
+    from types import SimpleNamespace
+
+    from agentlens.service.execution_snapshot import snapshot_from_tables
+
+    job, dataset = task_inputs(existing())
+    datasets = SimpleNamespace(get_by_uuid_for_update=lambda _: dataset)
+    diagnosers = SimpleNamespace(get_by_uuid_for_update=lambda _: None)
+
+    with pytest.raises(Validation, match="Task diagnoser binding is unavailable"):
+        snapshot_from_tables(job, datasets, diagnosers, model_connections=None)
+
+
 def test_trigger_locks_shared_definitions_and_models_consistently_preserving_binding_order():
     from types import SimpleNamespace
 
@@ -365,3 +378,111 @@ def test_enable_validates_fresh_job_bindings_under_same_job_lock_as_migration():
         update_job(current.uuid, JobUpdate(status=JobStatus.ENABLED), jobs, datasets, diagnosers)
     assert locks == [current.uuid]
     assert current.status == JobStatus.DISABLED
+
+
+def test_legacy_padded_prompt_stays_readable_but_cannot_resume():
+    import json
+    from pathlib import Path
+
+    # Frozen by b0ae92c4, which rendered "Reply:  / HELLO" for agent_output="HELLO".
+    path = Path(__file__).with_name("fixtures") / "llm_prompt_snapshot_v1_6.json"
+    snapshot = json.loads(path.read_text())
+    before = deepcopy(snapshot)
+    with pytest.raises(Validation, match="padded LLM placeholders"):
+        restore_execution_snapshot(snapshot)
+    assert snapshot == before
+    assert snapshot_definitions(snapshot)["dg"]["revision"] == "1.6.0"
+
+
+@pytest.mark.parametrize(
+    "prompt,revision,expected",
+    [
+        ("Reply: {{ agent_output }} / {{agent_output}}", "1.8.0", "Reply: HELLO / HELLO"),
+        ("Reply: {{agent_output}}", "1.6.0", "Reply: HELLO"),
+        ("Answer: {{ spans[0].answer }}", "1.8.0", "Answer: WORLD"),
+        ("Answer: {{spans[0].answer}}", "1.6.0", "Answer: WORLD"),
+    ],
+)
+def test_user_prompt_only_snapshot_uses_matching_renderer(prompt, revision, expected):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from agentlens.diagnoser.executors.llm.custom.executor import LlmCustomExecutor
+    from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
+    from tests.unit.diagnoser.test_llm_custom_metric import _trace
+
+    row = replace(
+        existing(version="v1"),
+        type=DiagnoserType.CUSTOM,
+        mode=DiagnoserMode.LLM,
+        spec={"prompt": prompt, "metrics": [{"name": "quality"}], "model_connection_uuid": "model"},
+    )
+    job, dataset = task_inputs(row)
+    if "spans[" in prompt:
+        dataset.spec["runtime_type"] = "langfuse-sdk"
+        trace = project_trial_input(
+            {
+                "runtime_type": "langfuse-sdk",
+                "spans": [
+                    {"span_id": "child", "parent_span_id": "missing-parent", "answer": "WORLD"}
+                ],
+            }
+        )
+        assert trace.projection_error
+    else:
+        trace = _trace(agent_output="HELLO")
+    connection = SimpleNamespace(
+        uuid="model", endpoint="https://example.test/v1", model_name="fixture"
+    )
+    snapshot = build_execution_snapshot(
+        job, dataset, [row], model_connections={"model": connection}
+    )
+    assert snapshot["executor_revision"] == revision
+    frozen = restore_execution_snapshot(snapshot)[2][0]
+    judge = Mock()
+    judge.judge.return_value = {
+        "metrics": [{"name": "quality", "verdict": "good", "reason": "ok", "evidence": {}}]
+    }
+    LlmCustomExecutor(frozen.spec, judge=judge).evaluate(trace)
+    judge.judge.assert_called_once()
+    assert judge.judge.call_args.args[0].splitlines()[0] == expected
+
+
+def test_custom_prompt_retest_uses_frozen_config_and_ignores_directory_metadata():
+    from types import SimpleNamespace
+
+    row = replace(
+        existing(version="v1"),
+        type=DiagnoserType.CUSTOM,
+        mode=DiagnoserMode.LLM,
+        spec={
+            "prompt": "Judge {{trace_id}}",
+            "system_prompt": "Original",
+            "metrics": [{"name": "quality"}],
+            "classification_enabled": True,
+            "classification_user_prompt": "Original attribution",
+            "logprobs": True,
+            "category_path": ["Answers", "Quality"],
+            "status": "调试中",
+            "model_connection_uuid": "model",
+        },
+    )
+    job, dataset = task_inputs(row)
+    connection = SimpleNamespace(
+        uuid="model",
+        space_uuid=job.space_uuid,
+        endpoint="https://example.test/v1",
+        model_name="fixture",
+    )
+    snapshot = build_execution_snapshot(
+        job, dataset, [row], model_connections={"model": connection}
+    )
+    assert snapshot["executor_revision"] == "1.8.0"
+    row.spec.update(system_prompt="Changed", classification_user_prompt="Changed")
+    spec = restore_execution_snapshot(snapshot)[2][0].spec
+    assert (
+        spec["system_prompt"] == "Original"
+        and spec["classification_user_prompt"] == "Original attribution"
+    )
+    assert spec["logprobs"] is True and spec["classification_enabled"] is True
+    assert "status" not in spec and "category_path" not in spec

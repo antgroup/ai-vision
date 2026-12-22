@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentProps,
 } from "react"
@@ -33,9 +34,12 @@ import {
   parseSpanThreshold,
 } from "@/components/traces-otel/spanThresholds"
 import type {
+  TraceFacets,
   TraceFacetValue,
   TraceListFilters as TraceListFilterValues,
 } from "@/agents/types/langfuse"
+import { TraceContentPicker } from "./TraceContentPicker"
+import type { TraceContentFilter } from "./traceContentFilter"
 import {
   traceToolbarActiveClassName,
   traceToolbarControlClassName,
@@ -68,8 +72,10 @@ interface TraceListFiltersProps {
   onRetry: () => void
   filters: TraceListFilterValues
   onFilterChange: (filters: TraceListFilterValues) => void
-  enabledDims: ("env" | "username" | "scene" | "tags")[]
+  enabledDims: (keyof TraceFacets)[]
+  unavailableFacets?: (keyof TraceFacets)[]
   nativeMetrics?: boolean
+  contentFilters?: boolean
   sessionMetrics?: boolean
   tokenMetrics?: boolean
   usernameSemantics?: "task" | "collector"
@@ -110,17 +116,25 @@ function FilterChip({
   onClear,
 }: {
   label: string
-  value: string
+  value?: string
   onClear: () => void
 }) {
   const { t } = useTranslation()
   return (
     <div className={traceToolbarActiveClassName}>
       <span className="flex min-w-0 items-center gap-1.5 px-2.5">
-        <span className="shrink-0 text-muted-foreground">{label}:</span>
-        <span className="max-w-40 truncate" title={value}>
-          {value}
-        </span>
+        {value !== undefined ? (
+          <>
+            <span className="shrink-0 text-muted-foreground">{label}:</span>
+            <span className="max-w-40 truncate" title={value}>
+              {value}
+            </span>
+          </>
+        ) : (
+          <span className="max-w-40 truncate" title={label}>
+            {label}
+          </span>
+        )}
       </span>
       <button
         type="button"
@@ -135,6 +149,7 @@ function FilterChip({
 }
 
 function FacetPicker({
+  scope = "",
   label,
   items = [],
   selected = [],
@@ -145,6 +160,7 @@ function FacetPicker({
   onOpenChange,
   multiple = false,
 }: {
+  scope?: string
   label: string
   items?: TraceFacetValue[]
   selected?: string[]
@@ -156,7 +172,11 @@ function FacetPicker({
   multiple?: boolean
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  // Close a picker when the query changes, but keep its trigger mounted
+  // so focus returns to it after choosing a value.
+  const [openScope, setOpenScope] = useState<string | null>(null)
+  const open = openScope === scope
+  if (openScope !== null && !open) setOpenScope(null)
   const [search, setSearch] = useState("")
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {}
@@ -167,7 +187,7 @@ function FacetPicker({
     return () => onOpenChange(false)
   }, [open, onOpenChange])
   const changeOpen = (next: boolean) => {
-    setOpen(next)
+    setOpenScope(next ? scope : null)
     setSearch("")
   }
   // Search the complete tag candidate set before applying the default collapse.
@@ -197,8 +217,12 @@ function FacetPicker({
           <ChevronDown className="size-3" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-0" align="start">
-        <Command shouldFilter={!multiple}>
+      <PopoverContent
+        className="w-72 rounded-2xl p-1"
+        align="start"
+        sideOffset={8}
+      >
+        <Command className="searchable-command" shouldFilter={!multiple}>
           <CommandInput
             aria-label={t("traceFilters.search", { label })}
             placeholder={t("traceFilters.search", { label })}
@@ -610,17 +634,23 @@ export function TraceListFilters({
   filters,
   onFilterChange,
   enabledDims,
+  unavailableFacets,
   facetScope,
   environmentOptions,
   usernameOptions,
   nativeMetrics = false,
+  contentFilters = false,
   sessionMetrics = false,
   tokenMetrics = false,
   usernameSemantics = "task",
   hasExternalSearch = false,
   onClearAll,
 }: TraceListFiltersProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const content = contentFilters ? filters.content : undefined
+  const [morePanel, setMorePanel] = useState<"filters" | "content" | null>(null)
+  const moreTrigger = useRef<HTMLButtonElement>(null)
+  const editTrigger = useRef<HTMLButtonElement | null>(null)
   const active =
     hasExternalSearch ||
     !!(
@@ -628,6 +658,7 @@ export function TraceListFilters({
       filters.scene ||
       filters.username ||
       filters.tags?.length ||
+      content ||
       filters.status ||
       filters.minDurationMs !== undefined ||
       filters.minSpanCount !== undefined ||
@@ -639,6 +670,18 @@ export function TraceListFilters({
     if (onClearAll) onClearAll()
     else onFilterChange({})
   }, [onClearAll, onFilterChange])
+  const changeContent = (next?: TraceContentFilter) =>
+    onFilterChange({
+      ...filters,
+      content:
+        next?.types.length || (next && next.direction !== "any")
+          ? next
+          : undefined,
+    })
+  const removeContentCondition = (next: TraceContentFilter) => {
+    changeContent(next)
+    moreTrigger.current?.focus()
+  }
   const changeThreshold = (
     field: TraceListThresholdField,
     value: number | undefined
@@ -658,7 +701,10 @@ export function TraceListFilters({
     (tokens === undefined ? undefined : formatSpanThreshold(tokens, "tokens"))
   const duration = filters.minDurationMs
   const showRunFilters = nativeMetrics || sessionMetrics
-  const showMore = showRunFilters || enabledDims.some((dim) => dim !== "scene")
+  const showMore =
+    contentFilters ||
+    showRunFilters ||
+    enabledDims.some((dim) => dim !== "scene")
   const usernameLabel = t(
     usernameSemantics === "collector"
       ? "traceFilters.collectorLabel"
@@ -668,6 +714,17 @@ export function TraceListFilters({
     usernameSemantics === "collector"
       ? "traceFilters.collectorHint"
       : "traceFilters.usernameHint"
+  )
+  const labels = {
+    env: t("traceFilters.environment"),
+    username: usernameLabel,
+    tags: t("traceFilters.tags"),
+  }
+  const available = enabledDims.filter(
+    (key) => !unavailableFacets?.includes(key)
+  )
+  const limited = enabledDims.flatMap((key) =>
+    key !== "scene" && unavailableFacets?.includes(key) ? [labels[key]] : []
   )
   const username =
     facets.username?.find((item) => item.value === filters.username)?.label ??
@@ -712,9 +769,13 @@ export function TraceListFilters({
         />
       )}
       {showMore && (
-        <Popover>
+        <Popover
+          open={morePanel !== null}
+          onOpenChange={(open) => setMorePanel(open ? "filters" : null)}
+        >
           <PopoverTrigger asChild>
             <Button
+              ref={moreTrigger}
               type="button"
               variant="outline"
               size="sm"
@@ -725,13 +786,36 @@ export function TraceListFilters({
             </Button>
           </PopoverTrigger>
           <PopoverContent
+            aria-label={t("traceFilters.more")}
+            collisionPadding={8}
+            onInteractOutside={() => {
+              editTrigger.current = null
+            }}
+            onCloseAutoFocus={(event) => {
+              const target = editTrigger.current
+              editTrigger.current = null
+              if (target?.isConnected) {
+                event.preventDefault()
+                target.focus()
+              }
+            }}
             className={cn(
               "w-80 max-w-[calc(100vw-2rem)]",
-              (tokenMetrics || sessionMetrics) &&
-                "max-h-[min(70vh,640px)] overflow-y-auto [scrollbar-gutter:stable]"
+              (contentFilters || tokenMetrics || sessionMetrics) &&
+                "max-h-[min(70dvh,640px,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             )}
             align="start"
           >
+            {contentFilters && (
+              <TraceContentPicker
+                filter={content}
+                expanded={morePanel === "content"}
+                onExpandedChange={(expanded) =>
+                  setMorePanel(expanded ? "content" : "filters")
+                }
+                onChange={changeContent}
+              />
+            )}
             {sessionMetrics && (
               <div className="mb-3 space-y-4 border-b border-border pb-3">
                 <ThresholdField
@@ -779,10 +863,10 @@ export function TraceListFilters({
                 }
               />
             )}
-            {enabledDims.includes("username") && (
+            {available.includes("username") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  key={facetScope}
+                  scope={facetScope}
                   label={usernameLabel}
                   items={facets.username}
                   selected={filters.username ? [filters.username] : []}
@@ -797,10 +881,10 @@ export function TraceListFilters({
                 <p className="text-xs text-muted-foreground">{usernameHint}</p>
               </div>
             )}
-            {enabledDims.includes("tags") && (
+            {available.includes("tags") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  label={t("traceFilters.tags")}
+                  label={labels.tags}
                   items={facets.tags}
                   selected={filters.tags}
                   multiple
@@ -822,11 +906,11 @@ export function TraceListFilters({
                 </p>
               </div>
             )}
-            {enabledDims.includes("env") && (
+            {available.includes("env") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  key={facetScope}
-                  label={t("traceFilters.environment")}
+                  scope={facetScope}
+                  label={labels.env}
                   items={facets.env}
                   selected={filters.env ? [filters.env] : []}
                   loading={environmentOptions?.loading ?? loading}
@@ -840,8 +924,93 @@ export function TraceListFilters({
                 </p>
               </div>
             )}
+            {limited.length > 0 && (
+              <div role="status" className="space-y-1 text-xs">
+                <p className="font-medium">
+                  {new Intl.ListFormat(i18n.resolvedLanguage).format(limited)}
+                </p>
+                <p className="text-muted-foreground">
+                  {t("traceFilters.tooManyValues")}
+                </p>
+              </div>
+            )}
           </PopoverContent>
         </Popover>
+      )}
+      {content && (
+        <div
+          role="group"
+          aria-label={t("traceContentFilter.selected")}
+          className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5"
+        >
+          <div className={traceToolbarActiveClassName}>
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={morePanel !== null}
+              className={cn(
+                traceToolbarControlClassName,
+                traceToolbarSplitTriggerClassName,
+                "min-w-0 shrink"
+              )}
+              onClick={(event) => {
+                editTrigger.current = event.currentTarget
+                setMorePanel("content")
+              }}
+            >
+              <span className="shrink-0 text-muted-foreground">
+                {t(
+                  content.types.length
+                    ? "traceContentFilter.label"
+                    : "traceContentFilter.direction"
+                )}
+                :
+              </span>
+              <span>
+                {content.types.length
+                  ? t(`traceContentFilter.${content.mode}`)
+                  : t(`traceContentFilter.directions.${content.direction}`)}
+              </span>
+            </Button>
+            {!content.types.length && (
+              <button
+                type="button"
+                aria-label={t("traceFilters.clear", {
+                  label: t("traceContentFilter.direction"),
+                })}
+                className={traceToolbarRemoveClassName}
+                onClick={() =>
+                  removeContentCondition({ ...content, direction: "any" })
+                }
+              >
+                <X aria-hidden="true" className="size-3" />
+              </button>
+            )}
+          </div>
+          {content.types.map((type) => (
+            <FilterChip
+              key={type}
+              label={t(`traceContent.topics.${type}`)}
+              onClear={() =>
+                removeContentCondition({
+                  ...content,
+                  types: content.types.filter((value) => value !== type),
+                })
+              }
+            />
+          ))}
+          {content.types.length > 0 && content.direction !== "any" && (
+            <FilterChip
+              label={t("traceContentFilter.direction")}
+              value={t(`traceContentFilter.directions.${content.direction}`)}
+              onClear={() =>
+                removeContentCondition({ ...content, direction: "any" })
+              }
+            />
+          )}
+        </div>
       )}
       {sessionMetrics && filters.minTraceCount !== undefined && (
         <FilterChip
@@ -859,7 +1028,7 @@ export function TraceListFilters({
       )}
       {filters.env && (
         <FilterChip
-          label={t("traceFilters.environment")}
+          label={labels.env}
           value={filters.env}
           onClear={() => onFilterChange({ ...filters, env: undefined })}
         />
@@ -873,7 +1042,7 @@ export function TraceListFilters({
       )}
       {filters.tags?.length ? (
         <FilterChip
-          label={t("traceFilters.tags")}
+          label={labels.tags}
           value={filters.tags.join(", ")}
           onClear={() => onFilterChange({ ...filters, tags: undefined })}
         />

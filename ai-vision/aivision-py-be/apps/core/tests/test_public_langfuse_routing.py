@@ -34,7 +34,9 @@ class PublicLangfuseRoutingTests(SimpleTestCase):
             space_observation_project=self.project,
         )
         self.project.credentials.filter.return_value.first.return_value = self.credential
-        self.space_key = SimpleNamespace(id=2, space=self.space)
+        self.space_key = SimpleNamespace(
+            id=2, space=self.space, permits_ingest_agent=Mock(side_effect=lambda agent: agent.uuid == "native-agent")
+        )
         self.client = APIClient()
         self.client.raise_request_exception = False
         self.start_patch("apps.core.services.key_cache.key_cache.get_credential", return_value=self.credential)
@@ -96,6 +98,7 @@ class PublicLangfuseRoutingTests(SimpleTestCase):
         ):
             result = self.client.get("/api/public/traces")
         self.assertEqual(result.status_code, 200, result.content)
+        self.space_key.permits_ingest_agent.assert_called_once_with(agent)
         self.assertEqual([row["id"] for row in result.json()["data"]], ["t0"])
 
     def test_external_error_is_not_replaced_by_a_native_read(self):
@@ -108,6 +111,31 @@ class PublicLangfuseRoutingTests(SimpleTestCase):
                     result = self.client.get("/api/public/traces/external-trace")
                 self.assertEqual(result.status_code, status)
                 self.assertEqual(result.json(), {"error": "external-project-error"})
+
+    def test_external_rate_limit_passes_through_retry_after(self):
+        self.client.credentials(
+            HTTP_AUTHORIZATION=self.basic("pk-external", "external-secret")
+        )
+        for retry_after in ("7", "Tue, 15 Dec 2026 00:01:05 GMT", None):
+            with self.subTest(retry_after=retry_after):
+                response = Mock(status_code=429)
+                response.headers = (
+                    {"Retry-After": retry_after}
+                    if retry_after is not None
+                    else {}
+                )
+                response.json.return_value = {"error": "upstream-busy"}
+                with patch(
+                    "apps.core.views.observation.http_requests.get",
+                    return_value=response,
+                ):
+                    result = self.client.get("/api/public/traces")
+                self.assertEqual(result.status_code, 429)
+                self.assertEqual(result.json(), {"error": "upstream-busy"})
+                if retry_after is None:
+                    self.assertNotIn("Retry-After", result)
+                else:
+                    self.assertEqual(result["Retry-After"], retry_after)
 
     def test_external_write_credential_still_cannot_read(self):
         self.credential.scope = "WRITE"

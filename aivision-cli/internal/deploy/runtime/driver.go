@@ -21,16 +21,23 @@ func (a *App) checkDeploymentDriver() error {
 	return err
 }
 
-// checkedDeploymentVolumes checks the lifecycle owner of all configured Docker
-// resources and returns the named volumes present before teardown begins.
-func (a *App) checkedDeploymentVolumes() ([]string, error) {
+func (a *App) checkDeploymentDriverMarkers() error {
 	for _, name := range []string{".compose-state.json", ".compose-cli.json"} {
 		marker := filepath.Join(a.State.StateDir, name)
 		if _, err := os.Lstat(marker); err == nil {
-			return nil, fmt.Errorf("deployment state is managed by Compose (%s); use the Compose deployment command", marker)
+			return fmt.Errorf("deployment state is managed by Compose (%s); use the Compose deployment command", marker)
 		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("check deployment owner: %w", err)
+			return fmt.Errorf("check deployment owner: %w", err)
 		}
+	}
+	return nil
+}
+
+// checkedDeploymentVolumes checks the lifecycle owner of all configured Docker
+// resources and returns the named volumes present before teardown begins.
+func (a *App) checkedDeploymentVolumes() ([]string, error) {
+	if err := a.checkDeploymentDriverMarkers(); err != nil {
+		return nil, err
 	}
 	containers, volumes := map[string]bool{}, map[string]bool{}
 	for _, component := range a.BP.OrderedComponents() {
@@ -87,6 +94,12 @@ func (a *App) checkPhysicalOwner(kind, name string) (bool, error) {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 && exactMissingResource(kind, name, stdout.String(), stderr.String()) {
 			return false, nil
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+			return false, fmt.Errorf("docker binary %q not found; install Docker or set DOCKER_BIN", a.Docker.Bin)
+		}
+		if dockerDaemonUnavailable(stderr.String()) {
+			return false, errDockerDaemonUnavailable
 		}
 		return false, fmt.Errorf("inspect %s %s ownership before Docker operations: %w", kind, name, err)
 	}

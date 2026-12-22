@@ -789,6 +789,42 @@ class HermesRelaySkillMappingTests(SimpleTestCase):
 
 
 class TraceSemanticsNormalizationTests(SimpleTestCase):
+    def test_langfuse_reasoning_keeps_the_native_key_and_usage_source(self):
+        raw_key = "langfuse.observation.usage_details"
+        reasoning_key = "gen_ai.usage.reasoning.output_tokens"
+        for reported in (2, 0, None):
+            with self.subTest(reported=reported):
+                usage = {"input": 4, "output": 5 - (reported or 0), "total": 9}
+                if reported is not None:
+                    usage["output_reasoning_tokens"] = reported
+                raw = json.dumps(usage)
+                span = _make_span(
+                    "Chat", {"langfuse.observation.type": "generation", raw_key: raw}
+                )
+                _normalize_langfuse_span(span)
+                attrs = _attr_dict(span)
+                sources = json.loads(attrs["aivision.normalization.sources"].string_value)
+                self.assertEqual(attrs[raw_key].string_value, raw)
+                self.assertEqual(attrs["gen_ai.usage.output_tokens"].int_value, 5)
+                self.assertEqual(attrs[reasoning_key].int_value, reported or 0)
+                self.assertEqual(
+                    sources[reasoning_key],
+                    f"{raw_key}.output_reasoning_tokens"
+                    if reported is not None
+                    else "langfuse.complete_usage_absent_bucket",
+                )
+                self.assertNotIn("gen_ai.usage.reasoning_tokens", sources)
+
+    def test_openinference_reasoning_keeps_its_existing_otlp_key(self):
+        source = "llm.token_count.completion_details.reasoning"
+        span = _make_span("Chat", {"openinference.span.kind": "LLM", source: 3})
+        _normalize_langfuse_span(span)
+        attrs = _attr_dict(span)
+        sources = json.loads(attrs["aivision.normalization.sources"].string_value)
+        self.assertEqual(attrs["gen_ai.usage.reasoning_tokens"].int_value, 3)
+        self.assertEqual(sources["gen_ai.usage.reasoning_tokens"], source)
+        self.assertNotIn("gen_ai.usage.reasoning.output_tokens", attrs)
+
     def test_real_sdk_cache_aliases_and_user_identity_survive_collector_sanitization(
         self,
     ):

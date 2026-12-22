@@ -30,7 +30,7 @@ import {
   decisionTypeLabel,
 } from "@/components/labs/decision/decisionText"
 import { isErrorSpan, resolveMcpSpanInfo } from "@/labs/mcp/mcpDisplay"
-import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import { resolveSpanSkill } from "@/labs/skill/skillDisplay"
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
@@ -38,6 +38,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import type { SpanTreeNode, OTelSpan } from "./types"
+import type { TraceContentTopic } from "./traceContent"
 import {
   nanoDurationMs,
   formatDurationMs,
@@ -50,14 +51,29 @@ import {
   formatTokenCount,
   type ReportedSpanUsage,
 } from "./spanUsage"
+import {
+  MatchedTraceNodeIcon,
+  TraceContentMarker,
+} from "@/components/traces/shared/TraceContentMarker"
+import {
+  matchingNodeContentType,
+  useTraceContentMarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
 import { cn } from "@/lib/utils"
 import { getNativeSpanScene, type NativeSpanSearchMatch } from "./spanSearch"
-import { ErrorBadge, ModelBadge, TraceBadge } from "./shared/TraceBadge"
+import {
+  ErrorBadge,
+  ModelBadge,
+  SpanContentLimitBadge,
+  ToolBadge,
+  TraceBadge,
+} from "./shared/TraceBadge"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import { resolveSpanKind } from "./spanKind"
 import { resolveModelCallRole } from "./spanModelContext"
 import { ModelCallRoleBadge } from "./ModelCallRoleBadge"
 import { getSpanRepeatGroups, type SpanRepeatGroup } from "./spanFilters"
+import { getToolSpanTreeLabel } from "./toolSpanPresentation"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
 import {
   getPowerContextSpanIcon,
@@ -368,6 +384,8 @@ interface SpanTreeProps {
   globalCollapsed?: boolean
   searchMatches?: NativeSpanSearchMatch[]
   activeSearchSpanId?: string | null
+  contentNavigationSpanId?: string | null
+  contentBadges?: ReadonlyMap<string, ReadonlySet<TraceContentTopic>>
   forcedExpandedSpanIds?: ReadonlySet<string>
   showTimingBars?: boolean
   wrapLabels?: boolean
@@ -385,6 +403,8 @@ export function SpanTree({
   globalCollapsed = false,
   searchMatches = [],
   activeSearchSpanId = null,
+  contentNavigationSpanId = null,
+  contentBadges,
   forcedExpandedSpanIds,
   showTimingBars = false,
   wrapLabels = true,
@@ -394,6 +414,7 @@ export function SpanTree({
   enhanced = true,
 }: SpanTreeProps) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   const spanMap = useMemo(
     () => new Map(spans.map((s) => [s.span_id, s])),
@@ -497,19 +518,20 @@ export function SpanTree({
     [compactRepeats, sourceTree, spanMap]
   )
   const [expandedRepeats, setExpandedRepeats] = useState<Set<string>>(new Set())
+  const navigationSpanId =
+    contentNavigationSpanId ?? activeSearchSpanId ?? selectedSpanId
   // External source navigation reveals an original row. A later explicit
   // collapse still leaves its selected detail intact.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
     const group = repeatGroups.find(
-      (item) => targetId && item.spanIds.includes(targetId)
+      (item) => navigationSpanId && item.spanIds.includes(navigationSpanId)
     )
     if (group)
       setExpandedRepeats((current) =>
         current.has(group.id) ? current : new Set(current).add(group.id)
       )
-  }, [activeSearchSpanId, selectedSpanId, repeatGroups])
+  }, [navigationSpanId, repeatGroups])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const displayRows = useMemo(() => {
@@ -542,16 +564,15 @@ export function SpanTree({
   }, [rows, repeatGroups, expandedRepeats, matchingSpanIds])
 
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
-    if (!targetId) return
+    if (!navigationSpanId) return
     const frame = requestAnimationFrame(() => {
-      rowRefs.current.get(targetId)?.scrollIntoView({
+      rowRefs.current.get(navigationSpanId)?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       })
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeSearchSpanId, selectedSpanId, displayRows])
+  }, [navigationSpanId, displayRows])
 
   const toggleCollapse = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -649,12 +670,14 @@ export function SpanTree({
             !!matchingSpanIds && !matchingSpanIds.has(spanId)
           const isSelected = spanId === selectedSpanId
           const searchMatch = searchMatchMap.get(spanId)
+          const contentTopics = contentBadges?.get(spanId)
           const isSearchMatch = !!searchMatch
           const isActiveSearchMatch = spanId === activeSearchSpanId
           const scene = searchMatch?.fields.includes("scene")
             ? getNativeSpanScene(span)
             : ""
           const TypeIcon = span ? getSpanTypeIcon(span) : Layers
+          const primaryTopic = matchingNodeContentType(TypeIcon, contentTopics)
           const typeColor = span
             ? getSpanTypeColor(span)
             : "var(--muted-foreground)"
@@ -667,9 +690,7 @@ export function SpanTree({
           const latencySec = durationMs !== null ? durationMs / 1000 : 0
 
           const isError = !!span && isErrorSpan(span)
-          const skillInfo = span?.attributes
-            ? resolveSkillSpanInfo(span.attributes)
-            : null
+          const skillInfo = span ? resolveSpanSkill(span) : null
           const skillName = skillInfo?.name ?? null
           const mcpInfo = span?.attributes
             ? resolveMcpSpanInfo(span.attributes)
@@ -714,14 +735,32 @@ export function SpanTree({
             !decision && !mcpInfo && modelPresentation?.labelKey
               ? t(modelPresentation.labelKey)
               : null
+          const toolTreeLabel =
+            span &&
+            !decision &&
+            !mcpInfo &&
+            !skillInfo &&
+            !powerContext &&
+            !modelLabel
+              ? getToolSpanTreeLabel(span)
+              : null
+          const toolName = toolTreeLabel?.toolName ?? null
           const displayName = decision
             ? decisionTypeLabel(decision.type, t)
             : mcpName ||
               skillName ||
               (powerContext ? t(powerContext.labelKey) : null) ||
               modelLabel ||
+              toolTreeLabel?.displayName ||
               span?.name ||
               spanId.slice(0, 8)
+          const originalName =
+            !decision &&
+            !mcpName &&
+            (powerContext || modelLabel || toolTreeLabel) &&
+            span?.name
+              ? t("modelSpan.originalName", { name: span.name })
+              : undefined
           // Token usage: subtree rollup when the row sits in the tree,
           // otherwise fall back to the span's own usage (orphan spans).
           const displayedUsage =
@@ -757,6 +796,7 @@ export function SpanTree({
             callRole ||
             scene ||
             showModelChip ||
+            toolName ||
             (skillName && skillName !== displayName) ||
             decisionLabel ? (
               <div
@@ -780,6 +820,13 @@ export function SpanTree({
                 {showModelChip && modelName && (
                   <ModelBadge
                     model={modelName}
+                    className={wrapLabels ? "max-w-full" : "max-w-32"}
+                  />
+                )}
+
+                {toolName && (
+                  <ToolBadge
+                    tool={toolName}
                     className={wrapLabels ? "max-w-full" : "max-w-32"}
                   />
                 )}
@@ -870,18 +917,18 @@ export function SpanTree({
                       style={{ minHeight: ROW1_HEIGHT }}
                     >
                       <div className="shrink-0" style={{ color: typeColor }}>
-                        <TypeIcon size={15} strokeWidth={1.8} />
+                        {primaryTopic ? (
+                          <MatchedTraceNodeIcon
+                            type={primaryTopic}
+                            labels={markerLabels}
+                          />
+                        ) : (
+                          <TypeIcon size={15} strokeWidth={1.8} />
+                        )}
                       </div>
 
                       <span
-                        title={
-                          (powerContext || modelLabel) &&
-                          !decision &&
-                          !mcpName &&
-                          span?.name
-                            ? t("modelSpan.originalName", { name: span.name })
-                            : undefined
-                        }
+                        title={originalName}
                         className={cn(
                           "block min-w-0 truncate text-sm leading-5",
                           isSelected ? "font-medium" : "font-normal",
@@ -890,6 +937,14 @@ export function SpanTree({
                       >
                         {displayName}
                       </span>
+                      {contentTopics &&
+                        contentTopics.size > (primaryTopic ? 1 : 0) && (
+                          <TraceContentMarker
+                            types={contentTopics}
+                            labels={markerLabels}
+                            representedByNode={primaryTopic}
+                          />
+                        )}
 
                       {powerContext && (
                         <TraceBadge className="shrink-0">
@@ -897,6 +952,8 @@ export function SpanTree({
                         </TraceBadge>
                       )}
                       {isError && <ErrorBadge />}
+                      {span?.contentUnavailableReason ===
+                        "span_payload_limit" && <SpanContentLimitBadge />}
                       {isFilterContext && (
                         <span className="shrink-0 text-[10px] text-muted-foreground">
                           {t("nativeSpanFilters.context")}

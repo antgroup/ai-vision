@@ -15,14 +15,16 @@ import hashlib
 import json
 import logging
 import re
+from time import monotonic_ns
 
 import requests as http_requests
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import Agent
+from ..models import Agent, Space
 from ..permissions.constants import (
     DIAGNOSIS_EXECUTE,
     DIAGNOSIS_JOB_MANAGE,
@@ -31,8 +33,10 @@ from ..permissions.constants import (
     MODEL_CONNECTION_MANAGE,
     MODEL_CONNECTION_READ,
     TELEMETRY_TRACE_READ,
+    TELEMETRY_TRACE_READ_SENSITIVE,
 )
 from ..permissions.space import SpaceAuthorizationError, require_space_permission
+from ..services.assistant_project import record_model_turn
 from ..services.diagnosis_trial_timeout import (
     LLM_TRIAL_TIMEOUT_MESSAGE,
     LlmTrialTimeoutInputError,
@@ -45,6 +49,11 @@ from ..services.model_validation_contract import (
 from ..services.personal_diagnosis import (
     PersonalDiagnosisError,
     ensure_personal_diagnosis,
+)
+from ..services.trace_assistant import (
+    build_trace_trial,
+    trace_answer,
+    trace_trial_metrics,
 )
 from ..services.trace_deletion import trace_deletion_visibility_required
 from ..trace_query.dataset_spec import UnsupportedDataSourceError
@@ -261,12 +270,30 @@ def _lens_headers() -> dict:
     }
 
 
-def _check_space(request, space_id, permission=DIAGNOSIS_READ):
-    ctx = require_space_permission(
+def _check_space(request, space_id, permission=DIAGNOSIS_READ, *, lock=False):
+    from ..services.space_archive import reconcile_archive_attempts
+
+    if not lock:
+        ctx = require_space_permission(
+            user=request.user,
+            space_id=space_id,
+            permission=permission,
+        )
+        reconcile_archive_attempts(ctx.space)
+        return ctx.space, None
+    require_space_permission(
         user=request.user,
         space_id=space_id,
         permission=permission,
     )
+    Space.objects.select_for_update().filter(uuid=space_id).first()
+    ctx = require_space_permission(
+        user=request.user,
+        space_id=space_id,
+        permission=permission,
+        lock=True,
+    )
+    reconcile_archive_attempts(ctx.space)
     return ctx.space, None
 
 
@@ -465,12 +492,15 @@ def _forward_patch(
     return success_response(resp.json())
 
 
-def _forward_delete(agentlens_path: str, query_params: dict | None = None):
+def _forward_delete(
+    agentlens_path: str, query_params: dict | None = None, *, body: dict | None = None
+):
     try:
         resp = http_requests.delete(
             _lens_url(agentlens_path),
             headers=_lens_headers(),
             params=query_params or {},
+            json=body,
             timeout=_FORWARD_TIMEOUT,
         )
     except http_requests.RequestException as e:
@@ -1024,6 +1054,8 @@ class DiagnoserListView(QuickGuardedAPIView):
         if not isinstance(request.data, dict):
             return error_response("诊断器配置必须为对象", 4220, status=422)
         body = dict(request.data)
+        body.pop("creator", None)
+        body.pop("modifier", None)
         if space.type == 1 and body.get("type") != "custom":
             return error_response(
                 "个人空间仅支持创建自定义诊断器", 4003, status=403
@@ -1121,24 +1153,46 @@ class DiagnoserDetailView(QuickGuardedAPIView):
         )
         if scope_error is not None:
             return scope_error
-        return _forward_patch(f"/api/v1/diagnoser/{diagnoser_uuid}", request.data)
+        if not isinstance(request.data, dict):
+            return error_response("诊断器配置必须为对象", 4220, status=422)
+        body = dict(request.data)
+        body.pop("creator", None)
+        body.pop("modifier", None)
+        return _forward_patch(f"/api/v1/diagnoser/{diagnoser_uuid}", body)
 
     def delete(self, request, space_id, diagnoser_uuid):
         space, err = _check_space(request, space_id, DIAGNOSIS_MANAGE)
         if err:
             return err
+        unbind_jobs = request.query_params.get("unbind_jobs") == "true"
+        if unbind_jobs:
+            _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)
+            if err:
+                return err
         _, scope_error = self._get_diagnoser(
             request, space, space_id, diagnoser_uuid, mutation=True
         )
         if scope_error is not None:
             return scope_error
+        params = {}
+        body = None
+        if unbind_jobs:
+            confirmed = (
+                request.data.get("confirmed_jobs")
+                if isinstance(request.data, dict)
+                else None
+            )
+            if not isinstance(confirmed, dict) or not confirmed:
+                return error_response("请重新确认受影响的诊断任务", 4090, status=409)
+            params = {"unbind_jobs": "true", "modifier": _request_operator(request)}
+            body = {"confirmed_jobs": confirmed}
         _audit_log(
             request,
             space_id=space_id,
             action="diagnoser.delete",
             target=f"diagnoser/{diagnoser_uuid}",
         )
-        return _forward_delete(f"/api/v1/diagnoser/{diagnoser_uuid}")
+        return _forward_delete(f"/api/v1/diagnoser/{diagnoser_uuid}", params, body=body)
 
 
 class ModelConnectionListView(APIView):
@@ -1618,20 +1672,14 @@ class DiagnoseJobListView(QuickGuardedAPIView):
             detail=f"name={body.get('name', '')} agent={agent_uuid}",
             extra={"trigger_type": body.get("trigger_type")},
         )
-        return _forward_post("/api/v1/job", body)
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_post("/api/v1/job", body)
 
 
-class DiagnoseJobDetailView(QuickGuardedAPIView):
+class _JobUpdateView(QuickGuardedAPIView):
     quick_mutation_permission = DIAGNOSIS_JOB_MANAGE
-
-    def get(self, request, space_id, job_uuid):
-        _, err = _check_space(request, space_id)
-        if err:
-            return err
-        response, error = _get_scoped_remote_resource(
-            f"/api/v1/job/{job_uuid}", space_id
-        )
-        return error if error is not None else response
+    update_suffix = ""
 
     def patch(self, request, space_id, job_uuid):
         _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)
@@ -1653,7 +1701,26 @@ class DiagnoseJobDetailView(QuickGuardedAPIView):
             target=f"job/{job_uuid}",
             detail=f"status={new_status}" if new_status else "",
         )
-        return _forward_patch(f"/api/v1/job/{job_uuid}", body)
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_patch(
+                f"/api/v1/job/{job_uuid}{self.update_suffix}", body
+            )
+
+
+class DiagnoseJobConfigurationView(_JobUpdateView):
+    update_suffix = "/configuration"
+
+
+class DiagnoseJobDetailView(_JobUpdateView):
+    def get(self, request, space_id, job_uuid):
+        _, err = _check_space(request, space_id)
+        if err:
+            return err
+        response, error = _get_scoped_remote_resource(
+            f"/api/v1/job/{job_uuid}", space_id
+        )
+        return error if error is not None else response
 
     def delete(self, request, space_id, job_uuid):
         _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)
@@ -1691,7 +1758,9 @@ class DiagnoseJobTriggerView(QuickGuardedAPIView):
             action="job.trigger",
             target=f"job/{job_uuid}",
         )
-        return _forward_post(f"/api/v1/job/{job_uuid}/trigger")
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_post(f"/api/v1/job/{job_uuid}/trigger")
 
 
 # ── Tasks ──
@@ -2068,3 +2137,61 @@ class LlmDiagnoserTrialView(APIView):
             timeout_status=504,
             safe_transport_errors=True,
         )
+
+
+class TraceAssistantView(APIView):
+    """Request one evidence assessment without storing a diagnosis or chat."""
+
+    def post(self, request, space_id):
+        ctx = require_space_permission(
+            user=request.user, space_id=space_id, permission=DIAGNOSIS_EXECUTE
+        )
+        required = {TELEMETRY_TRACE_READ, MODEL_CONNECTION_READ}
+        if isinstance(request.data, dict) and "excerpts" in request.data:
+            required.add(TELEMETRY_TRACE_READ_SENSITIVE)
+        if not required <= ctx.permissions:
+            raise SpaceAuthorizationError("SPACE_PERMISSION_DENIED", status=403)
+        try:
+            body = build_trace_trial(ctx.space.uuid, request.data)
+        except ValueError:
+            return error_response("Invalid trace assistant request", 4220, status=422)
+
+        _audit_log(
+            request,
+            space_id=ctx.space.uuid,
+            action="trace_assistant.ask",
+            target=request.data["scope"],
+        )
+        # Trial responses include the full rendered prompt and provider metadata.
+        # Never forward them or an upstream error body to the browser.
+        started = monotonic_ns()
+        received = answer = None
+        timed_out = False
+        try:
+            response = http_requests.post(
+                _lens_url("/api/v1/diagnoser/llm-trial"),
+                headers=_lens_headers(),
+                json=body,
+                allow_redirects=False,
+                timeout=llm_trial_forward_timeout(body["spec"]),
+            )
+            if response.status_code == 200:
+                metrics = trace_trial_metrics(response.json())
+                received = monotonic_ns()
+                answer = trace_answer(metrics, request.data["rows"])
+                return success_response(answer)
+        except http_requests.Timeout:
+            timed_out = True
+            return error_response("Trace assistant timed out", 5001, status=504)
+        except (http_requests.RequestException, ValueError, RecursionError):
+            pass
+        finally:
+            try:
+                record_model_turn(
+                    ctx, request, started, received, monotonic_ns(), answer,
+                    timed_out, body["spec"]["prompt"],
+                )
+            except Exception:
+                # Observation must not change the trial result or log its inputs.
+                logger.warning("Could not record AVA model telemetry")
+        return error_response("Trace assistant unavailable", 5001, status=502)

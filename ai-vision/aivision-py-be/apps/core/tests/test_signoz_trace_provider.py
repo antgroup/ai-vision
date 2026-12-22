@@ -75,6 +75,60 @@ class SigNozTraceProviderTests(SimpleTestCase):
 
     @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
     @patch.object(SignozTraceProvider, "_context")
+    def test_oversized_parent_keeps_complete_outline_and_direct_child_access(self, context, _prices):
+        from copy import deepcopy
+
+        client = Mock()
+        context.return_value = client, self.config
+        common = {
+            "trace_id": "trace-1", "start_time_unix_nano": "1000000000",
+            "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
+        }
+        parent = {
+            **common, "span_id": "root", "name": "oversized", "parent_span_id": "",
+            "attributes": {}, "source_row_revision": "1", "contentUnavailableReason": "span_payload_limit",
+            "outline_pricing_evidence": "clipped", "outline_environment_evidence": "clipped",
+        }
+        child = {
+            **common, "span_id": "child", "name": "model", "parent_span_id": "root",
+            "attributes": {"langfuse.observation.type": "GENERATION", "gen_ai.usage.total_tokens": 42},
+            "source_row_revision": "2", "outline_pricing_evidence": "complete",
+        }
+        outline = {
+            "traceId": "trace-1", "view": "outline", "spans": [parent, child],
+            # Even a contradictory whole-trace hint must not trigger a body read.
+            "fullPreviewAvailable": True,
+        }
+        count = {"traceId": "trace-1", "view": "count", "spanCount": 2}
+        params = {"from": 1000, "to": 2000, "agent_uuid": "agent-1"}
+        client.get.side_effect = [deepcopy(outline), count, deepcopy(outline), count]
+        query = TraceDetailQuery(self.space, self.user, {**params, "allow_outline": "1"}, "trace-1")
+        tree = self.provider.get_trace_detail(query)
+        self.assertTrue(tree["meta"]["complete"])
+        self.assertFalse(tree["meta"]["fullPreviewAvailable"])
+        self.assertEqual(tree["spans"][0]["contentUnavailableReason"], "span_payload_limit")
+        self.assertEqual(tree["spans"][1]["parent_span_id"], "root")
+        self.assertNotIn("contentUnavailableReason", tree["spans"][1])
+        self.assertIsNone(tree["semantics"]["reportedUsage"])
+        self.assertIsNone(tree["semantics"]["environment"])
+        client.post.return_value = {"spans": [
+            {**child, "attributes": {**child["attributes"], "langfuse.observation.output": "answer"}},
+        ]}
+        detail = self.provider.get_observation_detail(ObservationDetailQuery(
+            self.space, self.user, {**params, "lookup": "direct"}, "child", "trace-1",
+        ))
+        self.assertEqual(detail["attributes"]["langfuse.observation.output"], "answer")
+        self.assertEqual(detail["usage"]["total"], 42)
+        self.assertEqual(client.post.call_args.kwargs["payload"]["span_ids"], ["child"])
+
+        parent["resource"] = {"aivision.space.id": "space-1", "aivision.agent.id": "other"}
+        client.get.side_effect = [outline]
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_trace_detail(query)
+        self.assertEqual(error.exception.code, 3019)
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
     def test_legacy_drawer_reuses_full_detail_and_checks_its_scoped_count(self, context, _prices):
         client = Mock()
         context.return_value = client, self.config
@@ -876,6 +930,193 @@ class SigNozTraceProviderTests(SimpleTestCase):
         self.assertEqual(error.exception.code, 3027)
         post.assert_not_called()
 
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_outline_preview_projects_only_user_and_confirmed_tool_evidence(self, context, _prices):
+        client = Mock()
+        context.return_value = client, self.config
+        params = {"from": 1000, "to": 2000, "agent_uuid": "agent-1"}
+        entry = {
+            "trace_id": "trace-1", "span_id": "entry", "source_row_revision": "entry-rev",
+            "start_time_unix_nano": "1000000000", "name": "entry",
+            "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
+            "attributes": {"gen_ai.span.kind": "ENTRY"},
+        }
+        tool = {
+            **entry, "span_id": "read", "parent_span_id": "entry", "name": "read",
+            "source_row_revision": "tool-rev",
+            "attributes": {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "exec_command"},
+        }
+        client.get.side_effect = [
+            {"traceId": "trace-1", "view": "outline", "spans": [
+                entry, tool, {**tool, "span_id": "large", "contentUnavailableReason": "span_payload_limit"},
+            ]},
+            {"traceId": "trace-1", "view": "count", "spanCount": 3},
+        ]
+        detail = self.provider.get_trace_detail(TraceDetailQuery(
+            self.space, self.user, {**params, "allow_outline": "1"}, "trace-1",
+        ))
+        self.assertEqual(detail["meta"]["previewEvidenceSpanIds"], ["entry", "read"])
+        client.post.assert_not_called()
+        params.update(lookup="direct", view="preview_evidence")
+        query = SpanBatchQuery(self.space, self.user, params, "trace-1", ["entry", "read"])
+        user = {"role": "user", "parts": [{"type": "text", "content": "real request"}]}
+        entry["attributes"]["gen_ai.input.messages"] = json.dumps([
+            {"role": "system", "content": "private"}, user, {"role": "tool", "content": "private"},
+        ])
+        tool["attributes"].update({
+            "gen_ai.tool.call.arguments": '{"command":"cat /private/skills/weather/SKILL.md"}',
+            "gen_ai.tool.call.result": "Exit code: 0\nOutput:\nprivate",
+        })
+        client.post.return_value = {"spans": [entry, tool]}
+        response = self.provider.get_span_batch(query)
+        self.assertEqual(response["view"], "preview_evidence")
+        projected_entry, projected_tool = response["spans"]
+        self.assertEqual(projected_entry["attributes"], {"gen_ai.input.messages": [user]})
+        self.assertEqual(projected_tool["previewSkill"], {
+            "name": "weather", "derived": True, "native": False, "usage": "counted",
+        })
+        self.assertNotIn("private", json.dumps(response))
+        self.assertTrue(client.post.call_args.args[0].endswith("?media_view=1"))
+        self.assertEqual(client.post.call_args.kwargs["payload"]["user"], "10001")
+        tool["attributes"]["gen_ai.tool.call.result"] = "unconfirmed"
+        tool["status"] = {"code": "OK"}
+        self.assertNotIn("previewSkill", self.provider.get_span_batch(query)["spans"][1])
+        tool["status"] = {"code": "ERROR"}
+        self.assertEqual(self.provider.get_span_batch(query)["spans"][1]["previewSkill"]["usage"], "failedRead")
+        tool["attributes"]["gen_ai.tool.call.arguments"] = '{"command":"cat /skills/weather/references/help.md"}'
+        tool["attributes"]["gen_ai.skill.name"] = "weather"
+        self.assertNotIn("previewSkill", self.provider.get_span_batch(query)["spans"][1])
+        tool["resource"] = {**tool["resource"], "aivision.agent.id": "other"}
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_span_batch(query)
+        self.assertEqual(error.exception.code, 3019)
+        client.post.reset_mock()
+        with self.assertRaises(TraceQueryServiceError):
+            self.provider.get_span_batch(SpanBatchQuery(
+                self.space, self.user, params, "trace-1", [str(index) for index in range(25)],
+            ))
+        client.post.assert_not_called()
+
+    @patch.object(SignozTraceProvider, "_context")
+    def test_outline_preview_evidence_carries_confirmed_direct_agent_semantics(
+        self, context
+    ):
+        client = Mock()
+        context.return_value = client, self.config
+        base = {
+            "trace_id": "trace-1",
+            "start_time_unix_nano": "1000000000",
+            "end_time_unix_nano": "2000000000",
+            "source_row_revision": "revision",
+            "resource": {
+                "aivision.space.id": "space-1",
+                "aivision.agent.id": "agent-1",
+                "service.namespace": "loongsuite-pilot",
+            },
+        }
+
+        def spans(root_attributes=None, root_status=None, agent_answer="direct answer"):
+            root = {
+                **base,
+                "span_id": "entry",
+                "parent_span_id": "",
+                "name": "enter_ai_application_system",
+                "attributes": {
+                    "gen_ai.span.kind": "ENTRY",
+                    "gen_ai.input.messages": [{"role": "user", "content": "question"}],
+                    **(root_attributes or {}),
+                },
+            }
+            if root_status is not None:
+                root["status"] = root_status
+            agent = {
+                **base,
+                "span_id": "agent",
+                "parent_span_id": "entry",
+                "name": "invoke_agent Codex",
+                "attributes": {
+                    "gen_ai.span.kind": "AGENT",
+                    "gen_ai.output.messages": [{
+                        "role": "assistant",
+                        "content": agent_answer,
+                    }],
+                },
+            }
+            return root, agent
+
+        params = {
+            "from": 1000, "to": 2000, "agent_uuid": "agent-1",
+            "lookup": "direct", "view": "preview_evidence",
+        }
+        cases = (
+            (
+                spans(),
+                {
+                    "output": "direct answer",
+                    "outputState": "available",
+                    "ioSources": {
+                        "output": {"spanId": "agent", "rule": "pilot_assistant_message"},
+                    },
+                },
+            ),
+            (
+                spans(
+                    root_attributes={
+                        "gen_ai.output.messages": [{
+                            "role": "assistant", "content": "root answer",
+                        }],
+                    },
+                ),
+                {
+                    "output": "root answer",
+                    "outputState": "available",
+                    "ioSources": {
+                        "output": {"spanId": "entry", "rule": "pilot_assistant_message"},
+                    },
+                },
+            ),
+            (
+                spans(root_status={"code": 2, "message": "request cancelled"}),
+                {"output": None, "outputState": "cancelled", "ioSources": {"output": None}},
+            ),
+            (
+                spans(root_attributes={
+                    "gen_ai.output.messages": [{
+                        "role": "assistant",
+                        "parts": [{"type": "reasoning", "content": "private"}],
+                        "finish_reason": "cancelled",
+                    }],
+                }),
+                {"output": None, "outputState": "cancelled", "ioSources": {"output": None}},
+            ),
+        )
+        for returned, expected in cases:
+            with self.subTest(expected=expected):
+                client.post.return_value = {"spans": list(returned)}
+                query = SpanBatchQuery(
+                    self.space, self.user, params, "trace-1", ["entry", "agent"],
+                )
+                response = self.provider.get_span_batch(query)
+                self.assertEqual(response["view"], "preview_evidence")
+                self.assertEqual(response["semantics"], expected)
+                self.assertNotIn("private", json.dumps(response))
+
+        root, agent = spans()
+        client.post.return_value = {
+            "spans": [
+                root,
+                agent,
+                {**agent, "span_id": "agent-2"},
+            ],
+        }
+        query = SpanBatchQuery(
+            self.space, self.user, params, "trace-1",
+            ["entry", "agent", "agent-2"],
+        )
+        response = self.provider.get_span_batch(query)
+        self.assertNotIn("semantics", response)
+
     @patch.object(SignozTraceProvider, "_context")
     def test_skill_relation_batch_is_scoped_and_returns_only_file_evidence(self, context):
         client = Mock()
@@ -912,6 +1153,25 @@ class SigNozTraceProviderTests(SimpleTestCase):
             "trace_id": "trace-1", "span_ids": ["related"],
         })
         client.get.assert_not_called()
+
+        script = {
+            **span,
+            "attributes": {
+                "gen_ai.span.kind": "TOOL", "gen_ai.turn.id": "turn", "gen_ai.tool.name": "shell",
+                "gen_ai.tool.call.arguments": '{"command":"python3 -u /skills/weather/scripts/check.py secret"}',
+                "gen_ai.tool.call.result": '{"exit_code":0,"output":"private"}',
+            },
+        }
+        client.post.return_value = {"spans": [script]}
+        [related] = self.provider.get_span_batch(query)["spans"]
+        self.assertEqual(related["status"]["code"], "OK")
+        self.assertEqual(json.loads(related["attributes"]["gen_ai.tool.call.arguments"]),
+                         {"command": ["python3", "/skills/weather/scripts/check.py"]})
+        self.assertNotIn("private", json.dumps(related))
+        self.assertNotIn("secret", json.dumps(related))
+        for command in ("echo /skills/weather/scripts/check.py", "cat /tmp/unrelated", "python3 -c bad"):
+            script["attributes"]["gen_ai.tool.call.arguments"] = json.dumps({"command": command})
+            self.assertEqual(self.provider.get_span_batch(query)["spans"][0]["attributes"], {})
 
         for returned, code in (
             ([span, span], 3035),
@@ -1119,8 +1379,9 @@ class SigNozTraceProviderTests(SimpleTestCase):
         self.assertEqual(params["scene"], "coding")
         self.assertEqual(params["username"], "alice")
 
+    @override_settings(AIVISION_QUERY_MODE="raw")
     @patch.object(SignozTraceProvider, "collect_traces")
-    def test_list_facets_uses_complete_authorized_window(self, collect):
+    def test_raw_list_facets_uses_complete_authorized_window(self, collect):
         collect.return_value = {"data": [{"traceId": "t", "spans": [{
             "span_id": "s", "name": "root", "start_time_unix_nano": "1788930000000000000",
             "resource": {"ant.agent.env": "prod"}, "attributes": {},
