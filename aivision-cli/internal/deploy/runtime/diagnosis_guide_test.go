@@ -158,6 +158,50 @@ esac`)
 	if err != nil || len(strings.Fields(string(pulls))) != len(appNames) || strings.Contains(string(pulls), a.Vars["OB_IMAGE"]) {
 		t.Fatalf("unexpected pulls %q: %v", pulls, err)
 	}
+	for _, tc := range []struct {
+		name, prompt string
+		opts         DiagnosisMigrationOptions
+	}{
+		{"guided", "Back up and upgrade now?", DiagnosisMigrationOptions{guided: true}},
+		{"dry run", "confirmation code:", DiagnosisMigrationOptions{DryRun: true}},
+	} {
+		t.Run(tc.name+" legacy key review", func(t *testing.T) {
+			output, err := os.CreateTemp(dir, "review")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer output.Close()
+			stdout, logger := os.Stdout, a.Log
+			os.Stdout = output
+			a.Log = NewLogger(false)
+			os.Stdout = stdout
+			defer func() { a.Log = logger }()
+
+			t.Setenv("SCAN", `{"state":"legacy","plan":"`+fingerprint("plan")+`","counts":{"legacy_key_outputs":3}}`)
+			err = a.MigrateDiagnosisStorage(tc.opts, strings.NewReader("n\n"))
+			if (tc.opts.DryRun && err != nil) || (tc.opts.guided && (err == nil || !strings.Contains(err.Error(), "cancelled"))) {
+				t.Fatalf("unexpected approval result: %v", err)
+			}
+			t.Setenv("SCAN", `{"state":"legacy","blocked":2,"counts":{"legacy_key_outputs":3,"legacy_key_conflicts":1,"legacy_missing_jobs":1}}`)
+			if err := a.MigrateDiagnosisStorage(tc.opts, strings.NewReader("y\n")); err == nil {
+				t.Fatal("accepted conflicting publisher identity")
+			}
+
+			data, err := os.ReadFile(output.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, after, found := strings.Cut(string(data), tc.prompt)
+			if !found || !strings.Contains(before, "diagnosis outputs (3)") ||
+				!strings.Contains(before, "trusted ingest gateway") || !strings.Contains(before, "'agentlens' alias") {
+				t.Fatalf("missing review before approval: %s", data)
+			}
+			if strings.Contains(after, tc.prompt) || !strings.Contains(after, "Review legacy_key_conflicts") ||
+				!strings.Contains(after, "Review legacy_missing_jobs") {
+				t.Fatalf("expected conflict guidance without another approval: %s", data)
+			}
+		})
+	}
 	t.Run("writer drains during confirmation", func(t *testing.T) {
 		t.Setenv("UPDATED_SCAN", `{"state":"legacy","plan":"`+fingerprint("new trace")+`","counts":{"business_traces":6}}`)
 		if err := a.GuideDiagnosisUpgrade(strings.NewReader("y\n")); err == nil || !strings.Contains(err.Error(), "inventory changed during confirmation") {

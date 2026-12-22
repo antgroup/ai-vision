@@ -378,6 +378,16 @@ func (a *App) migrationInventory(opts DiagnosisMigrationOptions) (*migrationRun,
 			a.Log.Info("%s=%d", key, scan.Counts[key])
 		}
 	}
+	if n := scan.Counts["legacy_key_outputs"]; n > 0 {
+		a.Log.Warn("Review possible diagnosis outputs (%d) with key ID 'agentlens' and no publisher marker.", n)
+		a.Log.Warn("Approve only if all historical writes went through a trusted ingest gateway and no regular SpaceKey in the affected Spaces ever used the 'agentlens' alias.")
+	}
+	if n := scan.Counts["legacy_key_conflicts"]; n > 0 {
+		a.Log.Warn("Migration blocked by ownership conflicts (%d). Review legacy_key_conflicts in the private report (--dry-run --report FILE). Check job and task ownership and SpaceKey aliases before retrying.", n)
+	}
+	if n := scan.Counts["legacy_missing_jobs"]; n > 0 {
+		a.Log.Warn("Migration blocked because %d historical outputs have no matching job. Review legacy_missing_jobs in the private report (--dry-run --report FILE) and check the original job metadata against a trusted backup.", n)
+	}
 	if scan.State == "ready" {
 		if opts.guided {
 			return nil, errors.New("the target already uses separate storage; verify the running provider and saved settings before retrying")

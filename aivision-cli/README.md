@@ -956,6 +956,21 @@ installations on the prior version if a verified procedure is unavailable.
 Normal cast, including `--no-gauge`, and redeploy check storage before replacing
 an active deployment.
 
+Both the interactive upgrade and the dry run flag older diagnosis candidates
+with the `agentlens` key ID and no publisher marker. The `legacy_key_outputs`
+count includes candidates that still need review. Before approving, verify
+that all historical writes went through a trusted ingest gateway and that no
+regular SpaceKey in the affected Spaces ever used the `agentlens` alias.
+If you cannot verify this, postpone the upgrade. The
+[private dry-run report](#explicit-preflight-automation-and-recovery) identifies
+these candidates with `legacy_key=true`. Two counts explain blocked rows.
+
+- `legacy_key_conflicts` indicates a mismatch in job, task, Space or Agent
+  ownership, or a conflicting SpaceKey alias. Check the affected identities.
+- `legacy_missing_jobs` counts outputs whose original job is missing. Deleting
+  a job can leave these results in telemetry. Check the job metadata against
+  a trusted backup before retrying. Expiry of task details alone is safe.
+
 #### Interactive upgrade
 
 Use the target release's CLI and [upgrade settings](#choosing-images-and-upgrading)
