@@ -32,6 +32,10 @@ Daily 发布说明按 PR 标签分类。`enhancement`、`bug`、`documentation` 
 
 手动 Daily／Dev 设置 `publish=true` 后，可在相同源码和制品检查通过后发布。也可以先审阅手动候选，再用推进工作流发布原有的冻结制品。
 
+定时 Daily 和设置了 `publish=true` 的手动 Daily 在写入版本标签前，会比对候选提交与 `develop` 的 `.github/workflows` 目录。两者不同时，[GitHub 会限制创建 Release](https://docs.github.com/en/rest/releases/releases#create-a-release)。如果只有其他文件变化，仍发布已验收的提交。如果工作流有变化且该版本尚未使用，独立作业会用 `actions: write` 权限从最新 `develop` 自动发起一次新运行，保留快照日期和修订号。手动运行时请将 `daily_retry_version` 留空。
+
+原运行摘要会给出新运行的链接。触发成功只表示已排队。新运行会核验排队期间已发布的版本，或重新完成验收后发布。如果工作流再次变化，或者发现变化时已经开始写入版本，发布会停止。重试前请先核对 GHCR 版本镜像、Git 标签和 Release。已有版本标签时，变更内容需要使用新的修订号。
+
 Daily 使用固定的快照日期。按 `YYYYMMDD` 设置 `snapshot_date`，重试或跨午夜时保留它。首个快照使用 `0.6.0-daily.YYYYMMDD`，当天第二个验收快照使用 `0.6.0-daily.YYYYMMDD.2`。重跑保留所选版本，run ID／attempt 用于区分构建身份。已验收的内容改变时，必须使用新的当日修订号。
 
 正式 RC 使用 `0.6.0-rc.1` 作为 VERSION，Git 标签为 `v0.6.0-rc.1`。推送该标签会进入带审批的 RC 流程。验证 CI 时手动运行 Daily 或 Dev 分支试跑，GHCR 暂存标签按运行 ID 和尝试次数生成。

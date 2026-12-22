@@ -54,6 +54,10 @@ on:
         description: Accepted Daily version for this snapshot day; 1 omits the suffix, 2 appends .2; reruns keep the same value
         type: string
         default: '1'
+      daily_retry_version:
+        description: Internal target version for one automatic Daily requalification. Leave blank for manual runs.
+        type: string
+        required: false
       candidate_channel:
         description: Product candidate channel; auto keeps the selected rolling alias or uses dev for a unique trial alias
         type: choice
@@ -85,7 +89,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.event_name == 'schedule' && 'release-publication' || format('release-inputs-{0}', github.run_id) }}
+      group: ${{ (github.event_name == 'schedule' || inputs.daily_retry_version) && 'release-publication' || format('release-inputs-{0}', github.run_id) }}
       queue: max
     permissions:
       contents: read
@@ -93,7 +97,7 @@ jobs:
     outputs:
       skip_candidate: ${{ steps.baseline.outputs.skip_candidate }}
     steps:
-      - if: github.event_name == 'schedule'
+      - if: github.event_name == 'schedule' || inputs.daily_retry_version
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -101,9 +105,17 @@ jobs:
       - id: baseline
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAILY_RETRY_VERSION: ${{ inputs.daily_retry_version }}
+          RETRY_ALLOWED: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.tag == 'daily' && inputs.publish &&
+                !inputs.release_preview && !inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+          if [[ -n "${DAILY_RETRY_VERSION:-}" && "${RETRY_ALLOWED:-}" != true ]]; then
+            echo '::error::daily_retry_version is reserved for automatic Daily publication retries.'
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != schedule && -z "${DAILY_RETRY_VERSION:-}" ]]; then
             echo 'skip_candidate=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -148,6 +160,7 @@ jobs:
           INPUT_RELEASE_PREVIEW: ${{ inputs.release_preview }}
           INPUT_SNAPSHOT_DATE: ${{ inputs.snapshot_date }}
           INPUT_DAILY_REVISION: ${{ inputs.daily_revision }}
+          DAILY_RETRY_VERSION: ${{ inputs.daily_retry_version }}
           INPUT_CANDIDATE_CHANNEL: ${{ inputs.candidate_channel }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -181,6 +194,10 @@ jobs:
           RELEASE_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
           export RELEASE_CREATED_AT
           python3 scripts/ci/release_plan.py plan --file "$RUNNER_TEMP/release-plan/release-plan.json"
+          if [[ -n "${DAILY_RETRY_VERSION:-}" ]]; then
+            jq -e --arg version "$DAILY_RETRY_VERSION" \
+              '.alias == "daily" and .product_version == $version' "$RUNNER_TEMP/release-plan/release-plan.json"
+          fi
       - id: images
         run: |
           image_repositories=$(python3 scripts/ci/public_registry.py repositories)
@@ -919,6 +936,8 @@ jobs:
 
   publish-development:
     name: publish verified development artifacts
+    outputs:
+      requalify: ${{ steps.publish.outputs.requalify }}
     concurrency:
       group: release-publication
       queue: max
@@ -953,16 +972,55 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
+      - id: publish
+        run: |
           python3 scripts/ci/release_publish.py publish --directory release --acceptance acceptance/candidate-acceptance.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAILY_RETRY_VERSION: ${{ inputs.daily_retry_version }}
+
+  requalify-daily:
+    name: requalify Daily on develop after workflow changes
+    needs: [prepare, publish-development]
+    if: >-
+      !cancelled() && github.repository == 'antgroup/ai-vision' && github.ref == 'refs/heads/develop' &&
+      needs.publish-development.result == 'success' && needs.publish-development.outputs.requalify == 'true' &&
+      needs.prepare.outputs.channel == 'daily' && !inputs.daily_retry_version &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # Dispatch only. The replacement queues behind this run and repeats every gate.
+      - name: Queue a fresh candidate for the same Daily version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAILY_VERSION: ${{ needs.prepare.outputs.product_version }}
+          SNAPSHOT_DATE: ${{ needs.prepare.outputs.snapshot_date }}
+          DAILY_REVISION: ${{ needs.prepare.outputs.daily_revision }}
+          PERSONAL_EDITION: ${{ needs.prepare.outputs.personal_edition }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+          REUSE_RELEASE: ${{ inputs.reuse_release }}
+          SIGNOZ_IMAGE: ${{ inputs.signoz_image }}
+        run: |
+          set -euo pipefail
+          url=$(jq -n '{ref: "develop", inputs: {
+            tag: "daily", publish: "true", daily_retry_version: env.DAILY_VERSION,
+            snapshot_date: env.SNAPSHOT_DATE, daily_revision: env.DAILY_REVISION,
+            personal_edition: (env.PERSONAL_EDITION == "true" | tostring),
+            force_rebuild: (env.FORCE_REBUILD == "true" | tostring),
+            reuse_release: env.REUSE_RELEASE, signoz_image: env.SIGNOZ_IMAGE
+          }}' | gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/release-images.yml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' --input - | jq -er '.html_url')
+          echo "Daily $DAILY_VERSION was deferred because develop workflows changed. [Follow the replacement run]($url)." >> "$GITHUB_STEP_SUMMARY"
 
   daily-retention:
     needs: [check-scheduled-daily, prepare, publish-development]
     if: >-
       !cancelled() && (
-        (needs.publish-development.result == 'success' && needs.prepare.outputs.channel == 'daily') ||
+        (needs.publish-development.result == 'success' && needs.publish-development.outputs.requalify != 'true' &&
+         needs.prepare.outputs.channel == 'daily') ||
         (github.event_name == 'schedule' && needs.check-scheduled-daily.result == 'success' &&
          needs.check-scheduled-daily.outputs.skip_candidate == 'true'))
     permissions:
