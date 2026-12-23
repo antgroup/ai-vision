@@ -2005,6 +2005,7 @@
       "executor_exception": "The diagnoser encountered an execution error. Use the error code to check its configuration and service logs, then fix the issue and rerun diagnosis."
     },
     "quick": {
+      "toolCallOutcomes": "Of the tool calls, {{failure}} failed, {{success}} succeeded, and {{unknown}} had unknown status.",
       "title": "Run diagnosis",
       "quickTab": "Saved diagnosers",
       "specialistTab": "Specialist tests",

@@ -1984,6 +1984,7 @@
       "executor_exception": "診断器の実行中にエラーが発生しました。エラーコードに基づいて診断器の設定とサービスログを確認し、修正後に診断を再実行してください。"
     },
     "quick": {
+      "toolCallOutcomes": "ツールの呼び出しは失敗 {{failure}} 件、成功 {{success}} 件、状態不明 {{unknown}} 件です。",
       "title": "診断を実行",
       "quickTab": "保存済みの診断器",
       "specialistTab": "個別チェック",
