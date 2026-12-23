@@ -127,6 +127,11 @@ func TestSpanListParsesFlagsAroundIDs(t *testing.T) {
 		{"single-span", []string{"trace", "first", "--endpoint", server.URL, "--format", "json", "--agent-product", "Codex"}, []string{"first"}, ""},
 		{"interspersed", []string{"trace", "--agent-product=Codex", "first", "--endpoint", server.URL, "--param=agent_uuid=sample", "second"}, []string{"first", "second"}, "sample"},
 		{"double-dash", []string{"--endpoint", server.URL, "--agent-product=Codex", "trace", "first", "--", "-second"}, []string{"first", "-second"}, ""},
+		{"option-ids", []string{"--endpoint", server.URL, "--agent-product=Codex", "trace", "first", "--", "--format=json", "-n"}, []string{"first", "--format=json", "-n"}, ""},
+		{"dash-values", []string{
+			"--endpoint", server.URL, "--agent-product=Codex", "trace", "first",
+			"--limit", "-1", "--order-by", "-duration", "--fields=--format", "--param", "format=json",
+		}, []string{"first"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests, body.IDs, body.Agent = 0, nil, ""
@@ -151,10 +156,17 @@ func TestSpanListRejectsInvalidArgumentsBeforeRequest(t *testing.T) {
 		{"missing-trace", nil},
 		{"missing-span", []string{"trace", "--param=agent_uuid=sample"}},
 		{"missing-value", []string{"trace", "first", "--param"}},
+		{"missing-since", []string{"trace", "first", "--since", "--agent-product", "Other"}},
+		{"missing-product", []string{"trace", "first", "--agent-product", "--format", "json"}},
+		{"missing-param", []string{"trace", "first", "--param", "--agent-product=Other"}},
+		{"missing-before-short-option", []string{"trace", "first", "--since", "-n=2"}},
+		{"missing-before-help", []string{"trace", "first", "--since", "--help"}},
+		{"missing-before-delimiter", []string{"trace", "first", "--since", "--", "second"}},
 		{"unknown-flag", []string{"trace", "first", "--unknown"}},
 		{"missing-format", []string{"trace", "first", "--format", "--agent-product", "Other"}},
 		{"invalid-output", []string{"trace", "first", "--output=csv"}},
 		{"overridden-format", []string{"trace", "first", "--format", "--agent-product", "Other", "--format=json"}},
+		{"overridden-invalid-value", []string{"trace", "first", "--format", "csv", "--format=json"}},
 		{"span-ids-override", []string{"trace", "first", "second", "--param", "spanIds=other"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -169,6 +169,9 @@ For native detail and span reads, pass `--param from=<epoch-ms>` and
 do not forward `--since` / `--until`.
 
 Both `span list` and `span get` accept flags before, after or between IDs.
+An option that takes a value cannot be followed by another registered
+option, a help flag or the `--` delimiter in place of its value. To pass an
+option name literally, use the equals form, for example `--fields=--format`.
 Use `--` before positional IDs that start with a dash. For `span get`, supply
 exactly one trace ID and one span ID. For `span list`, each `--format` or
 `--output` must specify `table` or `json`. Supply span IDs as positional

@@ -529,8 +529,7 @@ func querySpanList(args []string) error {
 	fs := flag.NewFlagSet("query span list", flag.ContinueOnError)
 	c := registerCommon(fs)
 	c.noTime = true
-	// A later valid format must not hide an earlier flag consumed as a
-	// format value, leaving its argument in the list of span IDs.
+	// Validate every format, even if a later --format or --output overrides it.
 	var formats varFlags
 	fs.Lookup("format").Value = &formats
 	fs.Lookup("output").Value = &formats
