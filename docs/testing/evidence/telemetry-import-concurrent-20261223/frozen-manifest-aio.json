@@ -1,0 +1,1291 @@
+{
+  "window_from": "2026-12-15T00:00:00Z",
+  "window_to": "2026-12-17T00:00:00Z",
+  "scale": 12,
+  "origin": "http://host.docker.internal:18363",
+  "project_id": "proj-alpha-v3",
+  "agent_uuid": "8f11ed7b-5982-4550-a287-04602d2b8529",
+  "dataset_sha256": "87d65de0d6decdd9f8c4c6cdb3c99144868c1821260f60a7a65cf8487a393af9",
+  "traces": [
+    {
+      "source_trace_id": "trace-high-turn-1",
+      "mapped_trace_id": "6797344018a2701e2c671910f8f19fb3",
+      "source_session_id": "sess-high-token-01",
+      "mapped_session_id": "imp1-6fb2c371bff834befdd204e69ca4c4e3b899e893d827a480824b30a61ee79d39",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool": "0c215cf5c26916c4",
+        "obs-high-1-gen": "24e169fc9311f632",
+        "obs-high-1-root": "6a3c409ca198fccb"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2",
+      "mapped_trace_id": "ae2b2c7995fd7d369308b70f3354c0b1",
+      "source_session_id": "sess-high-token-01",
+      "mapped_session_id": "imp1-6fb2c371bff834befdd204e69ca4c4e3b899e893d827a480824b30a61ee79d39",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root": "07912303772e8cd9",
+        "obs-high-2-gen": "6092ba258d3fd4f0"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage",
+      "mapped_trace_id": "e054ac3a95742d51cbf5207c100b0210",
+      "source_session_id": "sess-missing-usage",
+      "mapped_session_id": "imp1-2a6105c272039decc8f6c975bd4addc3acb62e1edf93ff15b1b50573a9ac5de8",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen": "2384987670d8d656"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing",
+      "mapped_trace_id": "3e617739193d3ec74dd3861130499074",
+      "source_session_id": "sess-boundary",
+      "mapped_session_id": "imp1-5c56581ee35df274244a97b3e7deae61c7cea5ab5af5609bcf2ef3e6209251a5",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root": "24470fc98a229537",
+        "obs-boundary-child": "ce4fc19f9766eda6"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent",
+      "mapped_trace_id": "d4cc41e6c5f15e90d81fa3e287839f19",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1": "821ddd41b267806d"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations",
+      "mapped_trace_id": "7ed9497eda5523faed7b7cfd82f048a4",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing",
+      "mapped_trace_id": "93de91e97695a0532a0641f4ed5bea09",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end": "b6242d8603889de3",
+        "obs-inverted-end": "d2f4f4b7b2f90601"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media",
+      "mapped_trace_id": "792cde487ebf0f1edfb58dfc34689c56",
+      "source_session_id": "sess-billing-media",
+      "mapped_session_id": "imp1-f4e9583dfa04234b898258407dbc9e31e36ec1a0c34d280fe7f437bc2bc9c810",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root": "008bd3eb0b2cb33a",
+        "obs-billing-gen": "302697e697708ce0"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha",
+      "mapped_trace_id": "22e0e8712bcd8c58e1b0ff1756bc2b43",
+      "source_session_id": "session-1",
+      "mapped_session_id": "imp1-0d20d723eba708227dbeaca4d9206a1861aa5bf55c18b7240edfd5274a8afe20",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root": "c1dde6c905496d0a"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-001",
+      "mapped_trace_id": "d893b37eb692529096121ad9ae3125d6",
+      "source_session_id": "sess-high-token-01::rep-001",
+      "mapped_session_id": "imp1-adf1d3038f551cd20ad59f08ce611adf8c7a9c372aaf02519a546b596f788739",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-001": "33550b7c4ae5eef2",
+        "obs-high-1-gen::rep-001": "15f041d40fc5e953",
+        "obs-high-1-root::rep-001": "bedaf13efe63aa79"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-001",
+      "mapped_trace_id": "34d3c025fafb1da3d0deaadb652a7c6b",
+      "source_session_id": "sess-high-token-01::rep-001",
+      "mapped_session_id": "imp1-adf1d3038f551cd20ad59f08ce611adf8c7a9c372aaf02519a546b596f788739",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-001": "7320f5518a77f574",
+        "obs-high-2-gen::rep-001": "edc17aa8e1fb681b"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-001",
+      "mapped_trace_id": "6cee9ca45931140857a4fb487e448ff2",
+      "source_session_id": "sess-missing-usage::rep-001",
+      "mapped_session_id": "imp1-06691f290dbb9376a6b1f477187bcfb7593b35338984cb964bc4aa31f5af7c83",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-001": "128cd8b9ce4d12b1"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-001",
+      "mapped_trace_id": "ed56c7e5d95e6a124830cb9ae094a537",
+      "source_session_id": "sess-boundary::rep-001",
+      "mapped_session_id": "imp1-6d184ccf2826e5bb77d7482f59bf05f31358f35c7fdbd959367a03f037b456a2",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-001": "3930fcec867b0f80",
+        "obs-boundary-child::rep-001": "da24d58350b7de2e"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-001",
+      "mapped_trace_id": "d5a30d0b54d527cfde58396401968ab6",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-001": "aa15d0fffb3a90d8"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-001",
+      "mapped_trace_id": "85739eed0e710c1d8b664213c4ed6366",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-001",
+      "mapped_trace_id": "1a3aa0a1a993c1825b1d40329598d12b",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-001": "02d458772c199fcd",
+        "obs-inverted-end::rep-001": "b80dc26086288462"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-001",
+      "mapped_trace_id": "1408abbb7aeb4566309169c1d75b39f3",
+      "source_session_id": "sess-billing-media::rep-001",
+      "mapped_session_id": "imp1-4983935b3f6f5b0ff43646325980e8a3bfc3f4bfcf6b017b450b7901c0175ab9",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-001": "545afc4b363ddb45",
+        "obs-billing-gen::rep-001": "2d0cf3494fac03b0"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-001",
+      "mapped_trace_id": "9a4a2a4357d623929a7b08b2f0c7ee0b",
+      "source_session_id": "session-1::rep-001",
+      "mapped_session_id": "imp1-b63eb7969906e568146c3acad0dd5e721325839a8975207f591745bc7c04622f",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-001": "f5fcd3ff33adb0bc"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-002",
+      "mapped_trace_id": "43a673a60dd173cd1bc037c43b3d0281",
+      "source_session_id": "sess-high-token-01::rep-002",
+      "mapped_session_id": "imp1-89b74d4ab6c89c4c3e4e4a010336b602faabc9c8791b7acafd7b17990b9b0911",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-002": "b45779cc9545dd92",
+        "obs-high-1-gen::rep-002": "ce25afa9c4910123",
+        "obs-high-1-root::rep-002": "f70eaea2c819bc46"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-002",
+      "mapped_trace_id": "6157133ee01b2e968351df467ff52814",
+      "source_session_id": "sess-high-token-01::rep-002",
+      "mapped_session_id": "imp1-89b74d4ab6c89c4c3e4e4a010336b602faabc9c8791b7acafd7b17990b9b0911",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-002": "b9a2e3009ca7fb9b",
+        "obs-high-2-gen::rep-002": "c326504fb5d2b710"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-002",
+      "mapped_trace_id": "eb4faf4944e3ab249b281bf0c787e24a",
+      "source_session_id": "sess-missing-usage::rep-002",
+      "mapped_session_id": "imp1-93eb7c4d330831ea2fe84f0a66a213d32b7529eda63022bd9064b4475f174943",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-002": "ae794ba9b06bc24f"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-002",
+      "mapped_trace_id": "315b07195313bacdca3b6f1a137bc897",
+      "source_session_id": "sess-boundary::rep-002",
+      "mapped_session_id": "imp1-a3f7566e3a4b1a8d5a2d8a329e3618fb23e919a3c22eed40dea93e7c148823e9",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-002": "354155aed6d5065a",
+        "obs-boundary-child::rep-002": "9919b7a7255c3c8b"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-002",
+      "mapped_trace_id": "1ae9e06c7630a16012e740cfadbaceef",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-002": "5e9e2ded4a4db5ad"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-002",
+      "mapped_trace_id": "2a7726ca40323bd4c8821d7ef70edcc0",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-002",
+      "mapped_trace_id": "bde909047baf5cba31b3eda16b060eb3",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-002": "409ce83d5e0212cb",
+        "obs-inverted-end::rep-002": "748458e8163871f7"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-002",
+      "mapped_trace_id": "c09c53b1abd6167fda16291ba8d681f9",
+      "source_session_id": "sess-billing-media::rep-002",
+      "mapped_session_id": "imp1-9d819563761b2635d457486e5fbde671d64293eaf171d9592198aeca276702cf",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-002": "98fde733ab9dc321",
+        "obs-billing-gen::rep-002": "93d29b784cafaec6"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-002",
+      "mapped_trace_id": "20d1f9733ad467efa25016dba0a8878f",
+      "source_session_id": "session-1::rep-002",
+      "mapped_session_id": "imp1-7802c0b0c920323e7e6543bfa258e620ad7c778f56d049b875bb06b639afc067",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-002": "6753fa1aa0b04658"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-003",
+      "mapped_trace_id": "d828d5abbd8db8518589accad23fdc70",
+      "source_session_id": "sess-high-token-01::rep-003",
+      "mapped_session_id": "imp1-c9b528f184408b9206730b59b89a66b9bb6d79ee21f65e31f64b26522eaaca68",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-003": "92b1b8e76bd6957f",
+        "obs-high-1-gen::rep-003": "9e5eff97c4216529",
+        "obs-high-1-root::rep-003": "9943947948703c30"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-003",
+      "mapped_trace_id": "b8b92c0e43ed4fd827bc2d0e1315463a",
+      "source_session_id": "sess-high-token-01::rep-003",
+      "mapped_session_id": "imp1-c9b528f184408b9206730b59b89a66b9bb6d79ee21f65e31f64b26522eaaca68",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-003": "582ccb73c97d3846",
+        "obs-high-2-gen::rep-003": "e61c84fa965c9f4e"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-003",
+      "mapped_trace_id": "3449822133edf6baac19f29b9c513b3c",
+      "source_session_id": "sess-missing-usage::rep-003",
+      "mapped_session_id": "imp1-2e6a4bad35d1f20ef4f44926fbf9d3efd15e4ebb428f93f346b273e3c486d571",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-003": "8a9e598f47b90c03"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-003",
+      "mapped_trace_id": "485a2d701749e43ae215208137f07439",
+      "source_session_id": "sess-boundary::rep-003",
+      "mapped_session_id": "imp1-37b7f63f2148934fb473900ad34b347465068a2b0600d413b593a46090a1cd8b",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-003": "9bd84390d1d32c6c",
+        "obs-boundary-child::rep-003": "27ec5adb60c1de6c"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-003",
+      "mapped_trace_id": "2309b5663bdf041944b1411c0c78584f",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-003": "6a3df2577ea06602"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-003",
+      "mapped_trace_id": "e33084fb09518add2c966aa03b47de51",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-003",
+      "mapped_trace_id": "e508c6ad54e511e42d930d3fadfd6690",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-003": "105a4951fd673378",
+        "obs-inverted-end::rep-003": "c387dcc0533d3fa2"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-003",
+      "mapped_trace_id": "90bb79935f297922456a8579d3ecf8f5",
+      "source_session_id": "sess-billing-media::rep-003",
+      "mapped_session_id": "imp1-3565d5ee0cc1d06523c830430f35bafd188a90ed780f774cb6f20599a0ff4117",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-003": "315b555b87eb0f9c",
+        "obs-billing-gen::rep-003": "0b7ed2a2e98a0fcb"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-003",
+      "mapped_trace_id": "7986aca74f9534db3b4d0d04e5592309",
+      "source_session_id": "session-1::rep-003",
+      "mapped_session_id": "imp1-fbd5fb5c992898ef2f09cd7a2c7bf65f7b9ab8c607d96cbf37854726c22a225a",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-003": "dbe702d14003fd90"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-004",
+      "mapped_trace_id": "f746b17cea26b23ab26adc6d645134a1",
+      "source_session_id": "sess-high-token-01::rep-004",
+      "mapped_session_id": "imp1-80e6ac43a6c69a34de9633c77b576b3d37b153ff4cf5fff09ee4b4dfefc5f1f3",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-004": "4034635c5afab95e",
+        "obs-high-1-gen::rep-004": "43fcf3049d86387e",
+        "obs-high-1-root::rep-004": "bd2821920e1d83a2"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-004",
+      "mapped_trace_id": "82b944501daefa6ad845c5fe6ebc8e5a",
+      "source_session_id": "sess-high-token-01::rep-004",
+      "mapped_session_id": "imp1-80e6ac43a6c69a34de9633c77b576b3d37b153ff4cf5fff09ee4b4dfefc5f1f3",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-004": "a46754d2fb69db5e",
+        "obs-high-2-gen::rep-004": "a6e85be90dc7d094"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-004",
+      "mapped_trace_id": "6bf7e1c45af04e17f3533708c6a72c01",
+      "source_session_id": "sess-missing-usage::rep-004",
+      "mapped_session_id": "imp1-79f8d07ea31cd3459c2b6318d9da9d359ad584fdec264858e0d23ab2ac831f97",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-004": "00510ecfc7bd941e"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-004",
+      "mapped_trace_id": "e9a1936da04aed38d4790de1daac1f0b",
+      "source_session_id": "sess-boundary::rep-004",
+      "mapped_session_id": "imp1-bdad14a68ac6a7bb7b772a282c06e8a948b92c9bc3617c54d91efda0ac66bcec",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-004": "437ad58f523deb48",
+        "obs-boundary-child::rep-004": "8b2a8cbecf476cfb"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-004",
+      "mapped_trace_id": "f7abf227bad612d057809be1b0bcbf36",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-004": "40224f4787195fee"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-004",
+      "mapped_trace_id": "3b9ed05ea27aeb31b991cc106c3b498d",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-004",
+      "mapped_trace_id": "56dfe43cae9d47beb52f74d120b9975e",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-004": "247e5416171ff761",
+        "obs-inverted-end::rep-004": "c59068b25f0d03a7"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-004",
+      "mapped_trace_id": "fb141b5185fa1dc98553ba1c4522556d",
+      "source_session_id": "sess-billing-media::rep-004",
+      "mapped_session_id": "imp1-0fc2a89a914c87f1f608a7e644689bab0e50e23d0149df0342c6245d70dad6f8",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-004": "780ce7f32eab38e2",
+        "obs-billing-gen::rep-004": "ca27e13dd5449754"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-004",
+      "mapped_trace_id": "532948079cf7dc66e935118a733dc894",
+      "source_session_id": "session-1::rep-004",
+      "mapped_session_id": "imp1-4ef5dfacda40269fbe42936b6af6f13e1fe2c6cac189ddf205a05d44249a9287",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-004": "4833e760141ca732"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-005",
+      "mapped_trace_id": "36b9459522f3e04ba9cd58ec46131443",
+      "source_session_id": "sess-high-token-01::rep-005",
+      "mapped_session_id": "imp1-b49d5398ebf8f65d2cf2597bd55d153620e4a30f4a3dc319af29551b66a60fe8",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-005": "1b72d2844ee36b16",
+        "obs-high-1-gen::rep-005": "b290be5deea25bf3",
+        "obs-high-1-root::rep-005": "1ceb416f21bc6b07"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-005",
+      "mapped_trace_id": "7393e607bc53537eefc70944feeb5217",
+      "source_session_id": "sess-high-token-01::rep-005",
+      "mapped_session_id": "imp1-b49d5398ebf8f65d2cf2597bd55d153620e4a30f4a3dc319af29551b66a60fe8",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-005": "cacf9b30e9bee231",
+        "obs-high-2-gen::rep-005": "47cdb4d8afb534f5"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-005",
+      "mapped_trace_id": "41da79696362c19b5c34b25ad8178cf3",
+      "source_session_id": "sess-missing-usage::rep-005",
+      "mapped_session_id": "imp1-85173303956a6061634b748b689f3ecf44d0620c9190e3c14be97b7967ae2737",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-005": "bbffb4fa97b6eefc"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-005",
+      "mapped_trace_id": "abfc79e914a38d0c94bed7a66c77d456",
+      "source_session_id": "sess-boundary::rep-005",
+      "mapped_session_id": "imp1-eaf890b6d3bab4482ca7cdd99f794e9e22649dbe9c0a578f3b8a9380d3d567ce",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-005": "2827ded2925f44a0",
+        "obs-boundary-child::rep-005": "3f28dc2c47197a1c"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-005",
+      "mapped_trace_id": "38922bda50bc4e96d7e160760702a2ee",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-005": "5b3a3d31d89f33fb"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-005",
+      "mapped_trace_id": "a8f7860fb50fd0bb4d806cfd32fb197d",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-005",
+      "mapped_trace_id": "c28461cd2f1f17182d27a796a9a7992e",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-005": "5e76d23894717993",
+        "obs-inverted-end::rep-005": "75cd8eb5094ca108"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-005",
+      "mapped_trace_id": "94c8533675cadbed6c4837bd5491d889",
+      "source_session_id": "sess-billing-media::rep-005",
+      "mapped_session_id": "imp1-5856bc42b5c90424d4caf7e9bdc907b1e8ec5acf5bbe4bda80707edf2fb67bca",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-005": "a08c3934f9caeb79",
+        "obs-billing-gen::rep-005": "154806523c2ab8d0"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-005",
+      "mapped_trace_id": "d12da4c1481b218599d70de66567b85b",
+      "source_session_id": "session-1::rep-005",
+      "mapped_session_id": "imp1-e252bfe1333422fac92b8096852a0c99a518295ec610607099f1f657bda5a357",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-005": "420e83d0cb32375d"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-006",
+      "mapped_trace_id": "dc2de044a82819000543d079cd17bb91",
+      "source_session_id": "sess-high-token-01::rep-006",
+      "mapped_session_id": "imp1-f7a057b152f5dd0eace3de8c6e3df37aa87a7d39e6930cd362c0a52db134d294",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-006": "05ba6cd377a89e42",
+        "obs-high-1-gen::rep-006": "17b04a57931f3add",
+        "obs-high-1-root::rep-006": "7770fdd17c593656"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-006",
+      "mapped_trace_id": "4f4b8a9f5d3a074307b876dd20d2a5c6",
+      "source_session_id": "sess-high-token-01::rep-006",
+      "mapped_session_id": "imp1-f7a057b152f5dd0eace3de8c6e3df37aa87a7d39e6930cd362c0a52db134d294",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-006": "c70f4f8bdeacaa02",
+        "obs-high-2-gen::rep-006": "4d573ab05663e636"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-006",
+      "mapped_trace_id": "eef3ae37a6da1b5ab83ba7a89655377b",
+      "source_session_id": "sess-missing-usage::rep-006",
+      "mapped_session_id": "imp1-2bfe1723c04c9cb2cb3bd4bbd305af77b80ca8669d476edbb357a3c90427ebf3",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-006": "1c192ea0f119d264"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-006",
+      "mapped_trace_id": "1fad9070eec924aed504bd26069af96d",
+      "source_session_id": "sess-boundary::rep-006",
+      "mapped_session_id": "imp1-6b51f6f3cdec4fe2b9b1d9826742fc373453b691a82753c4cbf8f074e3480012",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-006": "fe9c4b3b2e743519",
+        "obs-boundary-child::rep-006": "e695e9445d3252ef"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-006",
+      "mapped_trace_id": "92254596fec372a2154bbc074521d3a7",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-006": "4aea065b84d24361"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-006",
+      "mapped_trace_id": "a53ad49954e05a5fc2c1b2161f50f148",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-006",
+      "mapped_trace_id": "c884790d97946120a57d3de966e858cd",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-006": "eb78236088e3f89e",
+        "obs-inverted-end::rep-006": "7a2ea9e271457fc9"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-006",
+      "mapped_trace_id": "e7ef66da58a449515db93643cfd71245",
+      "source_session_id": "sess-billing-media::rep-006",
+      "mapped_session_id": "imp1-a3d8dcfe9f28b9d6fa447ee4d0d4ed607cd671b0c0ceb5e965325f776140e954",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-006": "677d93a416e36921",
+        "obs-billing-gen::rep-006": "b1a4fb7c2bbc6387"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-006",
+      "mapped_trace_id": "05cd0272bdc6985c3dad7ec314d99b2f",
+      "source_session_id": "session-1::rep-006",
+      "mapped_session_id": "imp1-f5100522f0dc57b161cf2fdf0a1e6c1dc180f347b202e4225d840f843b3755bb",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-006": "c2af69ceea7805c2"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-007",
+      "mapped_trace_id": "3f9412739a0572cf73b8f792afcfafc7",
+      "source_session_id": "sess-high-token-01::rep-007",
+      "mapped_session_id": "imp1-cb9ca17b8fe95c8f5eacf9b5dc0513da06ac43059b8f138b8485d8547cc96ddb",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-007": "ba237e2a4f181609",
+        "obs-high-1-gen::rep-007": "c02b9dc2f0bab27b",
+        "obs-high-1-root::rep-007": "34b74777511f7a42"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-007",
+      "mapped_trace_id": "b258892a2c29a2ad0ea821a6322b0fc8",
+      "source_session_id": "sess-high-token-01::rep-007",
+      "mapped_session_id": "imp1-cb9ca17b8fe95c8f5eacf9b5dc0513da06ac43059b8f138b8485d8547cc96ddb",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-007": "4280a444dcd58eb6",
+        "obs-high-2-gen::rep-007": "f64a2b06bbdca353"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-007",
+      "mapped_trace_id": "80fec7cf8c49670a95dbdd230855cfcf",
+      "source_session_id": "sess-missing-usage::rep-007",
+      "mapped_session_id": "imp1-50dcba371f633243344062bcd050fc8e47e7c5e7c3269ee9f504e871546cbb5d",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-007": "3790447faeef7a0c"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-007",
+      "mapped_trace_id": "d5b5f38fcdadf89e7d4846ddf27419d3",
+      "source_session_id": "sess-boundary::rep-007",
+      "mapped_session_id": "imp1-0d9860e28dcf45d3002224d7cfd6cf756fc80eceb195b890d3530c4d956badb6",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-007": "e54c7be2974e9114",
+        "obs-boundary-child::rep-007": "eef179102babcfa6"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-007",
+      "mapped_trace_id": "9bf09884d0bb81b4a571bd12d7eee061",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-007": "230f56ffbd343947"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-007",
+      "mapped_trace_id": "2e2c91a0ff1a614dd1f40522ee32807d",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-007",
+      "mapped_trace_id": "7ce6a664ecfee326286259f278016b59",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-007": "122d942970bca2cb",
+        "obs-inverted-end::rep-007": "a05787f43bcd0e58"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-007",
+      "mapped_trace_id": "595c0ac8c7411c24563e1b1e66d83821",
+      "source_session_id": "sess-billing-media::rep-007",
+      "mapped_session_id": "imp1-9f3bcabcb09c261d38e06aa438537baec8972528fb43528ddf8d84e8c80bf512",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-007": "341b432ddc29c43c",
+        "obs-billing-gen::rep-007": "0ce214fb1767eaf7"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-007",
+      "mapped_trace_id": "de39e27b09ed0f792fcd5f8f77cb1544",
+      "source_session_id": "session-1::rep-007",
+      "mapped_session_id": "imp1-8e59a4c2d9eedd2635816eb2e01f96586a902d039ddc0717a16beef749f642bc",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-007": "45d343eccfc87c73"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-008",
+      "mapped_trace_id": "5ab092bad67e1f46a99d34ecd4593b19",
+      "source_session_id": "sess-high-token-01::rep-008",
+      "mapped_session_id": "imp1-f546671521e7063df5d592376a60a70f7d5e35ce1560f9fa76f9a570d6375c85",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-008": "e7eb96a3d871354d",
+        "obs-high-1-gen::rep-008": "d18cb49fc127776a",
+        "obs-high-1-root::rep-008": "b9be8fe1b4c5781d"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-008",
+      "mapped_trace_id": "058f781e6b8980bc6c51608d4bdadcf0",
+      "source_session_id": "sess-high-token-01::rep-008",
+      "mapped_session_id": "imp1-f546671521e7063df5d592376a60a70f7d5e35ce1560f9fa76f9a570d6375c85",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-008": "6ef70cf0f3608301",
+        "obs-high-2-gen::rep-008": "d6a02797882df5c8"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-008",
+      "mapped_trace_id": "bbaca5b59db082561550106897ee4971",
+      "source_session_id": "sess-missing-usage::rep-008",
+      "mapped_session_id": "imp1-d130d7ca28964b1268a15013ac0eb0236e3754464aaa7f349beceaba30b41ada",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-008": "20e1d6ea30f7b65b"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-008",
+      "mapped_trace_id": "0a1c397f6a0aff764b64ce890f52686e",
+      "source_session_id": "sess-boundary::rep-008",
+      "mapped_session_id": "imp1-a94f93b888b7f64041a11ba3c3b6a218fad22c7c40113f50c4d44907d1d42644",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-008": "afca49d270dedfd9",
+        "obs-boundary-child::rep-008": "596f607cabda82ba"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-008",
+      "mapped_trace_id": "cfa8c78dedc473dec0101850a7dec325",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-008": "7463c5c90ede269d"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-008",
+      "mapped_trace_id": "a296f2e194314b70e948c5ad918d71b2",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-008",
+      "mapped_trace_id": "7126b586e303c7c731cd2b1f286c46df",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-008": "6431821e2aeafba9",
+        "obs-inverted-end::rep-008": "17e4daea6ff5206c"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-008",
+      "mapped_trace_id": "364a0233b5502f8cb838f741436b844b",
+      "source_session_id": "sess-billing-media::rep-008",
+      "mapped_session_id": "imp1-3e560d449e038f92d66f7d891ad3240224c6b06534c54a7d2318fb27c72130bc",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-008": "2f3a04e683ee452e",
+        "obs-billing-gen::rep-008": "8ec0d9efd3a2ffb8"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-008",
+      "mapped_trace_id": "cbe7e15565ce3722c80acc275388d04d",
+      "source_session_id": "session-1::rep-008",
+      "mapped_session_id": "imp1-ee87c45cb21b286a8ddd799f6be17a26ec111d860757fed7e7dda2791b7c3f1f",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-008": "7a0dbf97395e5a0d"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-009",
+      "mapped_trace_id": "a6c91547db2bd604b38cf65b61f9f9f4",
+      "source_session_id": "sess-high-token-01::rep-009",
+      "mapped_session_id": "imp1-694f8a7637e276242b07476d1e27fce2744b104c78cf656cb7f9b13db366c816",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-009": "99f5d697b77e93e8",
+        "obs-high-1-gen::rep-009": "4067fd990cebba80",
+        "obs-high-1-root::rep-009": "6049dbb915473faf"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-009",
+      "mapped_trace_id": "3b96de5d4d39f1745cfb4dfc6e451d52",
+      "source_session_id": "sess-high-token-01::rep-009",
+      "mapped_session_id": "imp1-694f8a7637e276242b07476d1e27fce2744b104c78cf656cb7f9b13db366c816",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-009": "7996aa765ae8e239",
+        "obs-high-2-gen::rep-009": "875548b2d53b2c2d"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-009",
+      "mapped_trace_id": "dddf2b59aeedc7e2e5673cd0ff7aae10",
+      "source_session_id": "sess-missing-usage::rep-009",
+      "mapped_session_id": "imp1-d237529b50d30fd0fdc23538d86fbecdea783d80e715d5dc6a80796d334af2d3",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-009": "68e77090551f81e2"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-009",
+      "mapped_trace_id": "0fa252032ae341b74d9857ea2575ab14",
+      "source_session_id": "sess-boundary::rep-009",
+      "mapped_session_id": "imp1-e94cb546ca64c3545a8d270cb944110f358c71a5a9bac80c58e90a8b53962a76",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-009": "1c6ae69cc95803ae",
+        "obs-boundary-child::rep-009": "728c135c5425b85c"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-009",
+      "mapped_trace_id": "ca9039df4f64e8d800e7c90781b38eba",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-009": "ccd4475dc7d535e7"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-009",
+      "mapped_trace_id": "970df1244e54b9b2ffa077721fa7631e",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-009",
+      "mapped_trace_id": "9fd3def4b7a9e2c0766633b9d357eb87",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-009": "9fb483107baa57c1",
+        "obs-inverted-end::rep-009": "8303d618949b7aee"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-009",
+      "mapped_trace_id": "eaa3c940349289932db763a1b870dcf1",
+      "source_session_id": "sess-billing-media::rep-009",
+      "mapped_session_id": "imp1-69448f40f17c54bf0990ee09a029fb1510f97abd0b462b7ca62d792d1a8fe698",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-009": "f7ca0bb15cbdb6d1",
+        "obs-billing-gen::rep-009": "0c5e33e729b41033"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-009",
+      "mapped_trace_id": "dc9b26cb6eda6263388eccf8964bd323",
+      "source_session_id": "session-1::rep-009",
+      "mapped_session_id": "imp1-89f03451b42f3543c80e44644f5e8893fee2110e45588bb092cad174b14929d5",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-009": "e4b7f478217882ea"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-010",
+      "mapped_trace_id": "7380b0805c590cf61a3df38cd3ba6e23",
+      "source_session_id": "sess-high-token-01::rep-010",
+      "mapped_session_id": "imp1-ac8044f9a0025cf434c0a0a772a14a990958837d53e5e530553a42f086306b6b",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-010": "afeff71417c0a865",
+        "obs-high-1-gen::rep-010": "6bca3def3ce4b99f",
+        "obs-high-1-root::rep-010": "00999349fb8c726c"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-010",
+      "mapped_trace_id": "4f4d55d3dc6aa53ff247ba4ed0beda53",
+      "source_session_id": "sess-high-token-01::rep-010",
+      "mapped_session_id": "imp1-ac8044f9a0025cf434c0a0a772a14a990958837d53e5e530553a42f086306b6b",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-010": "513bc2e4a0986b10",
+        "obs-high-2-gen::rep-010": "d0a926f6afd6a68e"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-010",
+      "mapped_trace_id": "92409d53e55292946c781fdddd1a8f53",
+      "source_session_id": "sess-missing-usage::rep-010",
+      "mapped_session_id": "imp1-3e3420e33f1f554a32d5edc6f80f5c5c09604967a30b4c924b446476de75263a",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-010": "712f0f5b1d989649"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-010",
+      "mapped_trace_id": "673d623c8ad1b47029e3760343becbd5",
+      "source_session_id": "sess-boundary::rep-010",
+      "mapped_session_id": "imp1-c8116fb001bdf51dc68ae38b7ad8d5972185212fa4ee9e211e4a2802a3213c9c",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-010": "eff4190eb13a6fab",
+        "obs-boundary-child::rep-010": "0a8746b1400eb460"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-010",
+      "mapped_trace_id": "a319d35a658b85b0713ee3dcdcf9ec88",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-010": "25ff8734deb74872"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-010",
+      "mapped_trace_id": "8d0b03dc6fddaf1ac60bb4ab1f7c64a8",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-010",
+      "mapped_trace_id": "2ccc10cfb96bf78b21d52f2c38034769",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-010": "f02bad10a17d659f",
+        "obs-inverted-end::rep-010": "4c7c16b1939061d9"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-010",
+      "mapped_trace_id": "cfea55ac69413e0622312fb3281eba34",
+      "source_session_id": "sess-billing-media::rep-010",
+      "mapped_session_id": "imp1-cf0d56dbe2e540c4ec4f11ee40e6aa0ec0d745a2899e1ea228c9b2334f46c5c9",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-010": "75a55f33a5670e46",
+        "obs-billing-gen::rep-010": "b6269e7223e46423"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-010",
+      "mapped_trace_id": "2ad0549ee88b573b68bb3ef6b03f2456",
+      "source_session_id": "session-1::rep-010",
+      "mapped_session_id": "imp1-0af023054094ed18ea302dc70ac90d916d315ebeb17206c1609b1ad25c6863d5",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-010": "8171f14de9a94a3e"
+      },
+      "known_total_tokens": 4000
+    },
+    {
+      "source_trace_id": "trace-high-turn-1::rep-011",
+      "mapped_trace_id": "2ac1ad94d74dad530396d729ee3d5f15",
+      "source_session_id": "sess-high-token-01::rep-011",
+      "mapped_session_id": "imp1-d4b2ae636861538f2f6d7acad1196f1a2e3c70cfb6b87001e27abbe81b1052f7",
+      "observation_count": 3,
+      "span_ids": {
+        "obs-high-1-tool::rep-011": "c2d0b633ab37ef3f",
+        "obs-high-1-gen::rep-011": "7e5784903be15734",
+        "obs-high-1-root::rep-011": "ed83455d6f8a5b64"
+      },
+      "known_total_tokens": 6200
+    },
+    {
+      "source_trace_id": "trace-high-turn-2::rep-011",
+      "mapped_trace_id": "79495e629f31d5463a7484d9fca32198",
+      "source_session_id": "sess-high-token-01::rep-011",
+      "mapped_session_id": "imp1-d4b2ae636861538f2f6d7acad1196f1a2e3c70cfb6b87001e27abbe81b1052f7",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-high-2-root::rep-011": "1210c7dc227f3551",
+        "obs-high-2-gen::rep-011": "00f4b5a21a0a3dfb"
+      },
+      "known_total_tokens": 5300
+    },
+    {
+      "source_trace_id": "trace-missing-usage::rep-011",
+      "mapped_trace_id": "067a32a26e7457d87df2f14db255353d",
+      "source_session_id": "sess-missing-usage::rep-011",
+      "mapped_session_id": "imp1-a2118d53b4f69331ac2f38466a35f13d17cc10007f1dbdcad9e2fba73738187d",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-missing-usage-gen::rep-011": "909ad2df4df4cba1"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-boundary-crossing::rep-011",
+      "mapped_trace_id": "3df2ea2b53cbe47cf5acd492e1f166c5",
+      "source_session_id": "sess-boundary::rep-011",
+      "mapped_session_id": "imp1-65284a5af0dfd27a74d5c452ee5c9418b7dcae366e36fa9530f70a06c84ab17d",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-boundary-root::rep-011": "548b856f071ea6e7",
+        "obs-boundary-child::rep-011": "5585db761945b965"
+      },
+      "known_total_tokens": 400
+    },
+    {
+      "source_trace_id": "trace-missing-parent::rep-011",
+      "mapped_trace_id": "4b0dddfd5fed770bbbf318374f402723",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 1,
+      "span_ids": {
+        "obs-orphan-1::rep-011": "55ea0d8fbab3bfd8"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-zero-observations::rep-011",
+      "mapped_trace_id": "15f7f1fe67e5a9ffa69049b3d1f8bf4d",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 0,
+      "span_ids": {},
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-degraded-timing::rep-011",
+      "mapped_trace_id": "9f8f0bbcef2abccc3502283a48ae5b9c",
+      "source_session_id": null,
+      "mapped_session_id": null,
+      "observation_count": 2,
+      "span_ids": {
+        "obs-missing-end::rep-011": "c8329ace6dc03169",
+        "obs-inverted-end::rep-011": "77b5753ac76cbc2e"
+      },
+      "known_total_tokens": null
+    },
+    {
+      "source_trace_id": "trace-billing-and-media::rep-011",
+      "mapped_trace_id": "0cf39a7fb4bc125d1be248e62c85793c",
+      "source_session_id": "sess-billing-media::rep-011",
+      "mapped_session_id": "imp1-ecb1ee9546e46c637c36eea5ed59decb52cb8aa4d9b2a11b99ea772c0fa6f8fd",
+      "observation_count": 2,
+      "span_ids": {
+        "obs-billing-root::rep-011": "5259eeaf62e9e525",
+        "obs-billing-gen::rep-011": "05c5835ac938881f"
+      },
+      "known_total_tokens": 1000
+    },
+    {
+      "source_trace_id": "trace-iso-alpha::rep-011",
+      "mapped_trace_id": "10a2c0741097ec0c4d35e89e91cd1945",
+      "source_session_id": "session-1::rep-011",
+      "mapped_session_id": "imp1-cd3a9ee7781ce90833da687b3228b2e8119ade2d44b4a3b230b11974ba75734d",
+      "observation_count": 1,
+      "span_ids": {
+        "obs-iso-alpha-root::rep-011": "ff381d6f96a82b6b"
+      },
+      "known_total_tokens": 4000
+    }
+  ],
+  "deliverable_trace_count": 96,
+  "zero_observation_traces": [
+    "trace-zero-observations",
+    "trace-zero-observations::rep-001",
+    "trace-zero-observations::rep-002",
+    "trace-zero-observations::rep-003",
+    "trace-zero-observations::rep-004",
+    "trace-zero-observations::rep-005",
+    "trace-zero-observations::rep-006",
+    "trace-zero-observations::rep-007",
+    "trace-zero-observations::rep-008",
+    "trace-zero-observations::rep-009",
+    "trace-zero-observations::rep-010",
+    "trace-zero-observations::rep-011"
+  ],
+  "missing_usage_traces": [
+    "trace-missing-usage",
+    "trace-missing-usage::rep-001",
+    "trace-missing-usage::rep-002",
+    "trace-missing-usage::rep-003",
+    "trace-missing-usage::rep-004",
+    "trace-missing-usage::rep-005",
+    "trace-missing-usage::rep-006",
+    "trace-missing-usage::rep-007",
+    "trace-missing-usage::rep-008",
+    "trace-missing-usage::rep-009",
+    "trace-missing-usage::rep-010",
+    "trace-missing-usage::rep-011"
+  ],
+  "expected_span_count": 168,
+  "known_total_tokens": 202800,
+  "scores_left_behind": 24,
+  "high_token_error_session": {
+    "source_session_id": "sess-high-token-01",
+    "mapped_session_id": "imp1-6fb2c371bff834befdd204e69ca4c4e3b899e893d827a480824b30a61ee79d39",
+    "expected_known_tokens": 11500,
+    "error_source_trace_id": "trace-high-turn-1",
+    "error_mapped_trace_id": "6797344018a2701e2c671910f8f19fb3",
+    "failing_tool_source_span_id": "obs-high-1-tool",
+    "failing_tool_mapped_span_id": "0c215cf5c26916c4",
+    "failing_tool_name": "tool_error",
+    "compare_source_trace_id": "trace-high-turn-2",
+    "compare_mapped_trace_id": "ae2b2c7995fd7d369308b70f3354c0b1"
+  }
+}
