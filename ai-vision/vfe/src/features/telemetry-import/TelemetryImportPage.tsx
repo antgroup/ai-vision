@@ -196,10 +196,7 @@ function ImportWorkspace({
     agents.find((a) => a.uuid === uuid)?.name ||
     agents.find((a) => a.uuid === uuid)?.display_name ||
     uuid
-  const onDraftCreated = (
-    draft: ImportJobDetail,
-    replacedJobUuid?: string
-  ) => {
+  const onDraftCreated = (draft: ImportJobDetail, replacedJobUuid?: string) => {
     if (replacedJobUuid && replacedJobUuid !== draft.uuid) {
       void queryClient.invalidateQueries({
         queryKey: importJobQueryKey(spaceId, replacedJobUuid),
@@ -209,11 +206,20 @@ function ImportWorkspace({
       queryKey: importJobsQueryKey(spaceId),
     })
   }
-  const onDraftChecked = (checked: ImportJobDetail) => {
-    queryClient.setQueryData(importJobQueryKey(spaceId, checked.uuid), checked)
-    void queryClient.invalidateQueries({
-      queryKey: importJobsQueryKey(spaceId),
-    })
+  const onDraftChecked = (jobUuid: string) => {
+    const jobKey = importJobQueryKey(spaceId, jobUuid)
+    void queryClient
+      .cancelQueries({ queryKey: jobKey, exact: true })
+      .then(() => {
+        void queryClient.invalidateQueries({
+          queryKey: jobKey,
+          exact: true,
+          refetchType: "active",
+        })
+        void queryClient.invalidateQueries({
+          queryKey: importJobsQueryKey(spaceId),
+        })
+      })
   }
   const onCreated = (
     draft: ImportJobDetail,
@@ -403,7 +409,7 @@ function ImportSetup({
   spaceId: string
   spaceName: string
   onDraftCreated: (draft: ImportJobDetail, replacedJobUuid?: string) => void
-  onDraftChecked: (job: ImportJobDetail) => void
+  onDraftChecked: (jobUuid: string) => void
   onCreated: (
     job: ImportJobDetail,
     error: unknown,

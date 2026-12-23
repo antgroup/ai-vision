@@ -220,6 +220,9 @@ async function fixture({
     failCancelIds: new Set<string>(),
     createdJobs: new Map<string, ReturnType<typeof job>>(),
     checkGate: null as Promise<void> | null,
+    checkResponseGate: null as Promise<void> | null,
+    detailResponseGate: null as Promise<void> | null,
+    lastHeldDetailSignal: undefined as AbortSignal | undefined,
   }
   const space = {
     id: "space-a",
@@ -377,7 +380,16 @@ async function fixture({
       observed.createdJobs.set(created.uuid, created)
       return ok(created)
     }
-    if (url === `${base}/${jobId}`) return ok(job())
+    if (method === "GET" && url === `${base}/${jobId}`) {
+      const snapshot = job()
+      const gate = observed.detailResponseGate
+      if (gate) {
+        observed.detailResponseGate = null
+        observed.lastHeldDetailSignal = options.signal ?? undefined
+        await gate
+      }
+      return ok(snapshot)
+    }
     const detailMatch =
       method === "GET" ? url.match(new RegExp(`^${base}/([^/?]+)$`)) : null
     if (detailMatch) {
@@ -479,6 +491,7 @@ async function fixture({
       const checked = job()
       if (observed.createdJobs.has(checked.uuid))
         observed.createdJobs.set(checked.uuid, checked)
+      if (observed.checkResponseGate) await observed.checkResponseGate
       return ok(checked)
     }
     const cancelMatch =
@@ -1889,6 +1902,155 @@ test("opening a delayed-check replacement before /check resolves fetches fresh d
   ui.observed.checkGate = null
   await ui.flushUntil(() => ui.button("actions.start")?.disabled === false)
   assert.match(ui.text(), /telemetryImport\.status\.ready/)
+})
+
+for (const [action, expectedState] of [
+  ["start", "queued"],
+  ["cancel", "cancelled"],
+] as const) {
+  test(`late /check response does not roll back ${expectedState} status in Import details`, async (context) => {
+    const ui = await fixture({ blocked: true })
+    context.after(ui.close)
+    await ui.click("flow.checkEnv")
+    await ui.click("connect.test")
+    await ui.click("flow.next")
+    await ui.select("import-agent", "Native Agent")
+    await ui.click("flow.days")
+    await ui.click("target.createCheck")
+
+    await ui.click("flow.editScope")
+    ui.observed.blocked = false
+    let releaseCheckResponse: (() => void) | undefined
+    ui.observed.checkResponseGate = new Promise<void>((resolve) => {
+      releaseCheckResponse = resolve
+    })
+    const draftId = `late-check-${expectedState}`
+    ui.observed.jobId = draftId
+    const createButton = ui.button("target.createCheck")
+    assert.ok(createButton)
+    await act(async () => {
+      createButton.click()
+    })
+    await ui.flushUntil(
+      () => ui.observed.createdJobs.get(draftId)?.state === "ready"
+    )
+
+    await ui.click("flow.history")
+    await ui.flushUntil(
+      () => document.querySelectorAll("tbody tr").length === 2
+    )
+    const firstInspect = document
+      .querySelectorAll("tbody tr")[0]
+      ?.querySelector<HTMLButtonElement>("button")
+    assert.ok(firstInspect)
+    await act(async () => firstInspect.click())
+    await ui.flushUntil(() => ui.button("actions.start")?.disabled === false)
+    assert.match(ui.text(), /telemetryImport\.status\.ready/)
+
+    if (action === "start") {
+      await ui.click("actions.start")
+    } else {
+      await ui.click("actions.cancel")
+      const dialog = document.querySelector('[role="alertdialog"]')
+      assert.ok(dialog)
+      await ui.click("actions.cancel", dialog)
+    }
+    await ui.flushUntil(() =>
+      new RegExp(`telemetryImport\\.status\\.${expectedState}`).test(ui.text())
+    )
+    assert.equal(ui.button("actions.start"), undefined)
+
+    const detailGetsBefore = ui.requests.filter(
+      ({ method, url }) => method === "GET" && url === `${base}/${draftId}`
+    ).length
+    ui.observed.checkResponseGate = null
+    releaseCheckResponse?.()
+    await ui.flushUntil(
+      () =>
+        ui.requests.filter(
+          ({ method, url }) => method === "GET" && url === `${base}/${draftId}`
+        ).length > detailGetsBefore
+    )
+    await ui.flush(20)
+
+    assert.match(
+      ui.text(),
+      new RegExp(`telemetryImport\\.status\\.${expectedState}`)
+    )
+    assert.doesNotMatch(ui.text(), /telemetryImport\.status\.ready/)
+    assert.equal(ui.button("actions.start"), undefined)
+  })
+}
+
+test("late in-flight Draft detail GET released after /check does not overwrite Ready", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+
+  await ui.click("flow.editScope")
+  ui.observed.blocked = false
+  let releaseCheck: (() => void) | undefined
+  ui.observed.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  const draftId = "stale-detail-draft"
+  ui.observed.jobId = draftId
+  const createButton = ui.button("target.createCheck")
+  assert.ok(createButton)
+  await act(async () => {
+    createButton.click()
+  })
+  await ui.flushUntil(() =>
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "POST" && url === `${base}/${draftId}/check`
+    )
+  )
+
+  await ui.click("flow.history")
+  await ui.flushUntil(() => document.querySelectorAll("tbody tr").length === 2)
+
+  let releaseDetail: (() => void) | undefined
+  ui.observed.detailResponseGate = new Promise<void>((resolve) => {
+    releaseDetail = resolve
+  })
+  const firstInspect = document
+    .querySelectorAll("tbody tr")[0]
+    ?.querySelector<HTMLButtonElement>("button")
+  assert.ok(firstInspect)
+  await act(async () => firstInspect.click())
+  await ui.flushUntil(() => ui.observed.detailResponseGate === null)
+  assert.equal(
+    ui.requests.filter(
+      ({ method, url }) => method === "GET" && url === `${base}/${draftId}`
+    ).length,
+    1
+  )
+
+  // Deliver /check (Ready) first while the Draft GET is still held in flight.
+  ui.observed.checkGate = null
+  releaseCheck?.()
+  await ui.flushUntil(
+    () =>
+      ui.observed.lastHeldDetailSignal?.aborted === true &&
+      ui.requests.filter(
+        ({ method, url }) => method === "GET" && url === `${base}/${draftId}`
+      ).length === 2 &&
+      ui.button("actions.start")?.disabled === false
+  )
+  assert.match(ui.text(), /telemetryImport\.status\.ready/)
+
+  // Now release the held stale Draft GET response and verify Ready is preserved.
+  releaseDetail?.()
+  await ui.flush(20)
+  assert.match(ui.text(), /telemetryImport\.status\.ready/)
+  assert.doesNotMatch(ui.text(), /telemetryImport\.status\.draft/)
+  assert.equal(ui.button("actions.start")?.disabled, false)
 })
 
 test("start conflict prompts for Check and lifecycle consequences are confirmed explicitly", async (context) => {

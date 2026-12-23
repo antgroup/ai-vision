@@ -196,6 +196,8 @@ async function fixture(
     failCancelIds: new Set<string>(),
     createdJobs: new Map<string, ImportJobDetail>(),
     checkGate: null as Promise<void> | null,
+    checkResponseGate: null as Promise<void> | null,
+    detailResponseGate: null as Promise<void> | null,
   }
   const readiness = (): ImportReadiness => ({
     enabled: controls.enabled,
@@ -479,10 +481,18 @@ async function fixture(
       controls.createdJobs.set(created.uuid, created)
       return ok(route, created)
     }
-    if (method === "GET" && endpoint === `/${controls.jobId}`)
-      return ok(route, job())
-    const detailMatch =
-      method === "GET" ? endpoint.match(/^\/([^/]+)$/) : null
+    if (method === "GET" && endpoint === `/${controls.jobId}`) {
+      const snapshot = job()
+      const gate = controls.detailResponseGate
+      if (gate) {
+        controls.detailResponseGate = null
+        await gate
+        await ok(route, snapshot).catch(() => undefined)
+        return
+      }
+      return ok(route, snapshot)
+    }
+    const detailMatch = method === "GET" ? endpoint.match(/^\/([^/]+)$/) : null
     if (detailMatch) {
       const existing = controls.createdJobs.get(
         decodeURIComponent(detailMatch[1])
@@ -573,6 +583,7 @@ async function fixture(
       const checked = job()
       if (controls.createdJobs.has(checked.uuid))
         controls.createdJobs.set(checked.uuid, checked)
+      if (controls.checkResponseGate) await controls.checkResponseGate
       return ok(route, checked)
     }
     const transition = steps.get(subpath)
