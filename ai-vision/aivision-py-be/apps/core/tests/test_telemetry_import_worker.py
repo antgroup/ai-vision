@@ -4383,14 +4383,17 @@ class InFlightCancellationTests(JobFixtures, TransactionTestCase):
 class LeaseRenewalThrottlingTests(JobFixtures, TestCase):
     @staticmethod
     def _lease_update_queries(queries):
-        table = TelemetryImportJob._meta.db_table
-        return [
-            entry["sql"]
-            for entry in queries
-            if "UPDATE" in entry["sql"].upper()
-            and table in entry["sql"]
-            and "lease_expires_at" in entry["sql"]
-        ]
+        table = TelemetryImportJob._meta.db_table.upper()
+        matched = []
+        for entry in queries:
+            upper_sql = entry["sql"].lstrip().upper()
+            if (
+                upper_sql.startswith("UPDATE ")
+                and table in upper_sql
+                and "LEASE_EXPIRES_AT" in upper_sql.split("WHERE", 1)[0]
+            ):
+                matched.append(entry["sql"])
+        return matched
 
     def test_checkpoints_throttle_lease_renewals_within_interval(self):
         class TenTraceAdapter(MultiSpanAdapter):
@@ -4503,6 +4506,20 @@ class LeaseRenewalThrottlingTests(JobFixtures, TestCase):
         with self.assertRaises(worker.LeaseLost):
             with engine._checkpoint(claimed):
                 pass
+
+        # Guarded renewal raises LeaseLost if ownership changed before the UPDATE.
+        stale = TelemetryImportJob(
+            pk=claimed.pk,
+            lease_owner=claimed.lease_owner,
+            lease_expires_at=wall_clock() + worker.LEASE_DURATION,
+            heartbeat_at=start,
+        )
+        self.clock.time = 25
+        with self.assertRaises(worker.LeaseLost):
+            worker.TelemetryImportWorker._renew_lease_if_due(stale, wall_clock())
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.lease_owner, "other-worker")
+        self.assertNotEqual(self.job.heartbeat_at, wall_clock())
 
         # Expired lease inside renewal interval raises LeaseLost immediately.
         TelemetryImportJob.objects.filter(pk=claimed.pk).update(
