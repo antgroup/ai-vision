@@ -1,8 +1,8 @@
 import { parseTimestampNs } from "./format"
-import { isReportedToolCallSpan } from "./spanFilters"
 import {
   hasExplicitErrorMarker,
   isRecognizedErrorStatusCode,
+  isReportedToolCallSpan,
   normalizedStatusCode,
 } from "./spanStatus"
 import type {
