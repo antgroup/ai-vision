@@ -422,6 +422,32 @@ test("child tool errors become unavailable when parent membership is uncertain",
   )
 })
 
+test("an UNSET Pilot tool can report an error without failing the root", () => {
+  const root = span("root", {
+    status: { code: "UNSET", message: "" },
+    end_time_unix_nano: END,
+  })
+  const tool = (id: string, outcome: string) =>
+    span(id, {
+      parent_span_id: "root",
+      status: { code: "UNSET", message: "" },
+      end_time_unix_nano: END,
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "exec",
+        "pilot.tool.outcome": outcome,
+      },
+    })
+  const value = trace([root, tool("read", "error"), tool("retry", "ok")])
+
+  assert.deepEqual(summarizeChildToolErrors(value, "root"), {
+    state: "verified",
+    count: 1,
+    spanIds: ["read"],
+  })
+  assert.equal(rootCompletionEvidence(root)?.errorMarked, false)
+})
+
 test("child tool errors count only verified root descendants and never clear earlier errors", () => {
   const root = span("root", {
     status: { code: "UNSET", message: "" },
