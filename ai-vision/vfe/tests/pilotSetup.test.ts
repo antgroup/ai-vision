@@ -262,6 +262,54 @@ test("switching shared clients derives capture from the imported source", () => 
   }
 })
 
+test("IDE-only imports keep IDE capture while adding a new shared client", () => {
+  const deploymentUrl = "https://aivision.example"
+  const families = [
+    { ide: "cursor", child: "cursor-cli", configAgent: () => "cursor" },
+    { ide: "qoder", child: "qoder-idea", configAgent: (id: string) => id },
+  ]
+  for (const family of families) {
+    const source = JSON.stringify({
+      otlpTrace: { captureMessageContent: true },
+      agents: {
+        [family.ide]: { enabled: true, captureMessageContent: true },
+      },
+    })
+    for (const selected of [family.child, family.ide]) {
+      const config = pilotConfiguration({
+        ...project,
+        agentId: family.configAgent(selected),
+        deploymentUrl,
+        captureMessageContent: pilotSwitches(source, selected).capture,
+      })!
+      const merged = JSON.parse(
+        mergePilotConfig(source, config, false, undefined, false, selected)
+          .output
+      )
+      assert.equal(merged.agents[family.ide].captureMessageContent, true)
+      assert.equal(merged.otlpTrace.captureMessageContent, true)
+      if (selected === family.child) {
+        assert.equal(
+          merged.agents[family.child].captureMessageContent,
+          false
+        )
+      }
+      const summary = pilotSummary(
+        source,
+        JSON.stringify(merged),
+        family.ide,
+        []
+      )
+      assert.equal(
+        summary.changes.find(
+          (change) => change.label === (family.ide === "qoder" ? "Qoder" : "Cursor")
+        )?.action,
+        "keepOn"
+      )
+    }
+  }
+})
+
 test("lifting global capture preserves the JetBrains opt-out from Qoder", () => {
   const source = pilotConfiguration({
     ...project,
@@ -672,7 +720,8 @@ test("Pilot summary compares inherited content and reporting settings", () => {
     merged.output,
     JSON.stringify(openCodeConfig()),
     false,
-    false
+    false,
+    true
   )
   const changed = pilotSummary(merged.output, off.output, "opencode", off.kept)
   assert.equal(changed.changes[0].action, "stop")
@@ -993,10 +1042,15 @@ test("Pilot v1.24.0 content policy suppresses qoder-idea prompts, replies, and t
   const existing = openCodeConfig()
   existing.agents.opencode.captureMessageContent = true
   delete existing.otlpTrace.captureMessageContent
-  const merge = () =>
+  const merge = (captureEdited = false) =>
     JSON.parse(
-      mergePilotConfig(JSON.stringify(existing), JSON.stringify(fullConfig))
-        .output
+      mergePilotConfig(
+        JSON.stringify(existing),
+        JSON.stringify(fullConfig),
+        false,
+        undefined,
+        captureEdited
+      ).output
     )
   const mergedWithoutGlobalCapture = merge()
   assert.equal(
@@ -1008,7 +1062,7 @@ test("Pilot v1.24.0 content policy suppresses qoder-idea prompts, replies, and t
   )
   existing.otlpTrace.captureMessageContent = true
   Object.assign(existing.agents, captureFullConfig.agents)
-  const mergedWithGlobalCapture = merge()
+  const mergedWithGlobalCapture = merge(true)
   assert.equal(mergedWithGlobalCapture.otlpTrace.captureMessageContent, true)
   assert.deepEqual(mergedWithGlobalCapture.agents, {
     opencode: { enabled: true, captureMessageContent: true },

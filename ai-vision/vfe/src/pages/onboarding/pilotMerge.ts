@@ -266,22 +266,24 @@ export function mergePilotConfig(
     const current = object(agents[name])
     if (current.enabled === false) disabled.add(name)
   }
-  const selectedOwner = pilotProjectId(selected)
-  const captureOf = (name: string) =>
-    Object.hasOwn(agents, name)
-      ? object(agents[name]).captureMessageContent
-      : undefined
-  const preserveCapture =
-    !captureEdited &&
-    trace.captureMessageContent !== false &&
-    (captureOf(selectedOwner) === next.otlpTrace.captureMessageContent ||
-      captureOf(selected) === next.otlpTrace.captureMessageContent)
-  if (preserveCapture) {
+  const existingProject = Object.keys(agents).some(
+    (name) => pilotProjectId(name) === pilotProjectId(selected)
+  )
+  if (!captureEdited) {
     for (const name of added) {
-      if (disabled.has(name) || !Object.hasOwn(agents, name)) continue
+      if (disabled.has(name)) continue
+      if (!Object.hasOwn(agents, name)) {
+        if (existingProject && name !== selected)
+          next.agents[name].captureMessageContent = false
+        continue
+      }
       const existing = object(agents[name]).captureMessageContent
-      if (typeof existing === "boolean")
-        next.agents[name].captureMessageContent = existing
+      next.agents[name].captureMessageContent =
+        trace.captureMessageContent === false
+          ? false
+          : typeof existing === "boolean"
+            ? existing
+            : true
     }
   }
   const applied = new Set<string>()

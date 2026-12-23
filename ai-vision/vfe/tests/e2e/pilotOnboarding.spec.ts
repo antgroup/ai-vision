@@ -729,6 +729,141 @@ test("switching from a shared child client to the IDE preserves capture", async 
   }
 })
 
+test("IDE-only imports keep IDE capture while adding a shared client", async ({
+  page,
+}) => {
+  const { card, guide, reveal, captureContent, pilotCredential } =
+    await openPilotMarket(page)
+  const families = [
+    {
+      card: "Cursor / Cursor CLI",
+      group: text("pilotOnboarding.chooseClient"),
+      ide: "Cursor IDE",
+      ideLabel: "Cursor",
+      child: "Cursor CLI",
+      ideKey: "cursor",
+      childKey: "cursor-cli",
+      configAgent: () => "cursor",
+    },
+    {
+      card: "Qoder",
+      group: text("pilotOnboarding.chooseIntegration"),
+      ide: "Qoder IDE",
+      ideLabel: "Qoder",
+      child: "Qoder for JetBrains",
+      ideKey: "qoder",
+      childKey: "qoder-idea",
+      configAgent: (id: string) => id,
+    },
+  ]
+  const copy = async () => {
+    const button = guide.getByRole("button", {
+      name: new RegExp(
+        `^(${text("pilotOnboarding.copyConfig")}|${text("common.copied")})$`
+      ),
+    })
+    await button.click()
+    const copied = JSON.parse(
+      await page.evaluate(() => navigator.clipboard.readText())
+    )
+    const preview = guide.locator("pre code").filter({ hasText: '"otlpTrace"' })
+    expect(copied).toEqual(JSON.parse(await preview.innerText()))
+    return copied
+  }
+  const importSource = async (value: string, method: "paste" | "file") => {
+    const clear = guide.getByRole("button", {
+      name: text("pilotMerge.clear"),
+    })
+    if (await clear.count()) await clear.click()
+    if (method === "paste") {
+      await guide
+        .getByRole("button", { name: text("pilotMerge.pasteAction") })
+        .click()
+      await guide.getByPlaceholder(text("pilotMerge.paste")).fill(value)
+    } else {
+      await guide.locator('input[type="file"]').setInputFiles({
+        name: "config.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(value),
+      })
+      await expect(
+        guide.getByText("config.json", { exact: true })
+      ).toHaveCount(2)
+    }
+    const previewDetails = guide
+      .locator("details")
+      .filter({ hasText: text("pilotMerge.preview") })
+      .first()
+    if ((await previewDetails.getAttribute("open")) === null)
+      await previewDetails.locator("summary").click()
+  }
+
+  for (const family of families) {
+    const clients = guide.getByRole("group", { name: family.group })
+    const summary = guide.getByTestId("pilot-summary")
+    await card(family.card).getByRole("button").click()
+    await clients
+      .getByRole("button", { name: family.ide, exact: true })
+      .click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    await expect(guide).toContainText(pilotCredential)
+
+    const source = JSON.parse(
+      pilotConfiguration({
+        agentId: family.configAgent(family.ideKey),
+        deploymentUrl,
+        projectUuid: agentUuid,
+        projectKey: spaceKey,
+        captureMessageContent: true,
+      })!
+    )
+    source.agents = {
+      [family.ideKey]: { enabled: true, captureMessageContent: true },
+    }
+    const input = JSON.stringify(source)
+    for (const method of ["paste", "file"] as const) {
+      await importSource(input, method)
+      await expect(captureContent).toBeChecked()
+
+      await clients
+        .getByRole("button", { name: family.child, exact: true })
+        .click()
+      await expect(captureContent).not.toBeChecked()
+      await expect(summary).toContainText(
+        `${family.ideLabel} will stay connected and continue collecting`
+      )
+      await expect(summary).not.toContainText(
+        `${family.ideLabel} will stay connected and stop collecting`
+      )
+      const added = await copy()
+      expect(added.agents[family.ideKey].captureMessageContent).toBe(true)
+      expect(added.otlpTrace.captureMessageContent).toBe(true)
+      expect(added.agents[family.childKey].captureMessageContent).toBe(false)
+
+      await clients
+        .getByRole("button", { name: family.ide, exact: true })
+        .click()
+      await expect(captureContent).toBeChecked()
+      await expect(summary).toContainText(
+        `${family.ideLabel} will stay connected and continue collecting`
+      )
+      await expect(summary).not.toContainText(
+        `${family.ideLabel} will stay connected and stop collecting`
+      )
+      const restored = await copy()
+      expect(restored.agents[family.ideKey].captureMessageContent).toBe(true)
+      expect(restored.otlpTrace.captureMessageContent).toBe(true)
+      expect(
+        restored.agents[family.childKey]?.captureMessageContent ?? false
+      ).toBe(false)
+    }
+    await page.keyboard.press("Escape")
+  }
+})
+
 test("Codex Pilot onboarding preserves existing configurations through the project lifecycle", async ({
   page,
 }) => {
