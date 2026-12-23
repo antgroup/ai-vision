@@ -17,6 +17,9 @@ export function diagnoserListQuery(
   return {
     queryKey: ["diagnosers", spaceId, agentUuid, refreshTick] as const,
     enabled: !!spaceId && !!agentUuid,
+    // Cancelling a paused retry on navigation can restore the pre-fetch list.
+    retry: (failureCount: number, error: unknown) =>
+      failureCount < 1 && !diagnoserListFailure(error).scopeLost,
     async queryFn({ client, queryKey }: QueryFunctionContext) {
       const query = client.getQueryCache().find({ queryKey, exact: true })
       const request = query?.promise

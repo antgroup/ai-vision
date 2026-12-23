@@ -1144,6 +1144,65 @@ async function refreshStaleDiagnosers(page: Page) {
   await page.context().setOffline(false)
 }
 
+function trackDiagnoserResponses(page: Page) {
+  const responses: number[] = []
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname.endsWith("/diagnose/diagnosers"))
+      responses.push(response.status())
+  })
+  return responses
+}
+
+for (const denied of [403, 404]) {
+  test(`leaving offline after HTTP ${denied} cannot restore cached diagnosers`, async ({
+    page,
+    context,
+  }) => {
+    await prepareSpace(page, ["diagnosis.read", "telemetry.trace.read"], {
+      type: 2,
+    })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.clock.install()
+    const responses = trackDiagnoserResponses(page)
+    let status = 200
+    await mockDiagnoserList(page, () => status, customLlm)
+    await page.goto(routeUrl)
+    const card = page.getByRole("heading", { name: customLlm.name })
+    await expect(card).toBeVisible()
+
+    status = denied
+    const refresh = page.waitForResponse("**/diagnose/diagnosers?*")
+    await refreshStaleDiagnosers(page)
+    await (await refresh).finished()
+    await context.setOffline(true)
+    await page.waitForFunction(() => !navigator.onLine)
+    await expect(card).toHaveCount(0)
+    // Leave while a default automatic retry would be paused offline.
+    await page.clock.fastForward(1_500)
+    await page.getByRole("link", { name: "Agent 轨迹", exact: true }).click()
+    await expect(page).toHaveURL(/\/trace\?/)
+
+    status = 503
+    await context.setOffline(false)
+    await page.waitForFunction(() => navigator.onLine)
+    await page.goBack()
+    await expect(page).toHaveURL(routeUrl)
+    const error = page.getByRole("alert").filter({ hasText: "HTTP 503" })
+    await expect(error).toBeVisible()
+    expect(responses).toEqual([200, denied, 503, 503])
+    await expect(card).toHaveCount(0)
+    await expect(page.getByText("查看详情")).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+
+    status = 200
+    await error.getByRole("button", { name: "重试" }).click()
+    await card.click()
+    await expect(
+      page.getByRole("dialog", { name: customLlm.name })
+    ).toContainText(String(customLlm.spec.prompt))
+  })
+}
+
 for (const lateStatus of [403, 404, 503]) {
   test(`late HTTP ${lateStatus} after leaving Diagnosers ${lateStatus === 503 ? "preserves" : "clears"} cached results`, async ({
     page,
@@ -1155,11 +1214,7 @@ for (const lateStatus of [403, 404, 503]) {
     await page.clock.install()
     const pending = Promise.withResolvers<number>()
     let status: number | Promise<number> = 200
-    const responses: number[] = []
-    page.on("response", (response) => {
-      if (new URL(response.url()).pathname.endsWith("/diagnose/diagnosers"))
-        responses.push(response.status())
-    })
+    const responses = trackDiagnoserResponses(page)
     await mockDiagnoserList(page, () => status, customLlm)
     await page.goto(routeUrl)
     const card = page.getByRole("heading", { name: customLlm.name })
@@ -1211,6 +1266,7 @@ for (const refreshStatus of [403, 404, 503]) {
     await prepareSpace(page, ["diagnosis.read"], { type: 2 })
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.clock.install()
+    const responses = trackDiagnoserResponses(page)
     let status = 200
     await mockDiagnoserList(page, () => status, customLlm)
     await page.goto(routeUrl)
@@ -1226,6 +1282,9 @@ for (const refreshStatus of [403, 404, 503]) {
       .getByRole("alert", { includeHidden: true })
       .filter({ hasText: /HTTP \d+/ })
     await expect(error).toContainText(`HTTP ${refreshStatus}`)
+    expect(responses).toEqual(
+      refreshStatus === 503 ? [200, 503, 503] : [200, refreshStatus]
+    )
     if (refreshStatus === 503) {
       await expect(drawer).toBeVisible()
       await page.keyboard.press("Escape")
