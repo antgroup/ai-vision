@@ -260,6 +260,17 @@ async function fixture({
     last_error_code: "",
     ...observed.detail,
   })
+  const activeImportStates = new Set<ImportJobState>([
+    "queued",
+    "running",
+    "pausing",
+    "cancelling",
+    "paused",
+  ])
+  const hasOtherActiveJob = (targetId: string) =>
+    [...observed.createdJobs.values()].some(
+      (item) => item.uuid !== targetId && activeImportStates.has(item.state)
+    )
   const ok = (data: unknown) => Response.json({ code: 0, data })
   const expired = () =>
     Response.json(
@@ -443,17 +454,20 @@ async function fixture({
           )
     if (url === `${base}/${jobId}/check`) {
       if (observed.checkGate) await observed.checkGate
+      const blockingErrors = [
+        ...(observed.blocked ? ["history_origin_after_window_start"] : []),
+        ...(hasOtherActiveJob(jobId) ? ["space_import_already_active"] : []),
+      ]
+      const blockedByPreflight = blockingErrors.length > 0
       preflight = {
         checked_at: finish,
-        passed: !observed.blocked,
-        blocking_errors: observed.blocked
-          ? ["history_origin_after_window_start"]
-          : [],
+        passed: !blockedByPreflight,
+        blocking_errors: blockingErrors,
         warnings: [
           "overlapping_source_window",
           "media_references_stay_external",
         ],
-        estimate: observed.blocked
+        estimate: blockedByPreflight
           ? null
           : {
               estimated_traces: 17,
@@ -461,7 +475,7 @@ async function fixture({
               estimated_raw_bytes: 200,
             },
       }
-      observed.state = observed.blocked ? "draft" : "ready"
+      observed.state = blockedByPreflight ? "draft" : "ready"
       const checked = job()
       if (observed.createdJobs.has(checked.uuid))
         observed.createdJobs.set(checked.uuid, checked)
@@ -1694,7 +1708,8 @@ test("replacing a draft uses replace_job_uuid atomically across edit scope, dela
   )
 
   // Cross-tab started job (queued, then running): replacement passes replace_job_uuid,
-  // sends no POST /cancel, and leaves the started job untouched.
+  // sends no POST /cancel, leaves the started job untouched, and preflight blocks
+  // with space_import_already_active while keeping the replacement in draft.
   for (const [startedState, nextId] of [
     ["queued", "third-draft"],
     ["running", "fourth-draft"],
@@ -1714,13 +1729,24 @@ test("replacing a draft uses replace_job_uuid atomically across edit scope, dela
       ),
       false
     )
-    assert.equal(document.querySelector('[role="alert"]'), null)
-    assert.equal(ui.button("actions.start")?.disabled, false)
+    assert.match(
+      ui.text(),
+      /telemetryImport\.issues\.space_import_already_active/
+    )
+    assert.match(ui.text(), /telemetryImport\.status\.draft/)
+    assert.equal(ui.button("actions.start"), undefined)
+    // Finish the active job before the next case so the next check tests its own blocker/state.
+    ui.observed.createdJobs.set(activeId, {
+      ...activeJob,
+      state: "completed",
+      finished_at: finish,
+    })
   }
 
   // Delayed /check (P2): leave setup for Import history after POST /telemetry-imports
-  // returns 201 but BEFORE /check resolves -> superseded draft is already cancelled
-  // and history reflects it immediately.
+  // returns 201 but BEFORE /check resolves -> superseded draft is already cancelled,
+  // unchecked draft is not seeded into detail cache, and once /check resolves the
+  // history list updates to Ready and opening B immediately shows Ready + Start import.
   await ui.click("flow.editScope")
   let releaseCheck: (() => void) | undefined
   ui.observed.checkGate = new Promise<void>((resolve) => {
@@ -1742,6 +1768,14 @@ test("replacing a draft uses replace_job_uuid atomically across edit scope, dela
     )
   )
   assert.equal(ui.observed.createdJobs.get("fourth-draft")?.state, "cancelled")
+  assert.equal(
+    ui.client.getQueryData([
+      "telemetry-import-job",
+      "space-a",
+      "delayed-check-draft",
+    ]),
+    undefined
+  )
 
   await ui.click("flow.history")
   await ui.flushUntil(() => document.querySelectorAll("tbody tr").length === 5)
@@ -1749,18 +1783,34 @@ test("replacing a draft uses replace_job_uuid atomically across edit scope, dela
     (row) => row.textContent ?? ""
   )
   // Order is newest first: delayed-check-draft (draft), fourth-draft (cancelled),
-  // third-draft (running), revised-draft (queued), job-a (cancelled).
+  // third-draft (completed), revised-draft (completed), job-a (cancelled).
   assert.match(rows[0], /telemetryImport\.status\.draft/)
   assert.match(rows[1], /telemetryImport\.status\.cancelled/)
-  assert.match(rows[2], /telemetryImport\.status\.running/)
-  assert.match(rows[3], /telemetryImport\.status\.queued/)
+  assert.match(rows[2], /telemetryImport\.status\.completed/)
+  assert.match(rows[3], /telemetryImport\.status\.completed/)
   assert.match(rows[4], /telemetryImport\.status\.cancelled/)
 
   releaseCheck?.()
   ui.observed.checkGate = null
-  await ui.flush()
+  await ui.flushUntil(() =>
+    /telemetryImport\.status\.ready/.test(
+      document.querySelectorAll("tbody tr")[0]?.textContent ?? ""
+    )
+  )
   // Staying on History: unmounted ImportTargetStep does not hijack navigation.
   assert.equal(document.querySelectorAll("tbody tr").length, 5)
+
+  // Immediately open delayed-check-draft from Import history (no manual refresh,
+  // within staleTime) -> shows Ready with Start import enabled.
+  const firstInspect = document
+    .querySelectorAll("tbody tr")[0]
+    ?.querySelector<HTMLButtonElement>("button")
+  assert.ok(firstInspect)
+  await act(async () => firstInspect.click())
+  await ui.flush()
+  assert.match(ui.location(), /job=delayed-check-draft/)
+  assert.match(ui.text(), /telemetryImport\.status\.ready/)
+  assert.equal(ui.button("actions.start")?.disabled, false)
 
   // Starting a separate new import after leaving setup does NOT send replace_job_uuid.
   await ui.click("flow.new")
@@ -1772,12 +1822,73 @@ test("replacing a draft uses replace_job_uuid atomically across edit scope, dela
   ui.observed.jobId = "fresh-draft"
   await ui.click("target.createCheck")
   assert.equal(createRequests().at(-1)?.body?.replace_job_uuid, undefined)
+  assert.equal(ui.button("actions.start")?.disabled, false)
   assert.equal(
     ui.requests.some(
       ({ method, url }) => method === "POST" && url.endsWith("/cancel")
     ),
     false
   )
+})
+
+test("opening a delayed-check replacement before /check resolves fetches fresh detail and updates to ready", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+
+  await ui.click("flow.editScope")
+  ui.observed.blocked = false
+  let releaseCheck: (() => void) | undefined
+  ui.observed.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  ui.observed.jobId = "early-open-draft"
+  const createButton = ui.button("target.createCheck")
+  assert.ok(createButton)
+  await act(async () => {
+    createButton.click()
+  })
+  await ui.flushUntil(() =>
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "POST" && url === `${base}/early-open-draft/check`
+    )
+  )
+  assert.equal(
+    ui.client.getQueryData([
+      "telemetry-import-job",
+      "space-a",
+      "early-open-draft",
+    ]),
+    undefined
+  )
+
+  await ui.click("flow.history")
+  await ui.flushUntil(() => document.querySelectorAll("tbody tr").length === 2)
+  const firstInspect = document
+    .querySelectorAll("tbody tr")[0]
+    ?.querySelector<HTMLButtonElement>("button")
+  assert.ok(firstInspect)
+  await act(async () => firstInspect.click())
+  await ui.flushUntil(() => /telemetryImport\.status\.draft/.test(ui.text()))
+  assert.ok(
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "GET" && url === `${base}/early-open-draft`
+    )
+  )
+  assert.match(ui.location(), /job=early-open-draft/)
+  assert.equal(ui.button("actions.start"), undefined)
+
+  releaseCheck?.()
+  ui.observed.checkGate = null
+  await ui.flushUntil(() => ui.button("actions.start")?.disabled === false)
+  assert.match(ui.text(), /telemetryImport\.status\.ready/)
 })
 
 test("start conflict prompts for Check and lifecycle consequences are confirmed explicitly", async (context) => {

@@ -200,14 +200,20 @@ function ImportWorkspace({
     draft: ImportJobDetail,
     replacedJobUuid?: string
   ) => {
-    const listKey = importJobsQueryKey(spaceId)
-    queryClient.setQueryData(importJobQueryKey(spaceId, draft.uuid), draft)
     if (replacedJobUuid && replacedJobUuid !== draft.uuid) {
       void queryClient.invalidateQueries({
         queryKey: importJobQueryKey(spaceId, replacedJobUuid),
       })
     }
-    void queryClient.invalidateQueries({ queryKey: listKey })
+    void queryClient.invalidateQueries({
+      queryKey: importJobsQueryKey(spaceId),
+    })
+  }
+  const onDraftChecked = (checked: ImportJobDetail) => {
+    queryClient.setQueryData(importJobQueryKey(spaceId, checked.uuid), checked)
+    void queryClient.invalidateQueries({
+      queryKey: importJobsQueryKey(spaceId),
+    })
   }
   const onCreated = (
     draft: ImportJobDetail,
@@ -363,6 +369,7 @@ function ImportWorkspace({
                   spaceId={spaceId}
                   spaceName={spaceName}
                   onDraftCreated={onDraftCreated}
+                  onDraftChecked={onDraftChecked}
                   onCreated={onCreated}
                 />
               )}
@@ -390,11 +397,13 @@ function ImportSetup({
   spaceId,
   spaceName,
   onDraftCreated,
+  onDraftChecked,
   onCreated,
 }: {
   spaceId: string
   spaceName: string
   onDraftCreated: (draft: ImportJobDetail, replacedJobUuid?: string) => void
+  onDraftChecked: (job: ImportJobDetail) => void
   onCreated: (
     job: ImportJobDetail,
     error: unknown,
@@ -590,6 +599,7 @@ function ImportSetup({
                       rate={rate}
                       replaceJobUuid={replaceJobUuid}
                       onDraftCreated={onDraftCreated}
+                      onDraftChecked={onDraftChecked}
                       onBack={() => changeStep(false)}
                       onCreated={(job, error) => {
                         setReplaceJobUuid(job.uuid)

@@ -235,6 +235,17 @@ async function fixture(
       { uuid: agentUuid, name: "Codex", agent_product: agent, status: 1 },
     ],
   })
+  const activeImportStates = new Set<ImportJobState>([
+    "queued",
+    "running",
+    "pausing",
+    "cancelling",
+    "paused",
+  ])
+  const hasOtherActiveJob = (targetId: string) =>
+    [...controls.createdJobs.values()].some(
+      (item) => item.uuid !== targetId && activeImportStates.has(item.state)
+    )
   function job(): ImportJobDetail {
     const hasVerified =
       controls.journal === "verified_available" ||
@@ -243,6 +254,12 @@ async function fixture(
       controls.state
     )
     const alreadyPresent = controls.journal === "unchanged_only" ? 2 : 0
+    const blockingErrors = [
+      ...(controls.blocked ? ["history_origin_after_window_start"] : []),
+      ...(hasOtherActiveJob(controls.jobId)
+        ? ["space_import_already_active"]
+        : []),
+    ]
     return {
       uuid: controls.jobId,
       space_uuid: spaceId,
@@ -271,11 +288,11 @@ async function fixture(
       closed_at: controls.state === "closed" ? now : null,
       heartbeat_at: controls.state === "running" ? now : null,
       journal_pruned_at: null,
-      preflight_result: controls.blocked
+      preflight_result: blockingErrors.length
         ? {
             ...preflight,
             passed: false,
-            blocking_errors: ["history_origin_after_window_start"],
+            blocking_errors: blockingErrors,
             estimate: null,
           }
         : preflight,
@@ -438,7 +455,10 @@ async function fixture(
       controls.sourceConnection = body.use_space_datasource
         ? "space_datasource"
         : "manual"
-      const created = job()
+      const created: ImportJobDetail = {
+        ...job(),
+        preflight_result: {},
+      }
       const replaceId =
         typeof body?.replace_job_uuid === "string"
           ? body.replace_job_uuid
@@ -548,7 +568,8 @@ async function fixture(
     }
     if (method === "POST" && subpath === "check") {
       if (controls.checkGate) await controls.checkGate
-      controls.state = controls.blocked ? "draft" : "ready"
+      const blocked = controls.blocked || hasOtherActiveJob(controls.jobId)
+      controls.state = blocked ? "draft" : "ready"
       const checked = job()
       if (controls.createdJobs.has(checked.uuid))
         controls.createdJobs.set(checked.uuid, checked)

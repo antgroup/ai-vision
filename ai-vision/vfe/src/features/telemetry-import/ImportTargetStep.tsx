@@ -108,6 +108,7 @@ export function ImportTargetStep({
   rate,
   replaceJobUuid,
   onDraftCreated,
+  onDraftChecked,
   onCreated,
   onBack,
 }: {
@@ -117,6 +118,7 @@ export function ImportTargetStep({
   rate: string
   replaceJobUuid?: string
   onDraftCreated?: (draft: ImportJobDetail, replacedJobUuid?: string) => void
+  onDraftChecked?: (job: ImportJobDetail) => void
   onBack: () => void
   onCreated: (job: ImportJobDetail, checkError: unknown) => void
 }) {
@@ -206,7 +208,12 @@ export function ImportTargetStep({
       let checkError: unknown
       try {
         job = await telemetryImportApi.checkJob(spaceId, draft.uuid)
+        if (controller.signal.aborted) {
+          onDraftChecked?.(job)
+          return
+        }
       } catch (error) {
+        if (controller.signal.aborted) return
         checkError = error
       }
       if (!controller.signal.aborted) onCreated(job, checkError)

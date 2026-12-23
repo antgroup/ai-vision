@@ -697,7 +697,8 @@ test("edit scope retires unstarted drafts atomically via replace_job_uuid, prese
   ).toBe(false)
 
   // Cross-tab started job (queued): submitting replacement with replace_job_uuid
-  // leaves the started job untouched and sends no POST /cancel.
+  // leaves the started job untouched, sends no POST /cancel, and preflight blocks
+  // with space_import_already_active while keeping the replacement in draft.
   const startedJob = controls.createdJobs.get("revised-draft")
   expect(startedJob).toBeTruthy()
   if (startedJob) {
@@ -709,12 +710,31 @@ test("edit scope retires unstarted drafts atomically via replace_job_uuid, prese
   await importButton(page, "flow.editScope").click()
   controls.jobId = "third-draft"
   await importButton(page, "target.createCheck").click()
-  await expect(importButton(page, "actions.start")).toBeEnabled()
   expect(createRequests().at(-1)?.body).toMatchObject({
     replace_job_uuid: "revised-draft",
   })
   expect(controls.createdJobs.get("revised-draft")?.state).toBe("queued")
-  await expect(page.getByRole("alert")).toHaveCount(0)
+  await expect(
+    page.getByText(t("issues.space_import_already_active"), { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText(t("status.draft"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(importButton(page, "actions.start")).toHaveCount(0)
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
+    )
+  ).toBe(false)
+
+  // Finish the cross-tab active job so subsequent preflight checks can pass.
+  if (startedJob) {
+    controls.createdJobs.set("revised-draft", {
+      ...startedJob,
+      state: "completed",
+      finished_at: "2026-12-13T12:00:00.000Z",
+    })
+  }
 
   // Delayed /check (P2): navigate to Import history after 201 create but before /check resolves.
   await importButton(page, "flow.editScope").click()
@@ -739,15 +759,26 @@ test("edit scope retires unstarted drafts atomically via replace_job_uuid, prese
   await expect(rows).toHaveCount(4)
   await expect(rows.nth(0)).toContainText(t("status.draft"))
   await expect(rows.nth(1)).toContainText(t("status.cancelled"))
-  await expect(rows.nth(2)).toContainText(t("status.queued"))
+  await expect(rows.nth(2)).toContainText(t("status.completed"))
   await expect(rows.nth(3)).toContainText(t("status.cancelled"))
 
   releaseCheck?.()
   controls.checkGate = null
   await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+
+  // Immediately open the replacement from Import history (without manual refresh)
+  // and verify it shows Ready with Start import enabled rather than stale Draft.
+  await rows.nth(0).click()
+  await expect(page).toHaveURL(/job=delayed-check-draft/)
+  await expect(
+    page.getByText(t("status.ready"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
 
   // Leaving setup and starting a separate new import must not send replace_job_uuid.
-  await importTab(page, "flow.new").click()
+  await importButton(page, "flow.new").click()
   await importButton(page, "flow.checkEnv").click()
   await importButton(page, "connect.test").click()
   await importButton(page, "flow.next").click()
