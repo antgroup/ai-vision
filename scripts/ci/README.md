@@ -320,6 +320,13 @@ source repository/SHA, original run/attempt, product version, exact asset hashes
 and both passed database smokes. Raw runtime logs and deployment configuration
 are excluded from these receipts.
 
+For the v0.8.1 preview and tag builds, final acceptance also requires
+`personal_upgrades` with four [Personal Edition upgrade checks](../../deploy/all-in-one/README.md#reproduce-the-upgrade-check).
+Each native Linux architecture must qualify both v0.7.1 and v0.8.0, including
+failure recovery and authenticated Trace writes after recreation. Publication
+and recovery verify the original candidate's installer, image and manifest
+identities against those receipts.
+
 [Promote qualified Daily or Dev](../../.github/workflows/promote-release.yml)
 accepts `candidate_run_id` and `candidate_run_attempt`. It reuses those exact
 assets without rebuilding or replacing the publisher's own GitHub run identity.

@@ -38,6 +38,103 @@ forwards both settings. The earlier origin applies to all Spaces and persists
 after subsequent recreations without a history origin override. Reuse any custom
 window limit and skew settings when recreating the container.
 
+## Upgrade an existing Personal Edition instance
+
+The v0.8.1 installer targets healthy, installer-managed Docker instances with
+embedded seekdb on Linux amd64 and arm64. It can take v0.7.1 directly to v0.8.1
+or upgrade v0.8.0 to v0.8.1. Check the v0.8.1 Release for qualified paths before
+using this on a production instance. The v0.8.0 installer still requires a
+separate volume for a different release. An upgrade does not combine data from
+two installations.
+
+Keep the old instance running for preflight. Record an existing Trace ID and
+the Web and OTLP ports. Allow a maintenance window for a full data copy,
+migrations and two service starts. Keep an independent backup for disk failure.
+Verify the new installer against the target Release's `SHA256SUMS`. Run it on
+the original host with the existing name (default `aiv-all-in-one`).
+
+```sh
+python3 install-all-in-one.py --upgrade --tag v0.8.1 --name aiv-all-in-one
+```
+
+For a verified offline bundle, replace `--tag v0.8.1` with
+`--from-dir /path/to/v0.8.1`. The installer checks both image identities,
+ownership, architecture, port bindings and available volume storage before
+stopping the service. Allow space for the full data size plus the larger of
+20% or 1 GiB, in addition to image and download storage. Do not start other
+containers on these volumes or prune Docker resources during the upgrade.
+
+The installer stops writes and keeps the original `<name>-data` volume as a
+cold backup. It copies all of `/data`, including seekdb, the SigNoz metastore
+and `settings.json`, to `<name>-data-v0-8-1`. The new image runs migrations
+on that copy on an isolated network without published ports. After a health
+check and a clean shutdown, the installer checks that both original loopback
+ports are still free before switching the original name and ports to the new
+data. It carries over the installed telemetry options.
+
+**Never run an older installer with this instance name after upgrading.**
+It can recognize the original release label on `<name>-data` and start the cold
+backup when the active container is absent. Writes would then go to the old
+database. Use the v0.8.1 installer for recovery and recreation.
+
+### Recovery and cleanup
+
+Before cutover, a failed migration or health check triggers recovery of the
+original instance. Before removing the migration container, the installer
+tries to save `$HOME/aiv-<name>-upgrade-*.json` with permissions `0600` and
+prints the path. The report contains recognized startup events and error
+classes, health, out-of-memory status and the exit code (`null` if still
+running). It excludes raw log messages and SQL. If the file cannot be
+written, recovery continues.
+
+If another process took either port during migration, free the original ports
+before retrying recovery. After an interruption or a failed restart, wait for
+the previous installer to exit and run the same v0.8.1 installer locally.
+
+```sh
+python3 install-all-in-one.py --recover-upgrade --name aiv-all-in-one
+```
+
+While `<name>-upgrading` exists, recovery discards the unpublished copy and
+restarts the original instance. Retry the upgrade after resolving the failure.
+Once the source becomes `<name>-before-upgrade`, recovery only resumes the
+upgraded container. It may already have accepted new writes. If that fails,
+preserve both volumes, inspect `docker logs <name>` and resolve the startup
+error. Never restart the backup over the active instance.
+
+Sign in with the original account. Check the Space, Agent settings, model
+pricing, diagnosis records and recorded Trace. Ingest and read a new Trace
+with the original credentials. For later same-version recreation, use the
+v0.8.1 installer without `--upgrade`, with the same name, ports and any custom
+telemetry options. It selects the upgraded volume. Repeat both Trace checks.
+Only after verification and your backup retention period, confirm the active
+`/data` mount is `<name>-data-v0-8-1` with `docker inspect <name>`. You may
+then remove the stopped `<name>-before-upgrade` container and its old
+`<name>-data` volume. Removing that volume permanently deletes the cold backup.
+
+### Reproduce the upgrade check
+
+The v0.8.1 release workflow runs this check on each native Linux architecture
+with both historical releases. For example, on Linux amd64 use a new receipt
+path and a complete v0.8.1 candidate directory.
+
+```sh
+python3 deploy/all-in-one/upgrade_smoke.py --source-tag v0.7.1 \
+  --target-dir "$candidate_dir" --architecture amd64 --receipt /tmp/upgrade-071-amd64.json
+```
+
+Use `--source-dir` instead of `--source-tag` for trusted offline source assets.
+The check creates a disposable instance. It verifies that mismatched ownership,
+a shared volume and insufficient space block an upgrade without a restart.
+The space test measures a small tmpfs to avoid filling the host disk. The
+test injects a failing Django migration into the isolated container, forces a
+readiness timeout and interrupts the installer during a separate upgrade.
+After each recovery it checks the original container, settings, private
+diagnostics, saved records and authenticated reads and writes. It then upgrades
+and recreates the instance, verifies telemetry settings and uses the original
+SpaceKey to ingest and read a new Trace at each step. A successful run removes
+its resources. A failed run leaves its uniquely named resources for inspection.
+
 ## Prepare an offline candidate from a qualified release build
 
 Use the exact source checkout, `release-assets-<attempt>` directory, and `candidate-acceptance.json` from a successful product workflow. Keep the assets as downloaded. The preparation command checks the frozen acceptance, resolves each of the five image indexes to its target Linux manifest and config digest, and stages files from the exact locally loaded images. The backend and diagnosis images must share the pinned Python 3.11 Bookworm base. Preload that base and the accepted images for the selected architecture.

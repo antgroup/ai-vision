@@ -191,11 +191,22 @@ function ImportWorkspace({
       heading.current.scrollIntoView({ block: "nearest" })
     }
   }, [job, confirming])
-  const agentName = (uuid: string) =>
-    info?.eligible_agents?.find((a) => a.uuid === uuid)?.name ||
-    agents.find((a) => a.uuid === uuid)?.name ||
-    agents.find((a) => a.uuid === uuid)?.display_name ||
-    uuid
+  const inventory = [...agents, ...(disabledAgents ?? [])]
+  const agentName = (uuid: string, fallbackProduct?: string) => {
+    const eligible = info?.eligible_agents?.find((a) => a.uuid === uuid)
+    const matched = inventory.find((a) => a.uuid === uuid)
+    const displayName =
+      matched && "display_name" in matched ? matched.display_name?.trim() : ""
+    return (
+      matched?.custom_name?.trim() ||
+      eligible?.name?.trim() ||
+      matched?.name?.trim() ||
+      displayName ||
+      fallbackProduct?.trim() ||
+      matched?.agent_product?.trim() ||
+      uuid
+    )
+  }
   const onCreated = (
     draft: ImportJobDetail,
     error: unknown,
@@ -306,9 +317,8 @@ function ImportWorkspace({
                   info?.eligible_agents?.find(
                     (a) => a.uuid === data.target_agent_uuid
                   )?.agent_product ??
-                  [...agents, ...(disabledAgents ?? [])].find(
-                    (a) => a.uuid === data.target_agent_uuid
-                  )?.agent_product
+                  inventory.find((a) => a.uuid === data.target_agent_uuid)
+                    ?.agent_product
                 }
               />
             )}
@@ -587,7 +597,7 @@ function JobList({
   page: number
   setPage: (n: number) => void
   open: (id: string) => void
-  agentName: (id: string) => string
+  agentName: (id: string, fallbackProduct?: string) => string
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -630,10 +640,8 @@ function JobList({
     }).format(new Date(value))
   const project = (j: ImportJobSummary) =>
     j.source_project_name || j.source_project_id
-  const target = (j: ImportJobSummary) => {
-    const name = agentName(j.target_agent_uuid)
-    return name === j.target_agent_uuid ? j.target_agent_product || name : name
-  }
+  const target = (j: ImportJobSummary) =>
+    agentName(j.target_agent_uuid, j.target_agent_product)
   const number = new Intl.NumberFormat(i18n.language)
   const count = (n?: number) => (n === undefined ? "—" : number.format(n))
   const unknownLabel = t("telemetryImport.results.unknown")

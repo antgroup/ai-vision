@@ -136,7 +136,7 @@ class V2SpaceAgentsView(APIView):
                 "disabled_agents": list(
                     Agent.objects.filter(
                         space__uuid=space_id, status=0, gmt_deleted__isnull=True
-                    ).values("uuid", "agent_product")
+                    ).values("uuid", "agent_product", "name", "custom_name")
                 ),
             }
         )

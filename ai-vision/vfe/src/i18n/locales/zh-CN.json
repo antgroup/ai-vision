@@ -888,6 +888,7 @@
       "viewBadCase": "查看异常案例",
       "configModel": "配置模型",
       "modelUnconfigured": "未配置模型",
+      "modelUnknown": "模型信息不可用",
       "core": {
         "materialHint": "材料充足时才会调用评判模型。缺少所需材料的轨迹会显示「已跳过」。",
         "prompt": "查看预置 Prompt",
@@ -1096,6 +1097,10 @@
       "filterScenario": "业务场景",
       "clearFilter": "清除筛选",
       "emptyNoMatch": "没有匹配的诊断器",
+      "loadFailed": "诊断器列表加载失败",
+      "waitingForNetwork": "正在等待网络连接，联网后将自动继续加载。",
+      "jobsLoadFailed": "诊断任务加载失败，暂时无法删除诊断器。",
+      "modelsLoadFailed": "模型连接加载失败。",
       "noBuiltinDiagnosers": "「{{agent}}」当前暂无可见的平台内置诊断器。",
       "connectAgent": "请先接入 Agent，再新建诊断器。",
       "askAdminToConnectAgent": "请联系空间管理员接入 Agent。",
@@ -7609,6 +7614,8 @@
     "results": {
       "deliveryTitle": "交付与写入验证",
       "completenessTitle": "源数据完整性",
+      "zeroCount_one": "其余 {{count}} 个计数为 0 的类别",
+      "zeroCount_other": "其余 {{count}} 个计数为 0 的类别",
       "unknown": "未知",
       "journalExpired": "Trace 日志已过期，无法查看导入的 Trace 或导出 ID。",
       "expiredAt": "过期时间",
@@ -7873,7 +7880,7 @@
       "inspectProject": "查看项目 {{project}} 的导入任务",
       "window": "导入时间窗口",
       "progress": "进度",
-      "counts": "已发现 {{found}} · 已验证 {{verified}} · 未变更 {{unchanged}} · 失败 {{failed}}",
+      "counts": "已发现 {{found}} · 已验证 {{verified}} · 原已存在 {{unchanged}} · 失败 {{failed}}",
       "created": "创建于",
       "finished": "结束于",
       "stages": "阶段（{{count}}）",
@@ -7912,7 +7919,7 @@
       },
       "close": {
         "title": "关闭此导入？",
-        "body": "关闭会清除已保存的数据源凭据。Trace 日志在关闭后保留 30 天，简明报告仍可查看。"
+        "body": "关闭会清除已保存的数据源凭据。Trace 日志在关闭后保留 30 天，精简审计报告仍可查看。"
       }
     },
     "status": {

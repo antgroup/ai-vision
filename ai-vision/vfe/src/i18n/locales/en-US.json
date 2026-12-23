@@ -887,6 +887,7 @@
       "viewBadCase": "View BadCase",
       "configModel": "Configure Model",
       "modelUnconfigured": "No model configured",
+      "modelUnknown": "Model details unavailable",
       "core": {
         "materialHint": "The judge runs when the required trace evidence is available. Traces with missing evidence are skipped.",
         "prompt": "View preset prompt",
@@ -1091,6 +1092,10 @@
       "filterScenario": "Scenario",
       "clearFilter": "Clear Filters",
       "emptyNoMatch": "No matching diagnosers",
+      "loadFailed": "Could not load the diagnoser list",
+      "waitingForNetwork": "Waiting for a network connection. Loading will resume automatically.",
+      "jobsLoadFailed": "Could not load diagnosis jobs. Deletion is temporarily unavailable.",
+      "modelsLoadFailed": "Could not load model connections.",
       "modelConfigDesc": "Configure an LLM model for \"{{name}}\"; the diagnoser can be enabled once configured.",
       "createDesc": "Custom diagnosers can be created and enabled directly in-page",
       "noBuiltinDiagnosers": "No built-in diagnosers are currently visible for {{agent}}.",
@@ -7622,6 +7627,8 @@
     "results": {
       "deliveryTitle": "Delivery / Write Verification",
       "completenessTitle": "Source Completeness",
+      "zeroCount_one": "{{count}} other zero-count category",
+      "zeroCount_other": "{{count}} other zero-count categories",
       "unknown": "Unknown",
       "journalExpired": "The trace journal has expired. Imported Trace navigation and the ID export are unavailable.",
       "expiredAt": "Expired at",

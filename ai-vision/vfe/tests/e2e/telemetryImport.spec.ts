@@ -178,6 +178,40 @@ test("a returning Admin lists and opens an existing import without checking read
   expect(native).toEqual([])
 })
 
+test("history and job detail show the disabled target Agent's name", async ({
+  page,
+}) => {
+  const { controls } = await fixture(page, { state: "ready" })
+  const disabledTarget = {
+    uuid: "disabled-checkout-agent",
+    name: "Archived Checkout Agent",
+    agent_product: "Codex",
+  }
+  controls.detail = {
+    target_agent_uuid: disabledTarget.uuid,
+    target_agent_product: disabledTarget.agent_product,
+  }
+  await page.route(`**/api/v2/spaces/${spaceId}/agents`, (route) =>
+    ok(route, {
+      agents: [
+        { uuid: agentUuid, name: "Active Codex Agent", agent_product: "Codex" },
+      ],
+      agent_types: [],
+      disabled_agents: [disabledTarget],
+    })
+  )
+  await page.goto(wizard)
+  await importTab(page, "flow.history").click()
+  const row = page.getByRole("row").filter({ has: inspectJob(page) })
+  await expect(
+    row.getByText(disabledTarget.name, { exact: true })
+  ).toBeVisible()
+  await inspectJob(page).click()
+  await expect(
+    page.getByRole("heading", { name: /Archived Checkout Agent/ })
+  ).toBeVisible()
+})
+
 for (const { title, role, personal } of [
   { title: "Space Admin", role: 1, personal: false },
   { title: "Personal Space owner", role: 1, personal: true },
@@ -792,15 +826,38 @@ test("partial results separate source completeness, verification and their compa
     page.getByText(t("report.partial", locale), { exact: true })
   ).toBeVisible()
   await importSummary(page, "report.breakdowns", locale).click()
-  await expect(
-    page.getByRole("heading", {
-      name: t("results.deliveryTitle", locale),
+  for (const { kind, visible, folded, count } of [
+    {
+      kind: "delivery",
+      visible: "source_failed",
+      folded: "rejected",
+      count: 10,
+    },
+    {
+      kind: "completeness",
+      visible: "missing_parent",
+      folded: "possibly_truncated",
+      count: 4,
+    },
+  ]) {
+    const region = page.getByRole("region", {
+      name: t(`results.${kind}Title`, locale),
       exact: true,
     })
-  ).toBeVisible()
-  await expect(
-    page.getByText(t("results.completenessTitle", locale), { exact: true })
-  ).toBeVisible()
+    const metric = (key: string) =>
+      region.getByText(t(`results.${kind}.${key}`, locale), { exact: true })
+    await expect(metric(visible)).toBeVisible()
+    await expect(metric(folded)).toBeHidden()
+    const summary = region.locator("summary")
+    await expect(summary).toHaveText(
+      t("results.zeroCount_other", locale).replace("{{count}}", String(count))
+    )
+    await summary.focus()
+    await summary.press("Enter")
+    await expect(metric(folded)).toBeVisible()
+    await summary.press("Space")
+    await expect(metric(folded)).toBeHidden()
+  }
   await importSummary(page, "report.verifiedTotals", locale).click()
   await importSummary(page, "report.leftBehind", locale).click()
   await expectMetric(page, t("report.usage.input", locale), "0")

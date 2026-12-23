@@ -166,7 +166,12 @@ export interface V2AgentType {
 export interface V2SpaceAgentsResponse {
   agents: V2Agent[]
   agent_types: V2AgentType[]
-  disabled_agents?: { uuid: string; agent_product: string }[]
+  disabled_agents?: {
+    uuid: string
+    agent_product: string
+    name?: string
+    custom_name?: string | null
+  }[]
 }
 
 export async function getSpaceAgents(
