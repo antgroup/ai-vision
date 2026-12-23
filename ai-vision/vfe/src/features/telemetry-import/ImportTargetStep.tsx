@@ -271,7 +271,7 @@ export function ImportTargetStep({
               <SelectContent>
                 {agents.map((a) => (
                   <SelectItem key={a.uuid} value={a.uuid}>
-                    {a.name || a.agent_product}
+                    {a.custom_name?.trim() || a.name?.trim() || a.agent_product}
                     {a.status === 2
                       ? " · " + t("telemetryImport.target.pending")
                       : ""}

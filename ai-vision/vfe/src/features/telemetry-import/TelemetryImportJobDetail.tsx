@@ -60,6 +60,7 @@ import type {
   ImportReadiness,
   ImportStage,
   PreflightResult,
+  ResolveImportTarget,
 } from "./types"
 
 const jobActions = {
@@ -330,7 +331,7 @@ export function TelemetryImportJobDetail({
   spaceId,
   jobUuid,
   readiness,
-  agentName,
+  resolveTarget,
   initialError,
   onEditScope,
   renderResults,
@@ -338,7 +339,7 @@ export function TelemetryImportJobDetail({
   spaceId: string
   jobUuid: string
   readiness?: ImportReadiness
-  agentName: (uuid: string, fallbackProduct?: string) => string
+  resolveTarget: ResolveImportTarget
   initialError?: unknown
   onEditScope?: () => void
   renderResults?: (job: ImportJobDetail) => ReactNode
@@ -573,7 +574,7 @@ export function TelemetryImportJobDetail({
     </div>
   )
   const mismatches = job.counters.consecutive_verify_mismatches
-  const target = agentName(job.target_agent_uuid, job.target_agent_product)
+  const target = resolveTarget(job.target_agent_uuid, job.target_agent_product)
   const project = job.source_project_name || job.source_project_id
   const start = new Date(job.window_from)
   const end = new Date(job.window_to)
@@ -619,7 +620,19 @@ export function TelemetryImportJobDetail({
                 <span className="sr-only">
                   {t("telemetryImport.target.agent")}
                 </span>
-                <span className="min-w-0 wrap-anywhere">{target}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate" title={target.name}>
+                    {target.name}
+                  </span>
+                  {target.disabled && (
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 text-muted-foreground"
+                    >
+                      {t("telemetryImport.target.disabled")}
+                    </Badge>
+                  )}
+                </span>
               </h2>
               <ImportJobBadge state={job.state} />
             </div>

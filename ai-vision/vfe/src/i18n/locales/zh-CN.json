@@ -7852,6 +7852,7 @@
       "agent": "目标 Agent",
       "selectAgent": "请选择 Agent",
       "pending": "待接入",
+      "disabled": "已停用",
       "findCutover": "查找近期最早的实时 Trace",
       "searching": "正在查找实时 Trace…",
       "lookupScope": "查询此 Agent 最近 {{count}} 天的原生 Trace，找到可确认的实时 Trace 后建议切换时间。",

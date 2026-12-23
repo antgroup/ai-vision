@@ -7865,6 +7865,7 @@
       "agent": "Target Agent",
       "selectAgent": "Choose an Agent",
       "pending": "Pending setup",
+      "disabled": "Disabled",
       "findCutover": "Find earliest recent live trace",
       "searching": "Looking for live traces…",
       "lookupScope": "Searches the last {{count}} days of native traces for this Agent and suggests a cutover time if one can be verified.",

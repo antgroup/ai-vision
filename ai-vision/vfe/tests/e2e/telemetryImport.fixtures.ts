@@ -188,6 +188,9 @@ async function fixture(
     blocked: false,
     detail: {} as Partial<ImportJobDetail>,
     listSnapshot: undefined as ImportJobSummary | undefined,
+    eligibleAgents: [
+      { uuid: agentUuid, name: "Codex", agent_product: agent, status: 1 },
+    ] as NonNullable<ImportReadiness["eligible_agents"]>,
     sessionFilter: mappedSession,
     sessionMatches: [failing] as VerifiedTrace[],
     connectionError: undefined as { status: number; key: string } | undefined,
@@ -228,9 +231,7 @@ async function fixture(
         is_default: true,
       },
     ],
-    eligible_agents: [
-      { uuid: agentUuid, name: "Codex", agent_product: agent, status: 1 },
-    ],
+    eligible_agents: controls.eligibleAgents,
   })
   function job(): ImportJobDetail {
     const hasVerified =

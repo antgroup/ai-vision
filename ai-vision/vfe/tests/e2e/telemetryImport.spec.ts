@@ -178,39 +178,182 @@ test("a returning Admin lists and opens an existing import without checking read
   expect(native).toEqual([])
 })
 
-test("history and job detail show the disabled target Agent's name", async ({
-  page,
-}) => {
-  const { controls } = await fixture(page, { state: "ready" })
-  const disabledTarget = {
-    uuid: "disabled-checkout-agent",
-    name: "Archived Checkout Agent",
-    agent_product: "Codex",
-  }
-  controls.detail = {
-    target_agent_uuid: disabledTarget.uuid,
-    target_agent_product: disabledTarget.agent_product,
-  }
-  await page.route(`**/api/v2/spaces/${spaceId}/agents`, (route) =>
-    ok(route, {
-      agents: [
-        { uuid: agentUuid, name: "Active Codex Agent", agent_product: "Codex" },
-      ],
-      agent_types: [],
-      disabled_agents: [disabledTarget],
+for (const { locale, dark } of [
+  { locale: "en-US", dark: false },
+  { locale: "zh-CN", dark: true },
+  { locale: "ja-JP", dark: true },
+] as const) {
+  test(`${locale} displays custom, disabled, and historical Agent labels`, async ({
+    page,
+  }) => {
+    const { controls, job } = await fixture(page, {
+      state: "ready",
+      locale,
+      dark,
     })
-  )
-  await page.goto(wizard)
-  await importTab(page, "flow.history").click()
-  const row = page.getByRole("row").filter({ has: inspectJob(page) })
-  await expect(
-    row.getByText(disabledTarget.name, { exact: true })
-  ).toBeVisible()
-  await inspectJob(page).click()
-  await expect(
-    page.getByRole("heading", { name: /Archived Checkout Agent/ })
-  ).toBeVisible()
-})
+    const active = {
+      ...controls.eligibleAgents[0],
+      custom_name: "Checkout Production",
+    }
+    controls.eligibleAgents = [
+      active,
+      {
+        ...active,
+        uuid: "pending-checkout",
+        custom_name: "Checkout Sandbox",
+        status: 2,
+      },
+    ]
+    const disabledTargets = [
+      { uuid: "disabled-claude", agent_product: "ANT_CLAUDE_CODE" },
+      {
+        uuid: "disabled-checkout",
+        agent_product: "Codex",
+        custom_name:
+          "Checkout Agent for archived payment authorization and order reconciliation across multiple regional environments",
+      },
+    ]
+    await page.route(`**/api/v2/spaces/${spaceId}/agents`, (route) =>
+      ok(route, {
+        agents: [active],
+        agent_types: [],
+        disabled_agents: disabledTargets,
+      })
+    )
+    const targets = [
+      {
+        uuid: "disabled-claude",
+        project: "Legacy checkout",
+        product: "ANT_CLAUDE_CODE",
+        name: "Claude Code",
+        disabled: true,
+      },
+      {
+        uuid: "deleted-claude",
+        project: "Older checkout",
+        product: "ANT_CLAUDE_CODE",
+        name: "Claude Code",
+        disabled: false,
+      },
+      {
+        uuid: active.uuid,
+        project: "Current checkout",
+        product: active.agent_product,
+        name: active.custom_name,
+        disabled: false,
+      },
+      {
+        uuid: "disabled-checkout",
+        project: "Archived payments",
+        product: "Codex",
+        name: disabledTargets[1].custom_name!,
+        disabled: true,
+      },
+    ]
+    const jobs = targets.map((target, index) => ({
+      ...job(),
+      uuid: `agent-label-${index}`,
+      source_project_name: target.project,
+      target_agent_uuid: target.uuid,
+      target_agent_product: target.product,
+    }))
+    await page.route(`**${importApi}?*`, (route) =>
+      ok(route, { items: jobs, total: jobs.length })
+    )
+    await page.route(`**${importApi}/agent-label-*`, (route) =>
+      ok(
+        route,
+        jobs.find((entry) =>
+          new URL(route.request().url()).pathname.endsWith(`/${entry.uuid}`)
+        )
+      )
+    )
+
+    const theme = dark ? /\bdark\b/ : /\blight\b/
+    const screenshotSuffix = `${locale}-${dark ? "dark" : "light"}`
+    const badgeName = t("target.disabled", locale)
+    const history = importButton(page, "flow.history", locale)
+    const inspect = (name: string) =>
+      page.getByRole("button", {
+        name: t("jobs.inspectProject", locale).replace("{{project}}", name),
+        exact: true,
+      })
+    const targetHeading = (name: string) =>
+      page.getByRole("heading", { level: 2 }).filter({ hasText: name })
+    const badge = (section: Locator) =>
+      section.getByText(badgeName, { exact: true })
+
+    await page.goto(wizard)
+    await expect(page.locator("html")).toHaveClass(theme)
+    await importButton(page, "flow.checkEnv", locale).click()
+    await importButton(page, "connect.test", locale).click()
+    await importButton(page, "flow.next", locale).click()
+    const selector = page.getByRole("combobox", {
+      name: t("target.agent", locale),
+      exact: true,
+    })
+    await selector.click()
+    const customOption = page.getByRole("option", {
+      name: active.custom_name,
+      exact: true,
+    })
+    await expect(customOption).toBeVisible()
+    await expect(
+      page.getByRole("option", {
+        name: `Checkout Sandbox · ${t("target.pending", locale)}`,
+        exact: true,
+      })
+    ).toBeVisible()
+    if (locale !== "ja-JP")
+      await capture(page, `agent-labels-step-2-${screenshotSuffix}`)
+    await customOption.click()
+    await expect(selector).toHaveText(active.custom_name)
+
+    await importTab(page, "flow.history", locale).click()
+    for (const target of targets) {
+      const row = page.getByRole("row").filter({ has: inspect(target.project) })
+      await expect(row.getByText(target.name, { exact: true })).toBeVisible()
+      await expect(badge(row)).toHaveCount(target.disabled ? 1 : 0)
+    }
+    if (locale !== "ja-JP")
+      await capture(page, `agent-labels-history-${screenshotSuffix}`)
+
+    for (const target of targets.slice(0, 3)) {
+      await inspect(target.project).click()
+      const heading = targetHeading(target.project)
+      await expect(
+        heading.getByText(target.name, { exact: true })
+      ).toBeVisible()
+      await expect(badge(heading)).toHaveCount(target.disabled ? 1 : 0)
+      if (target.uuid === "disabled-claude" && locale !== "ja-JP")
+        await capture(page, `agent-labels-detail-${screenshotSuffix}`)
+      await history.click()
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const archived = inspect("Archived payments")
+    const expectLabelFits = async (section: Locator) => {
+      await expect(badge(section)).toBeVisible()
+      expect(
+        await badge(section).evaluate((element) => {
+          const { left, right } = element.getBoundingClientRect()
+          const parent = element.parentElement!
+          const bounds = parent.getBoundingClientRect()
+          const name = element.previousElementSibling!
+          return (
+            name.scrollWidth > name.clientWidth &&
+            element.scrollWidth <= element.clientWidth &&
+            left >= bounds.left &&
+            right <= bounds.right
+          )
+        })
+      ).toBe(true)
+    }
+    await expectLabelFits(archived)
+    await archived.click()
+    await expectLabelFits(targetHeading("Archived payments"))
+  })
+}
 
 for (const { title, role, personal } of [
   { title: "Space Admin", role: 1, personal: false },
