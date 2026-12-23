@@ -73,19 +73,18 @@
     "bind": "検証して保存"
   },
   "loongsuite": {
+    "javaLibrary": "JDK 17 と Maven を用意し、空のディレクトリにファイルを保存してください。LoongSuite Java でワークフローとツール呼び出しを手動計測し、42 を出力します。既存の SDK は再初期化せずに再利用してください。",
+    "jsPlugin": "SDK ではなくアプリ用のプラグインです。ローカルで otelcol-contrib を起動し、別の端末でインストールしてください。Claude Code はローカルフックを変更します。OpenClaw は既存ファイルに設定を追加してください。会話内容がローカルで読み取られる可能性があります。重複計測は先に無効にしてください。",
     "offline": "専用 Python 環境で Hugging Face のキャッシュに sentence-transformers/all-MiniLM-L6-v2、BAAI/bge-small-en-v1.5、TinyLlama/TinyLlama-1.1B-Chat-v1.0 を用意してください。オフライン検索と BGE 類似度での再ランキング後、2 つのエージェントが価格 42 を抽出・復唱します。",
-    "manualExample": "ツール呼び出しを手動計測し、42 を返します。自動計測ではありません。Java は JDK 17、Maven と同じディレクトリの Java Agent 1.28.0、TypeScript は Node.js 22 以上が必要です。",
     "workflow": "自動計測ではなく手動計測です。2 つのルールベースの役割でメモリの読み書き、単語頻度ベクトル検索、再ランキング、プロセス内 MCP 呼び出し、価格抽出スキルを実行します。期待値は 42 です。既存プロジェクトでは各処理に Span を追加してください。既定では本文を送信しないため、AgentLens は回答の品質を判断できません。",
     "category": "接続タイプ",
     "framework": "AI フレームワーク",
     "agentSdk": "Agent SDK",
     "modelSdk": "モデル SDK",
     "tools": "ツールプロトコル",
-    "manual": "既存プロジェクト向けの汎用 OpenTelemetry 経路です。LoongSuite の自動計装ではありません。起動ファイルを変更し、標準の追跡機能または手動でモデルとツールのスパンを追加してください。エクスポーターの重複登録は避けてください。",
     "scope": "例は AgentScope 1.0.21 と MCP 1.x 用で、AgentScope 2.x には対応していません。既存プロジェクトでは greenlet と tqdm を確認してください。",
-    "unavailable": "LoongSuite のリリース版は未確認です。Langfuse SDK の設定を参照してください。",
     "description": "LangChain、LangGraph、Eino や Agent SDK のトレースを OTLP で送信します。",
-    "pending": "未検証です。Langfuse SDK をインストールせずに Langfuse 互換プロジェクトを使います。テスト後に新しいトレースでモデル呼び出し、ツール、使用量を確認してください。",
+    "supportIntro": "開発言語、連携タイプ、フレームワークまたは SDK を選択すると、設定手順が表示されます。",
     "existing": "既存プロジェクトで実行します。app.py を実際のエントリーポイントに置き換え、重複する計装を無効化してください。",
     "source": "実験的なソース版です。他の GenAI プラグインと分けて仮想環境を作成してください。例はローカルの SDK スパンのみを生成するため、モデルのキーは設定しないでください。",
     "example": "空のディレクトリに指定のファイル名で保存してください。Python では新しい仮想環境を使います。実際のモデルを呼び出さずに収集を確認します。"

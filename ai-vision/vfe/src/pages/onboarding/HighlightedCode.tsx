@@ -6,12 +6,14 @@ import { shell } from "@codemirror/legacy-modes/mode/shell"
 import { go } from "@codemirror/legacy-modes/mode/go"
 import { java } from "@codemirror/legacy-modes/mode/clike"
 import { xml } from "@codemirror/legacy-modes/mode/xml"
+import { yaml } from "@codemirror/legacy-modes/mode/yaml"
 import { classHighlighter, highlightTree } from "@lezer/highlight"
 
 export type CodeLanguage = keyof typeof parsers
 
 const shellParser = StreamLanguage.define(shell).parser
 const parsers = {
+  yaml: StreamLanguage.define(yaml).parser,
   java: StreamLanguage.define(java).parser,
   xml: StreamLanguage.define(xml).parser,
   python: pythonLanguage.parser,

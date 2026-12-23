@@ -13,11 +13,11 @@ model = FakeListChatModel(responses=["2"])
 export type Guide = {
   id: string
   name: string
-  language: "Python" | "Go" | "Java" | "TypeScript"
+  language: "Python" | "Go"
   category: "framework" | "agentSdk" | "modelSdk" | "tools"
   dependency: string
   example?: string
-  mode?: "manual" | "unavailable"
+  mode?: "unavailable"
 }
 
 const examples = [
@@ -108,55 +108,6 @@ agent = Agent(name="example", model="gemini-2.5-flash", before_model_callback=re
 asyncio.run(InMemoryRunner(agent=agent).run_debug("hello"))` },
 ]
 
-const toolExample = `import { trace, SpanStatusCode } from "@opentelemetry/api"
-import { tool } from "@langchain/core/tools"
-import { z } from "zod"
-
-const tracer = trace.getTracer("calculator")
-function observed<T>(operation: string, name: string, run: () => Promise<T>) {
-  return tracer.startActiveSpan(operation + " " + name, async span => {
-    span.setAttribute("gen_ai.operation.name", operation)
-    if (operation === "execute_tool") span.setAttribute("gen_ai.tool.name", name)
-    try { return await run() }
-    catch (error) { span.setStatus({ code: SpanStatusCode.ERROR }); throw error }
-    finally { span.end() }
-  })
-}
-const double = tool(({ value }) => observed("execute_tool", "double", async () => value * 2), {
-  name: "double", description: "Double an integer", schema: z.object({ value: z.number() })
-})
-`
-
-const manualExamples: Record<string, string> = {
-  "langchain-js": toolExample + `observed("chain", "calculator", () => double.invoke({ value: 21 })).then(console.log)`,
-  "langgraph-js": toolExample + `import { Annotation, StateGraph, START, END } from "@langchain/langgraph"
-const state = Annotation.Root({ value: Annotation<number>() })
-const graph = new StateGraph(state)
-  .addNode("calculate", async ({ value }) => ({ value: Number(await double.invoke({ value })) }))
-  .addEdge(START, "calculate").addEdge("calculate", END).compile()
-observed("invoke_workflow", "calculator", () => graph.invoke({ value: 21 })).then(console.log)`,
-  "spring-ai": `import io.opentelemetry.api.GlobalOpenTelemetry;
-import io.opentelemetry.api.trace.StatusCode;
-import org.springframework.ai.tool.function.FunctionToolCallback;
-
-public class App {
-    public record Input(int value) {}
-    public static void main(String[] args) {
-        var tool = FunctionToolCallback.builder("double", (Input input) -> input.value() * 2)
-            .description("Double an integer").inputType(Input.class).build();
-        var span = GlobalOpenTelemetry.getTracer("calculator").spanBuilder("execute_tool double")
-            .setAttribute("gen_ai.operation.name", "execute_tool")
-            .setAttribute("gen_ai.tool.name", "double").startSpan();
-        try (var scope = span.makeCurrent()) {
-            System.out.println(tool.call("{\\"value\\":21}"));
-        } catch (RuntimeException error) {
-            span.setStatus(StatusCode.ERROR);
-            throw error;
-        } finally { span.end(); }
-    }
-}`,
-}
-
 const goOpenAI = `package main
 
 import (
@@ -193,17 +144,8 @@ func main() {
     time.Sleep(6 * time.Second)
 }`
 
-export const springPom = `<project xmlns="http://maven.apache.org/POM/4.0.0">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>example</groupId><artifactId>calculator</artifactId><version>1</version>
-  <dependencies>
-    <dependency><groupId>org.springframework.ai</groupId><artifactId>spring-ai-model</artifactId><version>1.1.0</version></dependency>
-    <dependency><groupId>io.opentelemetry</groupId><artifactId>opentelemetry-api</artifactId><version>1.28.0</version></dependency>
-  </dependencies>
-</project>`
-
 function group(language: Guide["language"], category: Guide["category"], entries: [string, string, string, Guide["mode"]?][]): Guide[] {
-  return entries.map(([id, name, dependency, mode]) => ({ id, name, dependency, language, category, mode, example: manualExamples[id] }))
+  return entries.map(([id, name, dependency, mode]) => ({ id, name, dependency, language, category, mode }))
 }
 
 const mcpWorkflow = `import asyncio
@@ -328,19 +270,9 @@ asyncio.run(agent(Msg("user", "hello", "user")))`,
   ]),
   ...group("Go", "tools", [["mcp-go", "MCP Go SDK", "github.com/modelcontextprotocol/go-sdk ≥ v0.7.0"]]),
   { id: "go-openai", name: "go-openai", language: "Go", category: "modelSdk", dependency: "github.com/sashabaranov/go-openai@v1.41.2", example: goOpenAI },
-  ...group("Java", "framework", [
-    ["agentscope-java", "AgentScope Java", "AgentScope", "manual"],
-    ["spring-ai", "Spring AI", "spring-ai-model", "manual"],
-    ["spring-ai-alibaba", "Spring AI Alibaba", "Spring AI Alibaba", "manual"],
-  ]),
-  ...group("Java", "modelSdk", [["openai-java", "OpenAI Java SDK", "OpenAI", "manual"]]),
-  ...group("Java", "tools", [["mcp-java", "MCP Java SDK", "MCP", "manual"]]),
-  ...group("TypeScript", "framework", [["langchain-js", "LangChain", "@langchain/core", "manual"], ["langgraph-js", "LangGraph", "@langchain/langgraph", "manual"]]),
-  ...group("TypeScript", "agentSdk", [["claude-js", "Claude Agent SDK", "@anthropic-ai/claude-agent-sdk", "manual"], ["openai-agents-js", "OpenAI Agents SDK", "@openai/agents", "manual"], ["vercel-ai", "Vercel AI SDK", "ai", "manual"]]),
-  ...group("TypeScript", "modelSdk", [["openai-js", "OpenAI", "openai", "manual"]]),
 ]
 
-export function environment(origin: string, uuid: string, key: string | null, language: Guide["language"] = "Python") {
+export function environment(origin: string, uuid: string, key: string | null, language: Guide["language"] | "Java" = "Python") {
   const basic = key ? `Basic ${btoa(`${uuid}:${key}`)}` : "Basic <project-credential>"
   const auth = language === "Java" ? basic : encodeURIComponent(basic)
   return [
@@ -357,13 +289,6 @@ export function environment(origin: string, uuid: string, key: string | null, la
 export function install(guide: Guide, complete = false) {
   if (guide.mode === "unavailable") return null
   if (complete && !guide.example) return null
-  if (guide.language === "Java" && complete) return `mvn dependency:copy-dependencies && java -javaagent:./opentelemetry-javaagent.jar -cp 'target/dependency/*' App.java`
-  if (guide.language === "Java") return 'java -javaagent:./opentelemetry-javaagent.jar -jar app.jar'
-  if (guide.language === "TypeScript" && complete) {
-    const graph = guide.id === "langgraph-js" ? " @langchain/langgraph@1.1.2" : ""
-    return `npm install @langchain/core@1.5.6${graph} zod@4 tsx@4 @opentelemetry/api@1.9.0 @opentelemetry/sdk-node@0.57.2 @opentelemetry/exporter-trace-otlp-proto@0.57.2 && node --require ./telemetry.cjs --import tsx app.ts`
-  }
-  if (guide.language === "TypeScript") return `npm install @opentelemetry/api@1.9.0 @opentelemetry/sdk-node@0.57.2 @opentelemetry/exporter-trace-otlp-proto@0.57.2 && node --require ./telemetry.cjs dist/app.js`
   if (guide.language === "Go") {
     const build = "otel go build -o ./instrumented-app . && ./instrumented-app"
     return complete ? `go mod init example.org/tracecheck && go get ${guide.dependency} && ${build}` : build
@@ -381,9 +306,3 @@ export function install(guide: Guide, complete = false) {
   }
   return `python -m pip install ${complete ? guide.dependency + " " : ""}loongsuite-distro==0.9.0 opentelemetry-exporter-otlp-proto-http==1.45.2 ${packages.join(" ")} && loongsuite-instrument python app.py`
 }
-
-export const nodeBootstrap = `const { NodeSDK } = require("@opentelemetry/sdk-node")
-const { OTLPTraceExporter } = require("@opentelemetry/exporter-trace-otlp-proto")
-const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })
-sdk.start()
-process.once("beforeExit", () => sdk.shutdown().catch(console.error))`

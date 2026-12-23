@@ -1,16 +1,17 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Link, useNavigate } from "react-router-dom"
+import { useNavigate } from "react-router-dom"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { OnboardingPageTemplate, type OnboardingCodeBlock } from "./onboarding/OnboardingPageTemplate"
 import { useOnboardingCopy, useOnboardingProjects, useOnboardingDetection, useProjectOnboardingCredential } from "./onboarding/useOnboarding"
-import { environment, guides, install, nodeBootstrap, springPom } from "./onboarding/loongsuite"
+import { environment, guides as catalog, install } from "./onboarding/loongsuite"
+import { collectorConfig, javaApp, javaPom, jsPlugins, openClawConfig, pluginSetup, type Plugin } from "./onboarding/loongsuiteNative"
+
+const guides = catalog.filter(guide => guide.mode !== "unavailable")
 
 const exampleFiles = {
   Python: { label: "app.py", language: "python" },
   Go: { label: "main.go", language: "go" },
-  Java: { label: "App.java", language: "java" },
-  TypeScript: { label: "app.ts", language: "typescript" },
 } as const
 
 const projectOptions = { product: "langfuse", queryKeyPrefix: "loongsuite-onboarding" }
@@ -26,36 +27,52 @@ export function LoongSuiteOnboardingPage() {
   const { copiedLabel, copyErrorLabel, copy } = useOnboardingCopy()
   const clipboard = { copiedLabel, copyErrorLabel, onCopy: copy }
   const [complete, setComplete] = useState(true)
-  const go = guide.language === "Go"
-  const languages = [...new Set(guides.map(item => item.language))]
-  const byLanguage = guides.filter(item => item.language === guide.language)
+  const [language, setLanguage] = useState<string>(guide.language)
+  const [plugin, setPlugin] = useState<Plugin>(jsPlugins[0])
+  const java = language === "Java"
+  const js = language === "TypeScript"
+  const go = language === "Go"
+  const languages = ["Python", "Go", "Java", "TypeScript"]
+  const byLanguage = guides.filter(item => item.language === language)
   const categories = [...new Set(byLanguage.map(item => item.category))]
   const visible = byLanguage.filter(item => item.category === guide.category)
   const command = install(guide, complete && !!guide.example)
   const blocks: OnboardingCodeBlock[] = []
-  if (uuid && command) {
+  if (uuid && js) {
+    const auth = credential.key ? `Basic ${btoa(`${uuid}:${credential.key}`)}` : "Basic <project-credential>"
+    blocks.push(
+      { ...clipboard, label: "collector.yaml", language: "yaml", value: collectorConfig(window.location.origin) },
+      { ...clipboard, label: "otelcol-contrib", language: "shell", credential,
+        description: !credential.key && t("agentAccess.projectCredentialHint"),
+        value: `AIV_PROJECT_AUTH='${auth}' otelcol-contrib --config=collector.yaml` },
+      { ...clipboard, label: plugin, language: "shell", value: pluginSetup(plugin) },
+    )
+    if (plugin === "OpenClaw") {
+      blocks.push({ ...clipboard, label: "~/.openclaw/openclaw.json", language: "typescript", value: openClawConfig },
+        { ...clipboard, label: "OpenClaw Gateway", language: "shell", value: "openclaw gateway restart" })
+    } else {
+      blocks.push({ ...clipboard, label: "Claude Code · OTLP", language: "shell", value: "export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:14318\nclaude" })
+    }
+  } else if (uuid && command) {
     blocks.push({
       ...clipboard,
       label: t("langfuseOnboarding.environmentLabel"),
       language: "shell",
-      value: environment(window.location.origin, uuid, credential.key, guide.language),
+      value: environment(window.location.origin, uuid, credential.key, java ? "Java" : guide.language),
       credential,
       description: !credential.key && t("agentAccess.projectCredentialHint"),
     })
-    if (complete && guide.example) {
-      if (guide.language === "Java") {
-        blocks.push({ ...clipboard, label: "pom.xml", language: "xml", value: springPom })
-      }
+    if (java) {
+      blocks.push({ ...clipboard, label: "pom.xml", language: "xml", value: javaPom },
+        { ...clipboard, label: "App.java", language: "java", value: javaApp })
+    } else if (complete && guide.example) {
       blocks.push({ ...clipboard, ...exampleFiles[guide.language], value: guide.example, description: t(guide.id === "local-agents" ? "loongsuite.offline" : "loongsuite.example") })
-    }
-    if (guide.language === "TypeScript") {
-      blocks.push({ ...clipboard, label: "telemetry.cjs", language: "typescript", value: nodeBootstrap })
     }
     blocks.push({
       ...clipboard,
-      label: guide.name,
+      label: java ? "LoongSuite Java" : guide.name,
       language: "shell",
-      value: command,
+      value: java ? "mvn dependency:copy-dependencies && java -cp 'target/dependency/*' App.java" : command,
     })
   }
   return <OnboardingPageTemplate
@@ -63,17 +80,19 @@ export function LoongSuiteOnboardingPage() {
     description={t("loongsuite.description")}
     backLabel={t("langfuseOnboarding.backToAccess")}
     onBack={() => navigate("/access?tab=market")}
-    status={{
-      label: !uuid ? t("langfuseOnboarding.selectProject") : detection.isError ? t("langfuseOnboarding.statusError") : detection.hasTraces ? t("langfuseOnboarding.statusConnected", {count: detection.traceCount}) : t("langfuseOnboarding.statusListening"),
+    status={uuid ? {
+      label: detection.isError ? t("langfuseOnboarding.statusError") : detection.hasTraces ? t("langfuseOnboarding.statusConnected", {count: detection.traceCount}) : t("langfuseOnboarding.statusListening"),
       refreshLabel: t("langfuseOnboarding.refresh"),
       onRefresh: detection.refresh,
       isRefreshing: detection.isRefreshing,
       isError: detection.isError,
-    }}
+    } : undefined}
     supportTitle={t("relayOnboarding.supportMatrixTitle")}
-    supportIntro={t("loongsuite.pending")}
+    supportIntro={t("loongsuite.supportIntro")}
     supportControls={<div className="mt-4 space-y-2">
-      <Tabs value={guide.language} onValueChange={language => {
+      <Tabs value={language} onValueChange={language => {
+        setLanguage(language)
+        if (language === "Java" || language === "TypeScript") return
         const matches = guides.filter(item => item.language === language)
         select(matches.find(item => item.category === guide.category) ?? matches[0])
       }}>
@@ -81,20 +100,13 @@ export function LoongSuiteOnboardingPage() {
           {languages.map(language => <TabsTrigger key={language} value={language}>{language}</TabsTrigger>)}
         </TabsList>
       </Tabs>
-      <Tabs value={guide.category} onValueChange={category => select(byLanguage.find(item => item.category === category) ?? guide)}>
+      {!java && !js && <Tabs value={guide.category} onValueChange={category => select(byLanguage.find(item => item.category === category) ?? guide)}>
         <TabsList className="h-auto flex-wrap" aria-label={t("loongsuite.category")}>
           {categories.map(category => <TabsTrigger key={category} value={category}>{t(`loongsuite.${category}`)}</TabsTrigger>)}
         </TabsList>
-      </Tabs>
+      </Tabs>}
     </div>}
-    supportOptions={visible.map(item => ({id: item.id, label: item.name, active: item.id === guide.id, onClick: () => select(item)}))}
-    supportHelp={<div className="space-y-1">
-      <p>{guide.dependency}</p>
-      {guide.mode === "manual" && <p>{t(complete && guide.example ? "loongsuite.manualExample" : "loongsuite.manual")}</p>}
-      {guide.id === "agentscope" && <p>{t("loongsuite.scope")}</p>}
-      {guide.id === "mcp-workflow" && <p>{t("loongsuite.workflow")}</p>}
-      {!command && <Link className="underline" to="/access/langfuse-onboarding">{t("loongsuite.unavailable")}</Link>}
-    </div>}
+    supportOptions={java || js ? (java ? [] : jsPlugins.map(name => ({ id: name, label: name, active: plugin === name, onClick: () => setPlugin(name) }))) : visible.map(item => ({id: item.id, label: item.name, active: item.id === guide.id, onClick: () => select(item)}))}
     project={{
       product: projectOptions.product,
       projects: projects.projects,
@@ -107,24 +119,24 @@ export function LoongSuiteOnboardingPage() {
       name: projects.applicationName,
       onNameChange: projects.setApplicationName,
       createLabel: t("langfuseOnboarding.createApplication"),
-      canCreateProject: projects.canCreateProject && !!command,
+      canCreateProject: projects.canCreateProject,
       isCreating: projects.isCreatingApplication,
       onCreate: () => projects.createApplication(),
       createError: projects.createApplicationFailed && t("langfuseOnboarding.createApplicationFailed"),
     }}
-    setupHelp={<div className="space-y-2">
+    setupHelp={uuid && (java || js ? <p>{t(java ? "loongsuite.javaLibrary" : "loongsuite.jsPlugin")}</p> : <div className="space-y-2">
       {guide.example && <Tabs value={complete ? "complete" : "existing"} onValueChange={value => setComplete(value === "complete")}>
         <TabsList>
           <TabsTrigger value="complete">{t("frameworkOnboarding.completeExample")}</TabsTrigger>
           <TabsTrigger value="existing">{t("frameworkOnboarding.existingCode")}</TabsTrigger>
         </TabsList>
       </Tabs>}
+      {guide.id === "agentscope" && <p>{t("loongsuite.scope")}</p>}
+      {guide.id === "mcp-workflow" && <p>{t("loongsuite.workflow")}</p>}
       {go && <a className="underline" href="https://github.com/alibaba/loongsuite-go/releases/tag/v1.15.0">LoongSuite Go · otel v1.15.0</a>}
       {guide.language === "Python" && (!complete || !guide.example) && <p>{t("loongsuite.existing")}</p>}
-      {guide.language === "Java" && <a className="underline" href="https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases">opentelemetry-javaagent.jar</a>}
       {guide.id === "openai-agents" && <p>{t("loongsuite.source")}</p>}
-    </div>}
+    </div>)}
     codeBlocks={blocks}
-    codeBlocksEmpty={command ? t("langfuseOnboarding.selectProject") : t("loongsuite.unavailable")}
   />
 }

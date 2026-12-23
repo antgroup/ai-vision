@@ -107,7 +107,7 @@ type OnboardingTemplateProps = {
   description: ReactNode
   backLabel: ReactNode
   onBack: () => void
-  status: OnboardingStatus
+  status?: OnboardingStatus
   supportTitle: ReactNode
   supportIntro?: ReactNode
   supportControls?: ReactNode
@@ -136,6 +136,7 @@ function CodeBlock({
   const { t } = useTranslation()
   const copied = copiedLabel === label
   const languageLabel = {
+    yaml: "YAML",
     java: "Java",
     xml: "XML",
     python: "Python",
@@ -686,7 +687,7 @@ export function OnboardingPageTemplate({
             </p>
           ) : null}
 
-          <div className="mt-8 space-y-4 border-t pt-6">
+          {status && <div className="mt-8 space-y-4 border-t pt-6">
             {verification}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p
@@ -720,7 +721,7 @@ export function OnboardingPageTemplate({
                 ) : null}
               </div>
             </div>
-          </div>
+          </div>}
           {advanced && (
             <details className="mt-6 border-t pt-4">
               <summary className="cursor-pointer text-sm font-medium">

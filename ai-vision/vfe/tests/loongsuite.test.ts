@@ -1,6 +1,19 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { environment, guides, install, springPom } from "../src/pages/onboarding/loongsuite.ts"
+import { collectorConfig, openClawConfig, pluginSetup } from "../src/pages/onboarding/loongsuiteNative.ts"
+
+test("JS application plugins use a loopback receiver and leave project authorization to the collector", () => {
+  const entry = JSON.parse(openClawConfig).plugins.entries["opentelemetry-instrumentation-openclaw"]
+  const collector = collectorConfig("https://example.org")
+  assert.equal(entry.hooks.allowConversationAccess, false)
+  assert.equal(entry.config.headers, undefined)
+  assert.ok(collector.includes(`endpoint: ${new URL(entry.config.endpoint).host}`))
+  assert.ok(collector.includes("https://example.org/api/public/otel/v1/traces"))
+  assert.ok(collector.includes("${env:AIV_PROJECT_AUTH}"))
+  assert.match(pluginSetup("OpenClaw"), /openclaw plugins install/)
+  assert.doesNotMatch(pluginSetup("Claude Code"), /openclaw|AIV_PROJECT_AUTH/)
+})
+import { environment, guides, install } from "../src/pages/onboarding/loongsuite.ts"
 
 test("OTLP headers select only the requested project and use HTTP protobuf", () => {
   const first = environment("https://example.org", "one", "test-only")
@@ -29,7 +42,7 @@ test("only standalone examples initialize modules or pin SDK versions", () => {
     if (guide.example) {
       const command = install(guide, true)
       assert.ok(command)
-      assert.ok((guide.language === "Java" ? springPom : command).includes(guide.dependency))
+      assert.ok(command.includes(guide.dependency))
     }
     else assert.equal(install(guide, true), null)
     if (guide.mode === "unavailable") assert.equal(existing, null)
@@ -40,7 +53,7 @@ test("only standalone examples initialize modules or pin SDK versions", () => {
 
 test("each language uses its own runtime and model SDKs remain separate", () => {
   assert.equal(new Set(guides.map(item => item.id)).size, guides.length)
-  const runtime = {Python: /loongsuite-instrument python/, Go: /^otel go build/, Java: /^java -javaagent:/, TypeScript: /node --require/}
+  const runtime = {Python: /loongsuite-instrument python/, Go: /^otel go build/}
   for (const guide of guides) {
     const command = install(guide)
     if (command) assert.match(command, runtime[guide.language])
@@ -49,9 +62,9 @@ test("each language uses its own runtime and model SDKs remain separate", () => 
   assert.equal(guides.find(item => item.id === "openai-agents")?.category, "agentSdk")
 })
 
-test("Java agent 1.28 receives literal Basic headers while other exporters decode them", () => {
+test("LoongSuite Java receives literal Basic headers while other exporters decode them", () => {
   const basic = `Basic ${btoa("fixture:local-only")}`
-  for (const language of ["Python", "Go", "TypeScript", "Java"] as const) {
+  for (const language of ["Python", "Go", "Java"] as const) {
     const config = environment("https://example.org", "fixture", "local-only", language)
     const expected = language === "Java" ? basic : encodeURIComponent(basic)
     assert.ok(config.includes(`Authorization=${expected}'`))

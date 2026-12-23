@@ -73,19 +73,18 @@
     "bind": "验证并保存"
   },
   "loongsuite": {
+    "javaLibrary": "使用 JDK 17 和 Maven，在空目录中保存以下文件。示例通过 LoongSuite Java 手动记录工作流和工具调用，运行结果为 42。已有项目请复用现有 SDK，不要重复初始化。",
+    "jsPlugin": "这些插件用于应用，不适用于同名 SDK。先在本机启动 otelcol-contrib，再打开另一个终端安装插件。Claude Code 安装会修改本机钩子；OpenClaw 请合并配置，不要覆盖原文件。插件可能在本机读取会话内容，请先关闭重复采集。",
     "offline": "使用独立 Python 环境。请先在 Hugging Face 本地缓存中准备 sentence-transformers/all-MiniLM-L6-v2、BAAI/bge-small-en-v1.5 和 TinyLlama/TinyLlama-1.1B-Chat-v1.0。示例离线检索、按 BGE 相似度重排，由两个 Agent 依次提取和复述价格，预期为 42。",
-    "manualExample": "示例手动追踪框架工具调用，预期结果为 42，不代表自动插桩。Java 请准备 JDK 17、Maven 和同目录的 Java Agent 1.28.0；TypeScript 请使用 Node.js 22 或更高版本。",
     "workflow": "手动埋点，非自动采集。示例用两个规则角色完成记忆读写、词频向量检索、重排、进程内 MCP 调用和技能提取，预期输出 42。已有项目需按示例在实际操作处创建 Span。默认不上传正文，AgentLens 无法据此判断回答质量。",
     "category": "接入类型",
     "framework": "AI 框架",
     "agentSdk": "Agent SDK",
     "modelSdk": "模型 SDK",
     "tools": "工具协议",
-    "manual": "通用 OpenTelemetry 路径，不是 LoongSuite 自动插桩。仅适用于已有项目。请替换启动文件，使用框架原生追踪或手动创建模型和工具 Span，避免重复注册导出器。",
     "scope": "示例使用 AgentScope 1.0.21 和 MCP 1.x。已有项目请检查 greenlet 和 tqdm 依赖；此示例不适用于 AgentScope 2.x。",
-    "unavailable": "未确认可用的 LoongSuite 发布包。查看 Langfuse SDK 接入方式。",
     "description": "通过 OTLP 接入 LangChain、LangGraph、Eino 等框架和 Agent SDK。",
-    "pending": "待验证。复用 Langfuse 兼容项目，无需安装 Langfuse SDK。请用测试数据运行任务，并核对新轨迹中的模型、工具和用量。",
+    "supportIntro": "选择开发语言、接入类型和对应的框架或 SDK，查看接入步骤。",
     "existing": "在已有项目中运行，按实际入口替换 app.py。请先关闭重复插桩。",
     "source": "实验性源码安装：请使用独立虚拟环境，勿与其他 GenAI 插件混装。示例只创建本地 SDK 追踪节点，请勿设置模型密钥。",
     "example": "在空目录中按文件名保存示例，Python 请用独立虚拟环境。仅测试本地采集，不调用真实模型。"

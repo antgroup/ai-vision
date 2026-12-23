@@ -73,19 +73,18 @@
     "bind": "Verify and save"
   },
   "loongsuite": {
+    "javaLibrary": "Save the files in an empty directory with JDK 17 and Maven. This example manually traces a workflow and tool call with LoongSuite Java and prints 42. Reuse your existing SDK instead of initializing it twice.",
+    "jsPlugin": "These plugins target applications, not SDKs. Start otelcol-contrib locally, then install the plugin in another terminal. Claude Code setup modifies local hooks. Merge the OpenClaw settings without replacing the file. Plugins may read conversation content locally. Disable duplicate instrumentation first.",
     "offline": "Use an isolated Python environment and cache sentence-transformers/all-MiniLM-L6-v2, BAAI/bge-small-en-v1.5 and TinyLlama/TinyLlama-1.1B-Chat-v1.0 locally in Hugging Face first. Offline retrieval and BGE similarity reranking feed two agents that extract and repeat the price (42).",
-    "manualExample": "This example manually traces a framework tool call returning 42. It does not demonstrate auto-instrumentation. Use JDK 17, Maven and Java Agent 1.28.0 in the same directory for Java, or Node.js 22+ for TypeScript.",
     "workflow": "Manual spans, not automatic instrumentation. Two rule-based roles use memory, term vectors, retrieval, reranking, in-process MCP and a price extraction skill. Expected output: 42. Add spans around actual operations in existing projects. Content is omitted by default, so AgentLens cannot assess answer quality from this trace.",
     "category": "Integration type",
     "framework": "AI frameworks",
     "agentSdk": "Agent SDKs",
     "modelSdk": "Model SDKs",
     "tools": "Tool protocols",
-    "manual": "Generic OpenTelemetry for existing projects, not LoongSuite auto-instrumentation. Replace the entry point, use native tracing or create model and tool spans manually, and avoid registering duplicate exporters.",
     "scope": "The example uses AgentScope 1.0.21 and MCP 1.x, not AgentScope 2.x. Check greenlet and tqdm in existing projects.",
-    "unavailable": "No LoongSuite release confirmed. See the Langfuse SDK setup.",
     "description": "Send traces from LangChain, LangGraph, Eino and agent SDKs over OTLP.",
-    "pending": "Not verified. Use a Langfuse-compatible project without installing the Langfuse SDK. Run a test task and check the new trace for model calls, tools and usage.",
+    "supportIntro": "Select your language, integration type, and framework or SDK to see the setup steps.",
     "existing": "Run in your existing project. Replace app.py with your entry point and disable duplicate instrumentation first.",
     "source": "Experimental source install. Use a separate virtual environment without other GenAI plugins. The example creates local SDK spans only; leave model keys unset.",
     "example": "Save the named file in an empty directory. Use a fresh virtual environment for Python. This tests collection without a live model."
