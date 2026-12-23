@@ -1,0 +1,15 @@
+{
+  "first_open_ui_seconds": 180.0,
+  "live_visibility_during_p95_ms": 1500.0,
+  "live_visibility_delta_p95_ms": 500.0,
+  "session_filter_during_p95_ms": 1000.0,
+  "session_filter_delta_p95_ms": 350.0,
+  "trace_detail_during_p95_ms": 600.0,
+  "trace_detail_delta_p95_ms": 200.0,
+  "session_filter_during_errors": 5,
+  "session_filter_during_timeouts": 0,
+  "trace_detail_during_errors": 2,
+  "trace_detail_during_timeouts": 0,
+  "drain_seconds": 10.0,
+  "missing_live_ids": 0
+}
