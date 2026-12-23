@@ -7181,7 +7181,8 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Send dashboard events over HTTP. Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
+    "supplementalHttp": "Send dashboard events over HTTP",
+    "supplementalHttpHelp": "Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
@@ -7192,15 +7193,13 @@
     "partiallyConnected": "Partially connected",
     "variantAlreadyRegistered": "This integration is already connected. Use the existing project configuration.",
     "variantPending": "This integration already has a project. Use its configuration and wait for the first trace.",
-    "client": { "desktop": "Desktop app", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "agentCheckHelp": "Make sure {{name}} is installed on this machine and can start a new task.",
     "appOrCliCheckHelp": "Make sure the {{name}} app is installed, or run the command below in a terminal and confirm it prints a version number. Then check that you can start a new task with {{name}}.",
-    "qoderDesktopCheckHelp": "Open Qoder.app on macOS and make sure you can start a new task.",
     "qoderIdeCheckHelp": "Open Qoder IDE and make sure you can start a new chat in the IDE.",
     "jetbrainsCheckHelp": "Open your JetBrains IDE and make sure you can start a new chat in the Qoder plugin.",
     "installSelection": {
-      "cursorCli": "Pilot detects and reports Cursor CLI as cursor-cli, but it shares the Cursor collection hook. Use agents.cursor for AI Vision setup.",
-      "qoder": "Qoder Desktop, Qoder IDE, and Qoder CLI share agents.qoder. Keep this configuration key even if the output uses qoder-app or qoder-cli.",
+      "cursorCli": "Cursor IDE and CLI share one project. The cursor and cursor-cli entries control message capture for each type of record.",
+      "qoder": "Desktop, IDE and CLI share agents.qoder. If you also use the IDE plugin on this machine, select its integration to include both message capture policies.",
       "qoderJetBrains": "The installer detects qoder-jetbrains and Pilot reports qoder-idea. AI Vision writes matching agents.qoder and agents.qoder-idea entries so content-capture settings also apply to JetBrains records.",
       "codeBuddy": "The Chinese and international editions share one hook and use codebuddy-ide for installation. Use the edition-specific configuration key shown on this page.",
       "wukong": "There is no Wukong installer option. Pilot discovers Wukong at runtime and collects through the bundled wukong-cli."
@@ -7268,11 +7267,6 @@
     "overview": "Install Pilot on the machine that runs {{name}}. Then configure the AI Vision project, start collection, and run a test task to check that its trace arrives.",
     "where": "Which system runs {{name}}?",
     "choose": "Choose an environment",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "Native Windows"
-    },
     "freshInstall": "This is a fresh Pilot install. No existing Pilot instance collects from this environment, and the existing collector for this app is off.",
     "leaveExisting": "If Pilot is already installed or you are not sure what it sends, leave its settings alone. Adding a destination can send other apps’ traces there too. Use the existing setup instead.",
     "installTitle": "1. Install without starting collection",

@@ -27,6 +27,7 @@ import {
   type TraceVerificationReport,
 } from "./traceVerificationReport"
 import { agentOnboardingMetadata } from "./pilotSetup"
+import type { PilotClient } from "./pilotClients"
 
 const SPACE_KEY_QUERY_KEY = "space-keys"
 
@@ -87,6 +88,22 @@ type UseOnboardingDetectionOptions = {
   product: string
   queryKeyPrefix: string
   projectUuid: string | null
+}
+
+export function usePilotSupport() {
+  return useQuery({
+    queryKey: ["pilot-support"],
+    queryFn: async ({ signal }): Promise<PilotClient[]> => {
+      const response = await fetch("/api/v1/pilot-support", { signal })
+      if (!response.ok) throw new Error(response.statusText)
+      const { data } = await response.json()
+      if (!Array.isArray(data?.rows))
+        throw new Error("Invalid Pilot support matrix")
+      return data.rows
+    },
+    staleTime: 60_000,
+    refetchInterval: 6 * 3600_000,
+  })
 }
 
 export function useOnboardingPublicUrl() {

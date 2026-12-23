@@ -23,6 +23,8 @@ const legacyTypes = [
   },
 ]
 
+import { clientOptions } from "../src/pages/onboarding/pilotClients.ts"
+
 const pluginCatalog = JSON.parse(
   readFileSync(
     new URL("../../agent-plugins/agents.json", import.meta.url),
@@ -35,42 +37,41 @@ const pluginCatalog = JSON.parse(
   setup_mode?: string
   source_install?: boolean
   native_relay_onboarding?: { enabled: boolean }
-  pilot?: { agent_id: string; platforms: string[] }
+  pilot?: { agent_id: string }
 }[]
 
-test("Pilot Windows guides match the supported market entries in Pilot #806", () => {
-  assert.deepEqual(
-    pluginCatalog
-      .filter(({ pilot }) => pilot?.platforms.includes("windows"))
-      .map(({ key }) => key),
-    [
-      "claude-code",
-      "codex",
-      "opencode",
-      "openclaw",
-      "pi",
-      "hermes",
-      "dsh",
-      "antigravity",
-      "antigravity-cli",
-      "copilot",
-      "cursor",
-      "doubao-work",
-      "doubao",
-      "grok-build",
-      "mimo-code",
-      "qoder",
-      "qoder-cn",
-      "qoder-work",
-      "qoder-work-cn",
-      "qwen-code-cli",
-      "qwen-work-cn",
-      "trae-agent",
-      "trae-cn",
-      "workbuddy",
-      "workbuddy-ai",
-    ]
+test("Pilot identities do not duplicate the platform matrix", () => {
+  for (const { pilot } of pluginCatalog) {
+    if (pilot) assert.ok(!("platforms" in pilot), pilot.agent_id)
+  }
+})
+
+test("Pilot client choices match every published platform combination", () => {
+  const rows = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../aivision-py-be/apps/core/services/agent-platform-support.json",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  ) as Parameters<typeof clientOptions>[0]
+  const variants = pluginCatalog.flatMap(({ product, name, pilot }) =>
+    pilot ? [{ product, label: name, appId: pilot.agent_id }] : []
   )
+  for (const [platform, key] of [
+    ["macos", "darwin"],
+    ["linux", "linux"],
+    ["windows", "win32"],
+  ] as const) {
+    const expected = rows
+      .filter((row) => row[key] === "supported")
+      .map((row) => row.client)
+    const actual = clientOptions(rows, variants, platform, [platform]).map(
+      (option) => option.label
+    )
+    assert.deepEqual(actual.sort(), expected.sort(), platform)
+  }
 })
 
 test("native Relay and Pilot-only applications appear without an AI Vision installer", () => {

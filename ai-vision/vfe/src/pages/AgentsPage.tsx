@@ -1040,14 +1040,11 @@ function AgentMarketContent({
       isConnected && statuses.some((status) => status !== "connected")
     const isPending = !isConnected && statuses.includes("pending")
     const isDisabled = statuses.every((status) => status === "disabled")
-    const platforms = new Set(
-      (pilotVariants ?? [primary]).flatMap(variantPlatforms)
+    const description = getAgentDescription(
+      agentType.description,
+      agentType.config_guide,
+      t
     )
-    const description = platforms.size
-      ? `LoongSuite Pilot · ${Array.from(platforms)
-          .map((platform) => t(`pilotOnboarding.environments.${platform}`))
-          .join(" / ")}`
-      : getAgentDescription(agentType.description, agentType.config_guide, t)
 
     return (
       <article
@@ -1552,6 +1549,9 @@ function OnboardingDialog({
           primaryAgent.pilotVariants &&
           availableVariants.map((agent) => ({
             product: agent.product,
+            appId: isConfigGuideV2(agent.configGuide)
+              ? agent.configGuide.pilot?.agent_id
+              : undefined,
             label:
               agent.product === "Antigravity"
                 ? t("pilotOnboarding.antigravityApp")

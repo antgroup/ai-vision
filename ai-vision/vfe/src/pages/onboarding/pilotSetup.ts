@@ -144,11 +144,32 @@ export function agentRemovalHints(
     : { native: true, pilot: true }
 }
 
+const sharedPolicies = new Map([
+  ["qoder", "qoder-idea"],
+  ["cursor", "cursor-cli"],
+])
+
+export function pilotProjectId(id: string) {
+  for (const [project, output] of sharedPolicies) {
+    if (id === output) return project
+  }
+  return id
+}
+
+export function pilotPolicyIds(id: string) {
+  if (id === "qoder") return [id]
+  const project = pilotProjectId(id)
+  const output = sharedPolicies.get(project)
+  return output ? [project, output] : [project]
+}
+
 function pilotAgentPolicies(appId: string, captureMessageContent: boolean) {
-  const policy = { enabled: true, captureMessageContent }
-  return appId === "qoder"
-    ? { qoder: policy, "qoder-idea": policy }
-    : { [appId]: policy }
+  return Object.fromEntries(
+    pilotPolicyIds(appId).map((id) => [
+      id,
+      { enabled: true, captureMessageContent },
+    ])
+  )
 }
 
 function pilotConfigurationParts({
@@ -171,7 +192,7 @@ function pilotConfigurationParts({
     endpoint,
     origin: new URL(endpoint).origin,
     headers: {
-      [`X-AIVision-Pilot-${appId}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
+      [`X-AIVision-Pilot-${pilotProjectId(appId)}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
     },
   }
 }

@@ -20,6 +20,42 @@ const project = {
   projectKey: "synthetic-project-key",
 }
 
+test("Cursor IDE and CLI share a route but keep separate content policies", () => {
+  const options = {
+    ...project,
+    agentId: "cursor",
+    deploymentUrl: "https://aivision.example",
+    supplementalHttp: true,
+  }
+  for (const captureMessageContent of [false, true]) {
+    const config = pilotConfiguration({ ...options, captureMessageContent })!
+    const source = JSON.parse(config)
+    for (const transport of [source.otlpTrace, source.http]) {
+      assert.deepEqual(Object.keys(transport.headers), [
+        "X-AIVision-Pilot-cursor",
+      ])
+    }
+    assert.deepEqual(source.agents["cursor-cli"], {
+      enabled: true,
+      captureMessageContent,
+    })
+    source.agents["cursor-cli"].captureMessageContent = !captureMessageContent
+    const input = JSON.stringify(source)
+    const edited = mergePilotConfig(input, config, false, true, true)
+    assert.equal(
+      JSON.parse(edited.output).agents["cursor-cli"].captureMessageContent,
+      captureMessageContent
+    )
+    if (captureMessageContent) {
+      const result = mergePilotConfig(input, config)
+      assert.equal(
+        JSON.parse(result.output).agents["cursor-cli"].captureMessageContent,
+        false
+      )
+    }
+  }
+})
+
 test("Codex Pilot preselects desktop systems and leaves other devices unselected", () => {
   const device = { platform: "", userAgent: "", maxTouchPoints: 0 }
   assert.equal(
@@ -413,11 +449,20 @@ test("HTTP-only imports recover OTLP only for a matching deployment", () => {
   )
 })
 
+test("ordinary Qoder only generates qoder and preserves imported JetBrains settings", () => {
+  const config = pilotConfiguration({ ...codex, agentId: "qoder" })!
+  const source = JSON.parse(config)
+  assert.deepEqual(Object.keys(source.agents), ["qoder"])
+  source.agents["qoder-idea"] = { enabled: false, captureMessageContent: false }
+  const merged = mergePilotConfig(JSON.stringify(source), config)
+  assert.deepEqual(JSON.parse(merged.output).agents, source.agents)
+})
+
 test("Qoder reimport preserves mixed policies until capture is edited", () => {
   for (const captureMessageContent of [true, false]) {
     const config = pilotConfiguration({
       ...codex,
-      agentId: "qoder",
+      agentId: "qoder-idea",
       captureMessageContent,
     })!
     const source = JSON.parse(config)
@@ -466,7 +511,7 @@ test("Qoder merges two policies on one route in either direction", () => {
     for (const captureMessageContent of [false, true]) {
       const qoder = pilotConfiguration({
         ...codex,
-        agentId: "qoder",
+        agentId: "qoder-idea",
         supplementalHttp,
         captureMessageContent,
       })!
@@ -674,7 +719,7 @@ test("Pilot v1.24.0 content policy suppresses qoder-idea prompts, replies, and t
   const fullConfig = JSON.parse(
     pilotConfiguration({
       ...project,
-      agentId: "qoder",
+      agentId: "qoder-idea",
       deploymentUrl,
     })!
   )
@@ -689,7 +734,7 @@ test("Pilot v1.24.0 content policy suppresses qoder-idea prompts, replies, and t
   const captureFullConfig = JSON.parse(
     pilotConfiguration({
       ...project,
-      agentId: "qoder",
+      agentId: "qoder-idea",
       deploymentUrl,
       captureMessageContent: true,
     })!

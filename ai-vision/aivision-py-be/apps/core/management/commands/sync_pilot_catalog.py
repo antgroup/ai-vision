@@ -18,9 +18,46 @@ class Command(BaseCommand):
     help = "Refresh Pilot Agent cards and query routes from the latest public install package"
 
     def add_arguments(self, parser):
+        parser.add_argument("--support-only", action="store_true")
+        parser.add_argument(
+            "--write-snapshot",
+            action="store_true",
+            help="Regenerate the bundled offline snapshot from the validated matrix",
+        )
         parser.add_argument("--endpoint", help="Override the SigNoz query service URL")
 
     def handle(self, *args, **options):
+        if options["write_snapshot"]:
+            count = pilot_catalog.snapshot_support()
+            self.stdout.write(f"Wrote {count} Pilot clients to the offline snapshot.")
+            return
+        if options["support_only"]:
+            refresh_error = None
+            try:
+                pilot_catalog.refresh_support()
+            except (RequestException, ValueError) as exc:
+                refresh_error = exc
+            with transaction.atomic():
+                platforms = pilot_catalog.install_platforms(pilot_catalog.platform_support()["rows"])
+                definitions = pilot_catalog.catalog_state().get("definitions", {})
+                for config in AgentTypeConfig.objects.shared_runtime().select_for_update():
+                    guide = config.config_guide
+                    if not isinstance(guide, dict) or not isinstance(guide.get("pilot"), dict):
+                        continue
+                    pilot = guide["pilot"]
+                    agent_id = pilot.get("agent_id")
+                    release_platforms = definitions.get(agent_id, {}).get("platforms")
+                    supported = (
+                        release_platforms
+                        if release_platforms is not None
+                        else platforms.get(agent_id)
+                    )
+                    if supported is not None and supported != pilot.get("platforms"):
+                        pilot["platforms"] = supported
+                        config.save(update_fields=["config_guide", "gmt_modified"])
+            if refresh_error:
+                raise CommandError(f"Applied cached or bundled Pilot support; refresh failed: {refresh_error}") from refresh_error
+            return
         endpoint = (
             options.get("endpoint")
             or settings.AIVISION_SIGNOZ_QUERY_ENDPOINT

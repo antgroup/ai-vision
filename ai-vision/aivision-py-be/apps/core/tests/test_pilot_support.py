@@ -1,0 +1,86 @@
+import json
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from apps.core.services import pilot_catalog
+
+
+class PilotSupportTests(SimpleTestCase):
+    def test_plugin_catalog_uses_snapshot_unless_rows_are_supplied(self):
+        from apps.core.services.plugin_artifacts import plugin_catalog
+
+        rows = pilot_catalog.bundled_support()
+        with patch.object(pilot_catalog, "bundled_support") as bundled:
+            catalog = plugin_catalog()
+            self.assertTrue(bundled.called)
+            self.assertIn("codex", {item["pilot"]["agent_id"] for item in catalog if item.get("pilot")})
+        with patch.object(pilot_catalog, "bundled_support") as bundled:
+            plugin_catalog(support_rows=rows)
+            bundled.assert_not_called()
+
+    @patch.object(pilot_catalog.PlatformConfig, "objects")
+    @patch.object(pilot_catalog.requests, "get")
+    def test_shrunken_download_keeps_last_good_matrix(self, get, objects):
+        baseline = pilot_catalog.bundled_support()
+        objects.filter.return_value.first.return_value.config = {"rows": baseline}
+        response = get.return_value.__enter__.return_value
+        response.iter_content.return_value = [json.dumps(baseline[:1]).encode()]
+        with self.assertRaisesRegex(ValueError, "shrank"):
+            pilot_catalog.refresh_support()
+        objects.update_or_create.assert_not_called()
+
+    def test_release_empty_platforms_override_the_support_matrix(self):
+        bundled = [
+            {
+                "key": "codex",
+                "product": "Codex",
+                "pilot": {"agent_id": "codex", "platforms": ["macos", "linux", "windows"]},
+            }
+        ]
+        catalog = pilot_catalog.catalog_with_release(bundled, {"codex": {"platforms": []}})
+        self.assertEqual(catalog[0]["pilot"]["platforms"], [])
+
+    @patch.object(pilot_catalog.PlatformConfig, "objects")
+    def test_snapshot_regenerates_from_validated_matrix(self, objects):
+        rows = pilot_catalog.bundled_support()
+        objects.filter.return_value.first.return_value.config = {"rows": rows}
+        with patch.object(pilot_catalog.Path, "with_name") as with_name:
+            pilot_catalog.snapshot_support()
+        with_name.return_value.write_text.assert_called_once()
+
+    def test_install_platforms_use_snapshot_and_respect_release(self):
+        from apps.core.services.plugin_artifacts import plugin_catalog
+
+        bundled = plugin_catalog()
+        pilots = {item["pilot"]["agent_id"]: item["pilot"]["platforms"] for item in bundled if item.get("pilot")}
+        self.assertTrue(all(pilots.values()))
+        self.assertEqual(pilots["codebuddy-ide-intl"], ["macos"])
+        self.assertNotIn("windows", pilots["kiro-cli"])
+        self.assertIn("linux", pilots["trae-cn"])
+        catalog = pilot_catalog.catalog_with_release(bundled, {"trae-cn": {"platforms": ["macos"]}})
+        trae = next(item for item in catalog if item["key"] == "trae-cn")
+        self.assertEqual(trae["pilot"]["platforms"], ["macos"])
+
+    @patch.object(pilot_catalog.PlatformConfig, "objects")
+    def test_snapshot_preserves_clients_with_shared_ids(self, objects):
+        objects.filter.return_value.first.return_value = None
+        matrix = pilot_catalog.platform_support()
+        self.assertIsNone(matrix["updated_at"])
+        clients = {row["client"] for row in matrix["rows"] if row["id"] == "codex"}
+        self.assertIn("Codex CLI", clients)
+        self.assertIn("Codex Desktop", clients)
+
+    @patch.object(pilot_catalog.PlatformConfig, "objects")
+    @patch.object(pilot_catalog.requests, "get")
+    def test_bad_download_never_replaces_cache(self, get, objects):
+        response = get.return_value.__enter__.return_value
+        row = dict(client="Example", id="example", darwin="supported", linux="supported", win32="unverified")
+        for invalid in ([], [row, row], [dict(row, linux="invalid")]):
+            response.iter_content.return_value = [json.dumps(invalid).encode()]
+            with self.assertRaises(ValueError):
+                pilot_catalog.refresh_support()
+        objects.update_or_create.assert_not_called()
+        response.iter_content.return_value = [json.dumps([row]).encode()]
+        pilot_catalog.refresh_support()
+        self.assertEqual(objects.update_or_create.call_args.kwargs["defaults"]["config"]["rows"], [row])

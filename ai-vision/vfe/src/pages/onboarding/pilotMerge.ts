@@ -1,3 +1,5 @@
+import { pilotPolicyIds, pilotProjectId } from "./pilotSetup.ts"
+
 type Section = Record<string, unknown>
 const prefix = "X-AIVision-Pilot-"
 
@@ -95,6 +97,7 @@ const appNames = new Map(
     "claude-code": "Claude Code",
     qoder: "Qoder",
     "qoder-idea": "Qoder (JetBrains)",
+    "cursor-cli": "Cursor CLI",
     "qoder-cn": "Qoder CN",
     "qoder-work": "QoderWork",
     "pi-coding-agent": "Pi",
@@ -116,9 +119,15 @@ export function pilotSummary(
 ) {
   const before = JSON.parse(source.trim() || "{}")
   const after = JSON.parse(output)
-  const apps = [appId, ...(appId === "qoder" ? ["qoder-idea"] : []), ...kept]
+  const apps = [
+    ...new Set([
+      ...pilotPolicyIds(appId),
+      ...Object.keys(after.agents).filter((id) => pilotProjectId(id) === appId),
+      ...kept,
+    ]),
+  ]
   const changes = apps.map((name) => {
-    const key = prefix + (name === "qoder-idea" ? "qoder" : name)
+    const key = prefix + pilotProjectId(name)
     const previous = before.agents?.[name]
     const linked =
       before.otlpTrace?.headers?.[key] ?? before.http?.headers?.[key]
@@ -227,10 +236,12 @@ export function mergePilotConfig(
     for (const header of Object.keys(table)) {
       if (!header.startsWith(prefix)) continue
       const name = header.slice(prefix.length)
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name === "qoder-idea")
+      if (
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
+        pilotProjectId(name) !== name
+      )
         throw new PilotMergeError("binding")
-      apps.add(name)
-      if (name === "qoder") apps.add("qoder-idea")
+      for (const id of pilotPolicyIds(name)) apps.add(id)
     }
   }
   const kept = [...apps].filter((name) => {
@@ -242,20 +253,19 @@ export function mergePilotConfig(
     return enabled !== false
   })
   root.collectTrace = true
-  if (
-    added.has("qoder-idea") &&
-    !captureEdited &&
-    trace.captureMessageContent !== false
-  ) {
-    const primary = agents.qoder && object(agents.qoder).captureMessageContent
-    const idea =
-      agents["qoder-idea"] && object(agents["qoder-idea"]).captureMessageContent
-    if (
-      typeof idea === "boolean" &&
-      primary === !idea &&
-      primary === next.otlpTrace.captureMessageContent
-    )
-      next.agents["qoder-idea"].captureMessageContent = idea
+  if (!captureEdited && trace.captureMessageContent !== false) {
+    for (const name of added) {
+      const owner = pilotProjectId(name)
+      if (owner === name || !agents[name]) continue
+      const primary =
+        agents[owner] && object(agents[owner]).captureMessageContent
+      const existing = object(agents[name]).captureMessageContent
+      if (
+        typeof existing === "boolean" &&
+        primary === next.otlpTrace.captureMessageContent
+      )
+        next.agents[name].captureMessageContent = existing
+    }
   }
   for (const name of added)
     Object.assign(section(agents, name), next.agents[name])
@@ -278,9 +288,7 @@ export function mergePilotConfig(
   }
   http.enabled = httpOverride ?? httpEnabled(http)
   if (http.enabled || Object.hasOwn(routes, key)) routes[key] = credential
-  const projects = new Set(
-    kept.map((name) => (name === "qoder-idea" ? "qoder" : name))
-  )
+  const projects = new Set(kept.map(pilotProjectId))
   for (const name of projects) {
     const header = prefix + name
     if (otlp[header] === undefined && http.url === url)
