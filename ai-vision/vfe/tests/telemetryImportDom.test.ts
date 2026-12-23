@@ -221,8 +221,11 @@ async function fixture({
     createdJobs: new Map<string, ReturnType<typeof job>>(),
     checkGate: null as Promise<void> | null,
     checkResponseGate: null as Promise<void> | null,
+    actionGate: null as Promise<void> | null,
     detailResponseGate: null as Promise<void> | null,
     lastHeldDetailSignal: undefined as AbortSignal | undefined,
+    listResponseGate: null as Promise<void> | null,
+    lastHeldListSignal: undefined as AbortSignal | undefined,
   }
   const space = {
     id: "space-a",
@@ -341,19 +344,30 @@ async function fixture({
         projects: [{ id: "project-a", name: "History project" }],
       })
     if (url.startsWith(`${base}?`)) {
-      if (observed.createdJobs.size > 0 && !observed.listSnapshot) {
-        const items = [...observed.createdJobs.values()]
-          .reverse()
-          .map((row) => {
-            const summary: Partial<ImportJobDetail> = { ...row }
-            delete summary.delivery_breakdown
-            return summary
-          })
-        return ok({ items, total: items.length })
+      const payload =
+        observed.createdJobs.size > 0 && !observed.listSnapshot
+          ? (() => {
+              const items = [...observed.createdJobs.values()]
+                .reverse()
+                .map((row) => {
+                  const summary: Partial<ImportJobDetail> = { ...row }
+                  delete summary.delivery_breakdown
+                  return summary
+                })
+              return { items, total: items.length }
+            })()
+          : (() => {
+              const summary: Partial<ImportJobDetail> = job()
+              delete summary.delivery_breakdown
+              return { items: [observed.listSnapshot ?? summary], total: 1 }
+            })()
+      const gate = observed.listResponseGate
+      if (gate) {
+        observed.listResponseGate = null
+        observed.lastHeldListSignal = options.signal ?? undefined
+        await gate
       }
-      const summary: Partial<ImportJobDetail> = job()
-      delete summary.delivery_breakdown
-      return ok({ items: [observed.listSnapshot ?? summary], total: 1 })
+      return ok(payload)
     }
     if (url === base && method === "POST") {
       observed.state = "draft"
@@ -511,6 +525,11 @@ async function fixture({
         )
       }
       if (targetId === jobId) {
+        const gate = observed.actionGate
+        if (gate) {
+          observed.actionGate = null
+          await gate
+        }
         observed.state = "cancelled"
         const cancelled = { ...job(), finished_at: finish }
         if (observed.createdJobs.has(targetId))
@@ -551,6 +570,11 @@ async function fixture({
       }
       const next = transitions[url.split("/").at(-1) ?? ""]
       assert.ok(next, `Unexpected action ${url}`)
+      const gate = observed.actionGate
+      if (gate) {
+        observed.actionGate = null
+        await gate
+      }
       observed.state = next
       const updated = job()
       if (observed.createdJobs.has(updated.uuid))
@@ -2051,6 +2075,152 @@ test("late in-flight Draft detail GET released after /check does not overwrite R
   assert.match(ui.text(), /telemetryImport\.status\.ready/)
   assert.doesNotMatch(ui.text(), /telemetryImport\.status\.draft/)
   assert.equal(ui.button("actions.start")?.disabled, false)
+})
+
+for (const [action, expectedState] of [
+  ["start", "queued"],
+  ["cancel", "cancelled"],
+] as const) {
+  test(`detail GET triggered by late /check during ${action} does not overwrite ${expectedState}`, async (context) => {
+    const ui = await fixture({ blocked: true })
+    context.after(ui.close)
+    await ui.click("flow.checkEnv")
+    await ui.click("connect.test")
+    await ui.click("flow.next")
+    await ui.select("import-agent", "Native Agent")
+    await ui.click("flow.days")
+    await ui.click("target.createCheck")
+
+    await ui.click("flow.editScope")
+    ui.observed.blocked = false
+    let releaseCheckResponse: (() => void) | undefined
+    ui.observed.checkResponseGate = new Promise<void>((resolve) => {
+      releaseCheckResponse = resolve
+    })
+    const draftId = `inflight-check-during-${action}`
+    ui.observed.jobId = draftId
+    const createButton = ui.button("target.createCheck")
+    assert.ok(createButton)
+    await act(async () => {
+      createButton.click()
+    })
+    await ui.flushUntil(
+      () => ui.observed.createdJobs.get(draftId)?.state === "ready"
+    )
+
+    await ui.click("flow.history")
+    await ui.flushUntil(
+      () => document.querySelectorAll("tbody tr").length === 2
+    )
+    const firstInspect = document
+      .querySelectorAll("tbody tr")[0]
+      ?.querySelector<HTMLButtonElement>("button")
+    assert.ok(firstInspect)
+    await act(async () => firstInspect.click())
+    await ui.flushUntil(() => ui.button("actions.start")?.disabled === false)
+    assert.match(ui.text(), /telemetryImport\.status\.ready/)
+
+    let releaseAction: (() => void) | undefined
+    ui.observed.actionGate = new Promise<void>((resolve) => {
+      releaseAction = resolve
+    })
+    if (action === "start") {
+      await ui.click("actions.start")
+    } else {
+      await ui.click("actions.cancel")
+      const dialog = document.querySelector('[role="alertdialog"]')
+      assert.ok(dialog)
+      await ui.click("actions.cancel", dialog)
+    }
+    await ui.flushUntil(() => ui.observed.actionGate === null)
+
+    let releaseDetail: (() => void) | undefined
+    ui.observed.detailResponseGate = new Promise<void>((resolve) => {
+      releaseDetail = resolve
+    })
+    ui.observed.checkResponseGate = null
+    releaseCheckResponse?.()
+    await ui.flushUntil(() => ui.observed.detailResponseGate === null)
+
+    releaseAction?.()
+    await ui.flushUntil(
+      () =>
+        ui.observed.lastHeldDetailSignal?.aborted === true &&
+        new RegExp(`telemetryImport\\.status\\.${expectedState}`).test(
+          ui.text()
+        )
+    )
+    assert.equal(ui.button("actions.start"), undefined)
+
+    releaseDetail?.()
+    await ui.flush(20)
+    assert.match(
+      ui.text(),
+      new RegExp(`telemetryImport\\.status\\.${expectedState}`)
+    )
+    assert.doesNotMatch(ui.text(), /telemetryImport\.status\.ready/)
+    assert.equal(ui.button("actions.start"), undefined)
+  })
+}
+
+test("first-load Import history list GET held across /check updates to Ready automatically", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+
+  await ui.click("flow.editScope")
+  ui.observed.blocked = false
+  let releaseCheck: (() => void) | undefined
+  ui.observed.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  const draftId = "first-load-history-draft"
+  ui.observed.jobId = draftId
+  const createButton = ui.button("target.createCheck")
+  assert.ok(createButton)
+  await act(async () => {
+    createButton.click()
+  })
+  await ui.flushUntil(() =>
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "POST" && url === `${base}/${draftId}/check`
+    )
+  )
+
+  let releaseList: (() => void) | undefined
+  ui.observed.listResponseGate = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  await ui.click("flow.history")
+  await ui.flushUntil(() => ui.observed.listResponseGate === null)
+  const listGets = () =>
+    ui.requests.filter(
+      ({ method, url }) => method === "GET" && url.startsWith(`${base}?`)
+    ).length
+  assert.equal(listGets(), 1)
+
+  ui.observed.checkGate = null
+  releaseCheck?.()
+  await ui.flushUntil(
+    () =>
+      ui.observed.lastHeldListSignal?.aborted === true &&
+      listGets() === 2 &&
+      /telemetryImport\.status\.ready/.test(
+        document.querySelectorAll("tbody tr")[0]?.textContent ?? ""
+      )
+  )
+
+  releaseList?.()
+  await ui.flush(20)
+  const firstRow = document.querySelectorAll("tbody tr")[0]?.textContent ?? ""
+  assert.match(firstRow, /telemetryImport\.status\.ready/)
+  assert.doesNotMatch(firstRow, /telemetryImport\.status\.draft/)
 })
 
 test("start conflict prompts for Check and lifecycle consequences are confirmed explicitly", async (context) => {

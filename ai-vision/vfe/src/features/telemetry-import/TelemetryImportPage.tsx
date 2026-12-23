@@ -208,18 +208,20 @@ function ImportWorkspace({
   }
   const onDraftChecked = (jobUuid: string) => {
     const jobKey = importJobQueryKey(spaceId, jobUuid)
-    void queryClient
-      .cancelQueries({ queryKey: jobKey, exact: true })
-      .then(() => {
-        void queryClient.invalidateQueries({
-          queryKey: jobKey,
-          exact: true,
-          refetchType: "active",
-        })
-        void queryClient.invalidateQueries({
-          queryKey: importJobsQueryKey(spaceId),
-        })
+    const listKey = importJobsQueryKey(spaceId)
+    void Promise.all([
+      queryClient.cancelQueries({ queryKey: jobKey, exact: true }),
+      queryClient.cancelQueries({ queryKey: listKey }),
+    ]).then(() => {
+      void queryClient.invalidateQueries({
+        queryKey: jobKey,
+        exact: true,
+        refetchType: "active",
       })
+      void queryClient.invalidateQueries({
+        queryKey: listKey,
+      })
+    })
   }
   const onCreated = (
     draft: ImportJobDetail,

@@ -984,6 +984,177 @@ test("late in-flight Draft detail GET released after /check does not overwrite R
   expect(unexpected).toEqual([])
 })
 
+for (const [action, expectedState] of [
+  ["start", "queued"],
+  ["cancel", "cancelled"],
+] as const) {
+  test(`detail GET triggered by late /check during ${action} does not overwrite ${expectedState}`, async ({
+    page,
+  }) => {
+    const { controls, unexpected } = await fixture(page, {
+      saved: false,
+    })
+    await page.goto(wizard)
+    await importButton(page, "flow.checkEnv").click()
+    await importButton(page, "connect.test").click()
+    await importButton(page, "flow.next").click()
+    await page
+      .getByRole("combobox", { name: t("target.agent"), exact: true })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days").replace("{{count}}", "7"),
+        exact: true,
+      })
+      .click()
+
+    controls.blocked = true
+    await importButton(page, "target.createCheck").click()
+    await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+    await importButton(page, "flow.editScope").click()
+    controls.blocked = false
+    let releaseCheckResponse: (() => void) | undefined
+    controls.checkResponseGate = new Promise<void>((resolve) => {
+      releaseCheckResponse = resolve
+    })
+    const draftId = `inflight-check-during-${action}`
+    controls.jobId = draftId
+    await importButton(page, "target.createCheck").click()
+    await expect
+      .poll(() => controls.createdJobs.get(draftId)?.state)
+      .toBe("ready")
+
+    await importTab(page, "flow.history").click()
+    const rows = page.locator("tbody tr")
+    await expect(rows).toHaveCount(2)
+    await rows.nth(0).click()
+    await expect(page).toHaveURL(new RegExp(`job=${draftId}`))
+    await expect(importButton(page, "actions.start")).toBeEnabled()
+
+    let releaseAction: (() => void) | undefined
+    controls.actionGate = new Promise<void>((resolve) => {
+      releaseAction = resolve
+    })
+    if (action === "start") {
+      await importButton(page, "actions.start").click()
+    } else {
+      const cancel = importButton(page, "actions.cancel").and(
+        page.locator('[data-slot="alert-dialog-trigger"]')
+      )
+      await cancel.click()
+      const dialog = page.getByRole("alertdialog")
+      await dialog.getByRole("button", { name: t("actions.cancel") }).click()
+    }
+    await expect.poll(() => controls.actionGate === null).toBe(true)
+
+    let releaseDetail: (() => void) | undefined
+    controls.detailResponseGate = new Promise<void>((resolve) => {
+      releaseDetail = resolve
+    })
+    controls.checkResponseGate = null
+    releaseCheckResponse?.()
+    await expect.poll(() => controls.detailResponseGate === null).toBe(true)
+
+    releaseAction?.()
+    await expect(
+      page.getByText(t(`status.${expectedState}`), { exact: true }).first()
+    ).toBeVisible()
+    await expect(importButton(page, "actions.start")).toHaveCount(0)
+
+    releaseDetail?.()
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 50)
+        })
+    )
+    await expect(
+      page.getByText(t(`status.${expectedState}`), { exact: true }).first()
+    ).toBeVisible()
+    await expect(
+      page.getByText(t("status.ready"), { exact: true })
+    ).toHaveCount(0)
+    await expect(importButton(page, "actions.start")).toHaveCount(0)
+    expect(unexpected).toEqual([])
+  })
+}
+
+test("first-load Import history list GET held across /check updates to Ready automatically", async ({
+  page,
+}) => {
+  const { controls, imports, unexpected } = await fixture(page, {
+    saved: false,
+  })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  await importButton(page, "flow.editScope").click()
+  controls.blocked = false
+  let releaseCheck: (() => void) | undefined
+  controls.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  const draftId = "first-load-history-draft"
+  controls.jobId = draftId
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.some(
+        ({ method, url }) =>
+          method === "POST" && url.pathname === `${importApi}/${draftId}/check`
+      )
+    )
+    .toBe(true)
+
+  let releaseList: (() => void) | undefined
+  controls.listResponseGate = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  await importTab(page, "flow.history").click()
+  await expect.poll(() => controls.listResponseGate === null).toBe(true)
+  const listGets = () =>
+    imports.filter(
+      ({ method, url }) => method === "GET" && url.pathname === importApi
+    ).length
+  expect(listGets()).toBe(1)
+
+  controls.checkGate = null
+  releaseCheck?.()
+  await expect.poll(listGets).toBe(2)
+  const rows = page.locator("tbody tr")
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+
+  releaseList?.()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 50)
+      })
+  )
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+  await expect(rows.nth(0)).not.toContainText(t("status.draft"))
+  expect(unexpected).toEqual([])
+})
+
 function importRow(page: Page, id: string) {
   return page
     .getByRole("listitem")

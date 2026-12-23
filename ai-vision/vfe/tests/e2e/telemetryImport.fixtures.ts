@@ -197,7 +197,9 @@ async function fixture(
     createdJobs: new Map<string, ImportJobDetail>(),
     checkGate: null as Promise<void> | null,
     checkResponseGate: null as Promise<void> | null,
+    actionGate: null as Promise<void> | null,
     detailResponseGate: null as Promise<void> | null,
+    listResponseGate: null as Promise<void> | null,
   }
   const readiness = (): ImportReadiness => ({
     enabled: controls.enabled,
@@ -432,24 +434,36 @@ async function fixture(
           })
     }
     if (method === "GET" && endpoint === "") {
-      if (controls.createdJobs.size > 0 && !controls.listSnapshot) {
-        const items = [...controls.createdJobs.values()]
-          .reverse()
-          .map((item) => {
-            const summary: Partial<ImportJobDetail> = { ...item }
-            delete summary.delivery_breakdown
-            return summary
-          })
-        return ok(route, { items, total: items.length })
+      const payload =
+        controls.createdJobs.size > 0 && !controls.listSnapshot
+          ? (() => {
+              const items = [...controls.createdJobs.values()]
+                .reverse()
+                .map((item) => {
+                  const summary: Partial<ImportJobDetail> = { ...item }
+                  delete summary.delivery_breakdown
+                  return summary
+                })
+              return { items, total: items.length }
+            })()
+          : (() => {
+              const summary: Partial<ImportJobDetail> = {
+                ...(controls.listSnapshot ?? job()),
+              }
+              delete summary.delivery_breakdown
+              return {
+                items: controls.saved ? [summary] : [],
+                total: Number(controls.saved),
+              }
+            })()
+      const gate = controls.listResponseGate
+      if (gate) {
+        controls.listResponseGate = null
+        await gate
+        await ok(route, payload).catch(() => undefined)
+        return
       }
-      const summary: Partial<ImportJobDetail> = {
-        ...(controls.listSnapshot ?? job()),
-      }
-      delete summary.delivery_breakdown
-      return ok(route, {
-        items: controls.saved ? [summary] : [],
-        total: Number(controls.saved),
-      })
+      return ok(route, payload)
     }
     if (method === "POST" && endpoint === "") {
       controls.saved = true
@@ -510,6 +524,11 @@ async function fixture(
         targetId === controls.jobId &&
         ["draft", "ready", "queued", "paused"].includes(controls.state)
       ) {
+        const gate = controls.actionGate
+        if (gate) {
+          controls.actionGate = null
+          await gate
+        }
         controls.state = "cancelled"
         const cancelled = { ...job(), finished_at: now }
         if (controls.createdJobs.has(targetId))
@@ -588,6 +607,11 @@ async function fixture(
     }
     const transition = steps.get(subpath)
     if (method === "POST" && transition?.from === controls.state) {
+      const gate = controls.actionGate
+      if (gate) {
+        controls.actionGate = null
+        await gate
+      }
       controls.state = transition.to
       const updated = job()
       if (controls.createdJobs.has(updated.uuid))
