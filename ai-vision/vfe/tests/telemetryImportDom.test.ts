@@ -8,18 +8,20 @@ import { act, createElement, type ComponentType, type ReactNode } from "react"
 import { JSDOM } from "jsdom"
 import ts from "typescript"
 
+import type { V2SpaceAgentsResponse } from "../src/agents/lib/observabilityV2Api.ts"
 import {
   localDateTime,
   presetWindowRange,
 } from "../src/features/telemetry-import/windowRange.ts"
 import { deriveMappedSessionId } from "../src/features/telemetry-import/sessionMapping.ts"
-import type {
-  ImportJobDetail,
-  ImportJobState,
-  ImportJobSummary,
-  JobList,
-  VerifiedTraces,
-} from "../src/features/telemetry-import/types"
+import {
+  nonSuccessDeliveryStates,
+  type ImportJobDetail,
+  type ImportJobState,
+  type ImportJobSummary,
+  type JobList,
+  type VerifiedTraces,
+} from "../src/features/telemetry-import/types.ts"
 
 const require = createRequire(import.meta.url)
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url))
@@ -149,6 +151,7 @@ async function fixture({
   traceStatus = "pending_verification",
   reportExpired = false,
   exportExpired = false,
+  disabledTarget,
 }: {
   role?: number
   personal?: boolean
@@ -163,6 +166,7 @@ async function fixture({
   traceStatus?: VerifiedTraces["status"] | "expired" | "bounds_unavailable"
   reportExpired?: boolean
   exportExpired?: boolean
+  disabledTarget?: NonNullable<V2SpaceAgentsResponse["disabled_agents"]>[number]
 } = {}) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: `https://vision.example${path}`,
@@ -231,6 +235,7 @@ async function fixture({
     agent_product: "native",
     status: 1,
   }
+  const agents = disabledTarget ? [] : [agent]
   let preflight: Record<string, unknown> =
     state === "ready"
       ? {
@@ -300,7 +305,7 @@ async function fixture({
                 },
               ]
             : [],
-        eligible_agents: [agent],
+        eligible_agents: agents,
         memory_headroom: memory,
         job_limits: {
           max_window_days: 30,
@@ -495,7 +500,12 @@ async function fixture({
       }),
     },
     "@/contexts/SpaceContext": { useSpace: () => ({ currentSpace: space }) },
-    "@/contexts/AgentContext": { useAgent: () => ({ agents: [agent] }) },
+    "@/contexts/AgentContext": {
+      useAgent: () => ({
+        agents,
+        disabledAgents: disabledTarget ? [disabledTarget] : [],
+      }),
+    },
     "@/contexts/UserContext": {
       useUser: () => ({ user: null, loading: false }),
     },
@@ -736,11 +746,163 @@ test("admin mount has zero import and trace requests, then opens existing jobs w
 
 const jobRoute = `/settings/telemetry-import?spaceId=space-a&job=${jobId}`
 
+for (const { fields, expected } of [
+  {
+    fields: {
+      name: " Internal Checkout Agent ",
+      custom_name: " Archived Checkout Agent ",
+    },
+    expected: "Archived Checkout Agent",
+  },
+  {
+    fields: { name: " Internal Checkout Agent ", custom_name: " " },
+    expected: "Internal Checkout Agent",
+  },
+  { fields: {}, expected: seed.target_agent_product },
+]) {
+  test(`history and job detail show ${expected} for the disabled target Agent`, async (context) => {
+    const ui = await fixture({
+      state: "ready",
+      disabledTarget: {
+        uuid: seed.target_agent_uuid,
+        agent_product: "inventory-product",
+        ...fields,
+      },
+    })
+    context.after(ui.close)
+    await ui.click("flow.history")
+    const row = document.querySelector("tbody tr")
+    assert.ok(
+      [...row!.querySelectorAll("span")].some(
+        (span) => span.textContent === expected
+      )
+    )
+    assert.doesNotMatch(row?.textContent ?? "", /inventory-product|agent-a/)
+
+    await ui.openJob()
+    const heading = document.querySelector("header h2")
+    assert.ok(
+      [...heading!.querySelectorAll("span")].some(
+        (span) => span.textContent === expected
+      )
+    )
+    assert.doesNotMatch(heading?.textContent ?? "", /inventory-product|agent-a/)
+  })
+}
+
 function metricValue(within: ParentNode, key: string) {
   return [...within.querySelectorAll("dt")].find(
     (element) => element.textContent === `telemetryImport.${key}`
   )?.nextElementSibling?.textContent
 }
+
+function breakdownSection(kind: "delivery" | "completeness") {
+  return [...document.querySelectorAll("h3")]
+    .find(
+      (heading) =>
+        heading.textContent === `telemetryImport.results.${kind}Title`
+    )
+    ?.closest("section")
+}
+
+test("breakdowns keep core and non-zero outcomes visible and disclose only zero exceptions", async (context) => {
+  const ui = await fixture({ path: jobRoute, state: "paused" })
+  context.after(ui.close)
+  ui.observed.detail = {
+    delivery_breakdown: { verified: 1, source_failed: 2, pending_dispatch: 3 },
+    source_completeness_breakdown: { complete: 1, missing_parent: 2 },
+  }
+  await ui.flushUntil(() => !!ui.button("results.runtime"))
+  await ui.click("jobs.refresh")
+  await ui.click("results.runtime")
+
+  const completenessExceptions = [
+    "missing_parent",
+    "missing_parent_outside_window",
+    "possibly_truncated",
+    "trace_without_observations",
+    "bounded_unverified",
+  ]
+  const sections = [
+    {
+      kind: "delivery",
+      shown: {
+        verified: "1",
+        already_present: "0",
+        accepted_unverified: "0",
+        pending: "3",
+        source_failed: "2",
+      },
+      emphasized: "source_failed",
+      tone: "text-destructive",
+      exceptions: nonSuccessDeliveryStates,
+    },
+    {
+      kind: "completeness",
+      shown: { complete: "1", missing_parent: "2" },
+      emphasized: "missing_parent",
+      tone: "font-semibold",
+      exceptions: completenessExceptions,
+    },
+  ] as const
+  for (const { kind, shown, emphasized, tone, exceptions } of sections) {
+    const section = breakdownSection(kind)
+    assert.ok(section)
+    const metrics = section.querySelector(":scope > dl")!
+    const label = (state: string) => `telemetryImport.results.${kind}.${state}`
+    assert.deepEqual(
+      [...metrics.querySelectorAll("dt")].map((element) => element.textContent),
+      Object.keys(shown).map(label)
+    )
+    for (const [state, value] of Object.entries(shown)) {
+      const term = [...metrics.querySelectorAll("dt")].find(
+        (element) => element.textContent === label(state)
+      )
+      const count = term?.nextElementSibling
+      assert.equal(count?.textContent, value)
+      if (value === "0")
+        assert.ok(count?.classList.contains("text-muted-foreground"))
+      if (state === emphasized) {
+        assert.ok(term?.classList.contains("text-foreground"))
+        assert.ok(count?.classList.contains(tone))
+      }
+    }
+
+    const details = section.querySelector("details")
+    assert.ok(details)
+    assert.equal(details.open, false)
+    const summary = details.querySelector("summary")!
+    assert.equal(summary.textContent, "telemetryImport.results.zeroCount")
+    summary.click()
+    assert.equal(details.open, true)
+    assert.deepEqual(
+      [...details.querySelectorAll("dt")].map((element) => element.textContent),
+      exceptions.filter((state) => state !== emphasized).map(label)
+    )
+    for (const count of details.querySelectorAll("dd")) {
+      assert.equal(count.textContent, "0")
+      assert.ok(count.classList.contains("text-muted-foreground"))
+    }
+  }
+
+  ui.observed.detail = {
+    delivery_breakdown: Object.fromEntries(
+      nonSuccessDeliveryStates.map((state) => [state, 1])
+    ),
+    source_completeness_breakdown: Object.fromEntries(
+      completenessExceptions.map((state) => [state, 1])
+    ),
+  }
+  await ui.click("jobs.refresh")
+  const panel = document.querySelector(
+    '[role="tabpanel"][data-state="active"]'
+  )!
+  assert.equal(panel.querySelectorAll("details").length, 0)
+  assert.equal(
+    panel.querySelectorAll("dt").length,
+    5 + nonSuccessDeliveryStates.length + completenessExceptions.length
+  )
+})
 
 test("a circuit-breaker pause shows six failures in both summaries and preserves unknown history counts", async (context) => {
   const ui = await fixture({
@@ -1055,8 +1217,8 @@ test("running import enables the trace panel on verification, pages results and 
   assert.match(ui.text(), /results\.writeBackoffs/)
   assert.match(ui.text(), /results\.readbackBackoffs/)
   await ui.click("results.runtime")
-  assert.ok(document.querySelector('section[aria-labelledby$="-delivery"]'))
-  assert.ok(document.querySelector('section[aria-labelledby$="-source"]'))
+  assert.ok(breakdownSection("delivery"))
+  assert.ok(breakdownSection("completeness"))
   ui.observed.traceStatus = "verified_available"
   await ui.flush(4200)
   assert.equal(ui.observed.state, "running")

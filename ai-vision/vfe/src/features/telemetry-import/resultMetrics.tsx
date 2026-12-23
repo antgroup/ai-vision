@@ -1,17 +1,18 @@
+import { ChevronRight } from "lucide-react"
 import { useId, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 
+import { cn } from "@/lib/utils"
+
 import { nonSuccessDeliveryStates } from "./types"
 
-const deliveryKeys = [
+const deliveryCore = [
   "verified",
   "already_present",
   "accepted_unverified",
   "pending",
-  ...nonSuccessDeliveryStates,
 ]
-const completenessKeys = [
-  "complete",
+const completenessExceptions = [
   "missing_parent",
   "missing_parent_outside_window",
   "possibly_truncated",
@@ -19,23 +20,100 @@ const completenessKeys = [
   "bounded_unverified",
 ]
 
+const metricStyles = {
+  default: { label: "text-muted-foreground", value: "font-medium" },
+  muted: { label: "text-muted-foreground", value: "text-muted-foreground" },
+  exception: { label: "font-medium text-foreground", value: "font-semibold" },
+  failure: {
+    label: "font-medium text-foreground",
+    value: "font-semibold text-destructive",
+  },
+}
+type MetricEntry = readonly [string, ReactNode, (keyof typeof metricStyles)?]
+
 export function ImportMetrics({
   entries,
+  alignCounts = false,
 }: {
-  entries: ReadonlyArray<readonly [string, ReactNode]>
+  entries: readonly MetricEntry[]
+  alignCounts?: boolean
 }) {
   return (
     <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-      {entries.map(([label, value]) => (
+      {entries.map(([label, value, tone = "default"]) => (
         <div
           key={label}
-          className="flex min-w-0 flex-wrap justify-between gap-x-2 gap-y-1 text-sm wrap-anywhere"
+          className={cn(
+            "flex min-w-0 justify-between gap-x-2 gap-y-1 text-sm wrap-anywhere",
+            !alignCounts && "flex-wrap"
+          )}
         >
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="font-medium tabular-nums">{value}</dd>
+          <dt className={metricStyles[tone].label}>{label}</dt>
+          <dd
+            className={cn(
+              "tabular-nums",
+              metricStyles[tone].value,
+              alignCounts && "shrink-0"
+            )}
+          >
+            {value}
+          </dd>
         </div>
       ))}
     </dl>
+  )
+}
+
+function BreakdownSection({
+  kind,
+  counts,
+  coreKeys,
+  exceptionKeys,
+}: {
+  kind: "delivery" | "completeness"
+  counts: Record<string, number>
+  coreKeys: readonly string[]
+  exceptionKeys: readonly string[]
+}) {
+  const { t, i18n } = useTranslation()
+  const id = useId()
+  const number = new Intl.NumberFormat(i18n.language)
+  const labelFor = (key: string) => t(`telemetryImport.results.${kind}.${key}`)
+  const visible = coreKeys.map<MetricEntry>((key) => {
+    const count = counts[key] ?? 0
+    return [
+      labelFor(key),
+      number.format(count),
+      count === 0 ? "muted" : "default",
+    ]
+  })
+  const zeros: MetricEntry[] = []
+  const exceptionTone = kind === "delivery" ? "failure" : "exception"
+  for (const key of exceptionKeys) {
+    const count = counts[key] ?? 0
+    if (count === 0) zeros.push([labelFor(key), number.format(count), "muted"])
+    else visible.push([labelFor(key), number.format(count), exceptionTone])
+  }
+
+  return (
+    <section aria-labelledby={id} className="space-y-2">
+      <h3 id={id} className="text-sm font-medium">
+        {t(`telemetryImport.results.${kind}Title`)}
+      </h3>
+      <ImportMetrics entries={visible} alignCounts />
+      {zeros.length > 0 && (
+        <details className="group/zeros space-y-2">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 shrink-0 group-open/zeros:rotate-90"
+              aria-hidden="true"
+            />
+            {t("telemetryImport.results.zeroCount", { count: zeros.length })}
+          </summary>
+          <ImportMetrics entries={zeros} alignCounts />
+        </details>
+      )}
+    </section>
   )
 }
 
@@ -46,37 +124,24 @@ export function ImportBreakdowns({
   delivery: Record<string, number>
   completeness: Record<string, number>
 }) {
-  const { t, i18n } = useTranslation()
-  const id = useId()
-  const number = new Intl.NumberFormat(i18n.language)
   const pending =
     (delivery.pending ?? 0) +
     (delivery.discovered ?? 0) +
     (delivery.pending_dispatch ?? 0)
   return (
     <div className="grid gap-5">
-      <section aria-labelledby={`${id}-delivery`} className="space-y-2">
-        <h3 id={`${id}-delivery`} className="text-sm font-medium">
-          {t("telemetryImport.results.deliveryTitle")}
-        </h3>
-        <ImportMetrics
-          entries={deliveryKeys.map((key) => [
-            t(`telemetryImport.results.delivery.${key}`),
-            number.format(key === "pending" ? pending : (delivery[key] ?? 0)),
-          ])}
-        />
-      </section>
-      <section aria-labelledby={`${id}-source`} className="space-y-2">
-        <h3 id={`${id}-source`} className="text-sm font-medium">
-          {t("telemetryImport.results.completenessTitle")}
-        </h3>
-        <ImportMetrics
-          entries={completenessKeys.map((key) => [
-            t(`telemetryImport.results.completeness.${key}`),
-            number.format(completeness[key] ?? 0),
-          ])}
-        />
-      </section>
+      <BreakdownSection
+        kind="delivery"
+        counts={{ ...delivery, pending }}
+        coreKeys={deliveryCore}
+        exceptionKeys={nonSuccessDeliveryStates}
+      />
+      <BreakdownSection
+        kind="completeness"
+        counts={completeness}
+        coreKeys={["complete"]}
+        exceptionKeys={completenessExceptions}
+      />
     </div>
   )
 }
