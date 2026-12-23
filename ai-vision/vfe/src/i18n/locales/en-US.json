@@ -1458,6 +1458,8 @@
         "loading": "Loading...",
         "waitingForNetwork": "You’re offline. Job details will load when you reconnect.",
         "loadFailed": "Could not load diagnosis job details",
+        "refreshFailed": "Refresh failed. Showing the last loaded job details.",
+        "datasetLoadFailed": "Could not load the dataset for this job",
         "missing": "Job does not exist or has expired",
         "basic": "Basic Information",
         "name": "Name",
