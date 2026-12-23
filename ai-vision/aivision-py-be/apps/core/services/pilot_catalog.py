@@ -66,6 +66,9 @@ def refresh_support():
         raise ValueError(
             f"Pilot support matrix shrank from {len(baseline)} to {len(rows)} clients"
         )
+    previous, _ = stored_support()
+    if isinstance(previous, list):
+        rows = retain_support_rows(rows, previous)
     PlatformConfig.objects.update_or_create(
         platform_code=SUPPORT_CODE,
         defaults={"platform_name": "LoongSuite Pilot platform support", "config": {"rows": rows}},
@@ -100,10 +103,31 @@ def install_platforms(rows):
     }
 
 
+def retain_support_rows(rows, fallback):
+    known = {row["client"] for row in rows}
+    result = list(rows)
+    for candidate in fallback:
+        if not isinstance(candidate, dict):
+            continue
+        client = candidate.get("client")
+        if not isinstance(client, str) or client in known:
+            continue
+        try:
+            row = validate_support([candidate])[0]
+        except ValueError:
+            continue
+        result.append(row)
+        known.add(client)
+    return result
+
+
 def stored_support():
     state = PlatformConfig.objects.filter(platform_code=SUPPORT_CODE).first()
     if state and (state.config or {}).get("rows"):
-        return state.config["rows"], state.gmt_modified.isoformat()
+        rows = state.config["rows"]
+        if isinstance(rows, list):
+            rows = retain_support_rows(rows, bundled_support())
+        return rows, state.gmt_modified.isoformat()
     return bundled_support(), None
 
 
@@ -260,7 +284,7 @@ def normalize_definition(agent_id, definition):
     return result
 
 
-def catalog_with_release(bundled, definitions):
+def catalog_with_release(bundled, definitions, *, apply_release_platforms=True):
     """Overlay package metadata on stable AI Vision identities, then append new Agents."""
     catalog = []
     used_ids = {"kimi", "kimi-cli", *SHARED_CONFIG_IDS}
@@ -271,7 +295,13 @@ def catalog_with_release(bundled, definitions):
             used_ids.add(agent_id)
             if definition := definitions.get(agent_id):
                 pilot = {**pilot}
-                if definition.get("platforms") is not None:
+                if (
+                    definition.get("platforms") is not None
+                    and (
+                        apply_release_platforms
+                        or not isinstance(pilot.get("platforms"), list)
+                    )
+                ):
                     declared = definition["platforms"]
                     existing = pilot.get("platforms")
                     pilot["platforms"] = (

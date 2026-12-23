@@ -137,6 +137,88 @@ test("an explicit capture choice overrides imported per-client settings", () => 
   assert.equal(saved.agents["cursor-cli"].captureMessageContent, false)
 })
 
+test("importing a mixed policy preserves the other shared client capture", () => {
+  const deploymentUrl = "https://aivision.example"
+  const cursorMixed = JSON.stringify({
+    otlpTrace: { captureMessageContent: true },
+    agents: {
+      cursor: { enabled: true, captureMessageContent: false },
+      "cursor-cli": { enabled: true, captureMessageContent: true },
+    },
+  })
+  const cursorCases = [
+    { agentId: "cursor", capture: false },
+    { agentId: "cursor-cli", capture: true },
+    { agentId: "cursor-cli", capture: false },
+  ]
+  for (const { agentId, capture } of cursorCases) {
+    const config = pilotConfiguration({
+      ...project,
+      agentId,
+      deploymentUrl,
+      captureMessageContent: capture,
+    })!
+    const merged = mergePilotConfig(
+      cursorMixed,
+      config,
+      false,
+      undefined,
+      false,
+      agentId
+    )
+    assert.deepEqual(
+      JSON.parse(merged.output).agents,
+      JSON.parse(cursorMixed).agents
+    )
+    if (agentId === "cursor-cli" && capture) {
+      const summary = pilotSummary(
+        cursorMixed,
+        merged.output,
+        "cursor",
+        merged.kept
+      )
+      assert.equal(
+        summary.changes.find((change) => change.label === "Cursor")?.action,
+        "keepOff"
+      )
+    }
+  }
+  const qoderMixed = JSON.stringify({
+    otlpTrace: { captureMessageContent: true },
+    agents: {
+      qoder: { enabled: true, captureMessageContent: false },
+      "qoder-idea": { enabled: true, captureMessageContent: true },
+    },
+  })
+  const qoderConfig = pilotConfiguration({
+    ...project,
+    agentId: "qoder-idea",
+    deploymentUrl,
+    captureMessageContent: true,
+  })!
+  const qoderAfterImport = pilotConfiguration({
+    ...project,
+    agentId: "qoder-idea",
+    deploymentUrl,
+    captureMessageContent: false,
+  })!
+  for (const config of [qoderConfig, qoderAfterImport]) {
+    assert.deepEqual(
+      JSON.parse(
+        mergePilotConfig(
+          qoderMixed,
+          config,
+          false,
+          undefined,
+          false,
+          "qoder-idea"
+        ).output
+      ).agents,
+      JSON.parse(qoderMixed).agents
+    )
+  }
+})
+
 test("lifting global capture preserves the JetBrains opt-out from Qoder", () => {
   const source = pilotConfiguration({
     ...project,

@@ -200,6 +200,7 @@ class Command(BaseCommand):
         catalog = catalog_with_release(
             plugin_catalog(support_rows=platform_support()["rows"]),
             catalog_state().get("definitions", {}),
+            apply_release_platforms=False,
         )
         products = set(options.get("agent_product") or [])
         unknown_products = products.difference(plugin["product"] for plugin in catalog)

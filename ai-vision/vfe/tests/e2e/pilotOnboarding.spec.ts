@@ -582,6 +582,57 @@ test("an explicit capture choice wins over imported Cursor CLI policies", async 
   await expectCaptureOff()
 })
 
+test("importing a mixed Cursor policy preserves both clients in either order", async ({
+  page,
+}) => {
+  const { card, guide, reveal, copyConfig, pilotCredential } =
+    await openPilotMarket(page)
+  const clients = guide.getByRole("group", {
+    name: text("pilotOnboarding.chooseClient"),
+  })
+  const openCursor = async () => {
+    await card("Cursor / Cursor CLI").getByRole("button").click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    await expect(guide).toContainText(pilotCredential)
+  }
+  const mixed = JSON.stringify({
+    otlpTrace: { captureMessageContent: true },
+    agents: {
+      cursor: { enabled: true, captureMessageContent: false },
+      "cursor-cli": { enabled: true, captureMessageContent: true },
+    },
+  })
+  const paste = async () => {
+    await guide
+      .getByRole("button", { name: text("pilotMerge.pasteAction") })
+      .click()
+    await guide.getByPlaceholder(text("pilotMerge.paste")).fill(mixed)
+    await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  }
+  const copiedAgents = async () => {
+    await copyConfig.click()
+    return JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      .agents
+  }
+
+  await openCursor()
+  await clients.getByRole("button", { name: "Cursor CLI", exact: true }).click()
+  await paste()
+  await expect(guide.getByTestId("pilot-summary")).not.toContainText(
+    "Cursor will stay connected and start collecting"
+  )
+  expect(await copiedAgents()).toEqual(JSON.parse(mixed).agents)
+
+  await page.keyboard.press("Escape")
+  await openCursor()
+  await paste()
+  await clients.getByRole("button", { name: "Cursor CLI", exact: true }).click()
+  expect(await copiedAgents()).toEqual(JSON.parse(mixed).agents)
+})
+
 test("Codex Pilot onboarding preserves existing configurations through the project lifecycle", async ({
   page,
 }) => {

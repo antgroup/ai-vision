@@ -266,18 +266,21 @@ export function mergePilotConfig(
     const current = object(agents[name])
     if (current.enabled === false) disabled.add(name)
   }
-  if (!captureEdited && trace.captureMessageContent !== false) {
+  const selectedOwner = pilotProjectId(selected)
+  const captureOf = (name: string) =>
+    Object.hasOwn(agents, name)
+      ? object(agents[name]).captureMessageContent
+      : undefined
+  const preserveCapture =
+    !captureEdited &&
+    trace.captureMessageContent !== false &&
+    (captureOf(selectedOwner) === next.otlpTrace.captureMessageContent ||
+      captureOf(selected) === next.otlpTrace.captureMessageContent)
+  if (preserveCapture) {
     for (const name of added) {
-      if (disabled.has(name)) continue
-      const owner = pilotProjectId(name)
-      if (owner === name || !agents[name]) continue
-      const primary =
-        agents[owner] && object(agents[owner]).captureMessageContent
+      if (disabled.has(name) || !Object.hasOwn(agents, name)) continue
       const existing = object(agents[name]).captureMessageContent
-      if (
-        typeof existing === "boolean" &&
-        primary === next.otlpTrace.captureMessageContent
-      )
+      if (typeof existing === "boolean")
         next.agents[name].captureMessageContent = existing
     }
   }

@@ -1,5 +1,5 @@
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
@@ -45,7 +45,10 @@ class PilotSupportTests(SimpleTestCase):
     def test_snapshot_regenerates_from_validated_matrix(self, objects):
         rows = pilot_catalog.bundled_support()
         objects.filter.return_value.first.return_value.config = {"rows": rows}
-        with patch.object(pilot_catalog.Path, "with_name") as with_name:
+        with (
+            patch.object(pilot_catalog, "bundled_support", return_value=rows),
+            patch.object(pilot_catalog.Path, "with_name") as with_name,
+        ):
             pilot_catalog.snapshot_support()
         with_name.return_value.write_text.assert_called_once()
 
@@ -176,6 +179,100 @@ class PilotSupportTests(SimpleTestCase):
             bundled, {"codex": {"platforms": ["macos", "linux"]}}
         )
         self.assertEqual(catalog[0]["pilot"]["platforms"], ["macos"])
+
+    def test_configure_catalog_preserves_shared_client_platform_union(self):
+        from apps.core.services.plugin_artifacts import plugin_catalog
+
+        rows = [
+            {
+                "id": "cursor",
+                "client": "Cursor IDE",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+            {
+                "id": "cursor-cli",
+                "client": "Cursor CLI",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+            {
+                "id": "qoder",
+                "client": "Qoder IDE",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+            {
+                "id": "qoder-jetbrains",
+                "client": "Qoder for JetBrains",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+        ]
+        definitions = {
+            "cursor": {"platforms": ["macos"]},
+            "cursor-cli": {"platforms": ["linux"]},
+            "qoder": {"platforms": []},
+            "qoder-jetbrains": {"platforms": ["macos"]},
+        }
+        restricted = pilot_catalog.apply_release_support(rows, definitions)
+        bundled = plugin_catalog(support_rows=restricted)
+        catalog = pilot_catalog.catalog_with_release(
+            bundled, definitions, apply_release_platforms=False
+        )
+        cursor = next(item for item in catalog if item["key"] == "cursor")
+        qoder = next(item for item in catalog if item["key"] == "qoder")
+        self.assertEqual(cursor["pilot"]["platforms"], ["macos", "linux"])
+        self.assertEqual(qoder["pilot"]["platforms"], ["macos"])
+
+    @patch.object(pilot_catalog.PlatformConfig, "objects")
+    def test_platform_support_retains_bundled_row_when_matrix_omits_client(
+        self, objects
+    ):
+        baseline = pilot_catalog.bundled_support()
+        kiro = next(row for row in baseline if row["id"] == "kiro-cli")
+        state = MagicMock()
+        state.config = {
+            "rows": [row for row in baseline if row["id"] != "kiro-cli"]
+        }
+        state.gmt_modified.isoformat.return_value = "2026-12-23T00:00:00+00:00"
+        objects.filter.return_value.first.return_value = state
+        with patch.object(pilot_catalog, "catalog_state", return_value={}):
+            rows = pilot_catalog.platform_support()["rows"]
+        restored = next(row for row in rows if row["client"] == kiro["client"])
+        self.assertEqual(restored, kiro)
+        self.assertEqual(restored["win32"], "unverified")
+
+    @patch.object(pilot_catalog.PlatformConfig, "objects")
+    @patch.object(pilot_catalog.requests, "get")
+    def test_refresh_support_retains_missing_known_client(self, get, objects):
+        baseline = pilot_catalog.bundled_support()
+        kiro = next(row for row in baseline if row["id"] == "kiro-cli")
+        reduced = [row for row in baseline if row["id"] != "kiro-cli"]
+        response = get.return_value.__enter__.return_value
+        response.iter_content.return_value = [json.dumps(reduced).encode()]
+        with (
+            patch.object(
+                pilot_catalog,
+                "platform_support",
+                return_value={"rows": baseline},
+            ),
+            patch.object(
+                pilot_catalog, "stored_support", return_value=(baseline, None)
+            ),
+        ):
+            pilot_catalog.refresh_support()
+        saved = objects.update_or_create.call_args.kwargs["defaults"]["config"][
+            "rows"
+        ]
+        self.assertEqual(len(saved), len(baseline))
+        self.assertEqual(
+            next(row for row in saved if row["id"] == "kiro-cli"), kiro
+        )
 
     @patch.object(pilot_catalog.PlatformConfig, "objects")
     def test_snapshot_preserves_clients_with_shared_ids(self, objects):
