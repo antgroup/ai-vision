@@ -633,6 +633,102 @@ test("importing a mixed Cursor policy preserves both clients in either order", a
   expect(await copiedAgents()).toEqual(JSON.parse(mixed).agents)
 })
 
+test("switching from a shared child client to the IDE preserves capture", async ({
+  page,
+}) => {
+  const {
+    card,
+    guide,
+    reveal,
+    copyConfig,
+    captureContent,
+    pilotCredential,
+  } = await openPilotMarket(page)
+  const families = [
+    {
+      card: "Cursor / Cursor CLI",
+      group: text("pilotOnboarding.chooseClient"),
+      child: "Cursor CLI",
+      ide: "Cursor IDE",
+      ids: ["cursor", "cursor-cli"],
+    },
+    {
+      card: "Qoder",
+      group: text("pilotOnboarding.chooseIntegration"),
+      child: "Qoder for JetBrains",
+      ide: "Qoder IDE",
+      ids: ["qoder", "qoder-idea"],
+    },
+  ]
+  const copiedAgents = async () => {
+    await copyConfig.click()
+    return JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      .agents
+  }
+  const importSource = async (value: string, method: "paste" | "file") => {
+    const clear = guide.getByRole("button", {
+      name: text("pilotMerge.clear"),
+    })
+    if (await clear.count()) await clear.click()
+    if (method === "paste") {
+      await guide
+        .getByRole("button", { name: text("pilotMerge.pasteAction") })
+        .click()
+      await guide.getByPlaceholder(text("pilotMerge.paste")).fill(value)
+    } else {
+      await guide.locator('input[type="file"]').setInputFiles({
+        name: "config.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(value),
+      })
+      await expect(
+        guide.getByText("config.json", { exact: true })
+      ).toHaveCount(2)
+    }
+  }
+
+  for (const family of families) {
+    const clients = guide.getByRole("group", { name: family.group })
+    await card(family.card).getByRole("button").click()
+    await clients
+      .getByRole("button", { name: family.child, exact: true })
+      .click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    await expect(guide).toContainText(pilotCredential)
+
+    for (const method of ["paste", "file"] as const) {
+      for (const capture of [false, true]) {
+        const source = JSON.stringify({
+          otlpTrace: { captureMessageContent: true },
+          agents: {
+            [family.ids[0]]: {
+              enabled: true,
+              captureMessageContent: capture,
+            },
+            [family.ids[1]]: {
+              enabled: true,
+              captureMessageContent: !capture,
+            },
+          },
+        })
+        await clients
+          .getByRole("button", { name: family.child, exact: true })
+          .click()
+        await importSource(source, method)
+        await clients
+          .getByRole("button", { name: family.ide, exact: true })
+          .click()
+        await expect(captureContent).toBeChecked({ checked: capture })
+        expect(await copiedAgents()).toEqual(JSON.parse(source).agents)
+      }
+    }
+    await page.keyboard.press("Escape")
+  }
+})
+
 test("Codex Pilot onboarding preserves existing configurations through the project lifecycle", async ({
   page,
 }) => {

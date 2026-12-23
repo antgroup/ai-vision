@@ -247,6 +247,24 @@ class PilotSupportTests(SimpleTestCase):
         self.assertEqual(restored, kiro)
         self.assertEqual(restored["win32"], "unverified")
 
+    def test_support_retention_tracks_renamed_client_without_dropping_shared_id(self):
+        baseline = pilot_catalog.bundled_support()
+        kiro = next(row for row in baseline if row["id"] == "kiro-cli")
+        renamed = {**kiro, "client": "Kiro CLI New", "linux": "unverified"}
+        rows = pilot_catalog.retain_support_rows([renamed], baseline)
+        self.assertEqual(len(rows), len(baseline))
+        self.assertEqual(
+            [row for row in rows if row["id"] == "kiro-cli"], [renamed]
+        )
+
+        codex = [row for row in baseline if row["id"] == "codex"]
+        reduced = [row for row in baseline if row["client"] != codex[0]["client"]]
+        retained = pilot_catalog.retain_support_rows(reduced, baseline)
+        self.assertEqual(
+            {row["client"] for row in retained if row["id"] == "codex"},
+            {row["client"] for row in codex},
+        )
+
     @patch.object(pilot_catalog.PlatformConfig, "objects")
     @patch.object(pilot_catalog.requests, "get")
     def test_refresh_support_retains_missing_known_client(self, get, objects):

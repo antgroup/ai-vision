@@ -106,15 +106,26 @@ def install_platforms(rows):
 def retain_support_rows(rows, fallback):
     known = {row["client"] for row in rows}
     result = list(rows)
+    validated = []
     for candidate in fallback:
         if not isinstance(candidate, dict):
-            continue
-        client = candidate.get("client")
-        if not isinstance(client, str) or client in known:
             continue
         try:
             row = validate_support([candidate])[0]
         except ValueError:
+            continue
+        validated.append(row)
+    new_counts = {}
+    for row in rows:
+        new_counts[row["id"]] = new_counts.get(row["id"], 0) + 1
+    fallback_counts = {}
+    for row in validated:
+        fallback_counts[row["id"]] = fallback_counts.get(row["id"], 0) + 1
+    for row in validated:
+        client = row["client"]
+        if client in known:
+            continue
+        if new_counts.get(row["id"], 0) >= fallback_counts[row["id"]]:
             continue
         result.append(row)
         known.add(client)

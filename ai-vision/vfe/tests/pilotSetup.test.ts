@@ -219,6 +219,49 @@ test("importing a mixed policy preserves the other shared client capture", () =>
   }
 })
 
+test("switching shared clients derives capture from the imported source", () => {
+  const deploymentUrl = "https://aivision.example"
+  const families = [
+    ["cursor", "cursor-cli"],
+    ["qoder", "qoder-idea"],
+  ]
+  for (const ids of families) {
+    for (const capture of [false, true]) {
+      const source = JSON.stringify({
+        otlpTrace: { captureMessageContent: true },
+        agents: {
+          [ids[0]]: { enabled: true, captureMessageContent: capture },
+          [ids[1]]: { enabled: true, captureMessageContent: !capture },
+        },
+      })
+      for (const selected of ids) {
+        const config = pilotConfiguration({
+          ...project,
+          agentId: selected === "cursor-cli" ? "cursor" : selected,
+          deploymentUrl,
+          captureMessageContent: pilotSwitches(source, selected).capture,
+        })!
+        const merged = mergePilotConfig(
+          source,
+          config,
+          false,
+          undefined,
+          false,
+          selected
+        )
+        assert.deepEqual(
+          JSON.parse(merged.output).agents,
+          JSON.parse(source).agents
+        )
+        assert.equal(
+          JSON.parse(merged.output).otlpTrace.captureMessageContent,
+          true
+        )
+      }
+    }
+  }
+})
+
 test("lifting global capture preserves the JetBrains opt-out from Qoder", () => {
   const source = pilotConfiguration({
     ...project,

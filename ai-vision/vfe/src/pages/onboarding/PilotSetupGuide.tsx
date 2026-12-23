@@ -107,12 +107,10 @@ function PilotConfiguration({
   showCaptureOption: boolean
 }) {
   const { t } = useTranslation()
-  const [imported, setImported] = useState({ capture: false, http: false })
+  const [source, setSource] = useState("")
   const [captureOverride, setCaptureOverride] = useState<boolean>()
   const [captureEdited, setCaptureEdited] = useState(false)
   const [httpOverride, setHttpOverride] = useState<boolean>()
-  const captureMessageContent = captureOverride ?? imported.capture
-  const supplementalHttp = httpOverride ?? imported.http
   const deploymentUrl = useOnboardingPublicUrl()
   const allowSameOriginHttp =
     import.meta.env.DEV ||
@@ -140,6 +138,9 @@ function PilotConfiguration({
     appId === "cursor" && clientId === "cursor-cli"
       ? "cursor-cli"
       : configurationAgentId
+  const imported = pilotSwitches(source, selectedPolicyId)
+  const captureMessageContent = captureOverride ?? imported.capture
+  const supplementalHttp = httpOverride ?? imported.http
   const cleartextHttp = Boolean(
     configOrigin && pilotUsesCleartextHttp(configOrigin)
   )
@@ -264,9 +265,7 @@ function PilotConfiguration({
         selectedClient={selectedPolicyId}
         http={supplementalHttp}
         captureEdited={captureEdited}
-        onSourceChange={(text) => {
-          setImported(pilotSwitches(text, selectedPolicyId))
-        }}
+        onSourceChange={setSource}
       >
         {(output, hasInput) => (
           <div className="space-y-2">
