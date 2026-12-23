@@ -932,14 +932,14 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
 
 async function mockDiagnoserList(
   page: Page,
-  status: () => number,
+  status: () => number | Promise<number>,
   item: DiagnoserDTO = latencyRule
 ) {
   await mockJobs(page, () => [])
   await page.route(
     "**/api/v1/spaces/space-a/diagnose/diagnosers**",
-    (route) => {
-      const code = status()
+    async (route) => {
+      const code = await status()
       return code !== 200
         ? route.fulfill({
             status: code,
@@ -1136,10 +1136,77 @@ for (const listFailed of [true, false]) {
   })
 }
 
+async function refreshStaleDiagnosers(page: Page) {
+  // Reconnect after the cache goes stale to refresh the same query key.
+  await page.clock.fastForward(31_000)
+  await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await page.context().setOffline(false)
+}
+
+for (const lateStatus of [403, 404, 503]) {
+  test(`late HTTP ${lateStatus} after leaving Diagnosers ${lateStatus === 503 ? "preserves" : "clears"} cached results`, async ({
+    page,
+  }, info) => {
+    await prepareSpace(page, ["diagnosis.read", "telemetry.trace.read"], {
+      type: 2,
+    })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.clock.install()
+    const pending = Promise.withResolvers<number>()
+    let status: number | Promise<number> = 200
+    const responses: number[] = []
+    page.on("response", (response) => {
+      if (new URL(response.url()).pathname.endsWith("/diagnose/diagnosers"))
+        responses.push(response.status())
+    })
+    await mockDiagnoserList(page, () => status, customLlm)
+    await page.goto(routeUrl)
+    const card = page.getByRole("heading", { name: customLlm.name })
+    await expect(card).toBeVisible()
+
+    status = pending.promise
+    const refresh = page.waitForRequest("**/diagnose/diagnosers?*")
+    await refreshStaleDiagnosers(page)
+    const request = await refresh
+    await page.getByRole("link", { name: "Agent 轨迹", exact: true }).click()
+    await expect(page).toHaveURL(/\/trace\?/)
+    await expect(card).toHaveCount(0)
+    status = 503
+    pending.resolve(lateStatus)
+    const response = await request.response()
+    expect(response?.status()).toBe(lateStatus)
+    await response?.finished()
+
+    await page.goBack()
+    await expect(page).toHaveURL(routeUrl)
+    await expect.poll(() => responses).toEqual([200, lateStatus, 503, 503])
+    const error = page.getByRole("alert").filter({ hasText: "HTTP 503" })
+    const retry = error.getByRole("button", { name: "重试" })
+    await expect(retry).toBeEnabled()
+    if (lateStatus === 503) {
+      await expect(error).toContainText("显示上次结果")
+      await expect(card).toBeVisible()
+    } else {
+      await expect(error).toContainText("诊断器列表加载失败")
+      await expect(card).toHaveCount(0)
+      await expect(page.getByText("查看详情")).toHaveCount(0)
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await page.screenshot({ path: info.outputPath(`late-${lateStatus}.png`) })
+      status = 200
+      await retry.click()
+      await expect(error).toHaveCount(0)
+    }
+    await card.click()
+    await expect(
+      page.getByRole("dialog", { name: customLlm.name })
+    ).toContainText(String(customLlm.spec.prompt))
+  })
+}
+
 for (const refreshStatus of [403, 404, 503]) {
   test(`cached diagnoser list and details after HTTP ${refreshStatus} refresh`, async ({
     page,
-    context,
   }, info) => {
     await prepareSpace(page, ["diagnosis.read"], { type: 2 })
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -1153,12 +1220,8 @@ for (const refreshStatus of [403, 404, 503]) {
     await heading.click()
     const drawer = page.getByRole("dialog", { name: customLlm.name })
     await expect(drawer).toContainText(String(customLlm.spec.prompt))
-    // Reconnect after the cache goes stale to refresh the same query key.
     status = refreshStatus
-    await page.clock.fastForward(31_000)
-    await context.setOffline(true)
-    await page.waitForFunction(() => !navigator.onLine)
-    await context.setOffline(false)
+    await refreshStaleDiagnosers(page)
     const error = page
       .getByRole("alert", { includeHidden: true })
       .filter({ hasText: /HTTP \d+/ })

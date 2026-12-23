@@ -4,7 +4,7 @@ import {
   statusKeys,
 } from "@/components/diagnose/diagnoser/management"
 import { genericBuiltinModelConfigAllowed } from "@/components/diagnose/specialistPolicy"
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useSearchParams } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
@@ -73,7 +73,10 @@ import {
   type DiagnoserEditTarget,
 } from "@/components/diagnose/diagnoser/CreateDiagnoserModal"
 import {
-  listDiagnosers,
+  diagnoserListFailure,
+  diagnoserListQuery,
+} from "@/components/diagnose/diagnoserListQuery"
+import {
   listJobs,
   deleteDiagnoser,
   listModelConnections,
@@ -224,35 +227,12 @@ export function DiagnoserPage() {
     setEngine("")
     setStatus("")
   }
-  const diagnosersQueryKey = useMemo(
-    () => ["diagnosers", spaceId, agentUuid, refreshTick],
-    [spaceId, agentUuid, refreshTick]
+  const listQuery = diagnoserListQuery(spaceId, agentUuid, refreshTick)
+  const diagnosersQuery = useQuery(listQuery)
+  const { httpStatus, scopeLost } = diagnoserListFailure(
+    diagnosersQuery.failureReason ?? diagnosersQuery.error
   )
-  const diagnosersQuery = useQuery({
-    queryKey: diagnosersQueryKey,
-    queryFn: () => listDiagnosers(spaceId, agentUuid),
-    enabled: !!spaceId && !!agentUuid,
-  })
-  const listError = diagnosersQuery.failureReason ?? diagnosersQuery.error
-  const httpStatus =
-    listError && "statusCode" in listError ? listError.statusCode : undefined
-  const scopeLost = httpStatus === 403 || httpStatus === 404
   const listData = scopeLost ? undefined : diagnosersQuery.data
-
-  // Drop the denied snapshot so a later transient error cannot restore it.
-  useEffect(() => {
-    if (!scopeLost) return
-    const query = queryClient
-      .getQueryCache()
-      .find({ queryKey: diagnosersQueryKey })
-    if (query?.state.data && query.state.fetchFailureReason === listError) {
-      query.setState({
-        data: undefined,
-        dataUpdatedAt: 0,
-        status: query.state.status === "error" ? "error" : "pending",
-      })
-    }
-  }, [scopeLost, listError, queryClient, diagnosersQueryKey])
 
   const jobsQuery = useQuery({
     queryKey: ["diagnose-jobs", spaceId, agentUuid, refreshTick],
@@ -466,7 +446,7 @@ export function DiagnoserPage() {
 
   const onRuleSaved = (row: DiagnoserDTO) => {
     queryClient.setQueryData<{ items: DiagnoserDTO[]; total: number }>(
-      diagnosersQueryKey,
+      listQuery.queryKey,
       (previous) => {
         const items = previous?.items ?? []
         return (
