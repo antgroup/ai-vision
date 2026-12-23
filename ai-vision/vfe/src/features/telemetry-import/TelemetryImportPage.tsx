@@ -169,6 +169,8 @@ function ImportWorkspace({
     !!job &&
     (selected.data?.state === "draft" || selected.data?.state === "ready") &&
     job === created?.id
+  const setupMounted = (!job && tab === "new") || confirming
+  if (created && !setupMounted) setCreated(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
   const info =
     created?.id === job
@@ -177,13 +179,18 @@ function ImportWorkspace({
           "telemetry-import-readiness",
           spaceId,
         ])
-  const navigate = (next: string, id?: string) => {
+  const navigate = (
+    next: string,
+    id?: string,
+    options?: { replace?: boolean }
+  ) => {
     const params = new URLSearchParams(search)
     if (id) params.set("job", id)
     else params.delete("job")
     if (next === "history") params.set("view", "history")
     else params.delete("view")
-    setSearch(params, { replace: true })
+    if (params.toString() === search.toString()) return
+    setSearch(params, { replace: options?.replace ?? false })
   }
   useEffect(() => {
     if (heading.current) {
@@ -253,7 +260,14 @@ function ImportWorkspace({
           </h1>
         </div>
         {job && !confirming ? (
-          <Button size="sm" variant="outline" onClick={() => navigate("new")}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setCreated(undefined)
+              navigate("new")
+            }}
+          >
             <Plus aria-hidden="true" />
             {t("telemetryImport.flow.new")}
           </Button>
@@ -319,7 +333,10 @@ function ImportWorkspace({
         <div hidden={confirming}>
           <Tabs
             value={confirming ? "new" : tab}
-            onValueChange={navigate}
+            onValueChange={(value) => {
+              if (value === "history") setCreated(undefined)
+              navigate(value)
+            }}
             activationMode="manual"
             className="min-w-0 gap-5"
           >
@@ -331,18 +348,12 @@ function ImportWorkspace({
                 {t("telemetryImport.flow.history")}
               </TabsTrigger>
             </TabsList>
-            <TabsContent
-              forceMount
-              value="new"
-              className="min-w-0 data-[state=inactive]:hidden"
-            >
-              {(tab === "new" || confirming) && (
-                <ImportSetup
-                  spaceId={spaceId}
-                  spaceName={spaceName}
-                  onCreated={onCreated}
-                />
-              )}
+            <TabsContent value="new" className="min-w-0">
+              <ImportSetup
+                spaceId={spaceId}
+                spaceName={spaceName}
+                onCreated={onCreated}
+              />
             </TabsContent>
             <TabsContent value="history" className="min-w-0">
               <JobList

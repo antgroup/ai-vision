@@ -9,6 +9,7 @@ import { JSDOM } from "jsdom"
 import ts from "typescript"
 
 import {
+  dateTimeInputStep,
   localDateTime,
   presetWindowRange,
 } from "../src/features/telemetry-import/windowRange.ts"
@@ -589,8 +590,10 @@ async function fixture({
     require("react-dom/client") as typeof import("react-dom/client")
   const root = createRoot(document.querySelector("#root")!)
   let currentLocation = ""
+  let navigateRouter: ReturnType<typeof router.useNavigate> | undefined
   function RoutedPage() {
     const { pathname, search } = router.useLocation()
+    navigateRouter = router.useNavigate()
     currentLocation = pathname + search
     return createElement(Page, { space, agentProduct: "langfuse" })
   }
@@ -629,6 +632,20 @@ async function fixture({
     button,
     flush,
     location: () => currentLocation,
+    async goBack() {
+      assert.ok(navigateRouter)
+      await act(async () => {
+        void navigateRouter!(-1)
+      })
+      await flush()
+    },
+    async goForward() {
+      assert.ok(navigateRouter)
+      await act(async () => {
+        void navigateRouter!(1)
+      })
+      await flush()
+    },
     async flushUntil(condition: () => boolean, milliseconds = 1000) {
       const deadline = Date.now() + milliseconds
       while (!condition() && Date.now() < deadline) await flush(20)
@@ -1418,13 +1435,31 @@ test("preset windows preserve local midnight within the UTC duration limit", () 
       process.env.TZ = zone
       const nowMs = Date.parse(now)
       const { from, to } = presetWindowRange(30, nowMs, 30)
-      assert.equal(from, `${expectedFrom}:00.000`, now)
-      assert.equal(to, `${expectedTo}:00.000`, now)
+      assert.equal(from, expectedFrom, now)
+      assert.equal(to, expectedTo, now)
+      assert.equal(dateTimeInputStep(from), undefined, now)
+      assert.equal(dateTimeInputStep(to), undefined, now)
       const elapsed = Date.parse(to) - Date.parse(from)
       assert.equal(elapsed, expectedHours * 3_600_000, now)
       assert.ok(elapsed > 0 && elapsed <= 720 * 3_600_000, now)
       assert.ok(Date.parse(to) <= nowMs - 3_600_000, now)
     }
+    process.env.TZ = "UTC"
+    assert.equal(
+      localDateTime(Date.parse("2026-12-11T00:00:00.000Z")),
+      "2026-12-11T00:00"
+    )
+    assert.equal(dateTimeInputStep("2026-12-11T00:00"), undefined)
+    assert.equal(
+      localDateTime(Date.parse("2026-12-11T00:00:15.000Z")),
+      "2026-12-11T00:00:15"
+    )
+    assert.equal(dateTimeInputStep("2026-12-11T00:00:15"), "1")
+    assert.equal(
+      localDateTime(Date.parse("2026-12-11T00:00:15.345Z")),
+      "2026-12-11T00:00:15.345"
+    )
+    assert.equal(dateTimeInputStep("2026-12-11T00:00:15.345"), "0.001")
   } finally {
     if (previousTZ === undefined) delete process.env.TZ
     else process.env.TZ = previousTZ
@@ -1695,4 +1730,218 @@ test("Langfuse onboarding waits for verification before showing the admin shortc
   const ui = await fixture({ screen: "onboarding", verified: false })
   context.after(ui.close)
   assert.equal(ui.link(), null)
+})
+
+test("browser Back returns from job detail to import history and then to new import", async (context) => {
+  const ui = await fixture({ state: "ready" })
+  context.after(ui.close)
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  await ui.click("flow.history")
+  assert.equal(ui.location(), "/settings/telemetry-import?view=history")
+  await ui.openJob()
+  assert.equal(
+    ui.location(),
+    `/settings/telemetry-import?view=history&job=${jobId}`
+  )
+  assert.ok(ui.button("actions.start"))
+
+  await ui.goBack()
+  assert.equal(ui.location(), "/settings/telemetry-import?view=history")
+  assert.ok(ui.button("jobs.inspectProject"))
+
+  await ui.goBack()
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  assert.ok(ui.button("flow.checkEnv"))
+})
+
+test("step 1 validates rate limit inline and disables Next until valid", async (context) => {
+  const ui = await fixture()
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  assert.equal(ui.button("flow.next")?.disabled, false)
+
+  const rateInput = () =>
+    document.querySelector<HTMLInputElement>("#import-langfuse-rate")!
+  const errorNode = () => document.querySelector("#import-langfuse-rate-error")
+
+  for (const invalid of ["0", "", "-1", "0.05"]) {
+    await ui.input("import-langfuse-rate", invalid)
+    assert.equal(ui.button("flow.next")?.disabled, true)
+    assert.equal(rateInput().getAttribute("aria-invalid"), "true")
+    assert.equal(
+      errorNode()?.textContent,
+      "telemetryImport.issues.invalid_rate_limit"
+    )
+    assert.equal(rateInput().closest("details")?.open, true)
+  }
+
+  await ui.input("import-langfuse-rate", "0.1")
+  assert.equal(ui.button("flow.next")?.disabled, false)
+  assert.equal(rateInput().getAttribute("aria-invalid"), null)
+  assert.equal(errorNode(), null)
+  await ui.click("flow.next")
+  assert.ok(document.querySelector("#import-from"))
+})
+
+test("switching to import history clears in-memory manual credentials", async (context) => {
+  const ui = await fixture()
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("flow.manual")
+  await ui.input("import-langfuse-secret", "manual-secret")
+  assert.equal(
+    document.querySelector<HTMLInputElement>("#import-langfuse-secret")?.value,
+    "manual-secret"
+  )
+
+  await ui.click("flow.history")
+  assert.equal(document.querySelector("#import-langfuse-secret"), null)
+  await ui.click("flow.new")
+  assert.ok(ui.button("flow.checkEnv"))
+  assert.equal(document.querySelector("#import-langfuse-secret"), null)
+})
+
+test("attempting to collapse Advanced settings with an invalid rate does not collapse on first valid digit", async (context) => {
+  const ui = await fixture()
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+
+  const summary = [...document.querySelectorAll("summary")].find((el) =>
+    el.textContent?.includes("telemetryImport.connect.advanced")
+  )
+  assert.ok(summary)
+  const details = summary.closest("details")
+  assert.ok(details)
+  const rateInput = () =>
+    document.querySelector<HTMLInputElement>("#import-langfuse-rate")!
+
+  // Open Advanced settings, clear rate, then attempt to collapse.
+  await act(async () => summary.click())
+  assert.equal(details.open, true)
+  await ui.input("import-langfuse-rate", "")
+  assert.equal(ui.button("flow.next")?.disabled, true)
+
+  await act(async () => summary.click())
+  assert.equal(details.open, true)
+  assert.equal(ui.button("flow.next")?.disabled, true)
+
+  // Refocus and enter "1.5" sequentially ("1" flips rateValid -> true).
+  await act(async () => rateInput().focus())
+  assert.equal(document.activeElement, rateInput())
+  await ui.input("import-langfuse-rate", "1")
+  assert.equal(details.open, true)
+  assert.equal(document.activeElement, rateInput())
+  await ui.input("import-langfuse-rate", "1.5")
+  assert.equal(details.open, true)
+  assert.equal(rateInput().value, "1.5")
+  assert.equal(document.activeElement, rateInput())
+  assert.equal(ui.button("flow.next")?.disabled, false)
+
+  // Once valid, clicking summary collapses normally.
+  await act(async () => summary.click())
+  assert.equal(details.open, false)
+
+  // Continue to Step 2 and verify rate_limit_rps: 1.5 is submitted.
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+  const create = ui.requests.find(
+    ({ method, url }) => method === "POST" && url === base
+  )
+  assert.equal(create?.body?.rate_limit_rps, 1.5)
+})
+
+test("leaving setup to Import history clears stale Step 3 confirmation before Browser Back", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+
+  // Manual connection -> Step 2 -> Step 3 (blocked draft offering Edit scope).
+  await ui.click("flow.checkEnv")
+  await ui.click("flow.manual")
+  await ui.input("import-langfuse-host", "https://history.example")
+  await ui.input("import-langfuse-public", "test-public")
+  await ui.input("import-langfuse-secret", "test-secret")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+  assert.equal(
+    ui.location(),
+    `/settings/telemetry-import?job=${jobId}&view=history`
+  )
+  assert.ok(ui.button("flow.editScope"))
+
+  // Edit scope returns to Step 2 while setup is still mounted.
+  await ui.click("flow.editScope")
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  assert.ok(document.querySelector("#import-from"))
+
+  // Switch to Import history, unmounting setup and clearing manual secrets.
+  await ui.click("flow.history")
+  assert.equal(ui.location(), "/settings/telemetry-import?view=history")
+  assert.equal(document.querySelector("#import-langfuse-secret"), null)
+
+  // Browser Back #1 -> fresh Step 1; Browser Back #2 -> job detail without Edit scope.
+  await ui.goBack()
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  assert.ok(ui.button("flow.checkEnv"))
+  assert.equal(document.querySelector("#import-langfuse-secret"), null)
+
+  await ui.goBack()
+  assert.equal(
+    ui.location(),
+    `/settings/telemetry-import?job=${jobId}&view=history`
+  )
+  assert.equal(ui.button("flow.editScope"), undefined)
+  assert.equal(
+    document.querySelector("h1")?.textContent,
+    "telemetryImport.flow.detail"
+  )
+  assert.equal(
+    document.querySelectorAll('[aria-current="step"]').length,
+    0
+  )
+  assert.ok(ui.button("flow.new"))
+  assert.equal(document.querySelector("#import-langfuse-secret"), null)
+})
+
+test("leaving setup via Browser Back to Import history clears stale Step 3 confirmation on Forward", async (context) => {
+  const ui = await fixture({
+    blocked: true,
+    path: "/settings/telemetry-import?view=history",
+  })
+  context.after(ui.close)
+
+  await ui.click("flow.new")
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+  assert.ok(ui.button("flow.editScope"))
+
+  // Back #1 -> Step 2 (setup still mounted), Back #2 -> Import history (setup unmounts).
+  await ui.goBack()
+  assert.ok(document.querySelector("#import-from"))
+  await ui.goBack()
+  assert.equal(ui.location(), "/settings/telemetry-import?view=history")
+
+  // Forward twice -> job detail must NOT offer Edit scope.
+  await ui.goForward()
+  assert.ok(ui.button("flow.checkEnv"))
+  await ui.goForward()
+  assert.equal(
+    ui.location(),
+    `/settings/telemetry-import?job=${jobId}&view=history`
+  )
+  assert.equal(ui.button("flow.editScope"), undefined)
+  assert.equal(
+    document.querySelector("h1")?.textContent,
+    "telemetryImport.flow.detail"
+  )
 })
