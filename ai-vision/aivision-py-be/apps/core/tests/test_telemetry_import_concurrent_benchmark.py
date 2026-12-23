@@ -28,6 +28,10 @@ from apps.core.telemetry_import.fixtures.langfuse_v3_sample import (
     DEFAULT_AGENT_UUID,
     build_langfuse_v3_sample_dataset,
 )
+from apps.core.telemetry_import.fixtures.langfuse_v3_server import (
+    FaultRule,
+    LocalLangfuseV3Server,
+)
 
 AGENT = DEFAULT_AGENT_UUID
 SPACE = "benchmark-space"
@@ -228,18 +232,26 @@ class PlatformStub(BaseHTTPRequestHandler):
                 }
             )
         if path in (JOBS, JOBS + "/test-connection"):
-            if not body["host"].startswith("http://127.0.0.1:"):
+            # Only the fixture started by this benchmark owns the source port.
+            port = server.source_port
+            origin = f"http://127.0.0.1:{port}"
+            if port is None or body.get("host") != origin:
                 return self.reply({}, status=400)
-            server.manifest = bench.build_concurrent_workload_datasets(1).manifest(
-                body["host"]
-            )
             if path.endswith("test-connection"):
-                response = requests.get(
-                    body["host"] + "/api/public/projects",
-                    auth=(body["public_key"], body["secret_key"]),
-                    timeout=2,
-                )
+                with requests.Session() as session:
+                    session.trust_env = False
+                    response = session.get(
+                        origin + "/api/public/projects",
+                        auth=(body["public_key"], body["secret_key"]),
+                        allow_redirects=False,
+                        timeout=2,
+                    )
+                if response.status_code != 200:
+                    return self.reply({}, status=502)
                 return self.reply({"projects": response.json()["data"]})
+            server.manifest = bench.build_concurrent_workload_datasets(1).manifest(
+                origin
+            )
             server.job += 1
             server.queued_at = None
             server.windows.append((body["window_from"], body["window_to"]))
@@ -505,8 +517,18 @@ class PlatformStub(BaseHTTPRequestHandler):
 @contextmanager
 def platform(**overrides):
     with ThreadingHTTPServer(("127.0.0.1", 0), PlatformStub) as server:
+
+        @contextmanager
+        def registered_source(datasets, **kwargs):
+            with (
+                LocalLangfuseV3Server(datasets, **kwargs) as source,
+                patch.object(server, "source_port", source.port),
+            ):
+                yield source
+
         vars(server).update(
             {
+                "source_port": None,
                 "job": 0,
                 "job_status_steps": [],
                 "job_poll_status": 200,
@@ -534,7 +556,8 @@ def platform(**overrides):
         )
         worker.start()
         try:
-            yield server, f"http://127.0.0.1:{server.server_port}"
+            with patch.object(bench, "LocalLangfuseV3Server", registered_source):
+                yield server, f"http://127.0.0.1:{server.server_port}"
         finally:
             server.shutdown()
             worker.join()
@@ -594,6 +617,38 @@ def cli(command, url, directory, *additional):
 
 
 class BenchmarkTests(TestCase):
+    def test_platform_only_contacts_its_registered_source(self):
+        dataset = bench.build_concurrent_workload_datasets(1).dataset
+        with (
+            platform() as (server, url),
+            LocalLangfuseV3Server([dataset]) as other,
+            requests.Session() as client,
+        ):
+            client.trust_env = False
+            client.headers["Authorization"] = f"Bearer {API_TOKEN}"
+
+            def submit(host, path=JOBS + "/test-connection"):
+                return client.post(
+                    url + path, json=bench.BenchmarkApi.source(host, dataset), timeout=2
+                )
+
+            with bench.LocalLangfuseV3Server([dataset]) as active:
+                for path in (JOBS, JOBS + "/test-connection"):
+                    for host in (other.base_url, active.base_url + "/extra", None):
+                        with self.subTest(path=path, host=host):
+                            self.assertEqual(submit(host, path).status_code, 400)
+                self.assertEqual(server.job, 0)
+                self.assertEqual(active.request_log, [])
+                self.assertEqual(submit(active.base_url).status_code, 200)
+                active.faults.append(
+                    FaultRule("/api/public/projects", 302, {"Location": other.base_url})
+                )
+                self.assertEqual(submit(active.base_url).status_code, 502)
+                self.assertEqual(len(active.request_log), 2)
+                origin = active.base_url
+            self.assertEqual(submit(origin).status_code, 400)
+            self.assertEqual(other.request_log, [])
+
     def test_concurrent_single_clock_and_measured_live_input(self):
         with platform() as (server, url), tempfile.TemporaryDirectory() as directory:
             code, report = cli("run", url, directory)
@@ -750,16 +805,18 @@ class BenchmarkTests(TestCase):
                 check_hook(ignores_terminate)
 
     def test_read_ui_preserves_only_string_stages(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "ui.json"
-            for stage in ("first_verified_render", None, {"password": API_TOKEN}, 123):
-                with self.subTest(stage=stage):
-                    path.write_text(json.dumps({"stage": stage, "password": API_TOKEN}))
-                    result = bench.read_ui(path)
-                    self.assertEqual(
-                        result["stage"], stage if isinstance(stage, str) else None
-                    )
-                    self.assertNotIn(API_TOKEN, json.dumps(result))
+        path = Mock(spec=Path)
+        for stage in ("first_verified_render", None, {"password": API_TOKEN}, 123):
+            with self.subTest(stage=stage):
+                path.read_text.return_value = json.dumps(
+                    {"stage": stage, "password": API_TOKEN}
+                )
+                result = bench.read_ui(path)
+                self.assertEqual(
+                    result["stage"], stage if isinstance(stage, str) else None
+                )
+                self.assertNotIn("password", result)
+                self.assertNotIn(API_TOKEN, json.dumps(result))
 
     def test_probe_categories_from_loopback_and_local_failures(self):
         with platform() as (_, url), ExitStack() as stack:
