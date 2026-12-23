@@ -524,9 +524,16 @@ func querySpan(args []string) error {
 	}
 }
 
+const spanListUsage = "aiv query span list [flags] <trace-id> <span-id> [<span-id>...]"
+
 // querySpanList posts trace/{id}/spans with the given span ids (batch endpoint).
 func querySpanList(args []string) error {
 	fs := flag.NewFlagSet("query span list", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: "+spanListUsage)
+		fmt.Fprintln(fs.Output(), "Use aiv query trace get <trace-id> to find span IDs.")
+		fs.PrintDefaults()
+	}
 	c := registerCommon(fs)
 	c.noTime = true
 	leading, rest := splitLeadingPos(args)
@@ -535,7 +542,7 @@ func querySpanList(args []string) error {
 	}
 	pos := append(leading, fs.Args()...)
 	if len(pos) < 1 {
-		return fmt.Errorf("usage: aiv query span list <trace-id> [span-id...] [flags]")
+		return fmt.Errorf("usage: %s", spanListUsage)
 	}
 	traceID := pos[0]
 	spanIDs := pos[1:]
@@ -1265,7 +1272,7 @@ Usage:
   aiv query trace get <trace-id> [--format json]
   aiv query trace export <dir> [--limit N] [--filename-pattern '{trace_id}.json']
   aiv query trace metrics [--since 24h] [--bucket minute|hour|day] [--group-by model|provider]
-  aiv query span list <trace-id> [<span-id>...]
+  ` + spanListUsage + `
   aiv query span get <trace-id> <span-id>
   aiv query session list [--limit 20]
   aiv query session get <session-id>
@@ -1314,7 +1321,7 @@ until=now.
 Examples:
   aiv query trace list --since 1h --limit 5
   aiv query trace get TRACE_ID --format json
-  aiv query span list TRACE_ID
+  aiv query span list TRACE_ID SPAN_ID
   aiv query session list --profile work
   aiv query trace list --agent-product Codex --format json
 `

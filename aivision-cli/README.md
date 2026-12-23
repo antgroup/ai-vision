@@ -832,7 +832,7 @@ If cleanup is interrupted, rerun the same command with the original selectors.
 | Command | What it does |
 |---|---|
 | `query trace list\|get\|export\|metrics` | List, fetch or export traces; aggregate the full time window with coverage. |
-| `query span list\|get` | List a trace's spans, or fetch one span. |
+| `query span list\|get` | Fetch spans by ID. Use `query trace get` to find span IDs. |
 | `query session list\|get\|io\|usage` | List/inspect agent sessions, their I/O and token usage. |
 | `query log list\|query\|export` | List, query (`--mode fieldsJson\|rawSql`) or export events. |
 | `query metric query` | Run a timeseries query (`--sql`, raw SQL). |
