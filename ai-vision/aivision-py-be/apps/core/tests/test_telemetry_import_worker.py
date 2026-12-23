@@ -2203,6 +2203,109 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.assertEqual(self.job.report_summary, {})
         self.assertFalse(has_overlapping_peer(peer))
 
+    def test_idle_draft_and_ready_jobs_expire_and_erase_credentials_without_touching_recent_or_active(
+        self,
+    ):
+        now = timezone.now()
+        stale_draft = self.create_job(state=State.DRAFT)
+        stale_ready = self.create_job(
+            state=State.READY,
+            preflight_result={"passed": True, "blocking_errors": [], "warnings": []},
+        )
+        recent_draft = self.create_job(state=State.DRAFT)
+        recent_ready = self.create_job(state=State.READY)
+        checking_draft = self.create_job(
+            state=State.DRAFT,
+            source_request_not_before=now + timedelta(seconds=5),
+        )
+        other_window = {
+            "window_from": now - timedelta(days=20),
+            "window_to": now - timedelta(days=19),
+        }
+        old_paused = self.create_job(state=State.PAUSED, **other_window)
+        old_queued = self.job
+        TelemetryImportJob.objects.filter(pk=old_queued.pk).update(**other_window)
+
+        TelemetryImportJob.objects.filter(pk=stale_draft.pk).update(
+            gmt_modified=now - timedelta(days=7)
+        )
+        TelemetryImportJob.objects.filter(pk=stale_ready.pk).update(
+            gmt_modified=now - timedelta(days=8),
+            source_request_not_before=now - timedelta(days=8),
+        )
+        TelemetryImportJob.objects.filter(pk=recent_draft.pk).update(
+            gmt_modified=now - timedelta(days=7) + timedelta(seconds=1)
+        )
+        TelemetryImportJob.objects.filter(pk=recent_ready.pk).update(
+            gmt_modified=now - timedelta(days=6)
+        )
+        TelemetryImportJob.objects.filter(pk=checking_draft.pk).update(
+            gmt_modified=now - timedelta(days=8)
+        )
+        TelemetryImportJob.objects.filter(pk__in=(old_paused.pk, old_queued.pk)).update(
+            gmt_modified=now - timedelta(days=10)
+        )
+
+        # Bounded sweep expires at most JOURNAL_CHUNK_SIZE stale drafts per run.
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 1):
+            self.assertTrue(worker.sweep_retention(now))
+        stale_draft.refresh_from_db()
+        stale_ready.refresh_from_db()
+        self.assertEqual(stale_draft.state, State.CANCELLED)
+        self.assertEqual(stale_draft.credentials_ciphertext, "")
+        self.assertEqual(stale_draft.finished_at, now)
+        self.assertIsNone(stale_draft.closed_at)
+        self.assertEqual(stale_draft.report_summary, {})
+        self.assertEqual(stale_ready.state, State.READY)
+        self.assertNotEqual(stale_ready.credentials_ciphertext, "")
+
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 1):
+            self.assertTrue(worker.sweep_retention(now))
+            self.assertFalse(worker.sweep_retention(now))
+
+        stale_ready.refresh_from_db()
+        self.assertEqual(stale_ready.state, State.CANCELLED)
+        self.assertEqual(stale_ready.credentials_ciphertext, "")
+        self.assertEqual(stale_ready.finished_at, now)
+        self.assertIsNone(stale_ready.closed_at)
+        self.assertEqual(stale_ready.report_summary, {})
+
+        for untouched, expected_state in (
+            (recent_draft, State.DRAFT),
+            (recent_ready, State.READY),
+            (checking_draft, State.DRAFT),
+            (old_paused, State.PAUSED),
+            (old_queued, State.QUEUED),
+        ):
+            untouched.refresh_from_db()
+            self.assertEqual(untouched.state, expected_state)
+            self.assertNotEqual(untouched.credentials_ciphertext, "")
+            self.assertIsNone(untouched.finished_at)
+
+        peer = self.create_job(
+            state=State.DRAFT,
+            window_from=stale_draft.window_from,
+            window_to=stale_draft.window_to,
+        )
+        self.assertFalse(has_overlapping_peer(peer))
+
+        # Seven days after cancellation, expired drafts auto-close without
+        # creating a report snapshot or replay evidence.
+        close_at = now + timedelta(days=7)
+        with (
+            patch.object(worker, "persist_closed_report") as persist,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.assertTrue(worker.sweep_retention(close_at))
+        persist.assert_not_called()
+        for expired in (stale_draft, stale_ready):
+            expired.refresh_from_db()
+            self.assertEqual(expired.state, State.CLOSED)
+            self.assertEqual(expired.closed_at, close_at)
+            self.assertEqual(expired.credentials_ciphertext, "")
+            self.assertEqual(expired.report_summary, {})
+        self.assertFalse(has_overlapping_peer(peer))
+
 
 @job_settings
 class SlowLangfuseWorkerTests(JobFixtures, TestCase):

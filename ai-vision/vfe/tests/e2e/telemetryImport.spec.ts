@@ -637,12 +637,82 @@ test("editing a blocked review preserves manual connection and scope through a s
     ).toHaveLength(1)
   expect(
     imports.some(
+      ({ method, url }) =>
+        method === "POST" && url.pathname === `${importApi}/${jobId}/cancel`
+    )
+  ).toBe(true)
+  expect(
+    imports.some(
       ({ url }) => url.pathname === `${importApi}/revised-draft/start`
     )
   ).toBe(true)
   expect(unexpected).toEqual([])
   await importButton(page, "flow.new").click()
   await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+})
+
+test("edit scope cancels the superseded draft in history and tolerates cancel failure", async ({
+  page,
+}) => {
+  const { controls, imports, unexpected } = await fixture(page, {
+    saved: false,
+  })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  await importButton(page, "flow.editScope").click()
+  controls.jobId = "revised-draft"
+  controls.blocked = false
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.some(
+        ({ method, url }) =>
+          method === "POST" && url.pathname === `${importApi}/${jobId}/cancel`
+      )
+    )
+    .toBe(true)
+
+  // A cancel failure on a superseded draft must not block or display an error on the replacement flow.
+  await importButton(page, "flow.editScope").click()
+  controls.failCancelIds.add("revised-draft")
+  controls.jobId = "third-draft"
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.some(
+        ({ method, url }) =>
+          method === "POST" &&
+          url.pathname === `${importApi}/revised-draft/cancel`
+      )
+    )
+    .toBe(true)
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+
+  // History shows the latest replacement as Ready and the first superseded draft as Cancelled.
+  await importButton(page, "flow.history").click()
+  const rows = page.locator("tbody tr")
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+  await expect(rows.nth(2)).toContainText(t("status.cancelled"))
+  expect(unexpected).toEqual([])
 })
 
 function importRow(page: Page, id: string) {

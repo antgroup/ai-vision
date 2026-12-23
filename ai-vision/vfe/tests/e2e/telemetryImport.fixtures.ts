@@ -193,6 +193,8 @@ async function fixture(
     connectionError: undefined as { status: number; key: string } | undefined,
     sourceConnection:
       "space_datasource" as ImportJobDetail["credential_source"],
+    failCancelIds: new Set<string>(),
+    createdJobs: new Map<string, ImportJobDetail>(),
   }
   const readiness = (): ImportReadiness => ({
     enabled: controls.enabled,
@@ -410,6 +412,16 @@ async function fixture(
           })
     }
     if (method === "GET" && endpoint === "") {
+      if (controls.createdJobs.size > 0 && !controls.listSnapshot) {
+        const items = [...controls.createdJobs.values()]
+          .reverse()
+          .map((item) => {
+            const summary: Partial<ImportJobDetail> = { ...item }
+            delete summary.delivery_breakdown
+            return summary
+          })
+        return ok(route, { items, total: items.length })
+      }
       const summary: Partial<ImportJobDetail> = {
         ...(controls.listSnapshot ?? job()),
       }
@@ -425,10 +437,43 @@ async function fixture(
       controls.sourceConnection = body.use_space_datasource
         ? "space_datasource"
         : "manual"
-      return ok(route, job())
+      const created = job()
+      controls.createdJobs.set(created.uuid, created)
+      return ok(route, created)
     }
     if (method === "GET" && endpoint === `/${controls.jobId}`)
       return ok(route, job())
+    const cancelMatch =
+      method === "POST" ? endpoint.match(/^\/([^/]+)\/cancel$/) : null
+    if (cancelMatch) {
+      const targetId = decodeURIComponent(cancelMatch[1])
+      if (controls.failCancelIds.has(targetId)) {
+        return error(route, 409, "invalid_job_state")
+      }
+      if (
+        targetId === controls.jobId &&
+        ["draft", "ready", "queued", "paused"].includes(controls.state)
+      ) {
+        controls.state = "cancelled"
+        const cancelled = { ...job(), finished_at: now }
+        if (controls.createdJobs.has(targetId))
+          controls.createdJobs.set(targetId, cancelled)
+        return ok(route, cancelled)
+      }
+      const previous = controls.createdJobs.get(targetId)
+      if (
+        previous &&
+        ["draft", "ready", "queued", "paused"].includes(previous.state)
+      ) {
+        const cancelled: ImportJobDetail = {
+          ...previous,
+          state: "cancelled",
+          finished_at: now,
+        }
+        controls.createdJobs.set(targetId, cancelled)
+        return ok(route, cancelled)
+      }
+    }
     const subpath = endpoint.replace(`/${controls.jobId}/`, "")
     if (method === "GET" && subpath === "report") return ok(route, report())
     if (
@@ -477,12 +522,18 @@ async function fixture(
     }
     if (method === "POST" && subpath === "check") {
       controls.state = controls.blocked ? "draft" : "ready"
-      return ok(route, job())
+      const checked = job()
+      if (controls.createdJobs.has(checked.uuid))
+        controls.createdJobs.set(checked.uuid, checked)
+      return ok(route, checked)
     }
     const transition = steps.get(subpath)
     if (method === "POST" && transition?.from === controls.state) {
       controls.state = transition.to
-      return ok(route, job())
+      const updated = job()
+      if (controls.createdJobs.has(updated.uuid))
+        controls.createdJobs.set(updated.uuid, updated)
+      return ok(route, updated)
     }
     unexpected.push(`${method} ${url.pathname}`)
     return error(route, 409, "invalid_job_state")

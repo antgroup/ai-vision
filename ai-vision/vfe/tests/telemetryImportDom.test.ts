@@ -217,6 +217,8 @@ async function fixture({
     listSnapshot: undefined as ImportJobSummary | undefined,
     sessionMatch: false,
     sessionFilter: mappedSession,
+    failCancelIds: new Set<string>(),
+    createdJobs: new Map<string, ReturnType<typeof job>>(),
   }
   const space = {
     id: "space-a",
@@ -324,6 +326,16 @@ async function fixture({
         projects: [{ id: "project-a", name: "History project" }],
       })
     if (url.startsWith(`${base}?`)) {
+      if (observed.createdJobs.size > 0 && !observed.listSnapshot) {
+        const items = [...observed.createdJobs.values()]
+          .reverse()
+          .map((row) => {
+            const summary: Partial<ImportJobDetail> = { ...row }
+            delete summary.delivery_breakdown
+            return summary
+          })
+        return ok({ items, total: items.length })
+      }
       const summary: Partial<ImportJobDetail> = job()
       delete summary.delivery_breakdown
       return ok({ items: [observed.listSnapshot ?? summary], total: 1 })
@@ -331,7 +343,9 @@ async function fixture({
     if (url === base && method === "POST") {
       observed.state = "draft"
       preflight = {}
-      return ok(job())
+      const created = job()
+      observed.createdJobs.set(created.uuid, created)
+      return ok(created)
     }
     if (url === `${base}/${jobId}`) return ok(job())
     if (url.startsWith(`${base}/${jobId}/verified-traces`)) {
@@ -420,7 +434,45 @@ async function fixture({
             },
       }
       observed.state = observed.blocked ? "draft" : "ready"
-      return ok(job())
+      const checked = job()
+      if (observed.createdJobs.has(checked.uuid))
+        observed.createdJobs.set(checked.uuid, checked)
+      return ok(checked)
+    }
+    const cancelMatch =
+      method === "POST"
+        ? url.match(new RegExp(`^${base}/([^/]+)/cancel$`))
+        : null
+    if (cancelMatch) {
+      const targetId = decodeURIComponent(cancelMatch[1])
+      if (observed.failCancelIds.has(targetId)) {
+        return Response.json(
+          {
+            code: 409,
+            message: "invalid_job_state",
+            data: { error_key: "invalid_job_state" },
+          },
+          { status: 409 }
+        )
+      }
+      if (targetId === jobId) {
+        observed.state = "cancelled"
+        const cancelled = { ...job(), finished_at: finish }
+        if (observed.createdJobs.has(targetId))
+          observed.createdJobs.set(targetId, cancelled)
+        return ok(cancelled)
+      }
+      const previous = observed.createdJobs.get(targetId)
+      if (previous) {
+        const cancelled = {
+          ...previous,
+          state: "cancelled" as ImportJobState,
+          finished_at: finish,
+          gmt_modified: expiredAt,
+        }
+        observed.createdJobs.set(targetId, cancelled)
+        return ok(cancelled)
+      }
     }
     if (url === `${base}/${jobId}/start` && observed.staleOnStart) {
       observed.staleOnStart = false
@@ -445,7 +497,10 @@ async function fixture({
       const next = transitions[url.split("/").at(-1) ?? ""]
       assert.ok(next, `Unexpected action ${url}`)
       observed.state = next
-      return ok(job())
+      const updated = job()
+      if (observed.createdJobs.has(updated.uuid))
+        observed.createdJobs.set(updated.uuid, updated)
+      return ok(updated)
     }
     if (url.endsWith("/signoz/traces/list")) {
       const timestamp = BigInt(Date.now() - 3 * 60 * 60 * 1000) * 1000000n
@@ -1565,10 +1620,99 @@ test("editing a blocked draft preserves the wizard and starts a new draft with r
       1
     )
   assert.ok(
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "POST" && url === `${base}/${jobId}/cancel`
+    )
+  )
+  assert.ok(
     ui.requests.some(({ url }) => url === `${base}/revised-draft/start`)
   )
   await ui.click("flow.new")
   assert.ok(ui.button("flow.checkEnv"))
+})
+
+test("cancelling a superseded draft refreshes history, tolerates cancel failure, and resets on tab switch", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+  const listKey = ["telemetry-import-jobs", "space-a", 1]
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  await ui.click("target.createCheck")
+
+  // Edit scope and create a replacement draft -> superseded draft is cancelled.
+  await ui.click("flow.editScope")
+  ui.observed.jobId = "revised-draft"
+  ui.observed.blocked = false
+  await ui.click("target.createCheck")
+  await ui.flushUntil(
+    () =>
+      ui.client.getQueryData<ImportJobDetail>([
+        "telemetry-import-job",
+        "space-a",
+        jobId,
+      ])?.state === "cancelled"
+  )
+  assert.deepEqual(
+    ui.requests
+      .filter(({ method, url }) => method === "POST" && url.endsWith("/cancel"))
+      .map(({ url }) => url),
+    [`${base}/${jobId}/cancel`]
+  )
+
+  // Edit scope again, but simulate 409 cancel failure on the superseded draft.
+  await ui.click("flow.editScope")
+  ui.observed.failCancelIds.add("revised-draft")
+  ui.observed.jobId = "third-draft"
+  ui.observed.blocked = false
+  await ui.click("target.createCheck")
+  await ui.flushUntil(() =>
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "POST" && url === `${base}/revised-draft/cancel`
+    )
+  )
+  assert.equal(document.querySelector('[role="alert"]'), null)
+  assert.equal(ui.button("actions.start")?.disabled, false)
+  assert.equal(
+    ui.client.getQueryState([
+      "telemetry-import-job",
+      "space-a",
+      "revised-draft",
+    ])?.isInvalidated,
+    true
+  )
+
+  // Switch away to History after Edit scope so superseded tracking resets.
+  await ui.click("flow.editScope")
+  await ui.click("flow.history")
+  await ui.flushUntil(() => document.querySelectorAll("tbody tr").length === 3)
+  const rows = [...document.querySelectorAll("tbody tr")].map(
+    (row) => row.textContent ?? ""
+  )
+  assert.match(rows[0], /telemetryImport\.status\.ready/)
+  assert.match(rows[2], /telemetryImport\.status\.cancelled/)
+  assert.equal(ui.client.getQueryState(listKey)?.isInvalidated, false)
+
+  // A fresh import from Step 1 must not cancel the previous draft.
+  await ui.click("flow.new")
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  ui.observed.jobId = "fresh-draft"
+  await ui.click("target.createCheck")
+  assert.equal(
+    ui.requests.some(
+      ({ method, url }) =>
+        method === "POST" && url === `${base}/third-draft/cancel`
+    ),
+    false
+  )
 })
 
 test("start conflict prompts for Check and lifecycle consequences are confirmed explicitly", async (context) => {

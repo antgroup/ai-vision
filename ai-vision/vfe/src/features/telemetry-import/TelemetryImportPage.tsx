@@ -64,6 +64,7 @@ import type {
   ImportJobDetail,
   ImportJobSummary,
   ImportReadiness,
+  JobList as ImportJobList,
 } from "./types"
 
 export function TelemetryImportPage() {
@@ -157,6 +158,7 @@ function ImportWorkspace({
     error: unknown
     info: ImportReadiness
   }>()
+  const [supersededDraftId, setSupersededDraftId] = useState<string>()
   const [page, setPage] = useState(1)
   const queryClient = useQueryClient()
   const selected = useQuery<ImportJobDetail>({
@@ -201,13 +203,46 @@ function ImportWorkspace({
     error: unknown,
     readiness: ImportReadiness
   ) => {
+    const supersededId = supersededDraftId
+    setSupersededDraftId(undefined)
+    const listKey = importJobsQueryKey(spaceId)
     queryClient.setQueryData(importJobQueryKey(spaceId, draft.uuid), draft)
-    void queryClient.invalidateQueries({
-      queryKey: importJobsQueryKey(spaceId),
-    })
+    void queryClient.invalidateQueries({ queryKey: listKey })
     setCreated({ id: draft.uuid, error, info: readiness })
     setPage(1)
     navigate("history", draft.uuid)
+    if (supersededId && supersededId !== draft.uuid) {
+      const supersededKey = importJobQueryKey(spaceId, supersededId)
+      const cached = queryClient.getQueryData<ImportJobDetail>(supersededKey)
+      if (!cached || cached.state === "draft" || cached.state === "ready") {
+        void telemetryImportApi
+          .cancelJob(spaceId, supersededId)
+          .then((cancelled) => {
+            queryClient.setQueryData(supersededKey, cancelled)
+            queryClient.setQueriesData<ImportJobList>(
+              { queryKey: listKey },
+              (list) => {
+                if (!list?.items.some((item) => item.uuid === cancelled.uuid))
+                  return list
+                return {
+                  ...list,
+                  items: list.items.map((item) =>
+                    item.uuid === cancelled.uuid
+                      ? reconcileImportJob(item, cancelled)
+                      : item
+                  ),
+                }
+              }
+            )
+          })
+          .catch(() => {
+            void queryClient.invalidateQueries({ queryKey: supersededKey })
+          })
+          .finally(() => {
+            void queryClient.invalidateQueries({ queryKey: listKey })
+          })
+      }
+    }
   }
   return (
     <>
@@ -223,6 +258,7 @@ function ImportWorkspace({
               aria-label={t("telemetryImport.flow.history")}
               onClick={() => {
                 setCreated(undefined)
+                setSupersededDraftId(undefined)
                 navigate("history")
               }}
             >
@@ -253,7 +289,14 @@ function ImportWorkspace({
           </h1>
         </div>
         {job && !confirming ? (
-          <Button size="sm" variant="outline" onClick={() => navigate("new")}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSupersededDraftId(undefined)
+              navigate("new")
+            }}
+          >
             <Plus aria-hidden="true" />
             {t("telemetryImport.flow.new")}
           </Button>
@@ -297,7 +340,14 @@ function ImportWorkspace({
             readiness={info}
             agentName={agentName}
             initialError={created?.id === job ? created.error : undefined}
-            onEditScope={confirming ? () => navigate("new") : undefined}
+            onEditScope={
+              confirming
+                ? () => {
+                    setSupersededDraftId(job)
+                    navigate("new")
+                  }
+                : undefined
+            }
             renderResults={(data) => (
               <TelemetryImportResults
                 job={data}
@@ -319,7 +369,10 @@ function ImportWorkspace({
         <div hidden={confirming}>
           <Tabs
             value={confirming ? "new" : tab}
-            onValueChange={navigate}
+            onValueChange={(next) => {
+              if (next !== "new") setSupersededDraftId(undefined)
+              navigate(next)
+            }}
             activationMode="manual"
             className="min-w-0 gap-5"
           >
@@ -351,6 +404,7 @@ function ImportWorkspace({
                 setPage={setPage}
                 open={(id) => {
                   setCreated(undefined)
+                  setSupersededDraftId(undefined)
                   navigate("history", id)
                 }}
                 agentName={agentName}

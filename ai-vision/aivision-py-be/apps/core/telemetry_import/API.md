@@ -45,6 +45,10 @@ A transition rejected by the current job state or queue preconditions returns
 HTTP 409. A disabled execution endpoint returns HTTP 503 with
 `data.error_key = "telemetry_import_disabled"`. Readiness, list, detail, close
 on terminal jobs, and cancel on idle jobs remain available when disabled.
+Unstarted `draft` and `ready` jobs left idle for 7 days without modification
+are automatically cancelled by the retention sweep, erasing their stored source
+credentials without recording replay evidence; they then follow the standard
+7-day auto-close lifecycle.
 
 ## Readiness example
 
