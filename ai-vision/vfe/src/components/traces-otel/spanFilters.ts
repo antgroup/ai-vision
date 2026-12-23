@@ -3,7 +3,11 @@ import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPr
 import { nanoDurationMs } from "./format"
 import { resolveToolOutcome } from "./spanContent"
 import { resolveSpanKind, type SpanKind } from "./spanKind"
-import { hasExplicitErrorMarker, normalizedStatusCode } from "./spanStatus"
+import {
+  hasExplicitErrorMarker,
+  isReportedToolCallSpan,
+  normalizedStatusCode,
+} from "./spanStatus"
 import { reportedToolName } from "./toolSpanPresentation"
 import { extractReportedSpanUsage } from "./spanUsage"
 import {
@@ -55,24 +59,6 @@ export function hasSpanFilters(filters: SpanFilters): boolean {
     filters.minTokens !== null ||
     (filters.minCost !== null && filters.minCost !== undefined) ||
     filters.model !== ""
-  )
-}
-
-/** A declared tool call; wrappers and model calls do not become tools by name alone. */
-export function isReportedToolCallSpan(span: OTelSpan): boolean {
-  const attrs = span.attributes ?? {}
-  const is = (value: unknown, ...choices: string[]) =>
-    typeof value === "string" && choices.includes(value.trim().toLowerCase())
-  const operation =
-    typeof attrs["gen_ai.operation.name"] === "string"
-      ? attrs["gen_ai.operation.name"].trim().toLowerCase()
-      : ""
-  return (
-    operation === "execute_tool" ||
-    operation === "tool" ||
-    (!operation &&
-      (is(attrs["gen_ai.span.kind"], "tool", "mcp") ||
-        is(attrs["langfuse.observation.type"], "tool")))
   )
 }
 
