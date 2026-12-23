@@ -176,6 +176,11 @@ Claude 内部和进程端到端 p95 均低于 50 ms，以及 Claude PostToolUse 
 最终的 `release-assets` 与 `release-acceptance` 保留分布式附件，加入个人版
 安装器、清单、压缩包和验收凭证。晋级使用最终凭证，安装下载使用固定版本 Release。
 
+当产品版本为 `0.8.1` 时，两个原生 Linux 架构的作业还会分别从 v0.7.1 和 v0.8.0
+升级到候选包，重建容器后验证历史数据和新增数据。四条路径都必须通过。
+请核对独立的 `personal-upgrades-<attempt>-<architecture>` 回执，并参阅
+[个人版原地升级和恢复步骤](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance)。
+
 ## 审阅并推进冻结候选
 
 成功候选上传 `release-assets-<attempt>`、`release-smoke-<attempt>-oceanbase`、`release-smoke-<attempt>-seekdb` 和 `release-acceptance-<attempt>`。最后一个制品包含 `candidate-acceptance.json`；smoke 制品仅包含经过脱敏的结构化回执，不包含原始日志或私密运行配置。
