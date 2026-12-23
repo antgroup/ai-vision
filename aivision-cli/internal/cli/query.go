@@ -524,13 +524,13 @@ func querySpan(args []string) error {
 	}
 }
 
-const spanListUsage = "aiv query span list <trace-id> <span-id> [<span-id>...]"
+const spanListUsage = "aiv query span list [flags] <trace-id> <span-id> [<span-id>...]"
 
 // querySpanList posts trace/{id}/spans with the given span ids (batch endpoint).
 func querySpanList(args []string) error {
 	fs := flag.NewFlagSet("query span list", flag.ContinueOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: "+spanListUsage+" [flags]")
+		fmt.Fprintln(fs.Output(), "Usage: "+spanListUsage)
 		fmt.Fprintln(fs.Output(), "Use aiv query trace get <trace-id> to find span IDs.")
 		fs.PrintDefaults()
 	}
@@ -542,7 +542,7 @@ func querySpanList(args []string) error {
 	}
 	pos := append(leading, fs.Args()...)
 	if len(pos) < 1 {
-		return fmt.Errorf("usage: %s [flags]", spanListUsage)
+		return fmt.Errorf("usage: %s", spanListUsage)
 	}
 	traceID := pos[0]
 	spanIDs := pos[1:]
