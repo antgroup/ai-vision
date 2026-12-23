@@ -16,11 +16,15 @@ across Spaces and includes the project lookup performed during job creation.
 
 `POST` to the base path accepts the same source fields, plus
 `target_agent_uuid`, `window_from`, `window_to`, optional
-`source_project_id`, and optional source `rate_limit_rps` (minimum 0.1,
-default 5). The bounds form a
-half-open interval. `from` and `to` are accepted aliases. A successful create
-returns HTTP 201 with the draft job. `GET` to the base path returns `items` and
-`total`, most recent first, with optional `source_type`, `page`, and `pageSize`.
+`source_project_id`, optional source `rate_limit_rps` (minimum 0.1,
+default 5), and optional `replace_job_uuid`. The bounds form a
+half-open interval. `from` and `to` are accepted aliases. When
+`replace_job_uuid` names an unstarted `draft` or `ready` job in the caller's
+scope, creating the replacement atomically cancels it and erases its stored
+source credentials; jobs that have already started or are outside the caller's
+scope are left untouched. A successful create returns HTTP 201 with the draft
+job. `GET` to the base path returns `items` and `total`, most recent first,
+with optional `source_type`, `page`, and `pageSize`.
 
 `POST /{job_uuid}/check` returns the job and its `preflight_result` on HTTP 200.
 Inspect `passed` and `blocking_errors` to decide whether to offer Start. Start

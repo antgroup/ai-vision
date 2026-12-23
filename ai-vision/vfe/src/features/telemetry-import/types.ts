@@ -86,6 +86,7 @@ export type CreateJobPayload = SourceConnection & {
   window_from: string
   window_to: string
   rate_limit_rps?: number
+  replace_job_uuid?: string
 }
 
 export type ImportJobState =

@@ -195,6 +195,7 @@ async function fixture(
       "space_datasource" as ImportJobDetail["credential_source"],
     failCancelIds: new Set<string>(),
     createdJobs: new Map<string, ImportJobDetail>(),
+    checkGate: null as Promise<void> | null,
   }
   const readiness = (): ImportReadiness => ({
     enabled: controls.enabled,
@@ -386,7 +387,7 @@ async function fixture(
     ["close", { from: "completed_with_errors", to: "closed" }],
   ])
 
-  await page.route(/\/telemetry-imports(?:[/?]|$)/, (route) => {
+  await page.route(/\/telemetry-imports(?:[/?]|$)/, async (route) => {
     const request = route.request()
     const url = new URL(request.url())
     const method = request.method()
@@ -438,11 +439,36 @@ async function fixture(
         ? "space_datasource"
         : "manual"
       const created = job()
+      const replaceId =
+        typeof body?.replace_job_uuid === "string"
+          ? body.replace_job_uuid
+          : undefined
+      if (replaceId && replaceId !== created.uuid) {
+        const previous = controls.createdJobs.get(replaceId)
+        if (
+          previous &&
+          (previous.state === "draft" || previous.state === "ready")
+        ) {
+          controls.createdJobs.set(replaceId, {
+            ...previous,
+            state: "cancelled",
+            finished_at: now,
+          })
+        }
+      }
       controls.createdJobs.set(created.uuid, created)
       return ok(route, created)
     }
     if (method === "GET" && endpoint === `/${controls.jobId}`)
       return ok(route, job())
+    const detailMatch =
+      method === "GET" ? endpoint.match(/^\/([^/]+)$/) : null
+    if (detailMatch) {
+      const existing = controls.createdJobs.get(
+        decodeURIComponent(detailMatch[1])
+      )
+      if (existing) return ok(route, existing)
+    }
     const cancelMatch =
       method === "POST" ? endpoint.match(/^\/([^/]+)\/cancel$/) : null
     if (cancelMatch) {
@@ -521,6 +547,7 @@ async function fixture(
       } satisfies VerifiedTraces)
     }
     if (method === "POST" && subpath === "check") {
+      if (controls.checkGate) await controls.checkGate
       controls.state = controls.blocked ? "draft" : "ready"
       const checked = job()
       if (controls.createdJobs.has(checked.uuid))

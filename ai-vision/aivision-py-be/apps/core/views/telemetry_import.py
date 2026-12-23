@@ -63,6 +63,7 @@ class CreateJobSerializer(SourceSerializer):
     window_from = serializers.DateTimeField(default_timezone=UTC)
     window_to = serializers.DateTimeField(default_timezone=UTC)
     rate_limit_rps = serializers.FloatField(required=False)
+    replace_job_uuid = serializers.CharField(required=False, max_length=36)
 
     def to_internal_value(self, data):
         if isinstance(data, dict):

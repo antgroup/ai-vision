@@ -5,14 +5,14 @@ import inspect
 import logging
 import time
 from collections import ChainMap, Counter, deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 from uuid import uuid4
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, F, Max, Min, Q
 from django.utils import timezone
 from google.protobuf.message import DecodeError
@@ -72,6 +72,7 @@ from .service import (
     FAILED_OUTCOMES,
     RETRYABLE_OUTCOMES,
     TERMINAL_STATES,
+    _sqlite_transition_lock,
     from_contract_delivery_state,
     has_dispatch_evidence,
     reset_retryable_traces_on_claim,
@@ -270,6 +271,7 @@ def _save_retention_cursor(cursor):
 
 def sweep_retention(now):
     """Expire idle drafts, close terminal jobs, and prune one page of journal rows."""
+    lock = _sqlite_transition_lock if connection.vendor == "sqlite" else nullcontext()
     stale_drafts = TelemetryImportJob.objects.filter(
         state__in=IDLE_DRAFT_STATES,
         gmt_modified__lte=now - IDLE_DRAFT_RETENTION,
@@ -282,7 +284,7 @@ def sweep_retention(now):
     )
     expired_drafts = False
     for job_id in stale_ids:
-        with transaction.atomic():
+        with lock, transaction.atomic():
             eligible = stale_drafts.filter(pk=job_id)
             if eligible.select_for_update().first() is None:
                 continue
@@ -300,7 +302,7 @@ def sweep_retention(now):
     ids = list(old.order_by("pk").values_list("pk", flat=True)[:JOURNAL_CHUNK_SIZE])
     closed = False
     for job_id in ids:
-        with transaction.atomic():
+        with lock, transaction.atomic():
             eligible = old.filter(pk=job_id)
             job = eligible.select_for_update().first()
             if job is None:

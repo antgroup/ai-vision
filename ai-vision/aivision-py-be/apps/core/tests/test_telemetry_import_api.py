@@ -53,6 +53,7 @@ from apps.core.telemetry_import.service import (
 )
 from apps.core.telemetry_import.testing import FixtureTelemetryImportAdapter
 from apps.core.telemetry_import.wake import check_wake_path_writable, resolve_wake_path
+from apps.core.telemetry_import.worker import claim_job
 from apps.core.tests.helpers import (
     create_local_user,
     create_test_agent,
@@ -1362,6 +1363,130 @@ class TelemetryImportAPITests(TestCase):
         self.assertFalse(TelemetryImportJob.objects.exists())
         job = self.job(rate_limit_rps=0.1)
         self.assertEqual(job.rate_limit_rps, 0.1)
+
+    def test_create_with_replace_job_uuid_retires_only_unstarted_scoped_drafts(self):
+        # Unstarted draft -> retired atomically when replacement is created (before /check).
+        draft_a = self.job()
+        self.assertEqual(draft_a.state, State.DRAFT)
+        self.assertNotEqual(draft_a.credentials_ciphertext, "")
+
+        draft_b = self.job(replace_job_uuid=draft_a.uuid)
+        draft_a.refresh_from_db()
+        self.assertEqual(draft_a.state, State.CANCELLED)
+        self.assertIsNotNone(draft_a.finished_at)
+        self.assertEqual(draft_a.credentials_ciphertext, "")
+        self.assertTrue(
+            SpaceOperationLog.objects.filter(
+                space=self.space,
+                action="cancel_telemetry_import",
+                target_display=draft_a.uuid,
+            ).exists()
+        )
+        self.assertEqual(draft_b.state, State.DRAFT)
+        self.assertNotEqual(draft_b.credentials_ciphertext, "")
+
+        # Unstarted ready job -> retired atomically when replacement is created.
+        self.assertEqual(self.action(draft_b, "check").status_code, 200)
+        draft_b.refresh_from_db()
+        self.assertEqual(draft_b.state, State.READY)
+
+        draft_c = self.job(replace_job_uuid=draft_b.uuid)
+        draft_b.refresh_from_db()
+        self.assertEqual(draft_b.state, State.CANCELLED)
+        self.assertIsNotNone(draft_b.finished_at)
+        self.assertEqual(draft_b.credentials_ciphertext, "")
+        self.assertTrue(
+            SpaceOperationLog.objects.filter(
+                space=self.space,
+                action="cancel_telemetry_import",
+                target_display=draft_b.uuid,
+            ).exists()
+        )
+
+        # Queued job (started via real transition_job) -> untouched with credentials intact.
+        self.assertEqual(self.action(draft_c, "check").status_code, 200)
+        queued_c = transition_job(self.space, self.admin, draft_c.uuid, "start")
+        self.assertEqual(queued_c.state, State.QUEUED)
+        queued_creds = queued_c.credentials_ciphertext
+        self.assertNotEqual(queued_creds, "")
+
+        draft_d = self.job(replace_job_uuid=queued_c.uuid)
+        queued_c.refresh_from_db()
+        self.assertEqual(queued_c.state, State.QUEUED)
+        self.assertIsNone(queued_c.finished_at)
+        self.assertEqual(queued_c.credentials_ciphertext, queued_creds)
+        self.assertEqual(draft_d.state, State.DRAFT)
+
+        # Running job (claimed via real worker claim_job) -> untouched with credentials intact.
+        claimed = claim_job()
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.pk, queued_c.pk)
+        self.assertEqual(claimed.state, State.RUNNING)
+
+        draft_e = self.job(replace_job_uuid=claimed.uuid)
+        claimed.refresh_from_db()
+        self.assertEqual(claimed.state, State.RUNNING)
+        self.assertIsNone(claimed.finished_at)
+        self.assertEqual(claimed.credentials_ciphertext, queued_creds)
+        self.assertEqual(draft_e.state, State.DRAFT)
+
+        # Cross-space and other Personal Space user jobs -> untouched.
+        personal_draft = self.job(space=self.personal, agent=self.personal_agent)
+        personal_creds = personal_draft.credentials_ciphertext
+        self.job(replace_job_uuid=personal_draft.uuid)
+        personal_draft.refresh_from_db()
+        self.assertEqual(personal_draft.state, State.DRAFT)
+        self.assertEqual(personal_draft.credentials_ciphertext, personal_creds)
+
+        foreign_draft = TelemetryImportJob.objects.create(
+            space=self.personal,
+            creator=self.developer,
+            target_agent=self.foreign_agent,
+            source_type="langfuse",
+            credential_source=TelemetryImportJob.CredentialSource.MANUAL,
+            source_host="https://fixture.example",
+            source_project_id="fixture-project",
+            credentials_ciphertext=personal_creds,
+            window_from=self.start,
+            window_to=self.end,
+            rate_limit_rps=5.0,
+            state=State.READY,
+        )
+        self.job(
+            space=self.personal,
+            agent=self.personal_agent,
+            replace_job_uuid=foreign_draft.uuid,
+        )
+        foreign_draft.refresh_from_db()
+        self.assertEqual(foreign_draft.state, State.READY)
+        self.assertEqual(foreign_draft.credentials_ciphertext, personal_creds)
+
+        # Failed replacement creation -> target ready job stays untouched with credentials intact.
+        self.set_state(claimed, State.CANCELLED)
+        self.assertEqual(self.action(draft_e, "check").status_code, 200)
+        draft_e.refresh_from_db()
+        self.assertEqual(draft_e.state, State.READY)
+        ready_creds = draft_e.credentials_ciphertext
+
+        self.assert_error(
+            self.create(replace_job_uuid=draft_e.uuid, rate_limit_rps=0.01),
+            400,
+            "invalid_rate_limit",
+        )
+        with patch.object(
+            self.adapter,
+            "test_connection",
+            side_effect=ValueError("bad credentials"),
+        ):
+            self.assert_error(
+                self.create(replace_job_uuid=draft_e.uuid),
+                400,
+                "source_connection_failed",
+            )
+        draft_e.refresh_from_db()
+        self.assertEqual(draft_e.state, State.READY)
+        self.assertIsNone(draft_e.finished_at)
+        self.assertEqual(draft_e.credentials_ciphertext, ready_creds)
 
     def test_lifecycle_and_progress(self):
         probe = self.request("post", "/test-connection", self.source_payload())

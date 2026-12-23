@@ -630,6 +630,7 @@ test("editing a blocked review preserves manual connection and scope through a s
     ...(creates[0].body as Record<string, unknown>),
     window_from: new Date(`${shortened}Z`).toISOString(),
     rate_limit_rps: 1.5,
+    replace_job_uuid: jobId,
   })
   for (const suffix of ["readiness", "test-connection"])
     expect(
@@ -637,10 +638,9 @@ test("editing a blocked review preserves manual connection and scope through a s
     ).toHaveLength(1)
   expect(
     imports.some(
-      ({ method, url }) =>
-        method === "POST" && url.pathname === `${importApi}/${jobId}/cancel`
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
     )
-  ).toBe(true)
+  ).toBe(false)
   expect(
     imports.some(
       ({ url }) => url.pathname === `${importApi}/revised-draft/start`
@@ -651,12 +651,16 @@ test("editing a blocked review preserves manual connection and scope through a s
   await expect(importButton(page, "flow.checkEnv")).toBeVisible()
 })
 
-test("edit scope cancels the superseded draft in history and tolerates cancel failure", async ({
+test("edit scope retires unstarted drafts atomically via replace_job_uuid, preserves started jobs, and handles delayed check", async ({
   page,
 }) => {
   const { controls, imports, unexpected } = await fixture(page, {
     saved: false,
   })
+  const createRequests = () =>
+    imports.filter(
+      ({ method, url }) => method === "POST" && url.pathname === importApi
+    )
   await page.goto(wizard)
   await importButton(page, "flow.checkEnv").click()
   await importButton(page, "connect.test").click()
@@ -676,42 +680,99 @@ test("edit scope cancels the superseded draft in history and tolerates cancel fa
   await importButton(page, "target.createCheck").click()
   await expect(importButton(page, "flow.editScope")).toBeVisible()
 
+  // Edit scope -> replacement sends replace_job_uuid and retires jobId without POST /cancel.
   await importButton(page, "flow.editScope").click()
   controls.jobId = "revised-draft"
   controls.blocked = false
   await importButton(page, "target.createCheck").click()
-  await expect
-    .poll(() =>
-      imports.some(
-        ({ method, url }) =>
-          method === "POST" && url.pathname === `${importApi}/${jobId}/cancel`
-      )
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  expect(createRequests().at(-1)?.body).toMatchObject({
+    replace_job_uuid: jobId,
+  })
+  expect(controls.createdJobs.get(jobId)?.state).toBe("cancelled")
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
     )
-    .toBe(true)
+  ).toBe(false)
 
-  // A cancel failure on a superseded draft must not block or display an error on the replacement flow.
+  // Cross-tab started job (queued): submitting replacement with replace_job_uuid
+  // leaves the started job untouched and sends no POST /cancel.
+  const startedJob = controls.createdJobs.get("revised-draft")
+  expect(startedJob).toBeTruthy()
+  if (startedJob) {
+    controls.createdJobs.set("revised-draft", {
+      ...startedJob,
+      state: "queued",
+    })
+  }
   await importButton(page, "flow.editScope").click()
-  controls.failCancelIds.add("revised-draft")
   controls.jobId = "third-draft"
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  expect(createRequests().at(-1)?.body).toMatchObject({
+    replace_job_uuid: "revised-draft",
+  })
+  expect(controls.createdJobs.get("revised-draft")?.state).toBe("queued")
+  await expect(page.getByRole("alert")).toHaveCount(0)
+
+  // Delayed /check (P2): navigate to Import history after 201 create but before /check resolves.
+  await importButton(page, "flow.editScope").click()
+  let releaseCheck: (() => void) | undefined
+  controls.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  controls.jobId = "delayed-check-draft"
   await importButton(page, "target.createCheck").click()
   await expect
     .poll(() =>
       imports.some(
         ({ method, url }) =>
           method === "POST" &&
-          url.pathname === `${importApi}/revised-draft/cancel`
+          url.pathname === `${importApi}/delayed-check-draft/check`
       )
     )
     .toBe(true)
-  await expect(page.getByRole("alert")).toHaveCount(0)
-  await expect(importButton(page, "actions.start")).toBeEnabled()
 
-  // History shows the latest replacement as Ready and the first superseded draft as Cancelled.
-  await importButton(page, "flow.history").click()
+  await importTab(page, "flow.history").click()
   const rows = page.locator("tbody tr")
-  await expect(rows).toHaveCount(3)
-  await expect(rows.nth(0)).toContainText(t("status.ready"))
-  await expect(rows.nth(2)).toContainText(t("status.cancelled"))
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText(t("status.draft"))
+  await expect(rows.nth(1)).toContainText(t("status.cancelled"))
+  await expect(rows.nth(2)).toContainText(t("status.queued"))
+  await expect(rows.nth(3)).toContainText(t("status.cancelled"))
+
+  releaseCheck?.()
+  controls.checkGate = null
+  await expect(rows).toHaveCount(4)
+
+  // Leaving setup and starting a separate new import must not send replace_job_uuid.
+  await importTab(page, "flow.new").click()
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  controls.jobId = "fresh-draft"
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  expect(
+    (createRequests().at(-1)?.body as Record<string, unknown> | undefined)
+      ?.replace_job_uuid
+  ).toBeUndefined()
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
+    )
+  ).toBe(false)
   expect(unexpected).toEqual([])
 })
 

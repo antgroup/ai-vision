@@ -106,6 +106,8 @@ export function ImportTargetStep({
   readiness,
   source,
   rate,
+  replaceJobUuid,
+  onDraftCreated,
   onCreated,
   onBack,
 }: {
@@ -113,6 +115,8 @@ export function ImportTargetStep({
   readiness: ImportReadiness
   source: TestedSource | null
   rate: string
+  replaceJobUuid?: string
+  onDraftCreated?: (draft: ImportJobDetail, replacedJobUuid?: string) => void
   onBack: () => void
   onCreated: (job: ImportJobDetail, checkError: unknown) => void
 }) {
@@ -185,6 +189,7 @@ export function ImportTargetStep({
     createRequest.current = controller
     setCreating(true)
     setCreateError(undefined)
+    const replacedJobUuid = replaceJobUuid
     try {
       const draft = await telemetryImportApi.createJob(spaceId, {
         ...source.payload,
@@ -193,7 +198,9 @@ export function ImportTargetStep({
         window_from: new Date(start).toISOString(),
         window_to: new Date(end).toISOString(),
         rate_limit_rps: rateLimit,
+        ...(replacedJobUuid ? { replace_job_uuid: replacedJobUuid } : {}),
       })
+      onDraftCreated?.(draft, replacedJobUuid)
       if (controller.signal.aborted) return
       let job = draft
       let checkError: unknown

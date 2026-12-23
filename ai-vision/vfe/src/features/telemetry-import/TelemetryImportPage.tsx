@@ -64,7 +64,6 @@ import type {
   ImportJobDetail,
   ImportJobSummary,
   ImportReadiness,
-  JobList as ImportJobList,
 } from "./types"
 
 export function TelemetryImportPage() {
@@ -158,7 +157,6 @@ function ImportWorkspace({
     error: unknown
     info: ImportReadiness
   }>()
-  const [supersededDraftId, setSupersededDraftId] = useState<string>()
   const [page, setPage] = useState(1)
   const queryClient = useQueryClient()
   const selected = useQuery<ImportJobDetail>({
@@ -198,51 +196,30 @@ function ImportWorkspace({
     agents.find((a) => a.uuid === uuid)?.name ||
     agents.find((a) => a.uuid === uuid)?.display_name ||
     uuid
+  const onDraftCreated = (
+    draft: ImportJobDetail,
+    replacedJobUuid?: string
+  ) => {
+    const listKey = importJobsQueryKey(spaceId)
+    queryClient.setQueryData(importJobQueryKey(spaceId, draft.uuid), draft)
+    if (replacedJobUuid && replacedJobUuid !== draft.uuid) {
+      void queryClient.invalidateQueries({
+        queryKey: importJobQueryKey(spaceId, replacedJobUuid),
+      })
+    }
+    void queryClient.invalidateQueries({ queryKey: listKey })
+  }
   const onCreated = (
     draft: ImportJobDetail,
     error: unknown,
     readiness: ImportReadiness
   ) => {
-    const supersededId = supersededDraftId
-    setSupersededDraftId(undefined)
     const listKey = importJobsQueryKey(spaceId)
     queryClient.setQueryData(importJobQueryKey(spaceId, draft.uuid), draft)
     void queryClient.invalidateQueries({ queryKey: listKey })
     setCreated({ id: draft.uuid, error, info: readiness })
     setPage(1)
     navigate("history", draft.uuid)
-    if (supersededId && supersededId !== draft.uuid) {
-      const supersededKey = importJobQueryKey(spaceId, supersededId)
-      const cached = queryClient.getQueryData<ImportJobDetail>(supersededKey)
-      if (!cached || cached.state === "draft" || cached.state === "ready") {
-        void telemetryImportApi
-          .cancelJob(spaceId, supersededId)
-          .then((cancelled) => {
-            queryClient.setQueryData(supersededKey, cancelled)
-            queryClient.setQueriesData<ImportJobList>(
-              { queryKey: listKey },
-              (list) => {
-                if (!list?.items.some((item) => item.uuid === cancelled.uuid))
-                  return list
-                return {
-                  ...list,
-                  items: list.items.map((item) =>
-                    item.uuid === cancelled.uuid
-                      ? reconcileImportJob(item, cancelled)
-                      : item
-                  ),
-                }
-              }
-            )
-          })
-          .catch(() => {
-            void queryClient.invalidateQueries({ queryKey: supersededKey })
-          })
-          .finally(() => {
-            void queryClient.invalidateQueries({ queryKey: listKey })
-          })
-      }
-    }
   }
   return (
     <>
@@ -258,7 +235,6 @@ function ImportWorkspace({
               aria-label={t("telemetryImport.flow.history")}
               onClick={() => {
                 setCreated(undefined)
-                setSupersededDraftId(undefined)
                 navigate("history")
               }}
             >
@@ -293,7 +269,7 @@ function ImportWorkspace({
             size="sm"
             variant="outline"
             onClick={() => {
-              setSupersededDraftId(undefined)
+              setCreated(undefined)
               navigate("new")
             }}
           >
@@ -340,14 +316,7 @@ function ImportWorkspace({
             readiness={info}
             agentName={agentName}
             initialError={created?.id === job ? created.error : undefined}
-            onEditScope={
-              confirming
-                ? () => {
-                    setSupersededDraftId(job)
-                    navigate("new")
-                  }
-                : undefined
-            }
+            onEditScope={confirming ? () => navigate("new") : undefined}
             renderResults={(data) => (
               <TelemetryImportResults
                 job={data}
@@ -370,7 +339,7 @@ function ImportWorkspace({
           <Tabs
             value={confirming ? "new" : tab}
             onValueChange={(next) => {
-              if (next !== "new") setSupersededDraftId(undefined)
+              if (next !== "new") setCreated(undefined)
               navigate(next)
             }}
             activationMode="manual"
@@ -393,6 +362,7 @@ function ImportWorkspace({
                 <ImportSetup
                   spaceId={spaceId}
                   spaceName={spaceName}
+                  onDraftCreated={onDraftCreated}
                   onCreated={onCreated}
                 />
               )}
@@ -404,7 +374,6 @@ function ImportWorkspace({
                 setPage={setPage}
                 open={(id) => {
                   setCreated(undefined)
-                  setSupersededDraftId(undefined)
                   navigate("history", id)
                 }}
                 agentName={agentName}
@@ -420,10 +389,12 @@ function ImportWorkspace({
 function ImportSetup({
   spaceId,
   spaceName,
+  onDraftCreated,
   onCreated,
 }: {
   spaceId: string
   spaceName: string
+  onDraftCreated: (draft: ImportJobDetail, replacedJobUuid?: string) => void
   onCreated: (
     job: ImportJobDetail,
     error: unknown,
@@ -436,6 +407,7 @@ function ImportSetup({
   const [scope, setScope] = useState(false)
   const [tested, setTested] = useState<TestedSource | null>(null)
   const [rate, setRate] = useState("5")
+  const [replaceJobUuid, setReplaceJobUuid] = useState<string>()
   const ref = useRef<HTMLDivElement>(null)
   const readiness = useQuery({
     queryKey: ["telemetry-import-readiness", spaceId],
@@ -616,8 +588,13 @@ function ImportSetup({
                       readiness={info}
                       source={tested}
                       rate={rate}
+                      replaceJobUuid={replaceJobUuid}
+                      onDraftCreated={onDraftCreated}
                       onBack={() => changeStep(false)}
-                      onCreated={(job, error) => onCreated(job, error, info)}
+                      onCreated={(job, error) => {
+                        setReplaceJobUuid(job.uuid)
+                        onCreated(job, error, info)
+                      }}
                     />
                   </div>
                 )}
@@ -655,14 +632,13 @@ function JobList({
       )
       return {
         ...list,
-        items: list.items.map((item) =>
-          reconcileImportJob(
-            item,
-            queryClient.getQueryData<ImportJobDetail>(
-              importJobQueryKey(spaceId, item.uuid)
-            )
-          )
-        ),
+        items: list.items.map((item) => {
+          const detailKey = importJobQueryKey(spaceId, item.uuid)
+          const detail = queryClient.getQueryState(detailKey)?.isInvalidated
+            ? undefined
+            : queryClient.getQueryData<ImportJobDetail>(detailKey)
+          return reconcileImportJob(item, detail)
+        }),
       }
     },
     retry: false,
