@@ -1,5 +1,5 @@
 import { writeClipboardText } from "@/lib/clipboard"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom"
@@ -333,6 +333,7 @@ function SpaceSettingsPage() {
   const spaceId = currentSpace?.id ?? ""
   const [copyState, setCopyState] = useState<string | null>(null)
   const [revealModal, setRevealModal] = useState<RevealModalState | null>(null)
+  const revealOpener = useRef<HTMLButtonElement | null>(null)
 
   // inline edit state for space name
   const [editingName, setEditingName] = useState(false)
@@ -401,7 +402,8 @@ function SpaceSettingsPage() {
 
   const handleRevealCredential = async (
     credentialId: number,
-    title: string
+    title: string,
+    trigger: HTMLButtonElement
   ) => {
     try {
       const response = await api.post<{
@@ -410,6 +412,8 @@ function SpaceSettingsPage() {
         message?: string
       }>(`/spaces/${spaceId}/credentials/${credentialId}/reveal`)
       if (response.code === 0 && response.data) {
+        if (!trigger.isConnected) return
+        revealOpener.current = trigger
         setRevealModal({
           title,
           credential: response.data,
@@ -927,6 +931,13 @@ function SpaceSettingsPage() {
           onOpenChange={(open) => !open && setRevealModal(null)}
         >
           <SheetContent
+            onCloseAutoFocus={(event) => {
+              const trigger = revealOpener.current
+              revealOpener.current = null
+              if (!trigger?.isConnected) return
+              event.preventDefault()
+              trigger.focus({ preventScroll: true })
+            }}
             side="right"
             className="w-full max-w-[560px] overflow-y-auto p-0"
             showCloseButton={false}

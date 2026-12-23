@@ -52,6 +52,31 @@ function keyRow(page: Page, publicKey: string) {
 }
 
 for (const locale of ["en-US", "zh-CN", "ja-JP"]) {
+  test(`dismissing the key sheet returns focus to the opening row in ${locale}`, async ({
+    page,
+  }) => {
+    await prepareSettings(page, locale)
+    await page.goto("/settings?spaceId=space-a")
+    const sheet = page.getByRole("dialog")
+    for (const credential of credentials) {
+      const reveal = keyRow(page, credential.public_key).getByRole("button", {
+        name: uiText(locale, "spaceSettings.keys.reveal"),
+      })
+      await reveal.press("Enter")
+      await expect(sheet).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(sheet).toBeHidden()
+      await expect(reveal).toBeFocused()
+
+      await reveal.click()
+      await expect(sheet).toBeVisible()
+      // The custom close button precedes the copy actions.
+      await sheet.getByRole("button").first().click()
+      await expect(sheet).toBeHidden()
+      await expect(reveal).toBeFocused()
+    }
+  })
+
   test(`observation key regeneration distinguishes Space errors in ${locale}`, async ({
     page,
   }, testInfo) => {
@@ -134,3 +159,39 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"]) {
     }
   })
 }
+
+test("the key sheet restores its trigger after focus moves during reveal", async ({
+  page,
+}) => {
+  const locale = "en-US"
+  await prepareSettings(page, locale)
+  const path = "**/api/v1/spaces/space-a/credentials/11/reveal"
+  const response = Promise.withResolvers<void>()
+  await page.route(path, async (route) => {
+    await response.promise
+    await route.fallback()
+  })
+  await page.goto("/settings?spaceId=space-a")
+  const row = keyRow(page, credentials[0].public_key)
+  const reveal = row.getByRole("button", {
+    name: uiText(locale, "spaceSettings.keys.reveal"),
+  })
+  const requested = page.waitForRequest(path)
+  try {
+    await reveal.press("Enter")
+    await requested
+    await page.keyboard.press("Tab")
+    await expect(
+      row.getByRole("button", {
+        name: uiText(locale, "spaceSettings.keys.regenerate"),
+      })
+    ).toBeFocused()
+  } finally {
+    response.resolve()
+  }
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(sheet).toBeHidden()
+  await expect(reveal).toBeFocused()
+})
