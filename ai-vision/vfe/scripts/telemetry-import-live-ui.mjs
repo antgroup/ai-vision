@@ -332,7 +332,8 @@ async function acceptance(settings, result) {
       await postChecks(context, reopened.viewer, settings, manifest, reopened.target, result)
     }
     result.stage = "complete"
-    result.passed = !result.start_clicked || (
+    result.passed = !settings.start || (
+      result.start_clicked === true &&
       result.time_to_first_verified_render_seconds >= 0 && result.later_batches_pending_at_render
     )
   } finally {

@@ -185,15 +185,19 @@ identity in the reports.
 
 Both modes require a seeded Trace to be queryable by both the fixed Session
 filter and native Trace detail before warm-up. The default warm-up is 10
-seconds, with 30 seconds before and after the import. Reads use independent
-clients. The send, query, and phase times use one monotonic clock. An operation
-belongs to the phase in which it starts. Visibility latency belongs to the
-phase of the send, including successful reads during drain. The report also
-counts visibility poll attempts by their own start phases. Warm-up results
-have a separate row. Use `--baseline-timeout-seconds` to set the seed
-deadline, `--drain-seconds` to set the final visibility deadline (120 seconds
-by default), and `--settle-seconds` to set the wait before the final storage
-snapshot (10 seconds by default).
+seconds, with 30 seconds before and after the import. Each read client has its
+own authenticated session. The send, query, and phase times use one monotonic
+clock. An operation belongs to the phase in which it starts. Visibility latency
+belongs to the phase of the send, including successful reads during drain. The
+report also counts visibility poll attempts by their own start phases. Probe and
+visibility poll-attempt rows include `error_categories`. Live visibility totals include
+`send_error_categories` and `poll_error_categories`, attributed to the send
+phase. Categories use fixed labels such as `http_403`, `connection_error`, and
+`invalid_json` and omit response bodies and credentials. Timeouts have separate
+counters. Warm-up results have a separate row. Use `--baseline-timeout-seconds`
+to set the seed deadline, `--drain-seconds` to set the final visibility deadline
+(120 seconds by default), and `--settle-seconds` to set the wait before the final
+storage snapshot (10 seconds by default).
 
 For seekdb or OceanBase, add `--minor-freeze` to both paired runs when
 using `--storage-mode sql` or `docker-seekdb`. The driver issues
@@ -271,6 +275,10 @@ using illustrative values:
   "session_filter_delta_p95_ms": 150,
   "trace_detail_during_p95_ms": 250,
   "trace_detail_delta_p95_ms": 100,
+  "session_filter_during_errors": 0,
+  "session_filter_during_timeouts": 0,
+  "trace_detail_during_errors": 0,
+  "trace_detail_during_timeouts": 0,
   "drain_seconds": 15,
   "missing_live_ids": 0
 }
@@ -290,5 +298,7 @@ The summary writes `summary.json` and `summary.md` using the RFC's live
 visibility and reads, drain, and storage rows. Explicit limits with absent or
 over-budget evidence are marked unmet and return a nonzero exit code. With a
 budget file omitted, only the mandatory zero-missing-IDs limit is evaluated.
-The supplied control is checked for matching timing and load settings.
+The four probe error and timeout keys set nonnegative integer ceilings for
+the concurrent run's `during` phase. A ceiling of zero requires a recorded
+count of zero. The supplied control is checked for matching timing and load settings.
 Restoring the same storage starting state remains an operator step.

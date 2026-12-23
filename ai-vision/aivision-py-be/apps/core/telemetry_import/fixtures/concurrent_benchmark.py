@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -200,6 +201,14 @@ def build_concurrent_workload_datasets(
     return ConcurrentWorkload(dataset, start, start + timedelta(days=2), scale)
 
 
+class MeasurementFailure(ValidationFailure):
+    """An API failure with a category derived from protocol metadata."""
+
+    def __init__(self, category, message):
+        super().__init__(message)
+        self.category = category
+
+
 class BenchmarkApi(_Api):
     """Reuse session authentication, CSRF, refresh and verified pagination."""
 
@@ -227,20 +236,27 @@ class BenchmarkApi(_Api):
         response = self._send(path, body, params, ndjson)
         if response.status_code == 401 and self.session.cookies.get("aivision_refresh"):
             refresh = self._send("/auth/refresh", {}, None, False)
-            _require(refresh.status_code == 200, "Session refresh failed")
+            if refresh.status_code != 200:
+                raise MeasurementFailure(
+                    "session_refresh_failed", "Session refresh failed"
+                )
             response = self._send(path, body, params, ndjson)
         statuses = (200,) if exact_200 else (200, 201, 202)
-        _require(
-            response.status_code in statuses,
-            f"Unexpected API HTTP status {response.status_code}",
-        )
+        if response.status_code not in statuses:
+            raise MeasurementFailure(
+                f"http_{response.status_code}",
+                f"Unexpected API HTTP status {response.status_code}",
+            )
         if ndjson:
             return [json.loads(line) for line in response.iter_lines() if line]
         envelope = response.json()
-        _require(
-            type(envelope.get("code")) is int and envelope["code"] == 0,
-            "API returned an error",
-        )
+        if (
+            not isinstance(envelope, dict)
+            or type(envelope.get("code")) is not int
+            or envelope["code"] != 0
+            or "data" not in envelope
+        ):
+            raise MeasurementFailure("api_error", "API returned an error")
         return envelope["data"]
 
     def detail(self, trace_id, start_ms, end_ms):
@@ -354,9 +370,12 @@ class OtlpInput(LiveOtlpProducer):
             timeout=self.timeout,
             allow_redirects=False,
         )
+        if response.status_code != 200:
+            raise MeasurementFailure(
+                f"http_{response.status_code}", "OTLP refused the live span"
+            )
         _require(
-            response.status_code == 200
-            and not ExportTraceServiceResponse.FromString(
+            not ExportTraceServiceResponse.FromString(
                 response.content
             ).partial_success.rejected_spans,
             "OTLP refused the live span",
@@ -443,9 +462,17 @@ def measure(callback, *args):
         callback(*args)
     except requests.Timeout:
         return "timeout"
+    except requests.ConnectionError:
+        return "connection_error"
+    except (requests.exceptions.JSONDecodeError, json.JSONDecodeError):
+        return "invalid_json"
+    except MeasurementFailure as exc:
+        return exc.category
+    except ValidationFailure:
+        return "validation_error"
     except Exception:
         # Exceptions and response bodies can contain transport credentials.
-        return "error"
+        return "unexpected_error"
     return "ok"
 
 
@@ -464,6 +491,10 @@ def live_metrics(rows):
         for row in accepted
         if row["first_queryable_ms"] is not None
     ]
+    send_errors = error_categories(row["send_outcome"] for row in rows)
+    poll_errors = Counter()
+    for row in rows:
+        poll_errors.update(row["poll_error_categories"])
     return {
         **percentiles(visible),
         "sample_count": len(visible),
@@ -472,34 +503,51 @@ def live_metrics(rows):
         "missing_live_ids": [
             row["trace_id"] for row in accepted if row["first_queryable_ms"] is None
         ],
-        "send_errors": sum(row["send_outcome"] == "error" for row in rows),
+        "send_errors": sum(send_errors.values()),
         "send_timeouts": sum(row["send_outcome"] == "timeout" for row in rows),
+        "send_error_categories": send_errors,
         "poll_errors": sum(row["poll_errors"] for row in rows),
         "poll_timeouts": sum(row["poll_timeouts"] for row in rows),
+        "poll_error_categories": dict(sorted(poll_errors.items())),
     }
+
+
+def error_categories(outcomes):
+    counts = Counter(
+        outcome for outcome in outcomes if outcome not in ("ok", "timeout")
+    )
+    return dict(sorted(counts.items()))
 
 
 def probe_metrics(samples):
     latencies = [row["latency_ms"] for row in samples if row["outcome"] == "ok"]
+    errors = error_categories(row["outcome"] for row in samples)
     return {
         **percentiles(latencies),
         "sample_count": len(latencies),
-        "errors": sum(row["outcome"] == "error" for row in samples),
+        "errors": sum(errors.values()),
         "timeouts": sum(row["outcome"] == "timeout" for row in samples),
+        "error_categories": errors,
     }
+
+
+def poll_attempt_metrics():
+    return {"errors": 0, "timeouts": 0, "ok": 0, "error_categories": Counter()}
 
 
 def phase_metrics(phases, rows, probe_samples, poll_counts):
     result = {}
     for phase, times in phases.items():
         live = live_metrics([row for row in rows if row["phase"] == phase])
+        attempts = poll_counts.get(phase) or poll_attempt_metrics()
         result[phase] = {
             **times,
             "duration_seconds": round(times["ended_mono"] - times["started_mono"], 3),
             "live_visibility": live,
-            "visibility_poll_attempts": poll_counts.get(
-                phase, {"errors": 0, "timeouts": 0, "ok": 0}
-            ),
+            "visibility_poll_attempts": {
+                **attempts,
+                "error_categories": dict(sorted(attempts["error_categories"].items())),
+            },
             **{
                 name: probe_metrics([row for row in samples if row["phase"] == phase])
                 for name, samples in probe_samples.items()
@@ -510,7 +558,7 @@ def phase_metrics(phases, rows, probe_samples, poll_counts):
             for metric in ("live_visibility", *PROBES):
                 value, baseline = (
                     result[phase][metric]["p95"],
-                    result["before"][metric]["p95"],
+                    result.get("before", {}).get(metric, {}).get("p95"),
                 )
                 result[phase][metric]["delta_p95_ms_from_before"] = (
                     round(value - baseline, 3)
@@ -529,7 +577,7 @@ class LiveMeasurement:
         self.clock = PhaseClock()
         self.rows = []
         self.samples = {name: [] for name in PROBES}
-        self.poll_counts = {}
+        self.poll_counts = defaultdict(poll_attempt_metrics)
         self.pending = SimpleQueue()
         self.stop_producer = threading.Event()
         self.stop_probes = threading.Event()
@@ -537,7 +585,6 @@ class LiveMeasurement:
         self.reader_wake = threading.Event()
         self.state_changed = threading.Lock()
         self.drain_deadline = None
-        self.final_send_mono = None
         self.threads = []
 
     @staticmethod
@@ -554,8 +601,6 @@ class LiveMeasurement:
         phase, sent_mono, sent_at = self.clock.sample()
         if phase not in ("warmup", *MEASURED):
             return
-        with self.state_changed:
-            self.final_send_mono = sent_mono
         row = {
             "trace_id": span.trace_id.hex(),
             "phase": phase,
@@ -565,6 +610,7 @@ class LiveMeasurement:
             "observed_mono": None,
             "poll_errors": 0,
             "poll_timeouts": 0,
+            "poll_error_categories": Counter(),
         }
         row["send_outcome"] = measure(lambda: self.producer.send_request(request))
         self.rows.append(row)
@@ -600,6 +646,7 @@ class LiveMeasurement:
                     deadline = self.drain_deadline
                 if deadline is not None and started >= deadline:
                     return
+                # Only this thread uses the visibility reader's client.
                 self.reader.timeout = (
                     min(self.config.request_timeout_seconds, deadline - started)
                     if deadline is not None
@@ -609,9 +656,7 @@ class LiveMeasurement:
                     self.read_live_span, row["trace_id"], span_id, sent_ms
                 )
                 observed = time.monotonic()
-                counts = self.poll_counts.setdefault(
-                    phase, {"errors": 0, "timeouts": 0, "ok": 0}
-                )
+                counts = self.poll_counts[phase]
                 if outcome == "ok":
                     counts["ok"] += 1
                     with self.state_changed:
@@ -629,6 +674,9 @@ class LiveMeasurement:
                     key = "timeouts" if outcome == "timeout" else "errors"
                     counts[key] += 1
                     row[f"poll_{key}"] += 1
+                    if outcome != "timeout":
+                        counts["error_categories"][outcome] += 1
+                        row["poll_error_categories"][outcome] += 1
                     remaining.append((row, span_id, sent_ms))
             pending = remaining
             with self.state_changed:
@@ -678,15 +726,17 @@ class LiveMeasurement:
     def drain(self):
         self.stop_producer.set()
         drain_start = self.clock.change("drain")
+        self.sender.join()
+        final_send = max(
+            (row["sent_mono"] for row in self.rows if row["send_outcome"] == "ok"),
+            default=None,
+        )
         with self.state_changed:
-            final_send = self.final_send_mono
             self.drain_deadline = (
                 final_send if final_send is not None else drain_start
             ) + self.config.drain_seconds
-        self.reader_wake.set()
-        self.sender.join()
-        self.sends_closed.set()
-        self.reader_wake.set()
+            self.sends_closed.set()
+            self.reader_wake.set()
         self.observer.join()
         self.stop_probes.set()
         self.clock.change(None)
@@ -697,7 +747,7 @@ class LiveMeasurement:
             (
                 row["observed_mono"]
                 for row in self.rows
-                if row["observed_mono"] is not None
+                if row["send_outcome"] == "ok" and row["observed_mono"] is not None
             ),
             default=None,
         )
@@ -757,23 +807,10 @@ def wait_for_job(
             )
             if status.get("finished_at"):
                 record["finished_at"] = zulu(timestamp(status["finished_at"]))
-            stage_starts = [
-                timestamp(stage["started_at"])
-                for stage in status.get("stages", [])
-                if stage.get("started_at")
-            ]
-            if stage_starts and "finished_at" in record:
-                stage_start = min(stage_starts)
-                record["first_stage_started_at"] = zulu(stage_start)
-                record["worker_duration_seconds"] = round(
-                    (timestamp(record["finished_at"]) - stage_start).total_seconds(), 3
-                )
             return status, observed
         if interrupt and status["state"] == "running":
             verified = delivery.get("verified", 0)
-            active = any(
-                delivery.get(key, 0) for key in ("dispatching", "accepted_unverified")
-            )
+            active = delivery.get("accepted_unverified", 0)
             if verified < manifest["deliverable_trace_count"] and (
                 verified >= config.interrupt_after_verified or active
             ):
@@ -809,6 +846,25 @@ def load_manifest(path, agent_uuid):
         "Manifest Agent does not match the requested Agent",
     )
     return manifest
+
+
+def finish_ui_hook(hook, config, report, *, post_checks_released):
+    try:
+        if not post_checks_released and hook.poll() is None:
+            hook.terminate()
+        try:
+            hook.wait(timeout=config.timeout_seconds if post_checks_released else 5)
+        except subprocess.TimeoutExpired:
+            hook.kill()
+            hook.wait()
+    finally:
+        ui = report["ui"] = {"exit_code": hook.returncode, "result": None}
+        if config.ui_result_json.is_file():
+            try:
+                ui["result"] = read_ui(config.ui_result_json)
+            except (OSError, ValueError, ValidationFailure):
+                # A stopped hook can leave an incomplete result file.
+                pass
 
 
 def run_concurrent(config, report):
@@ -904,6 +960,7 @@ def run_concurrent(config, report):
         load = LiveMeasurement(producer, reader, checks, config)
         hook = None
         ui_post_checks_ready = None
+        measurements_complete = False
         load.start()
         try:
             time.sleep(config.warmup_seconds)
@@ -944,28 +1001,26 @@ def run_concurrent(config, report):
                 )
             load.clock.change("after")
             time.sleep(config.after_seconds)
+            measurements_complete = True
         finally:
+            post_checks_released = False
             try:
                 report.update(load.drain())
                 after, after_frozen = settled_storage_snapshot(config, final=True)
                 storage["minor_freeze_by_snapshot"]["after"] = after_frozen
                 storage["minor_freeze_applied"] = before_frozen and after_frozen
                 storage.update(storage_delta(before, after))
+                if hook is not None and measurements_complete:
+                    ui_post_checks_ready.touch()
+                    post_checks_released = True
             finally:
                 if hook is not None:
-                    ui_post_checks_ready.touch()
-                    try:
-                        hook.wait(timeout=config.timeout_seconds)
-                    except subprocess.TimeoutExpired:
-                        hook.kill()
-                        hook.wait()
-                    finally:
-                        ui = report["ui"] = {
-                            "exit_code": hook.returncode,
-                            "result": None,
-                        }
-                        if config.ui_result_json.is_file():
-                            ui["result"] = read_ui(config.ui_result_json)
+                    finish_ui_hook(
+                        hook,
+                        config,
+                        report,
+                        post_checks_released=post_checks_released,
+                    )
         if config.mode == "concurrent":
             check_fresh_delivery(terminal, manifest)
             _require(
@@ -1101,6 +1156,13 @@ with pymysql.connect(**request["options"], connect_timeout=10) as db:
 """
 
 
+def mysql_option_value(value):
+    escaped = str(value).translate(
+        str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"})
+    )
+    return f'"{escaped}"'
+
+
 @contextmanager
 def sql_query(config, *, autocommit=False):
     options = db_options()
@@ -1129,7 +1191,7 @@ def sql_query(config, *, autocommit=False):
         result = subprocess.run(
             docker + command,
             input=input_text,
-            text=True,
+            encoding="utf-8",
             capture_output=True,
             timeout=30,
             shell=False,
@@ -1141,7 +1203,7 @@ def sql_query(config, *, autocommit=False):
     if binary:
         # The optional mysql client takes its credentials from a stdin option file.
         client_options = "[client]\n" + "".join(
-            f"{('socket' if key == 'unix_socket' else key)}={json.dumps(str(value))}\n"
+            f"{('socket' if key == 'unix_socket' else key)}={mysql_option_value(value)}\n"
             for key, value in options.items()
         )
 
@@ -1661,6 +1723,7 @@ def verify_diagnosis(config, report):
 
 UI_FIELDS = (
     "passed",
+    "stage",
     "time_to_first_verified_render_seconds",
     "first_open_link_target",
     "job_state_at_render",
@@ -1677,6 +1740,9 @@ UI_FIELDS = (
 
 def read_ui(path):
     data = json.loads(path.read_text())
+    _require(isinstance(data, dict), "Invalid UI result")
+    if not isinstance(data.get("stage"), str):
+        data["stage"] = None
     return {key: data.get(key) for key in UI_FIELDS}
 
 
@@ -1722,7 +1788,9 @@ def redact(value, secrets=(), *, in_storage=False, table_names=False):
 
 def known_secrets(config):
     values = {
-        value for key, value in os.environ.items() if sensitive_key(key) and value
+        value
+        for key, value in os.environ.items()
+        if sensitive_key(key) and len(value) >= 6
     }
     for key in ("auth_token", "password", "ingest_token", "agentlens_token"):
         if value := getattr(config, key, None):
@@ -1759,6 +1827,11 @@ def write_json(path, data, config):
     )
 
 
+PROBE_COUNT_BUDGETS = {
+    f"{probe}_during_{kind}": (probe, kind)
+    for probe in PROBES
+    for kind in ("errors", "timeouts")
+}
 BUDGET_KEYS = (
     "first_open_ui_seconds",
     "live_visibility_during_p95_ms",
@@ -1767,6 +1840,7 @@ BUDGET_KEYS = (
     "session_filter_delta_p95_ms",
     "trace_detail_during_p95_ms",
     "trace_detail_delta_p95_ms",
+    *PROBE_COUNT_BUDGETS,
     "drain_seconds",
     "missing_live_ids",
 )
@@ -1795,6 +1869,8 @@ def evaluate_budgets(concurrent, ui, budgets):
         values[f"{name}_delta_p95_ms"] = during.get(name, {}).get(
             "delta_p95_ms_from_before"
         )
+    for key, (probe, kind) in PROBE_COUNT_BUDGETS.items():
+        values[key] = during.get(probe, {}).get(kind)
     results = {}
     for key in BUDGET_KEYS:
         limit, actual = limits.get(key), values[key]
@@ -1803,6 +1879,11 @@ def evaluate_budgets(concurrent, ui, budgets):
                 type(limit) in (int, float) and math.isfinite(limit),
                 "Budget limits must be finite numbers",
             )
+            if key in PROBE_COUNT_BUDGETS:
+                _require(
+                    type(limit) is int and limit >= 0,
+                    "Probe error and timeout limits must be nonnegative integers",
+                )
         passed = (
             type(actual) in (int, float) and math.isfinite(actual) and actual <= limit
             if limit is not None

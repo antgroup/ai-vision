@@ -29,7 +29,7 @@
         "all_in_one": "local/aiv-all-in-one:pr313-5274b068-arm64 (assembled from aiv-all-in-one:0.6.1-daily.20261207-arm64 base + 5274b068 backend/frontend/supervisor + pinned companion images)",
         "backend": "local/backend:pr313-5274b068",
         "frontend": "local/frontend:pr313-5274b068",
-        "data_backend": "ghcr.io/antgroup/ai-vision/data-backend:latest (sha256:44f98a0803923d74b06265a731be7273b9ae25edb018fc0bb3280)",
+        "data_backend": "ghcr.io/antgroup/ai-vision/data-backend:latest (sha256:44f98a080392e076784cc2b01b85f0265a731be7273b9ae25edb018fc0bb3280)",
         "diagnosis": "ghcr.io/antgroup/ai-vision/diagnosis:latest (sha256:5bf00fe24061f4c64661cae37704996964e57b47e54fab25448cfc5058590c51)",
         "ingest_gateway": "ghcr.io/antgroup/ai-vision/ingest-gateway:latest (sha256:fe93e5c83dcf2f3dbff64fff9ac463862eb79edaff159abca420d13afb0692e4)"
       },
@@ -353,10 +353,10 @@
       "run_label": "pilot-default-2.0-rps",
       "tested_commit": "5274b068e5bb4485935d8275d4530cd61fcb1f85",
       "images": {
-        "database": "ghcr.io/oceanbase/oceanbase-ce:4.3.5.6-106000012026040916 (sha256:31086a6900c21c479c2bcd942b6a28c53b17a4e9b9eb8eafcc596adfcd2e3)",
+        "database": "ghcr.io/oceanbase/oceanbase-ce:4.3.5.6-106000012026040916 (sha256:31086a6900c21c479c2bcd942b6a28c53b17a51f4e9b9eb8eafcc596adfcd2e3)",
         "backend": "local/backend:pr313-5274b068",
         "frontend": "local/frontend:pr313-5274b068",
-        "data_backend": "ghcr.io/antgroup/ai-vision/data-backend:latest (sha256:44f98a0803923d74b06265a731be7273b9ae25edb018fc0bb3280)",
+        "data_backend": "ghcr.io/antgroup/ai-vision/data-backend:latest (sha256:44f98a080392e076784cc2b01b85f0265a731be7273b9ae25edb018fc0bb3280)",
         "diagnosis": "ghcr.io/antgroup/ai-vision/diagnosis:latest (sha256:5bf00fe24061f4c64661cae37704996964e57b47e54fab25448cfc5058590c51)",
         "ingest_gateway": "ghcr.io/antgroup/ai-vision/ingest-gateway:latest (sha256:fe93e5c83dcf2f3dbff64fff9ac463862eb79edaff159abca420d13afb0692e4)"
       },

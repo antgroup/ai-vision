@@ -7,14 +7,14 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from datetime import datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -265,6 +265,8 @@ class PlatformStub(BaseHTTPRequestHandler):
 
     def job_status(self):
         server = self.server
+        if server.job_status_steps:
+            return server.job_status_steps.pop(0)
         if server.queued_at is None:
             return {"state": "ready", "delivery_breakdown": {}}
         running = (
@@ -358,6 +360,15 @@ class PlatformStub(BaseHTTPRequestHandler):
             )
         if self.headers.get("Authorization") != f"Bearer {API_TOKEN}":
             return self.reply({}, status=403)
+        if path.startswith("/api/v1/probe-test/"):
+            case = path.rsplit("/", 1)[1]
+            if case == "invalid-json":
+                return self.reply(API_TOKEN.encode())
+            if case == "api-error":
+                return self.reply({}, code=INGEST)
+            if case == "timeout":
+                time.sleep(0.15)
+            return self.reply({}, status=int(case) if case.isdecimal() else 200)
         if path == JOBS + "/readiness":
             return self.reply(
                 {
@@ -374,7 +385,7 @@ class PlatformStub(BaseHTTPRequestHandler):
             return self.detail(path, query)
         job_path = f"{JOBS}/job-{server.job}"
         if path == job_path:
-            return self.reply(self.job_status())
+            return self.reply(self.job_status(), status=server.job_poll_status)
         if path == DIAGNOSE + "/runs/options":
             return self.reply(
                 {
@@ -497,6 +508,8 @@ def platform(**overrides):
         vars(server).update(
             {
                 "job": 0,
+                "job_status_steps": [],
+                "job_poll_status": 200,
                 "queued_at": None,
                 "live": {},
                 "session_queries": [],
@@ -619,6 +632,17 @@ class BenchmarkTests(TestCase):
         self.assertFalse(report["live"]["missing_live_ids"])
         self.assertGreater(report["live"]["poll_errors"], 0)
         self.assertEqual(report["live"]["poll_timeouts"], 0)
+        self.assertEqual(
+            report["live"]["poll_error_categories"],
+            {"http_404": report["live"]["poll_errors"]},
+        )
+        self.assertEqual(
+            sum(
+                phase["visibility_poll_attempts"]["error_categories"].get("http_404", 0)
+                for phase in report["phases"].values()
+            ),
+            report["live"]["poll_errors"],
+        )
 
     def test_live_only_drain_retains_missing_ids_and_checks_baseline(self):
         with (
@@ -674,6 +698,237 @@ class BenchmarkTests(TestCase):
             report["ui"]["result"]["time_to_first_verified_render_seconds"], 0.12
         )
 
+    def test_job_poll_failure_terminates_hook_without_releasing_post_checks(self):
+        def check_hook(ignores_terminate):
+            with (
+                platform(job_poll_status=503) as (_, url),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                result_path = Path(directory) / "ui-acceptance.json"
+                hook = Mock(returncode=None)
+                hook.poll.return_value = None
+                launch = None
+
+                def popen(_argv, *, env, **_kwargs):
+                    nonlocal launch
+                    launch = Path(env["BENCH_POST_CHECKS_READY_PATH"])
+                    result_path.write_text(
+                        json.dumps({"stage": "job_completion", "passed": False})
+                    )
+                    return hook
+
+                def wait(timeout=None):
+                    self.assertFalse(launch.exists())
+                    if ignores_terminate and timeout == 5:
+                        raise bench.subprocess.TimeoutExpired("ui", timeout)
+                    hook.returncode = -9 if ignores_terminate else -15
+
+                hook.wait.side_effect = wait
+                with patch.object(bench.subprocess, "Popen", side_effect=popen):
+                    code, report = cli(
+                        "run",
+                        url,
+                        directory,
+                        "--timeout-seconds",
+                        "1800",
+                        "--on-job-ready-cmd",
+                        "ui-hook",
+                        "--ui-result-json",
+                        str(result_path),
+                    )
+                self.assertEqual(code, 1)
+                self.assertEqual(report["error"], "Unexpected API HTTP status 503")
+                self.assertEqual(report["ui"]["result"]["stage"], "job_completion")
+                self.assertEqual(report["ui"]["exit_code"], hook.returncode)
+                expected = [call.poll(), call.terminate(), call.wait(timeout=5)]
+                if ignores_terminate:
+                    expected += [call.kill(), call.wait()]
+                self.assertEqual(hook.mock_calls, expected)
+
+        for ignores_terminate in (False, True):
+            with self.subTest(ignores_terminate=ignores_terminate):
+                check_hook(ignores_terminate)
+
+    def test_read_ui_preserves_only_string_stages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ui.json"
+            for stage in ("first_verified_render", None, {"password": API_TOKEN}, 123):
+                with self.subTest(stage=stage):
+                    path.write_text(json.dumps({"stage": stage, "password": API_TOKEN}))
+                    result = bench.read_ui(path)
+                    self.assertEqual(
+                        result["stage"], stage if isinstance(stage, str) else None
+                    )
+                    self.assertNotIn(API_TOKEN, json.dumps(result))
+
+    def test_probe_categories_from_loopback_and_local_failures(self):
+        with platform() as (_, url), ExitStack() as stack:
+            config = SimpleNamespace(
+                base_url=url,
+                space_uuid=SPACE,
+                auth_token=API_TOKEN,
+                request_timeout_seconds=0.3,
+            )
+            api = bench.new_api(stack, config)
+            load = bench.LiveMeasurement(None, None, (), config)
+            load.clock.change("during")
+            for case, expected in (
+                ("ok", "ok"),
+                ("401", "http_401"),
+                ("403", "http_403"),
+                ("429", "http_429"),
+                ("500", "http_500"),
+                ("invalid-json", "invalid_json"),
+                ("api-error", "api_error"),
+            ):
+                with self.subTest(case=case):
+                    load.probe(
+                        "session_filter",
+                        lambda case=case: api.request(f"/probe-test/{case}"),
+                    )
+                    self.assertEqual(
+                        load.samples["session_filter"][-1]["outcome"], expected
+                    )
+            with patch.object(api, "timeout", 0.03):
+                load.probe("session_filter", lambda: api.request("/probe-test/timeout"))
+            api.session.cookies.set("aivision_refresh", API_TOKEN)
+            load.probe("session_filter", lambda: api.request("/probe-test/401"))
+            for error_type in (
+                requests.ConnectionError,
+                bench.ValidationFailure,
+                RuntimeError,
+            ):
+                load.probe(
+                    "session_filter",
+                    lambda error_type=error_type: self.raise_transport(error_type),
+                )
+
+        metrics = bench.probe_metrics(load.samples["session_filter"])
+        expected_categories = dict.fromkeys(
+            (
+                "api_error",
+                "connection_error",
+                "http_401",
+                "http_403",
+                "http_429",
+                "http_500",
+                "invalid_json",
+                "session_refresh_failed",
+                "unexpected_error",
+                "validation_error",
+            ),
+            1,
+        )
+        self.assertEqual(metrics["sample_count"], 1)
+        self.assertEqual(metrics["timeouts"], 1)
+        self.assertEqual(metrics["errors"], len(expected_categories))
+        self.assertEqual(metrics["error_categories"], expected_categories)
+        self.assertEqual(list(metrics["error_categories"]), list(expected_categories))
+        self.assertNotIn(API_TOKEN, json.dumps(load.samples))
+        self.assertNotIn(INGEST, json.dumps(load.samples))
+
+    def test_drain_joins_in_flight_final_send_and_times_only_accepted_input(self):
+        def check_drain(error, category):
+            with (
+                platform(visibility_lag=0) as (_, url),
+                ExitStack() as stack,
+            ):
+                config = SimpleNamespace(
+                    base_url=url,
+                    space_uuid=SPACE,
+                    auth_token=API_TOKEN,
+                    agent_uuid=AGENT,
+                    agent_product=None,
+                    request_timeout_seconds=0.3,
+                    drain_seconds=2,
+                    visibility_poll_seconds=0.01,
+                )
+                producer = bench.OtlpInput(
+                    url + OTLP, INGEST, space_uuid=SPACE, agent_uuid=AGENT, timeout=0.3
+                )
+                load = bench.LiveMeasurement(
+                    producer, bench.new_api(stack, config), (), config
+                )
+                load.clock.change("before")
+                load.send()
+                load.clock.change("after")
+                in_flight, release = threading.Event(), threading.Event()
+                send = producer.send_request
+
+                def delayed_send(request):
+                    in_flight.set()
+                    if not release.wait(2):
+                        raise RuntimeError("test did not release the in-flight send")
+                    if error:
+                        self.raise_transport(error)
+                    send(request)
+
+                def observe():
+                    if load.sends_closed.wait(2):
+                        load.poll()
+
+                with patch.object(producer, "send_request", side_effect=delayed_send):
+                    load.sender = threading.Thread(target=load.send)
+                    load.observer = threading.Thread(target=observe)
+                    load.sender.start()
+                    load.observer.start()
+                    join_sender = load.sender.join
+
+                    def join():
+                        self.assertIsNone(load.drain_deadline)
+                        self.assertFalse(load.sends_closed.is_set())
+                        release.set()
+                        join_sender(2)
+                        self.assertFalse(load.sender.is_alive())
+
+                    try:
+                        self.assertTrue(in_flight.wait(2))
+                        with patch.object(load.sender, "join", side_effect=join):
+                            report = load.drain()
+                    finally:
+                        release.set()
+                        load.sends_closed.set()
+                        join_sender(2)
+                        load.observer.join(2)
+
+                first, final = report["live_samples"]
+                self.assertEqual(final["send_outcome"], category)
+                self.assertLess(
+                    final["sent_mono"], report["phases"]["drain"]["started_mono"]
+                )
+                last = final if error is None else first
+                self.assertEqual(report["final_send_mono"], last["sent_mono"])
+                self.assertEqual(
+                    load.drain_deadline, last["sent_mono"] + config.drain_seconds
+                )
+                observed = max(
+                    row["observed_mono"]
+                    for row in (first, final)
+                    if row["observed_mono"] is not None
+                )
+                self.assertGreater(observed, final["sent_mono"])
+                self.assertEqual(
+                    report["drain_seconds"], round(observed - last["sent_mono"], 3)
+                )
+                self.assertEqual(report["live"]["missing_live_ids"], [])
+                self.assertEqual(
+                    report["live"]["send_error_categories"],
+                    {"connection_error": 1}
+                    if error is requests.ConnectionError
+                    else {},
+                )
+                self.assertEqual(
+                    report["live"]["send_timeouts"], int(error is requests.Timeout)
+                )
+
+        for error, category in (
+            (None, "ok"),
+            (requests.ConnectionError, "connection_error"),
+            (requests.Timeout, "timeout"),
+        ):
+            with self.subTest(category=category):
+                check_drain(error, category)
+
     def test_nearest_rank_deltas_and_error_timeout_counters(self):
         timing = {
             name: {
@@ -698,11 +953,12 @@ class BenchmarkTests(TestCase):
                 "first_queryable_ms": value,
                 "poll_errors": 0,
                 "poll_timeouts": 0,
+                "poll_error_categories": {},
             }
             for phase, values in names_and_values.items()
             for value in values
         ]
-        for outcome in ("timeout", "error", "ok"):
+        for outcome in ("timeout", "connection_error", "ok"):
             rows.append(
                 {
                     "phase": "during",
@@ -711,12 +967,13 @@ class BenchmarkTests(TestCase):
                     "first_queryable_ms": None,
                     "poll_errors": 2,
                     "poll_timeouts": 1,
+                    "poll_error_categories": {"http_404": 2},
                 }
             )
         probes = [
             {"phase": "before", "outcome": "ok", "latency_ms": 1},
             {"phase": "during", "outcome": "timeout", "latency_ms": 50},
-            {"phase": "during", "outcome": "error", "latency_ms": 35},
+            {"phase": "during", "outcome": "http_403", "latency_ms": 35},
             {"phase": "during", "outcome": "ok", "latency_ms": 7},
         ]
         report = bench.phase_metrics(
@@ -731,18 +988,27 @@ class BenchmarkTests(TestCase):
         during = report["during"]["live_visibility"]
         self.assertEqual(during["delta_p95_ms_from_before"], 3)
         self.assertEqual((during["send_errors"], during["send_timeouts"]), (1, 1))
+        self.assertEqual(during["send_error_categories"], {"connection_error": 1})
         self.assertEqual((during["poll_errors"], during["poll_timeouts"]), (6, 3))
+        self.assertEqual(during["poll_error_categories"], {"http_404": 6})
         self.assertEqual(during["missing_live_ids"], ["ok"])
         probe = report["during"]["session_filter"]
         self.assertEqual(
             (probe["errors"], probe["timeouts"], probe["delta_p95_ms_from_before"]),
             (1, 1, 6),
         )
-        for error_type, expected in (
-            (requests.Timeout, "timeout"),
-            (requests.ConnectionError, "error"),
-        ):
-            self.assertEqual(bench.measure(self.raise_transport, error_type), expected)
+        self.assertEqual(probe["error_categories"], {"http_403": 1})
+        for phase in ("during", "after"):
+            no_baseline = bench.phase_metrics(
+                {phase: timing[phase]},
+                rows,
+                {"session_filter": probes, "trace_detail": []},
+                {},
+            )
+            for metric in ("live_visibility", *bench.PROBES):
+                self.assertIsNone(
+                    no_baseline[phase][metric]["delta_p95_ms_from_before"]
+                )
 
     @staticmethod
     def raise_transport(error_type):
@@ -780,6 +1046,49 @@ class BenchmarkTests(TestCase):
         )
         self.assertEqual(report["replay"]["delivery_breakdown"]["already_present"], 8)
         self.assertEqual(report["replay"]["verified_spans"], 0)
+
+    def test_job_poll_uses_active_delivery_and_job_finish_timestamp(self):
+        finished_at = "2026-12-23T00:00:00Z"
+        steps = [
+            {"state": "running", "delivery_breakdown": {"dispatching": 1}},
+            {"state": "running", "delivery_breakdown": {"accepted_unverified": 1}},
+            {
+                "state": "completed_with_errors",
+                "delivery_breakdown": {"verified": 8},
+                "finished_at": finished_at,
+                "stages": [{"started_at": "unused"}],
+            },
+        ]
+        with platform(job_status_steps=steps) as (server, url), ExitStack() as stack:
+            config = SimpleNamespace(
+                base_url=url,
+                space_uuid=SPACE,
+                auth_token=API_TOKEN,
+                request_timeout_seconds=0.3,
+                timeout_seconds=2,
+                job_poll_seconds=0.01,
+                interrupt_after_verified=1,
+            )
+            api = bench.new_api(stack, config)
+            job = api.jobs + "/job-0"
+            record = {}
+            status, _ = bench.wait_for_job(
+                api,
+                job,
+                config,
+                time.monotonic(),
+                record,
+                server.manifest,
+                interrupt=True,
+            )
+            self.assertEqual(status["delivery_breakdown"], {"accepted_unverified": 1})
+            status, _ = bench.wait_for_job(
+                api, job, config, time.monotonic(), record, server.manifest
+            )
+            self.assertEqual(status["state"], "completed_with_errors")
+            self.assertEqual(record["finished_at"], finished_at)
+            self.assertNotIn("first_stage_started_at", record)
+            self.assertNotIn("worker_duration_seconds", record)
 
     def test_reconciliation_rejects_duplicates_invented_usage_and_replay_growth(self):
         for mutation, failure, section in (
@@ -963,7 +1272,7 @@ class ReportTests(TestCase):
             connections.append(options)
             yield SimpleNamespace(cursor=cursor)
 
-        def docker_exec(argv, *, input, text, capture_output, timeout, shell):
+        def docker_exec(argv, *, input, encoding, capture_output, timeout, shell):
             self.assertEqual(
                 argv[:6],
                 ["docker", "exec", "-i", "seekdb", "/usr/local/bin/python3", "-c"],
@@ -971,7 +1280,8 @@ class ReportTests(TestCase):
             self.assertNotIn(password, " ".join(argv))
             request = json.loads(input)
             self.assertNotIn(request["sql"], " ".join(argv))
-            self.assertTrue(text and capture_output)
+            self.assertEqual(encoding, "utf-8")
+            self.assertTrue(capture_output)
             self.assertEqual(timeout, 30)
             self.assertIs(shell, False)
             self.assertEqual(
@@ -1037,13 +1347,14 @@ class ReportTests(TestCase):
         )
 
     def test_docker_seekdb_allows_explicit_mysql_client(self):
+        password = '密碼\\"\n\r\t'
         config = SimpleNamespace(
             storage_mode="docker-seekdb", data_dir_container="seekdb"
         )
         with (
             patch.dict(
                 os.environ,
-                {"BENCH_DOCKER_SQL_CLIENT": "mysql", "DB_PASSWORD": "test-password"},
+                {"BENCH_DOCKER_SQL_CLIENT": "mysql", "DB_PASSWORD": password},
                 clear=True,
             ),
             patch.object(
@@ -1061,8 +1372,11 @@ class ReportTests(TestCase):
             argv[:6],
             ["docker", "exec", "-i", "seekdb", "mysql", "--defaults-file=/dev/stdin"],
         )
-        self.assertNotIn("test-password", " ".join(argv))
-        self.assertIn('password="test-password"', run.call_args.kwargs["input"])
+        self.assertNotIn("密碼", " ".join(argv))
+        self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+        self.assertIn(
+            r'password="密碼\\\"\n\r\t"' + "\n", run.call_args.kwargs["input"]
+        )
 
     def test_docker_seekdb_errors_omit_container_output(self):
         config = SimpleNamespace(
@@ -1292,7 +1606,12 @@ class ReportTests(TestCase):
         phase = {
             "duration_seconds": 1,
             **{
-                name: {"p95": 14, "delta_p95_ms_from_before": 4}
+                name: {
+                    "p95": 14,
+                    "delta_p95_ms_from_before": 4,
+                    "errors": 0,
+                    "timeouts": 0,
+                }
                 for name in ("live_visibility", *bench.PROBES)
             },
         }
@@ -1362,3 +1681,68 @@ class ReportTests(TestCase):
             ),
             {"untrusted": "example [redacted]", "known_total_tokens": 100},
         )
+
+    def test_during_probe_count_budgets_require_present_counts_within_ceiling(self):
+        limits = {
+            "session_filter_during_errors": 0,
+            "session_filter_during_timeouts": 0,
+            "trace_detail_during_errors": 0,
+            "trace_detail_during_timeouts": 0,
+        }
+        during = {name: {"errors": 0, "timeouts": 0} for name in bench.PROBES}
+        concurrent = {
+            "passed": True,
+            "phases": {"during": during},
+            "live": {"missing_live_ids": []},
+        }
+        passed = bench.summarize(concurrent, budgets=limits)
+        self.assertTrue(passed["passed"])
+        for probe, metrics in during.items():
+            for kind in list(metrics):
+                key = f"{probe}_during_{kind}"
+                self.assertEqual(
+                    passed["budgets"][key], {"actual": 0, "limit": 0, "status": "pass"}
+                )
+                for actual in (1, None):
+                    with self.subTest(key=key, actual=actual):
+                        if actual is None:
+                            del metrics[kind]
+                        else:
+                            metrics[kind] = actual
+                        result = bench.summarize(concurrent, budgets=limits)
+                        self.assertFalse(result["passed"])
+                        self.assertEqual(
+                            result["budgets"][key],
+                            {"actual": actual, "limit": 0, "status": "unmet"},
+                        )
+                metrics[kind] = 0
+
+        for invalid in (-1, 0.5, 0.0):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(bench.ValidationFailure, "nonnegative integers"),
+            ):
+                bench.evaluate_budgets(
+                    concurrent, None, {"trace_detail_during_errors": invalid}
+                )
+
+    def test_known_secrets_skip_short_environment_values_keep_explicit_credentials(
+        self,
+    ):
+        with patch.dict(
+            os.environ,
+            {
+                "GENERIC_TOKEN": "1",
+                "GENERIC_PASSWORD": "root",
+                "GENERIC_API_KEY": INGEST,
+            },
+            clear=True,
+        ):
+            secrets = bench.known_secrets(SimpleNamespace(password="pwd"))
+        self.assertEqual(
+            bench.redact("root revision 313", secrets), "root revision 313"
+        )
+        self.assertNotIn("1", secrets)
+        self.assertNotIn("root", secrets)
+        for secret in (INGEST, "pwd", "pk-lf-alpha", "sk-lf-alpha"):
+            self.assertEqual(bench.redact(secret, secrets), bench.REDACTED)
