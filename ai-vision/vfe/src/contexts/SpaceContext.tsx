@@ -28,6 +28,7 @@ type SpaceContextState = {
   error: string | null
   switchSpace: (space: Space) => void
   refreshSpaces: () => Promise<void>
+  updateSpaceName: (spaceId: string, name: string) => void
 }
 
 const SpaceContext = createContext<SpaceContextState | undefined>(undefined)
@@ -67,14 +68,27 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
   const spaceSwitchRef = useRef(false)
   const pendingSpaceSync = useRef(false)
   const routeSpaceMismatch = useRef(false)
+  const spacesRequestVersion = useRef(0)
+  const spaceNameVersion = useRef(0)
+  const confirmedSpaceNames = useRef(
+    new Map<string, { name: string; version: number }>()
+  )
 
   const fetchSpaces = useCallback(async () => {
+    const requestVersion = ++spacesRequestVersion.current
+    const nameVersionAtStart = spaceNameVersion.current
     setLoading(true)
     setError(null)
 
     try {
       const res = await spaceApi.list()
-      const items = res.data.items
+      if (requestVersion !== spacesRequestVersion.current) return
+      const items = res.data.items.map((space) => {
+        const confirmed = confirmedSpaceNames.current.get(space.id)
+        return confirmed && confirmed.version > nameVersionAtStart
+          ? { ...space, name: confirmed.name }
+          : space
+      })
       setSpaces(items)
 
       const pathname = window.location.pathname
@@ -107,10 +121,13 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
       setCurrentSpace(chosen)
       if (chosen) localStorage.setItem(STORAGE_KEY, chosen.id)
     } catch (err) {
+      if (requestVersion !== spacesRequestVersion.current) return
       setError("appState.spacesFailed")
       console.error("Failed to fetch spaces:", err)
     } finally {
-      setLoading(false)
+      if (requestVersion === spacesRequestVersion.current) {
+        setLoading(false)
+      }
     }
   }, [])
 
@@ -216,6 +233,18 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(STORAGE_KEY, space.id)
   }, [])
 
+  const updateSpaceName = useCallback((spaceId: string, name: string) => {
+    spaceNameVersion.current += 1
+    confirmedSpaceNames.current.set(spaceId, {
+      name,
+      version: spaceNameVersion.current,
+    })
+    const rename = (space: Space) =>
+      space.id === spaceId ? { ...space, name } : space
+    setSpaces((previous) => previous.map(rename))
+    setCurrentSpace((previous) => (previous ? rename(previous) : previous))
+  }, [])
+
   const requestedSpaceId =
     getSpaceIdFromDashboardPath(location.pathname, location.search) ||
     (shouldSyncSpaceUrl(location.pathname)
@@ -256,6 +285,7 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
         error,
         switchSpace,
         refreshSpaces: fetchSpaces,
+        updateSpaceName,
       }}
     >
       {children}
