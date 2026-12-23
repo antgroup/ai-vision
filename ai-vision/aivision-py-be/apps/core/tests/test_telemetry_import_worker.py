@@ -13,8 +13,9 @@ from unittest.mock import Mock, patch
 
 import requests
 from django.core.management import call_command
-from django.db import OperationalError, close_old_connections
+from django.db import OperationalError, close_old_connections, connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -3528,13 +3529,21 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             events.append(("fetch", self.clock.now()))
             return fetch(*args, **kwargs)
 
+        seen_expiries = set()
+
         def slow_count():
             events.append(("count", self.clock.now()))
+            current_now = start + timedelta(seconds=self.clock.now())
             self.job.refresh_from_db(fields=["lease_expires_at"])
-            self.assertEqual(
+            self.assertGreater(
                 self.job.lease_expires_at,
-                start + timedelta(seconds=self.clock.now()) + worker.LEASE_DURATION,
+                current_now + worker.LEASE_DURATION - worker.LEASE_RENEWAL_INTERVAL,
             )
+            self.assertLessEqual(
+                self.job.lease_expires_at,
+                current_now + worker.LEASE_DURATION,
+            )
+            seen_expiries.add(self.job.lease_expires_at)
             self.clock.sleep(2)
 
         def forward(upstream, payload, *args, **kwargs):
@@ -3570,6 +3579,9 @@ class ProductionReadbackTests(JobFixtures, TestCase):
             events[4:],
             [("count", t) for t in range(0, 288, 2)] + [("read", 288)],
         )
+        self.assertGreater(len(seen_expiries), 1)
+        self.assertLess(len(seen_expiries), 144)
+        self.assertGreater(max(seen_expiries), start + worker.LEASE_DURATION)
 
     def test_final_inventory_reads_target_after_visibility_at_150_seconds(self):
         self.assert_slow_inventory_rechecks_before_retry(
@@ -3614,13 +3626,22 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.provider.visibility_delay = visibility_delay
         self.provider.read_fault = lambda: events.append(("read", self.clock.now()))
 
+        seen_expiries = set()
+
         def slow_count():
             events.append(("count", self.clock.now()))
+            current_now = wall_clock()
             self.job.refresh_from_db(fields=["lease_owner", "lease_expires_at"])
             self.assertTrue(self.job.lease_owner)
-            self.assertEqual(
-                self.job.lease_expires_at, wall_clock() + worker.LEASE_DURATION
+            self.assertGreater(
+                self.job.lease_expires_at,
+                current_now + worker.LEASE_DURATION - worker.LEASE_RENEWAL_INTERVAL,
             )
+            self.assertLessEqual(
+                self.job.lease_expires_at,
+                current_now + worker.LEASE_DURATION,
+            )
+            seen_expiries.add(self.job.lease_expires_at)
             self.clock.sleep(2)
 
         def forward(upstream, payload, *args, **kwargs):
@@ -3660,6 +3681,9 @@ class ProductionReadbackTests(JobFixtures, TestCase):
         self.assertEqual(self.job.counters.get("trace_retries", 0), 0)
         self.assertEqual(self.job.heartbeat_at, wall_clock())
         self.assertEqual(self.job.lease_owner, "")
+        self.assertGreater(len(seen_expiries), 1)
+        self.assertLess(len(seen_expiries), sum(k == "count" for k, _ in events))
+        self.assertGreater(max(seen_expiries), start + worker.LEASE_DURATION)
 
     def test_truncated_sleep_reads_target_last_after_visibility_at_95_seconds(self):
         self.assert_truncated_sleep_inventory(visibility_delay=95)
@@ -4353,3 +4377,193 @@ class InFlightCancellationTests(JobFixtures, TransactionTestCase):
                     self.assertEqual(
                         set(committed), set(trace.part_manifest[0]["span_ids"])
                     )
+
+
+@job_settings
+class LeaseRenewalThrottlingTests(JobFixtures, TestCase):
+    @staticmethod
+    def _lease_update_queries(queries):
+        table = TelemetryImportJob._meta.db_table
+        return [
+            entry["sql"]
+            for entry in queries
+            if "UPDATE" in entry["sql"].upper()
+            and table in entry["sql"]
+            and "lease_expires_at" in entry["sql"]
+        ]
+
+    def test_checkpoints_throttle_lease_renewals_within_interval(self):
+        class TenTraceAdapter(MultiSpanAdapter):
+            trace_ids = tuple(f"trace-{index}" for index in range(10))
+
+        start = timezone.now()
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        adapter = TenTraceAdapter(count=1)
+        fetch = adapter.fetch_and_build_trace
+
+        def paced_fetch(*args, **kwargs):
+            self.clock.sleep(1)
+            return fetch(*args, **kwargs)
+
+        with (
+            patch.object(adapter, "fetch_and_build_trace", side_effect=paced_fetch),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.run_job(adapter, verify=verified, now=wall_clock)
+
+        lease_updates = self._lease_update_queries(queries)
+        # Only initial claim and final release write lease_expires_at during a 10 s run.
+        self.assertEqual(len(lease_updates), 2, lease_updates)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(
+            self.job.traces.filter(delivery_state=Delivery.VERIFIED).count(), 10
+        )
+        self.assertIsNone(self.job.lease_expires_at)
+        self.assertEqual(self.job.heartbeat_at, wall_clock())
+
+    def test_checkpoints_renew_at_interval_when_ttl_shortened_and_under_short_lease(
+        self,
+    ):
+        start = timezone.now()
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        engine = self.engine(verify=verified, now=wall_clock)
+        claimed = worker.claim_job(wall_clock)
+        self.assertIsNotNone(claimed)
+
+        observed_expiries = []
+        with CaptureQueriesContext(connection) as queries:
+            for elapsed in range(0, 66, 5):
+                self.clock.time = elapsed
+                with engine._checkpoint(claimed) as current:
+                    observed_expiries.append(current.lease_expires_at)
+
+        # Renewals fire only at t=20, 40, 60 across 14 checkpoints.
+        self.assertEqual(len(self._lease_update_queries(queries)), 3)
+        self.assertEqual(
+            sorted(set(observed_expiries)),
+            [
+                start + timedelta(seconds=offset) + worker.LEASE_DURATION
+                for offset in (0, 20, 40, 60)
+            ],
+        )
+
+        # Externally shortened TTL triggers renewal even inside the renewal interval.
+        self.clock.time = 62
+        TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+            lease_expires_at=wall_clock() + timedelta(seconds=10)
+        )
+        with CaptureQueriesContext(connection) as shortened_queries:
+            with engine._checkpoint(claimed) as current:
+                self.assertEqual(
+                    current.lease_expires_at, wall_clock() + worker.LEASE_DURATION
+                )
+                self.assertEqual(current.heartbeat_at, wall_clock())
+        self.assertEqual(len(self._lease_update_queries(shortened_queries)), 1)
+
+        # Short LEASE_DURATION clamps renewal interval to LEASE_DURATION / 2.
+        with patch.object(worker, "LEASE_DURATION", timedelta(seconds=10)):
+            TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+                heartbeat_at=wall_clock(),
+                lease_expires_at=wall_clock() + timedelta(seconds=10),
+            )
+            self.clock.time = 66
+            with CaptureQueriesContext(connection) as short_skip:
+                with engine._checkpoint(claimed):
+                    pass
+            self.assertEqual(len(self._lease_update_queries(short_skip)), 0)
+
+            self.clock.time = 67
+            with CaptureQueriesContext(connection) as short_renew:
+                with engine._checkpoint(claimed) as current:
+                    self.assertEqual(
+                        current.lease_expires_at, wall_clock() + timedelta(seconds=10)
+                    )
+            self.assertEqual(len(self._lease_update_queries(short_renew)), 1)
+
+    def test_throttled_checkpoint_detects_lease_loss_and_pause_immediately(self):
+        start = timezone.now()
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        engine = self.engine(verify=verified, now=wall_clock)
+
+        # Stolen lease inside renewal interval raises LeaseLost immediately.
+        claimed = worker.claim_job(wall_clock)
+        self.clock.time = 1
+        TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+            lease_owner="other-worker"
+        )
+        with self.assertRaises(worker.LeaseLost):
+            with engine._checkpoint(claimed):
+                pass
+
+        # Expired lease inside renewal interval raises LeaseLost immediately.
+        TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+            state=State.PAUSED, lease_owner="", lease_expires_at=None
+        )
+        self.job = self.create_job()
+        self.clock.time = 0
+        claimed = worker.claim_job(wall_clock)
+        self.assertIsNotNone(claimed)
+        self.clock.time = 1
+        TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+            lease_expires_at=wall_clock() - timedelta(seconds=1)
+        )
+        with self.assertRaises(worker.LeaseLost):
+            with engine._checkpoint(claimed):
+                pass
+
+        # Concurrent PAUSING transition halts immediately and releases cleanly in 1 write.
+        TelemetryImportJob.objects.filter(pk=claimed.pk).update(
+            state=State.PAUSED, lease_owner="", lease_expires_at=None
+        )
+        self.job = self.create_job()
+        self.clock.time = 0
+        claimed = worker.claim_job(wall_clock)
+        self.assertIsNotNone(claimed)
+        self.clock.time = 5
+        transition_job(self.space, self.user, self.job.uuid, "pause")
+        with self.assertRaises(worker.JobHalted):
+            engine._boundary(claimed)
+        with CaptureQueriesContext(connection) as halt_queries:
+            engine._halt(claimed)
+        self.assertEqual(len(self._lease_update_queries(halt_queries)), 1)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.state, State.PAUSED)
+        self.assertEqual(self.job.lease_owner, "")
+        self.assertIsNone(self.job.lease_expires_at)
+        self.assertEqual(self.job.heartbeat_at, wall_clock())
+
+    def test_job_table_omits_redundant_standalone_lease_expires_at_index(self):
+        field = TelemetryImportJob._meta.get_field("lease_expires_at")
+        self.assertFalse(field.db_index)
+        composite = [
+            idx
+            for idx in TelemetryImportJob._meta.indexes
+            if idx.name == "idx_ti_job_state_lease"
+        ]
+        self.assertEqual(len(composite), 1)
+        self.assertEqual(list(composite[0].fields), ["state", "lease_expires_at"])
+
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(
+                cursor, TelemetryImportJob._meta.db_table
+            )
+        standalone_lease_indexes = [
+            name
+            for name, info in constraints.items()
+            if info.get("index") and info.get("columns") == ["lease_expires_at"]
+        ]
+        self.assertEqual(standalone_lease_indexes, [])
+        self.assertIn("idx_ti_job_state_lease", constraints)
+        self.assertEqual(
+            constraints["idx_ti_job_state_lease"]["columns"],
+            ["state", "lease_expires_at"],
+        )

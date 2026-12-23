@@ -92,6 +92,7 @@ Stage = TelemetryImportStage.State
 Delivery = TelemetryImportTrace.DeliveryState
 
 LEASE_DURATION = timedelta(seconds=120)
+LEASE_RENEWAL_INTERVAL = timedelta(seconds=20)
 STAGE_SIZE = timedelta(days=1)
 MIN_STAGE_SIZE = timedelta(minutes=15)
 STAGE_TRACE_LIMIT = 1000
@@ -466,6 +467,21 @@ def _verification_state(result):
         raise JobFailure("invalid_verification_result") from None
 
 
+def _lease_renewal_interval() -> timedelta:
+    return min(LEASE_RENEWAL_INTERVAL, LEASE_DURATION / 2)
+
+
+def _lease_renewal_due(current: TelemetryImportJob, now) -> bool:
+    interval = _lease_renewal_interval()
+    if interval <= timedelta(0):
+        return True
+    if current.heartbeat_at is None:
+        return True
+    if now - current.heartbeat_at >= interval:
+        return True
+    return current.lease_expires_at - now <= LEASE_DURATION - interval
+
+
 class TelemetryImportWorker:
     def __init__(
         self,
@@ -513,18 +529,36 @@ class TelemetryImportWorker:
         self.run_claimed_job(job)
         return True
 
+    @staticmethod
+    def _renew_lease_if_due(current: TelemetryImportJob, now) -> bool:
+        if not _lease_renewal_due(current, now):
+            return False
+        current.lease_expires_at = now + LEASE_DURATION
+        current.heartbeat_at = now
+        TelemetryImportJob.objects.filter(pk=current.pk).update(
+            lease_expires_at=current.lease_expires_at,
+            heartbeat_at=current.heartbeat_at,
+        )
+        return True
+
     @contextmanager
-    def _checkpoint(self, job):
+    def _checkpoint(self, job, *, renew: bool = True):
         with transaction.atomic():
             now = self.now()
-            owned = TelemetryImportJob.objects.filter(
-                pk=job.pk, lease_owner=job.lease_owner, lease_expires_at__gt=now
+            current = (
+                TelemetryImportJob.objects.select_for_update()
+                .filter(
+                    pk=job.pk,
+                    lease_owner=job.lease_owner,
+                    lease_expires_at__gt=now,
+                )
+                .first()
             )
-            if not owned.update(
-                lease_expires_at=now + LEASE_DURATION, heartbeat_at=now
-            ):
+            if current is None:
                 raise LeaseLost
-            yield owned.get()
+            if renew:
+                self._renew_lease_if_due(current, now)
+            yield current
 
     def _check_running(self, current):
         if (
@@ -1565,7 +1599,7 @@ class TelemetryImportWorker:
 
     def _halt(self, job):
         self._recover_pending(job)
-        with self._checkpoint(job) as current:
+        with self._checkpoint(job, renew=False) as current:
             if current.state == State.PAUSING:
                 current.state = State.PAUSED
                 current.last_error_message = ""
@@ -1575,6 +1609,7 @@ class TelemetryImportWorker:
                 # Leave interrupted work claimable as soon as the service restarts.
                 self._release_lease(current)
                 return
+            self._renew_lease_if_due(current, self.now())
         for trace in _journal_rows(
             job.traces.filter(
                 delivery_state__in=(*RECONCILABLE, Delivery.PENDING_DISPATCH)
@@ -1633,7 +1668,7 @@ class TelemetryImportWorker:
         )
 
     def _finish(self, job, state=None, code="", *, left_behind=None):
-        with self._checkpoint(job) as current:
+        with self._checkpoint(job, renew=False) as current:
             if self.stopped.is_set() and current.state in (
                 State.RUNNING,
                 State.CANCELLING,
@@ -1646,6 +1681,7 @@ class TelemetryImportWorker:
                 self._check_running(current)
             if state == State.FAILED and current.state == State.PAUSING:
                 state, code = State.PAUSED, ""
+            now = self.now()
             if state != State.PAUSED:
                 delivery = dict(
                     job.traces.values_list("delivery_state")
@@ -1668,7 +1704,7 @@ class TelemetryImportWorker:
                 }
                 if left_behind is not None:
                     current.report_summary["left_behind"] = left_behind
-                current.finished_at = self.now()
+                current.finished_at = now
             if state == State.CANCELLED:
                 current.credentials_ciphertext = ""
             current.state = state
@@ -1683,12 +1719,19 @@ class TelemetryImportWorker:
                 "last_error_code",
                 "last_error_message",
                 "report_summary",
+                heartbeat_at=now,
             )
 
-    @staticmethod
-    def _release_lease(current, *fields):
+    def _release_lease(self, current, *fields, heartbeat_at=None):
         current.lease_owner = ""
         current.lease_expires_at = None
+        current.heartbeat_at = self.now() if heartbeat_at is None else heartbeat_at
         current.save(
-            update_fields=[*fields, "lease_owner", "lease_expires_at", "gmt_modified"]
+            update_fields=[
+                *fields,
+                "lease_owner",
+                "lease_expires_at",
+                "heartbeat_at",
+                "gmt_modified",
+            ]
         )
