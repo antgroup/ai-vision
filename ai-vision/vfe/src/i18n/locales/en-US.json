@@ -1091,6 +1091,7 @@
       "filterScenario": "Scenario",
       "clearFilter": "Clear Filters",
       "emptyNoMatch": "No matching diagnosers",
+      "loadFailed": "Could not load the diagnoser list",
       "modelConfigDesc": "Configure an LLM model for \"{{name}}\"; the diagnoser can be enabled once configured.",
       "createDesc": "Custom diagnosers can be created and enabled directly in-page",
       "noBuiltinDiagnosers": "No built-in diagnosers are currently visible for {{agent}}.",

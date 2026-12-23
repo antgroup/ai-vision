@@ -930,6 +930,42 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   })
 }
 
+test("a failed diagnoser list can be retried without showing an empty result", async ({
+  page,
+}) => {
+  await prepareSpace(page, ["diagnosis.read"], { type: 2 })
+  await mockJobs(page, () => [])
+  let unavailable = true
+  await page.route("**/api/v1/spaces/space-a/diagnose/diagnosers**", (route) =>
+    unavailable
+      ? route.fulfill({
+          status: 503,
+          json: { code: 5001, message: "internal upstream details" },
+        })
+      : route.fulfill({
+          json: { code: 0, data: { items: [latencyRule], total: 1 } },
+        })
+  )
+  await page.goto(routeUrl)
+  const error = page
+    .getByRole("alert")
+    .filter({ hasText: "诊断器列表加载失败" })
+  await expect(error).toContainText("HTTP 503")
+  await expect(page.getByText("internal upstream details")).toHaveCount(0)
+  await expect(page.getByRole("navigation", { name: "分类目录" })).toHaveCount(
+    0
+  )
+  await expect(page.getByText(/共 0 个诊断器|没有匹配的诊断器/)).toHaveCount(0)
+
+  unavailable = false
+  await error.getByRole("button", { name: "重试" }).click()
+  await expect(
+    page.getByRole("heading", { name: latencyRule.name })
+  ).toBeVisible()
+  await expect(page.getByText("共 1 个诊断器")).toBeVisible()
+  await expect(error).toHaveCount(0)
+})
+
 test("Pi notices follow the returned diagnosers and jobs", async ({
   page,
 }, info) => {

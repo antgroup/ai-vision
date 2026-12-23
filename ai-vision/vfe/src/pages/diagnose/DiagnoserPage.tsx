@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next"
 import { Link, useSearchParams } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import {
+  CircleAlert,
   Info,
   Plus,
   Loader2,
@@ -454,7 +455,12 @@ export function DiagnoserPage() {
   }
 
   const isLoading =
-    waitingForAgent || diagnosersQuery.isLoading || jobsQuery.isLoading
+    waitingForAgent ||
+    diagnosersQuery.isLoading ||
+    (jobsQuery.isLoading && !diagnosersQuery.isError)
+  const listError = diagnosersQuery.error
+  const httpStatus =
+    listError && "statusCode" in listError ? listError.statusCode : undefined
 
   const deleteMutation = useMutation({
     mutationFn: ({ uuid, confirmedJobs }: DeleteTarget) =>
@@ -543,6 +549,31 @@ export function DiagnoserPage() {
           </div>
         </div>
 
+        {diagnosersQuery.isError && (
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-wrap items-center gap-2">
+              <CircleAlert className="size-4" aria-hidden="true" />
+              <span>
+                {diagnosersQuery.isRefetchError
+                  ? t("metrics.refreshFailedRetained")
+                  : t("diagnose.diagnoser.loadFailed")}
+              </span>
+              {typeof httpStatus === "number" && (
+                <span className="text-muted-foreground">HTTP {httpStatus}</span>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto text-foreground"
+                disabled={diagnosersQuery.isFetching}
+                onClick={() => void diagnosersQuery.refetch()}
+              >
+                {t("common.retry")}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {showNoBuiltins && (
           <Alert>
             <Info />
@@ -570,7 +601,7 @@ export function DiagnoserPage() {
               </Button>
             )}
           </div>
-        ) : (
+        ) : diagnosersQuery.data ? (
           <div
             className={`grid min-w-0 grid-cols-1 items-start gap-4 ${directoryVisible ? "lg:grid-cols-[clamp(13rem,19vw,17rem)_minmax(0,1fr)] lg:grid-rows-[max-content_1fr]" : ""}`}
           >
@@ -773,7 +804,7 @@ export function DiagnoserPage() {
               )}
             </div>
           </div>
-        )}
+        ) : null}
       </div>
 
       <Sheet

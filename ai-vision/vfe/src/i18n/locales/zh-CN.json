@@ -1096,6 +1096,7 @@
       "filterScenario": "业务场景",
       "clearFilter": "清除筛选",
       "emptyNoMatch": "没有匹配的诊断器",
+      "loadFailed": "诊断器列表加载失败",
       "noBuiltinDiagnosers": "「{{agent}}」当前暂无可见的平台内置诊断器。",
       "connectAgent": "请先接入 Agent，再新建诊断器。",
       "askAdminToConnectAgent": "请联系空间管理员接入 Agent。",
