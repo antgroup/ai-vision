@@ -866,6 +866,7 @@
       "viewBadCase": "BadCase を表示",
       "configModel": "モデルを設定",
       "modelUnconfigured": "モデル未設定",
+      "modelUnknown": "モデル情報を取得できません",
       "core": {
         "materialHint": "必要な根拠が揃っている場合に評価モデルを呼び出します。根拠が不足しているトレースはスキップされます。",
         "prompt": "プリセットのプロンプトを表示",
@@ -1070,6 +1071,10 @@
       "filterScenario": "業務シナリオ",
       "clearFilter": "フィルターをクリア",
       "emptyNoMatch": "一致する診断器はありません",
+      "loadFailed": "診断器の一覧を読み込めませんでした",
+      "waitingForNetwork": "ネットワーク接続を待っています。接続後に自動で読み込みを再開します。",
+      "jobsLoadFailed": "診断ジョブを読み込めなかったため、現在診断器を削除できません。",
+      "modelsLoadFailed": "モデル接続を読み込めませんでした。",
       "modelConfigDesc": "「{{name}}」の LLM モデルを設定します。設定後に診断器を有効にできます。",
       "createDesc": "カスタム診断器は、このページで直接作成して有効にできます",
       "noBuiltinDiagnosers": "「{{agent}}」で現在表示できる組み込み診断器はありません。",
@@ -7622,6 +7627,8 @@
     "results": {
       "deliveryTitle": "転送と書き込み検証",
       "completenessTitle": "ソースの完全性",
+      "zeroCount_one": "その他件数が0のカテゴリ（{{count}}種類）",
+      "zeroCount_other": "その他件数が0のカテゴリ（{{count}}種類）",
       "unknown": "不明",
       "journalExpired": "Trace ジャーナルの保持期限が切れました。インポートした Trace の表示と ID のエクスポートは利用できません。",
       "expiredAt": "期限",

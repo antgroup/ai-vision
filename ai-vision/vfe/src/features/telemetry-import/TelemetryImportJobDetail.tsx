@@ -338,7 +338,7 @@ export function TelemetryImportJobDetail({
   spaceId: string
   jobUuid: string
   readiness?: ImportReadiness
-  agentName: (uuid: string) => string
+  agentName: (uuid: string, fallbackProduct?: string) => string
   initialError?: unknown
   onEditScope?: () => void
   renderResults?: (job: ImportJobDetail) => ReactNode
@@ -573,9 +573,7 @@ export function TelemetryImportJobDetail({
     </div>
   )
   const mismatches = job.counters.consecutive_verify_mismatches
-  const name = agentName(job.target_agent_uuid)
-  const target =
-    name === job.target_agent_uuid ? job.target_agent_product || name : name
+  const target = agentName(job.target_agent_uuid, job.target_agent_product)
   const project = job.source_project_name || job.source_project_id
   const start = new Date(job.window_from)
   const end = new Date(job.window_to)
