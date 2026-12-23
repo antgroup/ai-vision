@@ -205,6 +205,16 @@ and `release-acceptance` artifacts contain the original distributed assets,
 the Personal Edition installers, manifests, archives, and verified receipts.
 Use the final acceptance for promotion and the versioned Release for downloads.
 
+For product version `0.8.1`, each native Linux job upgrades both v0.7.1 and
+v0.8.0 to the packaged candidate. Each path tests preflight refusals, recovery
+after migration failure, readiness timeout and installer interruption, and
+authenticated reads and writes after recovery, upgrade and recreation.
+The final job checks all four `personal-upgrades-<attempt>-<architecture>`
+receipts against the historical releases and candidate files. It records
+them under `personal_upgrades` in `candidate-acceptance.json`. Publication
+and retries recheck these receipts. See the
+[upgrade and recovery procedure](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance).
+
 ## Review and promote the frozen candidate
 
 A successful candidate uploads `release-assets-<attempt>`, `release-smoke-<attempt>-oceanbase`, `release-smoke-<attempt>-seekdb` and `release-acceptance-<attempt>`. The last artifact contains `candidate-acceptance.json`; smoke artifacts contain only sanitized typed receipts, without raw logs or private runtime configuration.
