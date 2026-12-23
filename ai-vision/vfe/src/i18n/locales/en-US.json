@@ -7866,8 +7866,8 @@
       "to": "To (exclusive)",
       "timezone": "Times are entered in {{zone}} and sent in UTC. End the window at least one hour ago so source ingestion can settle.",
       "testFirst": "Test the source connection and choose a project before creating a draft.",
-      "createCheck": "Create draft and check",
-      "checking": "Preparing and checking draft…"
+      "createCheck": "Check import scope",
+      "checking": "Checking import scope…"
     },
     "jobs": {
       "title": "View existing & running imports",

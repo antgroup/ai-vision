@@ -59,6 +59,7 @@ export function LangfuseConnectStep({
   const [project, setProject] = useState("")
   const [error, setError] = useState<unknown>()
   const [testing, setTesting] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const request = useRef<AbortController | null>(null)
 
   useEffect(() => () => request.current?.abort(), [])
@@ -123,6 +124,9 @@ export function LangfuseConnectStep({
   }
 
   const result = connection?.result
+  const parsedRate = Number(rate)
+  const rateValid =
+    rate.trim() !== "" && Number.isFinite(parsedRate) && parsedRate >= 0.1
   return (
     <div className="space-y-5">
       {sources.length > 0 && (
@@ -326,8 +330,17 @@ export function LangfuseConnectStep({
         </div>
       )}
       <div className="flex flex-wrap items-start justify-between gap-3 border-t pt-4">
-        <details className="group min-w-0 text-sm">
-          <summary className="flex h-9 w-fit cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <details
+          className="group min-w-0 text-sm"
+          open={advancedOpen || !rateValid}
+        >
+          <summary
+            onClick={(event) => {
+              event.preventDefault()
+              setAdvancedOpen((open) => !(open || !rateValid))
+            }}
+            className="flex h-9 w-fit cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
+          >
             {t("telemetryImport.connect.advanced")}
             <ChevronDown className="size-3.5 group-open:rotate-180" />
           </summary>
@@ -344,8 +357,21 @@ export function LangfuseConnectStep({
               step="any"
               min={0.1}
               value={rate}
+              aria-invalid={!rateValid || undefined}
+              aria-describedby={
+                !rateValid ? "import-langfuse-rate-error" : undefined
+              }
               onChange={(event) => onRateChange(event.target.value)}
             />
+            {!rateValid && (
+              <p
+                id="import-langfuse-rate-error"
+                role="alert"
+                className="text-xs text-destructive"
+              >
+                {t("telemetryImport.issues.invalid_rate_limit")}
+              </p>
+            )}
           </div>
         </details>
         <div className="ml-auto flex flex-wrap justify-end gap-2">
@@ -363,7 +389,12 @@ export function LangfuseConnectStep({
             )}
           </Button>
           {!!result?.projects.length && (
-            <Button disabled={!project} onClick={onNext}>
+            <Button
+              disabled={!project || !rateValid}
+              onClick={() => {
+                if (project && rateValid) onNext()
+              }}
+            >
               {t("telemetryImport.flow.next")}
               <ArrowRight data-icon="inline-end" />
             </Button>

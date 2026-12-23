@@ -23,6 +23,7 @@ import { ImportIssues, ImportRequestError } from "./feedback"
 import {
   DAY_MS,
   HOUR_MS,
+  dateTimeInputStep,
   localDateTime,
   presetWindowRange,
 } from "./windowRange"
@@ -177,7 +178,7 @@ export function ImportTargetStep({
     if (end > Date.now() - HOUR_MS) errors.push("window_end_too_recent")
     if (end - start > readiness.job_limits.max_window_days * DAY_MS)
       errors.push("window_limit_exceeded")
-    if (!Number.isFinite(rateLimit) || rateLimit < 0.1)
+    if (rate.trim() === "" || !Number.isFinite(rateLimit) || rateLimit < 0.1)
       errors.push("invalid_rate_limit")
     setValidation(errors)
     if (errors.length) return
@@ -320,7 +321,7 @@ export function ImportTargetStep({
             <Input
               id="import-from"
               type="datetime-local"
-              step="0.001"
+              step={dateTimeInputStep(from)}
               value={from}
               disabled={creating}
               onChange={(e) => {
@@ -340,7 +341,7 @@ export function ImportTargetStep({
             <Input
               id="import-to"
               type="datetime-local"
-              step="0.001"
+              step={dateTimeInputStep(to)}
               value={to}
               disabled={creating}
               onChange={(e) => {

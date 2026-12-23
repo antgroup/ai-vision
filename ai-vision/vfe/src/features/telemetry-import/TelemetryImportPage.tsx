@@ -177,13 +177,18 @@ function ImportWorkspace({
           "telemetry-import-readiness",
           spaceId,
         ])
-  const navigate = (next: string, id?: string) => {
+  const navigate = (
+    next: string,
+    id?: string,
+    options?: { replace?: boolean }
+  ) => {
     const params = new URLSearchParams(search)
     if (id) params.set("job", id)
     else params.delete("job")
     if (next === "history") params.set("view", "history")
     else params.delete("view")
-    setSearch(params, { replace: true })
+    if (params.toString() === search.toString()) return
+    setSearch(params, { replace: options?.replace ?? false })
   }
   useEffect(() => {
     if (heading.current) {
@@ -319,7 +324,7 @@ function ImportWorkspace({
         <div hidden={confirming}>
           <Tabs
             value={confirming ? "new" : tab}
-            onValueChange={navigate}
+            onValueChange={(value) => navigate(value)}
             activationMode="manual"
             className="min-w-0 gap-5"
           >
@@ -331,18 +336,12 @@ function ImportWorkspace({
                 {t("telemetryImport.flow.history")}
               </TabsTrigger>
             </TabsList>
-            <TabsContent
-              forceMount
-              value="new"
-              className="min-w-0 data-[state=inactive]:hidden"
-            >
-              {(tab === "new" || confirming) && (
-                <ImportSetup
-                  spaceId={spaceId}
-                  spaceName={spaceName}
-                  onCreated={onCreated}
-                />
-              )}
+            <TabsContent value="new" className="min-w-0">
+              <ImportSetup
+                spaceId={spaceId}
+                spaceName={spaceName}
+                onCreated={onCreated}
+              />
             </TabsContent>
             <TabsContent value="history" className="min-w-0">
               <JobList
