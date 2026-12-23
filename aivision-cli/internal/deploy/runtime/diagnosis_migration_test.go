@@ -180,6 +180,48 @@ func prepareRollbackContainers(t *testing.T, a *App, dir string, live, reconcile
 	return r
 }
 
+func TestDiagnosisTraceKeyConflictPreflight(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, action string
+		opts                DiagnosisMigrationOptions
+	}{
+		{"guided upgrade", "legacy", "Upgrade", DiagnosisMigrationOptions{guided: true}},
+		{"upgrade dry run", "legacy", "Upgrade", DiagnosisMigrationOptions{DryRun: true}},
+		{"rollback dry run", "ready", "Rollback", DiagnosisMigrationOptions{DryRun: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, dir := diagnosisInventoryApp(t)
+			output, err := os.CreateTemp(dir, "preflight")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer output.Close()
+			stdout := os.Stdout
+			os.Stdout = output
+			a.Log = NewLogger(false)
+			os.Stdout = stdout
+
+			id := strings.Repeat("a", 32)
+			t.Setenv("PROBE", `{"state":"ready","installation_id":"`+id+`"}`)
+			t.Setenv("SCAN", fmt.Sprintf(`{"state":%q,"installation_id":%q,"plan":%q,"blocked":1,"counts":{"trace_key_conflicts":1}}`, tc.state, id, fingerprint("plan")))
+			input := strings.NewReader("y\n")
+			err = a.MigrateDiagnosisStorage(tc.opts, input)
+			if (err != nil) != (tc.state == "legacy") || input.Len() != 2 {
+				t.Fatalf("unexpected preflight result: %v, input remaining=%d", err, input.Len())
+			}
+			data, err := os.ReadFile(output.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := string(data)
+			if !strings.Contains(log, tc.action+" blocked") || !strings.Contains(log, "trace_key_conflict entries") ||
+				!strings.Contains(log, "--dry-run --report FILE") || strings.Contains(log, "confirmation code:") {
+				t.Fatalf("expected conflict guidance without approval: %s", log)
+			}
+		})
+	}
+}
+
 func TestDiagnosisRollbackPreflightIncludesLiveEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name, phase                          string
@@ -200,7 +242,7 @@ func TestDiagnosisRollbackPreflightIncludesLiveEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			identity := fmt.Sprintf(`"run_id":%q,"plan":%q,"installation_id":%q`, r.ID, r.Plan, r.Installation)
-			t.Setenv("SCAN", `{"state":"ready","stage":"done",`+identity+`,"blocked":5,"counts":{"withdrawn":1,"unverified_links":2,"running_tasks":1,"destination_conflicts":1}}`)
+			t.Setenv("SCAN", `{"state":"ready","stage":"done",`+identity+`,"blocked":6,"counts":{"withdrawn":1,"unverified_links":2,"running_tasks":1,"destination_conflicts":1,"trace_key_conflicts":1}}`)
 			t.Setenv("RECOVERY_DB", a.Vars["OB_CONTAINER"])
 			t.Setenv("DB_STATE", `{"ID":"`+r.Containers[databaseName]+`","State":{"Running":true}}`)
 			t.Setenv("REVERTED", `{"state":"legacy","stage":"reverted",`+identity+`}`)
@@ -217,7 +259,7 @@ func TestDiagnosisRollbackPreflightIncludesLiveEvidence(t *testing.T) {
 			err := a.MigrateDiagnosisStorage(DiagnosisMigrationOptions{Rollback: true}, input)
 			blocked := tc.live || tc.refusal
 			if blocked {
-				for _, want := range []string{"withdrawn=1", "unverified_links=2", "running_tasks=1", "destination_conflicts=1"} {
+				for _, want := range []string{"withdrawn=1", "unverified_links=2", "running_tasks=1", "destination_conflicts=1", "trace_key_conflicts=1", "verify ownership"} {
 					if err == nil || !strings.Contains(err.Error(), want) {
 						t.Fatalf("expected %s, got %v", want, err)
 					}

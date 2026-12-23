@@ -348,9 +348,12 @@ func rollbackBlockers(check string, scan diagnosis.Report) error {
 	fmt.Fprintf(&details, "blockers=%d", scan.Blocked)
 	for _, key := range []string{
 		"active_writers", "active_deletions", "running_tasks",
-		"unverified_links", "withdrawn", "uncertain", "destination_conflicts",
+		"unverified_links", "withdrawn", "uncertain", "destination_conflicts", "trace_key_conflicts",
 	} {
 		fmt.Fprintf(&details, ", %s=%d", key, scan.Counts[key])
+	}
+	if scan.Counts["trace_key_conflicts"] != 0 {
+		return fmt.Errorf("%s failed (%s). Preserve the affected rows and verify ownership of organization, Space and trace IDs that the business table treats as equal", check, details.String())
 	}
 	return fmt.Errorf("%s failed (%s). Drain active work and resolve any evidence conflicts before retrying", check, details.String())
 }
@@ -390,6 +393,14 @@ func (a *App) migrationInventory(opts DiagnosisMigrationOptions) (*migrationRun,
 	}
 	if n := scan.Counts["legacy_missing_jobs"]; n > 0 {
 		a.Log.Warn("Migration blocked because %d historical outputs have no matching job. Review legacy_missing_jobs in the private report (--dry-run --report FILE) and check the original job metadata against a trusted backup.", n)
+	}
+	if n := scan.Counts["trace_key_conflicts"]; n > 0 {
+		action := "Upgrade"
+		if scan.State == "ready" {
+			action = "Rollback"
+		}
+		a.Log.Warn("%s blocked by trace key conflicts (%d). The business table treats distinct trace keys as equal even when span IDs differ.", action, n)
+		a.Log.Warn("Review trace_key_conflict entries in the private report (--dry-run --report FILE) and verify each trace's ownership before retrying.")
 	}
 	if scan.State == "ready" {
 		if opts.guided {

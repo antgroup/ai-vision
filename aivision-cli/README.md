@@ -971,6 +971,15 @@ these candidates with `legacy_key=true`. Two counts explain blocked rows.
   a job can leave these results in telemetry. Check the job metadata against
   a trusted backup before retrying. Expiry of task details alone is safe.
 
+Both upgrade and rollback stop if `trace_key_conflicts` is nonzero. This
+means two combinations of organization, Space and trace ID differ in bytes
+but compare equal under the business table's collations. The conflict affects
+the whole trace even when span IDs differ. Rollback also checks diagnosis
+results against one another and against business traces. On a `ready`
+installation, this warning applies to rollback. Review `trace_key_conflict`
+entries in the private dry-run report, preserve all rows and verify trace
+ownership before resolving the conflicting IDs.
+
 #### Interactive upgrade
 
 Use the target release's CLI and [upgrade settings](#choosing-images-and-upgrading)
