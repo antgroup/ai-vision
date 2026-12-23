@@ -49,6 +49,17 @@ export function detectCodexPilotPlatform(
 
 export type PilotEnvironment = "macos" | "linux" | "windows"
 
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
+
+export function pilotUsesCleartextHttp(deploymentUrl: string) {
+  try {
+    const url = new URL(deploymentUrl)
+    return url.protocol === "http:" && !loopbackHosts.has(url.hostname)
+  } catch {
+    return false
+  }
+}
+
 export function pilotTraceEndpoint(deploymentUrl: string, allowHttp = false) {
   let url: URL
   try {
@@ -56,7 +67,7 @@ export function pilotTraceEndpoint(deploymentUrl: string, allowHttp = false) {
   } catch {
     return null
   }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  const loopback = loopbackHosts.has(url.hostname)
   if (
     (url.protocol !== "https:" &&
       !(url.protocol === "http:" && (loopback || allowHttp))) ||
@@ -158,6 +169,10 @@ export function pilotProjectId(id: string) {
 
 export function pilotPolicyIds(id: string) {
   if (id === "qoder") return [id]
+  return pilotProjectPolicyIds(id)
+}
+
+export function pilotProjectPolicyIds(id: string) {
   const project = pilotProjectId(id)
   const output = sharedPolicies.get(project)
   return output ? [project, output] : [project]

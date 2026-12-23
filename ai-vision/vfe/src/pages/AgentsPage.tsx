@@ -75,12 +75,14 @@ import {
 import { HermesRelayGuide } from "./onboarding/HermesRelayGuide"
 import { MiniMaxDesktopGuide } from "./onboarding/MiniMaxDesktopGuide"
 import { InlinePilotSetupGuide } from "./onboarding/PilotSetupGuide"
+import { clientOptions, pilotPlatformChoices } from "./onboarding/pilotClients"
 import {
   agentOnboardingMetadata,
   agentRemovalHints,
   detectPilotEnvironment,
   type PilotGuidePlatform,
 } from "./onboarding/pilotSetup"
+import { usePilotSupport } from "./onboarding/useOnboarding"
 import { isHermesRelayOnboarding } from "./onboarding/hermesRelayConfiguration"
 import { ApplicationConnectionDetails } from "./onboarding/ApplicationConnectionDetails"
 import { EnableSteps, Fireworks } from "@/components/agents/celebration"
@@ -1221,41 +1223,61 @@ function OnboardingDialog({
   const spaceId = currentSpace?.id ?? ""
   const queryClient = useQueryClient()
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
+  const pilotSupport = usePilotSupport()
   const pilotVariants = primaryAgent.pilotVariants ?? [primaryAgent]
   const pilotPlatforms = Array.from(
     new Set(pilotVariants.flatMap(variantPlatforms))
   )
-  const mac = pilotPlatforms.includes("macos")
-  const linux = pilotPlatforms.includes("linux")
-  const splitUnix =
-    mac &&
-    linux &&
-    pilotVariants.some((agent) => {
-      const platforms = variantPlatforms(agent)
-      return platforms.includes("macos") !== platforms.includes("linux")
-    })
-  const pilotPlatformOptions: PilotGuidePlatform[] = []
-  if (splitUnix) pilotPlatformOptions.push("macos", "linux")
-  else if (mac || linux) pilotPlatformOptions.push("unix")
-  if (pilotPlatforms.includes("windows")) pilotPlatformOptions.push("windows")
-  const [pilotPlatform, setPilotPlatform] = useState<PilotGuidePlatform | "">(
-    () => {
-      const detected = detectPilotEnvironment(navigator)
-      return detected && pilotPlatformOptions.includes(detected)
-        ? detected
-        : (pilotPlatformOptions[0] ?? "")
-    }
+  const pilotVariantLabel = (agent: ModalAgent) =>
+    agent.product === "Antigravity"
+      ? t("pilotOnboarding.antigravityApp")
+      : agent.product === "Qoder"
+        ? "Qoder"
+        : agent.name
+  const pilotClientVariants = pilotVariants.map((agent) => ({
+    product: agent.product,
+    label: pilotVariantLabel(agent),
+    appId: isConfigGuideV2(agent.configGuide)
+      ? agent.configGuide.pilot?.agent_id
+      : undefined,
+    platforms: variantPlatforms(agent),
+  }))
+  const pilotPlatformOptions = pilotPlatformChoices(
+    pilotSupport.data ?? [],
+    pilotClientVariants,
+    pilotPlatforms
   )
+  const detectedPilotPlatform = detectPilotEnvironment(navigator)
+  const [selectedPilotPlatform, setSelectedPilotPlatform] = useState<
+    PilotGuidePlatform | ""
+  >(() =>
+    detectedPilotPlatform &&
+    pilotPlatformOptions.includes(detectedPilotPlatform)
+      ? detectedPilotPlatform
+      : (pilotPlatformOptions[0] ?? "")
+  )
+  const pilotPlatform: PilotGuidePlatform | "" =
+    selectedPilotPlatform &&
+    pilotPlatformOptions.includes(selectedPilotPlatform)
+      ? selectedPilotPlatform
+      : detectedPilotPlatform &&
+          pilotPlatformOptions.includes(detectedPilotPlatform)
+        ? detectedPilotPlatform
+        : (pilotPlatformOptions[0] ?? "")
   const [selectedPilotProduct, setSelectedPilotProduct] = useState(
     primaryAgent.product
   )
-  const availableVariants = pilotVariants.filter((agent) =>
-    variantPlatforms(agent).some((platform) =>
-      pilotPlatform === "unix"
-        ? platform === "macos" || platform === "linux"
-        : platform === pilotPlatform
+  const availableVariants = pilotVariants.filter((_, index) => {
+    if (!pilotPlatform) return false
+    return (
+      clientOptions(
+        pilotSupport.data ?? [],
+        [pilotClientVariants[index]],
+        pilotPlatform,
+        pilotPlatforms
+      ).length > 0
     )
-  )
+  })
   const selectedAgent =
     availableVariants.find((agent) => agent.product === selectedPilotProduct) ??
     availableVariants[0] ??
@@ -1538,47 +1560,49 @@ function OnboardingDialog({
   )
   const pilotGuide = pilotId && (
     <div className="min-w-0 rounded-lg border border-border bg-muted/20 p-4">
-      <InlinePilotSetupGuide
-        agentName={modalAgent.name}
-        host={v2Guide?.host}
-        pilotCliCommand={pilot?.cli_command}
-        platform={pilotPlatform}
-        platformOptions={pilotPlatformOptions}
-        supportedPlatforms={pilotPlatforms}
-        variants={
-          primaryAgent.pilotVariants &&
-          availableVariants.map((agent) => ({
-            product: agent.product,
-            appId: isConfigGuideV2(agent.configGuide)
-              ? agent.configGuide.pilot?.agent_id
-              : undefined,
-            label:
-              agent.product === "Antigravity"
-                ? t("pilotOnboarding.antigravityApp")
-                : agent.product === "Qoder"
-                  ? "Qoder"
-                  : agent.name,
-          }))
-        }
-        onVariantChange={(product) => {
-          if (product !== modalAgent.product) enableMutation.reset()
-          setSelectedPilotProduct(product)
-        }}
-        isPendingProject={modalAgent.status !== "connected"}
-        showVariantStatus={Boolean(primaryAgent.pilotVariants)}
-        canCreateProject={canCreatePilotProject}
-        onPlatformChange={(platform) => {
-          if (platform !== pilotPlatform) enableMutation.reset()
-          setPilotPlatform(platform)
-        }}
-        product={modalAgent.product}
-        appId={pilotId}
-        projectUuid={agentUuid}
-        preparing={enableMutation.isPending}
-        canManage={canManage && !modalAgent.readOnly}
-        onPrepareProject={() => enableMutation.mutate("pilot")}
-        readOnly={modalAgent.readOnly}
-      />
+      {pilotPlatform && pilotPlatformOptions.length ? (
+        <InlinePilotSetupGuide
+          agentName={modalAgent.name}
+          host={v2Guide?.host}
+          pilotCliCommand={pilot?.cli_command}
+          platform={pilotPlatform}
+          platformOptions={pilotPlatformOptions}
+          supportedPlatforms={pilotPlatforms}
+          variants={
+            primaryAgent.pilotVariants &&
+            availableVariants.map((agent) => ({
+              product: agent.product,
+              appId: isConfigGuideV2(agent.configGuide)
+                ? agent.configGuide.pilot?.agent_id
+                : undefined,
+              label: pilotVariantLabel(agent),
+              platforms: variantPlatforms(agent),
+            }))
+          }
+          onVariantChange={(product) => {
+            if (product !== modalAgent.product) enableMutation.reset()
+            setSelectedPilotProduct(product)
+          }}
+          isPendingProject={modalAgent.status !== "connected"}
+          showVariantStatus={Boolean(primaryAgent.pilotVariants)}
+          canCreateProject={canCreatePilotProject}
+          onPlatformChange={(platform) => {
+            if (platform !== pilotPlatform) enableMutation.reset()
+            setSelectedPilotPlatform(platform)
+          }}
+          product={modalAgent.product}
+          appId={pilotId}
+          projectUuid={agentUuid}
+          preparing={enableMutation.isPending}
+          canManage={canManage && !modalAgent.readOnly}
+          onPrepareProject={() => enableMutation.mutate("pilot")}
+          readOnly={modalAgent.readOnly}
+        />
+      ) : (
+        <p role="alert" className="text-sm text-destructive">
+          {t("pilotOnboarding.noEligibleClient")}
+        </p>
+      )}
     </div>
   )
   const hermesRelayGuide =
@@ -1658,17 +1682,15 @@ function OnboardingDialog({
               : t("agentAccess.contactAdmin")}
           </p>
         )}
-        {canInstallPlugin &&
-          !desktopSelected &&
-          installationAuthorization && (
-            <p className="text-sm text-muted-foreground">
-              {t("agentAccess.expiresAt", {
-                time: new Date(
-                  installationAuthorization.expires_at
-                ).toLocaleTimeString(),
-              })}
-            </p>
-          )}
+        {canInstallPlugin && !desktopSelected && installationAuthorization && (
+          <p className="text-sm text-muted-foreground">
+            {t("agentAccess.expiresAt", {
+              time: new Date(
+                installationAuthorization.expires_at
+              ).toLocaleTimeString(),
+            })}
+          </p>
+        )}
         {manualPending && !isNativeHermes && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("agentAccess.manualPendingHint")}
@@ -1687,11 +1709,7 @@ function OnboardingDialog({
       )}
 
       <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
-        <Button
-          variant="outline"
-          className="font-normal"
-          onClick={handleClose}
-        >
+        <Button variant="outline" className="font-normal" onClick={handleClose}>
           {t("common.close")}
         </Button>
         {isPlugin ? (

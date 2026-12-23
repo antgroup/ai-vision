@@ -424,6 +424,10 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
         expect(copied.agents[target].captureMessageContent).toBe(capture)
         if (target === "qoder") {
           expect(copied.agents["qoder-idea"]).toEqual(copied.agents.qoder)
+        } else if (source === "qoder" && capture) {
+          expect(copied.agents["qoder-idea"]).toEqual({
+            captureMessageContent: false,
+          })
         } else {
           expect(copied.agents["qoder-idea"]).toBeUndefined()
         }
@@ -475,11 +479,21 @@ test("HTTP deployment copies Pilot configuration", async ({
     .click()
   await reveal.click()
   await expect(guide).toContainText(pilotCredential)
+  await expect(
+    guide.getByRole("alert").filter({
+      hasText: text("pilotOnboarding.cleartextHttpWarning"),
+    })
+  ).toBeVisible()
   const http = guide.getByRole("checkbox", {
     name: text("pilotOnboarding.supplementalHttp"),
   })
   await captureContent.check()
   await http.check()
+  await expect(
+    guide.getByRole("alert").filter({
+      hasText: text("pilotOnboarding.cleartextHttpWarning"),
+    })
+  ).toBeVisible()
   await guide.locator('input[type="file"]').setInputFiles({
     name: "config.json",
     mimeType: "application/json",
@@ -510,6 +524,62 @@ test("HTTP deployment copies Pilot configuration", async ({
   )
   expect(output.http.headers).toEqual(output.otlpTrace.headers)
   await expect(guide).toContainText(text("common.copied"))
+})
+
+test("an explicit capture choice wins over imported Cursor CLI policies", async ({
+  page,
+}) => {
+  const { card, guide, reveal, copyConfig, captureContent, pilotCredential } =
+    await openPilotMarket(page)
+  await card("Cursor / Cursor CLI").getByRole("button").click()
+  const clients = guide.getByRole("group", {
+    name: text("pilotOnboarding.chooseClient"),
+  })
+  await clients.getByRole("button", { name: "Cursor CLI", exact: true }).click()
+  await guide
+    .getByRole("button", { name: text("agentAccess.createManualProject") })
+    .click()
+  await reveal.click()
+  await expect(guide).toContainText(pilotCredential)
+  const imported = pilotConfiguration({
+    agentId: "cursor-cli",
+    deploymentUrl,
+    projectUuid: agentUuid,
+    projectKey: spaceKey,
+    captureMessageContent: true,
+  })!
+  const copied = async () =>
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  const expectCaptureOff = async () => {
+    await copyConfig.click()
+    const output = await copied()
+    expect(output.agents.cursor.captureMessageContent).toBe(false)
+    expect(output.agents["cursor-cli"].captureMessageContent).toBe(false)
+    expect(output.otlpTrace.captureMessageContent).toBe(false)
+  }
+
+  await captureContent.check()
+  await captureContent.uncheck()
+  await guide
+    .getByRole("button", { name: text("pilotMerge.pasteAction") })
+    .click()
+  await guide.getByPlaceholder(text("pilotMerge.paste")).fill(imported)
+  await expect(captureContent).not.toBeChecked()
+  await expectCaptureOff()
+
+  await guide.getByRole("button", { name: text("pilotMerge.clear") }).click()
+  await guide.locator('input[type="file"]').setInputFiles({
+    name: "cursor.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(imported),
+  })
+  await expect(guide.getByText("cursor.json", { exact: true })).toBeVisible()
+  await expect(captureContent).not.toBeChecked()
+  await expectCaptureOff()
+
+  await captureContent.check()
+  await captureContent.uncheck()
+  await expectCaptureOff()
 })
 
 test("Codex Pilot onboarding preserves existing configurations through the project lifecycle", async ({
@@ -1262,9 +1332,17 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByPlaceholder(text("pilotMerge.paste"))
     .fill(JSON.stringify(mixed))
   await copyConfig.click()
-  expect(
-    JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).agents
-  ).toEqual(mixed.agents)
+  const reimported = JSON.parse(
+    await page.evaluate(() => navigator.clipboard.readText())
+  )
+  expect(reimported.agents).toEqual({
+    ...mixed.agents,
+    "qoder-idea": {
+      ...mixed.agents["qoder-idea"],
+      captureMessageContent: true,
+    },
+  })
+  await expect(captureContent).toBeChecked()
   await captureContent.uncheck()
   await captureContent.check()
   await copyConfig.click()

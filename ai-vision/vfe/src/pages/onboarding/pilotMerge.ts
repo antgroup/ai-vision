@@ -125,7 +125,7 @@ export function pilotSummary(
       ...Object.keys(after.agents).filter((id) => pilotProjectId(id) === appId),
       ...kept,
     ]),
-  ]
+  ].filter((name) => after.agents?.[name]?.enabled !== false)
   const changes = apps.map((name) => {
     const key = prefix + pilotProjectId(name)
     const previous = before.agents?.[name]
@@ -192,7 +192,8 @@ export function mergePilotConfig(
   config: string,
   replaceProject = false,
   httpOverride?: boolean,
-  captureEdited = false
+  captureEdited = false,
+  selectedClient?: string
 ) {
   const root = parseConfig(text)
   const before = JSON.stringify(root)
@@ -253,8 +254,21 @@ export function mergePilotConfig(
     return enabled !== false
   })
   root.collectTrace = true
+  const projectId = key.slice(prefix.length)
+  const selected =
+    selectedClient ??
+    (Object.hasOwn(next.agents, projectId)
+      ? projectId
+      : Object.keys(next.agents)[0])
+  const disabled = new Set<string>()
+  for (const name of added) {
+    if (name === selected || !Object.hasOwn(agents, name)) continue
+    const current = object(agents[name])
+    if (current.enabled === false) disabled.add(name)
+  }
   if (!captureEdited && trace.captureMessageContent !== false) {
     for (const name of added) {
+      if (disabled.has(name)) continue
       const owner = pilotProjectId(name)
       if (owner === name || !agents[name]) continue
       const primary =
@@ -267,14 +281,26 @@ export function mergePilotConfig(
         next.agents[name].captureMessageContent = existing
     }
   }
-  for (const name of added)
+  const applied = new Set<string>()
+  for (const name of added) {
+    if (disabled.has(name)) continue
     Object.assign(section(agents, name), next.agents[name])
+    applied.add(name)
+  }
   trace.endpoint = endpoint
   otlp[key] = credential
-  if ([...added].some((name) => next.agents[name].captureMessageContent)) {
+  if ([...applied].some((name) => next.agents[name].captureMessageContent)) {
     if (trace.captureMessageContent === false) {
       for (const name of kept)
         section(agents, name).captureMessageContent = false
+      if (
+        kept.includes("qoder") &&
+        !Object.hasOwn(agents, "qoder-idea") &&
+        !kept.includes("qoder-idea")
+      ) {
+        section(agents, "qoder-idea").captureMessageContent = false
+        kept.push("qoder-idea")
+      }
     }
     trace.captureMessageContent = true
   } else if (

@@ -15,6 +15,7 @@ import {
   pilotConfigOrigin,
   pilotConfiguration,
   pilotInstallCommands,
+  pilotUsesCleartextHttp,
   type PilotEnvironment,
   type PilotGuidePlatform,
 } from "./pilotSetup"
@@ -133,14 +134,20 @@ function PilotConfiguration({
   const revealedKey = credential.key
   const [manualKey, setManualKey] = useState("")
   const projectKey = revealedKey ?? manualKey.trim()
+  const configurationAgentId =
+    appId === "qoder" && clientId === "qoder-jetbrains" ? "qoder-idea" : appId
+  const selectedPolicyId =
+    appId === "cursor" && clientId === "cursor-cli"
+      ? "cursor-cli"
+      : configurationAgentId
+  const cleartextHttp = Boolean(
+    configOrigin && pilotUsesCleartextHttp(configOrigin)
+  )
   const previewOrigin = "https://example.invalid"
   const previewKey = "<PROJECT_KEY>"
   const { copy, copiedLabel, copyErrorLabel } = useOnboardingCopy()
   const configOptions = {
-    agentId:
-      appId === "qoder" && clientId === "qoder-jetbrains"
-        ? "qoder-idea"
-        : appId,
+    agentId: configurationAgentId,
     projectUuid,
     allowHttp: allowSameOriginHttp,
     captureMessageContent: showCaptureOption && captureMessageContent,
@@ -242,15 +249,23 @@ function PilotConfiguration({
           {credentialFeedback}
         </div>
       )}
+      {cleartextHttp && (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+        >
+          {t("pilotOnboarding.cleartextHttpWarning")}
+        </p>
+      )}
       <PilotLocalMerge
         config={config}
         platform={platform}
         appId={appId}
+        selectedClient={selectedPolicyId}
         http={supplementalHttp}
         captureEdited={captureEdited}
         onSourceChange={(text) => {
-          setImported(pilotSwitches(text, appId))
-          setCaptureEdited(false)
+          setImported(pilotSwitches(text, selectedPolicyId))
         }}
       >
         {(output, hasInput) => (
@@ -540,18 +555,29 @@ export function InlinePilotSetupGuide({
   host?: string
   pilotCliCommand?: string
   supportedPlatforms: readonly PilotEnvironment[]
-  variants?: { product: string; label: string; appId?: string }[]
+  variants?: {
+    product: string
+    label: string
+    appId?: string
+    platforms?: readonly string[]
+  }[]
   onVariantChange: (product: string) => void
 }) {
   const { t } = useTranslation()
   const platformLabelId = useId()
   const [selectedClient, setSelectedClient] = useState<string>()
   const { data: clients = [] } = usePilotSupport()
+  const optionVariants = variants ?? [
+    {
+      product: props.product,
+      label: agentName,
+      appId: props.appId,
+      platforms: supportedPlatforms,
+    },
+  ]
   const options = clientOptions(
     clients,
-    variants ?? [
-      { product: props.product, label: agentName, appId: props.appId },
-    ],
+    optionVariants,
     platform || "unix",
     supportedPlatforms
   )

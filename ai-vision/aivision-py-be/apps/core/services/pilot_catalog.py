@@ -27,6 +27,7 @@ DEFINITION_PATH = re.compile(r"(?:loongsuite-pilot/)?agents\.d/([a-z0-9-]+)\.jso
 PLATFORMS = {"darwin": "macos", "linux": "linux", "win32": "windows"}
 # These installer identities share another Agent's configuration gate.
 SHARED_CONFIG_IDS = {"cursor-cli", "qoder-jetbrains"}
+SHARED_CLIENT_PROJECTS = {"cursor-cli": "cursor", "qoder-jetbrains": "qoder"}
 SUPPORT_CODE = "loongsuite-pilot-support"
 SUPPORT_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/main/docs/agent-platform-support.json"
 MIN_SUPPORT_RATIO = 0.5
@@ -78,7 +79,7 @@ def bundled_support():
 
 def snapshot_support():
     """Regenerate the offline snapshot from the last validated matrix."""
-    rows = platform_support()["rows"]
+    rows, _ = stored_support()
     snapshot = Path(__file__).with_name("agent-platform-support.json")
     snapshot.write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n")
     return len(rows)
@@ -90,19 +91,48 @@ def install_platforms(rows):
         agent_id = row["id"]
         if agent_id == "codebuddy-ide" and row["client"] == "CodeBuddy IDE (International)":
             agent_id = "codebuddy-ide-intl"
+        agent_id = SHARED_CLIENT_PROJECTS.get(agent_id, agent_id)
         supported = {name for key, name in PLATFORMS.items() if row[key] == "supported"}
-        result.setdefault(agent_id, supported).intersection_update(supported)
+        result.setdefault(agent_id, set()).update(supported)
     return {
         agent_id: [name for name in PLATFORMS.values() if name in supported]
         for agent_id, supported in result.items()
     }
 
 
-def platform_support():
+def stored_support():
     state = PlatformConfig.objects.filter(platform_code=SUPPORT_CODE).first()
     if state and (state.config or {}).get("rows"):
-        return {"rows": state.config["rows"], "updated_at": state.gmt_modified.isoformat()}
-    return {"rows": bundled_support(), "updated_at": None}
+        return state.config["rows"], state.gmt_modified.isoformat()
+    return bundled_support(), None
+
+
+def apply_release_support(rows, definitions):
+    if not isinstance(definitions, dict):
+        return [dict(row) for row in rows]
+    result = []
+    for row in rows:
+        restricted = dict(row)
+        definition = definitions.get(row["id"])
+        release_platforms = (
+            definition.get("platforms") if isinstance(definition, dict) else None
+        )
+        if isinstance(release_platforms, list):
+            allowed = set(release_platforms)
+            for key, platform in PLATFORMS.items():
+                if restricted[key] == "supported" and platform not in allowed:
+                    restricted[key] = "unsupported"
+        result.append(restricted)
+    return result
+
+
+def platform_support():
+    rows, updated_at = stored_support()
+    definitions = catalog_state().get("definitions", {})
+    return {
+        "rows": apply_release_support(rows, definitions),
+        "updated_at": updated_at,
+    }
 
 
 def catalog_state():
@@ -241,14 +271,16 @@ def catalog_with_release(bundled, definitions):
             used_ids.add(agent_id)
             if definition := definitions.get(agent_id):
                 pilot = {**pilot}
-                for field in ("platforms", "cli_command"):
-                    declared = (
-                        definition.get("platforms") is not None
-                        if field == "platforms"
-                        else bool(definition.get(field))
+                if definition.get("platforms") is not None:
+                    declared = definition["platforms"]
+                    existing = pilot.get("platforms")
+                    pilot["platforms"] = (
+                        [platform for platform in existing if platform in declared]
+                        if isinstance(existing, list)
+                        else list(declared)
                     )
-                    if declared:
-                        pilot[field] = definition[field]
+                if definition.get("cli_command"):
+                    pilot["cli_command"] = definition["cli_command"]
                 plugin = {**plugin, "pilot": pilot}
         catalog.append(plugin)
 

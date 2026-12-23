@@ -62,6 +62,121 @@ class PilotSupportTests(SimpleTestCase):
         trae = next(item for item in catalog if item["key"] == "trae-cn")
         self.assertEqual(trae["pilot"]["platforms"], ["macos"])
 
+    def test_release_restrictions_apply_to_each_client_row(self):
+        rows = [
+            {
+                "id": "cursor",
+                "client": "Cursor IDE",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+            {
+                "id": "cursor-cli",
+                "client": "Cursor CLI",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+            {
+                "id": "qoder-jetbrains",
+                "client": "Qoder for JetBrains",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "unverified",
+            },
+        ]
+        restricted = pilot_catalog.apply_release_support(
+            rows,
+            {
+                "cursor-cli": {"platforms": ["linux"]},
+                "qoder-jetbrains": {"platforms": []},
+            },
+        )
+        self.assertEqual(restricted[0], rows[0])
+        self.assertEqual(
+            restricted[1],
+            {
+                "id": "cursor-cli",
+                "client": "Cursor CLI",
+                "darwin": "unsupported",
+                "linux": "supported",
+                "win32": "unsupported",
+            },
+        )
+        self.assertEqual(restricted[2]["darwin"], "unsupported")
+        self.assertEqual(restricted[2]["linux"], "unsupported")
+        self.assertEqual(restricted[2]["win32"], "unverified")
+
+    @patch.object(pilot_catalog, "catalog_state")
+    @patch.object(pilot_catalog, "stored_support")
+    def test_platform_support_returns_release_restricted_rows(self, stored, state):
+        rows = [
+            {
+                "id": "cursor-cli",
+                "client": "Cursor CLI",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            }
+        ]
+        stored.return_value = (rows, None)
+        state.return_value = {
+            "definitions": {"cursor-cli": {"platforms": ["linux"]}}
+        }
+        result = pilot_catalog.platform_support()
+        self.assertEqual(result["rows"][0]["darwin"], "unsupported")
+        self.assertEqual(result["rows"][0]["linux"], "supported")
+        self.assertEqual(result["rows"][0]["win32"], "unsupported")
+
+    def test_install_platforms_unions_shared_client_rows(self):
+        rows = [
+            {
+                "id": "codex",
+                "client": "Codex CLI",
+                "darwin": "supported",
+                "linux": "supported",
+                "win32": "supported",
+            },
+            {
+                "id": "codex",
+                "client": "Codex Desktop",
+                "darwin": "supported",
+                "linux": "unverified",
+                "win32": "supported",
+            },
+            {
+                "id": "cursor",
+                "client": "Cursor IDE",
+                "darwin": "supported",
+                "linux": "unsupported",
+                "win32": "unsupported",
+            },
+            {
+                "id": "cursor-cli",
+                "client": "Cursor CLI",
+                "darwin": "unsupported",
+                "linux": "supported",
+                "win32": "unsupported",
+            },
+        ]
+        platforms = pilot_catalog.install_platforms(rows)
+        self.assertEqual(platforms["codex"], ["macos", "linux", "windows"])
+        self.assertEqual(platforms["cursor"], ["macos", "linux"])
+
+    def test_release_platforms_never_broaden_support(self):
+        bundled = [
+            {
+                "key": "codex",
+                "product": "Codex",
+                "pilot": {"agent_id": "codex", "platforms": ["macos"]},
+            }
+        ]
+        catalog = pilot_catalog.catalog_with_release(
+            bundled, {"codex": {"platforms": ["macos", "linux"]}}
+        )
+        self.assertEqual(catalog[0]["pilot"]["platforms"], ["macos"])
+
     @patch.object(pilot_catalog.PlatformConfig, "objects")
     def test_snapshot_preserves_clients_with_shared_ids(self, objects):
         objects.filter.return_value.first.return_value = None

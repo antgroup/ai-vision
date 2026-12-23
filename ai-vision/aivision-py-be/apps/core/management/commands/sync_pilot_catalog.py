@@ -46,12 +46,15 @@ class Command(BaseCommand):
                         continue
                     pilot = guide["pilot"]
                     agent_id = pilot.get("agent_id")
-                    release_platforms = definitions.get(agent_id, {}).get("platforms")
-                    supported = (
-                        release_platforms
-                        if release_platforms is not None
-                        else platforms.get(agent_id)
-                    )
+                    if agent_id in platforms:
+                        supported = platforms[agent_id]
+                    else:
+                        definition = definitions.get(agent_id)
+                        supported = (
+                            definition.get("platforms")
+                            if isinstance(definition, dict)
+                            else None
+                        )
                     if supported is not None and supported != pilot.get("platforms"):
                         pilot["platforms"] = supported
                         config.save(update_fields=["config_guide", "gmt_modified"])

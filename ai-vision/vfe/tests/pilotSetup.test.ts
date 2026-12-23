@@ -7,6 +7,7 @@ import {
   pilotConfigOrigin,
   pilotConfiguration,
   pilotInstallCommands,
+  pilotUsesCleartextHttp,
 } from "../src/pages/onboarding/pilotSetup.ts"
 import {
   mergePilotConfig,
@@ -54,6 +55,127 @@ test("Cursor IDE and CLI share a route but keep separate content policies", () =
       )
     }
   }
+})
+
+test("disabled shared clients stay disabled unless the user selects them", () => {
+  const options = {
+    ...project,
+    agentId: "cursor",
+    deploymentUrl: "https://aivision.example",
+  }
+  const source = JSON.parse(
+    pilotConfiguration({ ...options, captureMessageContent: true })!
+  )
+  source.otlpTrace.captureMessageContent = true
+  source.agents.cursor.captureMessageContent = false
+  source.agents["cursor-cli"].enabled = false
+  source.agents["cursor-cli"].captureMessageContent = true
+  const config = pilotConfiguration({
+    ...options,
+    captureMessageContent: false,
+  })!
+  const ide = JSON.parse(
+    mergePilotConfig(
+      JSON.stringify(source),
+      config,
+      false,
+      false,
+      true,
+      "cursor"
+    ).output
+  )
+  assert.deepEqual(ide.agents["cursor-cli"], {
+    enabled: false,
+    captureMessageContent: true,
+  })
+  assert.equal(ide.agents.cursor.captureMessageContent, false)
+  const cli = JSON.parse(
+    mergePilotConfig(
+      JSON.stringify(source),
+      config,
+      false,
+      false,
+      true,
+      "cursor-cli"
+    ).output
+  )
+  assert.deepEqual(cli.agents["cursor-cli"], {
+    enabled: true,
+    captureMessageContent: false,
+  })
+})
+
+test("an explicit capture choice overrides imported per-client settings", () => {
+  const options = {
+    ...project,
+    agentId: "cursor",
+    deploymentUrl: "https://aivision.example",
+  }
+  const source = JSON.parse(
+    pilotConfiguration({ ...options, captureMessageContent: true })!
+  )
+  source.otlpTrace.captureMessageContent = true
+  source.agents.cursor.captureMessageContent = false
+  source.agents["cursor-cli"].enabled = true
+  source.agents["cursor-cli"].captureMessageContent = true
+  const config = pilotConfiguration({
+    ...options,
+    captureMessageContent: false,
+  })!
+  const saved = JSON.parse(
+    mergePilotConfig(
+      JSON.stringify(source),
+      config,
+      false,
+      false,
+      true,
+      "cursor-cli"
+    ).output
+  )
+  assert.equal(saved.otlpTrace.captureMessageContent, false)
+  assert.equal(saved.agents.cursor.captureMessageContent, false)
+  assert.equal(saved.agents["cursor-cli"].captureMessageContent, false)
+})
+
+test("lifting global capture preserves the JetBrains opt-out from Qoder", () => {
+  const source = pilotConfiguration({
+    ...project,
+    agentId: "qoder",
+    deploymentUrl: "https://aivision.example",
+    captureMessageContent: false,
+  })!
+  const config = pilotConfiguration({
+    ...project,
+    agentId: "codex",
+    deploymentUrl: "https://aivision.example",
+    captureMessageContent: true,
+  })!
+  const merged = mergePilotConfig(source, config)
+  const saved = JSON.parse(merged.output)
+  assert.equal(saved.otlpTrace.captureMessageContent, true)
+  assert.equal(saved.agents.qoder.captureMessageContent, false)
+  assert.equal(saved.agents["qoder-idea"].captureMessageContent, false)
+  assert.equal(saved.agents["qoder-idea"].enabled, undefined)
+  assert.deepEqual(
+    pilotSummary(source, merged.output, "codex", merged.kept).changes,
+    [
+      { label: "Codex", action: "addOn", moved: false },
+      { label: "Qoder", action: "keepOff", moved: false },
+      { label: "Qoder (JetBrains)", action: "keepOff", moved: false },
+    ]
+  )
+})
+
+test("cleartext warnings apply only to non-loopback HTTP origins", () => {
+  for (const url of [
+    "https://aivision.example",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://[::1]:5174",
+    "not-a-url",
+  ])
+    assert.equal(pilotUsesCleartextHttp(url), false, url)
+  assert.equal(pilotUsesCleartextHttp("http://6.12.232.40:5174"), true)
 })
 
 test("Codex Pilot preselects desktop systems and leaves other devices unselected", () => {

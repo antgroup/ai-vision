@@ -7268,6 +7268,8 @@
     "endpointError": "没有读到部署的公开地址。请重试，或联系管理员检查接入配置。",
     "invalidConfig": "请核对 SpaceKey 和部署地址。除了本机回环地址，发送密钥必须使用 HTTPS。",
     "copyConfig": "复制完整配置",
+    "cleartextHttpWarning": "此配置通过 HTTP 明文发送项目凭证和轨迹数据。即使关闭看板上报，OTLP 轨迹仍可能包含输入和输出正文，请仅在受信任的网络中使用。",
+    "noEligibleClient": "当前运行环境没有可接入的 Pilot 客户端。请切换运行环境，或联系管理员更新平台兼容信息。",
     "loopbackHelp": "当前使用本机测试地址。Pilot 必须能从运行应用的环境访问这个地址；如果用的是 SSH 隧道，测试期间不要关掉它。",
     "configHelp": "默认位置为 ~/.loongsuite-pilot/config.json。请仅允许自己读写；如路径不同，请调整下方命令。",
     "startTitle": "3. 启动 Pilot 并检查状态",
