@@ -988,10 +988,16 @@ instead describes merging the file, omit it. Use only `upgrade.vars.yaml`
 with the existing installation.
 
 If the staged `--version` check times out or ends with a signal, preparation
-stops without publishing the kit. For a timeout, check the deployment host's
-load. For a signal, look up the reported child PID and signal number in the
-host logs around the time of the failure. A signal alone does not identify
-the cause. Check available resources and execution policy before retrying.
+stops without publishing the kit. Check the diagnostic before retrying.
+
+- `release preparation timed out` means the shared 15-minute budget expired.
+  Check how long the release assets took to download.
+- `--version timed out` means the CLI check reached its own 30-second limit.
+  Check the deployment host's load.
+- For a signal, match the child PID and UTC failure time to host logs. On
+  macOS, look in Console for messages around that time containing the PID
+  or `aiv`. Include the target version, elapsed time and signal number when
+  reporting a failure. A signal alone does not identify the cause.
 
 For manual verification or an older CLI, use the same versioned Release for
 the manifest, database vars, checksums and CLI archive matching the deployment

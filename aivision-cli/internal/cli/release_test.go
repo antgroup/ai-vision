@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/runtime"
@@ -89,12 +90,30 @@ func fixtureCLIArchive(t *testing.T, exe string) string {
 	return archive.String()
 }
 
-func TestStagedVersionDeadline(t *testing.T) {
+func TestStagedVersionPreparationDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
-	err := verifyStagedCLIVersion(ctx, filepath.Join(t.TempDir(), "aiv"), "0.8.0")
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "--version timed out") {
-		t.Fatalf("expected version timeout diagnostic, got %v", err)
+	err := verifyStagedCLIVersion(ctx, filepath.Join(t.TempDir(), "aiv"), "0.8.0", 30*time.Second)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "release preparation timed out") || strings.Contains(err.Error(), "Check host load") {
+		t.Fatalf("expected preparation deadline diagnostic, got %v", err)
+	}
+}
+
+func TestStagedVersionLocalTimeout(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "aiv")
+	const script = `#!/bin/sh
+printf '%s' "$1" > "$0.started"
+exec sleep 60
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	err := verifyStagedCLIVersion(context.Background(), binary, "0.8.0", time.Second)
+	if arg, readErr := os.ReadFile(binary + ".started"); readErr != nil || string(arg) != "--version" {
+		t.Fatalf("staged CLI did not start with --version: %q, %v (check returned %v)", arg, readErr, err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "--version timed out after 1s") || strings.Contains(err.Error(), "signal") {
+		t.Fatalf("expected local version timeout diagnostic, got %v", err)
 	}
 }
 
@@ -181,8 +200,10 @@ func TestPrepareReleaseVerifiesBeforePublishing(t *testing.T) {
 						t.Fatalf("missing child exit status: %v", err)
 					}
 					want := fmt.Sprintf("pid=%d, signal=%d", exitErr.Pid(), test.wantSignal)
-					if !strings.Contains(err.Error(), want) {
-						t.Fatalf("expected %q, got %v", want, err)
+					for _, part := range []string{want, "version=" + version, "failed_at=", "elapsed="} {
+						if !strings.Contains(err.Error(), part) {
+							t.Fatalf("expected %q, got %v", part, err)
+						}
 					}
 				}
 				entries, err := os.ReadDir(work)
