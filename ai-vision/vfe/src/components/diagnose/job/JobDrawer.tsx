@@ -260,7 +260,18 @@ export function JobDrawer({
     () => datasetsQuery.data?.items ?? [],
     [datasetsQuery.data?.items]
   )
-  const job = jobQuery.data ?? null
+  const detailError = mode === "view" ? jobQuery.error : null
+  const detailStatus =
+    detailError &&
+    "statusCode" in detailError &&
+    typeof detailError.statusCode === "number"
+      ? detailError.statusCode
+      : undefined
+  // A failed refresh can leave cached data in the query, even after access is lost.
+  const job =
+    detailStatus === 403 || detailStatus === 404
+      ? null
+      : (jobQuery.data ?? null)
   const editableResourceSpaceUuid =
     mode === "edit" && job ? job.space_uuid : spaceId
 
@@ -555,9 +566,9 @@ export function JobDrawer({
               {t("diagnose.job.drawer.close")}
             </Button>
           </div>
-          {mode === "view" && job ? (
+          {mode === "view" && jobUuid ? (
             <p className="mt-1 font-mono text-xs text-muted-foreground">
-              {t("diagnose.job.history.jobId")}: {job.uuid.slice(0, 12)}
+              {t("diagnose.job.history.jobId")}: {jobUuid.slice(0, 12)}
             </p>
           ) : null}
         </div>
@@ -568,25 +579,52 @@ export function JobDrawer({
               <AlertDescription>{editLoadError.message}</AlertDescription>
             </Alert>
           ) : (mode === "edit" && !hasDatasetConfig) ||
-            (mode === "view" && jobQuery.isLoading) ? (
-            <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+            (mode === "view" && jobQuery.isPending) ? (
+            <div
+              role="status"
+              className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
+            >
               <Loader2 className="size-4 animate-spin" />
-              {t("diagnose.job.drawer.loading")}
+              {mode === "view" && jobQuery.isPaused
+                ? t("diagnose.job.drawer.waitingForNetwork")
+                : t("diagnose.job.drawer.loading")}
             </div>
-          ) : mode !== "create" && !job ? (
+          ) : detailStatus === 404 || (mode === "edit" && !job) ? (
             <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
               {t("diagnose.job.drawer.missing")}
             </div>
-          ) : readonly && job ? (
-            <JobDetailView
-              job={job}
-              form={form}
-              diagnosers={diagnosers}
-              diagnosersLoading={
-                diagnosersQuery.isLoading || jobDiagnosersQuery.isLoading
-              }
-              creatorNameMap={creatorNameMap}
-            />
+          ) : readonly && mode !== "create" ? (
+            <>
+              {detailError || !job ? (
+                <Alert variant="destructive" className="mb-4">
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      {t("diagnose.job.drawer.loadFailed")}
+                      {detailStatus ? ` (HTTP ${detailStatus})` : null}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={jobQuery.isFetching || jobQuery.isPaused}
+                      onClick={() => void jobQuery.refetch()}
+                    >
+                      {t("common.retry")}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {job && (
+                <JobDetailView
+                  job={job}
+                  form={form}
+                  diagnosers={diagnosers}
+                  diagnosersLoading={
+                    diagnosersQuery.isLoading || jobDiagnosersQuery.isLoading
+                  }
+                  creatorNameMap={creatorNameMap}
+                />
+              )}
+            </>
           ) : (
             <div className="flex flex-col gap-5">
               <SectionTitle>{t("diagnose.job.drawer.basic")}</SectionTitle>
@@ -991,7 +1029,7 @@ export function JobDrawer({
           )}
         </div>
 
-        {!readonly || canEdit ? (
+        {canEdit && (mode !== "view" || job) ? (
           <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t px-4 py-4 sm:px-6">
             {readonly ? (
               <Button onClick={onSwitchToEdit}>

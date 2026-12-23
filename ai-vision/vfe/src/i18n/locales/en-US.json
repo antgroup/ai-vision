@@ -1456,6 +1456,8 @@
         "titleView": "Diagnosis Job Details",
         "close": "Close",
         "loading": "Loading...",
+        "waitingForNetwork": "You’re offline. Job details will load when you reconnect.",
+        "loadFailed": "Could not load diagnosis job details",
         "missing": "Job does not exist or has expired",
         "basic": "Basic Information",
         "name": "Name",

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test"
 import type { JobDTO } from "../../src/components/diagnose/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
-async function openJob(page: Page, locale: string, manual = false) {
+async function prepareJob(page: Page, locale: string, manual = false) {
   await prepare(page, locale)
   await mcpPage(page, { navigate: false })
   const job: JobDTO = {
@@ -56,13 +56,60 @@ async function openJob(page: Page, locale: string, manual = false) {
     return route.fulfill({ json: { code: 0, data: responses[key] } })
   })
   await page.goto("/diagnose-jobs?spaceId=space-a&agent=Codex&agent_uuid=agent")
-  await page.getByText(job.name, { exact: true }).click()
+  const jobLink = page.getByText(job.name, { exact: true })
   const drawer = page.getByRole("dialog", {
     name: uiText(locale, "diagnose.job.drawer.titleView"),
   })
+  return { jobLink, drawer, rule }
+}
+
+async function openJob(page: Page, locale: string, manual = false) {
+  const { jobLink, drawer, rule } = await prepareJob(page, locale, manual)
+  await jobLink.click()
   await expect(drawer.getByText(rule.name)).toBeVisible()
   return drawer
 }
+
+const detailUrl = "**/spaces/space-a/diagnose/jobs/job-sample"
+
+test("a failed job detail request can be retried in the same drawer", async ({
+  page,
+}) => {
+  const { jobLink, drawer, rule } = await prepareJob(page, "en-US")
+  await page.route(detailUrl, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { code: 5030, message: "private upstream details", data: null },
+    })
+  )
+  await jobLink.click()
+  const alert = drawer.getByRole("alert")
+  await expect(alert).toContainText("HTTP 503")
+  await expect(drawer).toContainText("job-sample")
+  await expect(drawer).not.toContainText("private upstream details")
+  await expect(drawer).not.toContainText("Job does not exist")
+
+  await page.unroute(detailUrl)
+  await alert.getByRole("button", { name: "Retry" }).click()
+  await expect(drawer.getByText("Inspect checkout traces")).toBeVisible()
+  await expect(drawer.getByText(rule.name)).toBeVisible()
+  await expect(alert).toHaveCount(0)
+})
+
+test("a missing job shows the not-found message without Retry", async ({
+  page,
+}) => {
+  const { jobLink, drawer } = await prepareJob(page, "en-US")
+  await page.route(detailUrl, (route) =>
+    route.fulfill({
+      status: 404,
+      json: { code: 4040, message: "Job not found", data: null },
+    })
+  )
+  await jobLink.click()
+  await expect(drawer).toContainText("Job does not exist or has expired")
+  await expect(drawer.getByRole("button", { name: "Retry" })).toHaveCount(0)
+})
 
 const hourly = {
   "en-US": [
