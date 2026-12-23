@@ -644,7 +644,7 @@ jobs:
           - architecture: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ needs.prepare.outputs.product_version == '0.8.1' && 150 || 75 }}
     permissions:
       contents: read
     env:
@@ -765,12 +765,22 @@ jobs:
           pattern: personal-smoke-${{ github.run_attempt }}-*
           path: receipts
           merge-multiple: true
+      - if: needs.prepare.outputs.product_version == '0.8.1'
+        uses: actions/download-artifact@v4
+        with:
+          name: personal-upgrades-${{ github.run_attempt }}-amd64
+          path: receipts/upgrades/amd64
+      - if: needs.prepare.outputs.product_version == '0.8.1'
+        uses: actions/download-artifact@v4
+        with:
+          name: personal-upgrades-${{ github.run_attempt }}-arm64
+          path: receipts/upgrades/arm64
       - if: needs.prepare.outputs.personal_edition == 'true'
         uses: actions/download-artifact@v4
         with:
           name: cli-smoke-${{ github.run_attempt }}-windows-x64
           path: receipts
-      - name: Verify both native receipts and freeze the final release bytes
+      - name: Verify native installation and required upgrade receipts before freezing the release
         if: needs.prepare.outputs.personal_edition == 'true'
         run: |
           set -euo pipefail

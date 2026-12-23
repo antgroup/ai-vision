@@ -5,6 +5,7 @@ import argparse
 from contextlib import nullcontext
 from functools import partial
 import json
+import os
 from pathlib import Path
 from runpy import run_path
 import secrets
@@ -15,12 +16,14 @@ from tempfile import TemporaryDirectory
 from sample_trace import DemoError, Platform, prepare_demo, resource_id, wait_for_trace
 from smoke import (
     MANIFESTS, OWNER, RELEASE, MemoryCanaryError, NativeMemoryCanary, QualificationError,
-    cleanup, command, digest_file, docker, ensure_native, file_at, inspect, memory_request,
+    cleanup, digest_file, docker, ensure_native, file_at, inspect, memory_request,
     read_diagnosis, require, start_diagnosis, stop_container, two_free_ports, verify_running,
 )
+from upgrade_faults import fail_upgrade, verify_preflight
 
 
 INSTALLER = Path(__file__).resolve().with_name("install-all-in-one.py")
+TELEMETRY = {"AIVISION_NATIVE_TRACE_MAX_WINDOWS": "133", "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS": "321"}
 # Pin the official SHA256SUMS before executing a historical installer in CI.
 SOURCE_SUMS = {
     "v0.7.1": "0f142f5bc9fd55640554a8de19c6c946457b91ae6db8bb2642b73b4bdd40cb58",
@@ -108,9 +111,16 @@ class PersonalData:
         return client
 
 
-def install(installer, directory, name, *options):
-    command([sys.executable, str(installer), "--from-dir", str(directory), "--name", name,
-             "--timeout", "600", *options], name="Personal Edition installer", timeout=2400)
+def install(installer, directory, name, *options, env):
+    result = subprocess.run([*installer, "--from-dir", str(directory), "--name", name,
+                             "--timeout", "600", *options], env=env, timeout=2400, capture_output=True)
+    require(result.returncode == 0, f"Personal Edition installer exited with status {result.returncode}.")
+
+
+def verify_telemetry(container, expected):
+    values = dict(item.split("=", 1) for item in inspect("container", container, ".Config.Env")
+                  if item.partition("=")[0] in TELEMETRY)
+    require(values == expected, "Installed telemetry options changed.")
 
 
 def settings_checksum(container):
@@ -147,16 +157,40 @@ def qualify(source_dir, target_dir, architecture):
     web, otlp = two_free_ports()
     ports = ("--web-port", str(web), "--otlp-port", str(otlp))
     print(f"Installing {source['release_tag']} as {name}. Failed runs retain their resources.", flush=True)
-    install(source_installer, source_dir, name, *ports)
+    source_cmd, target_cmd = ([sys.executable, str(path)] for path in (source_installer, target_installer))
+    forwarded = run_path(str(INSTALLER))["TELEMETRY_ENV"]
+    env = {key: value for key, value in os.environ.items() if key not in forwarded}
+    # v0.7.1 does not forward telemetry overrides. Upgrade must use the installed
+    # values (including absence), even with conflicting host settings.
+    expected = TELEMETRY if source["release_tag"] == "v0.8.0" else {}
+    upgrade_env = {**env, "AIVISION_NATIVE_TRACE_MAX_WINDOWS": "42"}
+    install(source_cmd, source_dir, name, *ports, env={**env, **TELEMETRY})
     original = verify_running(name, source, web, otlp)
+    verify_telemetry(original, expected)
     settings = settings_checksum(original)
     print("Seeding the original account, pricing, diagnosis and authenticated Trace.", flush=True)
     data = PersonalData(name, web, otlp)
     data.read()
 
+    fail = partial(fail_upgrade, target_cmd, target_dir, env=upgrade_env)
+    print("Rejecting wrong ownership, shared data and insufficient space before stopping.", flush=True)
+    verify_preflight(name, original, source["platform"], fail)
+    for fault in ("migration_failure", "health_failure", "interruption"):
+        print(f"Checking original instance recovery after {fault}.", flush=True)
+        fail(name, original, fault)
+        require(verify_running(name, source, web, otlp) == original and settings_checksum(original) == settings,
+                "Recovery did not restore the same container and settings.")
+        verify_telemetry(original, expected)
+        require(all(inspect(kind, resource, ".", missing_ok=True) is None for kind, resource in (
+            ("container", name + "-upgrade-check"), ("container", name + "-upgrade-copy"),
+            ("container", backup), ("network", name + "-upgrade-network"), ("volume", volume))),
+            "Recovery left an unpublished upgrade resource behind.")
+        data.ingest(data.read())
+
     print("Upgrading and checking retained data before new ingestion.", flush=True)
-    install(target_installer, target_dir, name, "--upgrade")
+    install(target_cmd, target_dir, name, "--upgrade", env=upgrade_env)
     upgraded = verify_running(name, target, web, otlp, volume=volume)
+    verify_telemetry(upgraded, expected)
     require(settings_checksum(upgraded) == settings, "Upgrade changed the persistent settings.")
     require(inspect("container", backup, ".Id") == original
             and inspect("container", original, ".State.Running") is False
@@ -167,14 +201,15 @@ def qualify(source_dir, target_dir, architecture):
     print("Ingesting and reading a new Trace with the original SpaceKey.", flush=True)
     data.ingest(client)
 
-    print("Recreating the upgraded container and reading both Traces.", flush=True)
+    print("Recreating the upgraded container and testing retained and new Traces.", flush=True)
     stop_container(upgraded)
     docker("container", "rm", upgraded, name="Remove stopped upgrade container")
-    install(target_installer, target_dir, name, *ports)
+    install(target_cmd, target_dir, name, *ports, env={**env, **expected})
     recreated = verify_running(name, target, web, otlp, volume=volume)
+    verify_telemetry(recreated, expected)
     require(recreated != upgraded, "The upgraded container was not recreated.")
     require(settings_checksum(recreated) == settings, "Recreation changed the persistent settings.")
-    data.read()
+    data.ingest(data.read())
 
     stop_container(recreated)
     require(inspect("container", original, ".Config.Labels").get(OWNER) == name
@@ -188,7 +223,10 @@ def qualify(source_dir, target_dir, architecture):
         "schema_version": 1, "status": "passed", "platform": source["platform"],
         "source": before, "target": after,
         "checks": dict.fromkeys(("account", "space", "agent", "pricing", "diagnosis", "settings", "original_key",
-                                 "old_trace", "new_trace", "backup", "recreation", "cleanup"), True),
+                                 "old_trace", "new_trace", "backup", "recreation", "cleanup",
+                                 "ownership", "shared_volume", "low_disk", "migration_failure",
+                                 "health_failure", "interruption", "diagnostics", "telemetry",
+                                 "reingest_after_recreation"), True),
     }
 
 

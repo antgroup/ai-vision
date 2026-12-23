@@ -4,6 +4,8 @@ import base64
 from contextlib import ExitStack, redirect_stdout
 from io import StringIO
 import json
+import socket
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -50,6 +52,7 @@ class UpgradeTests(unittest.TestCase):
         self.stop = self.mock("clean_stop")
         self.migrate = self.mock("migrate_copy", return_value="stage")
         self.wait = self.mock("wait_healthy")
+        self.ports = self.mock("check_ports")
         self.volume_labels = {aio.OWNER: NAME, aio.RELEASE: "v0.7.1"}
         self.users, self.free = SOURCE, 2 ** 31
         self.commands = []
@@ -108,6 +111,7 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cutover committed"):
             self.run_upgrade()
         recovery.assert_not_called()
+        self.ports.assert_called_once_with(1234, 9876)
         create, = [c for c in self.commands if c[0] == "create"]
         self.assertIn("127.0.0.1:1234:5174", create)
         self.assertIn("127.0.0.1:9876:4318", create)
@@ -117,12 +121,32 @@ class UpgradeTests(unittest.TestCase):
         commit = ("rename", SOURCE, "personal-before-upgrade")
         self.assertLess(self.commands.index(commit), self.commands.index(("start", "live")))
 
+    def test_busy_installed_port_still_allows_rollback(self):
+        recovery = self.mock("recover_upgrade")
+        stopped = container("personal-upgrading", "personal-data", "exited")
+        self.stop.side_effect = lambda _: setattr(self.info, "side_effect", {"personal-upgrading": stopped}.get)
+        self.ports.side_effect = ValueError("Cannot bind local port 9876")
+        with self.assertRaisesRegex(ValueError, "port 9876"):
+            self.run_upgrade()
+        recovery.assert_called_once_with(NAME, PLATFORM, 60)
+        self.assertNotIn(("rename", SOURCE, "personal-before-upgrade"), self.commands)
+        self.assertNotIn(("start", "live"), self.commands)
+
     def test_recover_while_docker_stop_still_pending(self):
         self.info.side_effect = lambda n: self.source if n == "personal-upgrading" else None
         aio.recover_upgrade(NAME, PLATFORM, 20)
         self.assertLess(self.commands.index(("stop", "--time", "120", SOURCE)), self.commands.index(("start", SOURCE)))
         self.wait.assert_called_once_with(SOURCE, "personal-upgrading", 300)
         self.assertEqual(self.commands[-1], ("rename", SOURCE, NAME))
+
+    def test_restart_failure_keeps_recovery_marker_and_names_the_command(self):
+        self.info.side_effect = {"personal-upgrading": container(
+            "personal-upgrading", "personal-data", "exited")}.get
+        self.output.side_effect = [json.dumps([{"Driver": "local", "Labels": self.volume_labels}]),
+                                   SOURCE, subprocess.CalledProcessError(1, "docker start")]
+        with self.assertRaisesRegex(ValueError, "original ports.*--recover-upgrade --name personal"):
+            aio.recover_upgrade(NAME, PLATFORM, 20)
+        self.assertEqual(self.output.call_args.args, ("docker", "start", SOURCE))
 
     def test_recovery_keeps_the_committed_copy_after_new_writes(self):
         live = container(NAME, "personal-data-v0-8-1", "exited")
@@ -150,6 +174,15 @@ class UpgradeTests(unittest.TestCase):
 
 
 class OrdinaryInstallTests(unittest.TestCase):
+    def test_either_port_in_use_blocks_binding(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            for ports in ((port, 0), (0, port)):
+                with self.assertRaisesRegex(ValueError, f"Cannot bind local port {port}"):
+                    aio.check_ports(*ports)
+
     def test_existing_source_volume_still_requires_its_own_release(self):
         with patch.object(aio, "output", side_effect=["personal-data", json.dumps({
                 aio.OWNER: NAME, aio.RELEASE: "v0.7.1"})]):

@@ -2,12 +2,15 @@
 
 from contextlib import redirect_stderr
 from io import StringIO
+import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from sample_trace import DemoError
+import upgrade_faults
 import upgrade_smoke as smoke
 
 
@@ -121,6 +124,36 @@ class UpgradeSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 smoke.fetch_source(Path(tmp), "v0.7.1", "amd64")
         self.assertEqual(calls, ["SHA256SUMS"])
+
+
+class RecoveryEvidenceTests(unittest.TestCase):
+    def test_unrelated_installer_error_does_not_count_as_a_refusal(self):
+        failed = subprocess.CompletedProcess([], 1, stderr="Failed to load image.")
+        with patch.object(subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(smoke.QualificationError, "shared_volume"):
+                upgrade_faults.fail_upgrade(["installer"], ".", "smoke", "original", "shared_volume", {})
+
+    def test_an_unrelated_crash_cannot_substitute_for_the_injected_migration(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            report = home / "aiv-smoke-upgrade-report.json"
+            report.write_text(json.dumps({"state": "exited", "oom_killed": False, "exit_code": 1,
+                                          "events": ["RuntimeError"]}))
+            report.chmod(0o600)
+            message = f"Upgrade diagnostics saved to {report}."
+            with self.assertRaisesRegex(smoke.QualificationError, "Django migration"):
+                upgrade_faults.verify_diagnostics(home, "smoke", message, "migration_failure")
+            (home / "probe-ran").touch()
+            upgrade_faults.verify_diagnostics(home, "smoke", message, "migration_failure")
+            report.chmod(0o644)
+            with self.assertRaisesRegex(smoke.QualificationError, "private"):
+                upgrade_faults.verify_diagnostics(home, "smoke", message, "migration_failure")
+
+    def test_host_overrides_cannot_replace_installed_telemetry(self):
+        with patch.object(smoke, "inspect", return_value=["AIVISION_NATIVE_TRACE_MAX_WINDOWS=42"]):
+            for expected in ({}, smoke.TELEMETRY):
+                with self.assertRaisesRegex(smoke.QualificationError, "telemetry"):
+                    smoke.verify_telemetry("smoke", expected)
 
 
 if __name__ == "__main__":

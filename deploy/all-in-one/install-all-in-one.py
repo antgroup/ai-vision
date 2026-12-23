@@ -3,7 +3,7 @@
 
 import argparse
 import base64
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, suppress
 import hashlib
 import json
 import os
@@ -463,15 +463,19 @@ def preflight(args, target):
         return zstd
     if args.name in containers:
         raise ValueError(f"Container {args.name} already exists. Follow the same-version recreation steps to reuse its data.")
-    for port in (args.web_port, args.otlp_port):
+    check_ports(args.web_port, args.otlp_port)
+    return zstd
+
+
+def check_ports(web, otlp):
+    for port in (web, otlp):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 listener.bind(("127.0.0.1", port))
                 listener.listen(1)
             except OSError as error:
-                raise ValueError(f"Cannot bind local port {port}: {error}. Choose an available port.") from error
-    return zstd
+                raise ValueError(f"Cannot bind local port {port}: {error}. Free the port before retrying.") from error
 
 
 def saved_image_matches(stream, expected, target):
@@ -687,9 +691,53 @@ def migrate_copy(name, original, image, target, options, timeout):
     if upgrade_origin(name) != original:
         raise ValueError("The migration volume was replaced before startup.")
     output("docker", "start", container)
-    wait_healthy(container, stage, timeout)
+    wait_healthy(container, stage, timeout, temporary=True)
     clean_stop(container)
     return container
+
+
+def migration_events(container):
+    # Docker forwards the app's stderr separately. Neither stream, including
+    # tracebacks and SQL, is safe to print or persist verbatim.
+    try:
+        logs = subprocess.run(["docker", "logs", "--tail", "500", container], check=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10,
+                              encoding="utf-8", errors="replace").stdout
+    except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
+        return ["logs unavailable"]
+    # Keep only known supervisor milestones and Django exception classes.
+    event = re.compile(
+        r"^(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d )?(?:django\.db\.utils\.)?"
+        r"((?:seekdb and application schemas|seekdb|SigNoz|Collector|Django|AgentLens|Web)"
+        r" (?:ready|exited|did not become ready)|integration bootstrap|"
+        r"Running migrations|  Applying core|OperationalError|IntegrityError|ProgrammingError|"
+        r"DatabaseError|RuntimeError|ValueError|PermissionError|OSError)(?=[:.]|$)"
+    )
+    return [match.group(1).strip() for line in logs.splitlines() if (match := event.match(line))]
+
+
+def save_upgrade_diagnostics(name, helper):
+    state = helper["State"]
+    status = state["Status"]
+    health = state.get("Health", {}).get("Status")
+    # A running helper can time out with Docker reporting ExitCode 0. Record
+    # the pre-cleanup state, never the forced removal's exit code.
+    diagnostic = {
+        "state": status if status in ("created", "running", "exited", "dead", "paused", "restarting") else "unknown",
+        "health": health if health in ("starting", "healthy", "unhealthy") else "unknown",
+        "exit_code": state["ExitCode"] if status in ("exited", "dead") and type(state.get("ExitCode")) is int else None,
+        "oom_killed": state.get("OOMKilled") is True,
+        "events": migration_events(helper["Id"]),
+    }
+    home = Path.home()
+    if not home.is_absolute() or home.is_symlink():
+        raise ValueError("Unsafe diagnostics directory.")
+    with NamedTemporaryFile(mode="w", dir=home, prefix=f"aiv-{name}-upgrade-", suffix=".json",
+                            encoding="utf-8", delete=False) as report:
+        os.fchmod(report.fileno(), 0o600)
+        json.dump(diagnostic, report, indent=2)
+        report.write("\n")
+    return report.name
 
 
 def recover_upgrade(name, target, timeout):
@@ -718,19 +766,34 @@ def recover_upgrade(name, target, timeout):
         if live["Config"]["Labels"].get(UPGRADE_FROM) != original or live["State"]["Status"] != "created":
             raise ValueError("An instance may already have accepted writes. Refusing to roll back.")
         output("docker", "container", "rm", live["Id"])
-    for suffix in ("-upgrade-copy", "-upgrade-check"):
+    for suffix in ("-upgrade-check", "-upgrade-copy"):
         helper = container_info(name + suffix)
         if helper:
             labels = helper["Config"]["Labels"]
             if labels.get(OWNER) != name or labels.get(UPGRADE_FROM) != original:
                 raise ValueError("Refusing to remove a helper belonging to another upgrade.")
+            if suffix == "-upgrade-check":
+                try:
+                    path = save_upgrade_diagnostics(name, helper)
+                except (Exception, KeyboardInterrupt):
+                    # Diagnostics are best effort, including during recovery
+                    # after an interrupted installer or a full disk.
+                    message = "Could not save upgrade diagnostics. Continuing recovery."
+                else:
+                    message = f"Upgrade diagnostics saved to {path}."
+                with suppress(OSError, ValueError):
+                    print(message, file=sys.stderr)
             output("docker", "container", "rm", "--force", helper["Id"])
     require_exclusive_volume(name, original)
     # A prior installer can have died while Docker was still stopping the
     # original. Wait for that operation before declaring recovery complete.
     if source["State"]["Running"]:
         output("docker", "stop", "--time", "120", original)
-    output("docker", "start", original)
+    try:
+        output("docker", "start", original)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"Could not restart {name}-upgrading. Check the original ports and run "
+                         f"--recover-upgrade --name {name}.") from error
     wait_healthy(original, name + "-upgrading", max(timeout, 300))
     for kind, resource in (("network", name + "-upgrade-network"), ("volume", upgraded_volume(name))):
         if resource in output("docker", kind, "ls", "--format", "{{.Name}}").splitlines():
@@ -781,6 +844,9 @@ def upgrade(args, manifest, image):
             raise ValueError("The source instance or migration volume changed before cutover.")
         output("docker", "container", "rm", stage, name + "-upgrade-copy")
         output("docker", "network", "rm", name + "-upgrade-network")
+        # Another process may have taken either installed port during migration.
+        # Check at the last reversible point. Docker binds them only on start.
+        check_ports(*options[:2])
         # Commit the decision before Docker can publish either port. Recovery
         # after this rename always continues forward, even on an ambiguous start.
         output("docker", "rename", original, name + "-before-upgrade")
@@ -837,7 +903,7 @@ def launch(name, image, target, volume, network, web_port, otlp_port, telemetry,
     )
 
 
-def wait_healthy(container, name, timeout):
+def wait_healthy(container, name, timeout, *, temporary=False):
     deadline = time.monotonic() + timeout
     print(f"Waiting for {name} to become healthy...", flush=True)
     while time.monotonic() < deadline:
@@ -847,6 +913,8 @@ def wait_healthy(container, name, timeout):
         if state.get("Health", {}).get("Status") == "healthy":
             return
         time.sleep(3)
+    if temporary:
+        raise ValueError(f"{name} did not become ready during migration.")
     raise ValueError(f"{name} did not become ready. Inspect with docker logs {name}.")
 
 

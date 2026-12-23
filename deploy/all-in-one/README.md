@@ -68,15 +68,28 @@ The installer stops writes and keeps the original `<name>-data` volume as a
 cold backup. It copies all of `/data`, including seekdb, the SigNoz metastore
 and `settings.json`, to `<name>-data-v0-8-1`. The new image runs migrations
 on that copy on an isolated network without published ports. After a health
-check and a clean shutdown, the installer switches the original name and
-loopback ports to the upgraded data. It carries over the installed telemetry
-options. Ordinary installs still reject mismatched release labels.
+check and a clean shutdown, the installer checks that both original loopback
+ports are still free before switching the original name and ports to the new
+data. It carries over the installed telemetry options.
+
+**Never run an older installer with this instance name after upgrading.**
+It can recognize the original release label on `<name>-data` and start the cold
+backup when the active container is absent. Writes would then go to the old
+database. Use the v0.8.1 installer for recovery and recreation.
 
 ### Recovery and cleanup
 
-Before cutover, a failed migration or health check restores the original
-instance. If the command was interrupted, wait for the previous installer to
-exit and run the same v0.8.1 installer locally.
+Before cutover, a failed migration or health check triggers recovery of the
+original instance. Before removing the migration container, the installer
+tries to save `$HOME/aiv-<name>-upgrade-*.json` with permissions `0600` and
+prints the path. The report contains recognized startup events and error
+classes, health, out-of-memory status and the exit code (`null` if still
+running). It excludes raw log messages and SQL. If the file cannot be
+written, recovery continues.
+
+If another process took either port during migration, free the original ports
+before retrying recovery. After an interruption or a failed restart, wait for
+the previous installer to exit and run the same v0.8.1 installer locally.
 
 ```sh
 python3 install-all-in-one.py --recover-upgrade --name aiv-all-in-one
@@ -111,9 +124,16 @@ python3 deploy/all-in-one/upgrade_smoke.py --source-tag v0.7.1 \
 ```
 
 Use `--source-dir` instead of `--source-tag` for trusted offline source assets.
-The check creates a disposable instance, verifies data before and after upgrade
-and recreation, and removes that instance on success. A failed run leaves its
-uniquely named resources for inspection.
+The check creates a disposable instance. It verifies that mismatched ownership,
+a shared volume and insufficient space block an upgrade without a restart.
+The space test measures a small tmpfs to avoid filling the host disk. The
+test injects a failing Django migration into the isolated container, forces a
+readiness timeout and interrupts the installer during a separate upgrade.
+After each recovery it checks the original container, settings, private
+diagnostics, saved records and authenticated reads and writes. It then upgrades
+and recreates the instance, verifies telemetry settings and uses the original
+SpaceKey to ingest and read a new Trace at each step. A successful run removes
+its resources. A failed run leaves its uniquely named resources for inspection.
 
 ## Prepare an offline candidate from a qualified release build
 

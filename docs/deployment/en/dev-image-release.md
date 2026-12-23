@@ -205,10 +205,14 @@ and `release-acceptance` artifacts contain the original distributed assets,
 the Personal Edition installers, manifests, archives, and verified receipts.
 Use the final acceptance for promotion and the versioned Release for downloads.
 
-For product version `0.8.1`, each native Linux job also upgrades both v0.7.1
-and v0.8.0 to the packaged candidate and checks retained data and new writes
-after recreation. All four paths must pass. Review the separate
-`personal-upgrades-<attempt>-<architecture>` receipts and the
+For product version `0.8.1`, each native Linux job upgrades both v0.7.1 and
+v0.8.0 to the packaged candidate. Each path tests preflight refusals, recovery
+after migration failure, readiness timeout and installer interruption, and
+authenticated reads and writes after recovery, upgrade and recreation.
+The final job checks all four `personal-upgrades-<attempt>-<architecture>`
+receipts against the historical releases and candidate files. It records
+them under `personal_upgrades` in `candidate-acceptance.json`. Publication
+and retries recheck these receipts. See the
 [upgrade and recovery procedure](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance).
 
 ## Review and promote the frozen candidate
