@@ -195,11 +195,13 @@ function ImportWorkspace({
   const agentName = (uuid: string, fallbackProduct?: string) => {
     const eligible = info?.eligible_agents?.find((a) => a.uuid === uuid)
     const matched = inventory.find((a) => a.uuid === uuid)
+    const displayName =
+      matched && "display_name" in matched ? matched.display_name?.trim() : ""
     return (
-      eligible?.name?.trim() ||
       matched?.custom_name?.trim() ||
+      eligible?.name?.trim() ||
       matched?.name?.trim() ||
-      matched?.display_name?.trim() ||
+      displayName ||
       fallbackProduct?.trim() ||
       matched?.agent_product?.trim() ||
       uuid

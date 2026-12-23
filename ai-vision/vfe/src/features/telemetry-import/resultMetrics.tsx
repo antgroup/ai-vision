@@ -12,6 +12,7 @@ const deliveryCore = [
   "accepted_unverified",
   "pending",
 ]
+const deliveryPendingKeys = ["discovered", "pending_dispatch"]
 const completenessExceptions = [
   "missing_parent",
   "missing_parent_outside_window",
@@ -94,6 +95,20 @@ function BreakdownSection({
     if (count === 0) zeros.push([labelFor(key), number.format(count), "muted"])
     else visible.push([labelFor(key), number.format(count), exceptionTone])
   }
+  const knownKeys = new Set([
+    ...coreKeys,
+    ...exceptionKeys,
+    ...(kind === "delivery" ? deliveryPendingKeys : []),
+  ])
+  for (const [key, count] of Object.entries(counts)) {
+    if (count > 0 && !knownKeys.has(key)) {
+      visible.push([
+        t(`telemetryImport.results.${kind}.${key}`, { defaultValue: key }),
+        number.format(count),
+        exceptionTone,
+      ])
+    }
+  }
 
   return (
     <section aria-labelledby={id} className="space-y-2">
@@ -124,10 +139,10 @@ export function ImportBreakdowns({
   delivery: Record<string, number>
   completeness: Record<string, number>
 }) {
-  const pending =
-    (delivery.pending ?? 0) +
-    (delivery.discovered ?? 0) +
-    (delivery.pending_dispatch ?? 0)
+  const pending = deliveryPendingKeys.reduce(
+    (count, key) => count + (delivery[key] ?? 0),
+    delivery.pending ?? 0
+  )
   return (
     <div className="grid gap-5">
       <BreakdownSection

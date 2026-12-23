@@ -171,7 +171,6 @@ export interface V2SpaceAgentsResponse {
     agent_product: string
     name?: string
     custom_name?: string | null
-    display_name?: string | null
   }[]
 }
 

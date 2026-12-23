@@ -7618,8 +7618,8 @@
     "results": {
       "deliveryTitle": "転送と書き込み検証",
       "completenessTitle": "ソースの完全性",
-      "zeroCount_one": "件数が0のカテゴリ（{{count}}種類）",
-      "zeroCount_other": "件数が0のカテゴリ（{{count}}種類）",
+      "zeroCount_one": "その他件数が0のカテゴリ（{{count}}種類）",
+      "zeroCount_other": "その他件数が0のカテゴリ（{{count}}種類）",
       "unknown": "不明",
       "journalExpired": "Trace ジャーナルの保持期限が切れました。インポートした Trace の表示と ID のエクスポートは利用できません。",
       "expiredAt": "期限",

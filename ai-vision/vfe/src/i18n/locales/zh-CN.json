@@ -7605,8 +7605,8 @@
     "results": {
       "deliveryTitle": "交付与写入验证",
       "completenessTitle": "源数据完整性",
-      "zeroCount_one": "{{count}} 个计数为 0 的类别",
-      "zeroCount_other": "{{count}} 个计数为 0 的类别",
+      "zeroCount_one": "其余 {{count}} 个计数为 0 的类别",
+      "zeroCount_other": "其余 {{count}} 个计数为 0 的类别",
       "unknown": "未知",
       "journalExpired": "Trace 日志已过期，无法查看导入的 Trace 或导出 ID。",
       "expiredAt": "过期时间",

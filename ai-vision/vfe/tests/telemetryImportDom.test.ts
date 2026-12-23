@@ -19,6 +19,7 @@ import {
   type ImportJobDetail,
   type ImportJobState,
   type ImportJobSummary,
+  type ImportReadiness,
   type JobList,
   type VerifiedTraces,
 } from "../src/features/telemetry-import/types.ts"
@@ -152,6 +153,7 @@ async function fixture({
   reportExpired = false,
   exportExpired = false,
   disabledTarget,
+  activeAgentCustomName,
 }: {
   role?: number
   personal?: boolean
@@ -167,6 +169,7 @@ async function fixture({
   reportExpired?: boolean
   exportExpired?: boolean
   disabledTarget?: NonNullable<V2SpaceAgentsResponse["disabled_agents"]>[number]
+  activeAgentCustomName?: string
 } = {}) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: `https://vision.example${path}`,
@@ -502,7 +505,10 @@ async function fixture({
     "@/contexts/SpaceContext": { useSpace: () => ({ currentSpace: space }) },
     "@/contexts/AgentContext": {
       useAgent: () => ({
-        agents,
+        agents: agents.map((agent) => ({
+          ...agent,
+          custom_name: activeAgentCustomName,
+        })),
         disabledAgents: disabledTarget ? [disabledTarget] : [],
       }),
     },
@@ -746,6 +752,38 @@ test("admin mount has zero import and trace requests, then opens existing jobs w
 
 const jobRoute = `/settings/telemetry-import?spaceId=space-a&job=${jobId}`
 
+test("the active Agent's custom name stays visible in history and job detail with cached readiness", async (context) => {
+  const ui = await fixture({
+    state: "ready",
+    activeAgentCustomName: " Checkout Agent ",
+  })
+  context.after(ui.close)
+  await ui.click("flow.history")
+  assert.match(
+    document.querySelector("tbody tr")?.textContent ?? "",
+    /Checkout Agent/
+  )
+
+  await ui.click("flow.new")
+  await ui.click("flow.checkEnv")
+  assert.equal(
+    ui.client.getQueryData<ImportReadiness>([
+      "telemetry-import-readiness",
+      "space-a",
+    ])?.eligible_agents[0]?.name,
+    "Native Agent"
+  )
+  await ui.click("flow.history")
+  const row = document.querySelector("tbody tr")
+  assert.match(row?.textContent ?? "", /Checkout Agent/)
+  assert.doesNotMatch(row?.textContent ?? "", /Native Agent/)
+
+  await ui.openJob()
+  const heading = document.querySelector("header h2")
+  assert.match(heading?.textContent ?? "", /Checkout Agent/)
+  assert.doesNotMatch(heading?.textContent ?? "", /Native Agent/)
+})
+
 for (const { fields, expected } of [
   {
     fields: {
@@ -901,6 +939,45 @@ test("breakdowns keep core and non-zero outcomes visible and disclose only zero 
   assert.equal(
     panel.querySelectorAll("dt").length,
     5 + nonSuccessDeliveryStates.length + completenessExceptions.length
+  )
+})
+
+test("breakdowns surface unknown positive outcomes without duplicating pending delivery states", async (context) => {
+  const ui = await fixture({ path: jobRoute, state: "paused" })
+  context.after(ui.close)
+  ui.observed.detail = {
+    delivery_breakdown: {
+      pending: 1,
+      discovered: 2,
+      pending_dispatch: 3,
+      future_delivery: 4,
+      unused_delivery: 0,
+    },
+    source_completeness_breakdown: { discovered: 5 },
+  }
+  await ui.flushUntil(() => !!ui.button("results.runtime"))
+  await ui.click("jobs.refresh")
+  await ui.click("results.runtime")
+
+  const delivery = breakdownSection("delivery")!
+  const visible = delivery.querySelector(":scope > dl")!
+  assert.equal(metricValue(visible, "results.delivery.pending"), "6")
+  assert.equal(metricValue(visible, "results.delivery.future_delivery"), "4")
+  for (const key of ["discovered", "pending_dispatch", "unused_delivery"]) {
+    assert.equal(metricValue(delivery, `results.delivery.${key}`), undefined)
+  }
+  const completeness =
+    breakdownSection("completeness")!.querySelector(":scope > dl")!
+  assert.equal(
+    metricValue(completeness, "results.completeness.discovered"),
+    "5"
+  )
+  assert.ok(
+    ui.translations.some(
+      ([key, options]) =>
+        key === "telemetryImport.results.delivery.future_delivery" &&
+        options?.defaultValue === "future_delivery"
+    )
   )
 })
 
