@@ -180,6 +180,7 @@ async function fixture(
   const unexpected: string[] = []
   const requestURLs: URL[] = []
   const controls = {
+    jobId,
     state,
     enabled,
     journal: journal as Journal,
@@ -240,7 +241,7 @@ async function fixture(
     )
     const alreadyPresent = controls.journal === "unchanged_only" ? 2 : 0
     return {
-      uuid: jobId,
+      uuid: controls.jobId,
       space_uuid: spaceId,
       target_agent_uuid: agentUuid,
       target_agent_product: agent,
@@ -310,7 +311,7 @@ async function fixture(
   function report(): ImportReport {
     const detail = job()
     return {
-      job_uuid: jobId,
+      job_uuid: controls.jobId,
       space_uuid: spaceId,
       target_agent_uuid: agentUuid,
       source_type: "langfuse",
@@ -426,8 +427,9 @@ async function fixture(
         : "manual"
       return ok(route, job())
     }
-    if (method === "GET" && endpoint === `/${jobId}`) return ok(route, job())
-    const subpath = endpoint.replace(`/${jobId}/`, "")
+    if (method === "GET" && endpoint === `/${controls.jobId}`)
+      return ok(route, job())
+    const subpath = endpoint.replace(`/${controls.jobId}/`, "")
     if (method === "GET" && subpath === "report") return ok(route, report())
     if (
       method === "GET" &&
@@ -435,7 +437,7 @@ async function fixture(
     ) {
       if (controls.journal === "expired")
         return error(route, 410, "telemetry_import_journal_expired", {
-          job_uuid: jobId,
+          job_uuid: controls.jobId,
           expired_at: expiredAt,
         })
       if (subpath === "imported-trace-ids") {
@@ -453,7 +455,7 @@ async function fixture(
       const more =
         controls.journal === "verified_available" && !lookup && !cursor
       return ok(route, {
-        job_uuid: jobId,
+        job_uuid: controls.jobId,
         space_uuid: spaceId,
         target_agent_uuid: agentUuid,
         status: controls.journal,

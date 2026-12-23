@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
-import { importJobProgress } from "../src/features/telemetry-import/jobProgress.ts"
+import {
+  importJobProgress,
+  reconcileImportJob,
+} from "../src/features/telemetry-import/jobProgress.ts"
+import { importErrorKeys } from "../src/features/telemetry-import/types.ts"
 import type {
   ImportJobDetail,
   ImportJobSummary,
@@ -10,7 +15,11 @@ import type {
 const core = nativeUiHarness({ "@/lib/schemas/space": {} }).load<
   typeof import("../src/lib/api")
 >("lib/api.ts")
-const { telemetryImportApi, parseTelemetryImportError } = nativeUiHarness({
+const {
+  telemetryImportApi,
+  parseTelemetryImportError,
+  normalizeTelemetryImportErrorKey,
+} = nativeUiHarness({
   "@/lib/api": core,
 }).load<typeof import("../src/features/telemetry-import/api")>(
   "features/telemetry-import/api.ts"
@@ -80,7 +89,7 @@ test("progress counts only backend failure outcomes and preserves missing or pru
     verified: 16,
     already_present: 17,
     accepted_unverified: 15,
-    failed: 10,
+    failed: 21,
   })
   assert.deepEqual(
     importJobProgress({
@@ -89,6 +98,72 @@ test("progress counts only backend failure outcomes and preserves missing or pru
     }),
     { ...importJobProgress(summary), failed: 0 }
   )
+})
+
+test("uncertain deliveries reconcile a completed job and its history counters", () => {
+  const summary = {
+    state: "running",
+    counters: { discovered: 13, verified: 10, failed: 0 },
+    gmt_modified: "2026-12-10T00:00:00Z",
+  } as ImportJobSummary
+  const detail = {
+    ...summary,
+    state: "completed_with_errors",
+    delivery_breakdown: { verified: 10, delivery_uncertain: 3 },
+    gmt_modified: "2026-12-11T00:00:00Z",
+  } as ImportJobDetail
+  const expected = {
+    discovered: 13,
+    verified: 10,
+    already_present: 0,
+    accepted_unverified: 0,
+    failed: 3,
+  }
+  const history = reconcileImportJob(summary, detail)
+  assert.equal(history.state, "completed_with_errors")
+  assert.deepEqual(importJobProgress(history), expected)
+  assert.deepEqual(importJobProgress(detail), expected)
+})
+
+test("worker codes and structured request errors share normalized, localized keys", () => {
+  const rawToKey = {
+    source_invalid_credentials: "source_credentials_invalid",
+    source_failed: "source_failed",
+    collector_endpoint_missing: "collector_endpoint_missing",
+    collector_auth_failed: "collector_auth_failed",
+    collector_ingest_token_failed: "collector_ingest_token_failed",
+    collector_write_rate_invalid: "collector_write_rate_invalid",
+    source_cursor_stalled: "source_cursor_stalled",
+    id_collision: "id_collision",
+    verification_limit_exceeded: "verification_limit_exceeded",
+    telemetry_import_worker_error: "telemetry_import_worker_error",
+    future_worker_error: "future_worker_error",
+  }
+  for (const [rawKey, key] of Object.entries(rawToKey)) {
+    assert.equal(normalizeTelemetryImportErrorKey(rawKey), key)
+    const parsed = parseTelemetryImportError({
+      data: { error_code: rawKey, blockers: [rawKey] },
+    })
+    assert.equal(parsed.key, key)
+    assert.deepEqual(parsed.blockers, [key])
+  }
+  assert.equal(normalizeTelemetryImportErrorKey("constructor"), "constructor")
+  assert.equal(
+    normalizeTelemetryImportErrorKey("Unstructured error"),
+    undefined
+  )
+  for (const locale of ["en-US", "zh-CN", "ja-JP"]) {
+    const { telemetryImport } = JSON.parse(
+      readFileSync(
+        new URL(`../src/i18n/locales/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+    for (const key of importErrorKeys) {
+      assert.ok(telemetryImport.issues[key], `${locale} missing ${key}`)
+    }
+    assert.match(telemetryImport.issues.unknownCode, /\{\{code\}\}/)
+  }
 })
 
 test("an empty delivery breakdown preserves the job's aggregate counters", () => {

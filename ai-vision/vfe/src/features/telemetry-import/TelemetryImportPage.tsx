@@ -217,13 +217,17 @@ function ImportWorkspace({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size={confirming ? "sm" : "icon-sm"}
               className="-ml-1.5"
               title={t("telemetryImport.flow.history")}
               aria-label={t("telemetryImport.flow.history")}
-              onClick={() => navigate("history")}
+              onClick={() => {
+                setCreated(undefined)
+                navigate("history")
+              }}
             >
-              <ArrowLeft />
+              <ArrowLeft aria-hidden="true" />
+              {confirming && t("telemetryImport.flow.history")}
             </Button>
           ) : (
             <Button variant="ghost" size="icon-sm" className="-ml-1.5" asChild>
@@ -283,7 +287,7 @@ function ImportWorkspace({
           </Popover>
         )}
       </header>
-      {job ? (
+      {job && (
         <>
           {confirming && <ImportSteps step={2} />}
           <TelemetryImportJobDetail
@@ -293,6 +297,7 @@ function ImportWorkspace({
             readiness={info}
             agentName={agentName}
             initialError={created?.id === job ? created.error : undefined}
+            onEditScope={confirming ? () => navigate("new") : undefined}
             renderResults={(data) => (
               <TelemetryImportResults
                 job={data}
@@ -309,42 +314,50 @@ function ImportWorkspace({
             )}
           />
         </>
-      ) : (
-        <Tabs
-          value={tab}
-          onValueChange={navigate}
-          activationMode="manual"
-          className="min-w-0 gap-5"
-        >
-          <TabsList variant="line" aria-label={t("telemetryImport.title")}>
-            <TabsTrigger value="new">
-              {t("telemetryImport.flow.new")}
-            </TabsTrigger>
-            <TabsTrigger value="history">
-              {t("telemetryImport.flow.history")}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent
-            forceMount
-            value="new"
-            className="min-w-0 data-[state=inactive]:hidden"
+      )}
+      {(!job || confirming) && (
+        <div hidden={confirming}>
+          <Tabs
+            value={confirming ? "new" : tab}
+            onValueChange={navigate}
+            activationMode="manual"
+            className="min-w-0 gap-5"
           >
-            <ImportSetup
-              spaceId={spaceId}
-              spaceName={spaceName}
-              onCreated={onCreated}
-            />
-          </TabsContent>
-          <TabsContent value="history" className="min-w-0">
-            <JobList
-              spaceId={spaceId}
-              page={page}
-              setPage={setPage}
-              open={(id) => navigate("history", id)}
-              agentName={agentName}
-            />
-          </TabsContent>
-        </Tabs>
+            <TabsList variant="line" aria-label={t("telemetryImport.title")}>
+              <TabsTrigger value="new">
+                {t("telemetryImport.flow.new")}
+              </TabsTrigger>
+              <TabsTrigger value="history">
+                {t("telemetryImport.flow.history")}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent
+              forceMount
+              value="new"
+              className="min-w-0 data-[state=inactive]:hidden"
+            >
+              {(tab === "new" || confirming) && (
+                <ImportSetup
+                  spaceId={spaceId}
+                  spaceName={spaceName}
+                  onCreated={onCreated}
+                />
+              )}
+            </TabsContent>
+            <TabsContent value="history" className="min-w-0">
+              <JobList
+                spaceId={spaceId}
+                page={page}
+                setPage={setPage}
+                open={(id) => {
+                  setCreated(undefined)
+                  navigate("history", id)
+                }}
+                agentName={agentName}
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
       )}
     </>
   )

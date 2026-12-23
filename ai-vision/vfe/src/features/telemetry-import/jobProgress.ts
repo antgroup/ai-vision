@@ -1,3 +1,4 @@
+import { nonSuccessDeliveryStates } from "./types.ts"
 import type { ImportJobDetail, ImportJobState, ImportJobSummary } from "./types"
 
 export const importRefreshInterval = 4000
@@ -7,20 +8,6 @@ export const liveImportStates = new Set<ImportJobState>([
   "pausing",
   "cancelling",
 ])
-
-// Match FAILED_OUTCOMES in the import service.
-const failedOutcomes = [
-  "source_failed",
-  "source_changed",
-  "rejected",
-  "partially_rejected",
-  "span_too_large",
-  "verification_limit_exceeded",
-  "id_collision",
-  "trace_without_observations",
-  "absent_after_write",
-  "verify_mismatch",
-] as const
 
 function deliveryProgress(job: ImportJobDetail) {
   const delivery = job.journal_pruned_at ? undefined : job.delivery_breakdown
@@ -33,7 +20,7 @@ function deliveryProgress(job: ImportJobDetail) {
       verified: delivery.verified ?? 0,
       already_present: delivery.already_present ?? 0,
       accepted_unverified: delivery.accepted_unverified ?? 0,
-      failed: failedOutcomes.reduce(
+      failed: nonSuccessDeliveryStates.reduce(
         (sum, state) => sum + (delivery[state] ?? 0),
         0
       ),

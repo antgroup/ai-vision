@@ -114,6 +114,32 @@ class ImportReportAPITests(TestCase):
         for suffix in ENDPOINTS:
             self.assertEqual(self.client.get(self.base + suffix).status_code, 403)
 
+    def test_finished_job_history_includes_uncertain_deliveries(self):
+        self.job.state = "completed_with_errors"
+        self.job.counters = {"discovered": 13, "verified": 10, "failed": 0}
+        self.job.report_summary = {
+            "delivery_breakdown": {"verified": 10, "delivery_uncertain": 3}
+        }
+        self.job.save(update_fields=["state", "counters", "report_summary"])
+        list_url = self.base.removesuffix(f"/{self.job.uuid}/")
+        history = self.client.get(list_url)
+        self.assertEqual(history.status_code, 200)
+        expected = {
+            "discovered": 13,
+            "verified": 10,
+            "already_present": 0,
+            "accepted_unverified": 0,
+            "failed": 3,
+        }
+        self.assertEqual(history.json()["data"]["items"][0]["counters"], expected)
+
+        self.job.state = "closed"
+        self.job.journal_pruned_at = timezone.now()
+        self.job.save(update_fields=["state", "journal_pruned_at"])
+        detail = self.client.get(self.base.rstrip("/"))
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["data"]["counters"], expected)
+
     def test_first_verified_page_and_exact_session_while_running(self):
         url = self.base + "verified-traces"
         namespace = SourceNamespace.from_dict(self.job.source_namespace)

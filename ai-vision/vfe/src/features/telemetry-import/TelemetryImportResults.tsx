@@ -57,11 +57,15 @@ function LiveMetrics({
   const active = !terminalStates.has(job.state)
   const estimate = preflight.estimate
   const estimatedTraces = estimate?.estimated_traces ?? 0
-  const remaining =
-    Math.max(estimatedTraces, discovered ?? 0) -
-    (verified ?? 0) -
-    (unchanged ?? 0) -
-    (failed ?? 0)
+  const remaining = active
+    ? Math.max(
+        0,
+        Math.max(estimatedTraces, discovered ?? 0) -
+          (verified ?? 0) -
+          (unchanged ?? 0) -
+          (failed ?? 0)
+      )
+    : 0
   const estimateSeconds =
     estimate && estimatedTraces > 0 && remaining > 0
       ? Math.ceil(

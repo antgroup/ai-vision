@@ -74,6 +74,10 @@ _AUDIT_EXPORT_STATES = frozenset({"verified", "already_present"})
 PERSISTED_PRE_DISPATCH_STATES = frozenset({"discovered", "pending_dispatch"})
 
 
+def count_non_success_deliveries(counts: Mapping[str, int]) -> int:
+    return sum(counts.get(state, 0) for state in _NON_SUCCESS_DELIVERY_STATES)
+
+
 def normalize_persisted_delivery_state(raw_state: str) -> str:
     """Normalize persisted pre-dispatch aliases at the `JournalStore` boundary.
 
@@ -453,9 +457,7 @@ def list_verified_traces(
         + counts.get("accepted_unverified", 0)
         + sum(counts.get(alias, 0) for alias in PERSISTED_PRE_DISPATCH_STATES)
     )
-    non_success_count = sum(
-        counts.get(state, 0) for state in _NON_SUCCESS_DELIVERY_STATES
-    )
+    non_success_count = count_non_success_deliveries(counts)
 
     if verified_count > 0:
         status = "verified_available"
@@ -635,9 +637,7 @@ def build_compact_report(
             stage_bucket["retries"] += entry.retries
             stage_bucket["backoff_events"] += entry.backoff_events
 
-    non_success_total = sum(
-        delivery_counts.get(state, 0) for state in _NON_SUCCESS_DELIVERY_STATES
-    )
+    non_success_total = count_non_success_deliveries(delivery_counts)
     non_success_payload: dict[str, dict[str, Any]] = {}
     any_truncated = False
     for category in _NON_SUCCESS_DELIVERY_STATES:

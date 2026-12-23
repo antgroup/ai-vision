@@ -8,7 +8,11 @@ import { act, createElement, type ComponentType, type ReactNode } from "react"
 import { JSDOM } from "jsdom"
 import ts from "typescript"
 
-import { presetWindowRange } from "../src/features/telemetry-import/windowRange.ts"
+import {
+  localDateTime,
+  presetWindowRange,
+} from "../src/features/telemetry-import/windowRange.ts"
+import { deriveMappedSessionId } from "../src/features/telemetry-import/sessionMapping.ts"
 import type {
   ImportJobDetail,
   ImportJobState,
@@ -203,6 +207,7 @@ async function fixture({
     body: Record<string, unknown> | undefined
   }[] = []
   const observed = {
+    jobId,
     state,
     blocked,
     staleOnStart,
@@ -211,6 +216,7 @@ async function fixture({
     detail: {} as Partial<ImportJobDetail>,
     listSnapshot: undefined as ImportJobSummary | undefined,
     sessionMatch: false,
+    sessionFilter: mappedSession,
   }
   const space = {
     id: "space-a",
@@ -237,6 +243,7 @@ async function fixture({
       : {}
   const job = () => ({
     ...seed,
+    uuid: observed.jobId,
     state: observed.state,
     preflight_result: preflight,
     counters: { discovered: 17, write_backoffs: 1, readback_backoffs: 2 },
@@ -258,11 +265,12 @@ async function fixture({
         error_code: "telemetry_import_journal_expired",
         message:
           "Telemetry import trace journal expired 30 days after job close",
-        data: { job_uuid: jobId, expired_at: expiredAt },
+        data: { job_uuid: observed.jobId, expired_at: expiredAt },
       },
       { status: 410 }
     )
   setGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    const { jobId } = observed
     const method = options.method ?? "GET"
     const body =
       typeof options.body === "string" ? JSON.parse(options.body) : undefined
@@ -320,7 +328,11 @@ async function fixture({
       delete summary.delivery_breakdown
       return ok({ items: [observed.listSnapshot ?? summary], total: 1 })
     }
-    if (url === base && method === "POST") return ok(job())
+    if (url === base && method === "POST") {
+      observed.state = "draft"
+      preflight = {}
+      return ok(job())
+    }
     if (url === `${base}/${jobId}`) return ok(job())
     if (url.startsWith(`${base}/${jobId}/verified-traces`)) {
       if (observed.traceStatus === "expired") return expired()
@@ -350,8 +362,14 @@ async function fixture({
           available &&
           filtered &&
           observed.sessionMatch &&
-          query.get("mapped_session_id") === mappedSession
-            ? [{ ...verifiedRow, mapped_trace_id: traceB }]
+          query.get("mapped_session_id") === observed.sessionFilter
+            ? [
+                {
+                  ...verifiedRow,
+                  mapped_trace_id: traceB,
+                  mapped_session_id: observed.sessionFilter,
+                },
+              ]
             : available && !filtered
               ? secondPage
                 ? [
@@ -767,6 +785,155 @@ test("a circuit-breaker pause shows six failures in both summaries and preserves
 
   await ui.click("flow.history")
   assert.deepEqual(historyCounts(), ["1", "6"])
+})
+
+test("uncertain deliveries are counted in remaining work, completion, and history", async (context) => {
+  const ui = await fixture({
+    state: "running",
+    traceStatus: "verified_available",
+  })
+  context.after(ui.close)
+  ui.observed.detail = {
+    counters: { discovered: 13, verified: 10, failed: 0 },
+    delivery_breakdown: { verified: 10, delivery_uncertain: 3 },
+    preflight_result: {
+      passed: true,
+      checked_at: finish,
+      blocking_errors: [],
+      warnings: [],
+      memory_headroom: memory,
+      estimate: {
+        estimated_traces: 13,
+        estimated_duration_seconds: 13,
+        estimated_raw_bytes: 0,
+        media_references_detected: false,
+      },
+    },
+  }
+  await ui.click("flow.history")
+  await ui.openJob()
+  assert.doesNotMatch(ui.text(), /telemetryImport\.results\.remaining/)
+
+  ui.observed.state = "completed_with_errors"
+  await ui.click("jobs.refresh")
+  await ui.flushUntil(() => !!ui.button("actions.retry-failed"))
+  for (const [key, value] of Object.entries({
+    "results.discovered": "13",
+    "flow.verified": "10",
+    "results.delivery.already_present": "0",
+    "results.waiting": "0",
+    "flow.failed": "3",
+  })) {
+    assert.equal(metricValue(document, key), value)
+  }
+  assert.ok(
+    ui.translations.some(
+      ([key, args]) =>
+        key === "telemetryImport.jobs.counts" &&
+        args?.found === "13" &&
+        args?.verified === "10" &&
+        args?.unchanged === "0" &&
+        args?.failed === "3"
+    )
+  )
+  assert.doesNotMatch(ui.text(), /telemetryImport\.results\.remaining/)
+  assert.equal(ui.button("actions.retry-failed")?.disabled, false)
+  await ui.click("flow.history")
+  assert.deepEqual(
+    [...document.querySelectorAll("tbody td")]
+      .slice(2, 4)
+      .map((cell) => cell.textContent),
+    ["10", "3"]
+  )
+})
+
+test("persisted errors render localized feedback and unknown machine codes remain visible", async (context) => {
+  const ui = await fixture({ path: jobRoute, state: "failed" })
+  context.after(ui.close)
+  const codes = [
+    ["source_invalid_credentials", "source_credentials_invalid"],
+    ["source_failed", "source_failed"],
+    ["collector_endpoint_missing", "collector_endpoint_missing"],
+    ["collector_auth_failed", "collector_auth_failed"],
+    ["collector_ingest_token_failed", "collector_ingest_token_failed"],
+    ["collector_write_rate_invalid", "collector_write_rate_invalid"],
+    ["source_cursor_stalled", "source_cursor_stalled"],
+    ["id_collision", "id_collision"],
+    ["verification_limit_exceeded", "verification_limit_exceeded"],
+    ["telemetry_import_worker_error", "telemetry_import_worker_error"],
+    ["future_worker_error", "unknownCode"],
+  ]
+  await ui.flushUntil(
+    () => !!ui.button("jobs.refresh") && !ui.button("jobs.refresh")?.disabled
+  )
+  for (const [rawCode, key] of codes) {
+    ui.observed.detail.last_error_code = rawCode
+    await ui.click("jobs.refresh")
+    await ui.flushUntil(() =>
+      ui.text().includes(`telemetryImport.issues.${key}`)
+    )
+  }
+  assert.ok(
+    ui.translations.some(
+      ([key, args]) =>
+        key === "telemetryImport.issues.unknownCode" &&
+        args?.code === "future_worker_error"
+    )
+  )
+  assert.doesNotMatch(ui.text(), /telemetryImport\.requestFailed/)
+})
+
+test("Session Enter submits exact input and allows Shift+Enter, composition, and CRLF paste", async (context) => {
+  const ui = await fixture({
+    path: jobRoute,
+    state: "completed",
+    traceStatus: "verified_available",
+  })
+  context.after(ui.close)
+  ui.observed.sessionMatch = true
+  const lookups = () =>
+    ui.requests.flatMap(({ url }) => {
+      const mapped = new URL(url, window.location.href).searchParams.get(
+        "mapped_session_id"
+      )
+      return mapped ? [mapped] : []
+    })
+  await ui.flushUntil(() => !!document.querySelector("textarea"))
+  const input = document.querySelector("textarea")!
+  const pressEnter = async (options: KeyboardEventInit = {}) => {
+    const event = new window.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    })
+    await act(async () => input.dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  const singleLine = "  Session-A\t "
+  await ui.sessionId(singleLine)
+  assert.equal(await pressEnter({ isComposing: true }), false)
+  assert.equal(await pressEnter({ shiftKey: true }), false)
+  assert.deepEqual(lookups(), [])
+  assert.equal(await pressEnter(), true)
+  await ui.flushUntil(() => ui.text().includes(traceB))
+  assert.deepEqual(lookups(), [mappedSession])
+  assert.equal(input.value, singleLine)
+
+  const pasted = "First\r\nSecond"
+  const mapped = await deriveMappedSessionId(namespace, pasted)
+  ui.observed.sessionFilter = mapped
+  input.select()
+  const paste = new window.Event("paste", { bubbles: true, cancelable: true })
+  Object.defineProperty(paste, "clipboardData", {
+    value: { getData: () => pasted },
+  })
+  await act(async () => input.dispatchEvent(paste))
+  assert.equal(paste.defaultPrevented, true)
+  assert.equal(input.value, "First\nSecond")
+  assert.equal(await pressEnter(), true)
+  await ui.flushUntil(() => lookups().includes(mapped))
+  assert.deepEqual(lookups(), [mappedSession, mapped])
 })
 
 test("active Session filters poll, refetch on repeat submission, and refresh with the job", async (context) => {
@@ -1316,6 +1483,92 @@ test("target lookup is on demand and draft creation automatically checks then re
   await ui.click("actions.check")
   assert.match(ui.text(), /telemetryImport\.preflight\.estimatedTraces/)
   assert.ok(ui.button("actions.start"))
+})
+
+test("editing a blocked draft preserves the wizard and starts a new draft with revised scope and rate", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+  assert.deepEqual(ui.requests, [])
+  const field = (id: string) =>
+    document.querySelector<HTMLInputElement>(`#${id}`)?.value
+  const currentStep = () =>
+    [...document.querySelectorAll('[aria-current="step"]')].find(
+      (item) => !item.closest("[hidden]")
+    )?.textContent
+  await ui.click("flow.checkEnv")
+  await ui.click("flow.manual")
+  await ui.input("import-langfuse-host", "https://history.example")
+  await ui.input("import-langfuse-public", "test-public")
+  await ui.input("import-langfuse-secret", "test-secret")
+  await ui.input("import-langfuse-rate", "4.5")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  const from = field("import-from")!
+  const to = field("import-to")!
+  const shortened = localDateTime((Date.parse(from) + Date.parse(to)) / 2)
+  await ui.click("target.createCheck")
+  assert.match(currentStep() ?? "", /flow\.review/)
+  assert.match(
+    ui.text(),
+    /telemetryImport\.issues\.history_origin_after_window_start/
+  )
+  assert.equal(ui.button("actions.start"), undefined)
+
+  await ui.click("flow.editScope")
+  assert.match(currentStep() ?? "", /flow\.scope/)
+  assert.match(
+    document.getElementById("import-agent")?.textContent ?? "",
+    /Native Agent/
+  )
+  assert.equal(
+    document.querySelector('[title="History project"]')?.textContent,
+    "History project"
+  )
+  assert.equal(field("import-from"), from)
+  assert.equal(field("import-to"), to)
+  assert.equal(ui.button("flow.days")?.getAttribute("aria-pressed"), "true")
+
+  await ui.click("flow.back")
+  assert.match(currentStep() ?? "", /flow\.connect/)
+  assert.equal(field("import-langfuse-host"), "https://history.example")
+  assert.equal(field("import-langfuse-public"), "test-public")
+  assert.equal(field("import-langfuse-secret"), "test-secret")
+  assert.equal(field("import-langfuse-rate"), "4.5")
+  assert.equal(ui.button("flow.manual")?.getAttribute("aria-selected"), "true")
+  assert.ok(ui.button("flow.retest"))
+  await ui.input("import-langfuse-rate", "1.5")
+  await ui.click("flow.next")
+  assert.equal(field("import-from"), from)
+  await ui.input("import-from", shortened)
+
+  ui.observed.jobId = "revised-draft"
+  ui.observed.blocked = false
+  await ui.click("target.createCheck")
+  await ui.click("actions.start")
+  assert.match(ui.text(), /telemetryImport\.status\.queued/)
+  assert.equal(field("import-langfuse-secret"), undefined)
+  const creates = ui.requests.filter(
+    ({ method, url }) => method === "POST" && url === base
+  )
+  assert.equal(creates.length, 2)
+  assert.equal(creates[0].body?.rate_limit_rps, 4.5)
+  assert.deepEqual(creates[1].body, {
+    ...creates[0].body,
+    window_from: new Date(shortened).toISOString(),
+    rate_limit_rps: 1.5,
+  })
+  for (const suffix of ["readiness", "test-connection"])
+    assert.equal(
+      ui.requests.filter(({ url }) => url.endsWith(`/${suffix}`)).length,
+      1
+    )
+  assert.ok(
+    ui.requests.some(({ url }) => url === `${base}/revised-draft/start`)
+  )
+  await ui.click("flow.new")
+  assert.ok(ui.button("flow.checkEnv"))
 })
 
 test("start conflict prompts for Check and lifecycle consequences are confirmed explicitly", async (context) => {

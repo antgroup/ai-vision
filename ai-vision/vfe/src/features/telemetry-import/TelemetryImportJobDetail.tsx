@@ -332,6 +332,7 @@ export function TelemetryImportJobDetail({
   readiness,
   agentName,
   initialError,
+  onEditScope,
   renderResults,
 }: {
   spaceId: string
@@ -339,6 +340,7 @@ export function TelemetryImportJobDetail({
   readiness?: ImportReadiness
   agentName: (uuid: string) => string
   initialError?: unknown
+  onEditScope?: () => void
   renderResults?: (job: ImportJobDetail) => ReactNode
 }) {
   const { t, i18n } = useTranslation()
@@ -516,6 +518,17 @@ export function TelemetryImportJobDetail({
           : "ms-auto flex flex-wrap items-center justify-end gap-1.5"
       }
     >
+      {actionableDraft && onEditScope && (
+        <Button
+          type="button"
+          variant="outline"
+          className="me-auto"
+          disabled={!!operation}
+          onClick={onEditScope}
+        >
+          {t("telemetryImport.flow.editScope")}
+        </Button>
+      )}
       {canCancel && (
         <ConfirmJobAction
           action="cancel"

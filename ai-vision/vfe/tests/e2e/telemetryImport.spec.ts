@@ -541,6 +541,110 @@ test("connects a saved or manual source, checks a closed window, and controls th
   expect(unexpected).toEqual([])
 })
 
+test("editing a blocked review preserves manual connection and scope through a successful replacement draft", async ({
+  page,
+}) => {
+  const { controls, imports, native, unexpected } = await fixture(page, {
+    saved: false,
+  })
+  const projectName = () => page.locator(`[title="${project}"]`)
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  expect(imports).toEqual([])
+  expect(native).toEqual([])
+  await importButton(page, "flow.checkEnv").click()
+  await importTab(page, "flow.manual").click()
+  await field("connect.host").fill(host)
+  await field("connect.publicKey").fill("fixture-public")
+  await field("connect.secretKey").fill("fixture-secret")
+  await importSummary(page, "connect.advanced").click()
+  await field("connect.rate").fill("4.5")
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  const agent = page.getByRole("combobox", {
+    name: t("target.agent"),
+    exact: true,
+  })
+  await agent.click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  const preset = page.getByRole("button", {
+    name: t("flow.days").replace("{{count}}", "7"),
+    exact: true,
+  })
+  await preset.click()
+  const originalFrom = await field("target.from").inputValue()
+  const originalTo = await field("target.to").inputValue()
+  const shortened = new Date(Date.parse(`${originalFrom}Z`) + 86_400_000)
+    .toISOString()
+    .slice(0, 16)
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expect(
+    page.getByText(t("issues.history_origin_after_window_start"), {
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(
+    page.getByText(t("issues.memory_pressure"), { exact: true })
+  ).toBeVisible()
+  await expect(importButton(page, "actions.start")).toHaveCount(0)
+  await capture(page, "blocked-review-edit-scope")
+
+  await importButton(page, "flow.editScope").click()
+  await expect(projectName()).toBeVisible()
+  await expect(agent).toHaveText("Codex")
+  await expect(field("target.from")).toHaveValue(originalFrom)
+  await expect(field("target.to")).toHaveValue(originalTo)
+  await expect(preset).toHaveAttribute("aria-pressed", "true")
+  await capture(page, "restored-import-scope")
+
+  await importButton(page, "flow.back").click()
+  await expect(importTab(page, "flow.manual")).toHaveAttribute(
+    "aria-selected",
+    "true"
+  )
+  await expect(field("connect.host")).toHaveValue(host)
+  await expect(field("connect.publicKey")).toHaveValue("fixture-public")
+  await expect(field("connect.secretKey")).toHaveValue("fixture-secret")
+  await expect(field("connect.rate")).toHaveValue("4.5")
+  await expect(importSummary(page, "connect.connected")).toBeVisible()
+  await field("connect.rate").fill("1.5")
+  await importButton(page, "flow.next").click()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+  await field("target.from").fill(shortened)
+
+  controls.jobId = "revised-draft"
+  controls.blocked = false
+  await importButton(page, "target.createCheck").click()
+  await importButton(page, "actions.start").click()
+  await expect(
+    page.getByText(t("status.queued"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(field("connect.secretKey")).toHaveCount(0)
+  const creates = imports.filter(
+    ({ method, url }) => method === "POST" && url.pathname === importApi
+  )
+  expect(creates).toHaveLength(2)
+  expect(creates[0].body).toMatchObject({ rate_limit_rps: 4.5 })
+  expect(creates[1].body).toEqual({
+    ...(creates[0].body as Record<string, unknown>),
+    window_from: new Date(`${shortened}Z`).toISOString(),
+    rate_limit_rps: 1.5,
+  })
+  for (const suffix of ["readiness", "test-connection"])
+    expect(
+      imports.filter(({ url }) => url.pathname.endsWith(`/${suffix}`))
+    ).toHaveLength(1)
+  expect(
+    imports.some(
+      ({ url }) => url.pathname === `${importApi}/revised-draft/start`
+    )
+  ).toBe(true)
+  expect(unexpected).toEqual([])
+  await importButton(page, "flow.new").click()
+  await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+})
+
 function importRow(page: Page, id: string) {
   return page
     .getByRole("listitem")
@@ -882,6 +986,129 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
     await expect(row.getByRole("cell").nth(3)).toHaveText("6")
   })
 }
+
+test("uncertain deliveries reconcile remaining work, completion, history, and retry", async ({
+  page,
+}) => {
+  const { controls, job, imports } = await fixture(page, {
+    state: "running",
+    journal: "verified_available",
+  })
+  const { preflight_result: preflight } = job()
+  controls.detail = {
+    counters: { discovered: 13, verified: 10, failed: 0 },
+    delivery_breakdown: { verified: 10, delivery_uncertain: 3 },
+    preflight_result: {
+      ...preflight,
+      estimate: {
+        estimated_traces: 13,
+        estimated_duration_seconds: 13,
+        estimated_raw_bytes: 0,
+        media_references_detected: false,
+      },
+    },
+  }
+  await page.goto(wizard)
+  await importTab(page, "flow.history").click()
+  const row = page.getByRole("row").filter({ has: inspectJob(page) })
+  await inspectJob(page).click()
+  await expect(
+    page.getByText(t("results.stageProgress"), { exact: false }).first()
+  ).toBeVisible()
+  await expect(
+    page.getByText(t("results.remaining"), { exact: false })
+  ).toHaveCount(0)
+
+  controls.state = "completed_with_errors"
+  await importButton(page, "jobs.refresh").click()
+  for (const [key, value] of Object.entries({
+    "results.discovered": "13",
+    "flow.verified": "10",
+    "results.delivery.already_present": "0",
+    "results.waiting": "0",
+    "flow.failed": "3",
+  }))
+    await expectMetric(page, t(key), value)
+  await importSummary(page, "jobs.information").click()
+  const counts = t("jobs.counts")
+    .replace("{{found}}", "13")
+    .replace("{{verified}}", "10")
+    .replace("{{unchanged}}", "0")
+    .replace("{{failed}}", "3")
+  await expect(page.getByText(counts, { exact: true })).toBeVisible()
+  await expect(
+    page.getByText(t("results.remaining"), { exact: false })
+  ).toHaveCount(0)
+  await expect(importButton(page, "actions.retry-failed")).toBeEnabled()
+  await capture(page, "completed-uncertain-deliveries")
+
+  await importButton(page, "flow.history").click()
+  await expect(row.getByRole("cell").nth(2)).toHaveText("10")
+  await expect(row.getByRole("cell").nth(3)).toHaveText("3")
+  await inspectJob(page).click()
+  await importButton(page, "actions.retry-failed").click()
+  await expect(
+    page.getByText(t("status.queued"), { exact: true }).first()
+  ).toBeVisible()
+  expect(
+    imports.some(({ url }) => url.pathname.endsWith("/retry-failed"))
+  ).toBe(true)
+})
+
+test("Session Enter submits exact input and Shift+Enter and pasted CRLF preserve multiline IDs", async ({
+  page,
+}) => {
+  const { controls, imports } = await fixture(page, {
+    state: "completed",
+    journal: "verified_available",
+  })
+  const input = page.getByRole("textbox", { name: t("traces.originalSession") })
+  const lookups = () =>
+    imports.flatMap(({ url }) => {
+      const mapped = url.searchParams.get("mapped_session_id")
+      return mapped ? [mapped] : []
+    })
+  await page.goto(jobPath)
+  await input.fill(rawSession)
+  await input.press("Enter")
+  await expect(importRow(page, instantId)).toHaveCount(0)
+  await expect(importRow(page, failingId)).toBeVisible()
+  await expect(input).toHaveValue(rawSession)
+  expect(lookups()).toEqual([mappedSession])
+
+  await input.press("End")
+  await input.press("Shift+Enter")
+  await expect(input).toHaveValue(`${rawSession}\n`)
+  expect(lookups()).toHaveLength(1)
+  await input.pressSequentially("second")
+  const multiline = `${rawSession}\nsecond`
+  controls.sessionFilter = await deriveMappedSessionId(namespace, multiline)
+  await input.press("Enter")
+  await expect.poll(lookups).toEqual([mappedSession, controls.sessionFilter])
+  await expect(importRow(page, failingId)).toBeVisible()
+
+  const pasted = `${rawSession}\r\nsecond`
+  const crlf = await deriveMappedSessionId(namespace, pasted)
+  const lf = controls.sessionFilter
+  expect(crlf).not.toBe(lf)
+  controls.sessionFilter = crlf
+  await input.evaluate((element: HTMLTextAreaElement, value) => {
+    element.select()
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", value)
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }, pasted)
+  await expect(input).toHaveValue(multiline)
+  await input.press("Enter")
+  await expect.poll(lookups).toEqual([mappedSession, lf, crlf])
+  await expect(importRow(page, failingId)).toBeVisible()
+})
 
 test("a running Session filter picks up later verified batches by poll, repeat submit and job refresh", async ({
   page,

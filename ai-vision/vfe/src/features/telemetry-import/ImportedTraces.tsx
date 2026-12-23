@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ClipboardEvent,
-  type FormEvent,
-} from "react"
+import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react"
 import {
   useQuery,
   useQueryClient,
@@ -328,8 +321,7 @@ export function ImportedTraces({
   const available = hasVerified && !expired && !initialBoundsUnavailable
   const number = new Intl.NumberFormat(i18n.language)
 
-  const handleSearch = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const handleSearch = async () => {
     if (!rawSessionId || mapping) return
     const attempt = ++searchAttempt.current
     setMapping(true)
@@ -423,7 +415,10 @@ export function ImportedTraces({
         <div id={panelId} className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <form
-              onSubmit={(event) => void handleSearch(event)}
+              onSubmit={(event) => {
+                event.preventDefault()
+                void handleSearch()
+              }}
               className="flex min-w-0 grow basis-72 items-start gap-2 sm:max-w-md"
             >
               <div className="group relative min-w-0 flex-1">
@@ -444,6 +439,16 @@ export function ImportedTraces({
                   className="max-h-24 min-h-8 min-w-0 rounded-xl py-1.5 pr-8 pl-9 text-sm leading-[18px] wrap-anywhere"
                   aria-describedby={`${panelId}-session-help`}
                   onPaste={preservePaste}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault()
+                      void handleSearch()
+                    }
+                  }}
                   onChange={(event) => setRawSessionId(event.target.value)}
                 />
                 {(rawSessionId || mappedSessionId) && (

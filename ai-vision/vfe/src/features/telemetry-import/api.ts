@@ -40,6 +40,11 @@ const aliases: Record<string, string> = {
   unsupported_api_generation: "source_api_generation_unsupported",
 }
 
+export function normalizeTelemetryImportErrorKey(rawKey: unknown) {
+  const key = identifier(rawKey)
+  return key && (Object.hasOwn(aliases, key) ? aliases[key] : key)
+}
+
 export function parseTelemetryImportError(error: unknown) {
   const body = record(error)
   const data = record(body.data)
@@ -53,7 +58,7 @@ export function parseTelemetryImportError(error: unknown) {
     identifier(body.errorCode) ??
     identifier(body.code) ??
     (body.code === 429 || status === 429 ? "throttled" : undefined)
-  const key = rawKey && (aliases[rawKey] ?? rawKey)
+  const key = normalizeTelemetryImportErrorKey(rawKey)
   const blockers =
     data.blocking_errors ??
     data.blockers ??
@@ -78,7 +83,7 @@ export function parseTelemetryImportError(error: unknown) {
     ...(expiredAt ? { expiredAt } : {}),
     blockers: Array.isArray(blockers)
       ? blockers
-          .map(identifier)
+          .map(normalizeTelemetryImportErrorKey)
           .filter((blocker): blocker is string => blocker !== undefined)
       : [],
     message,

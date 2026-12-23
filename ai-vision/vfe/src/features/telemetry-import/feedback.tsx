@@ -1,7 +1,10 @@
 import { useTranslation } from "react-i18next"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { TriangleAlert } from "lucide-react"
-import { parseTelemetryImportError } from "./api"
+import {
+  normalizeTelemetryImportErrorKey,
+  parseTelemetryImportError,
+} from "./api"
 import { importErrorKeys, importWarningKeys } from "./types"
 
 export function ImportIssues({
@@ -13,22 +16,25 @@ export function ImportIssues({
 }) {
   const { t } = useTranslation()
   if (!keys.length) return null
+  const normalized = [...new Set(keys.map(normalizeTelemetryImportErrorKey))]
   return (
     <Alert variant={kind === "blocking" ? "destructive" : "default"}>
       <TriangleAlert aria-hidden="true" />
       <AlertTitle>{t(`telemetryImport.${kind}`)}</AlertTitle>
       <AlertDescription>
         <ul className="list-disc space-y-1 ps-4">
-          {keys.map((key) => {
+          {normalized.map((key) => {
             const known =
               kind === "blocking"
                 ? importErrorKeys.some((value) => value === key)
                 : importWarningKeys.some((value) => value === key)
             return (
-              <li key={key}>
+              <li key={key ?? ""}>
                 {known
                   ? t(`telemetryImport.issues.${key}`)
-                  : t("telemetryImport.requestFailed")}
+                  : key
+                    ? t("telemetryImport.issues.unknownCode", { code: key })
+                    : t("telemetryImport.requestFailed")}
               </li>
             )
           })}
@@ -43,10 +49,5 @@ export function ImportRequestError({ error }: { error: unknown }) {
   const keys = [
     ...new Set([...(parsed.key ? [parsed.key] : []), ...parsed.blockers]),
   ]
-  return (
-    <ImportIssues
-      kind="blocking"
-      keys={keys.length ? keys : ["request_failed"]}
-    />
-  )
+  return <ImportIssues kind="blocking" keys={keys.length ? keys : [""]} />
 }
