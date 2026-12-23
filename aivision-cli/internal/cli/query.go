@@ -529,9 +529,20 @@ func querySpanList(args []string) error {
 	fs := flag.NewFlagSet("query span list", flag.ContinueOnError)
 	c := registerCommon(fs)
 	c.noTime = true
+	// A later valid format must not hide an earlier flag consumed as a
+	// format value, leaving its argument in the list of span IDs.
+	var formats varFlags
+	fs.Lookup("format").Value = &formats
+	fs.Lookup("output").Value = &formats
 	flags, pos := splitInterspersedFlags(fs, args)
 	if err := fs.Parse(flags); err != nil {
 		return err
+	}
+	for _, format := range formats {
+		if !strings.EqualFold(format, "table") && !strings.EqualFold(format, "json") {
+			return fmt.Errorf("query span list: --format and --output require table or json")
+		}
+		c.format = format
 	}
 	if len(pos) < 1 {
 		return fmt.Errorf("usage: aiv query span list <trace-id> [span-id...] [flags]")
@@ -541,12 +552,16 @@ func querySpanList(args []string) error {
 	if len(spanIDs) == 0 {
 		return fmt.Errorf("query span list: the spans endpoint is batch-by-id; pass at least one <span-id> (or use: query trace get %s)", traceID)
 	}
-	cl, err := c.client()
-	if err != nil {
+	body := make(map[string]any)
+	if err := applyParams(body, c.params); err != nil {
 		return err
 	}
-	body := map[string]any{"spanIds": spanIDs}
-	if err := applyParams(body, c.params); err != nil {
+	if _, exists := body["spanIds"]; exists {
+		return fmt.Errorf("query span list: pass span IDs as arguments, not via --param spanIds")
+	}
+	body["spanIds"] = spanIDs
+	cl, err := c.client()
+	if err != nil {
 		return err
 	}
 	data, err := cl.Post(context.Background(), cl.AgentURL("trace/"+url.PathEscape(traceID)+"/spans"), body)
