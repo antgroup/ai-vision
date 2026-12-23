@@ -415,6 +415,7 @@ export function TelemetryImportJobDetail({
     try {
       await queryClient.cancelQueries({ queryKey: jobKey, exact: true })
       const updated = await jobActions[action](spaceId, jobUuid)
+      await queryClient.cancelQueries({ queryKey: jobKey, exact: true })
       queryClient.setQueryData(jobKey, updated)
       if (action === "check") setNeedsCheck(false)
       void queryClient.invalidateQueries({

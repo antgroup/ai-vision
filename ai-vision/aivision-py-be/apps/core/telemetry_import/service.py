@@ -285,7 +285,8 @@ def create_job(space, user, payload):
         for key in ("api_generation", "scores_api_generation")
         if key in info
     }
-    with transaction.atomic():
+    lock = _sqlite_transition_lock if connection.vendor == "sqlite" else nullcontext()
+    with lock, transaction.atomic():
         require_space_permission(
             user=user,
             space_id=space.uuid,
@@ -318,6 +319,25 @@ def create_job(space, user, payload):
             rate_limit_rps=rate,
         )
         _audit(job, user, "create")
+        replace_job_uuid = payload.get("replace_job_uuid")
+        if replace_job_uuid and replace_job_uuid != job.uuid:
+            superseded = (
+                scoped_jobs(space, user)
+                .select_for_update()
+                .filter(uuid=replace_job_uuid, state__in=(State.DRAFT, State.READY))
+                .first()
+            )
+            if superseded is not None:
+                superseded.state = State.CANCELLED
+                superseded.finished_at = timezone.now()
+                superseded.credentials_ciphertext = ""
+                _save_job(
+                    superseded,
+                    "state",
+                    "finished_at",
+                    "credentials_ciphertext",
+                )
+                _audit(superseded, user, "cancel")
     return job
 
 
@@ -342,15 +362,25 @@ def _save_job(job, *fields):
 
 def check_job(space, user, job_uuid):
     require_enabled()
-    job = get_job(space, user, job_uuid)
-    _require_state(job, (State.DRAFT, State.READY))
+    lock = _sqlite_transition_lock if connection.vendor == "sqlite" else nullcontext()
+    with lock, transaction.atomic():
+        require_space_permission(
+            user=user,
+            space_id=space.uuid,
+            permission=TELEMETRY_HISTORY_IMPORT_MANAGE,
+        )
+        job = get_job(space, user, job_uuid, lock=True)
+        _require_state(job, (State.DRAFT, State.READY))
+        now = timezone.now()
+        TelemetryImportJob.objects.filter(pk=job.pk).update(gmt_modified=now)
+        job.gmt_modified = now
     try:
         result = run_preflight_checks(
             job, user, get_default_registry().get(job.source_type)
         )
     except CheckStaleError as exc:
         raise InvalidJobStateError("telemetry_import_changed_during_check") from exc
-    with transaction.atomic():
+    with lock, transaction.atomic():
         require_space_permission(
             user=user,
             space_id=space.uuid,

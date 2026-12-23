@@ -193,6 +193,13 @@ async function fixture(
     connectionError: undefined as { status: number; key: string } | undefined,
     sourceConnection:
       "space_datasource" as ImportJobDetail["credential_source"],
+    failCancelIds: new Set<string>(),
+    createdJobs: new Map<string, ImportJobDetail>(),
+    checkGate: null as Promise<void> | null,
+    checkResponseGate: null as Promise<void> | null,
+    actionGate: null as Promise<void> | null,
+    detailResponseGate: null as Promise<void> | null,
+    listResponseGate: null as Promise<void> | null,
   }
   const readiness = (): ImportReadiness => ({
     enabled: controls.enabled,
@@ -232,6 +239,17 @@ async function fixture(
       { uuid: agentUuid, name: "Codex", agent_product: agent, status: 1 },
     ],
   })
+  const activeImportStates = new Set<ImportJobState>([
+    "queued",
+    "running",
+    "pausing",
+    "cancelling",
+    "paused",
+  ])
+  const hasOtherActiveJob = (targetId: string) =>
+    [...controls.createdJobs.values()].some(
+      (item) => item.uuid !== targetId && activeImportStates.has(item.state)
+    )
   function job(): ImportJobDetail {
     const hasVerified =
       controls.journal === "verified_available" ||
@@ -240,6 +258,12 @@ async function fixture(
       controls.state
     )
     const alreadyPresent = controls.journal === "unchanged_only" ? 2 : 0
+    const blockingErrors = [
+      ...(controls.blocked ? ["history_origin_after_window_start"] : []),
+      ...(hasOtherActiveJob(controls.jobId)
+        ? ["space_import_already_active"]
+        : []),
+    ]
     return {
       uuid: controls.jobId,
       space_uuid: spaceId,
@@ -268,11 +292,11 @@ async function fixture(
       closed_at: controls.state === "closed" ? now : null,
       heartbeat_at: controls.state === "running" ? now : null,
       journal_pruned_at: null,
-      preflight_result: controls.blocked
+      preflight_result: blockingErrors.length
         ? {
             ...preflight,
             passed: false,
-            blocking_errors: ["history_origin_after_window_start"],
+            blocking_errors: blockingErrors,
             estimate: null,
           }
         : preflight,
@@ -384,7 +408,7 @@ async function fixture(
     ["close", { from: "completed_with_errors", to: "closed" }],
   ])
 
-  await page.route(/\/telemetry-imports(?:[/?]|$)/, (route) => {
+  await page.route(/\/telemetry-imports(?:[/?]|$)/, async (route) => {
     const request = route.request()
     const url = new URL(request.url())
     const method = request.method()
@@ -410,14 +434,36 @@ async function fixture(
           })
     }
     if (method === "GET" && endpoint === "") {
-      const summary: Partial<ImportJobDetail> = {
-        ...(controls.listSnapshot ?? job()),
+      const payload =
+        controls.createdJobs.size > 0 && !controls.listSnapshot
+          ? (() => {
+              const items = [...controls.createdJobs.values()]
+                .reverse()
+                .map((item) => {
+                  const summary: Partial<ImportJobDetail> = { ...item }
+                  delete summary.delivery_breakdown
+                  return summary
+                })
+              return { items, total: items.length }
+            })()
+          : (() => {
+              const summary: Partial<ImportJobDetail> = {
+                ...(controls.listSnapshot ?? job()),
+              }
+              delete summary.delivery_breakdown
+              return {
+                items: controls.saved ? [summary] : [],
+                total: Number(controls.saved),
+              }
+            })()
+      const gate = controls.listResponseGate
+      if (gate) {
+        controls.listResponseGate = null
+        await gate
+        await ok(route, payload).catch(() => undefined)
+        return
       }
-      delete summary.delivery_breakdown
-      return ok(route, {
-        items: controls.saved ? [summary] : [],
-        total: Number(controls.saved),
-      })
+      return ok(route, payload)
     }
     if (method === "POST" && endpoint === "") {
       controls.saved = true
@@ -425,10 +471,84 @@ async function fixture(
       controls.sourceConnection = body.use_space_datasource
         ? "space_datasource"
         : "manual"
-      return ok(route, job())
+      const created: ImportJobDetail = {
+        ...job(),
+        preflight_result: {},
+      }
+      const replaceId =
+        typeof body?.replace_job_uuid === "string"
+          ? body.replace_job_uuid
+          : undefined
+      if (replaceId && replaceId !== created.uuid) {
+        const previous = controls.createdJobs.get(replaceId)
+        if (
+          previous &&
+          (previous.state === "draft" || previous.state === "ready")
+        ) {
+          controls.createdJobs.set(replaceId, {
+            ...previous,
+            state: "cancelled",
+            finished_at: now,
+          })
+        }
+      }
+      controls.createdJobs.set(created.uuid, created)
+      return ok(route, created)
     }
-    if (method === "GET" && endpoint === `/${controls.jobId}`)
-      return ok(route, job())
+    if (method === "GET" && endpoint === `/${controls.jobId}`) {
+      const snapshot = job()
+      const gate = controls.detailResponseGate
+      if (gate) {
+        controls.detailResponseGate = null
+        await gate
+        await ok(route, snapshot).catch(() => undefined)
+        return
+      }
+      return ok(route, snapshot)
+    }
+    const detailMatch = method === "GET" ? endpoint.match(/^\/([^/]+)$/) : null
+    if (detailMatch) {
+      const existing = controls.createdJobs.get(
+        decodeURIComponent(detailMatch[1])
+      )
+      if (existing) return ok(route, existing)
+    }
+    const cancelMatch =
+      method === "POST" ? endpoint.match(/^\/([^/]+)\/cancel$/) : null
+    if (cancelMatch) {
+      const targetId = decodeURIComponent(cancelMatch[1])
+      if (controls.failCancelIds.has(targetId)) {
+        return error(route, 409, "invalid_job_state")
+      }
+      if (
+        targetId === controls.jobId &&
+        ["draft", "ready", "queued", "paused"].includes(controls.state)
+      ) {
+        const gate = controls.actionGate
+        if (gate) {
+          controls.actionGate = null
+          await gate
+        }
+        controls.state = "cancelled"
+        const cancelled = { ...job(), finished_at: now }
+        if (controls.createdJobs.has(targetId))
+          controls.createdJobs.set(targetId, cancelled)
+        return ok(route, cancelled)
+      }
+      const previous = controls.createdJobs.get(targetId)
+      if (
+        previous &&
+        ["draft", "ready", "queued", "paused"].includes(previous.state)
+      ) {
+        const cancelled: ImportJobDetail = {
+          ...previous,
+          state: "cancelled",
+          finished_at: now,
+        }
+        controls.createdJobs.set(targetId, cancelled)
+        return ok(route, cancelled)
+      }
+    }
     const subpath = endpoint.replace(`/${controls.jobId}/`, "")
     if (method === "GET" && subpath === "report") return ok(route, report())
     if (
@@ -476,13 +596,27 @@ async function fixture(
       } satisfies VerifiedTraces)
     }
     if (method === "POST" && subpath === "check") {
-      controls.state = controls.blocked ? "draft" : "ready"
-      return ok(route, job())
+      if (controls.checkGate) await controls.checkGate
+      const blocked = controls.blocked || hasOtherActiveJob(controls.jobId)
+      controls.state = blocked ? "draft" : "ready"
+      const checked = job()
+      if (controls.createdJobs.has(checked.uuid))
+        controls.createdJobs.set(checked.uuid, checked)
+      if (controls.checkResponseGate) await controls.checkResponseGate
+      return ok(route, checked)
     }
     const transition = steps.get(subpath)
     if (method === "POST" && transition?.from === controls.state) {
+      const gate = controls.actionGate
+      if (gate) {
+        controls.actionGate = null
+        await gate
+      }
       controls.state = transition.to
-      return ok(route, job())
+      const updated = job()
+      if (controls.createdJobs.has(updated.uuid))
+        controls.createdJobs.set(updated.uuid, updated)
+      return ok(route, updated)
     }
     unexpected.push(`${method} ${url.pathname}`)
     return error(route, 409, "invalid_job_state")

@@ -58,6 +58,7 @@ from apps.core.telemetry_import.expectation import (
 )
 from apps.core.telemetry_import.fixtures import (
     PRIMARY_WINDOW_FROM,
+    PRIMARY_WINDOW_TO,
     SECONDARY_WINDOW_TO,
     FaultRule,
     LocalLangfuseV3Server,
@@ -2202,6 +2203,229 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.assertIsNotNone(self.job.journal_pruned_at)
         self.assertEqual(self.job.report_summary, {})
         self.assertFalse(has_overlapping_peer(peer))
+
+    def test_idle_draft_and_ready_jobs_expire_and_erase_credentials_without_touching_recent_or_active(
+        self,
+    ):
+        now = timezone.now()
+        stale_draft = self.create_job(state=State.DRAFT)
+        stale_ready = self.create_job(
+            state=State.READY,
+            preflight_result={"passed": True, "blocking_errors": [], "warnings": []},
+        )
+        recent_draft = self.create_job(state=State.DRAFT)
+        recent_ready = self.create_job(state=State.READY)
+        checking_draft = self.create_job(
+            state=State.DRAFT,
+            source_request_not_before=now + timedelta(seconds=5),
+        )
+        other_window = {
+            "window_from": now - timedelta(days=20),
+            "window_to": now - timedelta(days=19),
+        }
+        old_paused = self.create_job(state=State.PAUSED, **other_window)
+        old_queued = self.job
+        TelemetryImportJob.objects.filter(pk=old_queued.pk).update(**other_window)
+
+        TelemetryImportJob.objects.filter(pk=stale_draft.pk).update(
+            gmt_modified=now - timedelta(days=7)
+        )
+        TelemetryImportJob.objects.filter(pk=stale_ready.pk).update(
+            gmt_modified=now - timedelta(days=8),
+            source_request_not_before=now - timedelta(days=8),
+        )
+        TelemetryImportJob.objects.filter(pk=recent_draft.pk).update(
+            gmt_modified=now - timedelta(days=7) + timedelta(seconds=1)
+        )
+        TelemetryImportJob.objects.filter(pk=recent_ready.pk).update(
+            gmt_modified=now - timedelta(days=6)
+        )
+        TelemetryImportJob.objects.filter(pk=checking_draft.pk).update(
+            gmt_modified=now - timedelta(days=8)
+        )
+        TelemetryImportJob.objects.filter(pk__in=(old_paused.pk, old_queued.pk)).update(
+            gmt_modified=now - timedelta(days=10)
+        )
+
+        # Bounded sweep expires at most JOURNAL_CHUNK_SIZE stale drafts per run.
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 1):
+            self.assertTrue(worker.sweep_retention(now))
+        stale_draft.refresh_from_db()
+        stale_ready.refresh_from_db()
+        self.assertEqual(stale_draft.state, State.CANCELLED)
+        self.assertEqual(stale_draft.credentials_ciphertext, "")
+        self.assertEqual(stale_draft.finished_at, now)
+        self.assertIsNone(stale_draft.closed_at)
+        self.assertEqual(stale_draft.report_summary, {})
+        self.assertEqual(stale_ready.state, State.READY)
+        self.assertNotEqual(stale_ready.credentials_ciphertext, "")
+
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 1):
+            self.assertTrue(worker.sweep_retention(now))
+            self.assertFalse(worker.sweep_retention(now))
+
+        stale_ready.refresh_from_db()
+        self.assertEqual(stale_ready.state, State.CANCELLED)
+        self.assertEqual(stale_ready.credentials_ciphertext, "")
+        self.assertEqual(stale_ready.finished_at, now)
+        self.assertIsNone(stale_ready.closed_at)
+        self.assertEqual(stale_ready.report_summary, {})
+
+        for untouched, expected_state in (
+            (recent_draft, State.DRAFT),
+            (recent_ready, State.READY),
+            (checking_draft, State.DRAFT),
+            (old_paused, State.PAUSED),
+            (old_queued, State.QUEUED),
+        ):
+            untouched.refresh_from_db()
+            self.assertEqual(untouched.state, expected_state)
+            self.assertNotEqual(untouched.credentials_ciphertext, "")
+            self.assertIsNone(untouched.finished_at)
+
+        peer = self.create_job(
+            state=State.DRAFT,
+            window_from=stale_draft.window_from,
+            window_to=stale_draft.window_to,
+        )
+        self.assertFalse(has_overlapping_peer(peer))
+
+        # Seven days after cancellation, expired drafts auto-close without
+        # creating a report snapshot or replay evidence.
+        close_at = now + timedelta(days=7)
+        with (
+            patch.object(worker, "persist_closed_report") as persist,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.assertTrue(worker.sweep_retention(close_at))
+        persist.assert_not_called()
+        for expired in (stale_draft, stale_ready):
+            expired.refresh_from_db()
+            self.assertEqual(expired.state, State.CLOSED)
+            self.assertEqual(expired.closed_at, close_at)
+            self.assertEqual(expired.credentials_ciphertext, "")
+            self.assertEqual(expired.report_summary, {})
+        self.assertFalse(has_overlapping_peer(peer))
+
+    def test_retention_sweep_does_not_expire_draft_during_active_check(self):
+        alpha, _ = build_langfuse_v3_sample_dataset()
+        server = self.enterContext(LocalLangfuseV3Server([alpha]))
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.registry.default_registry",
+                default_registry,
+            )
+        )
+        base_time = PRIMARY_WINDOW_TO + timedelta(days=2)
+        self.enterContext(
+            override_settings(
+                AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url],
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    PRIMARY_WINDOW_FROM - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        TelemetryImportJob.objects.filter(pk=self.job.pk).update(
+            state=State.CANCELLED, finished_at=None
+        )
+        adapter = default_registry.get("langfuse")
+        original_request_json = adapter._request_json
+
+        def run_active_check_case(sweep_offset_ms):
+            clock = base_time
+            draft = TelemetryImportJob.objects.create(
+                space=self.space,
+                target_agent=self.agent,
+                creator=self.user,
+                source_type="langfuse",
+                credential_source=TelemetryImportJob.CredentialSource.MANUAL,
+                source_host=server.base_url,
+                source_project_id=alpha.project_id,
+                source_project_name=alpha.project_name,
+                source_namespace={
+                    "source_type": "langfuse",
+                    "canonical_source_origin": server.base_url,
+                    "source_project_id": alpha.project_id,
+                    "target_agent_uuid": str(self.agent.uuid),
+                },
+                source_config={
+                    "api_generation": "legacy",
+                    "scores_api_generation": "v2",
+                },
+                credentials_ciphertext=encrypt_job_credentials(
+                    {
+                        "host": server.base_url,
+                        "public_key": alpha.public_key,
+                        "secret_key": alpha.secret_key,
+                    }
+                ),
+                window_from=PRIMARY_WINDOW_FROM,
+                window_to=PRIMARY_WINDOW_TO,
+                rate_limit_rps=5.0,
+                state=State.DRAFT,
+            )
+            TelemetryImportJob.objects.filter(pk=draft.pk).update(
+                gmt_modified=base_time - timedelta(days=7) + timedelta(milliseconds=100)
+            )
+            swept = False
+
+            def slow_first_sample(*args, **kwargs):
+                nonlocal clock, swept
+                response = original_request_json(*args, **kwargs)
+                if not swept:
+                    swept = True
+                    draft.refresh_from_db()
+                    self.assertEqual(
+                        draft.source_request_not_before,
+                        base_time + timedelta(milliseconds=200),
+                    )
+                    clock = base_time + timedelta(milliseconds=sweep_offset_ms)
+                    self.assertFalse(worker.sweep_retention(clock))
+                    draft.refresh_from_db()
+                    self.assertEqual(draft.state, State.DRAFT)
+                    self.assertNotEqual(draft.credentials_ciphertext, "")
+                    clock = base_time + timedelta(milliseconds=400)
+                return response
+
+            def advance_clock(seconds):
+                nonlocal clock
+                clock += timedelta(seconds=seconds)
+
+            with (
+                patch("django.utils.timezone.now", side_effect=lambda: clock),
+                patch(
+                    "apps.core.telemetry_import.preflight.source_request_now",
+                    side_effect=lambda: clock,
+                ),
+                patch(
+                    "apps.core.telemetry_import.preflight.sleep",
+                    side_effect=advance_clock,
+                ),
+                patch.object(adapter, "_request_json", side_effect=slow_first_sample),
+            ):
+                response = self.client.post(self.url(draft, "check"))
+
+            self.assertTrue(swept)
+            self.assertEqual(response.status_code, 200, response.data)
+            draft.refresh_from_db()
+            self.assertEqual(draft.state, State.READY)
+            self.assertTrue(draft.preflight_result["passed"])
+            self.assertNotEqual(draft.credentials_ciphertext, "")
+            self.assertIsNone(draft.finished_at)
+
+        for sweep_offset_ms in (150, 300):
+            with self.subTest(sweep_offset_ms=sweep_offset_ms):
+                run_active_check_case(sweep_offset_ms)
+
+        idle_draft = self.create_job(state=State.DRAFT)
+        TelemetryImportJob.objects.filter(pk=idle_draft.pk).update(
+            gmt_modified=base_time - timedelta(days=7)
+        )
+        self.assertTrue(worker.sweep_retention(base_time))
+        idle_draft.refresh_from_db()
+        self.assertEqual(idle_draft.state, State.CANCELLED)
+        self.assertEqual(idle_draft.credentials_ciphertext, "")
+        self.assertEqual(idle_draft.finished_at, base_time)
 
 
 @job_settings

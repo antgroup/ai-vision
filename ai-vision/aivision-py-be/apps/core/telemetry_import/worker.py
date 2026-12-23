@@ -5,14 +5,14 @@ import inspect
 import logging
 import time
 from collections import ChainMap, Counter, deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 from uuid import uuid4
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, F, Max, Min, Q
 from django.utils import timezone
 from google.protobuf.message import DecodeError
@@ -72,6 +72,7 @@ from .service import (
     FAILED_OUTCOMES,
     RETRYABLE_OUTCOMES,
     TERMINAL_STATES,
+    _sqlite_transition_lock,
     from_contract_delivery_state,
     has_dispatch_evidence,
     reset_retryable_traces_on_claim,
@@ -92,6 +93,10 @@ Stage = TelemetryImportStage.State
 Delivery = TelemetryImportTrace.DeliveryState
 
 LEASE_DURATION = timedelta(seconds=120)
+IDLE_DRAFT_STATES = (State.DRAFT, State.READY)
+IDLE_DRAFT_RETENTION = timedelta(days=7)
+TERMINAL_CLOSE_RETENTION = timedelta(days=7)
+JOURNAL_PRUNE_RETENTION = timedelta(days=30)
 STAGE_SIZE = timedelta(days=1)
 MIN_STAGE_SIZE = timedelta(minutes=15)
 STAGE_TRACE_LIMIT = 1000
@@ -265,14 +270,39 @@ def _save_retention_cursor(cursor):
 
 
 def sweep_retention(now):
-    """Close one page of jobs and prune at most one page of journal rows."""
+    """Expire idle drafts, close terminal jobs, and prune one page of journal rows."""
+    lock = _sqlite_transition_lock if connection.vendor == "sqlite" else nullcontext()
+    stale_drafts = TelemetryImportJob.objects.filter(
+        state__in=IDLE_DRAFT_STATES,
+        gmt_modified__lte=now - IDLE_DRAFT_RETENTION,
+    ).filter(
+        Q(source_request_not_before__isnull=True)
+        | Q(source_request_not_before__lte=now)
+    )
+    stale_ids = list(
+        stale_drafts.order_by("pk").values_list("pk", flat=True)[:JOURNAL_CHUNK_SIZE]
+    )
+    expired_drafts = False
+    for job_id in stale_ids:
+        with lock, transaction.atomic():
+            eligible = stale_drafts.filter(pk=job_id)
+            if eligible.select_for_update().first() is None:
+                continue
+            if eligible.update(
+                state=State.CANCELLED,
+                finished_at=now,
+                credentials_ciphertext="",
+                gmt_modified=now,
+            ):
+                expired_drafts = True
+
     old = TelemetryImportJob.objects.filter(
-        state__in=TERMINAL_STATES, finished_at__lte=now - timedelta(days=7)
+        state__in=TERMINAL_STATES, finished_at__lte=now - TERMINAL_CLOSE_RETENTION
     )
     ids = list(old.order_by("pk").values_list("pk", flat=True)[:JOURNAL_CHUNK_SIZE])
     closed = False
     for job_id in ids:
-        with transaction.atomic():
+        with lock, transaction.atomic():
             eligible = old.filter(pk=job_id)
             job = eligible.select_for_update().first()
             if job is None:
@@ -296,7 +326,7 @@ def sweep_retention(now):
 
     expired = TelemetryImportJob.objects.filter(
         state=State.CLOSED,
-        closed_at__lte=now - timedelta(days=30),
+        closed_at__lte=now - JOURNAL_PRUNE_RETENTION,
         journal_pruned_at__isnull=True,
     )
     cursor = _get_retention_cursor()
@@ -340,7 +370,7 @@ def sweep_retention(now):
         break
     if last_checked_pk != cursor:
         _save_retention_cursor(last_checked_pk)
-    return pruned or closed
+    return pruned or closed or expired_drafts
 
 
 def _add_counters(job, changes):
