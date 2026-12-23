@@ -1245,7 +1245,11 @@ function CompareScene({
     decision: true,
     mcp: showMcpInitially,
   })
-  if (!model) return fallback
+  if (!model) {
+    if (hoveredCall) setHoveredCall(null)
+    if (focusedCall) setFocusedCall(null)
+    return fallback
+  }
   if (selectedCall) {
     const side = selectedCall.side === "A" ? model.sideA : model.sideB
     if (!side.calls.some((call) => call.spanId === selectedCall.spanId)) {
