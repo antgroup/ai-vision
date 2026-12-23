@@ -88,11 +88,13 @@ export function DiagnoserDetailDrawer({
     !!coreVariant && modelConnection?.apiKeyConfigured === false
   const modelConnectionStatus = !diagnoser.modelConnectionUuid
     ? t("diagnose.diagnoser.detail.modelNotConfigured")
-    : modelConnection?.status === "available" && !coreModelKeyMissing
-      ? t("diagnose.diagnoser.form.connected")
-      : modelConnection?.status === "unavailable" || coreModelKeyMissing
-        ? t("diagnose.diagnoser.form.connectionFailed")
-        : t("diagnose.diagnoser.form.untested")
+    : !modelConnection
+      ? t("diagnose.diagnoser.modelUnknown")
+      : modelConnection?.status === "available" && !coreModelKeyMissing
+        ? t("diagnose.diagnoser.form.connected")
+        : modelConnection?.status === "unavailable" || coreModelKeyMissing
+          ? t("diagnose.diagnoser.form.connectionFailed")
+          : t("diagnose.diagnoser.form.untested")
   const executionKey = "diagnose.diagnoser.llmExecution"
   const optionLabel = (value: unknown) =>
     t(

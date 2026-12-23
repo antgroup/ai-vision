@@ -4,7 +4,7 @@ import {
   statusKeys,
 } from "@/components/diagnose/diagnoser/management"
 import { genericBuiltinModelConfigAllowed } from "@/components/diagnose/specialistPolicy"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useSearchParams } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
@@ -224,12 +224,35 @@ export function DiagnoserPage() {
     setEngine("")
     setStatus("")
   }
-  const diagnosersQueryKey = ["diagnosers", spaceId, agentUuid, refreshTick]
+  const diagnosersQueryKey = useMemo(
+    () => ["diagnosers", spaceId, agentUuid, refreshTick],
+    [spaceId, agentUuid, refreshTick]
+  )
   const diagnosersQuery = useQuery({
     queryKey: diagnosersQueryKey,
     queryFn: () => listDiagnosers(spaceId, agentUuid),
     enabled: !!spaceId && !!agentUuid,
   })
+  const listError = diagnosersQuery.failureReason ?? diagnosersQuery.error
+  const httpStatus =
+    listError && "statusCode" in listError ? listError.statusCode : undefined
+  const scopeLost = httpStatus === 403 || httpStatus === 404
+  const listData = scopeLost ? undefined : diagnosersQuery.data
+
+  // Drop the denied snapshot so a later transient error cannot restore it.
+  useEffect(() => {
+    if (!scopeLost) return
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: diagnosersQueryKey })
+    if (query?.state.data && query.state.fetchFailureReason === listError) {
+      query.setState({
+        data: undefined,
+        dataUpdatedAt: 0,
+        status: query.state.status === "error" ? "error" : "pending",
+      })
+    }
+  }, [scopeLost, listError, queryClient, diagnosersQueryKey])
 
   const jobsQuery = useQuery({
     queryKey: ["diagnose-jobs", spaceId, agentUuid, refreshTick],
@@ -244,25 +267,31 @@ export function DiagnoserPage() {
     staleTime: 30_000,
   })
 
+  if (scopeLost) {
+    if (editor?.editing) setEditor(null)
+    if (modelConfigTarget) setModelConfigTarget(null)
+    if (ruleDialog) setRuleDialog(null)
+  }
+  if (deleteTarget && (scopeLost || !jobsQuery.isSuccess)) setDeleteTarget(null)
+
   const modelConnections = useMemo<ModelConnection[]>(
-    () => modelConnectionsQuery.data?.items ?? [],
-    [modelConnectionsQuery.data?.items]
+    () =>
+      modelConnectionsQuery.isError
+        ? []
+        : (modelConnectionsQuery.data?.items ?? []),
+    [modelConnectionsQuery.isError, modelConnectionsQuery.data?.items]
   )
 
   const diagnosers = useMemo(() => {
-    if (!diagnosersQuery.data?.items) return []
-    return diagnosersQuery.data.items.map((dto) =>
-      toDiagnoser(dto, modelConnections, t)
-    )
-  }, [diagnosersQuery.data, modelConnections, t])
+    if (!listData?.items) return []
+    return listData.items.map((dto) => toDiagnoser(dto, modelConnections, t))
+  }, [listData, modelConnections, t])
 
   // 详情翻译仅用于展示，编辑与执行继续使用原始 DTO。
   const detailDiagnoser = detailUuid
     ? (diagnosers.find((d) => d.uuid === detailUuid) ?? null)
     : null
-  const detailDto = diagnosersQuery.data?.items.find(
-    (d) => d.uuid === detailUuid
-  )
+  const detailDto = listData?.items.find((d) => d.uuid === detailUuid)
   const detailSpec = useMemo(
     () => (detailDto ? toDiagnoserDetailSpec(detailDto, t) : null),
     [detailDto, t]
@@ -282,6 +311,7 @@ export function DiagnoserPage() {
     d.categoryPath?.length ? d.categoryPath : [""]
   if (
     selectedPath.length &&
+    listData &&
     diagnosersQuery.isSuccess &&
     !diagnosers.some((d) => pathStartsWith(pathOf(d), selectedPath))
   ) {
@@ -375,7 +405,7 @@ export function DiagnoserPage() {
   }
 
   const openEditLlm = (uuid: string) => {
-    const dto = diagnosersQuery.data?.items.find((item) => item.uuid === uuid)
+    const dto = listData?.items.find((item) => item.uuid === uuid)
     if (!dto) return
     setEditor({
       spaceId,
@@ -391,7 +421,7 @@ export function DiagnoserPage() {
   }
 
   const openModelConfig = (uuid: string) => {
-    const dto = diagnosersQuery.data?.items.find((item) => item.uuid === uuid)
+    const dto = listData?.items.find((item) => item.uuid === uuid)
     if (
       !canManageDiagnosers ||
       dto?.space_uuid !== spaceId ||
@@ -411,7 +441,7 @@ export function DiagnoserPage() {
   }
 
   const openEditRule = (uuid: string) => {
-    const dto = diagnosersQuery.data?.items.find((item) => item.uuid === uuid)
+    const dto = listData?.items.find((item) => item.uuid === uuid)
     if (!dto) return
     setEditor({
       spaceId,
@@ -454,13 +484,10 @@ export function DiagnoserPage() {
     })
   }
 
-  const isLoading =
-    waitingForAgent ||
-    diagnosersQuery.isLoading ||
-    (jobsQuery.isLoading && !diagnosersQuery.isError)
-  const listError = diagnosersQuery.error
-  const httpStatus =
-    listError && "statusCode" in listError ? listError.statusCode : undefined
+  const reads = [diagnosersQuery, jobsQuery, modelConnectionsQuery]
+  const failedReads = reads.filter((query) => query.isError)
+  const waitingForNetwork = reads.some((query) => query.isPaused)
+  const isLoading = waitingForAgent || (!listData && diagnosersQuery.isFetching)
 
   const deleteMutation = useMutation({
     mutationFn: ({ uuid, confirmedJobs }: DeleteTarget) =>
@@ -493,18 +520,20 @@ export function DiagnoserPage() {
   })
 
   const handleDelete = ({ uuid, name }: Diagnoser) => {
+    if (!jobsQuery.isSuccess) return
     // A background refetch must not silently change what the user confirms.
     setDeleteTarget({
       uuid,
       name,
-      ...deletionImpact(uuid, jobsQuery.data?.items ?? []),
+      ...deletionImpact(uuid, jobsQuery.data.items),
     })
   }
 
   const noResults = visibleDiagnosers.length === 0
   const showNoBuiltins =
+    listData &&
     diagnosersQuery.isSuccess &&
-    !diagnosersQuery.data.items.some((dto) => dto.type === "builtin")
+    !listData.items.some((dto) => dto.type === "builtin")
 
   return (
     <SpaceAgentGuard>
@@ -549,24 +578,49 @@ export function DiagnoserPage() {
           </div>
         </div>
 
-        {diagnosersQuery.isError && (
+        {waitingForNetwork && (
+          <Alert role="status">
+            <Info />
+            <AlertDescription>
+              {t("diagnose.diagnoser.waitingForNetwork")}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {failedReads.length > 0 && (
           <Alert variant="destructive">
-            <AlertDescription className="flex flex-wrap items-center gap-2">
-              <CircleAlert className="size-4" aria-hidden="true" />
-              <span>
-                {diagnosersQuery.isRefetchError
-                  ? t("metrics.refreshFailedRetained")
-                  : t("diagnose.diagnoser.loadFailed")}
-              </span>
-              {typeof httpStatus === "number" && (
-                <span className="text-muted-foreground">HTTP {httpStatus}</span>
-              )}
+            <AlertDescription className="flex items-center gap-2">
+              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 space-y-1">
+                {diagnosersQuery.isError && (
+                  <div>
+                    {listData
+                      ? t("metrics.refreshFailedRetained")
+                      : t("diagnose.diagnoser.loadFailed")}
+                    {typeof httpStatus === "number" && (
+                      <span className="ml-2 whitespace-nowrap text-muted-foreground">
+                        HTTP {httpStatus}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {jobsQuery.isError && (
+                  <div>{t("diagnose.diagnoser.jobsLoadFailed")}</div>
+                )}
+                {modelConnectionsQuery.isError && (
+                  <div>{t("diagnose.diagnoser.modelsLoadFailed")}</div>
+                )}
+              </div>
               <Button
                 variant="outline"
                 size="sm"
                 className="ml-auto text-foreground"
-                disabled={diagnosersQuery.isFetching}
-                onClick={() => void diagnosersQuery.refetch()}
+                disabled={failedReads.some(
+                  (query) => query.isFetching || query.isPaused
+                )}
+                onClick={() => {
+                  for (const query of failedReads) void query.refetch()
+                }}
               >
                 {t("common.retry")}
               </Button>
@@ -601,7 +655,7 @@ export function DiagnoserPage() {
               </Button>
             )}
           </div>
-        ) : diagnosersQuery.data ? (
+        ) : listData ? (
           <div
             className={`grid min-w-0 grid-cols-1 items-start gap-4 ${directoryVisible ? "lg:grid-cols-[clamp(13rem,19vw,17rem)_minmax(0,1fr)] lg:grid-rows-[max-content_1fr]" : ""}`}
           >
@@ -727,7 +781,7 @@ export function DiagnoserPage() {
               ) : (
                 <section className={CARD_GRID}>
                   {visibleDiagnosers.map((d) => {
-                    const dto = diagnosersQuery.data?.items.find(
+                    const dto = listData.items.find(
                       (value) => value.uuid === d.uuid
                     )
                     const canEdit =
@@ -737,11 +791,11 @@ export function DiagnoserPage() {
                     const isCopy = !!builtinRuleSource(dto?.spec ?? null)
                     const canDelete =
                       canEdit &&
+                      jobsQuery.isSuccess &&
                       (canManageJobs ||
-                        (jobsQuery.isSuccess &&
-                          !jobsQuery.data.items.some((job) =>
-                            job.diagnoser_uuids.includes(d.uuid)
-                          )))
+                        !jobsQuery.data.items.some((job) =>
+                          job.diagnoser_uuids.includes(d.uuid)
+                        ))
                     return (
                       <DiagnoserCard
                         key={d.uuid}

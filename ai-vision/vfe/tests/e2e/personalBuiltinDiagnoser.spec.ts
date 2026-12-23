@@ -930,22 +930,34 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   })
 }
 
+async function mockDiagnoserList(
+  page: Page,
+  status: () => number,
+  item: DiagnoserDTO = latencyRule
+) {
+  await mockJobs(page, () => [])
+  await page.route(
+    "**/api/v1/spaces/space-a/diagnose/diagnosers**",
+    (route) => {
+      const code = status()
+      return code !== 200
+        ? route.fulfill({
+            status: code,
+            json: { code: 5001, message: "internal upstream details" },
+          })
+        : route.fulfill({
+            json: { code: 0, data: { items: [item], total: 1 } },
+          })
+    }
+  )
+}
+
 test("a failed diagnoser list can be retried without showing an empty result", async ({
   page,
 }) => {
   await prepareSpace(page, ["diagnosis.read"], { type: 2 })
-  await mockJobs(page, () => [])
   let unavailable = true
-  await page.route("**/api/v1/spaces/space-a/diagnose/diagnosers**", (route) =>
-    unavailable
-      ? route.fulfill({
-          status: 503,
-          json: { code: 5001, message: "internal upstream details" },
-        })
-      : route.fulfill({
-          json: { code: 0, data: { items: [latencyRule], total: 1 } },
-        })
-  )
+  await mockDiagnoserList(page, () => (unavailable ? 503 : 200))
   await page.goto(routeUrl)
   const error = page
     .getByRole("alert")
@@ -965,6 +977,224 @@ test("a failed diagnoser list can be retried without showing an empty result", a
   await expect(page.getByText("共 1 个诊断器")).toBeVisible()
   await expect(error).toHaveCount(0)
 })
+
+const customLlm: DiagnoserDTO = {
+  ...latencyRule,
+  uuid: "custom-llm",
+  name: "回答完整性检查",
+  description: "检查多条问题是否都得到回答。",
+  type: "custom",
+  mode: "llm",
+  spec: {
+    category_path: ["回答质量"],
+    model_connection_uuid: "model-1",
+    prompt: "检查是否回应了用户的每个问题。",
+    metrics: [{ name: "coverage", desc: "完整性" }],
+  },
+}
+
+for (const [language, reconnectStatus] of [
+  ["en-US", 200],
+  ["ja-JP", 503],
+] as const) {
+  test(`offline diagnoser retry resumes on reconnect with HTTP ${reconnectStatus}`, async ({
+    page,
+    context,
+  }, info) => {
+    await prepareSpace(page, ["diagnosis.read"], { type: 2, language })
+    await page.emulateMedia({
+      colorScheme: reconnectStatus === 200 ? "dark" : "light",
+    })
+    let status = 503
+    await mockDiagnoserList(page, () => status, customLlm)
+    await page.goto(routeUrl)
+    const retry = page.getByRole("button", {
+      name: uiText(language, "common.retry"),
+    })
+    const waiting = page.getByRole("status").filter({
+      hasText: uiText(language, "diagnose.diagnoser.waitingForNetwork"),
+    })
+    await expect(retry).toBeVisible()
+    await context.setOffline(true)
+    await page.waitForFunction(() => !navigator.onLine)
+    await retry.click()
+    await expect(waiting).toBeVisible()
+    await expect(retry).toHaveCount(0)
+    await expect(
+      page.getByText(uiText(language, "diagnose.diagnoser.emptyNoMatch"))
+    ).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath(`waiting-${language}.png`) })
+    status = reconnectStatus
+    await context.setOffline(false)
+    if (status === 503) {
+      await expect(retry).toBeVisible()
+      await expect(page.getByRole("alert")).toContainText("HTTP 503")
+      status = 200
+      await retry.click()
+    }
+    await expect(
+      page.getByRole("heading", { name: customLlm.name })
+    ).toBeVisible()
+    await expect(waiting).toHaveCount(0)
+    await expect(retry).toHaveCount(0)
+    await expect(page).toHaveURL(routeUrl)
+  })
+}
+
+for (const listFailed of [true, false]) {
+  test(`diagnoser retry restores jobs and models when the list ${listFailed ? "also failed" : "already loaded"}`, async ({
+    page,
+  }, info) => {
+    await prepareSpace(
+      page,
+      [
+        "diagnosis.read",
+        "diagnosis.manage",
+        "diagnosis.job.manage",
+        "model_connection.read",
+      ],
+      { type: 2 }
+    )
+    if (listFailed) await page.setViewportSize({ width: 1440, height: 900 })
+    const job = {
+      ...schedule,
+      name: "夜间巡检",
+      spec: {},
+      diagnoser_uuids: [customLlm.uuid],
+    }
+    const model = {
+      uuid: "model-1",
+      name: "测试模型连接",
+      status: "available",
+      api_key_configured: true,
+    }
+    let unavailable = true
+    let listReads = 0
+    await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+      const path = new URL(route.request().url()).pathname
+      const list = path.endsWith("/diagnosers")
+      if (list) listReads++
+      if (unavailable && (!list || listFailed)) {
+        return route.fulfill({
+          status: 503,
+          json: { code: 5001, message: "internal upstream details" },
+        })
+      }
+      const items = list
+        ? [customLlm]
+        : path.endsWith("/jobs")
+          ? [job]
+          : [model]
+      return route.fulfill({
+        json: { code: 0, data: { items, total: items.length } },
+      })
+    })
+    await page.goto(routeUrl)
+    const error = page
+      .getByRole("alert")
+      .filter({ hasText: "诊断任务加载失败" })
+    await expect(error).toContainText("模型连接加载失败")
+    await expect(error).not.toContainText("internal upstream details")
+    const actions = page
+      .getByRole("heading", { name: customLlm.name })
+      .locator("..")
+      .getByRole("button")
+    const remove = page.getByRole("menuitem", { name: "删除" })
+    if (listFailed) {
+      await expect(error).toContainText("诊断器列表加载失败")
+    } else {
+      await expect(page.getByText("模型信息不可用")).toBeVisible()
+      await expect(page.getByText("未配置模型")).toHaveCount(0)
+      await actions.click()
+      await expect(page.getByRole("menu")).toBeVisible()
+      await expect(remove).toHaveCount(0)
+      await page.keyboard.press("Escape")
+    }
+    await page.screenshot({
+      path: info.outputPath("failed-reads.png"),
+      animations: "disabled",
+    })
+    const initialReads = listReads
+    unavailable = false
+    await error.getByRole("button", { name: "重试" }).click()
+    await expect(error).toHaveCount(0)
+    await expect(page.getByText(model.name)).toBeVisible()
+    await actions.click()
+    await remove.click()
+    const dialog = page.getByRole("alertdialog")
+    await expect(dialog).toContainText(
+      uiText("zh-CN", "diagnose.diagnoser.deleteJobsAutoDisable").replace(
+        "{{jobs}}",
+        job.name
+      )
+    )
+    expect(listReads).toBe(initialReads + Number(listFailed))
+    await page.screenshot({
+      path: info.outputPath("recovered-impact.png"),
+      animations: "disabled",
+    })
+  })
+}
+
+for (const refreshStatus of [403, 404, 503]) {
+  test(`cached diagnoser list and details after HTTP ${refreshStatus} refresh`, async ({
+    page,
+    context,
+  }, info) => {
+    await prepareSpace(page, ["diagnosis.read"], { type: 2 })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.clock.install()
+    let status = 200
+    await mockDiagnoserList(page, () => status, customLlm)
+    await page.goto(routeUrl)
+    const search = page.getByRole("searchbox")
+    await search.fill("完整性")
+    const heading = page.getByRole("heading", { name: customLlm.name })
+    await heading.click()
+    const drawer = page.getByRole("dialog", { name: customLlm.name })
+    await expect(drawer).toContainText(String(customLlm.spec.prompt))
+    // Reconnect after the cache goes stale to refresh the same query key.
+    status = refreshStatus
+    await page.clock.fastForward(31_000)
+    await context.setOffline(true)
+    await page.waitForFunction(() => !navigator.onLine)
+    await context.setOffline(false)
+    const error = page
+      .getByRole("alert", { includeHidden: true })
+      .filter({ hasText: /HTTP \d+/ })
+    await expect(error).toContainText(`HTTP ${refreshStatus}`)
+    if (refreshStatus === 503) {
+      await expect(drawer).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(heading).toBeVisible()
+      await expect(search).toHaveValue("完整性")
+      await expect(error).toContainText("显示上次结果")
+    } else {
+      await expect(drawer).toHaveCount(0)
+      await expect(heading).toHaveCount(0)
+      await expect(
+        page.getByRole("navigation", { name: "分类目录" })
+      ).toHaveCount(0)
+      await expect(error).toContainText("诊断器列表加载失败")
+      await page.screenshot({
+        path: info.outputPath(`denied-${refreshStatus}.png`),
+      })
+      status = 503
+      await error.getByRole("button", { name: "重试" }).click()
+      await expect(error).toContainText("HTTP 503")
+      await expect(heading).toHaveCount(0)
+      await expect(drawer).toHaveCount(0)
+    }
+    status = 200
+    await error.getByRole("button", { name: "重试" }).click()
+    await expect(error).toHaveCount(0)
+    if (refreshStatus !== 503) {
+      await expect(drawer).toBeVisible()
+      await page.keyboard.press("Escape")
+    }
+    await expect(heading).toBeVisible()
+  })
+}
 
 test("Pi notices follow the returned diagnosers and jobs", async ({
   page,
