@@ -45,7 +45,7 @@ def test_full_rows_and_scope_survive_without_budget_resource_or_provider():
         traces, dataset_spec=source, trace_ids=["a"], expected_space_uuid="owned"
     )
     assert result == {"a": rows} and result["a"][0] is rows[0]
-    traces.read_explicit_trace_rows.assert_called_once_with(source, ["a"], for_diagnosis_input=True)
+    traces.read_explicit_trace_rows.assert_called_once_with(source, ["a"])
     assert len(traces.mock_calls) == 1
     assert source == original
 
@@ -89,11 +89,10 @@ def test_foreign_space_is_rejected_before_source_read():
         [],
         [{"trace_id": "other"}],
         [{"trace_id": "a"}, {"trace_id": "other"}],
-        [output_span()],
         [output_span("a"), {"trace_id": "b"}],
     ],
 )
-def test_missing_extra_or_whole_output_rejects_entire_selection(rows):
+def test_missing_or_extra_trace_rejects_entire_selection(rows):
     traces = Mock()
     traces.read_explicit_trace_rows.return_value = rows
     with pytest.raises(ValueError):
@@ -102,8 +101,8 @@ def test_missing_extra_or_whole_output_rejects_entire_selection(rows):
         )
 
 
-@pytest.mark.parametrize("marker", [None, True, 1, {}, []])
-def test_raw_marker_types_are_not_coerced_into_internal_output(marker):
+@pytest.mark.parametrize("marker", [None, True, 1, {}, [], "{}"])
+def test_business_lookalikes_are_not_classified_by_attributes(marker):
     traces = Mock()
     rows = [output_span(**{"attributes.record.body": marker})]
     traces.read_explicit_trace_rows.return_value = rows

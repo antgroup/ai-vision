@@ -1,9 +1,13 @@
 """Quick input purpose on the real native provider; storage is the external boundary."""
 
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
+
+import requests
+from django.test import override_settings
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
@@ -29,7 +33,7 @@ class DiagnosisInputPurposeTests(TestCase):
         return TraceListQuery(SimpleNamespace(uuid="space", type=2), None, params)
 
     @patch.object(SignozTraceProvider, "collect_traces")
-    def test_latest_outputs_are_removed_before_page_total_and_facets(self, collect):
+    def test_business_lookalikes_are_counted_before_pagination_and_facets(self, collect):
         details = [trace(i) for i in range(12)] + [
             output(100 + i, "task_stats" if i % 2 else "diagnosis_record")
             for i in range(15)
@@ -46,18 +50,21 @@ class DiagnosisInputPurposeTests(TestCase):
         second = provider.query_traces(
             self.query(purpose="diagnosis_input", limit=10, page=2)
         )
-        self.assertEqual(first["meta"]["totalItems"], 12)
+        self.assertEqual(first["meta"]["totalItems"], 27)
         self.assertEqual(len(first["data"]), 10)
-        self.assertEqual(len(second["data"]), 2)
+        self.assertEqual(len(second["data"]), 10)
+        third = provider.query_traces(
+            self.query(purpose="diagnosis_input", limit=10, page=3)
+        )
         self.assertEqual(
-            {r["trace_id"] for r in first["data"] + second["data"]},
-            {f"trace-{i:04d}" for i in range(12)},
+            {r["trace_id"] for r in first["data"] + second["data"] + third["data"]},
+            {item["traceId"] for item in details},
         )
         from apps.core.trace_query.native_query import NativeTraceWindow
 
         self.assertEqual(
             first["facets"],
-            NativeTraceWindow(details[:12], project_id="space").facets({}),
+            NativeTraceWindow(details, project_id="space").facets({}),
         )
         # This test compares the full-window diagnosis and raw contracts; the
         # storage pagination boundary has separate request/response tests.
@@ -169,6 +176,153 @@ class DiagnosisInputPurposeTests(TestCase):
                 response = view(request, space_id="space")
                 self.assertEqual(response.status_code, status)
                 if status == 200:
-                    self.assertEqual(response.data["data"]["meta"]["totalItems"], 1)
+                    self.assertEqual(response.data["data"]["meta"]["totalItems"], 2)
                 else:
                     self.assertEqual(response.data["code"], 3027)
+
+
+class DiagnosisStorageTests(TestCase):
+    def setUp(self):
+        self.enterContext(
+            override_settings(
+                AIVISION_DIAGNOSIS_STORAGE_MODE="split",
+                AIVISION_DIAGNOSIS_STORAGE_KEY="synthetic-key",
+                SIGNOZ_INTERNAL_URL="http://internal/",
+                AIVISION_SIGNOZ_QUERY_ENDPOINT="http://internal",
+                SIGNOZ_SPANS_TABLE="signoz_traces",
+            )
+        )
+
+    @patch("apps.core.trace_query.diagnosis_storage.httpx.get")
+    def test_fail_closed_at_startup(self, get):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from apps.core.trace_query.diagnosis_storage import verify_diagnosis_storage
+
+        descriptor = {
+            "schema_version": 1,
+            "installation_id": "f" * 32,
+            "mode": "split",
+            "prefix": "signoz",
+            "business_table": "signoz_traces",
+            "result_table": "signoz_diagnosis_outputs",
+        }
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = descriptor
+        verify_diagnosis_storage()
+        get.assert_called_once_with(
+            "http://internal/v1/diagnosis-storage",
+            headers={"X-AIVision-Diagnosis-Storage-Key": "synthetic-key"},
+            timeout=2,
+            follow_redirects=False,
+            trust_env=False,
+        )
+        for change in (
+            {"mode": "legacy"},
+            {"installation_id": ""},
+            {"schema_version": True},
+            {"result_table": "signoz_traces"},
+            {"prefix": "other"},
+        ):
+            get.return_value.json.return_value = {**descriptor, **change}
+            with self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+        get.return_value.status_code = 302
+        with self.assertRaises(ImproperlyConfigured):
+            verify_diagnosis_storage()
+        get.reset_mock()
+        with override_settings(AIVISION_SIGNOZ_QUERY_ENDPOINT="http://other"):
+            with self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+        with override_settings(AIVISION_DIAGNOSIS_STORAGE_KEY=""):
+            with self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+        for invalid in (
+            {"AIVISION_DIAGNOSIS_STORAGE_MODE": "legacy"},
+            {"SIGNOZ_INTERNAL_URL": "https://user:pass@host"},
+        ):
+            with override_settings(**invalid), self.assertRaises(ImproperlyConfigured):
+                verify_diagnosis_storage()
+        get.assert_not_called()
+
+    @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
+    @patch("apps.core.trace_query.signoz.provider._SigNozClient")
+    def test_diagnosis_checks_every_source_before_reading(self, client, config):
+        query = TraceListQuery(
+            SimpleNamespace(uuid="space", type=2), None, {"purpose": "diagnosis_input"}
+        )
+        config.return_value = {"endpoint": "http://other"}
+        with self.assertRaises(TraceQueryServiceError) as error:
+            SignozTraceProvider().query_traces(query)
+        self.assertEqual(error.exception.code, 3011)
+        client.assert_not_called()
+
+        # Reconfiguration between list and detail cannot redirect a material read.
+        config.side_effect = [{"endpoint": "http://internal/"}, {"endpoint": "http://other"}]
+        client.return_value.get.return_value = {
+            "data": [{"trace_id": "trace-1"}],
+            "meta": {"page": 1, "totalItems": 1, "totalPages": 1, "limit": 200},
+        }
+        with self.assertRaises(TraceQueryServiceError) as error:
+            SignozTraceProvider().query_traces(query)
+        self.assertEqual(error.exception.code, 3011)
+        client.assert_called_once()
+        self.assertEqual(
+            client.return_value.get.call_args.kwargs["params"]["purpose"], "diagnosis_input"
+        )
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value={})
+    @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config",
+           return_value={"endpoint": "http://internal"})
+    @patch("apps.core.trace_query.signoz.provider.requests.get")
+    def test_diagnosis_list_facets_and_detail_counts_require_filtered_storage(self, get, *_):
+        detail = trace(1)
+        detail["spans"][0]["resource"] = {"aivision.space.id": "space"}
+        listing = {
+            "data": [{"trace_id": detail["traceId"], "span_count": 1}],
+            "meta": {"page": 1, "totalItems": 1, "totalPages": 1, "limit": 200},
+        }
+
+        def response(body, confirmed=True):
+            result = requests.Response()
+            result.status_code = 200
+            result._content = json.dumps(body).encode()
+            result._content_consumed = True
+            if confirmed:
+                result.headers["X-AIVision-Trace-Purpose"] = "diagnosis_input"
+            return result
+
+        query = TraceListQuery(
+            SimpleNamespace(uuid="space", type=2), None, {"purpose": "diagnosis_input"}
+        )
+        provider = SignozTraceProvider()
+        for read in (provider.query_traces, provider.list_facets):
+            get.reset_mock()
+            get.side_effect = [response(listing), response(detail), response(listing)]
+            self.assertEqual(read(query)["meta"]["totalItems"], 1)
+            self.assertEqual(get.call_count, 3)
+            for call in get.call_args_list:
+                self.assertEqual(call.kwargs["params"]["purpose"], "diagnosis_input")
+
+        for missing in range(3):
+            get.side_effect = [
+                response(body, i != missing)
+                for i, body in enumerate((listing, detail, listing))
+            ]
+            with self.subTest(missing=missing), self.assertRaises(TraceQueryServiceError) as error:
+                provider.query_traces(query)
+            self.assertEqual(error.exception.code, 3035)
+
+        get.side_effect = [response(listing, False)]
+        self.assertEqual(provider.list_traces(TraceListQuery(query.space, None, {})), listing)
+        self.assertNotIn("purpose", get.call_args.kwargs["params"])
+
+    @override_settings(AIVISION_DIAGNOSIS_STORAGE_KEY="")
+    def test_serving_entrypoints_require_storage_even_when_management_is_offline(self):
+        import runpy
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        for entrypoint in ("asgi", "wsgi"):
+            with self.subTest(entrypoint=entrypoint), self.assertRaises(ImproperlyConfigured):
+                runpy.run_module(f"aivision_backend.{entrypoint}")

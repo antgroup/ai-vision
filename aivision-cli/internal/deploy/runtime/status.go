@@ -16,6 +16,9 @@ import (
 // Status prints a per-component health table without mutating anything.
 func (a *App) Status() error {
 	a.Log.Step("status: namespace %s", a.BP.Metadata.Namespace)
+	if err := a.showDiagnosisMigration(); err != nil {
+		return err
+	}
 	if a.Deferred != nil && !a.Deferred.DatabaseInitialized() {
 		a.Log.Info("Database configuration required (%s)", a.Deferred.Phase)
 		if d := a.Deferred.Failure; d != nil {

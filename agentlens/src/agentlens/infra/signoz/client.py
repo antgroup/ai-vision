@@ -26,7 +26,6 @@ class SignozClient(Protocol):
         *,
         log_sql: bool = True,
         parameters: dict[str, Any] | None = None,
-        preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]: ...
 
     def query_select(
@@ -34,7 +33,6 @@ class SignozClient(Protocol):
         statement: Select[Any],
         *,
         log_sql: bool = True,
-        preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]: ...
 
 
@@ -53,7 +51,6 @@ class InMemorySignozClient:
         *,
         log_sql: bool = True,
         parameters: dict[str, Any] | None = None,
-        preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         if parameters is not None:
             # Test adapter only; production uses SQLAlchemy bound parameters.
@@ -143,7 +140,6 @@ class InMemorySignozClient:
         statement: Select[Any],
         *,
         log_sql: bool = True,
-        preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         compiled = statement.compile(
             dialect=mysql.dialect(paramstyle="named"),
@@ -153,7 +149,6 @@ class InMemorySignozClient:
             expanded.statement,
             log_sql=log_sql,
             parameters=expanded.parameters,
-            preserve_attribute_types=preserve_attribute_types,
         )
 
 

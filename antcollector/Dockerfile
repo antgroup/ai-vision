@@ -5,11 +5,12 @@
 #
 # The OTLP ingest gateway: verifies AI Vision ingest tokens (aivisionauth),
 # stamps org/space onto telemetry (spaceauth) and forwards to signoz-ob. The
-# gateway config is baked in; the deployment supplies the three environment
+# gateway config is baked in; the deployment supplies the environment
 # variables it references:
 #   AIVISION_INGEST_SECRET      shared with aivision-be (token signing/verify)
 #   SIGNOZ_INGEST_ENDPOINT      http://<signoz-ob>:8080
 #   SIGNOZ_INGEST_INTERNAL_KEY  shared with signoz-ob
+#   AIVISION_DIAGNOSIS_STORAGE_KEY  dedicated discovery credential for signoz-ob
 # Mount a different file at /etc/otelcol/config.yaml to override the pipeline.
 
 # ── Stage 1: build (vendored modules => fully offline, cross-compiled) ──────
@@ -41,6 +42,7 @@ RUN mkdir -p /etc/aivision \
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
 FROM scratch
+LABEL io.aivision.diagnosis-storage="split-v1"
 
 # Go embeds timezone data; retain the system trust store for TLS exporters.
 COPY --from=runtime-assets /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

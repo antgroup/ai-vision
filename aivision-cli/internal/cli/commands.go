@@ -42,6 +42,8 @@ func platformCommand(cmd string, args []string) (bool, error) {
 		err = cmdSimple("forge", args, func(a *runtime.App) error { return a.Forge() })
 	case "cast":
 		err = cmdCast(args)
+	case "migrate":
+		err = cmdMigrate(args)
 	case "release":
 		err = cmdRelease(args)
 	case "generate":
@@ -283,6 +285,7 @@ func buildApp(g *globalOpts) (*runtime.App, error) {
 		return nil, err
 	}
 	app.Vars["BLUEPRINT_PATH"] = path
+	app.VarsFile = g.varsFile
 	app.Overrides = overrides
 	app.VarSources = sources
 	app.Deferred = deferred
@@ -417,7 +420,7 @@ func cmdSimple(command string, args []string, fn func(*runtime.App) error) error
 		}
 		action := command
 		if action == "gauge" {
-			action = "check"
+			action = "preflight"
 		}
 		return runComposeFile(g, action, compose.Options{})
 	}
@@ -431,7 +434,7 @@ func cmdSimple(command string, args []string, fn func(*runtime.App) error) error
 	} else if use {
 		action := command
 		if command == "gauge" {
-			action = "check"
+			action = "preflight"
 		}
 		return runComposeProject(app, action, compose.Options{})
 	}
@@ -491,7 +494,7 @@ func cmdCast(args []string) error {
 	}
 	// The user plane authenticates with an aivision SpaceKey they supply via
 	// `aiv auth login`; there is no post-deploy credential bootstrap.
-	return app.Cast(!*noGauge, !*noForge)
+	return offerDiagnosisUpgrade(app, g, app.Cast(!*noGauge, !*noForge))
 }
 
 func cmdRedeploy(args []string) error {
@@ -538,12 +541,15 @@ func cmdRedeploy(args []string) error {
 		return runDeferredCast(app, g)
 	}
 	if *purge {
+		if err := app.CheckDiagnosisUpgrade(); err != nil {
+			return err
+		}
 		if err := app.Destroy(runtime.DestroyOpts{Purge: true}); err != nil {
 			return err
 		}
 		return app.Cast(!*noGauge, !*noForge)
 	}
-	return app.Redeploy(!*noGauge, !*noForge)
+	return offerDiagnosisUpgrade(app, g, app.Redeploy(!*noGauge, !*noForge))
 }
 
 func cmdDestroy(args []string) error {
@@ -869,10 +875,12 @@ Native Trace deletion:
 Deploy:
   release     Download and verify a versioned release for an upgrade
   plugin      Install/status/logs/remove an optional OpenShell Sandbox plugin
+  migrate diagnosis-storage  Inspect, migrate or recover a managed Docker installation
   gauge       Validate the selected target's prerequisites and configuration
   forge       Docker: clone/update repos and build declared source artifacts
   generate    Render deployment materials: --target compose|kubernetes|systemd
   cast        Deploy/update the stack (default Docker; optional Compose/Kubernetes)
+              Managed Docker: cast and redeploy offer a one-time diagnosis migration in a terminal
               Docker: --defer-db installs before OceanBase is available; --configure-db activates it
   status      Show selected target state; Compose uses its exact saved project
   logs        Tail a component's logs: aiv logs <component> [-n N] [-f|-F|--follow]

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"time"
+
+	"aivision/collector/processor/spaceauthprocessor"
 )
 
 func runHealthcheck(args []string) error {
@@ -14,7 +17,10 @@ func runHealthcheck(args []string) error {
 	case len(args) == 0:
 		return healthcheck(live, 2*time.Second)
 	case len(args) == 1 && args[0] == "--ready":
-		return readiness(live, "http://127.0.0.1:4318", os.Getenv("SIGNOZ_INGEST_ENDPOINT"), 2*time.Second)
+		if err := readiness(live, "http://127.0.0.1:4318", os.Getenv("SIGNOZ_INGEST_ENDPOINT"), 2*time.Second); err != nil {
+			return err
+		}
+		return spaceauthprocessor.VerifyDiagnosisStorage(context.Background())
 	default:
 		return fmt.Errorf("healthcheck: invalid arguments; usage: collector healthcheck [--ready]")
 	}

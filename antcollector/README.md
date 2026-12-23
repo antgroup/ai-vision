@@ -24,6 +24,18 @@ authoritative at the actual write. After batching, traces and logs are split
 by authenticated organization, Space and Agent before exporter queue and
 retry. Metrics keep the existing flow.
 
+Before starting a receiver, `spaceauth` verifies that SigNoz has separate
+business and diagnosis storage. Unmigrated installations fail this check.
+Only signed AgentLens publishers can send diagnosis outputs.
+The gateway validates their root spans, typed attributes and evidence
+references before batching. An invalid publication rejects the whole request.
+The bundled OTLP receiver maps this permanent error to gRPC `InvalidArgument`
+and HTTP 500. Check `otelcol_receiver_refused_spans` for admission failures
+and `otelcol_exporter_send_failed_spans` for delivery failures.
+Ordinary credentials keep business routing even for identical span names and
+attributes. The gateway declares split storage when forwarding to SigNoz, which
+owns routing and durable writes. OTLP acceptance alone does not prove persistence.
+
 The gateway accepts OTLP HTTP and gRPC requests up to 64 MiB. After trace
 processors combine incoming spans, the OTLP HTTP exporter splits outgoing
 trace requests at 60 MiB using their configured protobuf or JSON encoding.
@@ -65,6 +77,9 @@ go test -mod=vendor ./...
 | `AIVISION_INGEST_SECRET` | 与 AI Vision 后端一致的采集令牌签名密钥 |
 | `SIGNOZ_INGEST_ENDPOINT` | SigNoz ingest 地址，例如 `http://signoz-ob:8080` |
 | `SIGNOZ_INGEST_INTERNAL_KEY` | 与 SigNoz 一致的内部转发密钥 |
+| `AIVISION_DIAGNOSIS_STORAGE_MODE` | 默认且仅支持 `split`。旧部署须先完成存储迁移 |
+| `AIVISION_DIAGNOSIS_STORAGE_KEY` | 必填，SigNoz 存储能力检查专用密钥，须与写入和删除密钥不同 |
+| `SIGNOZ_SPANS_TABLE` | 能力检查预期的业务表名，默认 `signoz_traces`，应与提供方的 `<prefix>_traces` 一致 |
 | `AIVISION_BACKEND_ENDPOINT` | 设置后 `spaceauth` 会查询 Space/Agent 是否仍允许写入：归档的空间即使令牌未过期也拒收，无法确认准入状态时返回可重试错误。兼容的网关需先于后端开放 Archive 部署；之后即使关闭 `AIVISION_SPACE_ARCHIVE_ENABLED`，已有归档空间的拦截仍然生效 |
 
 整套服务部署见 [Docker 部署](https://aivision.mintlify.site/zh-CN/deployment/docker)。
@@ -76,9 +91,11 @@ go test -mod=vendor ./...
 Run `/app/collector healthcheck` for local liveness: the pprof endpoint on
 `127.0.0.1:13133` must return HTTP 200 within two seconds. Add `--ready` to also
 require an HTTP 401 from an empty, unauthenticated OTLP POST on port 4318 and
-HTTP 200 from `${SIGNOZ_INGEST_ENDPOINT}/api/v1/ready`. Each request has a
-two-second timeout; configure the outer readiness timeout to at least eight
-seconds. Redirects, unexpected HTTP statuses and unsupported arguments fail.
+HTTP 200 from `${SIGNOZ_INGEST_ENDPOINT}/api/v1/ready`. Readiness also verifies
+the storage descriptor at `/v1/diagnosis-storage`, including a 32-character lowercase hex
+installation identifier. Each request has a two-second timeout.
+Allow at least ten seconds for the four requests.
+Redirects, unexpected HTTP statuses and unsupported arguments fail.
 The data backend must implement this SQL readiness endpoint: it runs a read-only
 `SELECT 1` with a one-second deadline and returns HTTP 503 on database failure.
 Its plain `/api/v1/health` stays available during a database outage and is not a

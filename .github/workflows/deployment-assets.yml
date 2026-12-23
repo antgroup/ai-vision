@@ -91,6 +91,7 @@ jobs:
           OB_SYS_PASSWORD: validation_only_system
           SECRET_KEY: validation_only_backend
           SIGNOZ_INGEST_INTERNAL_KEY: validation_only_ingest
+          AIVISION_DIAGNOSIS_STORAGE_KEY: validation_only_discovery
           AIVISION_INGEST_SECRET: validation_only_token
           AGENTLENS_TOKEN: validation_only_diagnosis
           SIGNOZ_USER_ROOT_PASSWORD: 'Validation-only_9!'

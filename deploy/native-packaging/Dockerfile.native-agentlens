@@ -1,6 +1,7 @@
 # Only use an images.py sanitized context, never the repository as context.
 ARG RUNTIME_BASE
 FROM ${RUNTIME_BASE}
+LABEL io.aivision.diagnosis-storage="split-v1"
 WORKDIR /app
 COPY runtime/ /app/
 COPY metadata/build-info.json /etc/aivision/build-info.json

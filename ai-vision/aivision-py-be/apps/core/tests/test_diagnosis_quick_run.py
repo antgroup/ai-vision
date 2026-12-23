@@ -110,6 +110,27 @@ class QuickRunDatabaseTests(TestCase):
             }
         raise AssertionError(path)
 
+    def test_saved_options_validate_the_whole_selection_with_trusted_scope(self):
+        url = self.base + "/runs/options"
+        query = {"agent_uuid": self.agent.uuid, "username": "ignored"}
+        for invalid in ([""], ["a", "a"], ["bad id"], list(map(str, range(11)))):
+            response = self.client.get(url, {**query, "trace_id": invalid})
+            self.assertEqual(response.status_code, 422, response.content)
+        self.gateway.assert_not_called()
+        self.gateway.side_effect = QuickRunError("QUICK_TRACE_SCOPE_REJECTED")
+        response = self.client.get(url, {**query, "trace_id": ["trace-b", "trace-a"]})
+        self.assertEqual(response.status_code, 422, response.content)
+        self.assertEqual(response.json()["data"]["error_key"], "QUICK_TRACE_SCOPE_REJECTED")
+        self.assertEqual(self.gateway.call_args.args, ("POST", "runs/options"))
+        payload = self.gateway.call_args.kwargs["json"]
+        self.assertEqual(payload["trace_ids"], ["trace-a", "trace-b"])
+        self.assertEqual(payload["dataset_spec"]["agent_product_filter"], "actual-product")
+        self.assertEqual(
+            payload["dataset_spec"]["username"],
+            self.agent.observation_subject_binding.subject_id,
+        )
+        self.assertFalse(DiagnosisQuickRunRequest.objects.exists())
+
     def test_pending_owner_exact_scope_and_replay_one_receipt(self):
         first = submit(self.user, self.space.uuid, self.agent.uuid, self.body)
         self.assertEqual(

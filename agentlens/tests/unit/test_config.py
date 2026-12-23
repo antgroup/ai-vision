@@ -24,7 +24,8 @@ def test_settings_from_env(monkeypatch):
     assert s.ip == "10.0.0.1"
     assert s.instance_uuid == "node-1/10.0.0.1"
     assert s.signoz_org_id == "org-1"
-    assert s.diagnosis_record_table == "ns1_trace"
+    assert s.signoz_spans_table == "ns1_trace"
+    assert s.diagnosis_storage_mode == "split"
     assert s.antcollector_url == "https://ac.test/v1/traces"
     assert "u:p@" not in s.to_safe_dict()["signoz_ob_url"]
     assert s.ob_sql_log_enabled is True

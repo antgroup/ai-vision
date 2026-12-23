@@ -9,6 +9,8 @@ logging module, so capsys (not caplog) captures the emitted lines.
 
 from datetime import datetime
 
+import pytest
+
 from agentlens.infra.antcollector.client import HttpAntcollectorClient
 
 _SENTINEL_PROMPT = "SENTINEL-RENDERED-PROMPT-DO-NOT-LOG-abc123"
@@ -110,12 +112,12 @@ class _CapturingTracer:
         self.calls = []
         self.explicit_calls = []
 
-    def start_as_current_span(self, *, name, attributes):
+    def start_as_current_span(self, *, name, context, attributes):
         span = _CapturingSpan()
         self.calls.append((name, attributes, span))
         return span
 
-    def start_span(self, *, name, attributes, start_time=None):
+    def start_span(self, *, name, context, attributes, start_time=None):
         span = _CapturingSpan()
         self.explicit_calls.append((name, attributes, start_time, span))
         return span
@@ -294,3 +296,57 @@ def test_dry_run_write_logs_allowlisted_metadata_only(capsys):
     log_text = capsys.readouterr().out
     for expected in ("r-abc12345", "t-def67890", "j-ghi11111"):
         assert expected in log_text
+
+
+@pytest.mark.parametrize(
+    ("sampler", "caller_sampled"),
+    [
+        ("parentbased_always_on", True),
+        ("parentbased_always_off", False),
+        ("always_off", False),
+        ("traceidratio", False),
+    ],
+)
+def test_diagnostic_publications_are_sampled_as_independent_roots(
+    monkeypatch, sampler, caller_sampled
+):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER", sampler)
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "0")
+    exporter = InMemorySpanExporter()
+    client = HttpAntcollectorClient("http://collector/v1/traces", span_exporter=exporter)
+    caller = TracerProvider()
+    try:
+        with caller.get_tracer("business").start_as_current_span("request") as parent:
+            parent_context = parent.get_span_context()
+            assert parent_context.is_valid
+            assert parent_context.trace_flags.sampled is caller_sampled
+            client.write_span("results", "diagnosis_record", {"uuid": "r"}, {"attempt": 1})
+            client.write_span("results", "diagnosis_record", {"uuid": "r"}, {"attempt": 2})
+            client.write_span(
+                "results",
+                "task_stats",
+                {},
+                {},
+                start_time=datetime(2026, 12, 1, 10),
+                end_time=datetime(2026, 12, 1, 11),
+            )
+        assert client.force_flush()
+        spans = exporter.get_finished_spans()
+        assert [span.name for span in spans] == [
+            "diagnosis_record",
+            "diagnosis_record",
+            "task_stats",
+        ]
+        assert all(span.parent is None and span.context.is_valid for span in spans)
+        assert all(span.context.trace_flags.sampled for span in spans)
+        assert all(span.context.trace_id != parent_context.trace_id for span in spans)
+        assert len({span.context.trace_id for span in spans}) == 3
+        assert len({span.context.span_id for span in spans}) == 3
+        assert spans[2].end_time - spans[2].start_time == 3600 * 10**9
+    finally:
+        client.close()
+        caller.shutdown()

@@ -15,6 +15,22 @@ uv sync --frozen --python 3.12
 
 `AIVISION_ENV` 选择 `.env.development`、`.env.prepub`、`.env.gray` 或 `.env.prod`。配置优先级为进程环境、未纳入 Git 的私有 `.env.local`、所选环境文件（不存在时回退到 `.env`）。提交的文件仅为模板。前端使用 `VITE_DEV_API_TARGET` 指向后端。
 
+启动 WSGI 或 ASGI 服务前须完成 SigNoz 分表初始化或离线迁移。设置 `SIGNOZ_INTERNAL_URL`
+和部署专用的 `AIVISION_DIAGNOSIS_STORAGE_KEY`。存储模式仅支持 `split`，
+`AIVISION_SIGNOZ_QUERY_ENDPOINT` 可留空或与内部地址一致。
+服务启动时校验存储描述，诊断候选仅接受同一地址的原生业务数据源。离线管理命令不要求服务在线。
+SigNoz 的轨迹列表、详情及计数接口须支持 `purpose=diagnosis_input`，并返回
+`X-AIVision-Trace-Purpose: diagnosis_input`。请确保代理保留该响应头，否则后端会拒绝
+无法确认已过滤历史诊断 Span 的候选结果。普通轨迹查询仍展示完整历史。
+从列表或详情打开诊断时，前端在 `runs/options` 请求中为每条轨迹传入一个 `trace_id`。
+后端使用当前 Agent 的授权范围，请 AgentLens 一次核对所有选中 ID。任一轨迹缺少可诊断的
+业务数据时，整批返回 `422 QUICK_TRACE_SCOPE_REJECTED`。提交和执行时仍会重新校验。
+
+升级验证阶段可设置 `AIVISION_DIAGNOSIS_MAINTENANCE=true`。此时
+`serve_with_projector` 只提供 `/api/v1/health` 和 `/api/v1/ready`，
+暂停投影、删除恢复、导入和目录同步。镜像入口仍会执行数据库迁移和平台初始化。
+验证完成后须去掉该变量并重建服务。
+
 如需回显新签发的 Pilot 项目 Space Key，在后端进程环境或权限为 `0600` 的 `.env.local` 中设置高熵、持久的 `CREDENTIAL_ENCRYPTION_KEY`，然后重载后端。对共享数据库的后端使用相同的配置；历史上仅保存哈希的 Space Key 无法通过此设置恢复。
 
 镜像默认入口每次启动先执行幂等迁移、平台配置与 seed，再启动 Gunicorn：一个 `gthread` worker、

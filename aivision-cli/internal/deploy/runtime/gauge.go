@@ -13,6 +13,9 @@ func (a *App) Gauge() error {
 	if err := a.checkDeploymentDriver(); err != nil {
 		return err
 	}
+	if err := a.CheckDiagnosisUpgrade(); err != nil {
+		return err
+	}
 	a.Log.Step("gauge: validating prerequisites")
 	failures := []string{}
 

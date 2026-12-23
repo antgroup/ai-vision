@@ -27,6 +27,7 @@ from .diagnosis_quick_input import (
     digest,
     normalize_input,
     normalize_run_input,
+    normalize_trace_ids,
 )
 from .diagnosis_trace_index import index_locked_receipts, parse_task_schedule
 from .trace_deletion import (
@@ -172,8 +173,10 @@ def options(user, space_id, agent_uuid):
     return result
 
 
-def run_options(user, space_id, agent_uuid):
+def run_options(user, space_id, agent_uuid, *, trace_ids=None):
     ctx, agent = authorize(user, space_id, agent_uuid)
+    if trace_ids is not None:
+        trace_ids = normalize_trace_ids(trace_ids)
     result = {
         "can_execute": True,
         "denial_reason": None,
@@ -193,6 +196,7 @@ def run_options(user, space_id, agent_uuid):
                 "space_uuid": str(ctx.space.uuid),
                 "agent_uuid": str(agent.uuid),
                 "dataset_spec": spec,
+                **({"trace_ids": trace_ids} if trace_ids is not None else {}),
                 **({"ensure_core_presets": True} if ctx.space.type == 1 else {}),
             },
         )

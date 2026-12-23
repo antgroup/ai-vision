@@ -27,6 +27,10 @@ images, or qualify a deployment. Source-mode Dockerfiles remain separate.
   native producer receipt. A receipt with `source_revision: null` stays null in
   the assembly evidence; matching input hashes bind its native bytes to the
   frozen source. For a Git checkout the supplied revision must equal `HEAD`.
+  The producer includes the selected service Dockerfile in the receipt.
+  The assembler requires the identical recipe before declaring the
+  `io.aivision.diagnosis-storage=split-v1` capability. Rebuild earlier stages
+  from the matching revision before using them with these recipes.
   An exported snapshot needs `--source-revision` and independently retained
   evidence of the export's commit identity.
 - A successful `build.py` stage for the selected component and target, including

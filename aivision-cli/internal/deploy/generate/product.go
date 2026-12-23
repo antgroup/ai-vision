@@ -1,8 +1,8 @@
 package generate
 
 import (
+	"crypto/rand"
 	"fmt"
-	"github.com/antgroup/ai-vision/aivision-cli/internal/distribution"
 	"io/fs"
 	"regexp"
 	"sort"
@@ -11,6 +11,7 @@ import (
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/assets"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/runtime"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/distribution"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,6 +21,9 @@ type object = map[string]any
 // adds explicit lifecycle services; it never guesses how to translate arbitrary
 // host shell hooks. Source/process blueprints keep the generic renderer.
 func renderProductCompose(app *runtime.App, opts Options) ([]File, []string, error) {
+	if err := app.ValidateDiagnosisStorage(); err != nil {
+		return nil, nil, err
+	}
 	backend, managed := app.Vars["OB_BACKEND"], app.OBManaged()
 	nativeRuntime := app.NativePythonRuntime()
 	if distribution.NativeOnly && !nativeRuntime {
@@ -31,6 +35,10 @@ func renderProductCompose(app *runtime.App, opts Options) ([]File, []string, err
 	}
 	if opts.Parameterized {
 		vars = productTemplateVars(app)
+	} else if vars["AIVISION_DIAGNOSIS_STORAGE_KEY"] == "" {
+		// A standalone private export has no CLI state. All consumers in
+		// this file share one credential. Managed casts already supply theirs.
+		vars["AIVISION_DIAGNOSIS_STORAGE_KEY"] = rand.Text()
 	}
 	expand := func(value string) string {
 		return productExpand(value, vars)
@@ -156,7 +164,9 @@ func renderProductCompose(app *runtime.App, opts Options) ([]File, []string, err
 			service["healthcheck"] = health("/app/signoz", "healthcheck", "--ready")
 		case "ingest-gateway":
 			service["depends_on"] = dep("service_completed_successfully", "data-backend-ready")
-			service["healthcheck"] = health("/app/collector", "healthcheck", "--ready")
+			probe := health("/app/collector", "healthcheck", "--ready")
+			probe["timeout"] = "10s" // Up to four consecutive two-second requests.
+			service["healthcheck"] = probe
 			env["GOMEMLIMIT"] = "576MiB"
 		case "backend":
 			service["depends_on"] = dep("service_completed_successfully", "database-init", "data-backend-ready")
@@ -296,7 +306,7 @@ func productBootstrapEntrypoint(name string, native bool) []string {
 
 func productTemplateVars(app *runtime.App) map[string]string {
 	vars := map[string]string{}
-	secrets := map[string]bool{"OB_TENANT_PASSWORD": true, "OB_SYS_PASSWORD": true, "SECRET_KEY": true,
+	secrets := map[string]bool{"AIVISION_DIAGNOSIS_STORAGE_KEY": true, "OB_TENANT_PASSWORD": true, "OB_SYS_PASSWORD": true, "SECRET_KEY": true,
 		"SIGNOZ_INGEST_INTERNAL_KEY": true, "AIVISION_INGEST_SECRET": true, "AGENTLENS_TOKEN": true, "SIGNOZ_USER_ROOT_PASSWORD": true}
 	for key, value := range app.BP.Config.Vars {
 		if secrets[key] {

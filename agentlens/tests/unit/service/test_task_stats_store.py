@@ -52,7 +52,11 @@ def _store(*, service_token=""):
     reader = InMemorySignozClient(rows)
     writer = InMemoryAntcollectorClient(rows)
     return TaskStatsStore(
-        reader, writer, table="agentlens_trace", service_token=service_token
+        reader,
+        writer,
+        table="agentlens_trace",
+        source_table="agentlens_trace",
+        service_token=service_token,
     ), rows
 
 
@@ -410,7 +414,9 @@ def test_owner_snapshots_force_flush_in_batches_of_five_hundred():
             pass
 
     writer = Writer()
-    store = TaskStatsStore(InMemorySignozClient(), writer, table="agentlens_trace")
+    store = TaskStatsStore(
+        InMemorySignozClient(), writer, table="agentlens_trace", source_table="agentlens_trace"
+    )
 
     store.write_terminal_snapshots(
         task_uuid="t-1",
@@ -435,6 +441,7 @@ def test_signoz_query_failure_propagates_without_fallback():
         Reader(),
         InMemoryAntcollectorClient(),
         table="agentlens_trace",
+        source_table="agentlens_trace",
     )
 
     with pytest.raises(RuntimeError, match="signoz unavailable"):
@@ -457,3 +464,73 @@ def test_v3_stats_store_roundtrip_preserves_metadata_and_legacy_numbers():
     assert result["t-v3"] == v3
     assert result["t-legacy"] == _stats()
     assert "schema_version" not in result["t-legacy"]
+
+
+def test_split_quality_snapshot_signs_and_proves_business_source_only():
+    from unittest.mock import Mock
+
+    from agentlens.domain.check_evidence import CheckExamples
+    from agentlens.infra.signoz.dialect import SignozObDialect
+    from tests.unit.service.test_diagnosis_stats_service import _v3_stats
+
+    reader, writer = Mock(), InMemoryAntcollectorClient()
+    reader.query_select.return_value = [{"trace_id": "observed", "verified": 1}]
+    store = TaskStatsStore(
+        reader,
+        writer,
+        table="signoz_diagnosis_outputs",
+        source_table="signoz_traces",
+        dialect=SignozObDialect(org_id="org"),
+        service_token="test-window-key",
+    )
+    stats = _v3_stats()
+    stats["skip_reasons"] = {"dg-old": {"missing_required_evidence": 1}}
+    stats["diagnosers"]["dg-old"]["quality"]["skipped"] = 1
+    sample = {
+        "trace_id": "observed",
+        "diagnoser_uuid": "dg-old",
+        "phase": "pre_evaluate",
+        "reason": "missing_required_evidence",
+        "evidence": [],
+    }
+    scope = {"space_uuid": "space", "agent_uuid": "agent"}
+    frozen = {
+        "job": {"uuid": "job", "dataset_uuid": "dataset", **scope},
+        "dataset": {
+            "uuid": "dataset",
+            "type": "signoz",
+            **scope,
+            "spec": {
+                "scope_type": "space",
+                "query": {"table": "signoz_traces"},
+                "space_filter": "space",
+                "space_column": "space_id",
+                "agent_product_filter": "product",
+                "agent_product_column": "agent_product",
+            },
+        },
+    }
+    store.write_snapshot(
+        TaskStatsSnapshot(
+            "task",
+            "job",
+            1,
+            "succeeded",
+            "global",
+            "",
+            stats,
+            period=datetime.now(),
+            space_uuid="space",
+            check_examples=CheckExamples.model_validate({"skipped": [sample]}),
+        ),
+        execution_snapshot=frozen,
+        observed_window_ids={"observed"},
+    )
+    identity_query = str(reader.query_select.call_args.args[0])
+    assert 'FROM "signoz_traces"' in identity_query
+    assert set(writer.records) == {"signoz_diagnosis_outputs"}
+    reader.query.return_value = writer.records["signoz_diagnosis_outputs"]
+    snapshot = store.latest_succeeded(job_uuid="job", task_uuid="task")
+    assert "FROM signoz_diagnosis_outputs" in reader.query.call_args.args[0]
+    assert snapshot.window_source == ["signoz_traces", "product"]
+    assert snapshot.window_checks.skipped[0].trace_id == "observed"

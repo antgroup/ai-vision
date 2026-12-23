@@ -146,7 +146,10 @@ class DiagnosisRunOptionsView(QuickAPIView):
     def get(self, request, space_id):
         return success_response(
             service.run_options(
-                request.user, space_id, request.query_params.get("agent_uuid", "")
+                request.user,
+                space_id,
+                request.query_params.get("agent_uuid", ""),
+                trace_ids=request.query_params.getlist("trace_id") or None,
             )
         )
 

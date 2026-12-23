@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from agentlens.main import build_app
+from agentlens.web.deps import get_settings
 
 
 @pytest.fixture
@@ -16,8 +17,13 @@ def app(monkeypatch):
     monkeypatch.setenv("AGENTLENS_IP", "i")
     monkeypatch.setenv("SIGNOZ_OB_URL", "x")
     monkeypatch.setenv("SIGNOZ_ORG_ID", "x")
+    monkeypatch.setenv("SIGNOZ_SPANS_TABLE", "local_trace")
     monkeypatch.setenv("ANTCOLLECTOR_ENDPOINT", "x")
-    return build_app()
+    get_settings.cache_clear()
+    # Provider startup constraints are exercised in test_diagnosis_storage.
+    monkeypatch.setattr("agentlens.config.Settings.diagnosis_storage", None)
+    yield build_app()
+    get_settings.cache_clear()
 
 
 @pytest.fixture

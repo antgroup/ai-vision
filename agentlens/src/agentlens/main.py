@@ -6,13 +6,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
 import agentlens.diagnoser  # noqa: F401 — auto-register executors
-from agentlens.config import Settings
 from agentlens.infra.ob.engine import probe_database
 from agentlens.kernel.runtime import Runtime
 from agentlens.logging import init_logging, shutdown_logging
 from agentlens.service.inference.inference_proxy import InferenceProxyService
 from agentlens.web.auth import TokenAuthMiddleware
-from agentlens.web.deps import _engine_factory, close_antcollector_client, set_runtime
+from agentlens.web.deps import _engine_factory, close_antcollector_client, get_settings, set_runtime
 from agentlens.web.errors import install_error_handlers
 from agentlens.web.routes.cluster import router as cluster_router
 from agentlens.web.routes.dataset import router as dataset_router
@@ -66,11 +65,18 @@ def build_app() -> FastAPI:
     import logging
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    settings = Settings()
+    # Resolve the same immutable destinations for HTTP dependencies and both Worker paths.
+    settings = get_settings()
+    _ = settings.diagnosis_storage
     settings.log_loaded_config()
-    app = FastAPI(title="AgentLens", lifespan=lifespan)
+    # A staged upgrade must not acquire leases, recover old work or start workers.
+    probe = settings.diagnosis_maintenance
+    app = FastAPI(
+        title="AgentLens",
+        lifespan=None if probe else lifespan,
+        openapi_url=None if probe else "/openapi.json",
+    )
     app.state.settings = settings  # store for lifespan to use
-    app.state.inference_proxy = InferenceProxyService()
     app.add_middleware(TokenAuthMiddleware, expected_token=settings.token)
     install_error_handlers(app)
 
@@ -92,6 +98,10 @@ def build_app() -> FastAPI:
     def config_view():
         return settings.to_safe_dict()
 
+    if probe:
+        return app
+
+    app.state.inference_proxy = InferenceProxyService()
     for r in (
         specialist_router,
         diagnoser_router,

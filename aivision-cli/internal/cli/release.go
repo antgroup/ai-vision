@@ -118,6 +118,7 @@ func cmdRelease(args []string) error {
 		fmt.Println("Archived the supplied private file as original.vars.yaml for reference.")
 	}
 	fmt.Println("Use the six release overrides in upgrade.vars.yaml with the original deployment selectors and saved state. After verifying the upgrade, inspect 'command -v aiv'.")
+	fmt.Println("For managed Docker, run the staged aiv cast in a terminal. It will ask before migrating diagnosis data if required.")
 	fmt.Println("For a manually installed CLI, run from the kit directory: sh ./install-prepared-cli.sh /absolute/path/to/aiv")
 	return nil
 }
@@ -186,7 +187,7 @@ func prepareRelease(client *http.Client, base, tag, version, archive, vars, base
 	if err := extractReleaseBinary(filepath.Join(stage, archive), binary, binaryHash); err != nil {
 		return fmt.Errorf("extract release CLI: %w", err)
 	}
-	// The staged CLI runs gauge and cast before permanent installation.
+	// The staged CLI runs cast, including preflight, before permanent installation.
 	// Check its own report against the already verified release manifest.
 	versionCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()

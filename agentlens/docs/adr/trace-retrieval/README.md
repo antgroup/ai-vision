@@ -27,6 +27,8 @@ scope: Diagnostic candidate queries, full Trace retrieval, and detail replay
 |---|---|---|
 | Dataset → Trace Retrieval | [dataset/diagnosis-input-purpose@20261009-2240](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261009-2240) | 固定选择排除内部诊断输出 Trace |
 | Dataset → Trace Retrieval | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset → Trace Retrieval | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
+| Dataset → Trace Retrieval | [dataset/diagnosis-input-purpose@20261221-1802](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1802) | Select business spans from the verified input table |
 | Dataset → Trace Retrieval | [dataset/target-selection@20260823-0234](../dataset/target-selection.md#dataset-target-selection20260823-0234) | Dataset Selector 在诊断分母前选择共享目标 |
 | Dataset → Trace Retrieval | [dataset/target-selection@20261009-2200](../dataset/target-selection.md#dataset-target-selection20261009-2200) | 保留 Selector 合同并增加可信固定 Trace 选择 |
 | Diagnosis Record → Trace Retrieval | [diagnosis-record/query-contract@20260823-0234](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-0234) | 按逻辑记录去重并统一列表与详情职责 |

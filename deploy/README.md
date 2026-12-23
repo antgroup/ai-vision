@@ -96,6 +96,14 @@ external database. Do not automatically migrate or mix ownership.
 [Compose 生命周期说明](docker/lifecycle.md)；
 Kubernetes 另见 [资源与生命周期契约](kubernetes/lifecycle.md)。
 
+## 诊断结果隔离
+
+当前源码只支持业务轨迹和诊断结果分表存储（`split`）。本次未更改发布镜像的固定版本。请使用支持同一协议的 SigNoz、Antcollector、Django、AgentLens 和 CLI，确认共用同一套数据服务和表前缀。
+
+- **新部署**由 SigNoz 初始化两张表和安装标识。CLI 管理的 Docker 和 Compose 在命名空间状态目录生成并复用 `secrets/diagnosis-storage.key`。固定 Kubernetes 使用独立的 `aivision-diagnosis-storage` Secret。手工使用 Compose 配置文件时需在私密 env 中提供随机的 `AIVISION_DIAGNOSIS_STORAGE_KEY`，与写入和删除密钥分开保管。
+- **已有部署**保留原部署参数与状态目录。对于 CLI 管理的 Docker 产品部署，先用匹配目标版本的 CLI 执行 `aiv migrate diagnosis-storage --dry-run`。若需要迁移，核对数据库、历史数据范围与阻塞项，安排维护窗口，暂停外部写入并备份，再执行 `aiv migrate diagnosis-storage`。每次沿用原有目标、命名空间、工作目录、蓝图和私有配置。迁移覆盖该库及前缀下的所有空间。中断后保持停写，查看 `aiv status` 和恢复指引。其他部署方式在验证离线迁移方案前继续使用原版本。不要直接切换环境变量、替换镜像或删除存储标记。
+- **启动校验**先启动 SigNoz。Django 通过 `SIGNOZ_INTERNAL_URL`，AgentLens 和网关通过 `SIGNOZ_INGEST_ENDPOINT` 访问其内部 `GET /v1/diagnosis-storage`。Django 的 `AIVISION_SIGNOZ_QUERY_ENDPOINT` 留空或设置为同一内部地址。校验失败时检查服务版本、密钥、安装标识、表名和迁移状态。
+
 ## 打包与检查
 
 Go 无法直接嵌入模块目录外的文件，因此旧 CLI 路径是自动生成的兼容副本：

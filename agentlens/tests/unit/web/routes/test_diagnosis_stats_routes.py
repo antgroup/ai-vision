@@ -67,6 +67,7 @@ def _seed_snapshot(
         signoz_inmem,
         InMemoryAntcollectorClient(signoz_inmem._tables),
         table=settings.diagnosis_record_table,
+        source_table=settings.signoz_spans_table,
     ).write_snapshot(
         TaskStatsSnapshot(
             task_uuid=task_uuid,
@@ -249,6 +250,7 @@ def test_v3_api_keeps_history_after_current_job_unbinds_diagnosers(
         signoz_inmem,
         InMemoryAntcollectorClient(signoz_inmem._tables),
         table=deps.get_settings().diagnosis_record_table,
+        source_table=deps.get_settings().signoz_spans_table,
     )
     stats = _v3_stats()
     stats["source_complete"] = source_complete

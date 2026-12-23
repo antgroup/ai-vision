@@ -175,7 +175,7 @@ def absent():
 if args[:2]==['container','inspect']:
  if name not in containers:absent()
  if '-f' in args:print(containers[name]['status'])
- else:print(json.dumps([{'Id':name,'Config':{'Labels':containers[name]['labels']}}]))
+ else:print(json.dumps([{'Id':'a'*64,'Config':{'Labels':containers[name]['labels'],'Env':containers[name].get('env',[])}}]))
 elif args[0]=='inspect':
  if name not in containers:absent()
  c=containers[name]
@@ -189,7 +189,7 @@ elif args[0]=='inspect':
 elif args[0]=='run':
  name=args[args.index('--name')+1]
  labels=dict(args[i+1].split('=',1) for i,x in enumerate(args) if x=='--label')
- containers[name]={'labels':labels,'status':'running'}
+ containers[name]={'labels':labels,'status':'running','env':['SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN='+os.environ.get('SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN','')]}
  if labels.get('io.aivision.component')=='frontend' and (root/'exit-gateway').exists():
   for n,c in containers.items():
    if c['labels'].get('io.aivision.component')=='ingest-gateway':c['status']='exited'
@@ -199,6 +199,7 @@ elif args[0]=='kill':
 elif args[0]=='rm':
  containers.pop(name,None);save()
 elif args[0]=='exec':
+ if args[2:]==['/app/signoz','migrate','diagnosis-storage','--action','probe']:print(json.dumps({'state':'ready','installation_id':'1'*32}))
  if args[2:]==['cat','/proc/1/cmdline']:print('python\0manage.py\0serve_with_projector\0',end='')
  # Endpoint can remain responsive even when its expected container exited.
 elif args[:2] in (['network','inspect'],['image','inspect']):pass

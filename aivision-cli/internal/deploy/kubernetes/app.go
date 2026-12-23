@@ -32,6 +32,8 @@ type Options struct {
 }
 
 type App struct {
+	hasCluster             bool
+	installationID         string
 	Config                 Config
 	Context                string
 	stateFile              string
@@ -338,7 +340,13 @@ func (a *App) Cast(ctx context.Context) error {
 	// not consume the backend's migration and startup allowance.
 	for _, app := range []struct{ file, name string }{{"signoz.yaml", "signoz-ob"}, {"gateway.yaml", "antcollector-gw"}, {"backend.yaml", "aivision-be"}} {
 		if err := a.stage(ctx, components.Canonical(app.name), ns, func(ctx context.Context) error {
-			return a.deploy(ctx, app.file, app.name)
+			if err := a.deploy(ctx, app.file, app.name); err != nil {
+				return err
+			}
+			if app.name == "signoz-ob" {
+				return a.verifyProvider(ctx)
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -362,7 +370,11 @@ func (a *App) Cast(ctx context.Context) error {
 		if existing != nil && !owned(existing) {
 			return fmt.Errorf("ConfigMap aivision-runtime exists and is not managed by aiv")
 		}
-		return a.applyObject(ctx, object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "aivision-runtime", "namespace": ns}, "data": map[string]string{"SIGNOZ_ORG_ID": a.orgID}}, false)
+		return a.applyObject(ctx, object{
+			"apiVersion": "v1", "kind": "ConfigMap",
+			"metadata": map[string]any{"name": "aivision-runtime", "namespace": ns},
+			"data":     map[string]string{"SIGNOZ_ORG_ID": a.orgID, storageIdentity: a.installationID},
+		}, false)
 	}); err != nil {
 		return err
 	}

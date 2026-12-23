@@ -263,12 +263,14 @@ class TaskStatsStore:
         writer: AntcollectorClient,
         *,
         table: str,
+        source_table: str,
         dialect: ColumnDialect | None = None,
         service_token: str = "",
     ) -> None:
         self.reader = reader
         self.writer = writer
         self.table = table
+        self.source_table = source_table
         self.dialect = dialect or FlatColumnDialect()
         self._window_key = (
             hmac.digest(service_token.encode(), b"agentlens:window-checks:v1", "sha256")
@@ -283,7 +285,7 @@ class TaskStatsStore:
         return hmac.new(self._window_key, payload, "sha256").hexdigest()
 
     def is_native_window_table(self, table_name: str) -> bool:
-        return table_name == self.table and isinstance(self.dialect, SignozObDialect)
+        return table_name == self.source_table and isinstance(self.dialect, SignozObDialect)
 
     def _window_ids(self, candidates: set[str], stamps: dict[str, str]) -> set[str]:
         """Test every span for each retained ID in the native table and tenant, across windows."""
@@ -295,7 +297,7 @@ class TaskStatsStore:
         verified = func.min(case((matches, 1), else_=0))
         statement = (
             select(trace.label("trace_id"), verified.label("verified"))
-            .select_from(table(quoted_name(self.table, True)))
+            .select_from(table(quoted_name(self.source_table, True)))
             .where(*d.tenant_conditions(), trace.in_(sorted(candidates)))
             .group_by(trace)
         )
@@ -417,7 +419,9 @@ class TaskStatsStore:
                         },
                         "space_uuid": snapshot.space_uuid,
                         "agent_uuid": agent_uuid,
-                        "source": [self.table, spec["agent_product_filter"]] if visible else None,
+                        "source": [self.source_table, spec["agent_product_filter"]]
+                        if visible
+                        else None,
                         "checks": WindowChecks.from_examples(examples, visible).model_dump(),
                     }
                     body["window_checks_mac"] = self._window_mac(body["window_checks"], stats)

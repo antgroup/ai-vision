@@ -136,6 +136,7 @@ func (a *App) inspectDependencies(ctx context.Context) error {
 			return err
 		}
 		if cluster != nil {
+			a.hasCluster = true
 			if !owned(cluster) {
 				return fmt.Errorf("OceanBase already exists in this namespace and is not managed by aiv")
 			}

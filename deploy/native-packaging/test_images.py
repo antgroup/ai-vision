@@ -147,6 +147,8 @@ class ImageBoundaryTests(unittest.TestCase):
                     "deploy/bootstrap/database-init.py", "agentlens/src/agentlens/main.py")
         for relative in required:
             self.write("source/" + relative, "fixture compilation input")
+        recipe = Path(__file__).with_name("Dockerfile.native-agentlens")
+        self.write("source/deploy/native-packaging/" + recipe.name, recipe.read_bytes())
         elf = bytearray(b"\x7fELF\x02\x01" + b"\0" * 54)
         elf[18:20] = (62).to_bytes(2, "little")
         self.write("stage/agentlens/runtime/src/agentlens/main.so", bytes(elf))
@@ -180,6 +182,15 @@ class ImageBoundaryTests(unittest.TestCase):
         self.assertFalse((context / "receipt.json").exists())
         self.assertEqual(result["image_files"]["app/.venv/upstream.py"]["owner"], "dependency")
         self.assertIn("PYTHONDONTWRITEBYTECODE=1", (context / "Dockerfile").read_text())
+        self.assertIn('LABEL io.aivision.diagnosis-storage="split-v1"', (context / "Dockerfile").read_text())
+        self.assertEqual(result["diagnosis_storage"], "split-v1")
+        # A stage built from a different service recipe must never inherit this capability.
+        self.write("source/deploy/native-packaging/" + recipe.name, "FROM old-runtime\n")
+        receipt["input_sha256"] = images.PRODUCER.snapshot_inputs(source, ["agentlens"])
+        images.write_json(self.root / "stage/receipt.json", receipt)
+        args.output_dir = self.root / "mismatch"
+        with self.assertRaisesRegex(ValueError, "recipe differs"):
+            images.prepare_context(args)
 
     def test_runtime_copy_does_not_accept_artifacts_changed_after_stage_audit(self):
         runtime = self.root / "runtime"
@@ -232,6 +243,18 @@ class ImageBoundaryTests(unittest.TestCase):
         self.assertTrue(report["ok"], report)
         self.assertEqual(report["base_layers"], 1)
         self.assertEqual(report["product_layers"], 1)
+
+    def test_image_storage_capability_requires_matching_receipt(self):
+        layer = tar_bytes({"upstream": b"base"})
+        base, base_id = self.save_image("base.tar", [layer])
+        image, _ = self.save_image("image.tar", [layer, tar_bytes({})],
+                                   config_values={"Labels": {"io.aivision.diagnosis-storage": "split-v1"}})
+        receipt = self.receipt(base_id, {})
+        self.assertFalse(images.audit_image_save(image, base, receipt)["ok"])
+        receipt["diagnosis_storage"] = "split-v1"
+        report = images.audit_image_save(image, base, receipt)
+        self.assertTrue(report["ok"], report)
+        self.assertFalse(images.audit_image_save(base, base, receipt)["ok"])
 
     def test_every_layer_audit_catches_source_deleted_by_later_layer(self):
         base_layer = tar_bytes({"usr/local/lib/python3.11/os.py": b"import sys\n"})

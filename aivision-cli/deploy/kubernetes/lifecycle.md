@@ -44,8 +44,9 @@ telemetry store rather than the legacy ClickHouse connection, so it works with
 OceanBase CE and seekdb. It does not prove valid-token
 ingestion or durable storage. `/app/collector healthcheck` retains main's
 two-second local liveness check; startup/liveness have five-second probe budgets.
-The `--ready` variant runs three sequential checks with two-second timeouts;
-the Kubernetes readiness probe allows ten seconds. Native liveness in main does
+The fourth check verifies the authenticated split-storage descriptor at
+`/v1/diagnosis-storage`. Each request has a two-second timeout and the
+Kubernetes readiness probe allows ten seconds. Native liveness in main does
 not imply that an existing image contains readiness support or has been published.
 The data-backend image must implement `/api/v1/ready`; an older image returning
 404 is not ready. Plain `/api/v1/health` stays local and cannot replace this check.

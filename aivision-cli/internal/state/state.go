@@ -34,14 +34,15 @@ type State struct {
 
 // DeployMeta is written to state/meta.json on every successful cast.
 type DeployMeta struct {
-	DatastoreBackend string            `json:"datastoreBackend,omitempty"`
-	Namespace        string            `json:"namespace"`
-	Blueprint        string            `json:"blueprint"`
-	SourceRoot       string            `json:"sourceRoot"`
-	DeployedAt       string            `json:"deployedAt"`
-	Components       map[string]string `json:"components"` // name -> kind
-	Containers       map[string]string `json:"containers"` // component -> container name
-	Discovered       map[string]string `json:"discovered"` // var -> value (e.g. ORG_ID)
+	DiagnosisInstallation string            `json:"diagnosisInstallation,omitempty"`
+	DatastoreBackend      string            `json:"datastoreBackend,omitempty"`
+	Namespace             string            `json:"namespace"`
+	Blueprint             string            `json:"blueprint"`
+	SourceRoot            string            `json:"sourceRoot"`
+	DeployedAt            string            `json:"deployedAt"`
+	Components            map[string]string `json:"components"` // name -> kind
+	Containers            map[string]string `json:"containers"` // component -> container name
+	Discovered            map[string]string `json:"discovered"` // var -> value (e.g. ORG_ID)
 }
 
 func NewState(workdir, namespace string) *State {

@@ -97,7 +97,10 @@ AgentLens 直接读取 SigNoz 使用的 OceanBase 表。平台观测查询仍通
 | `SIGNOZ_OB_URL` | 必填 | SigNoz 遥测数据库的 SQLAlchemy URL |
 | `SIGNOZ_ORG_ID` | 必填 | 当前组织隔离值 |
 | `SIGNOZ_ORG_ID_FILE` | `""` | self-hosted 镜像入口的可选组织文件；仅在 `SIGNOZ_ORG_ID` 为空时读取，必须包含单个非空组织 ID |
-| `SIGNOZ_SPANS_TABLE` | `signoz_traces` | 物理 spans 表 |
+| `SIGNOZ_SPANS_TABLE` | `signoz_traces` | 原生业务 Trace 表 |
+| `AIVISION_DIAGNOSIS_STORAGE_MODE` | `split` | 仅支持分表。旧库完成离线迁移后才能启动 |
+| `AIVISION_DIAGNOSIS_MAINTENANCE` | `false` | 升级验证时设为 `true`，只开放健康、就绪和鉴权配置探针，不启动调度或执行任务。正式放量前取消该设置并重新启动 |
+| `AIVISION_DIAGNOSIS_STORAGE_KEY` | 必填 | 读取 SigNoz 存储信息的内部密钥。与采集及删除密钥分开保管 |
 | `SIGNOZ_QUERY_TIMEOUT_SEC` | `30` | 查询超时秒数 |
 
 Dataset 统一使用 `type="signoz"`，`spec.query` 由 `TraceQuerySpec` 解析。
@@ -174,18 +177,17 @@ Runner 跳过该 Task 中该诊断器的后续 trace。
 
 ## Antcollector 参数（数据上报）
 
-诊断记录通过 Antcollector 上报（OTLP Trace 协议），由 Antcollector 写入 SigNoz 的 OceanBase spans 表。
+诊断记录和任务统计通过 Antcollector 上报（OTLP Trace 协议），由 SigNoz 验证发布者并写入结果表。
+AgentLens 使用专用的 OTel TracerProvider，将每条待保存的诊断记录和终态统计作为独立的根 span
+全量采样。业务链路的采样决定及 `OTEL_TRACES_SAMPLER`、`OTEL_TRACES_SAMPLER_ARG` 不影响回写。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `ANTCOLLECTOR_ENDPOINT` | **必填** | 完整 OTLP HTTP 上报地址，服务不再拼接路径 |
-| `AIVISION_INGEST_TOKEN_URL` | `""` | AI Vision 内部凭证接口；启用后按 Job 的 Space、Agent 使用 Bearer 认证 |
+| `AIVISION_INGEST_TOKEN_URL` | **必填** | AI Vision 内部凭证接口，按 Job 的 Space、Agent 使用 Bearer 认证 |
 | `AGENTLENS_TOKEN` | **必填** | 调用凭证接口时使用，与 AI Vision 后端配置一致 |
-| `ANTCOLLECTOR_ACCESS_ID` | `""` | 未配置凭证接口时使用的 `X-Access-Id` |
-| `ANTCOLLECTOR_ACCESS_TOKEN` | `""` | 未配置凭证接口时使用的 `X-Access-Token` |
-| `ANTCOLLECTOR_FORWARD_SERVICE` | `""` | 旧认证模式的可选 `x-antmonitor-forward-service` |
 | `AIVISION_TRACE_DELETION_EPOCH` | `""` | Native Trace provenance epoch shared with the paired SigNoz deployment |
-| `SIGNOZ_INGEST_ENDPOINT` | `""` | Internal SigNoz endpoint required when a provenance epoch is configured |
+| `SIGNOZ_INGEST_ENDPOINT` | **必填** | SigNoz 内部地址，用于存储核验和原生 Trace 删除 |
 | `SIGNOZ_TRACE_DELETION_KEY` | `""` | Dedicated credential for the native Trace deletion control plane |
 
 Enable the provenance epoch after deploying the paired writer and read paths. Pause new
@@ -204,8 +206,21 @@ Exporter 从 AgentLens 自己保存的 Job 解析 Scope，按 Space、Agent 拆�
 Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除对应缓存，下次回写重新获取；
 不会退回匿名上报。个人、团队均无需手工创建 SpaceKey，平台签名密钥不进入 AgentLens。
 
-诊断记录和 TaskStats 沿用 `SIGNOZ_SPANS_TABLE` 指定的查询表。任务计算完成与回写成功独立，
-验收应确认分析接口能读到统计和诊断记录。
+平台、网关、AgentLens 和 SigNoz 必须一起切换。启动会访问 `SIGNOZ_INGEST_ENDPOINT` 的
+`GET /v1/diagnosis-storage`，用专用请求头 `X-AIVision-Diagnosis-Storage-Key`
+核对版本、模式、物理表名与安装 ID。读取账号须可查同一实例的存储标记、业务表、结果表和混合
+Trace 清单。配置有误、部署仍为单表、清单缺失或 OTel SDK 已禁用都会阻止启动。
+任务计算与结果发布独立，验收要核对统计和明细回读。
+
+Dataset 仅可使用核验过的业务表或同库限定名。默认前缀下，`signoz_diagnosis_outputs` 保存
+结果版本，`signoz_diagnosis_storage` 保存部署标记，`signoz_diagnosis_mixed` 标记保留在业务
+Trace 中的历史诊断 span。备份、恢复与保留策略须覆盖整个前缀、来源关联和删除记录。
+恢复时保留安装 ID，独立新部署不得复用该 ID。
+
+AgentLens 每次启动时会在核对安装 ID 的同一条 SQL 中检查混合 Trace 清单。只有离线迁移会新增
+混合标记。清单为空或仅包含已停用的 Trace ID（`span_id` 为空）时，本次运行的诊断查询可跳过
+清单过滤。有非空 `span_id` 时，查询仍逐条排除对应的历史诊断 span。检查失败会阻止启动。
+迁移、回滚或恢复后须重新启动所有 AgentLens 实例，重新检查清单。
 
 ## 调度内核参数
 

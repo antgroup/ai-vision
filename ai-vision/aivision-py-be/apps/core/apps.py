@@ -6,6 +6,11 @@ class CoreConfig(AppConfig):
     name = "apps.core"
 
     def ready(self):
+        from django.conf import settings
+
+        if settings.AIVISION_DIAGNOSIS_MAINTENANCE:
+            return
+
         from aivision_backend.observability import init_observability
 
         init_observability()

@@ -39,6 +39,7 @@ from agentlens.infra.signoz.client import SignozClient, SignozQueryError
 from agentlens.infra.signoz.dialect import ColumnDialect, quote_identifier
 from agentlens.infra.signoz.trace_deletion import NativeTraceDeletionClient
 from agentlens.logging import get_logger
+from agentlens.service.datasource.dataset_filter import normalize_dataset_table
 
 _OPEN_DELETION = ("prepared", "withdrawn")
 MAX_TRACE_DELETION_ASSOCIATIONS = 10000
@@ -450,6 +451,7 @@ class NativeTraceDeletion:
     def __init__(self, settings: Settings, sessions: sessionmaker) -> None:
         self.gate = TraceDeletionGate(sessions)
         self.native_table = settings.signoz_spans_table
+        self.result_table = settings.diagnosis_record_table
         self.native_schema = make_url(settings.signoz_ob_url).database
         self.sources = NativeTraceDeletionClient(
             settings.signoz_ingest_endpoint,
@@ -460,7 +462,9 @@ class NativeTraceDeletion:
     def is_native_dataset(self, spec: dict, space: str) -> bool:
         query = spec.get("query")
         table = query.get("table") if isinstance(query, dict) else None
-        if not isinstance(table, str):
+        try:
+            table = normalize_dataset_table(table)
+        except ValueError:
             return False
         native = self.native_table
         if table != native and table != f"{self.native_schema}.{native}":
@@ -532,7 +536,7 @@ class NativeTraceDeletion:
         """Require verified links for potential legacy copies before permitting source deletion."""
         expected = set(sources)
         col = dialect.col
-        table = ".".join(quote_identifier(part) for part in self.native_table.split("."))
+        table = ".".join(quote_identifier(part) for part in self.result_table.split("."))
         ids = sorted({source.trace_id for source in sources})
         parameters = {
             "space": sources[0].space_id,

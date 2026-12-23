@@ -34,8 +34,10 @@ spec:
             - {name: AIVISION_BACKEND_ENDPOINT, value: "http://aivision-be:8001"}
             - {name: AIVISION_SPACE_ARCHIVE_ENABLED, value: {{.AIVISION_SPACE_ARCHIVE_ENABLED | quote}}}
             - {name: AIVISION_TRACE_DELETION_EPOCH, value: {{.AIVISION_TRACE_DELETION_EPOCH | quote}}}
+            - {name: AIVISION_DIAGNOSIS_STORAGE_MODE, value: {{.AIVISION_DIAGNOSIS_STORAGE_MODE | quote}}}
             - {name: GOMEMLIMIT, value: 576MiB}
           envFrom:
+            - secretRef: {name: aivision-diagnosis-storage}
             - secretRef: {name: aivision-gateway}
           startupProbe:
             exec:

@@ -147,8 +147,9 @@ All application Pods inherit image pull credentials from the `aivision` Service
 Account and disable automatic Kubernetes token mounting in their Pod specs.
 OceanBase mounts the ServiceAccount token because its official entrypoint
 initializes an in-cluster Kubernetes client. Bootstrap Jobs have no Kubernetes
-API credentials; the CLI reads only the non-sensitive organization ID and
-creates `aivision-runtime`. The internal data-backend API key stays in the backend DB.
+API credentials. The CLI records the non-sensitive organization and storage
+installation IDs in `aivision-runtime`. The internal data-backend API key stays
+in the backend DB.
 The Ingress Controller uses its own ServiceAccount and Kubernetes API token to
 watch Services, endpoints, TLS Secrets, and routing configuration.
 
@@ -157,6 +158,17 @@ unchanged rolling tag. App config changes also change a template checksum. The
 database and dependency workloads are never restarted solely for a new app tag.
 Disposable initialization Jobs are deleted with foreground propagation before
 recreation; they use idempotent database and backend operations.
+
+## Diagnosis storage
+
+Use matching images that support separate diagnosis tables. The CLI creates
+and reuses the `aivision-diagnosis-storage` Secret in the application namespace.
+Only the data backend, gateway, backend, bootstrap Job and diagnosis service
+consume it. Keep an existing installation on its original release until an
+offline migration for its database and prefix has been verified. The managed
+Docker migration command cannot migrate a Kubernetes deployment.
+On recast the CLI probes the existing data backend before applying resources,
+then checks the storage installation ID again before deploying the gateway.
 
 ## Native query recovery controls
 

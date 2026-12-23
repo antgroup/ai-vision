@@ -12,6 +12,7 @@ from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.logging import get_logger
+from agentlens.service.diagnosis_storage import require_scoped_publisher
 
 Scope = tuple[str, str]
 
@@ -128,9 +129,10 @@ class ScopedIngestExporter(SpanExporter):
             self._tokens.clear()
 
 
-def make_ingest_exporter(settings, session_factory) -> ScopedIngestExporter | None:
-    if not settings.aivision_ingest_token_url:
-        return None
+def make_ingest_exporter(settings, session_factory) -> ScopedIngestExporter:
+    require_scoped_publisher(settings)
+    if session_factory is None:
+        raise ValueError("Diagnosis publication requires a Job resolver")
     return ScopedIngestExporter(
         endpoint=settings.antcollector_url,
         token_url=settings.aivision_ingest_token_url,

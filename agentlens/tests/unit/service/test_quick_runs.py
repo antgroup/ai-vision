@@ -136,9 +136,7 @@ def test_explicit_selection_keeps_full_old_trace_and_excludes_unselected_or_fore
     )
     client.query_select = Mock(wraps=client.query_select)
 
-    rows = TraceStore(client).read_explicit_trace_rows(
-        source, ["trace-a"], for_diagnosis_input=True
-    )
+    rows = TraceStore(client).read_explicit_trace_rows(source, ["trace-a"])
 
     assert [row["span_id"] for row in rows] == [f"selected-{index}" for index in range(12)]
     assert all(row["attributes.input.value"] == content for row in rows)
@@ -154,7 +152,7 @@ def test_explicit_selection_keeps_full_old_trace_and_excludes_unselected_or_fore
     predicates = sql.split("WHERE ", 1)[1].split("ORDER BY ", 1)[0]
     assert "period" not in predicates and "LIMIT" not in sql.upper()
     assert sorted(compiled.params.values()) == ["p", "s", "trace-a", "u"]
-    assert kwargs["preserve_attribute_types"] == ("record.body", "job_uuid", "task_uuid")
+    assert kwargs["log_sql"] is False
 
 
 def test_model_endpoint_query_or_fragment_is_incomplete():
@@ -173,7 +171,7 @@ def test_model_endpoint_query_or_fragment_is_incomplete():
 def test_preflight_invalid_runtime_has_zero_writes():
     from agentlens.service.quick_runs import preflight
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "a"}]
     from agentlens.domain.errors import Validation
 
@@ -217,7 +215,7 @@ def scoped_payload():
 def test_rule_preflight_no_database_write_or_model_and_no_rows_in_plan():
     from agentlens.service.quick_runs import preflight
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [
         {"trace_id": "trace-a", "private": "never persist"}
     ]
@@ -237,7 +235,7 @@ def test_preflight_rejects_nonexact_trace_set_before_any_model_or_writes(returne
     from agentlens.domain.errors import Validation
     from agentlens.service.quick_runs import preflight
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = returned
     with pytest.raises(Validation, match="QUICK_TRACE_SCOPE_REJECTED"):
         preflight(session, traces, scoped_payload())
@@ -256,7 +254,7 @@ def test_durable_receipt_retry_terminal_and_deleted_task(session):
     from agentlens.infra.ob.tables.task_table import TaskTable
     from agentlens.service.quick_runs import digest, preflight, run_quick
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     prepared = preflight(session, traces, scoped_payload())
     payload = {
@@ -312,7 +310,7 @@ def test_quick_new_trace_retest_preserves_frozen_checks(session):
     from agentlens.infra.ob.tables.task_table import TaskTable
     from agentlens.service.quick_runs import digest, preflight, run_quick
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.side_effect = lambda _spec, ids, **_kwargs: [
         {"trace_id": i} for i in ids
     ]
@@ -357,7 +355,7 @@ def test_owned_resources_rollback_together_before_commit(session):
     from agentlens.infra.ob.models import DatasetModel, JobModel, TaskModel
     from agentlens.service.quick_runs import digest, preflight, run_quick
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     prepared = preflight(session, traces, scoped_payload())
     payload = {
@@ -401,7 +399,7 @@ def test_same_request_concurrent_sessions_commit_one_task(session):
     from agentlens.service.quick_runs import digest, preflight, run_quick
     from agentlens.web.routes.diagnoser import sync_canonical_builtin
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     # Existing canonical identity isolates the owned-resource race from catalog races.
     sync_canonical_builtin(DiagnoserTable(session), "s", "a", "tool_success")
@@ -450,7 +448,7 @@ def test_configured_model_probe_status_is_advisory_and_not_modified(status):
         api_key="fixture-only",
         status=status,
     )
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     payload = scoped_payload() | {
         "scene_key": "conversation_qa",
@@ -496,7 +494,7 @@ def test_model_override_does_not_mutate_shared_canonical_spec(session):
         DiagnoserTable(session), "s", "a", "task_completion", "text_response"
     )
     original = deepcopy(canonical.spec)
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     plan = preflight(
         session,
@@ -552,7 +550,7 @@ def test_runner_exact_selection_bypasses_window_and_rejects_partial_source(missi
     from agentlens.domain.execution_policy import bounded_core_execution_policy
     from agentlens.kernel.worker.runner import Runner
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = (
         [{"trace_id": "a", "name": "old-span", "start_time_unix_nano": 946684800000000000}]
         if missing
@@ -634,7 +632,7 @@ def test_category_production_session_keeps_legacy_and_frozen_contracts_separate(
     from agentlens.web.routes.diagnosis_record import list_records
     from tests.unit.service.test_diagnosis_record_store import _make, _make_store
 
-    traces = Mock()
+    traces = Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     prepared = preflight(session, traces, scoped_payload())
     payload = {
@@ -725,27 +723,16 @@ def test_category_session_branch_does_not_erase_null_snapshot_legacy_records():
     assert result.total == 1 and result.items[0].uuid == "legacy-record"
 
 
-@pytest.mark.parametrize("name", ["diagnosis_record", "task_stats"])
 @pytest.mark.parametrize("retry", [False, True])
-def test_internal_output_direct_or_retry_rejected_before_writes(name, retry):
+def test_moved_output_direct_or_retry_rejected_before_writes(retry):
     from agentlens.domain.errors import Validation
     from agentlens.service.quick_runs import preflight, validate_plan_current
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     payload = scoped_payload()
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     prepared = preflight(session, traces, payload)
-    traces.read_explicit_trace_rows.return_value = [
-        {
-            "trace_id": "trace-a",
-            "name": name,
-            "service_name": "agentlens",
-            "resource.attributes.service.name": "agentlens",
-            "attributes.record.body": "{}",
-            "attributes.job_uuid": "job",
-            "attributes.task_uuid": "task",
-        }
-    ]
+    traces.read_explicit_trace_rows.return_value = []
     with pytest.raises(Validation, match="QUICK_TRACE_SCOPE_REJECTED"):
         if retry:
             validate_plan_current(session, traces, prepared["plan"])
@@ -762,7 +749,7 @@ def test_internal_output_direct_or_retry_rejected_before_writes(name, retry):
 def test_input_purpose_preserves_business_and_framework_traces(control):
     from agentlens.service.quick_runs import preflight, validate_plan_current
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     row = {
         "trace_id": "trace-a",
         "name": "diagnosis_record",
@@ -797,20 +784,10 @@ def test_one_internal_id_rejects_entire_exact_selection():
     from agentlens.domain.errors import Validation
     from agentlens.service.quick_runs import preflight
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     payload = scoped_payload()
     payload["trace_ids"] = ["trace-a", "trace-b"]
-    traces.read_explicit_trace_rows.return_value = [
-        {"trace_id": "trace-a", "name": "real"},
-        {
-            "trace_id": "trace-b",
-            "name": "task_stats",
-            "service_name": "agentlens",
-            "attributes.record.body": "{}",
-            "attributes.job_uuid": "job",
-            "attributes.task_uuid": "task",
-        },
-    ]
+    traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a", "name": "real"}]
     with pytest.raises(Validation, match="QUICK_TRACE_SCOPE_REJECTED"):
         preflight(session, traces, payload)
     session.add.assert_not_called()
@@ -826,19 +803,10 @@ def test_http_direct_run_preflight_and_retry_cannot_submit_internal_outputs():
     from agentlens.web.errors import install_error_handlers
     from agentlens.web.routes.quick_runs import router
 
-    session, traces = Mock(), Mock()
+    session, traces = Mock(), Mock(storage=None)
     traces.read_explicit_trace_rows.return_value = [{"trace_id": "trace-a"}]
     prepared = preflight(session, traces, scoped_payload())
-    traces.read_explicit_trace_rows.return_value = [
-        {
-            "trace_id": "trace-a",
-            "name": "diagnosis_record",
-            "service_name": "agentlens",
-            "attributes.record.body": "{}",
-            "attributes.job_uuid": "job",
-            "attributes.task_uuid": "task",
-        }
-    ]
+    traces.read_explicit_trace_rows.return_value = []
     app = FastAPI()
     app.include_router(router)
     install_error_handlers(app)

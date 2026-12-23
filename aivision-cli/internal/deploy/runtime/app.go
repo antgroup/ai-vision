@@ -35,10 +35,12 @@ type App struct {
 	// where each override came from, for `aiv status`.
 	Overrides             map[string]string
 	VarSources            map[string]string
+	VarsFile              string // original selector for operator guidance only
 	Deferred              *state.DeferredDeployment
 	deferredBootstrap     bool
 	bootstrapFailureRole  string
 	bootstrapFailureStage string
+	migrationID           string
 }
 
 // NewApp wires up state, docker and the global substitution variables.
@@ -68,7 +70,8 @@ func NewApp(bp *Blueprint, log *Logger, verbose, force bool) (*App, error) {
 		"AGENTLENS_TOKEN":           true, "SIGNOZ_USER_ROOT_PASSWORD": true,
 	}
 	literalCredential := func(key string) bool {
-		return bp.Metadata.Product == "aivision" && literalCredentials[key]
+		// The capability key is shared by image and source deployments.
+		return key == storageKeyEnv || bp.Metadata.Product == "aivision" && literalCredentials[key]
 	}
 	if err := datastoreDefaults(rawVars); err != nil {
 		return nil, err

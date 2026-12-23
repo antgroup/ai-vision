@@ -11,7 +11,7 @@ def read_authorized_diagnosis_rows(traces, *, dataset_spec, trace_ids, expected_
     """The caller supplies a server-built dataset after end-user authorization.
 
     TraceStore binds the exact IDs and scope values and omits relative time and
-    custom where filters. Original marker types and source rows remain intact.
+    custom where filters. The store enforces the native source before grouping.
     Source query faults propagate, so callers cannot label them missing material.
     """
     validate_explicit_trace_ids(trace_ids)
@@ -31,5 +31,5 @@ def read_authorized_diagnosis_rows(traces, *, dataset_spec, trace_ids, expected_
         if required or column is not None or value is not None:
             if any(not isinstance(item, str) or not item.strip() for item in (column, value)):
                 raise ValueError("incomplete server-owned diagnosis source scope")
-    rows = traces.read_explicit_trace_rows(dataset_spec, trace_ids, for_diagnosis_input=True)
+    rows = traces.read_explicit_trace_rows(dataset_spec, trace_ids)
     return group_diagnosis_input_rows(rows, trace_ids)

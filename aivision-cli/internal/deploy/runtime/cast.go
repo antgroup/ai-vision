@@ -29,6 +29,11 @@ func (a *App) Cast(runGauge, runForge bool) error {
 		}
 	}
 	if runForge {
+		if !runGauge {
+			if err := a.CheckDiagnosisUpgrade(); err != nil {
+				return err
+			}
+		}
 		if err := a.Forge(); err != nil {
 			return err
 		}
@@ -51,6 +56,12 @@ func (a *App) Deploy() error {
 func (a *App) deployLocked() error {
 
 	if err := a.checkDeploymentDriver(); err != nil {
+		return err
+	}
+	if err := a.CheckDiagnosisUpgrade(); err != nil {
+		return err
+	}
+	if err := a.EnsureDiagnosisStorageKey(); err != nil {
 		return err
 	}
 	a.Log.Step("deploy: starting AI Vision stack (namespace %s)", a.BP.Metadata.Namespace)
@@ -91,6 +102,7 @@ func (a *App) deployLocked() error {
 	// Discovery below overwrites these with fresh values; bootstrap is idempotent
 	// so the org id is stable across redeploys.
 	if prior, err := a.State.LoadMeta(); err == nil {
+		meta.DiagnosisInstallation = prior.DiagnosisInstallation
 		for k, v := range prior.Discovered {
 			if _, exists := a.Vars[k]; !exists {
 				a.Vars[k] = v
@@ -116,6 +128,13 @@ func (a *App) deployLocked() error {
 		}
 		if err := a.deployComponent(c, meta.Discovered); err != nil {
 			return err
+		}
+		if c.Name == "signoz-ob" && a.Vars["AIVISION_DIAGNOSIS_STORAGE_MODE"] == "split" {
+			id, err := a.checkStartedProvider(c, meta.DiagnosisInstallation)
+			if err != nil {
+				return err
+			}
+			meta.DiagnosisInstallation = id
 		}
 		meta.Components[c.Name] = c.Kind
 		if c.Kind == "container" {
@@ -171,7 +190,7 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 			err = a.Log.WaitHealthy(a.Ctx, components.Canonical(c.Name), h)
 		}
 		if err != nil {
-			if a.Deferred == nil {
+			if a.Deferred == nil && a.migrationID == "" {
 				a.dumpLogs(c)
 			}
 			return err
@@ -194,7 +213,7 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 			a.bootstrapFailureStage = "organization_discovery"
 		}
 		if err := a.runDiscovery(c, vars, discovered); err != nil {
-			if a.Deferred == nil {
+			if a.Deferred == nil && a.migrationID == "" {
 				a.dumpLogs(c)
 			}
 			return err
@@ -214,6 +233,16 @@ func expandHealth(h *Health, vars map[string]string) *Health {
 
 func (a *App) componentHealth(c Component, vars map[string]string) *Health {
 	h := expandHealth(c.Health, vars)
+	if a.migrationID != "" && c.Env["AIVISION_DIAGNOSIS_MAINTENANCE"] == "true" && h.HTTP != "" {
+		// Probe the service loopback without publishing a host port. The
+		// managed database image supplies curl for native and Python builds.
+		h.ExecArgv = []string{a.Docker.Bin, "run", "--rm", "--pull=never", "--read-only", "--network", "container:" + a.ContainerName(c),
+			"--entrypoint", "/bin/sh", a.Vars["OB_IMAGE"], "-ec", `[ "$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "$1")" = 200 ]`,
+			"readiness", h.HTTP}
+		h.HTTP = ""
+		h.Timeout = "10s"
+		return h
+	}
 	if c.Kind == "container" && len(h.ExecArgv) > 0 {
 		h.ExecArgv = append([]string{a.Docker.Bin, "exec", a.ContainerName(c)}, h.ExecArgv...)
 	}
@@ -330,6 +359,18 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 			return err
 		}
 	}
+	if a.migrationID != "" {
+		exists, err := a.checkPhysicalOwner("container", name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			current, err := a.inspectMigrationContainer(name)
+			if err != nil || !current.stagedBy(a.State.Namespace, c.Name, a.migrationID, c.Image) {
+				return fmt.Errorf("refusing to replace unexpected service %s during migration", name)
+			}
+		}
+	}
 	if err := a.removeContainer(c); err != nil {
 		return fmt.Errorf("remove stale container %s: %w", name, err)
 	}
@@ -349,6 +390,9 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	}
 	args = append(args, "--label", "aivision.forge.namespace="+a.BP.Metadata.Namespace)
 	args = append(args, "--label", "aivision.forge.component="+c.Name)
+	if a.migrationID != "" {
+		args = append(args, "--label", migrationLabel+"="+a.migrationID)
+	}
 	if a.BP.Metadata.Product == "aivision" {
 		args = append(args, "--label", "io.aivision.product=aivision",
 			"--label", "io.aivision.component="+components.Canonical(c.Name))
@@ -386,7 +430,7 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	}
 	env := a.ResolveEnv(c, vars)
 	for k, val := range env {
-		if a.Deferred == nil {
+		if a.Deferred == nil && a.migrationID == "" && k != storageKeyEnv {
 			k += "=" + val
 		}
 		args = append(args, "-e", k)
@@ -401,8 +445,12 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	// Every application may carry credentials in -e arguments. Verbose output
 	// describes the operation without printing environment values or commands.
 	a.Log.Debug("docker run: container=%s image=%s network=%s", name, expand(c.Image, vars), net)
-	if a.Deferred == nil {
+	if a.Deferred == nil && a.migrationID == "" {
+		key, present := env[storageKeyEnv]
 		env = nil
+		if present {
+			env = map[string]string{storageKeyEnv: key}
+		}
 	}
 	if _, err := a.Docker.RunEnv(a.Ctx, a.Deferred != nil, env, args...); err != nil {
 		return fmt.Errorf("start container %s: %w", name, err)

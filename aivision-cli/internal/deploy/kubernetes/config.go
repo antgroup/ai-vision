@@ -43,7 +43,8 @@ func defaults() map[string]string {
 		"BE_CONTAINER_MEMORY": "2G", "SIGNOZ_CONTAINER_MEMORY": "2G",
 		"AIVISION_QUERY_MODE": "auto", "SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED": "true",
 		"AIVISION_NATIVE_TRACE_DELETE_ENABLED": "false", "AIVISION_TRACE_DELETION_EPOCH": "",
-		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
+		"AIVISION_DIAGNOSIS_STORAGE_MODE":                "split",
+		"AIVISION_SPACE_ARCHIVE_ENABLED":                 "false",
 		"AIVISION_TELEMETRY_IMPORT_ENABLED":              "false",
 		"AIVISION_TELEMETRY_IMPORT_WORKER_MODE":          "embedded",
 		"AIVISION_TELEMETRY_IMPORT_MAX_RUNNING":          "1",
@@ -86,6 +87,9 @@ func (c Config) validate() error {
 		return err
 	}
 	v := c.Values
+	if v["AIVISION_DIAGNOSIS_STORAGE_MODE"] != "split" {
+		return fmt.Errorf("AIVISION_DIAGNOSIS_STORAGE_MODE must be split")
+	}
 	if distribution.NativeOnly && v["NATIVE_PYTHON_RUNTIME"] != "true" {
 		return fmt.Errorf("native distribution requires NATIVE_PYTHON_RUNTIME=true")
 	}

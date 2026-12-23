@@ -2,10 +2,12 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any, Protocol
 
+from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 from agentlens.logging import get_logger
 
@@ -94,7 +96,8 @@ class HttpAntcollectorClient:
                 headers=headers,
             )
             self._span_exporter = exporter
-            self._tracer_provider = TracerProvider(resource=resource)
+            # Application trace sampling must never discard persisted records or task stats.
+            self._tracer_provider = TracerProvider(resource=resource, sampler=ALWAYS_ON)
             self._tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
             self._tracer = self._tracer_provider.get_tracer("agentlens.records")
 
@@ -126,6 +129,7 @@ class HttpAntcollectorClient:
         if start_time is None and end_time is None:
             with self._tracer.start_as_current_span(
                 name=name,
+                context=Context(),
                 attributes=span_attributes,
             ) as span:
                 span.set_attribute("record.body", serialized_body)
@@ -134,6 +138,7 @@ class HttpAntcollectorClient:
             end_ns = int(end_time.timestamp() * 1_000_000_000) if end_time else None
             span = self._tracer.start_span(
                 name=name,
+                context=Context(),
                 attributes=span_attributes,
                 start_time=start_ns,
             )

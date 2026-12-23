@@ -7,6 +7,7 @@ package spaceauthprocessor
 
 import (
 	"context"
+	"errors"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
@@ -45,6 +46,12 @@ func createTracesProcessor(
 	p := newSpaceAuthProcessor(cfg.(*Config))
 	return processorhelper.NewTracesProcessor(ctx, set, cfg, next,
 		p.processTraces,
+		processorhelper.WithStart(func(ctx context.Context, _ component.Host) error {
+			if !p.cfg.RequireClaims {
+				return errors.New("spaceauth: split diagnosis storage requires verified ingest claims")
+			}
+			return VerifyDiagnosisStorage(ctx)
+		}),
 		processorhelper.WithCapabilities(processorCapabilities))
 }
 

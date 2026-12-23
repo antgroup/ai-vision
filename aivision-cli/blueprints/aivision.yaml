@@ -109,6 +109,9 @@ config:
     SIGNOZ_INGEST_INTERNAL_KEY: local-dev-signoz-ingest-key
     SIGNOZ_TRACE_DELETION_KEY: ""
     AIVISION_TRACE_DELETION_EPOCH: ""
+    # Split storage requires a matching provider. The CLI provisions a private key.
+    AIVISION_DIAGNOSIS_STORAGE_MODE: split
+    AIVISION_DIAGNOSIS_STORAGE_KEY: ""
     AIVISION_NATIVE_TRACE_DELETE_ENABLED: "false"
     # Expose new Archive actions only after gateways that enforce archived-Space
     # admission (AIVISION_BACKEND_ENDPOINT) are running. Disabling this flag
@@ -320,6 +323,8 @@ components:
     env:
       SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
       AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      AIVISION_DIAGNOSIS_STORAGE_MODE: ${AIVISION_DIAGNOSIS_STORAGE_MODE}
+      AIVISION_DIAGNOSIS_STORAGE_KEY: ${AIVISION_DIAGNOSIS_STORAGE_KEY}
       SIGNOZ_TELEMETRYSTORE_PROVIDER: oceanbase
       SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OCEANBASE_DSN}
       SIGNOZ_WEB_ENABLED: "false"
@@ -365,6 +370,8 @@ components:
     # image; it reads the inputs listed below.
     env:
       AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      AIVISION_DIAGNOSIS_STORAGE_MODE: ${AIVISION_DIAGNOSIS_STORAGE_MODE}
+      AIVISION_DIAGNOSIS_STORAGE_KEY: ${AIVISION_DIAGNOSIS_STORAGE_KEY}
       # OTLP forwarding target: signoz-ob's ingest endpoint (container-to-container
       # on the docker network, internal port 8080). The gateway is the sole external
       # writer; signoz-ob owns the storage write.
@@ -382,11 +389,11 @@ components:
       # No OCEANBASE_DSN / SIGNOZ_ORG_ID: the gateway does not write to OB directly,
       # and org flows via the token (spaceauth stamps aivision.org.id).
     health:
-      # Native binary checks local listeners, auth rejection and downstream health.
+      # Four bounded checks including the diagnosis storage handshake.
       execArgv: ["/app/collector", "healthcheck", "--ready"]
       retries: 30
       interval: 2s
-      timeout: 8s
+      timeout: 10s
 
   # ---------------------------------------------------------------------------
   # 4. be — AI Vision Django backend (control plane)
@@ -417,6 +424,8 @@ components:
     env:
       SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
       AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      AIVISION_DIAGNOSIS_STORAGE_MODE: ${AIVISION_DIAGNOSIS_STORAGE_MODE}
+      AIVISION_DIAGNOSIS_STORAGE_KEY: ${AIVISION_DIAGNOSIS_STORAGE_KEY}
       AIVISION_NATIVE_TRACE_DELETE_ENABLED: ${AIVISION_NATIVE_TRACE_DELETE_ENABLED}
       AIVISION_SPACE_ARCHIVE_ENABLED: ${AIVISION_SPACE_ARCHIVE_ENABLED}
       SECRET_KEY: ${SECRET_KEY}
@@ -572,6 +581,8 @@ components:
     env:
       SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
       AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      AIVISION_DIAGNOSIS_STORAGE_MODE: ${AIVISION_DIAGNOSIS_STORAGE_MODE}
+      AIVISION_DIAGNOSIS_STORAGE_KEY: ${AIVISION_DIAGNOSIS_STORAGE_KEY}
       SIGNOZ_INGEST_ENDPOINT: http://${SIGNOZ_CONTAINER}:8080
       AGENTLENS_PORT: ${AGENTLENS_PORT}
       # Datastores by container DNS (internal port), not the host loopback.

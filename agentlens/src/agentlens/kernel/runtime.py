@@ -252,8 +252,6 @@ class Runtime:
         dialect = SignozObDialect(org_id=s.signoz_org_id)
         ac = HttpAntcollectorClient(
             otlp_endpoint=s.antcollector_url,
-            access_id=s.antcollector_access_id,
-            access_token=s.antcollector_access_token,
             span_exporter=make_ingest_exporter(s, self._sf),
         )
         trace_deletion = make_trace_deletion(s, self._sf)
@@ -267,7 +265,7 @@ class Runtime:
                     dataset_table=DatasetTable(sess),
                     diagnoser_table=DiagnoserTable(sess),
                     model_connection_table=ModelConnectionTable(sess),
-                    trace_store=TraceStore(sg, dialect=dialect),
+                    trace_store=TraceStore(sg, dialect=dialect, storage=s.diagnosis_storage),
                     record_store=DiagnosisRecordStore(
                         sg,
                         ac,
@@ -280,6 +278,7 @@ class Runtime:
                         ac,
                         table=s.diagnosis_record_table,
                         dialect=dialect,
+                        source_table=s.signoz_spans_table,
                         service_token=s.token,
                     ),
                     self_uuid=s.instance_uuid,

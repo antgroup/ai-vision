@@ -22,6 +22,8 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | 对象关系 | 决策记录 | 标题 |
 |---|---|---|
 | Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
+| Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
+| Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261221-1802](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1802) | Select business spans from the verified input table |
 | Diagnoser → HTTP API | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
 | Diagnoser → HTTP API | [diagnoser/custom-prompt-stages@20261208-1751](../diagnoser/custom-prompt-stages.md#diagnoser-custom-prompt-stages20261208-1751) | Custom LLM prompt stages |
 | Diagnoser → HTTP API | [diagnoser/directory@20261208-1751](../diagnoser/directory.md#diagnoser-directory20261208-1751) | Directory paths and management status |
@@ -61,6 +63,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | Model Connection → HTTP API | [model-connection/connectivity-probe@20261021-0051](../model-connection/connectivity-probe.md#model-connection-connectivity-probe20261021-0051) | Return bounded, credential-safe reasons for explicit connection test failures |
 | Model Connection → HTTP API | [model-connection/connectivity-probe@20261023-1225](../model-connection/connectivity-probe.md#model-connection-connectivity-probe20261023-1225) | Persist probe status only for the configuration actually tested |
 | Model Connection → HTTP API | [model-connection/model-discovery@20261021-0005](../model-connection/model-discovery.md#model-connection-model-discovery20261021-0005) | Discover models from verified provider catalogs before saving a connection |
+| Scheduler → HTTP API | [scheduler/upgrade-probe@20261221-1802](../scheduler/upgrade-probe.md#scheduler-upgrade-probe20261221-1802) | Run the upgrade probe without joining the worker pool |
 | Security → HTTP API | [security/authorization-boundary@20260823-0234](../security/authorization-boundary.md#security-authorization-boundary20260823-0234) | AgentLens 不承担最终用户与 owner 授权 |
 | Security → HTTP API | [security/authorization-boundary@20261010-0350](../security/authorization-boundary.md#security-authorization-boundary20261010-0350) | 保持 Django 最终用户授权；专项与 owned CLI 显式授权 |
 | Security → HTTP API | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |

@@ -23,6 +23,31 @@ deletion. There is no host Python dependency or additional control script.
 Bootstrap Python remains inside the applicable application images. Native
 inspection does not establish bare up/down as an equivalent guarded lifecycle.
 
+This source requires a matching data backend with separate diagnosis storage.
+CLI-managed Compose generates a private discovery credential in the namespace
+state directory and reuses it on subsequent casts. A resolved private
+`aiv generate --target compose` export includes its own credential. Supply an
+independent random `AIVISION_DIAGNOSIS_STORAGE_KEY` in the private environment
+file when using the parameterized templates. Keep existing deployments on
+their original release until their database and table prefix have a verified
+migration. The managed Docker migration command cannot migrate a Compose project.
+
+Before stopping services, the guard checks the running data backend and
+configured connection and records the verified installation ID. On recast
+or restart with a known ID, it starts the data backend and its database
+dependencies first. If a previous cast stopped the data backend but left its
+container in place, retry with the same connection settings. The CLI requires
+a saved installation ID and a clean exit to resume the cast.
+
+If the installation ID changes, writers remain stopped even when the
+connection string is unchanged. Once the ID matches, Compose
+updates the application services and their initialization jobs without
+recreating the verified data backend. Before reporting success, the CLI
+rechecks the installation ID and inspects Docker health for the data backend
+and any managed database. If either service loses health, the cast fails and
+the CLI-managed project stays pending. Check the affected service's logs
+and retry the original cast after resolving the failure.
+
 For a new CLI-managed Compose project, prepare private vars and a fixed UTC
 history start using the [Docker tutorial](https://aivision.mintlify.site/en/deployment/docker),
 then keep the explicit target on every operation:

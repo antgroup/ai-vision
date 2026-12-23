@@ -24,6 +24,20 @@ def digest(value):
     ).hexdigest()
 
 
+def normalize_trace_ids(ids):
+    if (
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= 10
+        or any(
+            not isinstance(t, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", t)
+            for t in ids
+        )
+        or len(set(ids)) != len(ids)
+    ):
+        raise QuickRunError("QUICK_INPUT_INVALID")
+    return sorted(ids)
+
+
 def normalize_input(body, agent_uuid):
     allowed = {
         "request_id",
@@ -37,21 +51,10 @@ def normalize_input(body, agent_uuid):
         raise QuickRunError("QUICK_INPUT_INVALID")
     try:
         request_id = str(UUID(body["request_id"]))
-        ids = body["trace_ids"]
-        if (
-            not isinstance(ids, list)
-            or not 1 <= len(ids) <= 10
-            or any(
-                not isinstance(t, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", t)
-                for t in ids
-            )
-            or len(set(ids)) != len(ids)
-        ):
-            raise ValueError()
         result = {
             "request_id": request_id,
             "agent_uuid": str(agent_uuid),
-            "trace_ids": sorted(ids),
+            "trace_ids": normalize_trace_ids(body["trace_ids"]),
         }
         if "before_task_uuid" in body:
             before = body["before_task_uuid"]
@@ -99,23 +102,14 @@ def normalize_run_input(body, agent_uuid):
         raise QuickRunError("QUICK_INPUT_INVALID")
     try:
         request_id = str(UUID(body["request_id"]))
-        ids = body["trace_ids"]
         diagnoser_uuid = body["diagnoser_uuid"]
-        if (
-            not isinstance(diagnoser_uuid, str)
-            or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", diagnoser_uuid)
-            or not isinstance(ids, list)
-            or not 1 <= len(ids) <= 10
-            or any(
-                not isinstance(t, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", t)
-                for t in ids
-            )
-            or len(set(ids)) != len(ids)
+        if not isinstance(diagnoser_uuid, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,32}", diagnoser_uuid
         ):
             raise ValueError()
         return {
             "request_id": request_id,
-            "trace_ids": sorted(ids),
+            "trace_ids": normalize_trace_ids(body["trace_ids"]),
             "diagnoser_uuid": diagnoser_uuid,
             "agent_uuid": str(agent_uuid),
         }

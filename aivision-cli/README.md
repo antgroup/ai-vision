@@ -809,7 +809,8 @@ aiv query trace list --help  # Flags for a specific operation
 | `forge` | Clone/update each repo at its declared branch and build artifacts (source blueprint only; a no-op for the image blueprint). |
 | `generate` | Export private product Compose (`--target compose`) and bootstrap material, without a host controller script, or generic materials; `--target kubernetes` is deprecated as a product installation. |
 | `cast` | Full pipeline: `gauge` + `forge` + deploy (pull images, start the whole stack). |
-| `status` | Per-component state + health table, with endpoints. |
+| `status` | Per-component state, health, endpoints and diagnosis migration status. |
+| `migrate diagnosis-storage` | [Inspect, upgrade or recover a managed Docker installation](#upgrading-diagnosis-storage). |
 | `logs <component>` | Tail a component's logs (`-n LINES`, `-f`, `-F` or `--follow` to follow); flags can go before or after the component. |
 | `redeploy` | `destroy` (keep data) then `cast` — rebuild a running stack. |
 | `destroy` | Stop processes, remove containers. `--purge` also wipes data + state; `--purge-repos` deletes only repos `aiv` cloned. |
@@ -938,6 +939,156 @@ The old `blueprints/` files are generated copies, retained for existing commands
 and explicit `--file` paths. See the [component mapping](../deploy/components.json)
 for the CLI role, legacy configuration keys and physical resource names.
 
+### Upgrading diagnosis storage
+
+Fresh installations create separate business and diagnosis storage automatically.
+An existing installation needs a one-time upgrade for the entire telemetry
+database, including all Spaces and Agents. Even an empty old table needs the
+upgrade. Do not change a storage flag to bypass the check. The upgrade does
+not run model calls or rescore historical results.
+
+The automatic upgrade supports a running **managed Docker product** deployment
+with seekdb or OceanBase CE, its original volumes, default telemetry prefix,
+three application schemas, and a matching CLI and image set. Keep the current
+database image and lifecycle helper. Source builds, Compose, Kubernetes and
+external databases need a separately rehearsed offline upgrade. Keep those
+installations on the prior version if a verified procedure is unavailable.
+Normal cast, including `--no-gauge`, and redeploy check storage before replacing
+an active deployment.
+
+Both the interactive upgrade and the dry run flag older diagnosis candidates
+with the `agentlens` key ID and no publisher marker. The `legacy_key_outputs`
+count includes candidates that still need review. Before approving, verify
+that all historical writes went through a trusted ingest gateway and that no
+regular SpaceKey in the affected Spaces ever used the `agentlens` alias.
+If you cannot verify this, postpone the upgrade. The
+[private dry-run report](#explicit-preflight-automation-and-recovery) identifies
+these candidates with `legacy_key=true`. Two counts explain blocked rows.
+
+- `legacy_key_conflicts` indicates a mismatch in job, task, Space or Agent
+  ownership, or a conflicting SpaceKey alias. Check the affected identities.
+- `legacy_missing_jobs` counts outputs whose original job is missing. Deleting
+  a job can leave these results in telemetry. Check the job metadata against
+  a trusted backup before retrying. Expiry of task details alone is safe.
+
+#### Interactive upgrade
+
+Use the target release's CLI and [upgrade settings](#choosing-images-and-upgrading)
+with your usual `aiv cast` or `aiv redeploy` command. The CLI checks the running
+installation. If the previous data backend lacks a probe or reports old storage,
+the CLI prepares the five selected service images and scans the database before
+stopping anything. It keeps the existing database image. A healthy, upgraded
+installation follows the usual deployment path.
+
+When a migration is required, review the deployment, business trace count,
+diagnosis record versions including feedback, task statistics and available
+space. Check your recovery plan. Pause ingestion, other writers and schedules
+and drain queues and running tasks before answering `Back up and upgrade now? [y/N]`.
+
+- Press Enter or enter `n` to cancel. Services and data stay in place. Downloaded
+  images may remain in the Docker cache.
+- Enter `y` to confirm. The CLI checks the plan again while services are still
+  running. If data changed while you reviewed the prompt, keep writers paused
+  and repeat the same command to review the updated counts.
+- With an unchanged plan, the CLI stops services, makes a cold backup, rechecks
+  the frozen data, migrates and verifies it, then starts the selected release.
+  Verify authenticated reads before resuming producers. Keep the recovery
+  material below. An interruption after maintenance begins requires explicit
+  recovery.
+
+Both input and output must be terminals. A standalone `gauge` only checks the
+deployment. Piped answers, `--force`, `--reset-vars` and `redeploy --purge` cannot
+approve a migration. Automation and advance reviews use the procedure below.
+
+#### Explicit preflight, automation and recovery
+
+1. Stage the target CLI and all five matching application images locally.
+   Verify the release and retain the previous CLI, blueprint, configuration,
+   container images and private namespace state. Preserve database settings,
+   container names, `AGENTLENS_TOKEN` and `AIVISION_TRACE_DELETION_EPOCH`. The
+   last two protect historical signatures and deletion fencing. The matching
+   backend, gateway and AgentLens images must declare the release capability
+   `io.aivision.diagnosis-storage=split-v1`. Rehearse restoring a consistent
+   backup on an isolated copy.
+2. Use the original deployment selectors and a private vars file carrying the
+   target release image references. Include the updated product blueprint with
+   `--file` on each command if you use a custom path. The following example
+   assumes the built-in blueprint and a POSIX shell.
+
+   ```sh
+   set -- --namespace example --workdir /srv/aiv --vars-file /srv/private/upgrade.yaml
+   aiv migrate diagnosis-storage --dry-run "$@"
+   ```
+
+   An old provider that lacks a compatible read-only probe will fail gauge.
+   The dry run checks the running installation with the **staged** data
+   backend. It reports affected rows, blockers and estimated additional space.
+   Add `--report /srv/private/inventory.jsonl` to the dry run for a new private
+   file of identifiers, digests and classification details. On an already
+   migrated installation, the report includes rollback checks even when the
+   storage state is `ready`. Protect this file like the deployment state.
+   The Docker daemon must support a bind mount of the local destination
+   directory. Keep the old services in place until preflight succeeds and
+   all blockers have been resolved.
+3. Schedule downtime. Pause producers and external writers, disable scheduling,
+   and drain accepted events and running tasks. Account for buffered events
+   before proceeding. Run the following with the same settings.
+
+   ```sh
+   aiv migrate diagnosis-storage "$@"
+   aiv status "$@"
+   ```
+
+   Review the refreshed inventory and type the displayed code to proceed.
+   Automation can supply the exact dry-run code with `--confirm CODE`. Changed
+   plans, releases and destinations require another review. Before confirmation,
+   cancellation leaves the stack running. After confirmation the CLI retains
+   stopped application containers, stops the database cleanly, verifies a cold
+   archive, restarts that database and rescans under maintenance. The matching
+   data backend migrates and reconciles the rows. The CLI checks service
+   readiness without publishing application ports. The backend and AgentLens
+   run in maintenance mode during this check. Only after the final storage
+   check does the CLI restore public ingress, scheduling and the frontend.
+   Confirm authenticated reads and resume producers. Repeating an upgrade on
+   a verified ready installation reports that it is already migrated.
+
+If a step fails, **keep producers paused**. Inspect `aiv status "$@"` and
+correct the reported cause. Use `aiv migrate diagnosis-storage --resume "$@"`
+for the same run, or `aiv migrate diagnosis-storage --rollback "$@"` to
+restore the previous deployment. Each action requires its own confirmation.
+On seekdb, a recently released lock name can remain unavailable after a cold
+restart. If the database reports the name free but denies the lock, the CLI
+waits 75 seconds and retries once. Keep writers paused. A competing owner,
+an unknown lock state or a second refusal stops the operation. Check that no
+other migration is running and allow the database to clear old allocations
+before following the recovery command. Repeated immediate attempts can extend
+the delay.
+
+After traffic has resumed, pause and drain it again before rollback. Rollback
+reconciles new writes through the provider and restarts the original
+containers. A mismatch must be repaired before traffic resumes. A missing
+archive, replaced container, mismatched installation or active writer blocks
+rollback on a running upgraded installation. Before stopping services, the CLI
+checks live diagnosis results, their source links and the destination spans.
+It repeats this check on retries while upgraded services are still running.
+The provider checks again under the rollback lock before changing storage.
+
+If `withdrawn`, `unverified_links` or `uncertain` is nonzero, investigate the
+affected evidence before retrying. A nonzero `destination_conflicts` count
+means an existing business span has the same organization, Space, trace and
+span IDs as a diagnosis result but different contents. Inspect the
+`destination_conflict` entries in the private report and preserve both rows.
+Draining writers alone cannot resolve these conflicts.
+
+Keep `state/diagnosis-migration.json`, `state/diagnosis-<run>.tar.gz`, the
+namespace secrets and the stopped `aiv-retained-<run>-*` containers private
+and available for the agreed rollback window. The archive contains database
+files and the SigNoz metastore. Never restore it over data written after
+cutover. A subsequent deployment or removal of the retained containers can
+invalidate automated rollback. Apply the deployment's deletion and retention
+rules to all recovery material. An explicit `aiv destroy --purge` also removes
+the retained application containers, local archive and private journal.
+
 ### Choosing images and upgrading
 
 Use **Release** (latest published stable) by default, or **Daily** when the
@@ -1044,9 +1195,12 @@ the original namespace and workdir set in the environment:
 AIV_RELEASE_DIR="$PWD/aiv-release-v0.6.1"
 selectors=(--namespace "${AIV_NAMESPACE:?}" --workdir "${AIV_WORKDIR:?}")
 test -r "$AIV_WORKDIR/$AIV_NAMESPACE/state/vars.json" &&
-"$AIV_RELEASE_DIR/aiv" gauge "${selectors[@]}" --vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml" &&
 "$AIV_RELEASE_DIR/aiv" cast "${selectors[@]}" --vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml"
 ```
+
+The staged `cast` runs preflight and can offer a [one-time diagnosis data
+migration](#upgrading-diagnosis-storage). Running a separate `gauge` as a
+prerequisite would stop the command sequence on old storage.
 
 Preserve `--namespace`, `--workdir` and `--file` selectors on subsequent commands
 when used. A plain `aiv cast` uses saved overrides or blueprint defaults; it does
@@ -1167,9 +1321,9 @@ Do not combine `execArgv` with `exec`, `http` or `tcp` in one probe.
 
 The product image blueprint uses `["/app/collector", "healthcheck", "--ready"]`
 for the gateway. It checks local pprof HTTP 200, rejection of an unauthenticated
-OTLP request with HTTP 401, and downstream SQL readiness in sequence, each with a
-two-second timeout. CLI and product Compose give it an eight-second budget;
-the fixed Kubernetes readiness probe uses ten seconds. Running
+OTLP request with HTTP 401, downstream SQL readiness and authenticated
+`/v1/diagnosis-storage` discovery in sequence, each with a two-second timeout.
+The CLI, product Compose and fixed Kubernetes probes allow ten seconds. Running
 `/app/collector healthcheck` without `--ready` retains the two-second local pprof
 liveness check from main and does not check downstream dependencies.
 

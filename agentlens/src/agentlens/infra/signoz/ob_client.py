@@ -76,20 +76,14 @@ def _period_text(value: Any) -> Any:
         return str(value)
 
 
-def flatten_signoz_row(
-    row: Mapping[str, Any], *, preserve_attribute_types: tuple[str, ...] = ()
-) -> dict[str, Any]:
+def flatten_signoz_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """Flatten one ``signoz_traces`` row into the SigNoz-shaped logical row."""
     flat: dict[str, Any] = {}
     for key, value in row.items():
         prefix = _JSON_COLUMNS.get(key)
         if prefix is not None:
             for attr_key, attr_value in _load_json_object(value).items():
-                flat[f"{prefix}{attr_key}"] = (
-                    attr_value
-                    if key == "attributes" and attr_key in preserve_attribute_types
-                    else _scalar_text(attr_value)
-                )
+                flat[f"{prefix}{attr_key}"] = _scalar_text(attr_value)
             continue
         if key in _PERIOD_KEYS:
             flat["period"] = _period_text(value)
@@ -131,7 +125,6 @@ class SignozObClient:
         *,
         log_sql: bool = True,
         parameters: dict[str, Any] | None = None,
-        preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         def execute(conn: Connection) -> CursorResult[Any]:
             if parameters is None:
@@ -141,7 +134,6 @@ class SignozObClient:
         return self._fetch_rows(
             execute,
             visible_sql=sql if log_sql else None,
-            preserve_attribute_types=preserve_attribute_types,
         )
 
     def query_select(
@@ -149,12 +141,10 @@ class SignozObClient:
         statement: Select[Any],
         *,
         log_sql: bool = True,
-        preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         return self._fetch_rows(
             lambda conn: conn.execute(statement),
             visible_sql=str(statement) if log_sql else None,
-            preserve_attribute_types=preserve_attribute_types,
         )
 
     def _fetch_rows(
@@ -162,7 +152,6 @@ class SignozObClient:
         execute: Callable[[Connection], CursorResult[Any]],
         *,
         visible_sql: str | None,
-        preserve_attribute_types: tuple[str, ...],
     ) -> list[dict[str, Any]]:
         logged_sql = visible_sql if visible_sql is not None else "<redacted>"
         self._log.info("signoz.query", sql=logged_sql)
@@ -179,10 +168,7 @@ class SignozObClient:
             raise SignozQueryError(message) from exc
         except SQLAlchemyError as exc:
             raise SignozQueryError(str(exc)) from exc
-        return [
-            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
-            for row in rows
-        ]
+        return [flatten_signoz_row(row) for row in rows]
 
     def close(self) -> None:
         self._engine.dispose()

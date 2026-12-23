@@ -38,12 +38,20 @@ func (a *App) Destroy(opts DestroyOpts) error {
 
 func (a *App) destroyLocked(opts DestroyOpts) error {
 
+	if err := a.guardDiagnosisJournal(); err != nil {
+		return err
+	}
 	volumeNames, err := a.checkedDeploymentVolumes()
 	if err != nil {
 		return err
 	}
+	var retained []string
 	if opts.Purge {
 		if err := a.VerifyStatePurge(); err != nil {
+			return err
+		}
+		retained, err = a.retainedToPurge()
+		if err != nil {
 			return err
 		}
 	}
@@ -126,6 +134,11 @@ func (a *App) destroyLocked(opts DestroyOpts) error {
 	// Shared volumes can still be in use until every component is down.
 	// Keep the namespace and checkout records available if a retry is needed.
 	if opts.Purge {
+		for _, id := range retained {
+			if _, err := a.Docker.Run(a.Ctx, true, "rm", id); err != nil {
+				return fmt.Errorf("remove retained diagnosis migration container: %w", err)
+			}
+		}
 		for _, name := range volumeNames {
 			exists, err := a.checkPhysicalOwner("volume", name)
 			if err != nil {
@@ -744,6 +757,9 @@ func (a *App) deleteTombstone(fs *repoFS, repo ManagedRepo, tombstone string) er
 
 // Redeploy is destroy (non-purge) followed by a full cast.
 func (a *App) Redeploy(runGauge, runForge bool) error {
+	if err := a.CheckDiagnosisUpgrade(); err != nil {
+		return err
+	}
 	if err := a.Destroy(DestroyOpts{}); err != nil {
 		return fmt.Errorf("redeploy: %w", err)
 	}

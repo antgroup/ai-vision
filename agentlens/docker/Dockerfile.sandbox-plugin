@@ -5,6 +5,8 @@
 #   --build-arg AGENTLENS_NATIVE_IMAGE=<qualified-native-image@sha256:...> .
 ARG AGENTLENS_NATIVE_IMAGE
 FROM ${AGENTLENS_NATIVE_IMAGE} AS runtime
+# This derivative runs the sandbox plugin, not the diagnosis service.
+LABEL io.aivision.diagnosis-storage=""
 
 USER root
 COPY docker/requirements-sandbox-plugin.txt /tmp/requirements-sandbox-plugin.txt

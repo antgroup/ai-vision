@@ -125,8 +125,16 @@ def test_failure_is_reported_at_flush_and_credentials_renew_on_next_export(env):
     assert len(env.issued) == 2
 
 
-def test_legacy_mode_does_not_construct_scoped_exporter():
-    assert module.make_ingest_exporter(SimpleNamespace(aivision_ingest_token_url=""), None) is None
+def test_publication_requires_job_resolver(monkeypatch):
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    settings = SimpleNamespace(
+        antcollector_url="http://collector/v1/traces",
+        aivision_ingest_token_url="http://platform/ingest-tokens",
+        token="service-token",
+        signoz_org_id="org",
+    )
+    with pytest.raises(ValueError, match="Job resolver"):
+        module.make_ingest_exporter(settings, None)
 
 
 def test_sdk_flush_reports_gateway_failure_instead_of_queue_completion(env):

@@ -16,7 +16,7 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | [aggregation-model](aggregation-model.md) | [task-stats/aggregation-model@20261009-1800](aggregation-model.md#task-stats-aggregation-model20261009-1800) | [task-stats/aggregation-model@20261009-1800](aggregation-model.md#task-stats-aggregation-model20261009-1800) |
 | [business-time](business-time.md) | [task-stats/business-time@20261009-2240](business-time.md#task-stats-business-time20261009-2240) | [task-stats/business-time@20261009-2240](business-time.md#task-stats-business-time20261009-2240) |
 | [metric-counters](metric-counters.md) | [task-stats/metric-counters@20260902-1729](metric-counters.md#task-stats-metric-counters20260902-1729) | [task-stats/metric-counters@20260902-1729](metric-counters.md#task-stats-metric-counters20260902-1729) |
-| [persistence](persistence.md) | [task-stats/persistence@20260823-0234](persistence.md#task-stats-persistence20260823-0234) | [task-stats/persistence@20260823-0234](persistence.md#task-stats-persistence20260823-0234) |
+| [persistence](persistence.md) | [task-stats/persistence@20261221-1802](persistence.md#task-stats-persistence20261221-1802) | [task-stats/persistence@20261221-1802](persistence.md#task-stats-persistence20261221-1802) |
 | [query-contract](query-contract.md) | [task-stats/query-contract@20261009-2321](query-contract.md#task-stats-query-contract20261009-2321) | [task-stats/query-contract@20261009-2321](query-contract.md#task-stats-query-contract20261009-2321) |
 <!-- adr-index:end -->
 
@@ -33,6 +33,8 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | Diagnoser → Task Stats | [diagnoser/metric-definition@20260823-0234](../diagnoser/metric-definition.md#diagnoser-metric-definition20260823-0234) | Diagnoser metrics 是评判输出的权威定义 |
 | Diagnoser → Task Stats | [diagnoser/metric-definition@20260823-1933](../diagnoser/metric-definition.md#diagnoser-metric-definition20260823-1933) | Diagnoser metrics 只声明稳定指标身份 |
 | Diagnosis Record → Task Stats | [diagnosis-record/persistence-policy@20260823-0234](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) | 按 Job 策略稀疏保存 evaluate 明细 |
+| Diagnosis Record → Task Stats | [diagnosis-record/persistence-policy@20261221-1705](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) | 按 Job 策略保存明细并从核验的结果表回读 |
+| Diagnosis Record → Task Stats | [diagnosis-record/persistence-policy@20261221-1802](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1802) | Preserve verified historical versions in the dedicated result table |
 | Diagnosis Record → Task Stats | [diagnosis-record/verdict-derivation@20260823-0234](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-0234) | 从 MetricResult 列表唯一派生记录 verdict |
 | Diagnosis Record → Task Stats | [diagnosis-record/verdict-derivation@20260823-1933](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | 从 Execution 与 Metric 派生记录结论和摘要 |
 | Executor → Task Stats | [executor/applicability@20261009-1345](../executor/applicability.md#executor-applicability20261009-1345) | Executor 完整轨迹适用性：完整材料与独立跳过 |
@@ -60,11 +62,17 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | Task → Task Stats | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → Task Stats | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
 | Trace Retrieval → Task Stats | [trace-retrieval/query-window@20260823-0234](../trace-retrieval/query-window.md#trace-retrieval-query-window20260823-0234) | 在读取前固定数据源查询窗口与业务时间 |
+| Dataset ↔ Task Stats | [dataset/diagnosis-input-purpose@20261221-1705](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1705) | 按已核验的业务来源选择诊断输入 |
+| Dataset ↔ Task Stats | [dataset/diagnosis-input-purpose@20261221-1802](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261221-1802) | Select business spans from the verified input table |
 | Dataset ↔ Task Stats | [dataset/target-selection@20261009-2200](../dataset/target-selection.md#dataset-target-selection20261009-2200) | 保留 Selector 合同并增加可信固定 Trace 选择 |
 | Diagnoser ↔ Task Stats | [diagnoser/metric-definition@20260823-1933](../diagnoser/metric-definition.md#diagnoser-metric-definition20260823-1933) | Diagnoser metrics 只声明稳定指标身份 |
+| Diagnosis Record ↔ Task Stats | [diagnosis-record/persistence-policy@20261221-1705](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1705) | 按 Job 策略保存明细并从核验的结果表回读 |
+| Diagnosis Record ↔ Task Stats | [diagnosis-record/persistence-policy@20261221-1802](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20261221-1802) | Preserve verified historical versions in the dedicated result table |
 | Executor ↔ Task Stats | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |
 | Metric Result ↔ Task Stats | [metric-result/evaluation-status@20260823-1933](../metric-result/evaluation-status.md#metric-result-evaluation-status20260823-1933) | 以 Metric verdict 统一表达单指标结论 |
 | Metric Result ↔ Task Stats | [metric-result/evaluation-status@20260902-1729](../metric-result/evaluation-status.md#metric-result-evaluation-status20260902-1729) | 诊断器跳过不产生 Metric verdict |
+| Security ↔ Task Stats | [security/ingest-credentials@20261221-1705](../security/ingest-credentials.md#security-ingest-credentials20261221-1705) | 由平台签发回写凭证并独立核验存储能力 |
+| Security ↔ Task Stats | [security/ingest-credentials@20261221-1802](../security/ingest-credentials.md#security-ingest-credentials20261221-1802) | Verify one storage installation and require scoped publication |
 | Task Runner ↔ Task Stats | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner ↔ Task Stats | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |
 | Task ↔ Task Stats | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |

@@ -16,6 +16,7 @@ if not settings.configured:
             "apps.core",
         ],
         DATABASES={"default": {"ENGINE": "django.db.backends.dummy"}},
+        AIVISION_DIAGNOSIS_MAINTENANCE=False,
         SECRET_KEY="offline-fixture",
         USE_TZ=True,
         REST_FRAMEWORK={},

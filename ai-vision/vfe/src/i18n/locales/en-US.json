@@ -2074,7 +2074,7 @@
         "QUICK_PERMISSION_DENIED": "You cannot execute this check.",
         "QUICK_AGENT_UNAVAILABLE": "The Agent or your binding is unavailable.",
         "QUICK_DATASOURCE_UNAVAILABLE": "This Agent has no SigNoz datasource available for diagnosis.",
-        "QUICK_TRACE_SCOPE_REJECTED": "Selected Traces are incomplete or outside your authorized scope. Select again.",
+        "QUICK_TRACE_SCOPE_REJECTED": "One or more selected traces have no business data available for diagnosis within this Agent’s authorized scope. Select again.",
         "QUICK_MODEL_UNAVAILABLE": "This diagnoser’s model connection is incomplete or unavailable. Check its configuration on the Diagnosers page.",
         "QUICK_BEFORE_UNSUPPORTED": "Original conditions are unsupported; retesting under them is unavailable.",
         "QUICK_REQUEST_CONFLICT": "This selection differs from the original request. Explicitly change it to start a new check.",

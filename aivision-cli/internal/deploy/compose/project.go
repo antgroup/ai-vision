@@ -161,6 +161,9 @@ func (p *Project) files() ([]generate.File, error) {
 // Publish atomically installs an immutable bundle. It never changes the saved
 // pointer or vars: only the guarded lifecycle accepts configuration under its lock.
 func (p *Project) Publish() (string, error) {
+	if err := p.app.EnsureDiagnosisStorageKey(); err != nil {
+		return "", err
+	}
 	files, err := p.files()
 	if err != nil {
 		return "", err
@@ -250,8 +253,13 @@ func (p *Project) Run(action string, opts Options) error {
 	var err error
 	switch action {
 	case "up":
+		// Validate the live deployment with a temporary bundle before
+		// materializing a new credential or publishing an immutable bundle.
+		if err := p.Run("preflight", opts); err != nil {
+			return err
+		}
 		bundle, err = p.Publish()
-	case "check":
+	case "preflight", "check":
 		var files []generate.File
 		files, err = p.files()
 		if err == nil {
@@ -275,7 +283,7 @@ func (p *Project) Run(action string, opts Options) error {
 		}
 		return p.native(bundle, action, opts)
 	}
-	if action != "check" {
+	if action != "check" && action != "preflight" {
 		fmt.Printf("Compose project: %s\n", bundle)
 		fmt.Printf("Native status: %s compose --project-name %s --file %s --env-file %s ps --all\n", shellQuote(p.app.Docker.Bin), shellQuote(p.app.BP.Metadata.Namespace), shellQuote(filepath.Join(bundle, "compose.yaml")), shellQuote(os.DevNull))
 	}

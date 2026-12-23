@@ -33,6 +33,8 @@ const (
 )
 
 const traceDeletionKeyEnv = "SIGNOZ_TRACE_DELETION_KEY"
+const diagnosisStorageModeEnv = "AIVISION_DIAGNOSIS_STORAGE_MODE"
+const diagnosisStorageKeyEnv = "AIVISION_DIAGNOSIS_STORAGE_KEY"
 const traceHistoryStartEnv = "AIVISION_NATIVE_TRACE_HISTORY_START"
 const traceFutureSkewEnv = "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS"
 const traceMaxWindowsEnv = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
@@ -40,12 +42,13 @@ const traceMaxWindowsEnv = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
 var utcTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|\+00:00)$`)
 
 type settings struct {
-	SecretKey         string
-	IngestSecret      string
-	AgentLensToken    string
-	SignozKey         string
-	SignozPassword    string
-	TraceHistoryStart string
+	SecretKey           string
+	IngestSecret        string
+	AgentLensToken      string
+	SignozKey           string
+	SignozPassword      string
+	DiagnosisStorageKey string
+	TraceHistoryStart   string
 }
 
 func randomSecret() (string, error) {
@@ -58,6 +61,9 @@ func randomSecret() (string, error) {
 
 func loadSettings(dir string, now time.Time) (settings, error) {
 	var state settings
+	if mode := os.Getenv(diagnosisStorageModeEnv); mode != "" && mode != "split" {
+		return state, fmt.Errorf("%s must be split", diagnosisStorageModeEnv)
+	}
 	override := os.Getenv(traceHistoryStartEnv)
 	var origin time.Time
 	if override != "" {
@@ -94,6 +100,13 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 			state.SignozKey == "" || state.SignozPassword == "" || state.TraceHistoryStart == "" {
 			return state, errors.New("persisted settings are incomplete")
 		}
+		if state.DiagnosisStorageKey == "" {
+			return state, errors.New("this volume requires offline diagnosis storage migration before upgrade")
+		}
+		key := state.DiagnosisStorageKey
+		if key != strings.TrimSpace(key) || key == state.SignozKey || key == os.Getenv(traceDeletionKeyEnv) {
+			return state, errors.New("restore the dedicated diagnosis storage credential")
+		}
 		if override == "" {
 			return state, nil
 		}
@@ -115,6 +128,15 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return state, err
 	}
+	for _, store := range []string{"seekdb", "signoz"} {
+		entries, err := os.ReadDir(filepath.Join(dir, store))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return state, err
+		}
+		if len(entries) != 0 {
+			return state, errors.New("existing data without settings.json; restore the original settings before upgrading")
+		}
+	}
 	if override == "" {
 		origin = now.UTC().Truncate(24 * time.Hour)
 	}
@@ -122,7 +144,7 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 		return state, err
 	}
 	for _, field := range []*string{&state.SecretKey, &state.IngestSecret, &state.AgentLensToken,
-		&state.SignozKey, &state.SignozPassword} {
+		&state.SignozKey, &state.SignozPassword, &state.DiagnosisStorageKey} {
 		secret, err := randomSecret()
 		if err != nil {
 			return state, err
@@ -207,8 +229,8 @@ func envWith(values map[string]string) []string {
 	var env []string
 	for _, pair := range os.Environ() {
 		key, _, _ := strings.Cut(pair, "=")
-		// The deletion credential is passed only by the service maps that need it.
-		if key == traceDeletionKeyEnv {
+		// Capability credentials go only to services that explicitly request them.
+		if key == traceDeletionKeyEnv || key == diagnosisStorageKeyEnv || key == diagnosisStorageModeEnv {
 			continue
 		}
 		if _, replaced := values[key]; !replaced {
@@ -436,6 +458,8 @@ func run(ctx context.Context) (result error) {
 		"SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED": "true",
 		"SIGNOZ_INGEST_INTERNAL_KEY":                     state.SignozKey,
 		traceDeletionKeyEnv:                              os.Getenv(traceDeletionKeyEnv),
+		diagnosisStorageKeyEnv:                           state.DiagnosisStorageKey,
+		diagnosisStorageModeEnv:                          "split",
 		"AIVISION_TRACE_DELETION_EPOCH":                  os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
 	if err := s.service("SigNoz", signoz, signozEnv, signoz+"/signoz", "server"); err != nil {
@@ -446,9 +470,11 @@ func run(ctx context.Context) (result error) {
 	}
 	collectorEnv := map[string]string{
 		"AIVISION_INGEST_SECRET": state.IngestSecret, "GOMEMLIMIT": "576MiB",
-		"AIVISION_BACKEND_ENDPOINT": "http://127.0.0.1:8001",
+		"AIVISION_BACKEND_ENDPOINT":      "http://127.0.0.1:8001",
 		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
-		"SIGNOZ_INGEST_ENDPOINT": "http://127.0.0.1:8080", "SIGNOZ_INGEST_INTERNAL_KEY": state.SignozKey,
+		"SIGNOZ_INGEST_ENDPOINT":         "http://127.0.0.1:8080", "SIGNOZ_INGEST_INTERNAL_KEY": state.SignozKey,
+		diagnosisStorageKeyEnv:          state.DiagnosisStorageKey,
+		diagnosisStorageModeEnv:         "split",
 		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
 	if err := s.service("Collector", "/", collectorEnv, "/opt/aivision/collector/collector", "--config", "/etc/otelcol/config.yaml"); err != nil {
@@ -465,6 +491,8 @@ func run(ctx context.Context) (result error) {
 		"AIVISION_LOG_DIR":                     dataDir + "/logs/backend",
 		traceHistoryStartEnv:                   state.TraceHistoryStart,
 		"AIVISION_NATIVE_TRACE_DELETE_ENABLED": os.Getenv("AIVISION_NATIVE_TRACE_DELETE_ENABLED"),
+		diagnosisStorageKeyEnv:                 state.DiagnosisStorageKey,
+		diagnosisStorageModeEnv:                "split",
 		"AIVISION_TRACE_DELETION_EPOCH":        os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 		traceDeletionKeyEnv:                    os.Getenv(traceDeletionKeyEnv),
 		"AIVISION_INGEST_SECRET":               state.IngestSecret, "SECRET_KEY": state.SecretKey,
@@ -472,8 +500,8 @@ func run(ctx context.Context) (result error) {
 		"DB_HOST":   socket, "DB_NAME": "aivision", "DB_USER": "root", "DB_PASSWORD": "", "DB_PORT": "2881",
 		"BE_PORT": "8001", "AGENTLENS_BASE_URL": "http://127.0.0.1:8081", "AGENTLENS_TOKEN": state.AgentLensToken,
 		"AIVISION_SPACE_ARCHIVE_ENABLED": "false",
-		"ALLOWED_HOSTS":        "localhost,127.0.0.1," + publicURL.Hostname(),
-		"CSRF_TRUSTED_ORIGINS": public, "CORS_ALLOWED_ORIGINS": public,
+		"ALLOWED_HOSTS":                  "localhost,127.0.0.1," + publicURL.Hostname(),
+		"CSRF_TRUSTED_ORIGINS":           public, "CORS_ALLOWED_ORIGINS": public,
 		"AIVISION_PUBLIC_BASE_URL": public, "SITE_URL": public,
 		"AIVISION_OTLP_INGEST_ENDPOINT": ingest, "AIVISION_OTLP_UPSTREAM_ENDPOINT": "http://127.0.0.1:4318",
 		"SIGNOZ_INTERNAL_URL": "http://127.0.0.1:8080", "SIGNOZ_ROOT_EMAIL": "aivision@example.invalid",
@@ -505,6 +533,8 @@ func run(ctx context.Context) (result error) {
 		"AGENTLENS_PORT": "8081", "AGENTLENS_TOKEN": state.AgentLensToken,
 		"SIGNOZ_INGEST_ENDPOINT":        "http://127.0.0.1:8080",
 		traceDeletionKeyEnv:             os.Getenv(traceDeletionKeyEnv),
+		diagnosisStorageKeyEnv:          state.DiagnosisStorageKey,
+		diagnosisStorageModeEnv:         "split",
 		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 		"SIGNOZ_ORG_ID_FILE":            runDir + "/org-id",
 		"AIVISION_INGEST_TOKEN_URL":     "http://127.0.0.1:8001/api/internal/agentlens/ingest-tokens",

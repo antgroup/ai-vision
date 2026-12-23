@@ -112,11 +112,7 @@ def get_antcollector_client() -> AntcollectorClient:
     s = get_settings()
     return HttpAntcollectorClient(
         otlp_endpoint=s.antcollector_url,
-        access_id=s.antcollector_access_id,
-        access_token=s.antcollector_access_token,
-        span_exporter=make_ingest_exporter(
-            s, _engine_factory() if s.aivision_ingest_token_url else None
-        ),
+        span_exporter=make_ingest_exporter(s, _engine_factory()),
     )
 
 
@@ -138,7 +134,7 @@ AntcollectorClientDep = Annotated[AntcollectorClient, Depends(get_antcollector_c
 
 @lru_cache(maxsize=1)
 def get_trace_store(c: SignozClientDep, dialect: ColumnDialectDep) -> TraceStore:
-    return TraceStore(c, dialect=dialect)
+    return TraceStore(c, dialect=dialect, storage=get_settings().diagnosis_storage)
 
 
 def get_record_store(
@@ -163,7 +159,12 @@ def get_task_stats_store(
 ) -> TaskStatsStore:
     s = get_settings()
     return TaskStatsStore(
-        reader, writer, table=s.diagnosis_record_table, dialect=dialect, service_token=s.token
+        reader,
+        writer,
+        table=s.diagnosis_record_table,
+        dialect=dialect,
+        source_table=s.signoz_spans_table,
+        service_token=s.token,
     )
 
 

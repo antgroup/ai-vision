@@ -18,9 +18,11 @@ from agentlens.infra.signoz.dialect import (
     source_period_nanos,
 )
 from agentlens.service.datasource.dataset_filter import (
+    business_table_name,
     compile_dataset_filter,
     normalize_dataset_table,
 )
+from agentlens.service.diagnosis_storage import DiagnosisStorage
 from agentlens.utils.duration import parse_duration
 
 # Keep bounded trace hydration small by default. Individual datasets may opt
@@ -117,23 +119,67 @@ def build_sql(
 
 
 class TraceStore:
-    def __init__(self, client: SignozClient, *, dialect: ColumnDialect | None = None) -> None:
+    def __init__(
+        self,
+        client: SignozClient,
+        *,
+        dialect: ColumnDialect | None = None,
+        storage: DiagnosisStorage | None = None,
+    ) -> None:
         self.client = client
         self.dialect = dialect or FlatColumnDialect()
+        self.storage = storage
 
-    def read_explicit_trace_rows(
-        self, dataset_spec: dict, trace_ids: list[str], *, for_diagnosis_input: bool = False
-    ) -> list[dict]:
+    def _exclude_mixed_outputs(self) -> tuple[str, ...]:
+        """The provider records only verified copies retained in mixed traces.
+
+        A source span can share its name or even its full identity with an
+        unrelated row in the result table. Only the locator is authoritative.
+        """
+        if self.storage is None:
+            # Standalone adapters used without a native provider.
+            return ()
+        if self.storage.has_mixed_outputs is False:
+            return ()
+        source = quote_identifier(self.storage.business_table)
+        mixed = quote_identifier(self.storage.mixed_table)
+        keys = ("org_id", "space_id", "trace_id", "span_id")
+        match = " AND ".join(f"m.`{key}` = {source}.`{key}`" for key in keys)
+        return (f"NOT EXISTS (SELECT 1 FROM {mixed} AS m WHERE {match})",)
+
+    def _build_sql(
+        self,
+        spec: TraceQuerySpec,
+        *,
+        required_conditions: tuple[str, ...],
+        parameters: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        return build_sql(
+            spec,
+            dialect=self.dialect,
+            required_conditions=(*required_conditions, *self._exclude_mixed_outputs()),
+            parameters=parameters,
+            include_limit=False,
+        )
+
+    def _business_spec(self, spec: TraceQuerySpec) -> TraceQuerySpec:
+        return replace(spec, table=business_table_name(spec.table, self.storage))
+
+    def read_explicit_trace_ids(self, dataset_spec: dict, trace_ids: list[str]) -> set[str]:
+        """Check eligibility without loading the selected traces' span payloads."""
+        statement = (
+            self._explicit_trace_query(dataset_spec, trace_ids)
+            .with_only_columns(self.dialect.column("trace_id").label("trace_id"))
+            .distinct()
+        )
+        return {row["trace_id"] for row in self.client.query_select(statement, log_sql=False)}
+
+    def read_explicit_trace_rows(self, dataset_spec: dict, trace_ids: list[str]) -> list[dict]:
         """Complete exact IDs in a server-owned scope, without a relative time cutoff."""
         statement = self._explicit_trace_query(dataset_spec, trace_ids).order_by(
             self.dialect.column("period").asc()
         )
-        # Only ephemeral preflight material retains these original marker types.
-        # Runner/CUSTOM/Core continue to receive the default logical strings.
-        preserve_types = ("record.body", "job_uuid", "task_uuid") if for_diagnosis_input else ()
-        return self.client.query_select(
-            statement, log_sql=False, preserve_attribute_types=preserve_types
-        )
+        return self.client.query_select(statement, log_sql=False)
 
     def explicit_trace_window(
         self, dataset_spec: dict, trace_id: str, agent_uuid: str
@@ -158,7 +204,9 @@ class TraceStore:
 
     def _explicit_trace_query(self, dataset_spec: dict, trace_ids: list[str]):
         validate_explicit_trace_ids(trace_ids)
-        table_name = dataset_spec.get("query", {}).get("table", "")
+        table_name = business_table_name(
+            dataset_spec.get("query", {}).get("table", ""), self.storage
+        )
         if not isinstance(table_name, str) or not re.fullmatch(
             r"[A-Za-z_][A-Za-z0-9_]*", table_name
         ):
@@ -167,6 +215,7 @@ class TraceStore:
         conditions = [
             *self.dialect.tenant_conditions(),
             self.dialect.column("trace_id").in_(trace_ids),
+            *(literal_column(condition) for condition in self._exclude_mixed_outputs()),
         ]
         for column_key, value_key in DATASET_SCOPE_FIELDS:
             column, value = dataset_spec.get(column_key), dataset_spec.get(value_key)
@@ -188,17 +237,16 @@ class TraceStore:
         trace_id: str,
     ) -> list[dict]:
         """Read one trace from the caller's bounded datasource scope."""
+        spec = self._business_spec(spec)
         normalized_trace_id = trace_id.strip()
         if not normalized_trace_id:
             return []
         d = self.dialect
         trace = d.col("trace_id")
-        sql, params = build_sql(
+        sql, params = self._build_sql(
             spec,
-            dialect=d,
             required_conditions=(f"{trace} IS NOT NULL", f"{trace} = :trace_id"),
             parameters={"trace_id": normalized_trace_id},
-            include_limit=False,
         )
         return self.client.query(
             sql + f" ORDER BY {d.col('period')} ASC",
@@ -217,12 +265,12 @@ class TraceStore:
 
         d = self.dialect
         trace = d.col("trace_id")
-        latest_sql, latest_params = build_sql(
+        spec = self._business_spec(spec)
+        base_trace_spec = self._business_spec(trace_spec) if trace_spec else spec
+        latest_sql, latest_params = self._build_sql(
             spec,
-            dialect=d,
             required_conditions=(f"{trace} IS NOT NULL", f"{trace} != ''"),
             parameters={"recent_count": max(1, count)},
-            include_limit=False,
         )
         candidates = self.client.query(
             latest_sql.replace("SELECT *", f"SELECT {trace}, MAX({d.col('period')}) AS `period`", 1)
@@ -239,7 +287,6 @@ class TraceStore:
         if not trace_ids:
             return []
 
-        base_trace_spec = trace_spec or spec
         try:
             if not spec.start_time or not spec.end_time:
                 raise ValueError("sample query window is not bounded")
@@ -257,12 +304,10 @@ class TraceStore:
             rows_spec = base_trace_spec
 
         selected: dict[str, Any] = {}
-        rows_sql, params = build_sql(
+        rows_sql, params = self._build_sql(
             rows_spec,
-            dialect=d,
             required_conditions=(_trace_ids_condition(trace, trace_ids, selected),),
             parameters=selected,
-            include_limit=False,
         )
         rows = self.client.query(
             rows_sql + f" ORDER BY {d.col('period')} ASC",
@@ -295,12 +340,10 @@ class TraceStore:
             placeholders = ", ".join(f":{name}" for name in names)
             required_conditions.append(f"{d.col('name')} IN ({placeholders})")
         # Render once so relative windows cannot drift between the two reads.
-        base_sql, base_params = build_sql(
-            spec,
-            dialect=d,
+        base_sql, base_params = self._build_sql(
+            self._business_spec(spec),
             required_conditions=tuple(required_conditions),
             parameters=name_params,
-            include_limit=False,
         )
         candidate_sql = base_sql.replace("SELECT *", f"SELECT DISTINCT {trace}", 1)
         candidates = self.client.query(
@@ -376,11 +419,9 @@ class TraceStore:
             raise ValueError("Trace hydration requires a bounded time window")
         d = self.dialect
         selected: dict[str, Any] = {}
-        sql, params = build_sql(
-            replace(base_spec, start_time=start_time, end_time=end_time),
-            dialect=d,
+        sql, params = self._build_sql(
+            replace(self._business_spec(base_spec), start_time=start_time, end_time=end_time),
             required_conditions=(_trace_ids_condition(d.col("trace_id"), trace_ids, selected),),
             parameters=selected,
-            include_limit=False,
         )
         return self.client.query(sql, parameters=params)

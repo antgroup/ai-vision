@@ -182,6 +182,17 @@ func (f healthRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 func TestHealthcheckCommandModes(t *testing.T) {
+	t.Setenv("AIVISION_DIAGNOSIS_STORAGE_MODE", "")
+	t.Setenv("AIVISION_DIAGNOSIS_STORAGE_KEY", "fixture-read")
+	t.Setenv("SIGNOZ_INGEST_INTERNAL_KEY", "fixture-write")
+	t.Setenv("SIGNOZ_SPANS_TABLE", "")
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/diagnosis-storage" || r.Header.Get("X-AIVision-Diagnosis-Storage-Key") != "fixture-read" {
+			t.Error("missing discovery request")
+		}
+		_, _ = io.WriteString(w, `{"installation_id":"abcdef0123456789abcdef0123456789","schema_version":1,"mode":"split","prefix":"signoz","business_table":"signoz_traces","result_table":"signoz_diagnosis_outputs"}`)
+	}))
+	defer provider.Close()
 	transport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	for _, tc := range []struct {
@@ -191,10 +202,10 @@ func TestHealthcheckCommandModes(t *testing.T) {
 		want       []string
 	}{
 		{"live", nil, "", []string{"GET http://127.0.0.1:13133/debug/pprof/"}},
-		{"ready", []string{"--ready"}, "http://downstream.example", []string{
+		{"ready", []string{"--ready"}, provider.URL, []string{
 			"GET http://127.0.0.1:13133/debug/pprof/",
 			"POST http://127.0.0.1:4318/v1/traces",
-			"GET http://downstream.example/api/v1/ready",
+			"GET " + provider.URL + "/api/v1/ready",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,5 +226,38 @@ func TestHealthcheckCommandModes(t *testing.T) {
 				t.Fatalf("mode %s requested %q, want %q", tc.name, requests, tc.want)
 			}
 		})
+	}
+}
+
+func TestSplitReadinessVerifiesProviderWhileLivenessStaysLocal(t *testing.T) {
+	t.Setenv("AIVISION_DIAGNOSIS_STORAGE_MODE", "split")
+	t.Setenv("AIVISION_DIAGNOSIS_STORAGE_KEY", "fixture-read")
+	t.Setenv("SIGNOZ_INGEST_INTERNAL_KEY", "fixture-write")
+	var checks atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checks.Add(1)
+		if r.URL.Path != "/v1/diagnosis-storage" || r.Header.Get("X-AIVision-Diagnosis-Storage-Key") != "fixture-read" {
+			t.Error("unexpected capability check")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer provider.Close()
+	t.Setenv("SIGNOZ_INGEST_ENDPOINT", provider.URL)
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = healthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status := http.StatusOK
+		if r.Header.Get("X-AIVision-Diagnosis-Storage-Key") != "" {
+			t.Error("capability key sent via the proxy-aware default transport")
+		} else if r.URL.Path == "/v1/traces" {
+			status = http.StatusUnauthorized
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	if err := runHealthcheck(nil); err != nil || checks.Load() != 0 {
+		t.Fatal("liveness should stay local")
+	}
+	if err := runHealthcheck([]string{"--ready"}); err == nil || checks.Load() != 1 {
+		t.Fatal("unverified provider accepted by readiness")
 	}
 }

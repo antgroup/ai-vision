@@ -79,6 +79,10 @@ AIVISION_ENV=dev \
 
 ### 4. 启动 AgentLens
 
+HTTP 服务启动前需要已完成分表初始化或迁移的 SigNoz、对应的数据库只读连接、部署专用存储密钥、
+AI Vision 的凭证签发地址和网关。按[部署配置](docs/configuration.md)设置私有环境变量。
+仅执行迁移或单元测试无需启动整套服务。
+
 ```bash
 AIVISION_ENV=dev AGENTLENS_IP=127.0.0.1 \
   .venv/bin/uvicorn --factory agentlens.main:build_app \

@@ -226,6 +226,12 @@ aiv logs --namespace aivision -n 80 backend
 
 后续操作保留实际 target、namespace、workdir、blueprint。修改配置后重复同一 `cast`；授权重建使用 `aiv redeploy --namespace aivision`，保留数据停止使用 `aiv destroy --namespace aivision`。
 
+对于要求诊断分表存储的版本，需一起验证 CLI、数据后端、网关、平台后端和诊断镜像。托管迁移要求网关、平台后端和诊断镜像在构建时声明 `io.aivision.diagnosis-storage=split-v1`。请使用匹配版本的构建产物，禁止给旧镜像补标签。源码变更不会自动更新已发布的固定镜像版本。
+
+升级 CLI 托管的 Docker 部署时，使用目标版本的 CLI、原有部署参数和目标版本镜像配置执行 `aiv cast` 或 `aiv redeploy`。如需迁移，终端会显示影响范围，在停止服务前请你确认。直接回车可暂缓升级。确认前请暂停上报和调度，等待任务和队列清空。如果等待确认期间数据发生变化，服务会继续运行。请保持暂停写入，重新执行原命令并核对最新数据。
+
+自动化部署或单独评估时，先准备好目标镜像，执行 `aiv migrate diagnosis-storage --dry-run`，再按[维护与恢复指引](../../../aivision-cli/README.md#upgrading-diagnosis-storage)操作。其他部署方式在迁移方案验证前继续使用原版本。
+
 升级已有部署时，在原私有变量文件中更新五个镜像引用和发布元数据，保留数据库类型及配置、凭据、namespace 和存储目录。若已使用 `DATA_BACKEND_IMAGE` 等角色键，请直接修改该键。同一文件中的角色键优先于 `SIGNOZ_IMAGE` 等旧键。执行 cast 前还需检查环境变量和命令行覆盖项。关于页面按 manifest 核对实际组件，复用镜像仍显示原始 SHA 和版本。
 
 

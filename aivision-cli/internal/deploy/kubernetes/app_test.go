@@ -26,6 +26,7 @@ import (
 // sequence of kubectl responses would miss: credentials before admission,
 // immutable Job templates, and bootstrap dependencies between applications.
 type fakeCluster struct {
+	storageProbe string
 	objects      map[string]object
 	calls        []string
 	writes       []string
@@ -95,6 +96,12 @@ func (f *fakeCluster) Run(ctx context.Context, input []byte, args ...string) ([]
 		}
 		return nil, nil
 	case "exec":
+		if args[1] == "deployment/signoz-ob" && strings.Contains(strings.Join(args, " "), "migrate diagnosis-storage --action probe") {
+			if f.storageProbe != "" {
+				return []byte(f.storageProbe), nil
+			}
+			return []byte(`{"state":"ready","installation_id":"11111111111111111111111111111111"}`), nil
+		}
 		if f.obj("Job", ns, "aivision-bootstrap") == nil {
 			return nil, errors.New("integration not initialized")
 		}

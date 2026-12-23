@@ -59,7 +59,7 @@ func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces
 			}
 		}
 	}
-	return td, nil
+	return td, validatePublication(td, claims)
 }
 
 func (p *spaceauthProcessor) processLogs(ctx context.Context, ld plog.Logs) (plog.Logs, error) {

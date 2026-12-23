@@ -13,20 +13,22 @@ from agentlens.domain.secrets import merge_secret_fields, redact_spec
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.service.datasource.dataset_filter import (
+    business_table_name,
     normalize_dataset_table,
     validate_dataset_filter,
 )
 from agentlens.service.datasource.runtime import validate_runtime_type
 from agentlens.service.datasource.selector import TargetSelectorRegistry
 from agentlens.service.datasource.signoz import DATASET_SCOPE_FIELDS
+from agentlens.service.diagnosis_storage import DiagnosisStorage
 from agentlens.utils.uuid_gen import new_dataset_uuid
-from agentlens.web.deps import get_dataset_table, get_job_table
+from agentlens.web.deps import SettingsDep, get_dataset_table, get_job_table
 from agentlens.web.schemas.common import ListResponse
 from agentlens.web.schemas.dataset import DatasetCreate, DatasetOut, DatasetUpdate
 
 
 def _validate_dataset_spec(
-    spec: dict[str, Any] | None, dataset_type: DatasetType
+    spec: dict[str, Any] | None, dataset_type: DatasetType, *, storage: DiagnosisStorage | None
 ) -> dict[str, Any]:
     """Validate the canonical nested dataset spec."""
     normalized = copy.deepcopy(spec or {})
@@ -44,6 +46,7 @@ def _validate_dataset_spec(
         normalize_dataset_table(normalized["query"].get("table"))
     except ValueError:
         raise Validation("dataset spec field 'query.table' must be a valid table name") from None
+    normalized["query"]["table"] = business_table_name(normalized["query"]["table"], storage)
     if dataset_type == DatasetType.SIGNOZ:
         try:
             validate_dataset_filter(normalized["query"].get("where", ""))
@@ -101,8 +104,8 @@ def _out(d: Dataset) -> DatasetOut:
 
 
 @router.post("/dataset", status_code=status.HTTP_201_CREATED, response_model=DatasetOut)
-def create_dataset(payload: DatasetCreate, table: TableDep) -> DatasetOut:
-    spec = _validate_dataset_spec(payload.spec, payload.type)
+def create_dataset(payload: DatasetCreate, table: TableDep, settings: SettingsDep) -> DatasetOut:
+    spec = _validate_dataset_spec(payload.spec, payload.type, storage=settings.diagnosis_storage)
     creator = payload.creator or payload.modifier
     modifier = payload.modifier or payload.creator
     d = Dataset(
@@ -155,7 +158,9 @@ def list_datasets(
 
 
 @router.patch("/dataset/{uuid}", response_model=DatasetOut)
-def update_dataset(uuid: str, payload: DatasetUpdate, table: TableDep) -> DatasetOut:
+def update_dataset(
+    uuid: str, payload: DatasetUpdate, table: TableDep, settings: SettingsDep
+) -> DatasetOut:
     current = table.get_by_uuid(uuid)
     if current is None:
         raise NotFound(f"dataset {uuid!r} not found")
@@ -166,7 +171,9 @@ def update_dataset(uuid: str, payload: DatasetUpdate, table: TableDep) -> Datase
         # Secrets are write-only: omitting model.api_key preserves the stored
         # value; submitting "" clears it; a non-empty value rotates it.
         fields["spec"] = merge_secret_fields(current.spec, fields["spec"])
-        fields["spec"] = _validate_dataset_spec(fields["spec"], current.type)
+        fields["spec"] = _validate_dataset_spec(
+            fields["spec"], current.type, storage=settings.diagnosis_storage
+        )
     if fields.get("modifier") and not current.creator:
         fields["creator"] = fields["modifier"]
     if fields:

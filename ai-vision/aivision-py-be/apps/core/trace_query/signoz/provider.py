@@ -540,7 +540,14 @@ class _SigNozClient:
                 timeout=30,
                 stream=True,
             )
-            return self._decode(response, bounded_content=(params or {}).get("bounded_content") == "1")
+            result = self._decode(response, bounded_content=(params or {}).get("bounded_content") == "1")
+            if (
+                (params or {}).get("purpose") == "diagnosis_input"
+                and response.headers.get("X-AIVision-Trace-Purpose") != "diagnosis_input"
+            ):
+                # Older providers can ignore the selector and return raw history.
+                raise TraceQueryServiceError("Unverified SigNoz diagnosis input", 3035)
+            return result
 
     def session_recovery(self, *, params):
         from .session_recovery import (
@@ -604,6 +611,10 @@ class SignozTraceProvider:
     @staticmethod
     def _context(query: BaseTraceQuery) -> tuple[_SigNozClient, dict[str, Any]]:
         config = resolve_signoz_runtime_config(query)
+        if query.query_params.get("purpose") == "diagnosis_input":
+            from apps.core.trace_query.diagnosis_storage import require_diagnosis_source
+
+            require_diagnosis_source(config)
         return _SigNozClient(config), config
 
     @staticmethod
@@ -726,10 +737,10 @@ class SignozTraceProvider:
 
     def list_traces(self, query: TraceListQuery, *, _agent_filter: bool = True) -> dict[str, Any]:
         client, config = self._context(query)
-        return client.get(
-            "/api/v1/ai-vision/traces",
-            params=self._params(query, config, agent_filter=_agent_filter),
-        )
+        params = self._params(query, config, agent_filter=_agent_filter)
+        if query.get_param("purpose") == "diagnosis_input":
+            params["purpose"] = "diagnosis_input"
+        return client.get("/api/v1/ai-vision/traces", params=params)
 
     @staticmethod
     def _freeze_window_params(query: BaseTraceQuery) -> dict[str, Any]:
@@ -863,13 +874,11 @@ class SignozTraceProvider:
                     if _snapshot and query.query_params.get("purpose") != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot
+        # Carry the selection through every storage page, detail and count.
+        if query.query_params.get("purpose") == "diagnosis_input":
+            params["purpose"] = "diagnosis_input"
         prices = get_space_model_prices(query.space)
         result = self.collect_traces(BaseTraceQuery(query.space, query.user, params), _prices=prices)
-        if query.query_params.get("purpose") == "diagnosis_input":
-            from apps.core.trace_query.diagnosis_input import is_internal_output_trace
-            result = {**result, "data": [detail for detail in result["data"]
-                                       if not is_internal_output_trace(detail.get("spans", []))]}
-            result["meta"] = {**result["meta"], "totalItems": len(result["data"])}
         try:
             window = NativeTraceWindow(result["data"], project_id=str(query.space.uuid),
                                        prices=prices,
@@ -1014,7 +1023,7 @@ class SignozTraceProvider:
         from .query_control import query_mode
         mode = query_mode()
         frozen = replace(query, query_params=self._freeze_window_params(query))
-        if mode == "raw":
+        if mode == "raw" or frozen.query_params.get("purpose") == "diagnosis_input":
             return self._list_facets_legacy(frozen)
         bounded = ordinary_list(frozen.query_params)
         exact = self._exact_content_result(frozen, facets_only=True, allow_preparation=bounded)
@@ -1064,6 +1073,8 @@ class SignozTraceProvider:
         if view:
             query = replace(query, query_params=self._freeze_window_params(query))
         params = self._params(query, config, agent_filter=_agent_filter)
+        if query.get_param("purpose") == "diagnosis_input":
+            params["purpose"] = "diagnosis_input"
         if query.get_param("media_view") == "1":
             params["media_view"] = "1"
         return self._read_trace_detail(

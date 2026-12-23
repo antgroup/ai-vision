@@ -103,7 +103,7 @@ Docker 的 `unhealthy` 状态本身不会触发该重启策略，依赖方也不
 |---|---|---|---|
 | `database` | CE `obclient SELECT 1` / seekdb 原生 MySQL 客户端；必须以配置密码成功认证，失败表示 SQL 未就绪 | 600s | 120s / TERM |
 | `data-backend` | Native `/app/signoz healthcheck --ready`: `/api/v1/ready` must return HTTP 200 within 2s after a successful telemetry-store `SELECT 1` (1s server deadline); the separate initialization wait remains | 60s | 60s / TERM |
-| `ingest-gateway` | `/app/collector healthcheck --ready`: local pprof=200, unauthenticated OTLP=401 and downstream SQL readiness=200; three sequential checks with 2s timeouts under the 8s Compose budget | 60s | 60s / TERM; Collector closes receivers and attempts to drain its queue |
+| `ingest-gateway` | `/app/collector healthcheck --ready` 依次验证本地 pprof=200、未认证 OTLP=401、下游 SQL 就绪=200 和 `/v1/diagnosis-storage` 的隔离存储描述。每次请求超时 2s，Compose 总预算 10s | 60s | 60s / TERM，Collector 关闭接收器并尝试排空队列 |
 | `backend` | `/api/v1/ready`：HTTP 可服务且短超时数据库 `SELECT 1`；迁移由镜像入口先完成。`/api/v1/health` 仅本地存活 | 600s | 60s / TERM；supervisor 向 Gunicorn 和投影维护进程转发信号，最多等待50s；Gunicorn 保留45s排空在途请求 |
 | `diagnosis` | `/internal/readyz`：HTTP 生命周期已启动且短超时数据库 `SELECT 1`；不证明任务执行或模型依赖正常 | 180s | 300s / TERM；现有运行时停止派单并等待已接受任务 |
 | `frontend` | 镜像内 `curl -fsS` 请求 Nginx `/`，要求 HTTP 200；仅证明静态入口可用，API 请求由后端提供 | 30s | 30s / QUIT，Nginx 优雅退出 |

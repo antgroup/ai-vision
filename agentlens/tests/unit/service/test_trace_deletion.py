@@ -434,6 +434,7 @@ def test_anonymous_snapshot_withdraws_by_exact_source_without_bad_case(gate, sou
         InMemorySignozClient(telemetry),
         InMemoryAntcollectorClient(telemetry),
         table="signoz_traces",
+        source_table="signoz_traces",
         service_token="test-key",
     )
     stats = _v3_stats()
@@ -522,7 +523,7 @@ def test_anonymous_snapshot_withdraws_by_exact_source_without_bad_case(gate, sou
             ]
         )
         deletion = object.__new__(NativeTraceDeletion)
-        deletion.native_table, deletion.gate, deletion.sources = store.table, gate, Mock()
+        deletion.result_table, deletion.gate, deletion.sources = store.table, gate, Mock()
         deletion.prepare_copies("cmd", [source], reader, FlatColumnDialect())
         deletion.withdraw_copies("cmd", [source])
 
@@ -597,7 +598,7 @@ def test_prepare_rejects_unbound_existing_record_without_withdrawing_it(gate, so
             assert (command, refs, phases) == ("cmd", [source], {"prepared"})
 
     service = object.__new__(NativeTraceDeletion)
-    service.native_table, service.gate = "signoz_traces", gate
+    service.result_table, service.gate = "signoz_traces", gate
     service.sources = Verify()
     with pytest.raises(Conflict, match="trace_not_deletable"):
         service.prepare_copies("cmd", [source], Evidence(), SignozObDialect(org_id=source.org_id))
@@ -619,7 +620,7 @@ def test_prepare_rejects_unbound_legacy_stats_examples(gate, source, nested):
         }
     ]
     deletion = object.__new__(NativeTraceDeletion)
-    deletion.native_table, deletion.gate, deletion.sources = "signoz_traces", gate, Mock()
+    deletion.result_table, deletion.gate, deletion.sources = "signoz_traces", gate, Mock()
     with pytest.raises(Conflict, match="trace_not_deletable"):
         deletion.prepare_copies("cmd", [source], evidence, SignozObDialect(org_id=source.org_id))
 
@@ -641,7 +642,7 @@ def test_association_of_reused_id_does_not_retire_foreign_task(gate, source):
             ]
 
     service = object.__new__(NativeTraceDeletion)
-    service.native_table, service.gate = "signoz_traces", gate
+    service.result_table, service.gate = "signoz_traces", gate
     selected = service._telemetry_task_ids(
         [source], Evidence(), SignozObDialect(org_id=source.org_id)
     )
@@ -685,6 +686,7 @@ def test_withdrawal_prevents_retired_stats_fallback(gate, source, owner_id, olde
         InMemorySignozClient(telemetry),
         InMemoryAntcollectorClient(telemetry),
         table="signoz_traces",
+        source_table="signoz_traces",
     )
     stats = _v3_stats()
     stats["skip_reasons"] = {"dg-old": {"other": 1}}
@@ -741,7 +743,7 @@ def test_withdrawal_prevents_retired_stats_fallback(gate, source, owner_id, olde
         if source.trace_id in row["attributes.record.body"]
     ]
     deletion = object.__new__(NativeTraceDeletion)
-    deletion.native_table, deletion.gate = "signoz_traces", gate
+    deletion.result_table, deletion.gate = "signoz_traces", gate
     deletion.sources = Mock()
 
     def read(task_uuid=None):
