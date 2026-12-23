@@ -169,6 +169,8 @@ function ImportWorkspace({
     !!job &&
     (selected.data?.state === "draft" || selected.data?.state === "ready") &&
     job === created?.id
+  const setupMounted = (!job && tab === "new") || confirming
+  if (created && !setupMounted) setCreated(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
   const info =
     created?.id === job
@@ -258,7 +260,14 @@ function ImportWorkspace({
           </h1>
         </div>
         {job && !confirming ? (
-          <Button size="sm" variant="outline" onClick={() => navigate("new")}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setCreated(undefined)
+              navigate("new")
+            }}
+          >
             <Plus aria-hidden="true" />
             {t("telemetryImport.flow.new")}
           </Button>
@@ -324,7 +333,10 @@ function ImportWorkspace({
         <div hidden={confirming}>
           <Tabs
             value={confirming ? "new" : tab}
-            onValueChange={(value) => navigate(value)}
+            onValueChange={(value) => {
+              if (value === "history") setCreated(undefined)
+              navigate(value)
+            }}
             activationMode="manual"
             className="min-w-0 gap-5"
           >

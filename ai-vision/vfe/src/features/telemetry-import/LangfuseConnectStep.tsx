@@ -333,11 +333,20 @@ export function LangfuseConnectStep({
         <details
           className="group min-w-0 text-sm"
           open={advancedOpen || !rateValid}
+          onToggle={(event) => {
+            const nextOpen = event.currentTarget.open
+            if (!nextOpen && !rateValid) return
+            setAdvancedOpen(nextOpen)
+          }}
         >
           <summary
             onClick={(event) => {
               event.preventDefault()
-              setAdvancedOpen((open) => !(open || !rateValid))
+              if (!rateValid) {
+                setAdvancedOpen(true)
+                return
+              }
+              setAdvancedOpen((open) => !open)
             }}
             className="flex h-9 w-fit cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
           >
@@ -361,7 +370,10 @@ export function LangfuseConnectStep({
               aria-describedby={
                 !rateValid ? "import-langfuse-rate-error" : undefined
               }
-              onChange={(event) => onRateChange(event.target.value)}
+              onChange={(event) => {
+                setAdvancedOpen(true)
+                onRateChange(event.target.value)
+              }}
             />
             {!rateValid && (
               <p

@@ -345,6 +345,137 @@ test("step 1 validates rate limit inline, step 2 preserves cutover milliseconds,
   })
 })
 
+test("correcting request rate sequentially after attempting to collapse Advanced settings keeps focus and submits 1.5", async ({
+  page,
+}) => {
+  const { imports } = await fixture(page, { saved: false })
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  const next = importButton(page, "flow.next")
+  await expect(next).toBeEnabled()
+
+  const summary = importSummary(page, "connect.advanced")
+  const details = summary.locator("..")
+  await summary.click()
+  await expect(details).toHaveAttribute("open", "")
+
+  const rateInput = field("connect.rate")
+  await rateInput.fill("")
+  await expect(next).toBeDisabled()
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+
+  // Attempting to collapse while invalid must keep the panel open without recording closed state.
+  await summary.click()
+  await expect(details).toHaveAttribute("open", "")
+  await expect(next).toBeDisabled()
+
+  // Refocus and type "1.5" one key at a time: "1" must not collapse the panel or drop ".5".
+  await rateInput.focus()
+  await rateInput.pressSequentially("1.5")
+  await expect(details).toHaveAttribute("open", "")
+  await expect(rateInput).toBeFocused()
+  await expect(rateInput).toHaveValue("1.5")
+  await expect(next).toBeEnabled()
+
+  // Once valid, clicking summary collapses normally.
+  await summary.click()
+  await expect(details).not.toHaveAttribute("open", "")
+
+  await next.click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "1"),
+      exact: true,
+    })
+    .click()
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.find(
+        ({ method, url }) => method === "POST" && url.pathname === importApi
+      )
+    )
+    .toBeDefined()
+  const create = imports.find(
+    ({ method, url }) => method === "POST" && url.pathname === importApi
+  )
+  expect(create?.body).toMatchObject({ rate_limit_rps: 1.5 })
+})
+
+test("browser Back after switching from Edit scope to Import history renders ordinary job detail without Edit scope", async ({
+  page,
+}) => {
+  const { controls } = await fixture(page, { saved: false })
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importTab(page, "flow.manual").click()
+  await field("connect.host").fill(host)
+  await field("connect.publicKey").fill("fixture-public")
+  await field("connect.secretKey").fill("fixture-secret")
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  const originalFrom = await field("target.from").inputValue()
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  // Edit scope while setup is still mounted restores Step 2 with form values intact.
+  await importButton(page, "flow.editScope").click()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+
+  // Leaving setup for Import history unmounts setup, clears secrets, and drops confirmation state.
+  await importTab(page, "flow.history").click()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+  })
+  await expect(field("connect.secretKey")).toHaveCount(0)
+
+  // Back #1 returns to fresh Step 1 without secrets.
+  await page.goBack()
+  await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+  await expect(field("connect.secretKey")).toHaveCount(0)
+
+  // Back #2 returns to job detail as ordinary Import details without Edit scope or Step 3 stepper.
+  await page.goBack()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(
+    page.getByRole("heading", { name: t("flow.detail"), exact: true })
+  ).toBeVisible()
+  await expect(importButton(page, "flow.editScope")).toHaveCount(0)
+  await expect(page.locator('[aria-current="step"]')).toHaveCount(0)
+  await expect(importButton(page, "flow.new")).toBeVisible()
+  await expect(field("connect.secretKey")).toHaveCount(0)
+})
+
 for (const { title, role, personal } of [
   { title: "Space Admin", role: 1, personal: false },
   { title: "Personal Space owner", role: 1, personal: true },
