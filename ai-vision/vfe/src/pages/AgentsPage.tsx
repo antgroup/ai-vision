@@ -1223,8 +1223,15 @@ function OnboardingDialog({
   const spaceId = currentSpace?.id ?? ""
   const queryClient = useQueryClient()
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
-  const pilotSupport = usePilotSupport()
   const pilotVariants = primaryAgent.pilotVariants ?? [primaryAgent]
+  const pilotSupport = usePilotSupport(
+    pilotVariants.some(
+      (agent) =>
+        Boolean(agent.fromMarket || (agent.readOnly && agent.agentUuid)) &&
+        isConfigGuideV2(agent.configGuide) &&
+        Boolean(agent.configGuide.pilot?.agent_id)
+    )
+  )
   const pilotPlatforms = Array.from(
     new Set(pilotVariants.flatMap(variantPlatforms))
   )

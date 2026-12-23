@@ -90,7 +90,7 @@ type UseOnboardingDetectionOptions = {
   projectUuid: string | null
 }
 
-export function usePilotSupport() {
+export function usePilotSupport(enabled = true) {
   return useQuery({
     queryKey: ["pilot-support"],
     queryFn: async ({ signal }): Promise<PilotClient[]> => {
@@ -101,6 +101,7 @@ export function usePilotSupport() {
         throw new Error("Invalid Pilot support matrix")
       return data.rows
     },
+    enabled,
     staleTime: 60_000,
     refetchInterval: 6 * 3600_000,
   })
