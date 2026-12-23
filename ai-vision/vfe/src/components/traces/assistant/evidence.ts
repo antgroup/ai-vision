@@ -139,6 +139,10 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
       const nanos = measurementNumber(span.duration_nano)
       const attrs = span.attributes ?? {}
       const usage = extractReportedSpanUsage(attrs)
+      // Use the same total for decision classification and reporting.
+      // Older spans may omit it. An explicit null stays unknown.
+      const { total = usage.totalTokens } = span.usage ?? {}
+      usage.totalTokens = measurementNumber(total)
       const kind = resolveReportedInputKind(attrs) ?? "SPAN"
       const decisionModel = resolveNativeDecisionModel(attrs, usage, kind)
       const call = callEvidence(
@@ -159,7 +163,7 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
-        tokens: measurementNumber(usage.totalTokens),
+        tokens: usage.totalTokens,
         model:
           model ??
           (!masked && call.callType === "model"

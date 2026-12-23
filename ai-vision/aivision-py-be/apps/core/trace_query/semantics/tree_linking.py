@@ -80,7 +80,6 @@ def _extract_meta_span_id(observation: Mapping[str, object]) -> str | None:
 
 def _extract_span_link_parent_span_id(
     observation: Mapping[str, object],
-    meta_span_id: str | None,
 ) -> str | None:
     direct_value = _first_string(
         observation,
@@ -88,9 +87,6 @@ def _extract_span_link_parent_span_id(
     )
     if direct_value is not None:
         return direct_value
-
-    if meta_span_id is not None:
-        return None
 
     if _span_link_role(observation) == "child":
         return _sofa_span_id(observation)
@@ -175,10 +171,7 @@ def normalize_observation_tree_links(
             continue
 
         meta_span_id = _extract_meta_span_id(observation)
-        span_link_parent_span_id = _extract_span_link_parent_span_id(
-            observation,
-            meta_span_id,
-        )
+        span_link_parent_span_id = _extract_span_link_parent_span_id(observation)
         meta_span_ids[observation_id] = meta_span_id
         span_link_parent_span_ids[observation_id] = span_link_parent_span_id
 
@@ -217,6 +210,8 @@ def normalize_observation_tree_links(
             own_observation_id=observation_id,
         )
 
+        # An own path takes precedence for recovery, but a child link still
+        # establishes a missing parent if the path cannot be resolved.
         linked_parent = span_link_parent_span_ids.get(observation_id)
         if fallback_parent_observation_id is None and meta_span_id is None:
             fallback_parent_observation_id = _find_fallback_parent_observation_id(
@@ -227,8 +222,6 @@ def normalize_observation_tree_links(
             )
 
         normalized_observation["parentObservationId"] = fallback_parent_observation_id
-        # Only an explicit parent reference establishes a missing link,
-        # even when the span's own path takes precedence for recovery.
         if (
             mark_missing_parents
             and fallback_parent_observation_id is None

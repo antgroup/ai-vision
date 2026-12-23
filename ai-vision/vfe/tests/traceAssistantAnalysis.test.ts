@@ -125,8 +125,11 @@ test("native spans distinguish empty parent IDs from unresolved links", async ()
   }
 })
 
-test("Ask marks unresolved Langfuse parents only for standalone token questions", async () => {
-  const requests: { rows: ReturnType<typeof modelRows> }[] = []
+async function captureAsk(rows: EvidenceRow[]) {
+  const requests: {
+    rows: ReturnType<typeof modelRows>
+    summary: { tokens_count: number }
+  }[] = []
   const { askModel } = nativeUiHarness({
     "./analysis": { modelRows },
     "@/lib/api": {
@@ -141,17 +144,6 @@ test("Ask marks unresolved Langfuse parents only for standalone token questions"
   }).load<typeof import("../src/components/traces/assistant/answers.ts")>(
     "components/traces/assistant/answers.ts"
   )
-  const root = {
-    id: "root-id",
-    type: "GENERATION",
-    parentObservationId: null,
-    startTime: "2026-01-01T00:00:00Z",
-    usage: { total: 15 },
-  } as LangfuseObservation
-  const rows = langfuseSpans([
-    root,
-    { ...root, id: "orphan-id", parentMissing: true },
-  ])
   const args = {
     spaceId: "space",
     connection: { uuid: "model", modelName: "model" },
@@ -164,6 +156,131 @@ test("Ask marks unresolved Langfuse parents only for standalone token questions"
     excerpts: {},
   }
   const first = await askModel(args)
+  return { askModel, args, first, requests }
+}
+
+test("Ask preserves canonical native totals with and without cache buckets", async () => {
+  const root = {
+    trace_id: "trace",
+    span_id: "root",
+    name: "workflow",
+    attributes: { "gen_ai.span.kind": "WORKFLOW" },
+  }
+  const chat = {
+    trace_id: root.trace_id,
+    name: "chat",
+    parent_span_id: root.span_id,
+    attributes: { "gen_ai.span.kind": "LLM", "gen_ai.usage.total_tokens": 15 },
+  }
+  const cached = {
+    "langfuse.observation.usage_details":
+      '{"input":474,"output":62,"total":792,"input_cache_read":256}',
+    "gen_ai.usage.input_tokens": 474,
+    "gen_ai.usage.output_tokens": 62,
+    "aivision.normalization.sources": JSON.stringify({
+      "gen_ai.usage.input_tokens": "langfuse.exclusive_input_plus_cache",
+      "gen_ai.usage.output_tokens": "langfuse.exclusive_output_plus_reasoning",
+    }),
+  }
+  const direct = { "gen_ai.usage.total_tokens": 792 }
+  const decision = {
+    "gen_ai.span.kind": "DECISION",
+    "agentic.decision.type": "model_routing",
+    "agentic.decision.model": "router-a",
+  }
+  for (const attrs of [
+    { "gen_ai.span.kind": "LLM", ...direct },
+    { "gen_ai.span.kind": "LLM", ...cached },
+    { ...decision, ...direct },
+    { ...decision, ...cached },
+  ]) {
+    const rows = nativeSpans([
+      root,
+      { ...chat, span_id: "a", usage: { total: 15 } },
+      {
+        ...chat,
+        span_id: "b",
+        attributes: attrs,
+        usage: { total: 792, cost: { total: "7.77" } },
+      },
+    ])
+    const {
+      requests: [body],
+    } = await captureAsk(rows)
+    assert.deepEqual(
+      body.rows.map((row) => [row.call_type, row.parent_ref, row.tokens]),
+      [
+        ["other", null, null],
+        ["model", 1, 15],
+        ["model", 1, 792],
+      ]
+    )
+    assert.equal(body.summary.tokens_count, 2)
+    assert.doesNotMatch(
+      JSON.stringify(body),
+      /7\.77|input_cache_read|usage_details/
+    )
+  }
+})
+
+test("native decisions distinguish a canonical zero from missing usage", () => {
+  const decision = {
+    trace_id: "trace",
+    name: "decision",
+    attributes: {
+      "agentic.decision.type": "tool_approval",
+      "agentic.decision.model": "judge",
+    },
+  }
+  const rows = nativeSpans([
+    { ...decision, span_id: "a", usage: { total: 0 } },
+    { ...decision, span_id: "b", usage: { total: null } },
+    {
+      ...decision,
+      span_id: "c",
+      attributes: { ...decision.attributes, "agentic.decision.type": "policy" },
+      usage: { total: 0 },
+    },
+  ])
+  assert.deepEqual(
+    rows.map((row) => [row.callType, row.tokens]),
+    [
+      ["model", 0],
+      ["unknown", null],
+      ["unknown", 0],
+    ]
+  )
+})
+
+test("native totals preserve zero and null and fall back only for absent fields", () => {
+  const rows = nativeSpans(
+    [{ total: 0 }, { total: null }, {}, undefined].map((usage, i) => ({
+      trace_id: "trace",
+      span_id: String(i),
+      name: "chat",
+      attributes: { "gen_ai.span.kind": "LLM", "gen_ai.usage.total_tokens": 9 },
+      usage,
+    }))
+  )
+  assert.deepEqual(
+    rows.map((row) => row.tokens),
+    [0, null, 9, 9]
+  )
+})
+
+test("Ask marks unresolved Langfuse parents only for standalone token questions", async () => {
+  const root = {
+    id: "root-id",
+    type: "GENERATION",
+    parentObservationId: null,
+    startTime: "2026-01-01T00:00:00Z",
+    usage: { total: 15 },
+  } as LangfuseObservation
+  const rows = langfuseSpans([
+    root,
+    { ...root, id: "orphan-id", parentMissing: true },
+  ])
+  const { askModel, args, first, requests } = await captureAsk(rows)
   await askModel({ ...args, answers: [first] })
   await askModel({ ...args, excerpts: { input: "selected" } })
   const [standalone, history, excerpt] = requests

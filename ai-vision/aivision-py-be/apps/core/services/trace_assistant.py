@@ -109,14 +109,31 @@ list. 缺少技能或媒体标记的行不能证明其存在。每条引用只�
 
 _TOKEN_RULE = """
 Use token_evidence for aggregates only. For a call or subset use its rows.
-If subtotal_status is available, mark recorded model usage good, even
-for zero or partial coverage. Give reported_model_tokens (models only)
-and reported_model_calls out of model_calls. Explain missing reports
-separately. For trace-wide questions also give measured_rows out of
-total_rows and say actual consumption is unknown even with full model
-coverage. Mark bad for actual trace consumption or unavailable sums.
-Never sum for overlap (a parent may include child usage) or missing_parent
-(a broken link may hide overlap). Explain the risk without field names."""
+When subtotal_status is available, reported_model_tokens is a supported
+recorded subtotal (good), even for zero or partial coverage. Actual trace
+consumption is unknown (bad) even when all identified model calls reported.
+For trace-wide answers include both reported_model_calls of model_calls
+and measured_rows of total_rows, even when naming calls. Omit field names.
+Mark unavailable sums bad. Never add reports for overlap or missing_parent:
+a parent may include child usage, even if a broken link hides the overlap.
+Explain this risk separately from missing measurements.
+
+Illustrative pairs only. Use the current snapshot's values and citations.
+Q: 这条 Trace 记录了多少 Token？
+verdict: good
+reason: 已记录 8 Token。3 次模型调用中有 2 次上报，已加载的 6 条记录中有 2 条记录了用量。实际总消耗未知。
+Q: 这条 Trace 实际消耗了多少 Token？
+verdict: bad
+reason: 实际总消耗未知。3 次模型调用中仅 2 次上报，共 8 Token。已加载的 6 条记录中有 2 条记录了用量。
+
+Q: How many tokens were recorded in this trace?
+verdict: good
+reason: 0 tokens were recorded. 1 of 3 model calls reported usage and 1 of
+4 loaded records had a measurement. Actual consumption is unknown.
+Q: How many tokens did this trace actually consume?
+verdict: bad
+reason: Actual consumption is unknown. Only 1 of 3 model calls reported
+usage (0 tokens). 1 of 4 loaded records had a measurement."""
 
 
 def _last_citations(snapshot):

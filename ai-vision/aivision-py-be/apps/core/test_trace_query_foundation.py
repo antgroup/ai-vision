@@ -647,6 +647,24 @@ class TraceQueryFoundationTests(SimpleTestCase):
                 self.assertIsNone(orphan["parentObservationId"])
                 self.assertIs(orphan["parentMissing"], True)
 
+    def test_metadata_child_link_survives_an_unresolved_own_path(self):
+        parent = {"id": "A", "metadata": {"attributes": {"__meta__.spanId": "0.2"}}}
+        link = {"_internal.span_link.role": "child", "_internal.sofa.span_id": "0.2"}
+        path = {"__meta__.spanId": "1.2.3"}
+        for attrs, expected_parent, missing in (
+            (link, "A", False),
+            ({**link, **path}, None, True),
+            (path, None, False),
+            ({**link, **path, "_internal.sofa.span_id": " "}, None, False),
+        ):
+            with self.subTest(attrs=attrs):
+                child = {"id": "B", "metadata": {"attributes": attrs}}
+                _, normalized = normalize_observation_tree_links(
+                    [parent, child], mark_missing_parents=True
+                )
+                self.assertEqual(normalized["parentObservationId"], expected_parent)
+                self.assertIs(normalized.get("parentMissing", False), missing)
+
     def test_normalize_trace_detail_tree_links_ignores_missing_observation_list(self):
         trace_detail = {"id": "trace-1", "observations": "not-a-list"}
 

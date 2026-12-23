@@ -472,18 +472,19 @@ references. Names and questions can still contain sensitive text.
 
 When an explicit parent reference cannot be resolved, the internal Langfuse
 detail view sets `parentMissing: true` alongside `parentObservationId: null`.
-This includes an explicit span link when recovery via the span's own path
-fails. The path alone does not establish a missing parent. Roots and
-successfully relinked calls have no marker. Shared traces and public
-LangGraph responses keep their existing shape.
+This includes an explicit child link in metadata or a top-level span link
+when recovery via the span's own path fails. The path alone does not
+establish a missing parent. Roots and successfully relinked calls have no
+marker. Shared traces and public LangGraph responses keep their existing shape.
 
 For either data source, the client sends `parent_missing: true` alongside
 `parent_ref: null` for unresolved parents. It does so only for standalone
 token questions with all loaded spans, integer measurements and at least two
 reporting model calls. Requests with history or excerpts omit the marker.
-Django removes it before building the model input. Upgrade the backend first.
-Older servers reject unknown row fields and older clients cannot distinguish
-a missing parent from a root.
+Django removes it before building the model input. Upgrade the backend first
+because older servers reject unknown row fields. After upgrading the frontend,
+refresh any open Trace detail tabs before asking about token totals. An older
+client can still present a missing parent as a root and double-count usage.
 
 For unmasked detail with `telemetry.trace.read_sensitive`, users can
 [preview and select](../../vfe/src/components/traces/assistant/TraceExcerpts.tsx)
@@ -499,6 +500,10 @@ samples can include a skill and media index. For session follow-ups, it links
 only consecutive turn numbers actually present. For a follow-up on a single
 trace or call, it resolves a unique prior citation against the current rows.
 These fields are server-derived. The client cannot submit its own indexes.
+
+For native Trace detail, the assistant reads each span's canonical
+`usage.total`. Zero is reported usage and null means unknown. Only spans
+without that field fall back to measurements from their attributes.
 
 For a Trace detail question mentioning tokens, Django derives `token_evidence`
 when all loaded spans are present and at least one model call is identified.

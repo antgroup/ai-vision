@@ -242,17 +242,23 @@ class TraceAssistantTests(TestCase):
         self.assertNotIn("{{trace_id}}", prompt)
 
     def test_reported_model_subtotal_is_independent_of_the_question(self):
-        calls = [("other", None, None)] + [
-            ("model", 1, tokens) for tokens in (None, 15, None, None, None)
-        ]
-        recorded, _ = self.token_trial(calls)
-        actual, _ = self.token_trial(calls, question="实际一共消耗了多少 Token？")
-        evidence = recorded["token_evidence"]
-        self.assertEqual(actual["token_evidence"], evidence)
-        self.assertEqual(evidence["model_calls"], 5)
-        self.assertEqual(evidence["reported_model_calls"], 1)
-        self.assertEqual(evidence["missing_model_calls"], 4)
-        self.assertEqual(evidence["reported_model_tokens"], 15)
+        for totals in ((15, None, None, None, None), (0, None)):
+            with self.subTest(totals=totals):
+                calls = [("model", None, tokens) for tokens in totals]
+                recorded, prompt = self.token_trial(calls)
+                actual, _ = self.token_trial(
+                    calls, question="实际一共消耗了多少 Token？"
+                )
+                evidence = recorded["token_evidence"]
+                self.assertEqual(actual["token_evidence"], evidence)
+                self.assertEqual(evidence["model_calls"], len(totals))
+                self.assertEqual(evidence["reported_model_calls"], 1)
+                self.assertEqual(evidence["missing_model_calls"], len(totals) - 1)
+                self.assertEqual(evidence["reported_model_tokens"], totals[0])
+                self.assertEqual(evidence["subtotal_status"], "available")
+                self.assertIn("verdict: good", prompt)
+                self.assertIn("verdict: bad", prompt)
+                self.assertIn("0 tokens", prompt)
 
     def test_other_reporters_only_contribute_to_loaded_row_coverage(self):
         calls = [
