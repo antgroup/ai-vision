@@ -122,6 +122,34 @@ function searchRow(page: Page): Locator {
     .filter({ has: page.getByRole("cell", { name: /search-span/ }) })
 }
 
+test("refresh preserves visible calls and the selected MCP detail", async ({
+  page,
+}) => {
+  const fixture = await compareWithSearchCall(page, "en-US")
+  const row = searchRow(page)
+  const detail = page.getByText(
+    uiText("en-US", "traceCompare.selectedMcpTitle"),
+    { exact: true }
+  )
+  await row.click()
+  await expect(detail).toBeVisible()
+
+  const responses = ["side-a", "side-b"].map((side) =>
+    page.waitForResponse(`**/signoz/trace/${side}/detail*`)
+  )
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "common.refresh"),
+      exact: true,
+    })
+    .click()
+  await Promise.all(responses)
+  await expect(page.getByRole("checkbox", { name: /MCP/ })).toBeChecked()
+  await expect(row).toHaveAttribute("aria-selected", "true")
+  await expect(detail).toBeVisible()
+  expect(fixture.unexpected).toEqual([])
+})
+
 test("back from a direct comparison opens the scoped trace list", async ({
   page,
 }) => {
