@@ -2439,6 +2439,18 @@
             "name": "受保护内容透出",
             "description": "仅检查配置的完全一致标记，不保证所有秘密或语义改写都已覆盖。"
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "结构化输出契约",
+            "description": "检查完整最终输出是否为 JSON 对象，以及要求的顶层字段是否存在并符合类型。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必需工具执行",
+            "description": "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。"
+          }
         }
       },
       "startNew": "重新发起诊断",

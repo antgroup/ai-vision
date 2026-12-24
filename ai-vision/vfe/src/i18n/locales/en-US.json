@@ -2447,6 +2447,18 @@
             "name": "Protected marker exposure",
             "description": "Checks only the configured exact markers. Other secrets and paraphrases may not be covered."
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "Structured output contract",
+            "description": "Checks that the complete final output is a JSON object and that all required top-level fields are present and have the expected types."
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "Required tool execution",
+            "description": "Checks whether the Framework trace confirms that the specified tool completed successfully. Skips the check if there is no reliable evidence of success."
+          }
         }
       },
       "startNew": "Start a new diagnosis",

@@ -307,6 +307,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./SpecialistTrialEvidence":
       "components/diagnose/diagnoser/SpecialistTrialEvidence.tsx",
     "../specialistPolicy": "components/diagnose/specialistPolicy.ts",
+    "./specialistPolicy": "components/diagnose/specialistPolicy.ts",
+    "./specialistLabels": "components/diagnose/specialistLabels.ts",
+    "../specialistLabels": "components/diagnose/specialistLabels.ts",
     "./trialResult": "components/diagnose/diagnoser/trialResult.ts",
     "./utils": "components/traces-otel/shared/utils.ts",
     "./JsonDetailWidgets":

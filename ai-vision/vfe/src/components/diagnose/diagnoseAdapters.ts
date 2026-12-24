@@ -15,6 +15,7 @@ import type {
   ModelConnection,
 } from "./types"
 import { isUserSharedSpace } from "./resourceScopes"
+import { specialistLabels } from "./specialistLabels"
 import { builtinRuleSource } from "./builtinDiagnoserPolicy"
 import { coreDiagnoserLabels, savedCoreVariant } from "./diagnosisRunLabels"
 
@@ -188,7 +189,8 @@ export function toDiagnoser(
 ): Diagnoser {
   const modelConnectionUuid = extractModelConnectionUuid(dto.spec)
   const core = savedCoreVariant(dto)
-  const coreLabels = t && core ? coreDiagnoserLabels(core, dto, t) : null
+  const catalogLabels =
+    t && (core ? coreDiagnoserLabels(core, dto, t) : specialistLabels(dto, t))
   const builtinExecutor =
     dto.type === "builtin" &&
     dto.mode === "rule" &&
@@ -220,8 +222,9 @@ export function toDiagnoser(
   return {
     uuid: dto.uuid,
     spaceUuid: dto.space_uuid,
-    name: coreLabels?.name ?? name,
-    description: coreLabels?.description ?? description,
+    name: catalogLabels?.name ?? name,
+    originalName: dto.name,
+    description: catalogLabels?.description ?? description,
     type: dto.type,
     engine: dto.mode,
     ...directoryCategory(dto.spec),
@@ -241,12 +244,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
-/** Localize versioned built-in rule display metadata without changing the saved spec. */
+/** Localize display metadata without changing the saved spec. */
 export function toDiagnoserDetailSpec(
   dto: DiagnoserDTO,
   t: TFunction
 ): Record<string, unknown> {
   const spec = dto.spec
+  const specialist = specialistLabels(dto, t)
+  if (specialist && Array.isArray(spec.metrics)) {
+    // The catalog repeats its description on the declared metric.
+    return {
+      ...spec,
+      metrics: spec.metrics.map((metric) =>
+        isRecord(metric) &&
+        metric.name === spec.builtin_key &&
+        metric.desc === dto.description
+          ? { ...metric, desc: specialist.description }
+          : metric
+      ),
+    }
+  }
   const builtinDetailSuffix =
     dto.version === "3.0.0" ? "V3" : dto.version === "v2" ? "" : null
   if (
