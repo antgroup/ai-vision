@@ -246,6 +246,9 @@ groups:
       - ref: gen_ai.tool.definitions
         requirement_level: opt_in
       - ref: aivision.billing.mode
+      - ref: aivision.billing.usage
+      - ref: aivision.billing.dimensions
+      - ref: aivision.billing.cost
       - ref: aivision.billing.estimate_list_price
 
   - id: span.gen_ai.embeddings
@@ -289,6 +292,9 @@ groups:
       - ref: gen_ai.provider.name
         requirement_level: opt_in
       - ref: aivision.billing.mode
+      - ref: aivision.billing.usage
+      - ref: aivision.billing.dimensions
+      - ref: aivision.billing.cost
       - ref: aivision.billing.estimate_list_price
 
   - id: span.gen_ai.retrieval

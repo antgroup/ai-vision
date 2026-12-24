@@ -146,6 +146,17 @@ _PROVIDER_BY_MODEL_PREFIX = (
 
 _PROVIDER_FALLBACK = None
 
+_BILLING_OBJECTS = {
+    "langfuse.observation.metadata.aivisionBillingUsage": "aivision.billing.usage",
+    "langfuse.observation.metadata.aivisionBillingDimensions": "aivision.billing.dimensions",
+    "langfuse.observation.metadata.aivisionBillingCost": "aivision.billing.cost",
+}
+_BILLING_FIELDS = {
+    "langfuse.observation.metadata.aivisionBillingMode": "aivision.billing.mode",
+    "langfuse.observation.metadata.aivisionBillingProvider": "gen_ai.provider.name",
+    **_BILLING_OBJECTS,
+}
+
 
 def _json_response(message, status):
     return HttpResponse(
@@ -662,30 +673,33 @@ def _infer_provider(model: str | None) -> str | None:
 
 
 def _normalize_billing_metadata(attributes):
-    """Promote explicit connection metadata on this model call."""
-    fields = {
-        "langfuse.observation.metadata.aivisionBillingMode": "aivision.billing.mode",
-        "langfuse.observation.metadata.aivisionBillingProvider": "gen_ai.provider.name",
-    }
-    values = {key: _string_attribute(attributes, key) for key in fields}
+    """Promote explicit observation metadata on this model call."""
+    values = {key: _string_attribute(attributes, key) for key in _BILLING_FIELDS}
     if all(value is None for value in values.values()):
         return
     decode = langfuse_metadata_is_json(_attribute_values(attributes)) is True
-    for key, target in fields.items():
+    for key, target in _BILLING_FIELDS.items():
         value = values[key]
         if value is None:
             continue
-        if decode:
-            # These fields accept only JSON strings. Skip other JSON types
-            # before decoding so nested metadata cannot reject the OTLP batch.
-            if not value.lstrip().startswith('"'):
-                continue
+        is_object = key in _BILLING_OBJECTS
+        if decode and value.lstrip().startswith('"'):
             try:
-                value = json.loads(value)
+                decoded = json.loads(value)
+                decoded.encode("utf-8")  # Protobuf strings cannot contain lone surrogates.
+                value = decoded
             except ValueError:
-                continue
-        if isinstance(value, str) and 0 < len(value) <= 128 and not any(ord(c) < 32 for c in value):
-            _set_missing_attribute(attributes, target, source=key, string_value=value)
+                if not is_object:
+                    continue
+        elif decode and not is_object:
+            continue
+        # Leave object text intact for the tariff validator, including malformed
+        # settled costs that must prevent fallback to a legacy price or estimate.
+        if not is_object and (
+            not 0 < len(value) <= 128 or any(ord(c) < 32 for c in value)
+        ):
+            continue
+        _set_missing_attribute(attributes, target, source=key, string_value=value)
 
 
 def _relay_json_object(raw):
@@ -814,16 +828,18 @@ def _normalize_langfuse_span(span, *, hermes_relay=False):
             source=_TYPE_ATTRIBUTE if obs_type else _OI_SPAN_KIND,
             string_value="embeddings" if is_embedding else "chat",
         )
-        provider = _infer_provider(
-            _string_attribute(span.attributes, "gen_ai.request.model")
-        )
-        if provider:
-            _set_missing_attribute(
-                span.attributes,
-                "gen_ai.provider.name",
-                source="model_prefix_inference",
-                string_value=provider,
+        # A model family cannot identify the supplier of a metered call.
+        if not any(item.key in _BILLING_OBJECTS.values() for item in span.attributes):
+            provider = _infer_provider(
+                _string_attribute(span.attributes, "gen_ai.request.model")
             )
+            if provider:
+                _set_missing_attribute(
+                    span.attributes,
+                    "gen_ai.provider.name",
+                    source="model_prefix_inference",
+                    string_value=provider,
+                )
 
     if not is_embedding:
         for source, target in (

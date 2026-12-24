@@ -5574,6 +5574,12 @@
   "modelSpan": {
     "chat": "モデル対話",
     "embedding": "埋め込み生成",
+    "imageGeneration": "画像生成",
+    "videoGeneration": "動画生成",
+    "audioGeneration": "音声生成",
+    "speechSynthesis": "音声合成",
+    "speechRecognition": "音声認識",
+    "modelRequest": "モデル呼び出し",
     "originalName": "元の名前：{{name}}"
   },
   "traceUserInput": {
@@ -6207,6 +6213,38 @@
     "refresh": "費用分析を更新"
   },
   "modelPricing": {
+    "import": {
+      "title": "価格ルールをインポート",
+      "description": "JSON または YAML のルール（最大500件）を保存前に検証できます。このスペースに適用開始日時付きの新しいルールを作成します。",
+      "format": "ドキュメント形式",
+      "document": "ルールドキュメント",
+      "file": "JSON または YAML をアップロード",
+      "fileLimit": "ドキュメントが1 MiBを超えています。",
+      "example": "例を読み込む",
+      "validated": "{{count}} 件のルールを検証済み",
+      "preview": "検証とプレビュー",
+      "commit": "ルールをインポート",
+      "error": "価格ルールをインポートできませんでした。"
+    },
+    "tariff": {
+      "discount": "決済倍率 {{value}}",
+      "conversion": "通貨1単位あたりのUSD：{{value}}",
+      "overrides": "{{count}} 件の条件付き料金",
+      "nativeAmount": "元の通貨の費用：{{currency}} {{value}}",
+      "meters": {
+        "input": "入力トークン",
+        "output": "出力トークン",
+        "cacheReadInput": "キャッシュ読み取りトークン",
+        "cacheWriteInput": "キャッシュ書き込みトークン",
+        "reasoning": "推論トークン",
+        "images": "画像枚数",
+        "videoSeconds": "動画の秒数",
+        "audioSeconds": "音声の秒数",
+        "characters": "文字数",
+        "requests": "リクエスト数",
+        "embeddingTokens": "埋め込みトークン"
+      }
+    },
     "observability": {
       "recordedCost": "連携元の費用",
       "sourceCostsHint": "連携元から提供された金額です。"
@@ -6416,10 +6454,13 @@
           "reference": "選択した参考単価"
         },
         "reasons": {
+          "tariff_condition_missing": "料金ルールに必要な使用量や仕様が呼び出しで報告されているか確認してください。",
+          "invalid_metered_usage": "報告された使用量の形式、計測項目名、数値を確認してください。使用量には 0 以上の数値が必要です。",
+          "invalid_reported_cost": "報告された費用を確認できません。金額、通貨、為替レートを確認してください。",
           "officialPrice": "このモデルの公式料金がないため、推計できません。",
           "publisherExchangeRate": "提供元の料金が別の通貨で表示されています。費用の推計には為替レートが必要です。",
-          "price": "適用できるトークン単価が不足しているため、全額を推計できません。",
-          "usage": "使用量の情報が不完全なため、推計できません。",
+          "price": "適用できる単価が不足しているため、全額を推計できません。",
+          "usage": "使用量の一部が報告されていないため、総費用を推計できません。",
           "identity": "プロバイダーまたはモデルの情報がなく、単価を照合できません。",
           "time": "呼び出し日時がなく、適用する単価を特定できません。",
           "rules": "単価ルールが無効か競合しています。料金ルールを確認してください。",
@@ -6451,11 +6492,14 @@
       "publisher_exchange_rate_unavailable": "提供元の料金を換算する為替レートがありません",
       "price_not_configured": "一致する料金が未設定",
       "pricing_time_missing": "呼び出し日時が不明",
+      "tariff_condition_missing": "条件付き料金に必要な使用量または仕様が不足",
+      "invalid_metered_usage": "使用量データが無効または未対応",
+      "invalid_reported_cost": "報告された費用または通貨換算が無効",
       "price_not_effective": "該当日時に有効なルールなし",
       "usage_missing": "使用量の報告が不完全",
       "unsupported_pricing": "非対応の料金条件",
       "overlapping_usage_buckets": "トークン区分が重複",
-      "price_bucket_missing": "トークン区分の料金が不足",
+      "price_bucket_missing": "課金単位に対応する単価が不足",
       "unsupported_currency": "非対応の通貨",
       "cost_missing": "コスト情報が不足",
       "ambiguous_nested_generations": "ネストした呼び出しの帰属が不明",

@@ -673,6 +673,25 @@ test("model presentation normalizes only complete SDK names and respects explici
   const { getModelSpanPresentation: present } = load<
     typeof import("../src/components/traces/shared/modelSpanPresentation.ts")
   >("components/traces/shared/modelSpanPresentation.ts", new Map())
+  for (const [operation, label] of Object.entries({
+    image_generation: "imageGeneration",
+    video_generation: "videoGeneration",
+    audio_generation: "audioGeneration",
+    speech_synthesis: "speechSynthesis",
+    speech_recognition: "speechRecognition",
+    model_request: "modelRequest",
+  })) {
+    const attributes = {
+      "gen_ai.operation.name": operation,
+      "gen_ai.request.model": "studio-1",
+    }
+    assert.deepEqual(present({ name: `${operation} studio-1`, attributes }), {
+      operation: label,
+      model: "studio-1",
+      labelKey: `modelSpan.${label}`,
+    })
+    assert.equal(present({ name: "Custom step", attributes }).labelKey, null)
+  }
   for (const operation of [
     "embed",
     "embedding",

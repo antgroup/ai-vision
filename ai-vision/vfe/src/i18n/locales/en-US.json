@@ -5574,6 +5574,12 @@
   "modelSpan": {
     "chat": "Model chat",
     "embedding": "Generate embeddings",
+    "imageGeneration": "Generate images",
+    "videoGeneration": "Generate video",
+    "audioGeneration": "Generate audio",
+    "speechSynthesis": "Synthesize speech",
+    "speechRecognition": "Recognize speech",
+    "modelRequest": "Model request",
     "originalName": "Original name: {{name}}"
   },
   "traceUserInput": {
@@ -6207,6 +6213,38 @@
     "refresh": "Refresh cost analysis"
   },
   "modelPricing": {
+    "import": {
+      "title": "Import price rules",
+      "description": "Preview a JSON or YAML document with up to 500 rules before saving. Import creates new effective-dated rules in this Space.",
+      "format": "Document format",
+      "document": "Rule document",
+      "file": "Upload JSON or YAML",
+      "fileLimit": "The document exceeds 1 MiB.",
+      "example": "Load example",
+      "validated": "Validated rules: {{count}}",
+      "preview": "Validate and preview",
+      "commit": "Import rules",
+      "error": "Could not import price rules."
+    },
+    "tariff": {
+      "discount": "Settlement multiplier {{value}}",
+      "conversion": "USD per currency unit: {{value}}",
+      "overrides": "Conditional overrides: {{count}}",
+      "nativeAmount": "Original amount: {{currency}} {{value}}",
+      "meters": {
+        "input": "Input tokens",
+        "output": "Output tokens",
+        "cacheReadInput": "Cache read tokens",
+        "cacheWriteInput": "Cache write tokens",
+        "reasoning": "Reasoning tokens",
+        "images": "Images",
+        "videoSeconds": "Video seconds",
+        "audioSeconds": "Audio seconds",
+        "characters": "Characters",
+        "requests": "Requests",
+        "embeddingTokens": "Embedding tokens"
+      }
+    },
     "observability": {
       "recordedCost": "Recorded cost",
       "sourceCostsHint": "This amount comes from your integration."
@@ -6416,10 +6454,13 @@
           "reference": "Selected reference prices"
         },
         "reasons": {
+          "tariff_condition_missing": "Check that the call reports the usage and dimensions required by the pricing rule.",
+          "invalid_metered_usage": "Check the reported usage format, meter names and quantities. Each quantity must be a non-negative number.",
+          "invalid_reported_cost": "The reported cost could not be verified. Check the amount, currency and exchange rate.",
           "officialPrice": "No official rate is available for this model, so the estimate is unavailable.",
           "publisherExchangeRate": "The publisher lists a price in another currency. An exchange rate is needed to estimate the cost.",
-          "price": "A token rate is missing, so the full amount cannot be estimated.",
-          "usage": "Complete usage is missing, so an estimate is unavailable.",
+          "price": "A rate is missing, so the full amount cannot be estimated.",
+          "usage": "Some usage is missing, so the full cost cannot be estimated.",
           "identity": "Provider or model information is missing, so a price cannot be matched.",
           "time": "The call time is missing, so the applicable price is unknown.",
           "rules": "Price rules are invalid or conflicting. Review the price rules.",
@@ -6451,11 +6492,14 @@
       "publisher_exchange_rate_unavailable": "Exchange rate for publisher pricing unavailable",
       "price_not_configured": "No matching price configured",
       "pricing_time_missing": "Call timestamp unknown",
+      "tariff_condition_missing": "Missing usage or dimensions for conditional pricing",
+      "invalid_metered_usage": "Invalid or unsupported usage data",
+      "invalid_reported_cost": "Invalid reported cost or currency conversion",
       "price_not_effective": "No effective rule at this time",
       "usage_missing": "Usage not fully reported",
       "unsupported_pricing": "Unsupported pricing conditions",
       "overlapping_usage_buckets": "Token buckets overlap",
-      "price_bucket_missing": "Missing token bucket rate",
+      "price_bucket_missing": "Missing rate for a billing unit",
       "unsupported_currency": "Unsupported currency",
       "cost_missing": "Cost evidence missing",
       "ambiguous_nested_generations": "Ambiguous nested calls",

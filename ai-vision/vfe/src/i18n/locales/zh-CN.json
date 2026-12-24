@@ -5561,6 +5561,12 @@
   "modelSpan": {
     "chat": "模型对话",
     "embedding": "向量化",
+    "imageGeneration": "图像生成",
+    "videoGeneration": "视频生成",
+    "audioGeneration": "音频生成",
+    "speechSynthesis": "语音合成",
+    "speechRecognition": "语音识别",
+    "modelRequest": "模型调用",
     "originalName": "原始名称：{{name}}"
   },
   "traceUserInput": {
@@ -6194,6 +6200,38 @@
     "refresh": "刷新费用分析"
   },
   "modelPricing": {
+    "import": {
+      "title": "导入价格规则",
+      "description": "支持 JSON 或 YAML，最多 500 条规则，保存前可先校验预览。导入会在当前空间创建有明确生效时间的新规则。",
+      "format": "文档格式",
+      "document": "规则文档",
+      "file": "上传 JSON 或 YAML",
+      "fileLimit": "文档不能超过 1 MiB。",
+      "example": "加载示例",
+      "validated": "已校验 {{count}} 条规则",
+      "preview": "校验并预览",
+      "commit": "导入规则",
+      "error": "价格规则导入失败。"
+    },
+    "tariff": {
+      "discount": "结算折扣系数 {{value}}",
+      "conversion": "每单位原币折合美元：{{value}}",
+      "overrides": "{{count}} 条条件定价",
+      "nativeAmount": "原币费用：{{currency}} {{value}}",
+      "meters": {
+        "input": "输入 Token",
+        "output": "输出 Token",
+        "cacheReadInput": "缓存读取 Token",
+        "cacheWriteInput": "缓存写入 Token",
+        "reasoning": "推理 Token",
+        "images": "图片张数",
+        "videoSeconds": "视频秒数",
+        "audioSeconds": "音频秒数",
+        "characters": "字符数",
+        "requests": "请求次数",
+        "embeddingTokens": "Embedding Token"
+      }
+    },
     "observability": {
       "recordedCost": "已记录费用",
       "sourceCostsHint": "金额由数据接入方提供。"
@@ -6403,10 +6441,13 @@
           "reference": "所选参考价"
         },
         "reasons": {
+          "tariff_condition_missing": "请检查调用是否上报了价格规则所需的用量和规格。",
+          "invalid_metered_usage": "请检查上报的用量格式、计量项名称和数值。用量必须是非负数。",
+          "invalid_reported_cost": "无法确认上报费用，请检查金额、币种和汇率。",
           "officialPrice": "暂无可用的模型官方价，无法估算。",
           "publisherExchangeRate": "厂商以其他币种报价，缺少换算汇率，暂时无法估算。",
-          "price": "缺少适用的 Token 单价，无法计算完整费用。",
-          "usage": "缺少完整用量，暂时无法估算。",
+          "price": "缺少适用的单价，无法计算完整费用。",
+          "usage": "部分用量未上报，无法估算总费用。",
           "identity": "缺少供应商或模型信息，无法匹配单价。",
           "time": "调用时间缺失，无法确定应使用的单价。",
           "rules": "单价规则无效或存在冲突，请检查价格规则。",
@@ -6438,11 +6479,14 @@
       "publisher_exchange_rate_unavailable": "缺少厂商报价的换算汇率",
       "price_not_configured": "未配置匹配价格",
       "pricing_time_missing": "调用时间未知",
+      "tariff_condition_missing": "缺少条件定价所需的用量或规格",
+      "invalid_metered_usage": "上报的用量数据无效或不受支持",
+      "invalid_reported_cost": "上报费用或币种换算无效",
       "price_not_effective": "该时间没有生效的规则",
       "usage_missing": "用量未完整上报",
       "unsupported_pricing": "包含不支持的计费条件",
       "overlapping_usage_buckets": "Token 分类存在重叠",
-      "price_bucket_missing": "缺少对应 Token 价格",
+      "price_bucket_missing": "缺少对应计费单位的单价",
       "unsupported_currency": "不支持的币种",
       "cost_missing": "成本依据缺失",
       "ambiguous_nested_generations": "嵌套调用归属不明确",

@@ -80,6 +80,17 @@
 | `gen_ai.system_instructions` | any | 系统指令（⚠️ 敏感信息） |
 | `gen_ai.tool.definitions` | any | 工具定义列表 |
 
+### 计费信息
+
+推理和嵌入调用可在实际计费的 Span 上记录以下可选属性。确认按量付费时，显式设置 `aivision.billing.mode=pay_as_you_go`。仅上报已知用量，保留实测的零值。文本和缓存 Token 继续使用 `gen_ai.usage.*`。
+
+| Span 属性 | Langfuse observation metadata | 字符串内容 | 示例 |
+|---|---|---|---|
+| `aivision.billing.mode` | `aivisionBillingMode` | 已知的计费模式 | `pay_as_you_go` 或 `subscription` |
+| `aivision.billing.usage` | `aivisionBillingUsage` | 计费用量 JSON 对象 | `{"images":2}` |
+| `aivision.billing.dimensions` | `aivisionBillingDimensions` | 定价条件 JSON 对象 | `{"resolution":"2048x2048"}` |
+| `aivision.billing.cost` | `aivisionBillingCost` | 最终结算金额 JSON 对象，非美元需提供美元换算率 | `{"currency":"CNY","total":"3.20","usdPerCurrencyUnit":"0.125"}` |
+
 ### Span 创建时应提供的采样决策属性
 
 - `gen_ai.operation.name`
@@ -299,6 +310,12 @@ Inference Span (chat qwen-max)
 | `embeddings` | 嵌入操作 |
 | `execute_tool` | 执行工具 |
 | `generate_content` | 多模态内容生成 |
+| `image_generation` | 图像生成 |
+| `video_generation` | 视频生成 |
+| `audio_generation` | 音频生成 |
+| `speech_synthesis` | 语音合成 |
+| `speech_recognition` | 语音识别 |
+| `model_request` | 无更具体操作名的模型请求 |
 | `invoke_agent` | 调用 GenAI Agent |
 | `retrieval` | 检索操作 |
 | `text_completion` | 文本补全操作（Legacy） |

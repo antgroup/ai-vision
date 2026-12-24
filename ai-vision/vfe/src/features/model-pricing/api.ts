@@ -61,6 +61,21 @@ export async function createPricingRule(
     await api.post<Envelope<PricingRule>>(`${base(spaceId)}/rules`, input)
   ).data
 }
+export async function importPricingRules(
+  spaceId: string,
+  input: {
+    format: "json" | "yaml"
+    document: string
+    preview: boolean
+    catalogSnapshot?: string
+  }
+) {
+  return throwOnApiError(
+    await api.post<
+      Envelope<{ count: number; preview: boolean; rules: PricingRule[] }>
+    >(`${base(spaceId)}/rules/import`, input)
+  ).data
+}
 export async function deletePricingRule(spaceId: string, uuid: string) {
   throwOnApiError(
     await api.delete<Envelope<unknown>>(

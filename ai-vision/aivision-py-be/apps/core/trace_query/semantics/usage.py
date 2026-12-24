@@ -15,9 +15,11 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
+from apps.core.services.tariffs import TariffError, calculate_tariff, parse_metered_usage, reported_cost
 from apps.core.services.official_model_pricing import OfficialModelPriceIndex, PUBLISHER_PRICE_SOURCES
 
 FIELDS = ("input", "output", "total", "cacheReadInput", "cacheWriteInput", "reasoning")
+BILLING_OBJECTS = ("aivision.billing.cost", "aivision.billing.usage", "aivision.billing.dimensions")
 STANDARD = {
     "input": ("gen_ai.usage.input_tokens",),
     "output": ("gen_ai.usage.output_tokens",),
@@ -161,7 +163,7 @@ def _object(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return {}
     return dict(value) if isinstance(value, Mapping) else {}
 
@@ -229,13 +231,17 @@ def pricing_identity(value: Any) -> str | None:
     return value if value and value.casefold() != "unknown" else None
 
 
+def _reported_evidence(cost):
+    fields = ("input", "output", "total", "currency", "source", "details", "nativeCurrency", "nativeTotal")
+    return {key: cost[key] for key in fields if key in cost}
+
+
 def _unattributed_cost(attrs, usage, *, model, provider, observed_at):
     result = _pay_as_you_go_cost({}, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
     reported = _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    result["reason"] = "invalid_reported_cost" if reported["reason"] == "invalid_reported_cost" else "cost_missing"
     if any(reported.get(key) is not None for key in ("input", "output", "total")):
-        result["reportedCost"] = {key: reported.get(key) for key in ("input", "output", "total", "currency", "source")}
-        if reported.get("details"):
-            result["reportedCost"]["details"] = reported["details"]
+        result["reportedCost"] = _reported_evidence(reported)
     return result
 
 
@@ -296,7 +302,6 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at, require_billing
             error = None
     result = _unattributed_cost(attrs, usage, model=model, provider=provider, observed_at=observed_at)
     if mode is None and marker is None and not error:
-        result["reason"] = "cost_missing"
         return result
     result.update(reason=error or "subscription_billing", billingMode=None if error else "subscription",
                   pricingSource="subscription" if not error else None,
@@ -358,6 +363,27 @@ def _official_base_estimate(usage, *, model, provider, prices, observed_at):
     return estimate
 
 
+def _record_estimate(result, amounts, *, reason):
+    """Only complete, reconciled estimates populate the call's cost fields."""
+    directions = {}
+    for direction, meters in (("input", ("input", "cacheReadInput", "cacheWriteInput")),
+                              ("output", ("output", "reasoning"))):
+        values = [amounts[key] for key in meters if key in amounts]
+        if values:
+            directions[direction] = _text(sum(values, Decimal(0)))
+        reported = result.get("reportedCost", {}).get(direction)
+        if reported is not None and reported != directions.get(direction):
+            reason = reason or "price_bucket_missing"
+    result["reason"] = reason
+    if amounts:
+        result.update(source="estimated", details={key: _text(value) for key, value in amounts.items()})
+        subtotal = _text(sum(amounts.values(), Decimal(0)))
+        if reason:
+            result["knownSubtotal"] = subtotal
+        else:
+            result.update(total=subtotal, **directions)
+
+
 def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     result = {
         "total": None,
@@ -374,6 +400,15 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         "catalogModel": None,
         "catalogSnapshot": None,
     }
+    if "aivision.billing.cost" in attrs:
+        try:
+            amount, currency, native = reported_cost(_object(attrs["aivision.billing.cost"]))
+        except TariffError:
+            result["reason"] = "invalid_reported_cost"
+            return result
+        result.update(total=_text(amount), source="reported", pricingSource="reported",
+                      nativeCurrency=currency, nativeTotal=_text(native))
+        return result
     raw = _object(attrs.get("langfuse.observation.cost_details"))
     if raw:
         result["details"] = {
@@ -512,6 +547,31 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     if price.get("unsupportedReason"):
         result["reason"] = str(price["unsupportedReason"])
         return result
+    # A single reported direction is evidence, not a component of a separate
+    # estimate. Only a matching estimate can account for that direction.
+    if ("tariff" in price or "aivision.billing.usage" in attrs) and (
+        result["input"] is not None or result["output"] is not None
+    ):
+        result.update(reportedCost=_reported_evidence(result), input=None, output=None)
+        result.pop("details", None)
+    try:
+        other = parse_metered_usage(attrs.get("aivision.billing.usage", {}))
+    except TariffError:
+        result["reason"] = "invalid_metered_usage"
+        return result
+    if "tariff" in price:
+        try:
+            amounts, currency, native, reason = calculate_tariff(
+                price["tariff"], usage, other, _object(attrs.get("aivision.billing.dimensions")), when,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            result["reason"] = ("overlapping_usage_buckets" if str(exc) == "overlapping_usage_buckets"
+                                else "invalid_price_configuration")
+            return result
+        _record_estimate(result, amounts, reason=reason)
+        if result["total"] is not None:
+            result.update(nativeCurrency=currency, nativeTotal=_text(native))
+        return result
     unit = _decimal(price.get("unitTokens"))
     if not unit or result["currency"] != "USD" or not price.get("version"):
         result["reason"] = "invalid_price_configuration"
@@ -520,7 +580,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result["reason"] = "usage_missing"
         return result
     # Remove measured optional buckets from inclusive totals even when unpriced.
-    unpriced_usage = False
+    unpriced_usage = any(other.values())
     parts = {"input": Decimal(usage["input"]), "output": Decimal(usage["output"])}
     for key, base in (("cacheReadInput", "input"), ("cacheWriteInput", "input"), ("reasoning", "output")):
         count = usage[key]
@@ -541,25 +601,9 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             result["reason"] = "price_bucket_missing"
             return result
         amounts[key] = value * rate / unit
-    subtotal = _text(sum(amounts.values(), Decimal(0)))
-    if unpriced_usage:
-        result["reason"] = "price_bucket_missing"
-        if any(parts.values()):
-            result.update(knownSubtotal=subtotal, source="estimated",
-                          details={key: _text(value) for key, value in amounts.items()})
-        return result
-
-    result.update(
-        total=subtotal,
-        input=_text(
-            sum(
-                (value for key, value in amounts.items() if key not in {"output", "reasoning"}), Decimal(0)
-            )
-        ),
-        output=_text(amounts["output"] + amounts.get("reasoning", Decimal(0))),
-        source="estimated",
-    )
-    result["details"] = {key: _text(value) for key, value in amounts.items()}
+    if unpriced_usage and not any(parts.values()):
+        amounts = {}
+    _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None)
     return result
 
 
@@ -663,6 +707,7 @@ def normalize_usage(
         or key
         in {
             "langfuse.observation.usage_details", "langfuse.observation.cost_details",
+            *BILLING_OBJECTS,
             "agentic.usage.input_tokens.missing", "agentic.usage.output_tokens.missing",
         }
     }
@@ -675,7 +720,11 @@ def normalize_usage(
         provider=provider or attrs.get("gen_ai.provider.name"),
         prices=prices,
         observed_at=observed_at,
-        require_billing_mode=require_billing_mode,
+        # A legacy outline can retain the SDK normalization receipt while
+        # omitting the billing object itself. Neither implies a payment mode.
+        require_billing_mode=require_billing_mode or any(
+            key in attrs or key in provenance for key in BILLING_OBJECTS
+        ),
     )
     return result
 

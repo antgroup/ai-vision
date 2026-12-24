@@ -119,6 +119,160 @@ class PricingApiTests(TestCase):
         self.base = f'/api/v1/spaces/{self.space.uuid}/model-pricing'
         self.body = {'provider': 'private-route', 'model': 'my-model', 'kind': 'manual', 'effectiveFrom': '2026-10-26T00:00:00Z', 'rates': {'input': '0', 'output': '2'}}
 
+    def test_tariff_import_preview_and_commit_are_space_scoped(self):
+        from apps.core.models import ModelPricingRule
+        tariff = {
+            'provider': 'image-supplier', 'model': 'image-model', 'kind': 'manual',
+            'effectiveFrom': '2026-10-26T00:00:00Z',
+            'tariff': {'discount': '0.8', 'rates': {'images': {'price': '1.25'}}},
+        }
+        data = {'document': json.dumps({
+            'supplierDefaults': {'image-supplier': {'currency': 'CNY', 'usdPerCurrencyUnit': '0.125', 'discount': '0.5'}},
+            'rules': [tariff, self.body]}), 'format': 'json', 'preview': True}
+        response = self.client.post(self.base + '/rules/import', data, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['count'], 2)
+        self.assertFalse(ModelPricingRule.objects.filter(space=self.space).exists())
+        self.client.force_authenticate(self.users[1])
+        self.assertEqual(self.client.post(self.base + '/rules/import', data, format='json').status_code, 403)
+        self.client.force_authenticate(self.users[3])
+        self.assertEqual(self.client.post(self.base + '/rules/import', data, format='json').status_code, 404)
+        self.client.force_authenticate(self.users[0])
+        response = self.client.post(self.base + '/rules/import', {**data, 'preview': False}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(ModelPricingRule.objects.filter(space=self.space).count(), 2)
+        self.assertFalse(ModelPricingRule.objects.filter(space=self.other).exists())
+        rules = self.client.get(self.base).data['data']['rules']
+        saved = next(rule for rule in rules if rule['provider'] == 'image-supplier')
+        self.assertEqual(saved['tariff']['currency'], 'CNY')
+        self.assertEqual(saved['tariff']['discount'], '0.8')
+        self.assertEqual(saved['tariff']['rates']['images'], {'price': '1.25', 'per': '1'})
+        self.assertIn('tariff', next(price for price in pricing.get_space_model_prices(self.space)
+                                    if price['provider'] == 'image-supplier'))
+
+    def test_supplier_conversion_is_bound_to_its_currency_even_with_overrides(self):
+        def preview(defaults, **fields):
+            rule = {key: value for key, value in self.body.items() if key != 'rates'}
+            rule['tariff'] = {'rates': {'images': {'price': '1'}}, **fields}
+            return self.client.post(self.base + '/rules/import', {
+                'format': 'json', 'preview': True,
+                'document': json.dumps({'supplierDefaults': defaults, 'rules': [rule]}),
+            }, format='json')
+
+        defaults = {'private-route': {'currency': 'CNY', 'usdPerCurrencyUnit': '0.125', 'discount': '0.8'}}
+        self.assertEqual(preview(defaults, currency='EUR').status_code, 400)
+        for fields, expected in (({}, '0.125'), ({'currency': 'USD'}, '1'),
+                                 ({'currency': 'EUR', 'usdPerCurrencyUnit': '1.2'}, '1.2')):
+            response = preview(defaults, **fields)
+            self.assertEqual(response.status_code, 200, response.data)
+            tariff = response.data['data']['rules'][0]['tariff']
+            self.assertEqual(tariff['usdPerCurrencyUnit'], expected)
+            self.assertEqual(tariff['discount'], '0.8')
+        for invalid in ({'discount': 0}, {'discount': 2}, {'currency': 'usd'}, {'currency': 'EUR'},
+                        {'usdPerCurrencyUnit': 1}, {'currency': 'USD', 'usdPerCurrencyUnit': 2}):
+            with self.subTest(unused=invalid):
+                self.assertEqual(preview({**defaults, 'unused': invalid}).status_code, 400)
+
+    def test_catalog_import_only_saves_reviewed_prices_for_the_whole_batch(self):
+        from apps.core.models import ModelPricingRule
+        old = pricing.store_catalog(catalog(1))
+        candidate = {**self.body, 'catalogProvider': 'openai', 'catalogModel': 'same'}
+        del candidate['rates']
+        rules = [self.body, {**candidate, 'provider': 'openai', 'kind': 'alias'},
+                 {**candidate, 'kind': 'reference'}]
+
+        def submit(preview, **extra):
+            return self.client.post(self.base + '/rules/import', {
+                'format': 'json', 'preview': preview, 'document': json.dumps({'rules': rules}), **extra,
+            }, format='json')
+
+        with patch.object(pricing, '_current_snapshot', wraps=pricing._current_snapshot) as read:
+            rows = submit(True).data['data']['rules'][1:]
+            self.assertEqual(read.call_count, 1)
+        self.assertEqual([row['rates']['input'] for row in rows], ['1', '1'])
+        self.assertEqual(rows[0]['catalogSnapshot'], old.snapshot_id)
+        new = pricing.store_catalog(catalog(7))
+        self.assertEqual(submit(False).status_code, 400)
+        self.assertEqual(submit(False, catalogSnapshot=rows[0]['catalogSnapshot']).status_code, 400)
+        rules[-1]['catalogSnapshot'] = old.snapshot_id
+        self.assertEqual(submit(False, catalogSnapshot=new.snapshot_id).status_code, 400)
+        self.assertFalse(ModelPricingRule.objects.filter(space=self.space).exists())
+        del rules[-1]['catalogSnapshot']
+        reviewed = submit(True).data['data']['rules'][1]['catalogSnapshot']
+        self.assertEqual(reviewed, new.snapshot_id)
+        self.assertEqual(submit(False, catalogSnapshot=reviewed).status_code, 200)
+        saved = ModelPricingRule.objects.filter(space=self.space, catalog_snapshot=reviewed)
+        self.assertEqual([rule.rates['input'] for rule in saved], ['7', '7'])
+
+    def test_invalid_unicode_in_an_import_returns_a_validation_error(self):
+        with self.assertRaises(pricing.PricingValidationError):
+            pricing.parse_rule_import({'format': 'json', 'preview': True, 'document': '\ud800'})
+        response = self.client.post(self.base + '/rules/import', {
+            'format': 'json', 'preview': False,
+            'document': json.dumps({'rules': [{**self.body, 'provider': '\ud800'}]}),
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_yaml_import_accepts_only_plain_rule_data(self):
+        from apps.core.models import ModelPricingRule
+        document = """rules:
+  - provider: supplier
+    model: vision
+    kind: manual
+    effectiveFrom: 2026-10-26T00:00:00Z
+    rates: {input: 1, output: 0}
+"""
+        preview = self.client.post(self.base + '/rules/import', {
+            'format': 'yaml', 'preview': True, 'document': document,
+        }, format='json')
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data['data']['rules'][0]['rates']['output'], '0')
+        for rates in ('{input: !!float 1.5, output: 0}', '{input: !custom 1, output: 0}',
+                      '{input: 1, input: 2, output: 0}', '{input: &rate 1, output: *rate}',
+                      '{input: true, output: 0}', '{input: 1, output: 2, 3: 4}'):
+            with self.subTest(rates=rates):
+                response = self.client.post(self.base + '/rules/import', {
+                    'format': 'yaml', 'preview': False,
+                    'document': document.replace('{input: 1, output: 0}', rates),
+                }, format='json')
+                self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ModelPricingRule.objects.filter(space=self.space).exists())
+
+    def test_invalid_bulk_import_is_atomic_and_yaml_does_not_coerce_dates(self):
+        from apps.core.models import ModelPricingRule
+        invalid = {**self.body, 'provider': 'unknown'}
+        for preview in (False, True):
+            response = self.client.post(self.base + '/rules/import', {
+                'format': 'json', 'preview': preview, 'document': json.dumps({'rules': [self.body, invalid]}),
+            }, format='json')
+            self.assertEqual(response.status_code, 400)
+            self.assertFalse(ModelPricingRule.objects.filter(space=self.space).exists())
+        for document in ('rules: &a [*a]', 'rules: []\nrules: []', '{"rules":[],"rules":[]}'):
+            fmt = 'json' if document.startswith('{') else 'yaml'
+            response = self.client.post(self.base + '/rules/import', {
+                'format': fmt, 'preview': False, 'document': document,
+            }, format='json')
+            self.assertEqual(response.status_code, 400)
+        document = """rules:
+  - provider: supplier
+    model: vision
+    kind: manual
+    effectiveFrom: 2026-10-26T00:00:00Z
+    tariff:
+      currency: CNY
+      usdPerCurrencyUnit: 0.125
+      discount: 0.8
+      rates:
+        images:
+          price: 1.123456789012345678
+"""
+        response = self.client.post(self.base + '/rules/import', {
+            'format': 'yaml', 'preview': False, 'document': document,
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['rules'][0]['tariff']['rates']['images']['price'],
+                         '1.123456789012345678')
+
     def test_members_read_only_admin_manages_outsiders_rejected(self):
         for index in (1, 2):
             self.client.force_authenticate(self.users[index])
