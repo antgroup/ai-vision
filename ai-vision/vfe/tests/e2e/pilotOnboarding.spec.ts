@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import matrix from "../../../aivision-py-be/apps/core/services/agent-platform-support.json" with { type: "json" }
 import { pilotConfiguration } from "../../src/pages/onboarding/pilotSetup"
 import { prepare, uiText } from "./traceLabs.fixtures"
 import { localVersionObservation } from "./version.fixtures"
@@ -11,7 +12,7 @@ const spaceKey = "synthetic-pilot-ui-key"
 const deploymentUrl = "https://aivision.example.invalid"
 const text = (key: string) => uiText("en-US", key)
 
-async function openPilotMarket(page: Page) {
+async function openPilotMarket(page: Page, liveCatalog = false) {
   await prepare(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgentData", {
@@ -47,8 +48,16 @@ async function openPilotMarket(page: Page) {
     const request = route.request()
     const url = new URL(request.url())
     const path = url.pathname
+    if (liveCatalog && path === "/api/public/onboarding/catalog.json")
+      return route.continue()
     const ok = (data: unknown) =>
       route.fulfill({ json: { code: 0, message: "success", data } })
+    if (path === "/api/v1/pilot-support") {
+      return ok({
+        updated_at: null,
+        rows: matrix.filter(({ id }) => /^(qoder|cursor|antigravity)/.test(id)),
+      })
+    }
     if (request.method() !== "GET") {
       mutations.push([path, request.postDataJSON()])
       if (path === "/api/v1/spaces/space-a/agents/create") {
@@ -413,7 +422,15 @@ async function openPilotMarket(page: Page) {
         expect(copied).toEqual(JSON.parse(await preview.innerText()))
         expect(copied.agents[source].captureMessageContent).toBe(!capture)
         expect(copied.agents[target].captureMessageContent).toBe(capture)
-        expect(copied.agents["qoder-idea"]).toEqual(copied.agents.qoder)
+        if (target === "qoder") {
+          expect(copied.agents["qoder-idea"]).toEqual(copied.agents.qoder)
+        } else if (source === "qoder") {
+          expect(copied.agents["qoder-idea"]).toEqual({
+            captureMessageContent: false,
+          })
+        } else {
+          expect(copied.agents["qoder-idea"]).toBeUndefined()
+        }
         expect(copied.otlpTrace.captureMessageContent).toBe(true)
         expect(copied.otlpTrace.headers).toEqual({
           ...JSON.parse(input).otlpTrace.headers,
@@ -444,6 +461,477 @@ async function openPilotMarket(page: Page) {
     traceScopes,
   }
 }
+
+test("HTTP deployment copies Pilot configuration", async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(
+    !baseURL?.startsWith("http://") ||
+      baseURL !== process.env.VITE_PILOT_HTTP_ORIGIN,
+    "Requires an explicitly enabled HTTP deployment"
+  )
+  const { card, guide, reveal, copyConfig, pilotCredential, captureContent } =
+    await openPilotMarket(page, true)
+  await card("Codex").getByRole("button").click()
+  await guide
+    .getByRole("button", { name: text("agentAccess.createManualProject") })
+    .click()
+  await reveal.click()
+  await expect(guide).toContainText(pilotCredential)
+  await expect(
+    guide.getByRole("alert").filter({
+      hasText: text("pilotOnboarding.cleartextHttpWarning"),
+    })
+  ).toBeVisible()
+  const http = guide.getByRole("checkbox", {
+    name: text("pilotOnboarding.supplementalHttp"),
+  })
+  await captureContent.check()
+  await http.check()
+  await expect(
+    guide.getByRole("alert").filter({
+      hasText: text("pilotOnboarding.cleartextHttpWarning"),
+    })
+  ).toBeVisible()
+  await guide.locator('input[type="file"]').setInputFiles({
+    name: "config.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      '{"http":{"enabled":false},"agents":{"codex":{"captureMessageContent":false}}}'
+    ),
+  })
+  await expect(guide.getByText("config.json", { exact: true })).toHaveCount(2)
+  await expect(captureContent).toBeChecked()
+  await expect(http).toBeChecked()
+  await page.evaluate(() =>
+    document.addEventListener("copy", (event) => {
+      const copied = event.clipboardData?.getData("text/plain")
+      if (copied) document.body.dataset.testCopy = copied
+    })
+  )
+  await copyConfig.click()
+  const output = JSON.parse(
+    await page.evaluate(() => document.body.dataset.testCopy || "{}")
+  )
+  const origin = new URL(page.url()).origin
+  expect(output.agents.codex.captureMessageContent).toBe(true)
+  expect(output.http.enabled).toBe(true)
+  expect(output.otlpTrace.endpoint).toBe(`${origin}/api/public/otel/v1/traces`)
+  expect(output.http.url).toBe(`${origin}/api/public/pilot/v1/events`)
+  expect(output.otlpTrace.headers["X-AIVision-Pilot-codex"]).toBe(
+    pilotCredential
+  )
+  expect(output.http.headers).toEqual(output.otlpTrace.headers)
+  await expect(guide).toContainText(text("common.copied"))
+})
+
+test("an explicit capture choice wins over imported Cursor CLI policies", async ({
+  page,
+}) => {
+  const { card, guide, reveal, copyConfig, captureContent, pilotCredential } =
+    await openPilotMarket(page)
+  await card("Cursor / Cursor CLI").getByRole("button").click()
+  const clients = guide.getByRole("group", {
+    name: text("pilotOnboarding.chooseClient"),
+  })
+  await clients.getByRole("button", { name: "Cursor CLI", exact: true }).click()
+  await guide
+    .getByRole("button", { name: text("agentAccess.createManualProject") })
+    .click()
+  await reveal.click()
+  await expect(guide).toContainText(pilotCredential)
+  const imported = pilotConfiguration({
+    agentId: "cursor-cli",
+    deploymentUrl,
+    projectUuid: agentUuid,
+    projectKey: spaceKey,
+    captureMessageContent: true,
+  })!
+  const copied = async () =>
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  const expectCaptureOff = async () => {
+    await copyConfig.click()
+    const output = await copied()
+    expect(output.agents.cursor.captureMessageContent).toBe(false)
+    expect(output.agents["cursor-cli"].captureMessageContent).toBe(false)
+    expect(output.otlpTrace.captureMessageContent).toBe(false)
+  }
+
+  await captureContent.check()
+  await captureContent.uncheck()
+  await guide
+    .getByRole("button", { name: text("pilotMerge.pasteAction") })
+    .click()
+  await guide.getByPlaceholder(text("pilotMerge.paste")).fill(imported)
+  await expect(captureContent).not.toBeChecked()
+  await expectCaptureOff()
+
+  await guide.getByRole("button", { name: text("pilotMerge.clear") }).click()
+  await guide.locator('input[type="file"]').setInputFiles({
+    name: "cursor.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(imported),
+  })
+  await expect(guide.getByText("cursor.json", { exact: true })).toBeVisible()
+  await expect(captureContent).not.toBeChecked()
+  await expectCaptureOff()
+
+  await captureContent.check()
+  await captureContent.uncheck()
+  await expectCaptureOff()
+})
+
+test("importing a mixed Cursor policy preserves both clients in either order", async ({
+  page,
+}) => {
+  const { card, guide, reveal, copyConfig, pilotCredential } =
+    await openPilotMarket(page)
+  const clients = guide.getByRole("group", {
+    name: text("pilotOnboarding.chooseClient"),
+  })
+  const openCursor = async () => {
+    await card("Cursor / Cursor CLI").getByRole("button").click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    await expect(guide).toContainText(pilotCredential)
+  }
+  const mixed = JSON.stringify({
+    otlpTrace: { captureMessageContent: true },
+    agents: {
+      cursor: { enabled: true, captureMessageContent: false },
+      "cursor-cli": { enabled: true, captureMessageContent: true },
+    },
+  })
+  const paste = async () => {
+    await guide
+      .getByRole("button", { name: text("pilotMerge.pasteAction") })
+      .click()
+    await guide.getByPlaceholder(text("pilotMerge.paste")).fill(mixed)
+    await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+  }
+  const copiedAgents = async () => {
+    await copyConfig.click()
+    return JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      .agents
+  }
+
+  await openCursor()
+  await clients.getByRole("button", { name: "Cursor CLI", exact: true }).click()
+  await paste()
+  await expect(guide.getByTestId("pilot-summary")).not.toContainText(
+    "Cursor will stay connected and start collecting"
+  )
+  expect(await copiedAgents()).toEqual(JSON.parse(mixed).agents)
+
+  await page.keyboard.press("Escape")
+  await openCursor()
+  await paste()
+  await clients.getByRole("button", { name: "Cursor CLI", exact: true }).click()
+  expect(await copiedAgents()).toEqual(JSON.parse(mixed).agents)
+})
+
+test("switching from a shared child client to the IDE preserves capture", async ({
+  page,
+}) => {
+  const {
+    card,
+    guide,
+    reveal,
+    copyConfig,
+    captureContent,
+    pilotCredential,
+  } = await openPilotMarket(page)
+  const families = [
+    {
+      card: "Cursor / Cursor CLI",
+      group: text("pilotOnboarding.chooseClient"),
+      child: "Cursor CLI",
+      ide: "Cursor IDE",
+      ids: ["cursor", "cursor-cli"],
+    },
+    {
+      card: "Qoder",
+      group: text("pilotOnboarding.chooseIntegration"),
+      child: "Qoder for JetBrains",
+      ide: "Qoder IDE",
+      ids: ["qoder", "qoder-idea"],
+    },
+  ]
+  const copiedAgents = async () => {
+    await copyConfig.click()
+    return JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      .agents
+  }
+  const importSource = async (value: string, method: "paste" | "file") => {
+    const clear = guide.getByRole("button", {
+      name: text("pilotMerge.clear"),
+    })
+    if (await clear.count()) await clear.click()
+    if (method === "paste") {
+      await guide
+        .getByRole("button", { name: text("pilotMerge.pasteAction") })
+        .click()
+      await guide.getByPlaceholder(text("pilotMerge.paste")).fill(value)
+    } else {
+      await guide.locator('input[type="file"]').setInputFiles({
+        name: "config.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(value),
+      })
+      await expect(
+        guide.getByText("config.json", { exact: true })
+      ).toHaveCount(2)
+    }
+  }
+
+  for (const family of families) {
+    const clients = guide.getByRole("group", { name: family.group })
+    await card(family.card).getByRole("button").click()
+    await clients
+      .getByRole("button", { name: family.child, exact: true })
+      .click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    await expect(guide).toContainText(pilotCredential)
+
+    for (const method of ["paste", "file"] as const) {
+      for (const capture of [false, true]) {
+        const source = JSON.stringify({
+          otlpTrace: { captureMessageContent: true },
+          agents: {
+            [family.ids[0]]: {
+              enabled: true,
+              captureMessageContent: capture,
+            },
+            [family.ids[1]]: {
+              enabled: true,
+              captureMessageContent: !capture,
+            },
+          },
+        })
+        await clients
+          .getByRole("button", { name: family.child, exact: true })
+          .click()
+        await importSource(source, method)
+        await clients
+          .getByRole("button", { name: family.ide, exact: true })
+          .click()
+        await expect(captureContent).toBeChecked({ checked: capture })
+        expect(await copiedAgents()).toEqual(JSON.parse(source).agents)
+      }
+    }
+    await page.keyboard.press("Escape")
+  }
+})
+
+test("omitted capture stays off for unchecked and hidden switches", async ({
+  page,
+}) => {
+  const { card, guide, windows, reveal, captureContent, copyConfig } =
+    await openPilotMarket(page)
+  for (const app of ["qoder", "doubao-work"]) {
+    const hidden = app === "doubao-work"
+    await card(hidden ? "Doubao" : "Qoder").getByRole("button").click()
+    if (hidden) await windows.click()
+    await guide
+      .getByRole("button", {
+        name: hidden ? "Doubao Work" : "Qoder IDE",
+        exact: true,
+      })
+      .click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    const methods = hidden ? ["paste", "file", "explicit"] : ["paste", "file"]
+    for (const method of methods) {
+      const source = JSON.stringify({
+        agents: {
+          [app]: {
+            enabled: true,
+            captureMessageContent: method === "explicit" ? true : undefined,
+          },
+        },
+      })
+      if (method !== "file") {
+        await guide
+          .getByRole("button", { name: text("pilotMerge.pasteAction") })
+          .click()
+        await guide.getByPlaceholder(text("pilotMerge.paste")).fill(source)
+      } else {
+        await guide.locator('input[type="file"]').setInputFiles({
+          name: "import.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(source),
+        })
+        await expect(guide.getByText("import.json")).toBeVisible()
+      }
+      if (hidden) await expect(captureContent).toHaveCount(0)
+      else await expect(captureContent).not.toBeChecked()
+      const preview = guide
+        .locator("pre code")
+        .filter({ hasText: '"otlpTrace"' })
+      if (!(await preview.isVisible()))
+        await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+      await expect(preview).toBeVisible()
+      await copyConfig.click()
+      const copied = JSON.parse(
+        await page.evaluate(() => navigator.clipboard.readText())
+      )
+      expect(copied).toEqual(JSON.parse(await preview.innerText()))
+      expect(copied.agents[app].captureMessageContent).toBe(false)
+      expect(copied.otlpTrace.captureMessageContent).toBe(false)
+      await expect(guide.getByTestId("pilot-summary")).toContainText(
+        text(method === "explicit" ? "pilotMerge.stop" : "pilotMerge.keepOff").replace(
+          "{{app}}",
+          hidden ? "Doubao Work" : "Qoder"
+        )
+      )
+      await guide.getByRole("button", { name: text("pilotMerge.clear") }).click()
+    }
+    await page.keyboard.press("Escape")
+  }
+})
+
+test("IDE-only imports keep IDE capture while adding a shared client", async ({
+  page,
+}) => {
+  const { card, guide, reveal, captureContent, pilotCredential } =
+    await openPilotMarket(page)
+  const families = [
+    {
+      card: "Cursor / Cursor CLI",
+      group: text("pilotOnboarding.chooseClient"),
+      ide: "Cursor IDE",
+      ideLabel: "Cursor",
+      child: "Cursor CLI",
+      ideKey: "cursor",
+      childKey: "cursor-cli",
+      configAgent: () => "cursor",
+    },
+    {
+      card: "Qoder",
+      group: text("pilotOnboarding.chooseIntegration"),
+      ide: "Qoder IDE",
+      ideLabel: "Qoder",
+      child: "Qoder for JetBrains",
+      ideKey: "qoder",
+      childKey: "qoder-idea",
+      configAgent: (id: string) => id,
+    },
+  ]
+  const copy = async () => {
+    const button = guide.getByRole("button", {
+      name: new RegExp(
+        `^(${text("pilotOnboarding.copyConfig")}|${text("common.copied")})$`
+      ),
+    })
+    await button.click()
+    const copied = JSON.parse(
+      await page.evaluate(() => navigator.clipboard.readText())
+    )
+    const preview = guide.locator("pre code").filter({ hasText: '"otlpTrace"' })
+    expect(copied).toEqual(JSON.parse(await preview.innerText()))
+    return copied
+  }
+  const importSource = async (value: string, method: "paste" | "file") => {
+    const clear = guide.getByRole("button", {
+      name: text("pilotMerge.clear"),
+    })
+    if (await clear.count()) await clear.click()
+    if (method === "paste") {
+      await guide
+        .getByRole("button", { name: text("pilotMerge.pasteAction") })
+        .click()
+      await guide.getByPlaceholder(text("pilotMerge.paste")).fill(value)
+    } else {
+      await guide.locator('input[type="file"]').setInputFiles({
+        name: "config.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(value),
+      })
+      await expect(
+        guide.getByText("config.json", { exact: true })
+      ).toHaveCount(2)
+    }
+    const previewDetails = guide
+      .locator("details")
+      .filter({ hasText: text("pilotMerge.preview") })
+      .first()
+    if ((await previewDetails.getAttribute("open")) === null)
+      await previewDetails.locator("summary").click()
+  }
+
+  for (const family of families) {
+    const clients = guide.getByRole("group", { name: family.group })
+    const summary = guide.getByTestId("pilot-summary")
+    await card(family.card).getByRole("button").click()
+    await clients
+      .getByRole("button", { name: family.ide, exact: true })
+      .click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    await expect(guide).toContainText(pilotCredential)
+
+    const source = JSON.parse(
+      pilotConfiguration({
+        agentId: family.configAgent(family.ideKey),
+        deploymentUrl,
+        projectUuid: agentUuid,
+        projectKey: spaceKey,
+        captureMessageContent: true,
+      })!
+    )
+    source.agents = {
+      [family.ideKey]: { enabled: true, captureMessageContent: true },
+    }
+    const input = JSON.stringify(source)
+    for (const method of ["paste", "file"] as const) {
+      await importSource(input, method)
+      await expect(captureContent).toBeChecked()
+
+      await clients
+        .getByRole("button", { name: family.child, exact: true })
+        .click()
+      await expect(captureContent).not.toBeChecked()
+      await expect(summary).toContainText(
+        `${family.ideLabel} will stay connected and continue collecting`
+      )
+      await expect(summary).not.toContainText(
+        `${family.ideLabel} will stay connected and stop collecting`
+      )
+      const added = await copy()
+      expect(added.agents[family.ideKey].captureMessageContent).toBe(true)
+      expect(added.otlpTrace.captureMessageContent).toBe(true)
+      expect(added.agents[family.childKey].captureMessageContent).toBe(false)
+
+      await clients
+        .getByRole("button", { name: family.ide, exact: true })
+        .click()
+      await expect(captureContent).toBeChecked()
+      await expect(summary).toContainText(
+        `${family.ideLabel} will stay connected and continue collecting`
+      )
+      await expect(summary).not.toContainText(
+        `${family.ideLabel} will stay connected and stop collecting`
+      )
+      const restored = await copy()
+      expect(restored.agents[family.ideKey].captureMessageContent).toBe(true)
+      expect(restored.otlpTrace.captureMessageContent).toBe(true)
+      expect(
+        restored.agents[family.childKey]?.captureMessageContent ?? false
+      ).toBe(false)
+    }
+    await page.keyboard.press("Escape")
+  }
+})
 
 test("Codex Pilot onboarding preserves existing configurations through the project lifecycle", async ({
   page,
@@ -476,7 +964,9 @@ test("Codex Pilot onboarding preserves existing configurations through the proje
       new Intl.Collator("en-US", { numeric: true, sensitivity: "base" }).compare
     )
   )
-  await expect(card("TRAE")).toContainText("LoongSuite Pilot · macOS / Linux")
+  await expect(
+    page.locator('[data-product-guide="agent-market"] summary')
+  ).toHaveCount(0)
   const heights = await card("TRAE").evaluate((article) =>
     Array.from(article.parentElement!.children, (card) => card.clientHeight)
   )
@@ -1017,17 +1507,17 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await card("Antigravity").getByRole("button").click()
   for (const { name, product, appId, checkText, uuid } of [
     {
-      name: text("pilotOnboarding.antigravityApp"),
+      name: "Antigravity App",
       product: "Antigravity",
       appId: "antigravity",
       uuid: antigravityAppUuid,
       checkText: text("pilotOnboarding.codex.desktopCheckHelp").replace(
         "{{name}}",
-        "Antigravity"
+        "Antigravity App"
       ),
     },
     {
-      name: "Antigravity CLI",
+      name: "Antigravity CLI (agy)",
       product: "AntigravityCLI",
       appId: "antigravity-cli",
       uuid: antigravityCliUuid,
@@ -1078,7 +1568,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     })
   }
   await variants
-    .getByRole("button", { name: text("pilotOnboarding.antigravityApp") })
+    .getByRole("button", { name: "Antigravity App", exact: true })
     .click()
   await expect(
     guide.getByText(`Agent UUID: ${antigravityAppUuid}`)
@@ -1115,12 +1605,14 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(card("QoderWork")).toHaveCount(0)
   await card("Qoder").getByRole("button").click()
   await expect(variants.getByRole("button")).toHaveText([
-    "Qoder",
     "Qoder IDE",
-    "CLI",
-    "JetBrains",
-    "Qoder CN",
-    "QoderWork",
+    "Qoder CLI",
+    "Qoder Desktop",
+    "Qoder for JetBrains",
+    "Qoder CN IDE",
+    "Qoder CN CLI",
+    "Qoder CN Desktop",
+    "Qoder Work",
   ])
   await expect(
     guide.getByRole("group", { name: text("pilotOnboarding.chooseClient") })
@@ -1132,14 +1624,20 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(guide).not.toContainText(
     "If you use all of these clients, check each one."
   )
+  await guide.getByRole("button", { name: "Qoder Desktop" }).click()
   await expect(guide).toContainText(
-    text("pilotOnboarding.qoderDesktopCheckHelp")
+    text("pilotOnboarding.codex.desktopCheckHelp").replace(
+      "{{name}}",
+      "Qoder Desktop"
+    )
   )
   await guide.getByRole("button", { name: "Qoder IDE", exact: true }).click()
   await expect(guide).toContainText(text("pilotOnboarding.qoderIdeCheckHelp"))
-  await guide.getByRole("button", { name: "CLI", exact: true }).click()
+  await guide.getByRole("button", { name: "Qoder CLI", exact: true }).click()
   await expect(guide).toContainText("command -v qodercli && qodercli --version")
-  await guide.getByRole("button", { name: "JetBrains", exact: true }).click()
+  await guide
+    .getByRole("button", { name: "Qoder for JetBrains", exact: true })
+    .click()
   await expect(guide).toContainText(
     text("pilotOnboarding.installSelection.qoderJetBrains")
   )
@@ -1154,6 +1652,24 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await qoderKeySection
     .getByRole("textbox", { name: "SpaceKey" })
     .fill(spaceKey)
+  for (const name of [
+    "Qoder IDE",
+    "Qoder CLI",
+    "Qoder Desktop",
+    "Qoder for JetBrains",
+  ]) {
+    await variants.getByRole("button", { name, exact: true }).click()
+    await copyConfig.click()
+    const copied = JSON.parse(
+      await page.evaluate(() => navigator.clipboard.readText())
+    )
+    expect(Object.keys(copied.agents)).toEqual(
+      name === "Qoder for JetBrains" ? ["qoder", "qoder-idea"] : ["qoder"]
+    )
+    expect(Object.keys(copied.otlpTrace.headers)).toEqual([
+      "X-AIVision-Pilot-qoder",
+    ])
+  }
   await guide
     .getByRole("button", { name: text("pilotMerge.pasteAction") })
     .click()
@@ -1167,9 +1683,17 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByPlaceholder(text("pilotMerge.paste"))
     .fill(JSON.stringify(mixed))
   await copyConfig.click()
-  expect(
-    JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).agents
-  ).toEqual(mixed.agents)
+  const reimported = JSON.parse(
+    await page.evaluate(() => navigator.clipboard.readText())
+  )
+  expect(reimported.agents).toEqual({
+    ...mixed.agents,
+    "qoder-idea": {
+      ...mixed.agents["qoder-idea"],
+      captureMessageContent: true,
+    },
+  })
+  await expect(captureContent).toBeChecked()
   await captureContent.uncheck()
   await captureContent.check()
   await copyConfig.click()
@@ -1177,19 +1701,29 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     await page.evaluate(() => navigator.clipboard.readText())
   )
   expect(edited.agents["qoder-idea"].captureMessageContent).toBe(true)
-  await variants.getByRole("button", { name: "Qoder CN", exact: true }).click()
+  await variants
+    .getByRole("button", { name: "Qoder CN IDE", exact: true })
+    .click()
   await expect(guide).toContainText("agents.qoder-cn.enabled")
-  await variants.getByRole("button", { name: "JetBrains", exact: true }).click()
+  await variants
+    .getByRole("button", { name: "Qoder for JetBrains", exact: true })
+    .click()
   await expect(variants.locator('[aria-pressed="true"]')).toHaveText(
-    "JetBrains"
+    "Qoder for JetBrains"
   )
   await expect(guide).toContainText("agents.qoder.enabled")
-  await variants.getByRole("button", { name: "Qoder CN", exact: true }).click()
+  await variants
+    .getByRole("button", { name: "Qoder CN Desktop", exact: true })
+    .click()
   await windows.click()
-  await expect(
-    variants.getByRole("button", { name: "Qoder CN", exact: true })
-  ).toHaveCount(0)
-  await variants.getByRole("button", { name: "QoderWork", exact: true }).click()
+  await expect(variants.getByRole("button", { name: /Qoder CN/ })).toHaveCount(
+    0
+  )
+  await expect(guide).not.toContainText("JetBrains")
+  await variants.getByRole("button", { name: "Qoder Desktop" }).click()
+  await variants
+    .getByRole("button", { name: "Qoder Work", exact: true })
+    .click()
   await expect(guide).toContainText("agents.qoder-work.enabled")
   await expect(
     guide.getByRole("button", { name: "JetBrains", exact: true })
@@ -1200,7 +1734,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     name: text("pilotOnboarding.chooseClient"),
   })
   await expect(cursorClients.getByRole("button")).toHaveText([
-    "Cursor",
+    "Cursor IDE",
     "Cursor CLI",
   ])
   await cursorClients
@@ -1212,6 +1746,10 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(guide).toContainText(
     "command -v cursor-agent && cursor-agent --version"
   )
+  await windows.click()
+  await expect(
+    cursorClients.getByRole("button", { name: "Cursor CLI" })
+  ).toBeVisible()
   await page.keyboard.press("Escape")
   await card("Pilot aaaa").getByRole("button").click()
   await expect(windows).toHaveAttribute("aria-selected", "true")

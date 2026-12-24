@@ -49,6 +49,17 @@ export function detectCodexPilotPlatform(
 
 export type PilotEnvironment = "macos" | "linux" | "windows"
 
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
+
+export function pilotUsesCleartextHttp(deploymentUrl: string) {
+  try {
+    const url = new URL(deploymentUrl)
+    return url.protocol === "http:" && !loopbackHosts.has(url.hostname)
+  } catch {
+    return false
+  }
+}
+
 export function pilotTraceEndpoint(deploymentUrl: string, allowHttp = false) {
   let url: URL
   try {
@@ -56,7 +67,7 @@ export function pilotTraceEndpoint(deploymentUrl: string, allowHttp = false) {
   } catch {
     return null
   }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  const loopback = loopbackHosts.has(url.hostname)
   if (
     (url.protocol !== "https:" &&
       !(url.protocol === "http:" && (loopback || allowHttp))) ||
@@ -144,11 +155,43 @@ export function agentRemovalHints(
     : { native: true, pilot: true }
 }
 
+const sharedPolicies = new Map([
+  ["qoder", "qoder-idea"],
+  ["cursor", "cursor-cli"],
+])
+
+export function pilotProjectId(id: string) {
+  for (const [project, output] of sharedPolicies) {
+    if (id === output) return project
+  }
+  return id
+}
+
+export function pilotPolicyIds(id: string) {
+  if (id === "qoder") return [id]
+  return pilotProjectPolicyIds(id)
+}
+
+export function pilotProjectPolicyIds(id: string) {
+  const project = pilotProjectId(id)
+  const output = sharedPolicies.get(project)
+  return output ? [project, output] : [project]
+}
+
+export function protectQoderIdea(agents: Record<string, unknown>) {
+  if (Object.hasOwn(agents, "qoder-idea")) return
+  agents["qoder-idea"] = { captureMessageContent: false }
+}
+
 function pilotAgentPolicies(appId: string, captureMessageContent: boolean) {
-  const policy = { enabled: true, captureMessageContent }
-  return appId === "qoder"
-    ? { qoder: policy, "qoder-idea": policy }
-    : { [appId]: policy }
+  const agents = Object.fromEntries(
+    pilotPolicyIds(appId).map((id) => [
+      id,
+      { enabled: true, captureMessageContent },
+    ])
+  )
+  if (appId === "qoder" && captureMessageContent) protectQoderIdea(agents)
+  return agents
 }
 
 function pilotConfigurationParts({
@@ -171,7 +214,7 @@ function pilotConfigurationParts({
     endpoint,
     origin: new URL(endpoint).origin,
     headers: {
-      [`X-AIVision-Pilot-${appId}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
+      [`X-AIVision-Pilot-${pilotProjectId(appId)}`]: `Basic ${btoa(`${projectUuid}:${projectKey}`)}`,
     },
   }
 }

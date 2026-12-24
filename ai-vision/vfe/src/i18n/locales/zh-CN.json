@@ -7178,7 +7178,8 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "通过 HTTP 补充上报看板事件（可能包含文件路径）。此开关影响当前 Pilot 的所有应用，取消勾选会全部关闭 HTTP 上报。",
+    "supplementalHttp": "通过 HTTP 补充上报看板事件",
+    "supplementalHttpHelp": "事件可能包含文件路径。取消勾选会关闭当前 Pilot 实例中所有应用的 HTTP 上报。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -7186,18 +7187,16 @@
     "antigravityApp": "Antigravity App / IDE",
     "family": { "doubao": "豆包", "qwen": "Qwen", "trae": "TRAE" },
     "chooseClient": "选择你使用的客户端",
-    "client": { "desktop": "桌面端", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "partiallyConnected": "部分已接入",
     "variantAlreadyRegistered": "此方式已接入，请使用现有项目配置。",
     "variantPending": "此方式已有项目，请使用现有配置，等待首条轨迹。",
     "agentCheckHelp": "确认本机已安装 {{name}}，并能发起一个新任务。",
     "appOrCliCheckHelp": "确认本机已安装 {{name}} 应用，或者在终端执行下面的命令确认能输出版本号，并能用 {{name}} 发起一个新任务。",
-    "qoderDesktopCheckHelp": "打开 macOS 上的 Qoder.app，确认能新建任务。",
     "qoderIdeCheckHelp": "打开 Qoder IDE，确认能在 IDE 中新建会话。",
     "jetbrainsCheckHelp": "打开 JetBrains IDE，在 Qoder 插件中确认能新建会话。",
     "installSelection": {
-      "cursorCli": "Cursor CLI 的识别和输出 ID 是 cursor-cli，但复用 Cursor 的采集 Hook。AI Vision 接入配置使用 agents.cursor。",
-      "qoder": "Qoder 桌面端、Qoder IDE 和 Qoder CLI 共用 agents.qoder。请勿用输出中的 qoder-app 或 qoder-cli 替换这个配置键。",
+      "cursorCli": "Cursor IDE 和 CLI 共用一个项目。配置中的 cursor 和 cursor-cli 分别控制两类记录的正文采集。",
+      "qoder": "桌面端、IDE 和 CLI 共用 agents.qoder。同机也使用 IDE 插件时，请选择插件对应的接入方式，以便同时配置两项正文采集策略。",
       "qoderJetBrains": "qoder-jetbrains 是安装器的识别 ID，qoder-idea 是输出 ID。AI Vision 会同时写入 agents.qoder 和 agents.qoder-idea，使正文采集设置同样作用于 JetBrains 记录。",
       "codeBuddy": "国内版和国际版共用一套 Hook，安装 ID 都是 codebuddy-ide；配置请使用本页显示的版本专属键。",
       "wukong": "安装器里不用选 Wukong。Pilot 运行时会自动发现 Wukong，并通过客户端自带的 wukong-cli 采集。"
@@ -7265,11 +7264,6 @@
     "overview": "在运行 {{name}} 的机器上装 Pilot，再配置 AI Vision 项目、启动采集，最后跑一条任务确认能看到轨迹。",
     "where": "{{name}} 运行在哪个系统？",
     "choose": "选择运行环境",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "原生 Windows"
-    },
     "freshInstall": "这是全新安装。这个环境没有其他 Pilot 在采集，这个应用原有的采集也已关闭。",
     "leaveExisting": "如果已经装了 Pilot，或者不确定它在上报什么，请保留现有设置。直接增加上报目标可能把其他应用的数据也发过去。请先用原有接入方式。",
     "installTitle": "1. 安装，但先不启动采集",
@@ -7284,6 +7278,8 @@
     "endpointError": "没有读到部署的公开地址。请重试，或联系管理员检查接入配置。",
     "invalidConfig": "请核对 SpaceKey 和部署地址。除了本机回环地址，发送密钥必须使用 HTTPS。",
     "copyConfig": "复制完整配置",
+    "cleartextHttpWarning": "此配置通过 HTTP 明文发送项目凭证和轨迹数据。即使关闭看板上报，OTLP 轨迹仍可能包含输入和输出正文，请仅在受信任的网络中使用。",
+    "noEligibleClient": "当前运行环境没有可接入的 Pilot 客户端。请切换运行环境，或联系管理员更新平台兼容信息。",
     "loopbackHelp": "当前使用本机测试地址。Pilot 必须能从运行应用的环境访问这个地址；如果用的是 SSH 隧道，测试期间不要关掉它。",
     "configHelp": "默认位置为 ~/.loongsuite-pilot/config.json。请仅允许自己读写；如路径不同，请调整下方命令。",
     "startTitle": "3. 启动 Pilot 并检查状态",

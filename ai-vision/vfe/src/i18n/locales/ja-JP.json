@@ -7191,7 +7191,8 @@
     "save": "元ファイルをバックアップし、変更がないことを確認して内容全体を置き換え、保存後に Pilot を再起動してください。認証情報は共有しないでください。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "ダッシュボード用イベントを HTTP で送信します。ファイルパスが含まれる場合があります。チェックを外すと、この Pilot の全アプリで HTTP 送信が停止します。",
+    "supplementalHttp": "ダッシュボード用イベントを HTTP で送信",
+    "supplementalHttpHelp": "ファイルパスが含まれる場合があります。チェックを外すと、この Pilot の全アプリで HTTP 送信が停止します。",
     "checkPilotTitle": "Pilot を確認",
     "checkAgentTitle": "{{name}} を確認",
     "checkSelectedAgentTitle": "接続方法の確認",
@@ -7202,15 +7203,13 @@
     "partiallyConnected": "一部接続済み",
     "variantAlreadyRegistered": "この接続方法は設定済みです。既存のプロジェクト設定を使用してください。",
     "variantPending": "この接続方法には既存のプロジェクトがあります。その設定を使用し、最初のトレースを待ってください。",
-    "client": { "desktop": "デスクトップアプリ", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "agentCheckHelp": "このマシンに {{name}} がインストールされていて、新しいタスクを開始できることを確認します。",
     "appOrCliCheckHelp": "{{name}} アプリがインストールされていることを確認するか、ターミナルで以下のコマンドを実行してバージョン番号が表示されることを確認します。その後、{{name}} で新しいタスクを開始できることを確認します。",
-    "qoderDesktopCheckHelp": "macOS で Qoder.app を開き、新しいタスクを開始できることを確認します。",
     "qoderIdeCheckHelp": "Qoder IDE を開き、IDE で新しいチャットを開始できることを確認します。",
     "jetbrainsCheckHelp": "JetBrains IDE を開き、Qoder プラグインで新しいチャットを開始できることを確認します。",
     "installSelection": {
-      "cursorCli": "Cursor CLI の検出と出力には cursor-cli が使われますが、収集フックは Cursor と共通です。AI Vision の接続には agents.cursor を使います。",
-      "qoder": "Qoder デスクトップ版、Qoder IDE、Qoder CLI は agents.qoder を共有します。出力 ID が qoder-app や qoder-cli でも、設定キーは変更しません。",
+      "cursorCli": "Cursor IDE と CLI は同じプロジェクトを使います。cursor と cursor-cli でそれぞれの本文収集を制御します。",
+      "qoder": "デスクトップ版、IDE、CLI は agents.qoder を共有します。同じ端末で IDE プラグインも使う場合は、プラグインを選択して両方の本文収集設定を生成してください。",
       "qoderJetBrains": "インストーラーでの検出 ID は qoder-jetbrains、出力 ID は qoder-idea です。AI Vision は agents.qoder と agents.qoder-idea を同時に書き込み、本文収集の設定を JetBrains の記録にも適用します。",
       "codeBuddy": "中国版と国際版は同じフックを共有し、インストール ID はいずれも codebuddy-ide です。設定では、このページに表示されるエディション別のキーを使います。",
       "wukong": "インストーラーで Wukong を選ぶ必要はありません。Pilot が実行時に Wukong を検出し、同梱の wukong-cli を使って収集します。"
@@ -7278,11 +7277,6 @@
     "overview": "{{name}} が動くマシンに Pilot をインストールし、送信先の AI Vision プロジェクトを設定します。収集を開始したら、テストを実行してトレースが届くことを確認します。",
     "where": "{{name}} はどの OS で動いていますか？",
     "choose": "実行環境を選択",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "ネイティブ Windows"
-    },
     "freshInstall": "Pilot を新規インストールします。この環境で収集している既存の Pilot はなく、このアプリの従来の収集も停止しています。",
     "leaveExisting": "Pilot がインストール済みの場合や送信内容が不明な場合は、設定を変更しないでください。送信先を追加すると、ほかのアプリのトレースも送信されることがあります。既存の接続方法を使ってください。",
     "installTitle": "1. 収集を開始せずにインストール",
@@ -7297,6 +7291,8 @@
     "endpointError": "公開 URL を読み込めませんでした。再試行するか、管理者に接続設定の確認を依頼してください。",
     "invalidConfig": "SpaceKey と公開 URL を確認してください。ループバックアドレス以外では、認証情報の送信に HTTPS が必要です。",
     "copyConfig": "設定全体をコピー",
+    "cleartextHttpWarning": "この設定はプロジェクト認証情報とトレースデータを暗号化されていない HTTP で送信します。ダッシュボードイベントを無効にしても、OTLP トレースに入出力本文が含まれる場合があります。信頼できるネットワークでのみ使用してください。",
+    "noEligibleClient": "現在の実行環境で利用できる Pilot クライアントがありません。別の環境を選択するか、管理者にプラットフォーム互換情報の更新を依頼してください。",
     "loopbackHelp": "ローカルのテスト用アドレスです。アプリの実行環境から Pilot がこのアドレスにアクセスできる必要があります。SSH トンネルを使う場合はテスト中も接続を維持してください。",
     "configHelp": "既定は ~/.loongsuite-pilot/config.json です。パスに合わせて下のコマンドを調整し、自分だけにアクセスを制限してください。",
     "startTitle": "3. Pilot を起動して状態を確認",
