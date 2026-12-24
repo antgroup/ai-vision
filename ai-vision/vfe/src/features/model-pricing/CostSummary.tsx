@@ -202,6 +202,8 @@ export function CostSummary({
     publisher_exchange_rate_unavailable: "publisherExchangeRate",
     price_not_effective: "price",
     price_bucket_missing: "price",
+    tariff_condition_missing: "tariff_condition_missing",
+    invalid_reported_cost: "invalid_reported_cost",
     provider_unknown: "identity",
     model_unknown: "identity",
     pricing_time_missing: "time",

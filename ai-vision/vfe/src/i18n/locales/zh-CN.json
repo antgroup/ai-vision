@@ -5551,6 +5551,12 @@
   "modelSpan": {
     "chat": "模型对话",
     "embedding": "向量化",
+    "imageGeneration": "图像生成",
+    "videoGeneration": "视频生成",
+    "audioGeneration": "音频生成",
+    "speechSynthesis": "语音合成",
+    "speechRecognition": "语音识别",
+    "modelRequest": "模型调用",
     "originalName": "原始名称：{{name}}"
   },
   "traceUserInput": {
@@ -6425,11 +6431,11 @@
           "reference": "所选参考价"
         },
         "reasons": {
-          "tariff_condition_missing": "缺少条件定价所需的用量或规格",
-          "invalid_reported_cost": "上报费用或币种换算无效",
+          "tariff_condition_missing": "请检查调用是否上报了价格规则所需的用量和规格。",
+          "invalid_reported_cost": "无法确认上报费用，请检查金额、币种和汇率。",
           "officialPrice": "暂无可用的模型官方价，无法估算。",
           "publisherExchangeRate": "厂商以其他币种报价，缺少换算汇率，暂时无法估算。",
-          "price": "缺少适用的 Token 单价，无法计算完整费用。",
+          "price": "缺少适用的单价，无法计算完整费用。",
           "usage": "缺少完整用量，暂时无法估算。",
           "identity": "缺少供应商或模型信息，无法匹配单价。",
           "time": "调用时间缺失，无法确定应使用的单价。",
@@ -6462,11 +6468,13 @@
       "publisher_exchange_rate_unavailable": "缺少厂商报价的换算汇率",
       "price_not_configured": "未配置匹配价格",
       "pricing_time_missing": "调用时间未知",
+      "tariff_condition_missing": "缺少条件定价所需的用量或规格",
+      "invalid_reported_cost": "上报费用或币种换算无效",
       "price_not_effective": "该时间没有生效的规则",
       "usage_missing": "用量未完整上报",
       "unsupported_pricing": "包含不支持的计费条件",
       "overlapping_usage_buckets": "Token 分类存在重叠",
-      "price_bucket_missing": "缺少对应 Token 价格",
+      "price_bucket_missing": "缺少对应计费单位的单价",
       "unsupported_currency": "不支持的币种",
       "cost_missing": "成本依据缺失",
       "ambiguous_nested_generations": "嵌套调用归属不明确",

@@ -333,6 +333,58 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   }
 }
 
+test("a model span keeps its native amount separate from the USD total", async ({
+  page,
+}, testInfo) => {
+  const detail = pricedTrace(
+    { ...complete, aliasCalls: 0, manualCalls: 1, knownSubtotal: "0.65" },
+    "0.65"
+  )
+  const first = detail.spans[1]
+  first.name = "image_generation studio-1"
+  first.attributes = {
+    "gen_ai.operation.name": "image_generation",
+    "gen_ai.request.model": "studio-1",
+  }
+  first.usage = {
+    cost: { total: "0.25", nativeCurrency: "CNY", nativeTotal: "2" },
+  }
+  first.costCoverage = {
+    ...complete,
+    billableCalls: 1,
+    knownCostCalls: 1,
+    manualCalls: 1,
+    aliasCalls: 0,
+    catalogCalls: 0,
+    knownSubtotal: "0.25",
+  }
+  const second = detail.spans[2]
+  second.usage = {
+    cost: { total: "0.40", nativeCurrency: "USD", nativeTotal: "0.40" },
+  }
+  second.costCoverage = {
+    ...first.costCoverage,
+    manualCalls: 0,
+    catalogCalls: 1,
+    knownSubtotal: "0.40",
+  }
+  const { summary } = await showCost(page, { detail })
+  await expect(summary.locator("[data-cost-row]")).toContainText("USD 0.65")
+  const row = (id: string) =>
+    page.locator(`[data-testid="native-chain-span"][data-span-id="${id}"]`)
+  await expect(row("first-model")).toContainText(
+    uiText("en-US", "modelSpan.imageGeneration")
+  )
+  await row("first-model").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel.locator("[data-cost-row]")).toContainText("USD 0.25")
+  await expect(panel).toContainText("Original amount: CNY 2")
+  await page.screenshot({ path: testInfo.outputPath("native-amount.png") })
+  await row("second-model").click()
+  await expect(panel.locator("[data-cost-row]")).toContainText("USD 0.40")
+  await expect(panel).not.toContainText("Original amount")
+})
+
 test("explicit zero stays a priced zero rather than becoming unknown", async ({
   page,
 }) => {
@@ -601,15 +653,17 @@ test("rich tariff failures explain their actual causes and retain full evidence"
     detail: pricedTrace(
       {
         ...complete,
-        billableCalls: 4,
+        billableCalls: 6,
         knownCostCalls: 0,
         aliasCalls: 0,
         catalogCalls: 0,
-        unknownCalls: 4,
+        unknownCalls: 6,
         knownSubtotal: null,
         unknownReasons: {
           [richReason]: 1,
           [missingPrice]: 1,
+          tariff_condition_missing: 1,
+          invalid_reported_cost: 1,
           unsupported_currency: 1,
           invalid_billing_mode: 1,
         },
@@ -619,7 +673,14 @@ test("rich tariff failures explain their actual causes and retain full evidence"
   })
   await summary.locator("[data-cost-details-trigger]").click()
   const details = page.locator("[data-cost-details-body]")
-  for (const reason of ["unsupported", "price", "currency", "invalidBilling"]) {
+  for (const reason of [
+    "unsupported",
+    "price",
+    "currency",
+    "invalidBilling",
+    "tariff_condition_missing",
+    "invalid_reported_cost",
+  ]) {
     const explanation = details.getByText(
       uiText("en-US", `modelPricing.cost.popup.reasons.${reason}`),
       { exact: true }

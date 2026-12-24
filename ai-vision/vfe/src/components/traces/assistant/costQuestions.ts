@@ -355,6 +355,8 @@ export function answerCost(
             "price_not_configured",
             "price_not_effective",
             "price_bucket_missing",
+            "tariff_condition_missing",
+            "invalid_reported_cost",
             "usage_missing",
             "subscription_billing",
           ].includes(code)

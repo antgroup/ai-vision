@@ -5564,6 +5564,12 @@
   "modelSpan": {
     "chat": "Model chat",
     "embedding": "Generate embeddings",
+    "imageGeneration": "Generate images",
+    "videoGeneration": "Generate video",
+    "audioGeneration": "Generate audio",
+    "speechSynthesis": "Synthesize speech",
+    "speechRecognition": "Recognize speech",
+    "modelRequest": "Model request",
     "originalName": "Original name: {{name}}"
   },
   "traceUserInput": {
@@ -6438,11 +6444,11 @@
           "reference": "Selected reference prices"
         },
         "reasons": {
-          "tariff_condition_missing": "Missing usage or dimensions for a conditional price",
-          "invalid_reported_cost": "Invalid reported cost or currency conversion",
+          "tariff_condition_missing": "Check that the call reports the usage and dimensions required by the pricing rule.",
+          "invalid_reported_cost": "The reported cost could not be verified. Check the amount, currency and exchange rate.",
           "officialPrice": "No official rate is available for this model, so the estimate is unavailable.",
           "publisherExchangeRate": "The publisher lists a price in another currency. An exchange rate is needed to estimate the cost.",
-          "price": "A token rate is missing, so the full amount cannot be estimated.",
+          "price": "A rate is missing, so the full amount cannot be estimated.",
           "usage": "Complete usage is missing, so an estimate is unavailable.",
           "identity": "Provider or model information is missing, so a price cannot be matched.",
           "time": "The call time is missing, so the applicable price is unknown.",
@@ -6475,11 +6481,13 @@
       "publisher_exchange_rate_unavailable": "Exchange rate for publisher pricing unavailable",
       "price_not_configured": "No matching price configured",
       "pricing_time_missing": "Call timestamp unknown",
+      "tariff_condition_missing": "Missing usage or dimensions for conditional pricing",
+      "invalid_reported_cost": "Invalid reported cost or currency conversion",
       "price_not_effective": "No effective rule at this time",
       "usage_missing": "Usage not fully reported",
       "unsupported_pricing": "Unsupported pricing conditions",
       "overlapping_usage_buckets": "Token buckets overlap",
-      "price_bucket_missing": "Missing token bucket rate",
+      "price_bucket_missing": "Missing rate for a billing unit",
       "unsupported_currency": "Unsupported currency",
       "cost_missing": "Cost evidence missing",
       "ambiguous_nested_generations": "Ambiguous nested calls",

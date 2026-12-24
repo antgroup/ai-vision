@@ -277,13 +277,30 @@ async function pricingPage(
             version: `import-${index}`,
             active: true,
             createdAt: "2026-10-26T00:00:00Z",
-            rates: {},
-            tariff: {
-              ...(item.tariff as Record<string, unknown>),
-              overrides: [],
-            },
+            ...(item.tariff
+              ? {
+                  rates: {},
+                  tariff: {
+                    ...(item.tariff as Record<string, unknown>),
+                    overrides: [],
+                  },
+                }
+              : { rates, catalogSnapshot: catalog.snapshotId }),
           })
         )
+        if (
+          !body.preview &&
+          imported.some((rule: { catalogSnapshot?: string }) =>
+            Boolean(
+              rule.catalogSnapshot &&
+              rule.catalogSnapshot !== body.catalogSnapshot
+            )
+          )
+        )
+          return route.fulfill({
+            status: 400,
+            json: { code: 1001, message: "Catalog changed. Preview again." },
+          })
         if (!body.preview) rules.push(...imported)
         return ok({
           preview: body.preview,
@@ -352,6 +369,9 @@ async function pricingPage(
   }
   return {
     writes,
+    changeSnapshot: (id: string) => {
+      catalog.snapshotId = id
+    },
     searches,
     inventoryWindows,
     inventories: () => inventories,
@@ -1830,6 +1850,54 @@ for (const missing of ["provider", "model"] as const) {
     ).toBe(true)
   })
 }
+
+test("catalog snapshot changes require a new preview before importing aliases", async ({
+  page,
+}) => {
+  const fixture = await pricingPage(page)
+  await openRules(page)
+  const button = (key: string) =>
+    page.getByRole("button", {
+      name: uiText("en-US", `modelPricing.import.${key}`),
+    })
+  await button("title").click()
+  await page
+    .getByRole("dialog")
+    .locator("textarea")
+    .fill(
+      JSON.stringify({
+        rules: [
+          {
+            provider: "openai",
+            model: "alias-image",
+            kind: "alias",
+            catalogProvider: "openai",
+            catalogModel: "catalog-model",
+            effectiveFrom: "2026-10-26T00:00:00Z",
+          },
+        ],
+      })
+    )
+  await button("preview").click()
+  await expect(button("commit")).toBeEnabled()
+  fixture.changeSnapshot("snapshot-b")
+  await button("commit").click()
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible()
+  await expect(button("commit")).toBeDisabled()
+  await button("preview").click()
+  await button("commit").click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  expect(
+    fixture.writes
+      .filter((entry) => entry.path.endsWith("/rules/import"))
+      .map(({ body }) => [body?.preview, body?.catalogSnapshot])
+  ).toEqual([
+    [true, undefined],
+    [false, "snapshot-a"],
+    [true, undefined],
+    [false, "snapshot-b"],
+  ])
+})
 
 test("preview and import a native-currency image tariff", async ({
   page,

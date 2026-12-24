@@ -68,6 +68,12 @@ export function CostGuidance({
         "pricing_time_missing",
         "overlapping_usage_buckets"
       ) && <p>{t("assistantPricing.telemetry")}</p>}
+      {has("tariff_condition_missing") && (
+        <p>{t("modelPricing.cost.popup.reasons.tariff_condition_missing")}</p>
+      )}
+      {has("invalid_reported_cost") && (
+        <p>{t("modelPricing.cost.popup.reasons.invalid_reported_cost")}</p>
+      )}
       {has("unsupported_pricing") && (
         <p>{t("modelPricing.cost.popup.reasons.unsupported")}</p>
       )}

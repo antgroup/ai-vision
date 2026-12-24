@@ -79,6 +79,7 @@ export function PricingRuleImport({
   const loadExample = () => {
     setFormat("json")
     setPreview(null)
+    setError("")
     setDocument(
       JSON.stringify(
         {
@@ -106,10 +107,14 @@ export function PricingRuleImport({
     setBusy(true)
     setError("")
     try {
+      const catalogSnapshot = preview?.find(
+        (rule) => rule.catalogSnapshot
+      )?.catalogSnapshot
       const result = await importPricingRules(spaceId, {
         format,
         document,
         preview: dryRun,
+        ...(!dryRun && catalogSnapshot ? { catalogSnapshot } : {}),
       })
       if (dryRun) {
         setPreview(result.rules)
@@ -118,6 +123,7 @@ export function PricingRuleImport({
         onClose()
       }
     } catch (err) {
+      setPreview(null)
       setError(
         err instanceof Error ? err.message : t("modelPricing.import.error")
       )
@@ -134,7 +140,7 @@ export function PricingRuleImport({
     >
       <DialogContent
         size="form"
-        className="overflow-y-auto"
+        className="min-w-0 overflow-y-auto [overflow-wrap:anywhere]"
         showCloseButton={!busy}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -177,6 +183,7 @@ export function PricingRuleImport({
             onChange={(event) => {
               setFormat(event.target.value as "json" | "yaml")
               setPreview(null)
+              setError("")
             }}
           >
             <option value="json">JSON</option>
@@ -194,6 +201,7 @@ export function PricingRuleImport({
             onChange={(event) => {
               setDocument(event.target.value)
               setPreview(null)
+              setError("")
             }}
           />
         </label>
@@ -224,7 +232,7 @@ export function PricingRuleImport({
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             variant="outline"
             disabled={busy || !document.trim()}
@@ -233,7 +241,7 @@ export function PricingRuleImport({
             {t("modelPricing.import.preview")}
           </Button>
           <Button
-            disabled={busy || !preview}
+            disabled={busy || !preview?.length}
             onClick={() => void submit(false)}
           >
             {t("modelPricing.import.commit")}

@@ -1,5 +1,3 @@
-type ModelOperation = "chat" | "embedding"
-
 interface ModelSpanInput {
   name?: string | null
   attributes?: Record<string, unknown>
@@ -7,16 +5,26 @@ interface ModelSpanInput {
   model?: string | null
 }
 
-const OPERATIONS: Record<string, ModelOperation> = {
+const OPERATIONS = {
   chat: "chat",
+  image_generation: "imageGeneration",
+  video_generation: "videoGeneration",
+  audio_generation: "audioGeneration",
+  speech_synthesis: "speechSynthesis",
+  speech_recognition: "speechRecognition",
+  model_request: "modelRequest",
   embed: "embedding",
   embedding: "embedding",
   embeddings: "embedding",
   create_embedding: "embedding",
-}
+} as const
+
+type ModelOperation = (typeof OPERATIONS)[keyof typeof OPERATIONS]
 
 function operationFor(value: string): ModelOperation | null {
-  return Object.hasOwn(OPERATIONS, value) ? OPERATIONS[value] : null
+  return Object.hasOwn(OPERATIONS, value)
+    ? OPERATIONS[value as keyof typeof OPERATIONS]
+    : null
 }
 
 function text(value: unknown): string {

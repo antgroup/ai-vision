@@ -614,6 +614,22 @@ test("suggestions resolve in all three languages and the model context survives 
   }
 })
 
+test("pricing gaps explain missing tariff conditions and invalid reported costs in each language", async () => {
+  const partial = await windowCosts(true)
+  partial.periods.at(-1)!.coverage.unknownReasons = {
+    "tariff_condition_missing:private-rule": 1,
+    invalid_reported_cost: 1,
+  }
+  for (const locale of ["en-US", "ja-JP", "zh-CN"]) {
+    const { ask, prompt, t } = await conversation(partial, locale)
+    const { text } = ask(prompt.askGaps)
+    for (const code of ["tariff_condition_missing", "invalid_reported_cost"]) {
+      assert.ok(text.includes(t("modelPricing.reasons." + code)), locale)
+    }
+    assert.doesNotMatch(text, /private-rule|modelPricing\.reasons\./)
+  }
+})
+
 test("unpriced calls cannot become zero, a spend ranking, a savings claim or a comparable total", async () => {
   const { ask } = await conversation(await windowCosts(true))
   for (const q of [

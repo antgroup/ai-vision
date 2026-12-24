@@ -506,10 +506,9 @@ export function SpanDetailPanel({
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome =
-      skillInfo && !skillDetails.association
-        ? resolveSkillReadEvidence(span).call
-        : resolveToolSpanOutcome(span, displayedOutput)
+    const outcome = skillInfo && !skillDetails.association
+      ? resolveSkillReadEvidence(span).call
+      : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit
     // span status, and a recorded span error always wins in the presentation.
     if (outcome === "error" || mcpInfo || skillInfo) {
