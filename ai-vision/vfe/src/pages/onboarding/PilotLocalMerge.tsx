@@ -22,11 +22,19 @@ function preview(
   config: string,
   replace: boolean,
   http: boolean,
-  captureEdited: boolean
+  captureEdited: boolean,
+  selectedClient?: string
 ) {
   try {
     return {
-      result: mergePilotConfig(source, config, replace, http, captureEdited),
+      result: mergePilotConfig(
+        source,
+        config,
+        replace,
+        http,
+        captureEdited,
+        selectedClient
+      ),
     }
   } catch (failure) {
     return {
@@ -40,6 +48,7 @@ export function PilotLocalMerge({
   config,
   platform,
   appId,
+  selectedClient,
   http,
   captureEdited,
   onSourceChange,
@@ -48,6 +57,7 @@ export function PilotLocalMerge({
   config: string | null
   platform: PilotGuidePlatform
   appId: string
+  selectedClient?: string
   http: boolean
   captureEdited: boolean
   onSourceChange: (text: string) => void
@@ -69,7 +79,7 @@ export function PilotLocalMerge({
       : "~/.loongsuite-pilot/config.json"
   const { result, error, affectedApp } =
     source.trim() && config
-      ? preview(source, config, replace, http, captureEdited)
+      ? preview(source, config, replace, http, captureEdited, selectedClient)
       : {}
   const hasInput = reading || failed || Boolean(source.trim())
   const output = hasInput ? (result?.output ?? null) : config

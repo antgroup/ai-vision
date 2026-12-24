@@ -440,13 +440,15 @@ async function fixture(
     ].find((candidate) => existsSync(candidate) && statSync(candidate).isFile())
     assert.ok(fullPath, `Module exists: ${filename}`)
     if (cache.has(fullPath)) return cache.get(fullPath)!
-    const output = ts.transpileModule(readFileSync(fullPath, "utf8"), {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
-      },
-    }).outputText.replaceAll("import.meta.env.DEV", "false")
+    const output = ts
+      .transpileModule(readFileSync(fullPath, "utf8"), {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          target: ts.ScriptTarget.ES2022,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+      })
+      .outputText.replaceAll("import.meta.env", "({})")
     const exports: Record<string, unknown> = {}
     cache.set(fullPath, exports)
     new Function("require", "exports", output)((name: string) => {

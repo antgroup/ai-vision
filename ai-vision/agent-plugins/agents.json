@@ -9,7 +9,7 @@
     "binary": "cchooks",
     "features": "common,tool_context",
     "host": "claude",
-    "pilot": { "agent_id": "claude-code", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "claude-code" }
   },
   {
     "key": "codex",
@@ -21,7 +21,7 @@
     "binary": "cdxhooks",
     "features": "common,tool_context",
     "host": "codex",
-    "pilot": { "agent_id": "codex", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "codex" }
   },
   {
     "key": "kimi",
@@ -43,7 +43,7 @@
     "source": "opencode/observ-opencode",
     "package": "observ-opencode",
     "host": "opencode",
-    "pilot": { "agent_id": "opencode", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "opencode" }
   },
   {
     "key": "openclaw",
@@ -54,7 +54,7 @@
     "source": "openclaw/observ-openclaw",
     "package": "observ-openclaw",
     "host": "openclaw",
-    "pilot": { "agent_id": "openclaw", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "openclaw" }
   },
   {
     "key": "pi",
@@ -65,7 +65,7 @@
     "source": "pi/observ-pi",
     "package": "observ-pi",
     "host": "pi",
-    "pilot": { "agent_id": "pi-coding-agent", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "pi-coding-agent" }
   },
   {
     "key": "hermes",
@@ -74,7 +74,7 @@
     "name": "Hermes Agent",
     "icon": "/assets/agents/hermes.png",
     "host": "hermes",
-    "pilot": { "agent_id": "hermes-agent", "platforms": ["macos", "linux", "windows"] },
+    "pilot": { "agent_id": "hermes-agent" },
     "setup_mode": "OTHER",
     "source_install": true,
     "native_relay_onboarding": {
@@ -94,7 +94,7 @@
     "source": "deepseek/observ-dsh",
     "package": "observ-dsh",
     "host": "dsh",
-    "pilot": { "agent_id": "dsh", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "dsh" }
   },
   {
     "key": "antigravity",
@@ -104,7 +104,7 @@
     "icon": "/assets/agents/antigravity-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "antigravity", "platforms": ["macos", "windows"] }
+    "pilot": { "agent_id": "antigravity" }
   },
   {
     "key": "antigravity-cli",
@@ -114,7 +114,7 @@
     "icon": "/assets/agents/antigravity-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "antigravity-cli", "platforms": ["macos", "windows"] }
+    "pilot": { "agent_id": "antigravity-cli" }
   },
   {
     "key": "codebuddy-ide",
@@ -124,7 +124,7 @@
     "icon": "/assets/agents/codebuddy-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "codebuddy-ide", "platforms": ["macos"] }
+    "pilot": { "agent_id": "codebuddy-ide" }
   },
   {
     "key": "codebuddy-ide-intl",
@@ -134,7 +134,7 @@
     "icon": "/assets/agents/codebuddy-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "codebuddy-ide-intl", "platforms": ["macos"] }
+    "pilot": { "agent_id": "codebuddy-ide-intl" }
   },
   {
     "key": "copilot",
@@ -144,7 +144,7 @@
     "icon": "/assets/agents/githubcopilot.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "copilot", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "copilot" }
   },
   {
     "key": "cursor",
@@ -154,7 +154,7 @@
     "icon": "/assets/agents/cursor.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "cursor", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "cursor" }
   },
   {
     "key": "doubao-work",
@@ -164,7 +164,7 @@
     "icon": "/assets/agents/doubao-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "doubao-work", "platforms": ["macos", "windows"] }
+    "pilot": { "agent_id": "doubao-work" }
   },
   {
     "key": "doubao",
@@ -174,7 +174,7 @@
     "icon": "/assets/agents/doubao-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "doubao", "platforms": ["macos", "windows"] }
+    "pilot": { "agent_id": "doubao" }
   },
   {
     "key": "grok-build",
@@ -184,7 +184,7 @@
     "icon": "/assets/agents/grok.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "grok-build", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "grok-build" }
   },
   {
     "key": "kiro-cli",
@@ -194,7 +194,7 @@
     "icon": "/assets/agents/kiro-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "kiro-cli", "platforms": ["macos", "linux"] }
+    "pilot": { "agent_id": "kiro-cli" }
   },
   {
     "key": "mimo-code",
@@ -204,7 +204,7 @@
     "icon": "/assets/agents/xiaomimimo.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "mimo-code", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "mimo-code" }
   },
   {
     "key": "qoder",
@@ -214,7 +214,7 @@
     "icon": "/assets/agents/qoder-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qoder", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "qoder" }
   },
   {
     "key": "qoder-cn",
@@ -224,7 +224,7 @@
     "icon": "/assets/agents/qoder-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qoder-cn", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "qoder-cn" }
   },
   {
     "key": "qoder-work",
@@ -234,7 +234,7 @@
     "icon": "/assets/agents/qoder-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qoder-work", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "qoder-work" }
   },
   {
     "key": "qoder-work-cn",
@@ -244,7 +244,7 @@
     "icon": "/assets/agents/qoder-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qoder-work-cn", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "qoder-work-cn" }
   },
   {
     "key": "qwen-code-cli",
@@ -254,7 +254,7 @@
     "icon": "/assets/agents/qwen-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qwen-code-cli", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "qwen-code-cli" }
   },
   {
     "key": "qwen-work-cn",
@@ -264,7 +264,7 @@
     "icon": "/assets/agents/qwen-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "qwen-work-cn", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "qwen-work-cn" }
   },
   {
     "key": "trae-agent",
@@ -274,7 +274,7 @@
     "icon": "/assets/agents/trae-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "trae-agent", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "trae-agent" }
   },
   {
     "key": "trae-cn",
@@ -284,7 +284,7 @@
     "icon": "/assets/agents/trae-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "trae-cn", "platforms": ["macos", "windows"] }
+    "pilot": { "agent_id": "trae-cn" }
   },
   {
     "key": "workbuddy",
@@ -294,7 +294,7 @@
     "icon": "/assets/agents/workbuddy-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "workbuddy", "platforms": ["macos", "linux", "windows"] }
+    "pilot": { "agent_id": "workbuddy" }
   },
   {
     "key": "workbuddy-ai",
@@ -304,7 +304,7 @@
     "icon": "/assets/agents/workbuddy-color.svg",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "workbuddy-ai", "platforms": ["macos", "windows"] }
+    "pilot": { "agent_id": "workbuddy-ai" }
   },
   {
     "key": "wukong",
@@ -314,7 +314,7 @@
     "icon": "/assets/agents/wukong.png",
     "setup_mode": "OTHER",
     "source_install": true,
-    "pilot": { "agent_id": "wukong", "platforms": ["macos", "linux"] }
+    "pilot": { "agent_id": "wukong" }
   },
   {
     "key": "minimax-code",

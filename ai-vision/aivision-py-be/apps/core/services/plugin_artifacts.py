@@ -58,8 +58,17 @@ def artifacts_root() -> Path:
     return Path(override).expanduser().resolve() if override else plugins_root() / "dist"
 
 
-def plugin_catalog() -> list[dict]:
-    return json.loads((plugins_root() / "agents.json").read_text())
+def plugin_catalog(*, support_rows=None) -> list[dict]:
+    from .pilot_catalog import bundled_support, install_platforms
+
+    catalog = json.loads((plugins_root() / "agents.json").read_text())
+    if support_rows is None:
+        support_rows = bundled_support()
+    platforms = install_platforms(support_rows)
+    for plugin in catalog:
+        if pilot := plugin.get("pilot"):
+            pilot["platforms"] = platforms.get(pilot["agent_id"], [])
+    return catalog
 
 
 def public_base_url(request) -> str:
