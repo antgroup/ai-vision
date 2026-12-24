@@ -27,11 +27,29 @@ _RULES = {
     "output": "primary_agent_output_final_assistant",
 }
 _TEXT_PART_TYPES = (None, "text", "input_text", "output_text")
-_NON_FINAL_FINISH_REASONS = {"tool_calls", "function_call", "tool_use"}
-_TOOL_CALL_PART_TYPES = (
+_TOOL_CALL_TYPES = (
     "tool_call",
     "tool_use",
     "function_call",
+    "custom_tool_call",
+    "web_search_call",
+)
+_NON_FINAL_FINISH_REASONS = {"tool_calls", *_TOOL_CALL_TYPES}
+_TOOL_CALL_FIELDS = ("tool_calls", *_TOOL_CALL_TYPES)
+_MESSAGE_FIELDS = (
+    "content",
+    "parts",
+    *_TOOL_CALL_FIELDS,
+    "finish_reason",
+    "finishReason",
+    "stop_reason",
+    "stopReason",
+    "refusal",
+    "reasoning",
+    "reasoning_content",
+    "attachments",
+    "artifacts",
+    "files",
 )
 _NON_TEXT_OUTPUT_FIELDS = ("refusal", "reasoning", "reasoning_content", "attachments", "artifacts", "files")
 _LANGCHAIN_ROLES = {
@@ -339,23 +357,7 @@ def _langchain_message(item):
     for container in containers:
         if not isinstance(container, dict):
             continue
-        for key in (
-            "content",
-            "parts",
-            "tool_calls",
-            "function_call",
-            "tool_call",
-            "finish_reason",
-            "finishReason",
-            "stop_reason",
-            "stopReason",
-            "refusal",
-            "reasoning",
-            "reasoning_content",
-            "attachments",
-            "artifacts",
-            "files",
-        ):
+        for key in _MESSAGE_FIELDS:
             if key in container and key not in converted:
                 converted[key] = container[key]
     if "content" not in converted and isinstance(item.get("content"), str):
@@ -376,7 +378,7 @@ def _message_list(value, depth):
             continue
         if not isinstance(item, dict):
             return []
-        if item.get("type") in _TOOL_CALL_PART_TYPES:
+        if item.get("type") in _TOOL_CALL_TYPES:
             messages.append({"role": "assistant", "tool_calls": [item]})
             continue
         converted = _langchain_message(item)
@@ -392,7 +394,7 @@ def _response_messages(value):
     for item in output:
         if not isinstance(item, dict):
             continue
-        if item.get("type") in _TOOL_CALL_PART_TYPES:
+        if item.get("type") in _TOOL_CALL_TYPES:
             messages.append({"role": "assistant", "tool_calls": [item]})
             continue
         if item.get("type") not in (None, "message"):
@@ -401,7 +403,7 @@ def _response_messages(value):
         if not isinstance(role, str) or role.strip().lower() not in _LANGCHAIN_ROLES:
             continue
         message = {"role": role}
-        for key in ("content", "parts", "refusal"):
+        for key in _MESSAGE_FIELDS:
             if key in item:
                 message[key] = item[key]
         messages.append(message)
@@ -440,13 +442,16 @@ def _valid_message(message):
 
 
 def _has_tool_call(message):
-    if any(message.get(key) not in (None, "", [], {}) for key in ("tool_calls", "function_call", "tool_call")):
+    if any(
+        message.get(key) not in (None, "", [], {})
+        for key in _TOOL_CALL_FIELDS
+    ):
         return True
     for container in (message.get("parts"), message.get("content")):
         if isinstance(container, list) and any(
             isinstance(part, dict)
             and isinstance(part.get("type"), str)
-            and part.get("type") in _TOOL_CALL_PART_TYPES
+            and part.get("type") in _TOOL_CALL_TYPES
             for part in container
         ):
             return True
