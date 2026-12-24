@@ -1231,11 +1231,17 @@ for (const denied of [403, 404]) {
     await (await refresh).finished()
     await context.setOffline(true)
     await page.waitForFunction(() => !navigator.onLine)
+    const deniedAlert = page
+      .getByRole("alert", { includeHidden: true })
+      .filter({ hasText: `HTTP ${denied}` })
+    await expect(deniedAlert).toBeVisible()
     await expect(card).toHaveCount(0)
     // Leave while a default automatic retry would be paused offline.
     await page.clock.fastForward(1_500)
     await page.getByRole("link", { name: "Agent 轨迹", exact: true }).click()
     await expect(page).toHaveURL(/\/trace\?/)
+    // The URL can change before Diagnosers unmounts and stops refetching on reconnect.
+    await expect(deniedAlert).not.toBeAttached()
 
     status = 503
     await context.setOffline(false)
