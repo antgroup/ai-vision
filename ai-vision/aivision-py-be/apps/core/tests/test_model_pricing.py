@@ -213,6 +213,31 @@ class PricingApiTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 400)
 
+    def test_yaml_import_accepts_only_plain_rule_data(self):
+        from apps.core.models import ModelPricingRule
+        document = """rules:
+  - provider: supplier
+    model: vision
+    kind: manual
+    effectiveFrom: 2026-10-26T00:00:00Z
+    rates: {input: 1, output: 0}
+"""
+        preview = self.client.post(self.base + '/rules/import', {
+            'format': 'yaml', 'preview': True, 'document': document,
+        }, format='json')
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data['data']['rules'][0]['rates']['output'], '0')
+        for rates in ('{input: !!float 1.5, output: 0}', '{input: !custom 1, output: 0}',
+                      '{input: 1, input: 2, output: 0}', '{input: &rate 1, output: *rate}',
+                      '{input: true, output: 0}', '{input: 1, output: 2, 3: 4}'):
+            with self.subTest(rates=rates):
+                response = self.client.post(self.base + '/rules/import', {
+                    'format': 'yaml', 'preview': False,
+                    'document': document.replace('{input: 1, output: 0}', rates),
+                }, format='json')
+                self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ModelPricingRule.objects.filter(space=self.space).exists())
+
     def test_invalid_bulk_import_is_atomic_and_yaml_does_not_coerce_dates(self):
         from apps.core.models import ModelPricingRule
         invalid = {**self.body, 'provider': 'unknown'}

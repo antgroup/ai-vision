@@ -46,9 +46,10 @@ Space administrators can import up to 500 price rules at once from **Model
 Pricing → Price rules → Import price rules**. Upload or paste JSON or YAML
 (maximum 1 MiB), validate and review the preview, then import. Validation and
 committing use the same server-side rules. The import is atomic. Existing
-effective-dated rules with the same identity are rejected. YAML anchors and
-aliases, duplicate keys and credential fields are rejected. Existing manual
-text-token rules still accept their original `rates` format.
+effective-dated rules with the same identity are rejected. Use plain YAML
+without explicit tags, anchors or aliases. Both formats reject duplicate
+keys and credential fields. Existing manual text-token rules still accept
+their original `rates` format.
 
 For an API import, send `format`, `document` and `preview: true` to
 `POST /rules/import`. If any rule is an alias or reference, copy its returned

@@ -516,18 +516,37 @@ def _unique_rule_mapping(pairs):
     return result
 
 
-class RuleDocumentLoader(yaml.SafeLoader):
-    """Keep ISO timestamps as text and preserve decimal prices."""
-    yaml_implicit_resolvers = {
-        key: [(tag, regex) for tag, regex in resolvers if tag != 'tag:yaml.org,2002:timestamp']
-        for key, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-    }
+def _parse_rule_yaml(material):
+    """Read plain data nodes without dispatching to document-selected constructors."""
+    for token in yaml.scan(material, Loader=yaml.SafeLoader):
+        if isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken, yaml.tokens.TagToken)):
+            raise PricingValidationError('YAML anchors, aliases and explicit tags are unsupported')
 
+    loader = yaml.SafeLoader(material)
 
-RuleDocumentLoader.add_constructor(
-    'tag:yaml.org,2002:map', lambda loader, node: _unique_rule_mapping(loader.construct_pairs(node)))
-RuleDocumentLoader.add_constructor(
-    'tag:yaml.org,2002:float', lambda loader, node: Decimal(loader.construct_scalar(node)))
+    def read(node):
+        if isinstance(node, yaml.MappingNode):
+            return _unique_rule_mapping((read(key), read(value)) for key, value in node.value)
+        if isinstance(node, yaml.SequenceNode):
+            return [read(item) for item in node.value]
+        if not isinstance(node, yaml.ScalarNode):
+            raise PricingValidationError('Invalid YAML rule document')
+        if node.tag in ('tag:yaml.org,2002:str', 'tag:yaml.org,2002:timestamp'):
+            return node.value
+        if node.tag == 'tag:yaml.org,2002:float':
+            return Decimal(node.value)
+        if node.tag == 'tag:yaml.org,2002:int':
+            return loader.construct_yaml_int(node)
+        if node.tag == 'tag:yaml.org,2002:bool':
+            return loader.construct_yaml_bool(node)
+        if node.tag == 'tag:yaml.org,2002:null':
+            return None
+        raise PricingValidationError('Unsupported YAML scalar')
+
+    try:
+        return read(loader.get_single_node())
+    finally:
+        loader.dispose()
 
 
 def parse_rule_import(data):
@@ -544,11 +563,7 @@ def parse_rule_import(data):
         if format_name == 'json':
             parsed = json.loads(material, parse_float=Decimal, object_pairs_hook=_unique_rule_mapping)
         else:
-            # Disallow aliases and anchors to keep expansion and recursion bounded.
-            if any(isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken))
-                   for token in yaml.scan(material)):
-                raise PricingValidationError('YAML anchors and aliases are unsupported')
-            parsed = yaml.load(material, Loader=RuleDocumentLoader)
+            parsed = _parse_rule_yaml(material)
     except (ValueError, InvalidOperation, yaml.YAMLError, RecursionError) as exc:
         if isinstance(exc, PricingValidationError):
             raise
