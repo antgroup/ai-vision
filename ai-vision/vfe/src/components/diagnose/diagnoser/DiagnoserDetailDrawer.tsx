@@ -511,10 +511,10 @@ export function DiagnoserDetailDrawer({
                       <TableBody>
                         {metrics.map((metric, index) => (
                           <TableRow key={index}>
-                            <TableCell className="font-mono text-sm">
+                            <TableCell className="w-2/5 font-mono text-sm wrap-anywhere whitespace-normal">
                               {(metric.name as string) || "—"}
                             </TableCell>
-                            <TableCell className="text-sm">
+                            <TableCell className="text-sm wrap-anywhere whitespace-normal">
                               {(metric.desc as string) || "—"}
                             </TableCell>
                           </TableRow>

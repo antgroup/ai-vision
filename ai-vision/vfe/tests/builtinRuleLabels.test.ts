@@ -127,6 +127,113 @@ test("the four canonical Core presets share labels across the catalog, Trace cho
   }
 })
 
+test("saved specialists and Trace options share localized names, descriptions and metric explanations", () => {
+  const examples = [
+    {
+      builtin_key: "structured_output_contract",
+      canonical_variant: "json_object_fields",
+      name: "结构化输出契约",
+      description:
+        "检查完整最终输出是否为 JSON 对象，以及要求的顶层字段是否存在并符合类型。",
+      en: "Structured output contract",
+      ja: "構造化出力の契約",
+    },
+    {
+      builtin_key: "required_tool_execution",
+      canonical_variant: "observed_tool_completion",
+      name: "必需工具执行",
+      description:
+        "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。",
+      en: "Required tool execution",
+      ja: "必須ツールの実行",
+    },
+  ]
+  for (const {
+    builtin_key,
+    canonical_variant,
+    name,
+    description,
+    en,
+    ja,
+  } of examples) {
+    const spec = {
+      builtin_key,
+      canonical_variant,
+      specialist_policy: { kind: `${builtin_key}_v1` },
+      metrics: [{ name: builtin_key, desc: description }],
+    }
+    const dto = { ...rule("specialist", "1.0.0"), name, description, spec }
+    for (const [locale, expected] of [
+      ["en-US", en],
+      ["ja-JP", ja],
+      ["zh-CN", name],
+    ]) {
+      const t = translator(locale)
+      const card = toDiagnoser(dto, [], t)
+      assert.equal(card.name, expected)
+      assert.equal(card.uuid, dto.uuid)
+      assert.equal(card.originalName, dto.name)
+      if (locale !== "zh-CN") assert.notEqual(card.description, description)
+      assert.deepEqual(
+        diagnosisRunLabels(
+          {
+            ...dto,
+            builtin_key,
+            canonical_variant,
+            is_specialist: true,
+            category: "outcome",
+            selectable: true,
+            unavailable_reason: null,
+            executor: null,
+          },
+          t
+        ),
+        { name: expected, description: card.description }
+      )
+      assert.deepEqual(toDiagnoserDetailSpec(dto, t).metrics, [
+        { name: builtin_key, desc: card.description },
+      ])
+      assert.equal(spec.metrics[0].desc, description)
+    }
+  }
+})
+
+test("saved specialist labels require a known identity and preserve independent edits", () => {
+  const t = translator("en-US")
+  const dto: DiagnoserDTO = {
+    ...rule("specialist_llm", "1.0.0"),
+    mode: "llm",
+    name: "回答相关性",
+    description:
+      "仅核对显式当前文本的相关性；历史、图片、完成与外部执行未在此项验证。",
+    spec: {
+      builtin_key: "answer_relevance",
+      canonical_variant: "explicit_current_text",
+      specialist_policy: { kind: "answer_relevance_v1" },
+      prompt: "原始提示词",
+      metrics: [{ name: "answer_relevance", desc: "团队说明" }],
+    },
+  }
+  const renamed = toDiagnoser({ ...dto, name: "团队抽查" }, [], t)
+  assert.equal(renamed.name, "团队抽查")
+  assert.notEqual(renamed.description, dto.description)
+  const edited = toDiagnoser({ ...dto, description: "本组说明" }, [], t)
+  assert.equal(edited.name, "Answer relevance")
+  assert.equal(edited.description, "本组说明")
+  assert.deepEqual(toDiagnoserDetailSpec(dto, t), dto.spec)
+  for (const input of [
+    { ...dto, type: "custom" as const },
+    { ...dto, version: "2.0.0" },
+    { ...dto, mode: "rule" as const },
+    { ...dto, spec: { ...dto.spec, specialist_policy: null } },
+    { ...dto, spec: { ...dto.spec, canonical_variant: "unknown" } },
+  ]) {
+    const card = toDiagnoser(input, [], t)
+    assert.equal(card.name, dto.name)
+    assert.equal(card.description, dto.description)
+  }
+})
+
 const names = {
   "zh-CN": [
     "工具执行结果",

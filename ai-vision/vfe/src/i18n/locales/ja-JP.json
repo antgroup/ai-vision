@@ -2426,6 +2426,18 @@
             "name": "保護対象マーカーの露出",
             "description": "設定された完全一致マーカーのみを確認します。他の秘密情報や言い換えは検出範囲外の場合があります。"
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "構造化出力の契約",
+            "description": "最終出力全体が JSON オブジェクトで、トップレベルの必須フィールドがすべて存在し、指定した型と一致するかを確認します。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必須ツールの実行",
+            "description": "Framework のトレースで、指定したツールが正常に実行を完了したかを確認します。成功を裏付ける信頼できる記録がない場合は、チェックをスキップします。"
+          }
         }
       },
       "startNew": "新しい診断を開始",
