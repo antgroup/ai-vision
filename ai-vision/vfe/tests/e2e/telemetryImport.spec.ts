@@ -108,6 +108,26 @@ async function expectRoute(
   })
 }
 
+async function expectUnclippedText(text: Locator) {
+  await expect(text).toBeVisible()
+  await expect
+    .poll(() =>
+      text.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const bounds = element.getBoundingClientRect()
+        return [...range.getClientRects()].every(
+          ({ left, right, top, bottom }) =>
+            left >= Math.max(0, bounds.left) - 1 &&
+            right <= Math.min(window.innerWidth, bounds.right) + 1 &&
+            top >= bounds.top - 1 &&
+            bottom <= bounds.bottom + 1
+        )
+      })
+    )
+    .toBe(true)
+}
+
 test("a new import starts without probes and a disabled deployment blocks setup", async ({
   page,
 }) => {
@@ -332,26 +352,30 @@ for (const { locale, dark } of [
 
     await page.setViewportSize({ width: 390, height: 844 })
     const archived = inspect("Archived payments")
-    const expectLabelFits = async (section: Locator) => {
-      await expect(badge(section)).toBeVisible()
-      expect(
-        await badge(section).evaluate((element) => {
-          const { left, right } = element.getBoundingClientRect()
-          const parent = element.parentElement!
-          const bounds = parent.getBoundingClientRect()
-          const name = element.previousElementSibling!
-          return (
-            name.scrollWidth > name.clientWidth &&
-            element.scrollWidth <= element.clientWidth &&
-            left >= bounds.left &&
-            right <= bounds.right
-          )
-        })
-      ).toBe(true)
-    }
-    await expectLabelFits(archived)
+    const name = disabledTargets[1].custom_name!
+    const historyName = archived.getByText(name, { exact: true })
+    await expect(historyName).toHaveCSS("text-overflow", "ellipsis")
+    expect(
+      await historyName.evaluate((el) => el.scrollWidth > el.clientWidth)
+    ).toBe(true)
+    await expectUnclippedText(badge(archived))
     await archived.click()
-    await expectLabelFits(targetHeading("Archived payments"))
+    const heading = targetHeading("Archived payments")
+    const detailName = heading.getByText(name, { exact: true })
+    await expectUnclippedText(detailName)
+    expect(
+      await detailName.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        return range.getClientRects().length
+      })
+    ).toBeGreaterThan(1)
+    await expectUnclippedText(badge(heading))
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBe(390)
+    if (locale !== "ja-JP")
+      await capture(page, `agent-labels-detail-narrow-${screenshotSuffix}`)
   })
 }
 
@@ -1513,6 +1537,85 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     await capture(page, `12-scope-mobile-${locale}`)
   })
 }
+
+test("long and pending target names fit the Step 2 selector at 390 px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { controls } = await fixture(page)
+  const activeName = "Checkout Production ".repeat(7).slice(0, 128)
+  const pendingName = "Checkout Sandbox ".repeat(8).slice(0, 127) + "1"
+  const active = { ...controls.eligibleAgents[0], custom_name: activeName }
+  const pending = {
+    ...active,
+    uuid: "pending-checkout",
+    custom_name: pendingName,
+    status: 2,
+  }
+  controls.eligibleAgents = [active, pending]
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  const trigger = page.getByRole("combobox", {
+    name: t("target.agent"),
+    exact: true,
+  })
+
+  const expectBoundedName = async (item: Locator, name: string) => {
+    const label = item.getByText(name, { exact: true })
+    await expect(label).toHaveCSS("text-overflow", "ellipsis")
+    expect(
+      await item.evaluate((element) => {
+        const bounds = element.getBoundingClientRect()
+        return (
+          bounds.left >= 0 &&
+          bounds.right <= window.innerWidth &&
+          element.scrollWidth <= element.clientWidth
+        )
+      })
+    ).toBe(true)
+    expect(
+      await label.evaluate(
+        (element) =>
+          element.clientWidth >= 30 && element.scrollWidth > element.clientWidth
+      )
+    ).toBe(true)
+  }
+
+  await trigger.click()
+  const listbox = page.getByRole("listbox")
+  const activeOption = listbox.getByRole("option", {
+    name: activeName,
+    exact: true,
+  })
+  const pendingOption = listbox.getByRole("option", {
+    name: `${pendingName} · ${t("target.pending")}`,
+    exact: true,
+  })
+  await expectBoundedName(activeOption, activeName)
+  await expectBoundedName(pendingOption, pendingName)
+  await expectUnclippedText(
+    pendingOption.getByText(`· ${t("target.pending")}`, { exact: true })
+  )
+  await capture(page, "agent-labels-step-2-menu-narrow-en-US-light")
+  await pendingOption.click()
+  await expectBoundedName(trigger, pendingName)
+  await expectUnclippedText(
+    trigger.getByText(`· ${t("target.pending")}`, { exact: true })
+  )
+  expect(
+    await trigger.evaluate((element) => {
+      const bounds = element.getBoundingClientRect()
+      const column = element.parentElement!.getBoundingClientRect()
+      return bounds.left >= column.left && bounds.right <= column.right
+    })
+  ).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390
+  )
+  await capture(page, "agent-labels-step-2-selected-narrow-en-US-light")
+})
 
 test("a high-token failing Session hands its verified Trace to diagnosis and native comparison", async ({
   page,

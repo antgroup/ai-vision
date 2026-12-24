@@ -155,6 +155,7 @@ async function fixture({
   reportExpired = false,
   exportExpired = false,
   disabledTarget,
+  activeAgentName,
   activeAgentCustomName,
   agentTypes = [],
   eligibleAgents,
@@ -173,7 +174,8 @@ async function fixture({
   reportExpired?: boolean
   exportExpired?: boolean
   disabledTarget?: NonNullable<V2SpaceAgentsResponse["disabled_agents"]>[number]
-  activeAgentCustomName?: string
+  activeAgentName?: string
+  activeAgentCustomName?: string | null
   agentTypes?: AgentType[]
   eligibleAgents?: EligibleAgent[]
 } = {}) {
@@ -513,6 +515,7 @@ async function fixture({
       useAgent: () => ({
         agents: agents.map((agent) => ({
           ...agent,
+          name: activeAgentName ?? agent.name,
           custom_name: activeAgentCustomName,
         })),
         disabledAgents: disabledTarget ? [disabledTarget] : [],
@@ -808,6 +811,58 @@ test("the active Agent's custom name stays visible in history and job detail wit
   assert.equal(heading?.querySelector('[data-variant="outline"]'), null)
 })
 
+for (const disabled of [false, true]) {
+  test(`fresh ${disabled ? "disabled" : "active"} Agent metadata takes precedence over cached readiness`, async (context) => {
+    const name = "Renamed Checkout Agent"
+    const ui = await fixture({
+      state: "ready",
+      activeAgentName: name,
+      activeAgentCustomName: null,
+      disabledTarget: disabled
+        ? {
+            uuid: seed.target_agent_uuid,
+            agent_product: seed.target_agent_product,
+            name,
+            custom_name: null,
+          }
+        : undefined,
+      eligibleAgents: [
+        {
+          uuid: seed.target_agent_uuid,
+          agent_product: seed.target_agent_product,
+          name: "Old Agent Name",
+          custom_name: "Old Custom Name",
+          status: 1,
+        },
+      ],
+    })
+    context.after(ui.close)
+    await ui.click("flow.checkEnv")
+    assert.equal(
+      ui.client.getQueryData<ImportReadiness>([
+        "telemetry-import-readiness",
+        "space-a",
+      ])?.eligible_agents?.[0]?.custom_name,
+      "Old Custom Name"
+    )
+
+    await ui.click("flow.history")
+    const row = document.querySelector("tbody tr")
+    await ui.openJob()
+    const heading = document.querySelector("header h2")
+    for (const section of [row, heading]) {
+      assert.ok(section)
+      assert.match(section.textContent, /Renamed Checkout Agent/)
+      assert.doesNotMatch(section.textContent, /Old Agent Name|Old Custom Name/)
+      assert.equal(
+        section.querySelector('[data-slot="badge"][data-variant="outline"]')
+          ?.textContent,
+        disabled ? "telemetryImport.target.disabled" : undefined
+      )
+    }
+  })
+}
+
 for (const { fields, expected } of [
   {
     fields: {
@@ -915,9 +970,13 @@ for (const { scenario, disabled, jobProduct, agentTypes, expected } of [
     await ui.openJob()
     const heading = document.querySelector("header h2")
     for (const section of [row, heading]) {
-      assert.ok(section?.querySelector(`span[title="${expected}"]`))
+      assert.ok(
+        [...(section?.querySelectorAll("span") ?? [])].some(
+          (span) => span.textContent === expected
+        )
+      )
       assert.equal(
-        section.querySelector('[data-slot="badge"][data-variant="outline"]')
+        section?.querySelector('[data-slot="badge"][data-variant="outline"]')
           ?.textContent,
         disabled ? "telemetryImport.target.disabled" : undefined
       )
@@ -1749,6 +1808,38 @@ test("the target selector prefers custom names and retains the pending suffix", 
     "Fallback name",
     "native",
   ]) {
+    await ui.select("import-agent", label)
+    assert.equal(document.getElementById("import-agent")?.textContent, label)
+  }
+})
+
+test("the target selector formats product labels when both names are blank", async (context) => {
+  const ui = await fixture({
+    eligibleAgents: ["ANT_CLAUDE_CODE", "catalog-product"].map((product) => ({
+      uuid: product,
+      name: " ",
+      custom_name: " ",
+      agent_product: product,
+      status: 1,
+    })),
+    agentTypes: [
+      {
+        agent_name: "catalog-agent",
+        agent_product: "catalog-product",
+        display_name: "Catalog Agent",
+        category: "CLI",
+        description: "",
+        icon: null,
+        capabilities: null,
+      },
+    ],
+  })
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+
+  for (const label of ["Claude Code", "Catalog Agent"]) {
     await ui.select("import-agent", label)
     assert.equal(document.getElementById("import-agent")?.textContent, label)
   }

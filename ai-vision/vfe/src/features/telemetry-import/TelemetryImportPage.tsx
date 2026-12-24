@@ -196,10 +196,12 @@ function ImportWorkspace({
   }, [job, confirming])
   const inventory = [...agents, ...(disabledAgents ?? [])]
   const resolveTarget: ResolveImportTarget = (uuid, fallbackProduct) => {
-    const eligible = info?.eligible_agents?.find((a) => a.uuid === uuid)
     const active = agents.find((a) => a.uuid === uuid)
     const disabled = disabledAgents?.find((a) => a.uuid === uuid)
     const matched = active ?? disabled
+    const eligible = matched
+      ? undefined
+      : info?.eligible_agents?.find((a) => a.uuid === uuid)
     const displayName =
       matched && "display_name" in matched ? matched.display_name?.trim() : ""
     const jobProduct = fallbackProduct?.trim()
@@ -207,16 +209,16 @@ function ImportWorkspace({
     return {
       name:
         matched?.custom_name?.trim() ||
-        eligible?.custom_name?.trim() ||
-        eligible?.name?.trim() ||
         matched?.name?.trim() ||
         displayName ||
+        eligible?.custom_name?.trim() ||
+        eligible?.name?.trim() ||
         (jobProduct ? resolveAgentDisplayName(jobProduct, agentTypes) : "") ||
         (inventoryProduct
           ? resolveAgentDisplayName(inventoryProduct, agentTypes)
           : "") ||
         uuid,
-      disabled: !eligible && !active && !!disabled,
+      disabled: !active && !!disabled,
     }
   }
   const onCreated = (

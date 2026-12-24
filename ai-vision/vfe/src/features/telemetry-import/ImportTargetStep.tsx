@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
+import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
 import { Button } from "@/components/ui/button"
 import { ArrowRight, ArrowLeft, ScanSearch } from "lucide-react"
 import {
@@ -17,6 +18,7 @@ import {
 } from "@/components/traces-otel/api"
 import { parseTimestampNs } from "@/components/traces-otel/format"
 import type { OTelSpan } from "@/components/traces-otel/types"
+import { useAgent } from "@/contexts/AgentContext"
 import { throwOnApiError } from "@/lib/api"
 import { telemetryImportApi } from "./api"
 import { ImportIssues, ImportRequestError } from "./feedback"
@@ -117,6 +119,7 @@ export function ImportTargetStep({
   onCreated: (job: ImportJobDetail, checkError: unknown) => void
 }) {
   const { t, i18n } = useTranslation()
+  const { agentTypes } = useAgent()
   const [preset, setPreset] = useState<number>()
   const [agentId, setAgentId] = useState("")
   const [from, setFrom] = useState("")
@@ -229,7 +232,7 @@ export function ImportTargetStep({
   }
   return (
     <div className="space-y-3 text-sm sm:space-y-5">
-      <div className="grid min-w-0 grid-cols-[1fr_auto_1fr] items-end gap-2 sm:gap-3">
+      <div className="grid min-w-0 grid-cols-[3fr_auto_5fr] items-end gap-2 sm:grid-cols-[1fr_auto_1fr] sm:gap-3">
         <div className="grid min-w-0 gap-2">
           <span className="font-medium">
             {t("telemetryImport.connect.project")}
@@ -263,18 +266,36 @@ export function ImportTargetStep({
                 setValidation([])
               }}
             >
-              <SelectTrigger className="w-full" id="import-agent">
+              <SelectTrigger
+                className="w-full min-w-0 px-2 *:data-[slot=select-value]:min-w-0 sm:px-3"
+                id="import-agent"
+              >
                 <SelectValue
                   placeholder={t("telemetryImport.target.selectAgent")}
                 />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent
+                position="popper"
+                align="end"
+                collisionPadding={8}
+                className="w-(--radix-select-trigger-width) max-w-(--radix-select-content-available-width) min-w-[min(16rem,var(--radix-select-content-available-width))]"
+              >
                 {agents.map((a) => (
-                  <SelectItem key={a.uuid} value={a.uuid}>
-                    {a.custom_name?.trim() || a.name?.trim() || a.agent_product}
-                    {a.status === 2
-                      ? " · " + t("telemetryImport.target.pending")
-                      : ""}
+                  <SelectItem
+                    key={a.uuid}
+                    value={a.uuid}
+                    className="[&>span:last-child]:min-w-0"
+                  >
+                    <span className="truncate">
+                      {a.custom_name?.trim() ||
+                        a.name?.trim() ||
+                        resolveAgentDisplayName(a.agent_product, agentTypes)}
+                    </span>
+                    {a.status === 2 && (
+                      <span className="shrink-0 text-xs">
+                        {" · " + t("telemetryImport.target.pending")}
+                      </span>
+                    )}
                   </SelectItem>
                 ))}
               </SelectContent>

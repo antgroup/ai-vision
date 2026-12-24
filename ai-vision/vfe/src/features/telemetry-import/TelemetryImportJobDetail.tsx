@@ -620,10 +620,8 @@ export function TelemetryImportJobDetail({
                 <span className="sr-only">
                   {t("telemetryImport.target.agent")}
                 </span>
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate" title={target.name}>
-                    {target.name}
-                  </span>
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="min-w-0 wrap-anywhere">{target.name}</span>
                   {target.disabled && (
                     <Badge
                       variant="outline"
