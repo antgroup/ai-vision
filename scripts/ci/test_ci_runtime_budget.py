@@ -118,17 +118,14 @@ class RuntimeBudgetTests(unittest.TestCase):
         self.assertNotIn('pnpm test:e2e', commands)
         self.assertNotIn('pnpm build', commands)
 
-    def test_browser_shards_allow_time_for_upgrade_checks_and_job_overhead(self):
+    def test_browser_shards_use_documented_suite_and_job_timeouts(self):
         browser = workflow('framework-e2e.yml')['jobs']['frontend-browser']
         command = next(step['run'] for step in browser['steps']
                        if 'pnpm exec playwright test --shard=' in step.get('run', ''))
-        timeout = re.search(r'--global-timeout=(\d+)\b', command)
-        self.assertIsNotNone(timeout)
-        suite_ms = int(timeout[1])
-        # The upgrade matrix can exhaust a 15-minute shard. Leave time for
-        # container setup, locked dependencies and failure artifact uploads.
-        self.assertGreaterEqual(suite_ms, 18 * 60_000)
-        self.assertGreaterEqual(browser['timeout-minutes'] * 60_000 - suite_ms, 5 * 60_000)
+        # Match the single Playwright limit and the job budget in scripts/ci/README.md.
+        timeouts = re.findall(r'--global-timeout(?:=|\s+)(\S+)', command)
+        self.assertEqual(timeouts, [str(18 * 60_000)])
+        self.assertEqual(browser['timeout-minutes'], 25)
 
     def test_browser_shards_use_the_pinned_playwright_runtime(self):
         browser = workflow('framework-e2e.yml')['jobs']['frontend-browser']
