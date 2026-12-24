@@ -61,7 +61,8 @@ export function toRecord(
     reviewStatus: dto.review_status,
     diagnoserUuid: dto.diagnoser_uuid,
     diagnoserName: labels?.name ?? (frozen?.name || dto.diagnoser_uuid),
-    summary: labels?.summary ?? dto.summary,
+    // AgentLens searches the stored summary before pagination.
+    summary: dto.summary,
     verdict: dto.verdict,
     traceId: dto.target_id,
     experimentGroupIds: _experimentGroupIds(dto.exp_ver_id),

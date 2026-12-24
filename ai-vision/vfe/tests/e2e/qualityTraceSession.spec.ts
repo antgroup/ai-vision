@@ -420,10 +420,7 @@ test("a translated and a custom diagnoser with the same label remain distinguish
   await expect(trigger).toContainText("b202")
 })
 
-test("a localized diagnoser filter keeps the frozen UUID and only the detail shows evidence counts", async ({
-  page,
-}) => {
-  await qualityPage(page, "en-US", "list")
+function toolFinding() {
   const definition = {
     uuid: "tool-check",
     key: "tool_success",
@@ -434,7 +431,7 @@ test("a localized diagnoser filter keeps the frozen UUID and only the detail sho
     score_role: "signal",
     weight: 1,
   }
-  const item = {
+  return {
     uuid: "record-tool",
     job_uuid: "job",
     task_uuid: "batch",
@@ -450,6 +447,70 @@ test("a localized diagnoser filter keeps the frozen UUID and only the detail sho
     verdict: "bad",
     summary: "工具失败 1 次；详见成功、失败和未知计数",
   }
+}
+
+test("searching a summary copied from page two finds the original record", async ({
+  page,
+}) => {
+  await qualityPage(page, "en-US", "list")
+  const items = Array.from({ length: 11 }, (_, i) => ({
+    ...toolFinding(),
+    uuid: `record-${i + 1}`,
+    target_id: `trace-${i + 1}`,
+  }))
+  const last = items[10]
+  last.summary = "工具失败 2 次；详见成功、失败和未知计数"
+  await page.route("**/diagnose/records?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const keyword = params.get("keyword") ?? ""
+    const offset = Number(params.get("offset"))
+    const limit = Number(params.get("limit"))
+    const matches = items.filter(
+      (item) =>
+        item.summary.includes(keyword) || item.target_id.includes(keyword)
+    )
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          items: matches.slice(offset, offset + limit),
+          total: matches.length,
+        },
+      },
+    })
+  })
+  const url = new URL(page.url())
+  url.searchParams.set("verdict", "bad")
+  url.searchParams.set("page", "2")
+  await page.goto(url.href)
+  const rows = page.locator("tbody tr")
+  const search = page.getByPlaceholder(
+    uiText("en-US", "diagnose.badcase.searchPlaceholder")
+  )
+  await expect(rows).toHaveCount(1)
+  const summary = rows.getByText(last.summary, { exact: true })
+  await expect(summary).toBeVisible()
+  await search.fill(await summary.innerText())
+  await search.press("Enter")
+  await expect(page.getByText("1 total", { exact: true })).toBeVisible()
+  await expect(rows).toContainText([last.target_id])
+  await search.fill("工具失败")
+  await search.press("Enter")
+  await expect(page.getByText("11 total", { exact: true })).toBeVisible()
+  await expect(rows).toHaveCount(10)
+  await page
+    .getByRole("link", { name: uiText("en-US", "common.next"), exact: true })
+    .click()
+  await expect(rows).toHaveCount(1)
+  await expect(summary).toBeVisible()
+})
+
+test("a localized diagnoser filter keeps the frozen UUID and only the detail shows evidence counts", async ({
+  page,
+}) => {
+  await qualityPage(page, "en-US", "list")
+  const item = toolFinding()
+  const { definition } = item
   const record = {
     ...item,
     execution: { status: "succeeded", code: "", msg: "", evidence: {} },
@@ -475,9 +536,7 @@ test("a localized diagnoser filter keeps the frozen UUID and only the detail sho
   const row = page.getByRole("row").filter({ hasText: trace.traceId })
   const title = "Tool Execution Results"
   await expect(row).toContainText(title)
-  await expect(
-    row.getByText("1 tool call failed.", { exact: true })
-  ).toBeVisible()
+  await expect(row.getByText(item.summary, { exact: true })).toBeVisible()
   await page
     .getByRole("combobox")
     .filter({ hasText: uiText("en-US", "diagnose.badcase.diagnoserLabel") })

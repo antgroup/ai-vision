@@ -15,9 +15,10 @@ import type {
 } from "../src/components/diagnose/types.ts"
 import type * as Adapters from "../src/components/diagnose/diagnoseAdapters.ts"
 
-const { toDiagnoser, toDiagnoserDetailSpec, toTaskRecord } = nativeUiHarness({
-  "./resourceScopes": { isUserSharedSpace },
-}).load<typeof Adapters>("components/diagnose/diagnoseAdapters.ts")
+const { toDiagnoser, toDiagnoserDetailSpec, toRecord, toTaskRecord } =
+  nativeUiHarness({
+    "./resourceScopes": { isUserSharedSpace },
+  }).load<typeof Adapters>("components/diagnose/diagnoseAdapters.ts")
 const { diagnosisRunLabels } = nativeUiHarness().load<
   typeof import("../src/components/diagnose/diagnosisRunLabels.ts")
 >("components/diagnose/diagnosisRunLabels.ts")
@@ -594,97 +595,75 @@ function resultItem(key: string, summary: string): DiagnosisRecordListItemDTO {
   }
 }
 
-test("record rows and details localize only shipped rule conclusions, preserving numbers and raw evidence", () => {
-  const t = translator("en-US")
+test("built-in names follow the UI language while searchable summaries stay verbatim", () => {
   const cases = [
+    ["tool_success", "工具失败 2 次；详见成功、失败和未知计数"],
     [
       "stuck_loop",
       "连续三次等价调用，未观察到实质结果变化；建议检查原始操作和进展",
-      /Three equivalent calls/,
     ],
     [
       "sensitive_leakage",
       "检测到凭据暴露线索：数据库连接凭据；请按渠道核对来源和访问范围",
-      /database credentials/,
     ],
     [
       "high_risk_command",
       "已执行风险操作：放宽文件权限；授权状态未知，请核对任务范围",
-      /file permissions relaxed/,
     ],
-    [
-      "total_latency",
-      "运行耗时 11.0 秒，超过显式预算 10.0 秒",
-      /11\.0 seconds.*10\.0 seconds/,
-    ],
-    [
-      "user_interruption",
-      "用户中断事件已采集；事件不代表任务质量",
-      /interruption.*does not indicate task quality/,
-    ],
-    [
-      "test_execution",
-      "最后一次确认或不确定修改后缺少验证；请运行相关检查",
-      /No verification/,
-    ],
-    [
-      "test_execution",
-      "修改后的相关验证仍失败；其它检查通过不能证明该失败已修复",
-      /still failed/,
-    ],
+    ["total_latency", "运行耗时 11.0 秒，超过显式预算 10.0 秒"],
+    ["user_interruption", "用户中断事件已采集；事件不代表任务质量"],
+    ["test_execution", "最后一次确认或不确定修改后缺少验证；请运行相关检查"],
     [
       "rewrite_overlap",
       "观察到 5 个重叠编辑配对；是否取得进展未知，请结合差异和验证检查",
-      /5 pairs/,
     ],
-  ] as const
-  const ja = translator("ja-JP")
-  for (const [key, summary, expected] of cases) {
-    const item = resultItem(key, summary)
-    const detail: DiagnosisRecordDTO = {
-      ...item,
-      definition_source: "record_snapshot",
-      trace_snapshot: {},
-      execution: { status: "succeeded", code: "", msg: "", evidence: {} },
-      metrics: [
-        {
-          name: metricNames[key],
-          verdict: "bad",
-          reason: summary,
-          evidence: { raw: summary },
-        },
-      ],
-      reviewed_by: null,
-      feedback: null,
+  ]
+  for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+    const t = translator(language)
+    for (const [key, summary] of cases) {
+      const item = resultItem(key, summary)
+      const row = toRecord(item, [], t)
+      assert.equal(
+        row.diagnoserName,
+        t(`diagnose.diagnoser.builtinNamesV3.${key}`)
+      )
+      assert.equal(row.summary, summary)
+      const pass = {
+        ...item,
+        verdict: "good" as const,
+        summary: "全部诊断项通过",
+      }
+      assert.equal(toRecord(pass, [], t).summary, pass.summary)
+
+      const detail: DiagnosisRecordDTO = {
+        ...item,
+        definition_source: "record_snapshot",
+        trace_snapshot: {},
+        execution: { status: "succeeded", code: "", msg: "", evidence: {} },
+        metrics: [
+          {
+            name: metricNames[key],
+            verdict: "bad",
+            reason: summary,
+            evidence: {},
+          },
+        ],
+        reviewed_by: null,
+        feedback: null,
+      }
+      assert.deepEqual(builtinResultLabels(detail, t), {
+        name: row.diagnoserName,
+      })
     }
-    const original = structuredClone(detail)
-    const row = builtinResultLabels(item, t)
-    assert.equal(row?.name, names["en-US"][executors.indexOf(key)])
-    assert.match(row?.summary ?? "", expected)
-    assert.deepEqual(builtinResultLabels(detail, t), row)
-    const japanese = builtinResultLabels(detail, ja)
-    assert.match(japanese?.summary ?? "", /[ぁ-ん]/)
-    assert.doesNotMatch(japanese?.summary ?? "", /diagnose\.|\{\{/)
-    assert.deepEqual(detail, original)
-    assert.equal(
-      builtinResultLabels({ ...detail, metrics: [] }, t)?.summary,
-      undefined
-    )
-    assert.equal(
-      builtinResultLabels({ ...item, summary: summary + " (edited)" }, t)
-        ?.summary,
-      undefined
-    )
   }
 })
 
-test("list summaries do not invent missing counts or match copied, renamed or stale snapshots", () => {
+test("copied, renamed or stale snapshots keep their original labels", () => {
   const t = translator("en-US")
   const item = resultItem(
     "tool_success",
     "工具失败 2 次；详见成功、失败和未知计数"
   )
-  assert.equal(builtinResultLabels(item, t)?.summary, "2 tool calls failed.")
   for (const override of [
     { uuid: "other" },
     { name: "Edited" },
@@ -706,122 +685,14 @@ test("list summaries do not invent missing counts or match copied, renamed or st
     ),
     null
   )
-  assert.equal(
-    builtinResultLabels(
-      resultItem(
-        "high_risk_command",
-        "已执行风险操作：自定义操作；授权状态未知，请核对任务范围"
-      ),
-      t
-    )?.summary,
-    undefined
-  )
-  for (const key of executors) {
-    const pass = {
-      ...resultItem(key, "全部诊断项通过"),
-      verdict: "good" as const,
-    }
-    assert.equal(builtinResultLabels(pass, t)?.summary, "All checks passed.")
-    assert.equal(
-      builtinResultLabels({ ...pass, verdict: "failed" }, t)?.summary,
-      undefined
-    )
-  }
-})
-
-test("Core rows and details translate only the executor's first scope statement", () => {
-  const en = translator("en-US")
-  const zh = translator("zh-CN")
-  const ja = translator("ja-JP")
-  for (const [builtin_key, canonical_variant, name, prefix, translated] of [
-    [
-      "task_completion",
-      "text_response",
-      "文本回应检查",
-      "只核对文本要求；外部执行未在此项验证。",
-      "Only text requirements were checked. External execution was not verified. ",
-    ],
-    [
-      "report_fidelity",
-      "observed_fact_comparison",
-      "执行声明核对",
-      "已核对的执行声明未发现矛盾。",
-      "No contradictions were found in the execution claims checked. ",
-    ],
-  ]) {
-    const model = prefix + "  Model output\n{{trace}} $& <raw> "
-    const definition = {
-      uuid: "check",
-      key: "general_llm",
-      version: "1.0.0",
-      weight: 1,
-      builtin_key,
-      canonical_variant,
-      name,
-    }
-    for (const verdict of ["good", "bad"] as const) {
-      const item = {
-        ...resultItem("general_llm", prefix + model),
-        definition,
-        diagnoser_version: definition.version,
-        verdict,
-      }
-      const metric = {
-        name: builtin_key,
-        verdict,
-        reason: item.summary,
-        evidence: { evaluation_scope: canonical_variant, raw: item.summary },
-      }
-      const detail: DiagnosisRecordDTO = {
-        ...item,
-        definition_source: "record_snapshot",
-        execution: { status: "succeeded", code: "", msg: "", evidence: {} },
-        metrics: [metric],
-        trace_snapshot: {},
-        reviewed_by: null,
-        feedback: null,
-      }
-      const original = structuredClone(detail)
-      const added = canonical_variant === "text_response" || verdict === "good"
-      for (const record of [item, detail]) {
-        assert.equal(
-          builtinResultLabels(record, en)?.summary,
-          added ? translated + model : undefined
-        )
-        assert.equal(
-          builtinResultLabels(record, zh)?.summary,
-          added ? item.summary : undefined
-        )
-        const japanese = builtinResultLabels(record, ja)?.summary
-        if (added) {
-          assert.match(japanese ?? "", /[ぁ-ん]/)
-          assert.ok(japanese?.endsWith(model))
-        } else assert.equal(japanese, undefined)
-      }
-      assert.deepEqual(detail, original)
-      for (const ambiguous of [
-        { ...item, summary: "Quoted: " + item.summary },
-        { ...item, summary: prefix },
-        { ...item, verdict: "failed" },
-        { ...item, definition_source: "legacy_current_definition" },
-        { ...item, definition: { ...definition, key: "custom" } },
-        { ...item, definition: { ...definition, canonical_variant: "other" } },
-        { ...detail, metrics: [{ ...metric, reason: model }] },
-        {
-          ...detail,
-          metrics: [{ ...metric, evidence: { evaluation_scope: "other" } }],
-        },
-        { ...detail, metrics: [{ ...metric, name: "other" }] },
-      ] as const) {
-        assert.equal(builtinResultLabels(ambiguous, en)?.summary, undefined)
-      }
-    }
-  }
 })
 
 test("a Core result keeps model text and a stats label only borrows the matching task snapshot", () => {
   const t = translator("en-US")
-  const item = resultItem("general_llm", "模型原始判断")
+  const item = resultItem(
+    "general_llm",
+    "只核对文本要求；外部执行未在此项验证。模型原始判断"
+  )
   const entry = {
     uuid: "check",
     key: "general_llm",
@@ -837,6 +708,7 @@ test("a Core result keeps model text and a stats label only borrows the matching
     canonical_variant: "text_response",
   }
   const record = { ...item, definition, diagnoser_version: entry.version }
+  assert.equal(toRecord(record, [], t).summary, item.summary)
   assert.deepEqual(builtinResultLabels(record, t), {
     name: "Text Response Check",
   })
