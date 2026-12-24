@@ -69,6 +69,51 @@ class PricingInventorySnapshotTests(TestCase):
         self.get.side_effect = lambda *args, **kwargs: response(json.dumps(payload).encode())
         return self.client.get(self.base + '/inventory', self.params)
 
+    def test_same_image_model_keeps_supplier_costs_across_detail_summary_and_inventory(self):
+        detail = self.detail(usage=False)
+        root = detail['spans'][0]
+        root['attributes'] = {'langfuse.observation.type': 'AGENT'}
+        rules = []
+        for supplier, currency, conversion, discount, amount in (
+            ('supplier-a', 'CNY', '0.125', '0.8', '1.25'), ('supplier-b', 'USD', '1', '1', '0.20'),
+        ):
+            rules.append({
+                'provider': supplier, 'model': 'illustration-v1', 'kind': 'manual',
+                'effectiveFrom': '2026-01-01T00:00:00Z',
+                'tariff': {'currency': currency, 'usdPerCurrencyUnit': conversion, 'discount': discount,
+                           'rates': {'images': {'price': amount}}},
+            })
+            detail['spans'].append({
+                **root, 'span_id': supplier, 'parent_span_id': root['span_id'],
+                'attributes': {'gen_ai.operation.name': 'image_generation', 'gen_ai.provider.name': supplier,
+                               'gen_ai.request.model': 'illustration-v1', 'aivision.billing.mode': 'pay_as_you_go',
+                               'aivision.billing.usage': '{"images":2}'},
+            })
+        imported = self.client.post(self.base + '/rules/import', {
+            'format': 'json', 'preview': False, 'document': json.dumps({'rules': rules}),
+        }, format='json')
+        self.assertEqual(imported.status_code, 200, imported.data)
+        for total, known, supplier_a in (('0.65', '0.65', '0.25'), (None, '0.4', None), ('0.4', '0.4', '0')):
+            attrs = detail['spans'][1]['attributes']
+            if supplier_a is None:
+                del attrs['aivision.billing.usage']
+            elif supplier_a == '0':
+                attrs.update({'aivision.billing.cost': '{"currency":"USD","total":"0"}',
+                              'gen_ai.usage.total_cost': '9'})
+            window = NativeTraceWindow([detail], project_id=str(self.space.uuid),
+                                       prices=pricing.get_space_model_prices(self.space))
+            self.assertEqual(window.rows[0]['usage']['cost']['total'], total)
+            calls = {item['id']: item['usage']['cost'] for item in window.traces[0]['observations']}
+            self.assertEqual(calls['supplier-a']['total'], supplier_a)
+            self.assertEqual(calls['supplier-b']['total'], '0.4')
+            result = self.serve(self.payload([detail]))
+            self.assertEqual(result.status_code, 200, result.data)
+            data = result.data['data']
+            self.assertEqual(data['costCoverage'], window.rows[0]['usage']['costCoverage'])
+            self.assertEqual(data['costCoverage']['knownSubtotal'], known)
+            self.assertEqual({row['provider']: row['costCoverage']['knownSubtotal'] for row in data['models']},
+                             {'supplier-a': supplier_a, 'supplier-b': '0.4'})
+
     def test_large_messages_do_not_enter_inventory_reads_and_model_costs_match_raw(self):
         details = [self.detail(), self.detail(2, model='unknown'), self.detail(3, model='not-priced'), self.detail(4, usage=False)]
         for detail in details:

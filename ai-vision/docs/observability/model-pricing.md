@@ -45,10 +45,17 @@ disable additive totals and subtotals, even if every call reports a measurement.
 Space administrators can import up to 500 price rules at once from **Model
 Pricing → Price rules → Import price rules**. Upload or paste JSON or YAML
 (maximum 1 MiB), validate and review the preview, then import. Validation and
-committing use the same server-side rules and the import is atomic; existing
+committing use the same server-side rules. The import is atomic. Existing
 effective-dated rules with the same identity are rejected. YAML anchors and
 aliases, duplicate keys and credential fields are rejected. Existing manual
 text-token rules still accept their original `rates` format.
+
+For an API import, send `format`, `document` and `preview: true` to
+`POST /rules/import`. If any rule is an alias or reference, copy its returned
+`catalogSnapshot` into the top level of the request with `preview: false`.
+All catalog rows share one snapshot. A document may instead pin each catalog
+row explicitly. A missing or stale pin rejects the whole batch, including
+manual rows. Preview again to review changed prices before saving.
 
 A rich manual rule supplies `tariff` instead of `rates`. It matches the exact
 observed `gen_ai.provider.name` and `gen_ai.request.model`. The source
@@ -61,9 +68,11 @@ strings in configuration to keep their precision.
 
 The following synthetic example configures a supplier-wide 20% discount and
 an image tariff. It also configures a different supplier for the same model.
-Defaults apply to rich tariffs in the import document; a model-specific
-tariff value takes precedence. They are materialized when importing each
-versioned rule.
+Defaults apply to rich tariffs in the import document. A model-specific
+tariff value takes precedence. The importer validates every supplier default,
+including unused ones. A discount can stand alone. A conversion requires
+its currency. Overriding the currency discards the inherited conversion,
+so a switch to another non-USD currency requires its own rate.
 
 ```yaml
 supplierDefaults:
@@ -159,7 +168,17 @@ supplier attempt should have its own model-call Span. Supported operation
 names include `image_generation`, `video_generation`, `audio_generation`,
 `speech_synthesis`, `speech_recognition` and `model_request` in addition to the
 existing text and embedding operations. Use `aivision.billing.mode=pay_as_you_go`
-when the call is billed individually.
+when the call is billed individually. An operation name alone cannot establish
+per-call billing. Calls with the new JSON billing fields also require a billing
+mode, even when an SDK labels the call as a generation. Subscription amounts
+remain separate from attributable spend.
+
+With the Langfuse SDK sending to AI Vision's native endpoint, set observation
+metadata `aivisionBillingProvider` and `aivisionBillingMode`. Use
+`aivisionBillingUsage`, `aivisionBillingDimensions` and `aivisionBillingCost`
+for the corresponding JSON objects below. Direct span attributes take
+precedence. The integration must supply the billed quantities or settlement.
+The collector does not derive them from model names or attachments.
 
 Report text and cache usage using the existing GenAI semantic attributes.
 Report other measured meters and pricing dimensions as JSON object strings
@@ -184,6 +203,13 @@ from an attachment, and does not assume that a missing request count is one.
 For the image example, two 2048x2048 images cost CNY 3.20 after discount or
 USD 0.40 at the explicitly configured conversion. These estimates participate
 in existing cost coverage and exact-provider inventory grouping.
+
+A positive measured quantity without a price leaves the total unknown.
+Independently priced quantities contribute to the known subtotal. An explicit
+zero price counts as a priced quantity. A partial SDK charge that cannot be
+reconciled with an estimate stays in `reportedCost` and prevents a complete
+total. For example, a reported input charge of USD 2 and an independent image
+estimate of USD 0.25 do not establish the final amount.
 
 When the integration already knows the final settled cost, report it once
 on the billed call as `aivision.billing.cost`. For example:

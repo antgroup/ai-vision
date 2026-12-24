@@ -19,8 +19,20 @@ def tariff_price(provider, model="model", **tariff):
 
 
 def cost(prices, provider="supplier-a", when="2026-02-02T02:00:00Z", **attrs):
+    attrs.setdefault("aivision.billing.mode", "pay_as_you_go")
     return normalize_usage(attrs, model="model", provider=provider, prices=prices,
                            observed_at=when)["cost"]
+
+
+def media_call(price, operation="image_generation", **attrs):
+    span = {
+        "span_id": "media", "trace_id": "trace", "name": "Generate media",
+        "start_time_unix_nano": "1770000000000000000",
+        "end_time_unix_nano": "1770000001000000000",
+        "attributes": {"gen_ai.operation.name": operation, "gen_ai.request.model": "model",
+                       "gen_ai.provider.name": "supplier-a", **attrs},
+    }
+    return project_observation(span, project_id="space", prices=[price])
 
 
 class MultimodalTariffTests(SimpleTestCase):
@@ -82,30 +94,131 @@ class MultimodalTariffTests(SimpleTestCase):
 
     def test_reported_actual_cost_supersedes_estimate_and_keeps_native_amount(self):
         attrs = {"aivision.billing.cost": '{"currency":"CNY","total":"10","usdPerCurrencyUnit":"0.125"}',
-                 "aivision.billing.mode": "pay_as_you_go"}
+                 "gen_ai.usage.total_cost": "7", "aivision.billing.mode": "pay_as_you_go"}
         result = cost([], **attrs)
         self.assertEqual((result["source"], result["nativeCurrency"], Decimal(result["total"])),
                          ("reported", "CNY", Decimal("1.25")))
         self.assertEqual(cost([], **{"aivision.billing.cost": '{"currency":"CNY","total":"10"}'})["reason"],
                          "invalid_reported_cost")
-        self.assertIsNone(cost([], **{**attrs, "aivision.billing.mode": "subscription"})["total"])
+        plan = cost([], **{**attrs, "aivision.billing.mode": "subscription"})
+        self.assertIsNone(plan["total"])
+        self.assertEqual((plan["reportedCost"]["total"], plan["reportedCost"]["nativeTotal"]), ("1.25", "10"))
 
     def test_media_span_participates_in_canonical_inventory(self):
         price = tariff_price("supplier-a", currency="USD", rates={"images": {"price": "0.05"}})
-        span = {
-            "span_id": "image", "trace_id": "trace", "name": "Generate image",
-            "start_time_unix_nano": "1770000000000000000",
-            "end_time_unix_nano": "1770000001000000000",
-            "attributes": {"gen_ai.operation.name": "image_generation", "gen_ai.request.model": "model",
-                           "gen_ai.provider.name": "supplier-a", "aivision.billing.usage": '{"images": 2}'},
-        }
-        observation = project_observation(span, project_id="space", prices=[price])
+        observation = media_call(price, **{"aivision.billing.usage": '{"images": 2}',
+                                           "aivision.billing.mode": "pay_as_you_go"})
         self.assertEqual(observation["type"], "GENERATION")
         self.assertEqual(observation["usage"]["cost"]["total"], "0.1")
         coverage = aggregate_usage([observation])["costCoverage"]
         self.assertEqual((coverage["billableCalls"], coverage["knownCostCalls"], coverage["manualCalls"]), (1, 1, 1))
         group = project_pricing_groups([observation])[0]
         self.assertEqual((group["provider"], group["model"]), ("supplier-a", "model"))
+
+    def test_operation_alone_cannot_establish_per_call_billing(self):
+        price = tariff_price("supplier-a", currency="USD", rates={"requests": {"price": "0.05"}})
+        for operation in ("image_generation", "video_generation", "audio_generation",
+                          "speech_synthesis", "speech_recognition", "model_request"):
+            with self.subTest(operation=operation):
+                unclassified = media_call(price, operation, **{"gen_ai.usage.total_cost": "2"})
+                self.assertEqual(unclassified["type"], "GENERATION")
+                self.assertEqual(unclassified["usage"]["cost"]["reason"], "cost_missing")
+                self.assertIsNone(aggregate_usage([unclassified])["costCoverage"]["knownSubtotal"])
+                paid = media_call(price, operation, **{"aivision.billing.mode": "pay_as_you_go",
+                                                      "aivision.billing.usage": {"requests": 1}})
+                self.assertEqual(paid["usage"]["cost"]["total"], "0.05")
+                chain = media_call(price, operation, **{"gen_ai.span.kind": "CHAIN", "gen_ai.usage.total_cost": "2"})
+                self.assertEqual(chain["usage"]["cost"]["reportedCost"]["total"], "2")
+                self.assertIsNone(aggregate_usage([chain])["cost"]["total"])
+
+    def test_billing_objects_require_mode_even_on_existing_model_calls(self):
+        price = tariff_price("supplier-a", currency="USD", rates={"images": {"price": "1"}})
+        for operation, kind in (("image_generation", "LLM"), ("chat", "GENERATION"), ("embeddings", "EMBEDDING")):
+            attrs = {"gen_ai.span.kind": kind, "gen_ai.usage.total_cost": "7"}
+            legacy = media_call(price, operation, **attrs)
+            self.assertEqual(legacy["usage"]["cost"]["total"], "7")
+            for key, value, evidence in (("usage", {"images": 2}, "7"), ("dimensions", {"size": "large"}, "7"),
+                                         ("cost", {"currency": "USD", "total": "3"}, "3")):
+                with self.subTest(operation=operation, key=key):
+                    call = media_call(price, operation, **{**attrs, f"aivision.billing.{key}": value})
+                    self.assertEqual(call["usage"]["cost"]["reportedCost"]["total"], evidence)
+                    self.assertIsNone(aggregate_usage([call])["costCoverage"]["knownSubtotal"])
+        usage_only = media_call(price, "chat", **{"aivision.billing.usage": {"images": 2}})
+        self.assertIsNone(usage_only["usage"]["cost"]["total"])
+        legacy_outline = media_call(price, "chat", **{
+            "gen_ai.usage.total_cost": "9",
+            "aivision.normalization.sources": {"aivision.billing.cost": "langfuse.observation.metadata.aivisionBillingCost"},
+        })
+        self.assertIsNone(legacy_outline["usage"]["cost"]["total"])
+
+    def test_unpriced_cache_keeps_the_same_subtotal_and_source_as_scalar_prices(self):
+        price = tariff_price("supplier-a", currency="USD",
+                             rates={"input": {"price": "2"}, "output": {"price": "4"}})
+        legacy = {key: value for key, value in price.items() if key != "tariff"}
+        legacy.update(unitTokens=1000000, input="2", output="4")
+        attrs = {"gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 20,
+                 "gen_ai.usage.cache_read.input_tokens": 40}
+        actual = cost([price], **attrs)
+        self.assertEqual(actual, cost([legacy], **attrs))
+        self.assertEqual(actual["knownSubtotal"], "0.0002")
+        attrs.update({"gen_ai.usage.cache_read.input_tokens": 100, "gen_ai.usage.reasoning_tokens": 20})
+        self.assertIsNone(cost([price], **attrs).get("knownSubtotal"))
+
+    def test_missing_meter_prices_preserve_only_converted_priced_usage(self):
+        price = tariff_price("supplier-a", currency="CNY", usdPerCurrencyUnit="0.125",
+                             discount="0.5", rates={"images": {"price": "2"}})
+        for extra in ({"aivision.billing.usage": {"images": 2, "requests": 1}},
+                      {"gen_ai.usage.input_tokens": 100}, {"gen_ai.usage.output_tokens": 1},
+                      {"gen_ai.usage.reasoning_tokens": 3}):
+            with self.subTest(extra=extra):
+                call = media_call(price, **{"aivision.billing.mode": "pay_as_you_go",
+                                           "aivision.billing.usage": {"images": 2}, **extra})
+                result = call["usage"]["cost"]
+                self.assertIsNone(result["total"])
+                self.assertIsNone(result.get("nativeTotal"))
+                self.assertEqual((result["knownSubtotal"], result["details"]), ("0.25", {"images": "0.25"}))
+                coverage = aggregate_usage([call])["costCoverage"]
+                self.assertEqual((coverage["knownCostCalls"], coverage["knownSubtotal"]), (0, "0.25"))
+                self.assertEqual(coverage["partialCostSources"], {"manual": 1})
+                self.assertEqual(coverage["unknownReasons"], {"price_bucket_missing": 1})
+
+    def test_token_and_media_components_are_independent(self):
+        price = tariff_price("supplier-a", currency="USD", rates={
+            "images": {"price": "0.1"}, "input": {"price": "2"}, "output": {"price": "4"},
+        })
+        attrs = {"gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 20,
+                 "aivision.billing.usage": {"images": 2}, "gen_ai.usage.input_cost": "0.0002"}
+        result = cost([price], **attrs)
+        self.assertEqual((result["total"], result["input"], result["output"]), ("0.20028", "0.0002", "0.00008"))
+        self.assertEqual(result["reportedCost"]["input"], "0.0002")
+        legacy = {key: value for key, value in price.items() if key != "tariff"}
+        legacy.update(unitTokens=1000000, input="2", output="4")
+        result = cost([legacy], **attrs)
+        self.assertEqual((result["total"], result["knownSubtotal"]), (None, "0.00028"))
+
+    def test_zero_quantities_and_explicit_free_rates_are_distinct_from_absent_prices(self):
+        price = tariff_price("supplier-a", currency="USD", rates={"images": {"price": "0"}})
+        for images, requests, total, subtotal in ((0, 0, "0", None), (0, 1, None, None), (1, 1, None, "0")):
+            with self.subTest(images=images, requests=requests):
+                result = cost([price], **{"aivision.billing.usage": {"images": images, "requests": requests}})
+                self.assertEqual((result["total"], result.get("knownSubtotal")), (total, subtotal))
+
+    def test_partial_reported_direction_does_not_mix_with_media_estimates(self):
+        price = tariff_price("supplier-a", currency="CNY", usdPerCurrencyUnit="0.125",
+                             rates={"images": {"price": "1"}})
+        for direction in ("input", "output"):
+            with self.subTest(direction=direction):
+                call = media_call(price, **{"aivision.billing.mode": "pay_as_you_go",
+                                           "aivision.billing.usage": {"images": 2},
+                                           f"gen_ai.usage.{direction}_cost": "2"})
+                result = call["usage"]["cost"]
+                trace = aggregate_usage([call])
+                for amount in (result, trace["cost"]):
+                    self.assertIsNone(amount[direction])
+                    self.assertIsNone(amount["total"])
+                self.assertEqual(result["reportedCost"][direction], "2")
+                self.assertEqual(trace["costCoverage"]["knownCostCalls"], 0)
+                self.assertEqual(trace["costCoverage"]["knownSubtotal"], "0.25")
 
     def test_invalid_tariff_fields(self):
         base = {"currency": "CNY", "usdPerCurrencyUnit": "0.125", "rates": {"images": {"price": "1"}}}
@@ -115,3 +228,8 @@ class MultimodalTariffTests(SimpleTestCase):
                       {"rates": {"unrecognized": {"price": 1}}}):
             with self.subTest(patch=patch), self.assertRaises(TariffError):
                 normalize_tariff({**base, **patch})
+        for value in ("bad\x00value", "\ud800", " "):
+            with self.subTest(value=value), self.assertRaises(TariffError):
+                normalize_tariff({**base, "overrides": [
+                    {"when": {"dimensions": {"size": value}}, "rates": base["rates"]},
+                ]})

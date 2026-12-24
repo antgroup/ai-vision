@@ -41,6 +41,7 @@ from apps.core.trace_query.semantics.observations import (
     trace_output_state,
 )
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
+from apps.core.trace_query.semantics.usage import BILLING_OBJECTS
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
     BaseTraceQuery,
@@ -132,6 +133,20 @@ def _reconciled_pilot_tool_status(outline_span, span):
 
 _PREVIEW_BATCH_LIMIT = 24
 _PREVIEW_TEXT_LIMIT = 16384
+_SPAN_SCOPE_KEYS = ("from", "to", "space_id", "user", "agent_product")
+
+
+def _span_batch_scope(params):
+    payload = {key: params[key] for key in _SPAN_SCOPE_KEYS if key in params}
+    if "filters" in params:
+        try:
+            filters = json.loads(params["filters"])
+        except (TypeError, ValueError) as exc:
+            raise TraceQueryServiceError("Invalid trace filters", 3027) from exc
+        if not isinstance(filters, list):
+            raise TraceQueryServiceError("filters must be an array", 3027)
+        payload["filters"] = filters
+    return payload
 
 
 def _pilot_direct_agent_span(span):
@@ -1070,7 +1085,61 @@ class SignozTraceProvider:
             query, client, params, verify_agent=_agent_filter, prices=_prices, view=view
         )
 
-    def _read_trace_detail(self, query, client, params, *, verify_agent=True, prices=None, view=None):
+    def _outline_billing(self, query, client, params, spans, *, verify_agent, direct_spans):
+        """The pinned outline attests legacy fields only, even on a settled call."""
+        candidates = {
+            row["span_id"]: row for row in spans
+            if row.get("outline_pricing_evidence") == "complete"
+            and observation_source(row)[1].get("aivision.billing.mode") == "pay_as_you_go"
+        }
+        if not candidates:
+            return spans
+
+        # Only enrich the internal projection. Never return bodies in an outline
+        # or expand the selected-span path into a second batch of direct reads.
+        if direct_spans is None:
+            ids = [sid for sid, row in candidates.items() if _span_source_revision(row)
+                   and not row.get("contentUnavailableReason")]
+            direct_spans = []
+            if 0 < len(ids) <= _PREVIEW_BATCH_LIMIT:
+                scope = _span_batch_scope(params)
+                try:
+                    batch = client.post("/api/v1/ai-vision/spans/batch?media_view=1", payload={
+                        **scope, "trace_id": query.trace_id, "span_ids": ids,
+                    })
+                except TraceQueryServiceError:
+                    # A failed optional read cannot certify a legacy total.
+                    batch = {"spans": []}
+                direct_spans = batch.get("spans")
+                if not isinstance(direct_spans, list) or any(
+                    not isinstance(row, dict) or row.get("trace_id") != query.trace_id
+                    or row.get("span_id") not in ids for row in direct_spans
+                ) or len({row["span_id"] for row in direct_spans}) != len(direct_spans):
+                    raise TraceQueryServiceError("Invalid billing span batch", 3035, reason="invalid_snapshot")
+                self._verify_scope(query, [row for row in direct_spans if not row.get("contentUnavailableReason")],
+                                   verify_agent=verify_agent)
+
+        verified = {}
+        for row in direct_spans:
+            sid = row.get("span_id")
+            outline = candidates.get(sid)
+            if (not outline or row.get("contentUnavailableReason") or not _span_source_revision(row)
+                    or _span_source_revision(row) != _span_source_revision(outline)
+                    or _span_snapshot_identity(row) != _span_snapshot_identity(outline)):
+                continue
+            _, attrs = observation_source(row)
+            if attrs.get("aivision.billing.mode") != "pay_as_you_go":
+                continue
+            extra = {k: attrs[k] for k in BILLING_OBJECTS if k in attrs}
+            if len(json.dumps(extra)) > _PREVIEW_TEXT_LIMIT:
+                continue
+            verified[sid] = {**outline, "attributes": {**(outline.get("attributes") or {}), **extra}}
+        return [
+            verified.get(row["span_id"]) or {**row, "outline_pricing_evidence": "clipped"}
+            if row["span_id"] in candidates else row for row in spans
+        ]
+
+    def _read_trace_detail(self, query, client, params, *, verify_agent=True, prices=None, view=None, direct_spans=None):
         count_params = {key: value for key, value in params.items()
                         if key not in ("fields", "orderBy", "trace_id", "page", "limit", "media_view")}
         path = f"/api/v1/ai-vision/traces/{query.trace_id}"
@@ -1160,7 +1229,12 @@ class SignozTraceProvider:
                     result["meta"]["previewEvidenceSpanIds"] = ids
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
-            canonical = project_native_trace(result, project_id=str(query.space.uuid), prices=prices)
+            projection = result
+            if is_outline:
+                projection = {**result, "spans": self._outline_billing(
+                    query, client, count_params, spans, verify_agent=verify_agent, direct_spans=direct_spans,
+                )}
+            canonical = project_native_trace(projection, project_id=str(query.space.uuid), prices=prices)
             root = next(span for span in canonical["observations"] if span["id"] == canonical["rootObservationId"])
             result["semantics"] = {key: canonical[key] for key in (
                 "input", "output", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
@@ -1684,20 +1758,11 @@ class SignozTraceProvider:
             client, config = self._context(query)
             query = replace(query, query_params=self._freeze_window_params(query))
             params = self._params(query, config)
-            scope_keys = ("from", "to", "space_id", "user", "agent_product")
-            if params.keys() - {*scope_keys, "filters"}:
+            if params.keys() - {*_SPAN_SCOPE_KEYS, "filters"}:
                 raise TraceQueryServiceError(
                     "Direct span lookup supports only time, agent scope and a filters array", 3027
                 )
-            payload = {key: params[key] for key in scope_keys if key in params}
-            if "filters" in params:
-                try:
-                    filters = json.loads(params["filters"])
-                except (TypeError, ValueError) as exc:
-                    raise TraceQueryServiceError("Invalid trace filters", 3027) from exc
-                if not isinstance(filters, list):
-                    raise TraceQueryServiceError("filters must be an array", 3027)
-                payload["filters"] = filters
+            payload = _span_batch_scope(params)
             path = "/api/v1/ai-vision/spans/batch"
             if bounded or query.get_param("media_view") == "1":
                 path += "?media_view=1"
@@ -1773,7 +1838,8 @@ class SignozTraceProvider:
         # ancestry and validate its completeness before attaching pricing.
         prices = get_space_model_prices(query.space)
         trace_query = TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id)
-        outline = self._read_trace_detail(trace_query, client, params, prices=prices, view="outline")
+        outline = self._read_trace_detail(trace_query, client, params, prices=prices, view="outline",
+                                          direct_spans=spans)
         outline_spans = {span["span_id"]: span for span in outline["spans"]}
         direct_calls = {}
         matching_revisions = set()

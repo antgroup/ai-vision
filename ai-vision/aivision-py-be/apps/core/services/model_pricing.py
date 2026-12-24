@@ -13,6 +13,7 @@ import zipfile
 import zlib
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from apps.core.trace_query.routing import resolve_signoz_runtime_config
 from apps.core.trace_query.semantics.usage import pricing_identity
 from apps.core.trace_query.types import BaseTraceQuery, TraceQueryServiceError
 from apps.core.models.model_pricing import ModelPricingCatalogSnapshot, ModelPricingCatalogState, ModelPricingRule
-from apps.core.services.tariffs import TariffError, normalize_tariff
+from apps.core.services.tariffs import TariffError, normalize_supplier_defaults, normalize_tariff
 from apps.core.services.official_model_pricing import CATALOG_PRICE_PRIORITY
 from apps.core.services.publisher_subscription_prices import subscription_price_supplements
 
@@ -64,7 +65,8 @@ class PricingValidationError(PricingError):
 
 
 def _identity(value, name, maximum):
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum or any(ord(c) < 32 for c in value):
+    if (not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum
+            or any(ord(c) < 32 or 0xd800 <= ord(c) <= 0xdfff for c in value)):
         raise PricingValidationError(f'Invalid {name}')
     return value.strip()
 
@@ -399,12 +401,21 @@ def serialize_rule(rule):
             'createdAt': rule.gmt_create.isoformat()}
 
 
-@transaction.atomic
-def create_rule(*, space, user, data):
+def _lock_pricing_space(space, user):
     from apps.core.permissions.constants import MODEL_PRICING_MANAGE
     from apps.core.permissions.space import require_space_permission
     space = Space.objects.select_for_update().get(pk=space.pk)
     require_space_permission(user=user, space_id=space.uuid, permission=MODEL_PRICING_MANAGE, lock=True)
+    return space
+
+
+@transaction.atomic
+def create_rule(*, space, user, data):
+    return _create_locked_rule(space=_lock_pricing_space(space, user), user=user, data=data,
+                               get_snapshot=_current_snapshot)
+
+
+def _create_locked_rule(*, space, user, data, get_snapshot):
     if not isinstance(data, dict):
         raise PricingValidationError('Rule must be an object')
     allowed = {'provider', 'model', 'kind', 'rates', 'effectiveFrom', 'catalogProvider', 'catalogModel', 'catalogSnapshot', 'estimateListPrice', 'tariff'}
@@ -474,7 +485,7 @@ def create_rule(*, space, user, data):
             raise PricingValidationError(
                 'Aliases require the same billing provider; explicitly use reference for another host'
             )
-        snapshot = _current_snapshot()
+        snapshot = get_snapshot()
         if not snapshot or (data.get('catalogSnapshot') and data['catalogSnapshot'] != snapshot.snapshot_id):
             raise PricingValidationError(
                 'Catalog changed or is unavailable; refresh candidates before saving'
@@ -521,13 +532,15 @@ RuleDocumentLoader.add_constructor(
 
 def parse_rule_import(data):
     """Accept a bounded, credential-free JSON or YAML rule document."""
-    if not isinstance(data, dict) or set(data) != {'format', 'document', 'preview'}:
+    if not isinstance(data, dict) or set(data) - {'catalogSnapshot'} != {'format', 'document', 'preview'}:
         raise PricingValidationError('Expected format, document and preview')
+    if 'catalogSnapshot' in data:
+        _identity(data['catalogSnapshot'], 'catalog snapshot', 64)
     material, format_name, preview = data['document'], data['format'], data['preview']
-    if (not isinstance(material, str) or len(material.encode('utf-8')) > MAX_RULE_IMPORT_BYTES
-            or format_name not in ('json', 'yaml') or type(preview) is not bool):
-        raise PricingValidationError('Invalid import format or document size')
     try:
+        if (not isinstance(material, str) or len(material.encode('utf-8')) > MAX_RULE_IMPORT_BYTES
+                or format_name not in ('json', 'yaml') or type(preview) is not bool):
+            raise PricingValidationError('Invalid import format or document size')
         if format_name == 'json':
             parsed = json.loads(material, parse_float=Decimal, object_pairs_hook=_unique_rule_mapping)
         else:
@@ -553,11 +566,16 @@ def parse_rule_import(data):
             raise PricingValidationError('Supplier defaults require unique known providers')
         if not isinstance(fields, dict) or set(fields) - {'currency', 'usdPerCurrencyUnit', 'discount'}:
             raise PricingValidationError('Supplier defaults allow currency, conversion and discount only')
-        normalized_defaults[provider] = fields
+        try:
+            normalized_defaults[provider] = normalize_supplier_defaults(fields)
+        except TariffError as exc:
+            raise PricingValidationError(f'Invalid supplier defaults: {exc}') from None
     rules = []
     for rule in parsed['rules']:
         if isinstance(rule, dict) and isinstance(rule.get('provider'), str) and isinstance(rule.get('tariff'), dict):
-            fields = normalized_defaults.get(rule['provider'].strip(), {})
+            fields = normalized_defaults.get(rule['provider'].strip(), {}).copy()
+            if 'currency' in rule['tariff'] and rule['tariff']['currency'] != fields.get('currency'):
+                fields.pop('usdPerCurrencyUnit', None)
             rule = {**rule, 'tariff': {**fields, **rule['tariff']}}
         rules.append(rule)
     return rules, preview
@@ -566,10 +584,22 @@ def parse_rule_import(data):
 @transaction.atomic
 def import_rules(*, space, user, data):
     rules, preview = parse_rule_import(data)
+    space = _lock_pricing_space(space, user)
+    # All catalog-backed rows in this transaction use the same immutable rates.
+    get_snapshot = cache(_current_snapshot)
+    reviewed = data.get('catalogSnapshot')
     serialized = []
     for index, rule in enumerate(rules, start=1):
         try:
-            serialized.append(serialize_rule(create_rule(space=space, user=user, data=rule)))
+            if isinstance(rule, dict) and rule.get('kind') in ('alias', 'reference'):
+                pin = rule.get('catalogSnapshot')
+                if reviewed and pin and pin != reviewed:
+                    raise PricingValidationError('Catalog snapshot differs from the preview')
+                if not preview and not (reviewed or pin):
+                    raise PricingValidationError('Preview catalog prices before importing')
+                rule = {**rule, 'catalogSnapshot': reviewed or pin}
+            saved = _create_locked_rule(space=space, user=user, data=rule, get_snapshot=get_snapshot)
+            serialized.append(serialize_rule(saved))
         except PricingValidationError as exc:
             raise PricingValidationError(f'Rule {index}: {exc.public_message}') from None
     if preview:

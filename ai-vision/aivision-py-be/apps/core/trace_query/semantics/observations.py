@@ -14,13 +14,15 @@ from .usage import aggregate_usage, indexed_model_prices, normalize_usage, repor
 _TIME = re.compile(
     r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?$"
 )
-_EXPLICIT_BILLING_OPERATIONS = ("generate_content", "realtime_inference")
+_EXPLICIT_BILLING_OPERATIONS = (
+    "generate_content", "realtime_inference",
+    "image_generation", "video_generation", "audio_generation",
+    "speech_synthesis", "speech_recognition", "model_request",
+)
 _OPERATIONS = {
     "chat": "GENERATION",
     **dict.fromkeys(_EXPLICIT_BILLING_OPERATIONS, "GENERATION"),
     "text_completion": "GENERATION",
-    **dict.fromkeys(("image_generation", "video_generation", "audio_generation",
-                     "speech_synthesis", "speech_recognition", "model_request"), "GENERATION"),
     "embeddings": "EMBEDDING",
     "embedding": "EMBEDDING",
     "execute_tool": "TOOL",

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 TOKEN_METERS = {"input", "output", "cacheReadInput", "cacheWriteInput", "reasoning"}
 OTHER_METERS = {"images", "videoSeconds", "audioSeconds", "characters", "requests", "embeddingTokens"}
 METERS = TOKEN_METERS | OTHER_METERS
+_SUPPLIER_FIELDS = ("currency", "usdPerCurrencyUnit", "discount")
 
 
 class TariffError(ValueError):
@@ -46,12 +47,30 @@ def _currency(value):
     return value
 
 
-def _conversion(currency, value):
+def _conversion(currency, raw):
     if currency == "USD":
-        if value is not None and decimal(value, positive=True) != 1:
+        if decimal(raw.get("usdPerCurrencyUnit", 1), positive=True) != 1:
             raise TariffError("USD conversion must be one")
         return Decimal(1)
-    return decimal(value, positive=True)
+    return decimal(raw.get("usdPerCurrencyUnit"), positive=True)
+
+
+def normalize_supplier_defaults(raw):
+    """Validate defaults even when no rule uses them or a rule overrides them."""
+    _fields(raw, _SUPPLIER_FIELDS)
+    result = {}
+    if "currency" in raw:
+        currency = _currency(raw["currency"])
+        conversion = _conversion(currency, raw)
+        result.update(currency=currency, usdPerCurrencyUnit=_money(conversion))
+    elif "usdPerCurrencyUnit" in raw:
+        raise TariffError("Conversion requires an explicit currency")
+    if "discount" in raw:
+        discount = decimal(raw["discount"], positive=True)
+        if discount > 1:
+            raise TariffError("Discount must be greater than zero and at most one")
+        result["discount"] = _money(discount)
+    return result
 
 
 def _rates(value):
@@ -65,6 +84,16 @@ def _rates(value):
             "per": _money(decimal(rate.get("per", default_unit), positive=True)),
         }
     return result
+
+
+def _valid_text(value):
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _condition(raw):
@@ -81,12 +110,14 @@ def _condition(raw):
         dims = raw["dimensions"]
         if (not isinstance(dims, dict) or not dims or len(dims) > 16
                 or any(not isinstance(k, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", k)
-                       or not isinstance(v, str) or not 0 < len(v) <= 128 for k, v in dims.items())):
+                       or not _valid_text(v) or len(v) > 128 for k, v in dims.items())):
             raise TariffError("Invalid tariff dimensions")
         result["dimensions"] = dict(dims)
     if "window" in raw:
         window = _fields(raw["window"], ("timezone", "weekdays", "startMinute", "endMinute"),
                          ("timezone", "weekdays", "startMinute", "endMinute"))
+        if not _valid_text(window["timezone"]):
+            raise TariffError("Unknown tariff time zone")
         try:
             ZoneInfo(window["timezone"])
         except (ZoneInfoNotFoundError, TypeError, ValueError):
@@ -102,13 +133,9 @@ def _condition(raw):
 
 
 def normalize_tariff(raw):
-    _fields(raw, ("currency", "usdPerCurrencyUnit", "discount", "rates", "overrides"),
-            ("currency", "rates"))
-    currency = _currency(raw["currency"])
-    conversion = _conversion(currency, raw.get("usdPerCurrencyUnit"))
-    discount = decimal(raw.get("discount", 1), positive=True)
-    if discount > 1:
-        raise TariffError("Discount must be greater than zero and at most one")
+    _fields(raw, (*_SUPPLIER_FIELDS, "rates", "overrides"), ("currency", "rates"))
+    defaults = normalize_supplier_defaults({key: raw[key] for key in _SUPPLIER_FIELDS if key in raw})
+    defaults.setdefault("discount", "1")
     rates = _rates(raw["rates"])
     if not rates:
         raise TariffError("At least one meter is required")
@@ -122,8 +149,7 @@ def normalize_tariff(raw):
         if not changes or set(changes) - rates.keys():
             raise TariffError("Override meters must be present in base rates")
         normalized.append({"when": _condition(override["when"]), "rates": changes})
-    return {"currency": currency, "usdPerCurrencyUnit": _money(conversion),
-            "discount": _money(discount), "rates": rates, "overrides": normalized}
+    return {**defaults, "rates": rates, "overrides": normalized}
 
 
 def _matches(condition, usage, dims, observed_at):
@@ -136,7 +162,7 @@ def _matches(condition, usage, dims, observed_at):
             return False
     for field, expected in condition.get("dimensions", {}).items():
         actual = dims.get(field)
-        if not isinstance(actual, str) or not actual:
+        if not _valid_text(actual):
             missing = True
         elif actual != expected:
             return False
@@ -152,17 +178,13 @@ def _matches(condition, usage, dims, observed_at):
     return None if missing else True
 
 
-def _quantities(usage, other, rates):
+def _quantities(usage, other):
     quantities = {key: usage.get(key) for key in TOKEN_METERS}
     # Token totals include measured cache and reasoning buckets.
     for key, base in (("cacheReadInput", "input"), ("cacheWriteInput", "input"), ("reasoning", "output")):
         value = quantities[key]
         if value is not None and quantities[base] is not None:
             quantities[base] -= value
-        # Observed usage in an unpriced token bucket is never silently charged
-        # at a different rate. Missing optional usage is handled by the caller.
-        if value and key not in rates and base in rates:
-            raise TariffError("price_bucket_missing")
     for key in OTHER_METERS:
         quantities[key] = decimal(other[key]) if key in other and other[key] is not None else None
     if any(v is not None and v < 0 for v in quantities.values()):
@@ -171,10 +193,10 @@ def _quantities(usage, other, rates):
 
 
 def calculate_tariff(tariff, usage, other, dims, observed_at: datetime | None):
-    """Return USD component costs, original currency and original subtotal.
+    """Return priced USD components, original currency and native total.
 
-    Overrides apply in declaration order. An unknown potentially matching
-    condition or missing meter makes the estimate unknown.
+    Missing rates leave the total unknown, but independently priced usage
+    can still contribute to a subtotal. A zero rate is an explicit price.
     """
     rates = dict(tariff["rates"])
     for override in tariff["overrides"]:
@@ -183,9 +205,13 @@ def calculate_tariff(tariff, usage, other, dims, observed_at: datetime | None):
             raise TariffError("tariff_condition_missing")
         if matches:
             rates.update(override["rates"])
-    quantities = _quantities(usage, other, rates)
+    quantities = _quantities(usage, other)
     if any(quantities[key] is None for key in rates):
         raise TariffError("usage_missing")
+    missing_rate = any(value and key not in rates for key, value in quantities.items())
+    if missing_rate and not any(quantities[key] for key in rates):
+        # Empty priced buckets do not prove any portion of the call was free.
+        return {}, tariff["currency"], None
     with localcontext() as context:
         context.prec = 40
         discount = decimal(tariff["discount"], positive=True)
@@ -196,11 +222,11 @@ def calculate_tariff(tariff, usage, other, dims, observed_at: datetime | None):
             for key, rate in rates.items()
         }
         converted = {key: value * conversion for key, value in native.items()}
-        return converted, tariff["currency"], sum(native.values(), Decimal(0))
+        return converted, tariff["currency"], None if missing_rate else sum(native.values(), Decimal(0))
 
 
 def reported_cost(raw):
     _fields(raw, ("currency", "usdPerCurrencyUnit", "total"), ("currency", "total"))
     currency = _currency(raw["currency"])
     native = decimal(raw["total"])
-    return native * _conversion(currency, raw.get("usdPerCurrencyUnit")), currency, native
+    return native * _conversion(currency, raw), currency, native

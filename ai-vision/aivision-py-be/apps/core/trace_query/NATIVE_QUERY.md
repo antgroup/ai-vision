@@ -97,7 +97,7 @@ does not promise that every physical column is publicly queryable.
   previews (`native-session-preview-v2`) use the first Trace's input and the
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Stored summaries use projection semantics
-  `native-trace-summary-v29-pilot-semantics`; older projection contexts are
+  `native-trace-summary-v30-multimodal-tariffs`. Older projection contexts are
   invalidated and rebuilt. The public Langfuse v1 facade and observation IO
   remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
@@ -121,7 +121,12 @@ does not promise that every physical column is publicly queryable.
   and ancestry evidence. Older outlines and clipped values leave the subtotal
   unknown. Selecting a span can restore its reported usage and cost. A matching
   storage revision and verified ancestry determine whether it contributes to
-  the subtotal.
+  the subtotal. The pinned SigNoz outline can omit the JSON billing attributes
+  even when its legacy pricing evidence is complete. For explicit
+  `pay_as_you_go` calls, the drawer verifies usage, dimensions and settlement
+  in one scoped batch of at most 24 spans. This requires matching row revisions
+  and structural identities. Missing evidence or a batch over the limit leaves
+  totals unknown. The outline response does not include the fetched bodies.
   A native `model_routing` or `tool_approval` decision is classified as a
   `GENERATION` call only when its span type is generic `SPAN`/`DECISION`, a
   nonempty model is available, and normalized input, output or total usage is
@@ -327,8 +332,8 @@ evidence, an inspection limit (mask -1), a Trace crossing the time window or
 a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
-redaction; root evidence and primary-agent IO advance the projection context
-to `native-trace-summary-v29-pilot-semantics`, so managed maintenance
+redaction. Supplier tariffs and billing evidence advance the projection context
+to `native-trace-summary-v30-multimodal-tariffs`, so managed maintenance
 rebuilds older summaries before reuse.
 
 Prepared list pages and facets share an identity bound to media visibility.
