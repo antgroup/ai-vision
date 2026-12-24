@@ -2007,6 +2007,8 @@
     },
     "result": {
       "passed": "全部诊断项通过",
+      "textResponseScope": "只核对文本要求；外部执行未在此项验证。",
+      "executionClaimsChecked": "已核对的执行声明未发现矛盾。",
       "toolFailures_one": "工具调用失败 {{count}} 次。",
       "toolFailures_other": "工具调用失败 {{count}} 次。",
       "repeatedCalls": "连续三次等价调用，未观察到实质结果变化；建议检查原始操作和进展",

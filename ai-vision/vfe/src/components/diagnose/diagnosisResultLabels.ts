@@ -48,6 +48,8 @@ function frozenBuiltin(definition: FrozenLabel, t: TFunction) {
     const variant = `${builtin_key}.${canonical_variant}`
     if (coreVariantNames.get(variant) === name)
       return {
+        variant,
+        metric: builtin_key,
         name: t(`diagnose.diagnoser.core.variants.${variant}.name`, {
           defaultValue: name,
         }),
@@ -249,6 +251,40 @@ function badSummary(
   }
 }
 
+// AgentLens prepends one scope statement to the model's reason. Keep the
+// remainder out of the translator, even if it repeats the same statement.
+function coreSummary(
+  variant: string,
+  { verdict, summary, definition }: DiagnosisRecordListItemDTO,
+  check: MetricDTO | undefined,
+  t: TFunction
+) {
+  if (verdict !== "good" && verdict !== "bad") return
+  const scope = check?.evidence?.evaluation_scope
+  if (
+    (check && check.reason !== summary) ||
+    (scope !== undefined && scope !== definition?.canonical_variant)
+  )
+    return
+
+  let prefix: string
+  let label: string
+  if (variant === "task_completion.text_response") {
+    prefix = "只核对文本要求；外部执行未在此项验证。"
+    label = t("diagnose.result.textResponseScope")
+  } else if (
+    variant === "report_fidelity.observed_fact_comparison" &&
+    verdict === "good"
+  ) {
+    prefix = "已核对的执行声明未发现矛盾。"
+    label = t("diagnose.result.executionClaimsChecked")
+  } else return
+
+  if (!summary?.startsWith(prefix)) return
+  const reason = summary.slice(prefix.length)
+  if (reason.trim()) return label + reason
+}
+
 export function builtinResultLabels(
   record: DiagnosisRecordDTO | DiagnosisRecordListItemDTO,
   t: TFunction
@@ -265,8 +301,6 @@ export function builtinResultLabels(
   const builtin = frozenBuiltin(frozen, t)
   if (!builtin) return null
   const { name, key, metric } = builtin
-  if (!key) return { name } // LLM output belongs to the model.
-
   const detail = "metrics" in record ? record : undefined
   const check = detail?.metrics?.[0]
   if (
@@ -277,6 +311,10 @@ export function builtinResultLabels(
       check.verdict !== record.verdict)
   )
     return { name }
+  if (key === undefined) {
+    const summary = coreSummary(builtin.variant, record, check, t)
+    return summary ? { name, summary } : { name }
+  }
   if (
     record.verdict === "good" &&
     record.summary === "全部诊断项通过" &&

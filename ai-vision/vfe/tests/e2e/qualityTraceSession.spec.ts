@@ -368,6 +368,58 @@ for (const period of [
   })
 }
 
+test("a translated and a custom diagnoser with the same label remain distinguishable by ID", async ({
+  page,
+}) => {
+  await qualityPage(page, "en-US", "list")
+  const title = "Repeated Call Clues"
+  const items = [
+    ["dg-1234a101", "stuck_loop", "重复调用线索"],
+    ["dg-1234b202", "custom", title],
+    ["dg-1234c303", "custom", "Latency"],
+    ["dg-1111d404", "custom", "Accuracy"],
+    ["dg-2222d404", "custom", "Accuracy"],
+  ].map(([uuid, key, name]) => ({
+    ...passingRecord,
+    uuid: "record-" + uuid,
+    diagnoser_uuid: uuid,
+    diagnoser_version: "3.0.0",
+    definition_source: "task_snapshot",
+    definition: {
+      uuid,
+      key,
+      name,
+      version: "3.0.0",
+      revision: "1.6.0",
+      weight: 1,
+    },
+  }))
+  await page.route("**/diagnose/records?*", (route) =>
+    route.fulfill({ json: { code: 0, data: { items, total: items.length } } })
+  )
+  const url = new URL(page.url())
+  url.searchParams.set("verdict", "good")
+  await page.goto(url.href)
+  await expect(page.getByRole("row").filter({ hasText: title })).toHaveCount(2)
+  const trigger = page
+    .getByRole("combobox")
+    .filter({ hasText: uiText("en-US", "diagnose.badcase.diagnoserLabel") })
+  await trigger.click()
+  const option = (name: string) =>
+    page.getByRole("option", { name, exact: true })
+  await expect(option(title + " · a101")).toBeVisible()
+  await expect(option("Latency")).toBeVisible()
+  await expect(option("Accuracy · dg-1111d404")).toBeVisible()
+  await expect(option("Accuracy · dg-2222d404")).toBeVisible()
+  const request = page.waitForRequest(
+    (req) =>
+      new URL(req.url()).searchParams.get("diagnoser_uuid") === "dg-1234b202"
+  )
+  await option(title + " · b202").click()
+  await request
+  await expect(trigger).toContainText("b202")
+})
+
 test("a localized diagnoser filter keeps the frozen UUID and only the detail shows evidence counts", async ({
   page,
 }) => {

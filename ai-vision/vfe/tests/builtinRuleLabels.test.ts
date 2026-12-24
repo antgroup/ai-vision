@@ -729,6 +729,96 @@ test("list summaries do not invent missing counts or match copied, renamed or st
   }
 })
 
+test("Core rows and details translate only the executor's first scope statement", () => {
+  const en = translator("en-US")
+  const zh = translator("zh-CN")
+  const ja = translator("ja-JP")
+  for (const [builtin_key, canonical_variant, name, prefix, translated] of [
+    [
+      "task_completion",
+      "text_response",
+      "文本回应检查",
+      "只核对文本要求；外部执行未在此项验证。",
+      "Only text requirements were checked. External execution was not verified. ",
+    ],
+    [
+      "report_fidelity",
+      "observed_fact_comparison",
+      "执行声明核对",
+      "已核对的执行声明未发现矛盾。",
+      "No contradictions were found in the execution claims checked. ",
+    ],
+  ]) {
+    const model = prefix + "  Model output\n{{trace}} $& <raw> "
+    const definition = {
+      uuid: "check",
+      key: "general_llm",
+      version: "1.0.0",
+      weight: 1,
+      builtin_key,
+      canonical_variant,
+      name,
+    }
+    for (const verdict of ["good", "bad"] as const) {
+      const item = {
+        ...resultItem("general_llm", prefix + model),
+        definition,
+        diagnoser_version: definition.version,
+        verdict,
+      }
+      const metric = {
+        name: builtin_key,
+        verdict,
+        reason: item.summary,
+        evidence: { evaluation_scope: canonical_variant, raw: item.summary },
+      }
+      const detail: DiagnosisRecordDTO = {
+        ...item,
+        definition_source: "record_snapshot",
+        execution: { status: "succeeded", code: "", msg: "", evidence: {} },
+        metrics: [metric],
+        trace_snapshot: {},
+        reviewed_by: null,
+        feedback: null,
+      }
+      const original = structuredClone(detail)
+      const added = canonical_variant === "text_response" || verdict === "good"
+      for (const record of [item, detail]) {
+        assert.equal(
+          builtinResultLabels(record, en)?.summary,
+          added ? translated + model : undefined
+        )
+        assert.equal(
+          builtinResultLabels(record, zh)?.summary,
+          added ? item.summary : undefined
+        )
+        const japanese = builtinResultLabels(record, ja)?.summary
+        if (added) {
+          assert.match(japanese ?? "", /[ぁ-ん]/)
+          assert.ok(japanese?.endsWith(model))
+        } else assert.equal(japanese, undefined)
+      }
+      assert.deepEqual(detail, original)
+      for (const ambiguous of [
+        { ...item, summary: "Quoted: " + item.summary },
+        { ...item, summary: prefix },
+        { ...item, verdict: "failed" },
+        { ...item, definition_source: "legacy_current_definition" },
+        { ...item, definition: { ...definition, key: "custom" } },
+        { ...item, definition: { ...definition, canonical_variant: "other" } },
+        { ...detail, metrics: [{ ...metric, reason: model }] },
+        {
+          ...detail,
+          metrics: [{ ...metric, evidence: { evaluation_scope: "other" } }],
+        },
+        { ...detail, metrics: [{ ...metric, name: "other" }] },
+      ] as const) {
+        assert.equal(builtinResultLabels(ambiguous, en)?.summary, undefined)
+      }
+    }
+  }
+})
+
 test("a Core result keeps model text and a stats label only borrows the matching task snapshot", () => {
   const t = translator("en-US")
   const item = resultItem("general_llm", "模型原始判断")

@@ -92,6 +92,24 @@ function formatTime(iso: string, locale: string | undefined): string {
   })
 }
 
+function diagnoserFilterOptions(names: Map<string, string>) {
+  // Localizing a built-in can make it indistinguishable from a custom name.
+  const groups = new Map<string, string[]>()
+  for (const [id, name] of names) {
+    const ids = groups.get(name)
+    if (ids) ids.push(id)
+    else groups.set(name, [id])
+  }
+  const hints = new Map<string, string>()
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue
+    const suffixes = ids.map((id) => id.slice(-4))
+    const unique = new Set(suffixes).size === ids.length
+    ids.forEach((id, i) => hints.set(id, unique ? suffixes[i] : id))
+  }
+  return Array.from(names, ([id, name]) => ({ id, name, hint: hints.get(id) }))
+}
+
 interface BadCaseListViewProps {
   onSelectBadCase: (result: BadCaseResult) => void
   selectedResultId: string | null
@@ -359,7 +377,7 @@ export function BadCaseListView({
     }
     if (requestedDiagnoserFilter && !names.has(requestedDiagnoserFilter))
       names.set(requestedDiagnoserFilter, requestedDiagnoserFilter)
-    return Array.from(names, ([id, name]) => ({ id, name }))
+    return diagnoserFilterOptions(names)
   }, [
     frozenTaskQuery.data,
     frozenTaskQuery.isError,
@@ -674,8 +692,11 @@ export function BadCaseListView({
             value={diagnoserFilter}
             onValueChange={(v) => setFilter("diagnoser", v)}
           >
-            <SelectTrigger size="sm" className="w-[180px] text-xs font-normal">
-              <span className="truncate">
+            <SelectTrigger
+              size="sm"
+              className="max-w-[300px] min-w-[180px] text-xs font-normal"
+            >
+              <span className="flex min-w-0 items-center gap-1 *:truncate">
                 {t("diagnose.badcase.diagnoserLabel")}
                 <SelectValue />
               </span>
@@ -683,8 +704,22 @@ export function BadCaseListView({
             <SelectContent position="popper">
               <SelectItem value={ALL_VALUE}>{t("common.all")}</SelectItem>
               {diagnoserOptions.map((d) => (
-                <SelectItem key={d.id} value={d.id}>
-                  {d.name}
+                <SelectItem
+                  key={d.id}
+                  value={d.id}
+                  title={d.hint ? d.id : undefined}
+                >
+                  {d.hint ? (
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span className="truncate">{d.name}</span>
+                      <span className="shrink-0 font-mono text-muted-foreground">
+                        {" · "}
+                        {d.hint}
+                      </span>
+                    </span>
+                  ) : (
+                    d.name
+                  )}
                 </SelectItem>
               ))}
             </SelectContent>

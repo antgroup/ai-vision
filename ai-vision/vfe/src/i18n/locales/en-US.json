@@ -2015,6 +2015,8 @@
     },
     "result": {
       "passed": "All checks passed.",
+      "textResponseScope": "Only text requirements were checked. External execution was not verified. ",
+      "executionClaimsChecked": "No contradictions were found in the execution claims checked. ",
       "toolFailures_one": "{{count}} tool call failed.",
       "toolFailures_other": "{{count}} tool calls failed.",
       "repeatedCalls": "Three equivalent calls in a row produced no observable change in the result. Check the original actions and progress.",
