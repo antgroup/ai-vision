@@ -64,6 +64,10 @@ import {
   listJobs,
   toRecord,
 } from "../diagnoseApi"
+import {
+  builtinResultLabels,
+  frozenDiagnoserName,
+} from "../diagnosisResultLabels"
 import { isUserSharedSpace } from "../resourceScopes"
 
 const ALL_VALUE = "__all__"
@@ -318,12 +322,13 @@ export function BadCaseListView({
       recordsQuery.isError ||
       experimentFilter.invalid
         ? []
-        : (recordsQuery.data?.items ?? []).map((dto) => toRecord(dto, [])),
+        : (recordsQuery.data?.items ?? []).map((dto) => toRecord(dto, [], t)),
     [
       recordsQuery.data,
       recordsQuery.isFetching,
       recordsQuery.isError,
       experimentFilter.invalid,
+      t,
     ]
   )
   const diagnoserOptions = useMemo(() => {
@@ -335,7 +340,7 @@ export function BadCaseListView({
       for (const definition of Object.values(
         frozenTaskQuery.data.diagnoser_definitions ?? {}
       ))
-        names.set(definition.uuid, definition.name)
+        names.set(definition.uuid, frozenDiagnoserName(definition, t))
     }
     if (
       !(
@@ -346,7 +351,10 @@ export function BadCaseListView({
     ) {
       for (const record of recordsQuery.data?.items ?? []) {
         if (record.definition_source === "task_snapshot" && record.definition)
-          names.set(record.definition.uuid, record.definition.name)
+          names.set(
+            record.definition.uuid,
+            builtinResultLabels(record, t)?.name ?? record.definition.name
+          )
       }
     }
     if (requestedDiagnoserFilter && !names.has(requestedDiagnoserFilter))
@@ -360,6 +368,7 @@ export function BadCaseListView({
     recordsQuery.isError,
     experimentFilter.invalid,
     requestedDiagnoserFilter,
+    t,
   ])
 
   const setFilter = (key: string, value: string) => {

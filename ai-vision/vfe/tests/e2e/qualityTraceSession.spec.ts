@@ -367,3 +367,84 @@ for (const period of [
     expect(new URL(page.url()).searchParams.get("detail")).toBe(record.uuid)
   })
 }
+
+test("a localized diagnoser filter keeps the frozen UUID and only the detail shows evidence counts", async ({
+  page,
+}) => {
+  await qualityPage(page, "en-US", "list")
+  const definition = {
+    uuid: "tool-check",
+    key: "tool_success",
+    name: "工具执行结果",
+    version: "3.0.0",
+    revision: "1.6.0",
+    category: "process",
+    score_role: "signal",
+    weight: 1,
+  }
+  const item = {
+    uuid: "record-tool",
+    job_uuid: "job",
+    task_uuid: "batch",
+    target_type: "trace",
+    target_id: trace.traceId,
+    target_created_at: traceTime,
+    diagnosed_at: traceTime,
+    review_status: "pending",
+    diagnoser_uuid: definition.uuid,
+    diagnoser_version: definition.version,
+    definition_source: "task_snapshot",
+    definition,
+    verdict: "bad",
+    summary: "工具失败 1 次；详见成功、失败和未知计数",
+  }
+  const record = {
+    ...item,
+    execution: { status: "succeeded", code: "", msg: "", evidence: {} },
+    trace_snapshot: {},
+    metrics: [
+      {
+        name: "tool_success_rate",
+        verdict: "bad",
+        reason: item.summary,
+        evidence: { counts: { failure: 1, success: 2, unknown: 0 } },
+      },
+    ],
+  }
+  await page.route("**/diagnose/records?*", (route) =>
+    route.fulfill({ json: { code: 0, data: { items: [item], total: 1 } } })
+  )
+  await page.route("**/diagnose/records/record-tool", (route) =>
+    route.fulfill({ json: { code: 0, data: record } })
+  )
+  const url = new URL(page.url())
+  url.searchParams.set("verdict", "bad")
+  await page.goto(url.href)
+  const row = page.getByRole("row").filter({ hasText: trace.traceId })
+  const title = "Tool Execution Results"
+  await expect(row).toContainText(title)
+  await expect(
+    row.getByText("1 tool call failed.", { exact: true })
+  ).toBeVisible()
+  await page
+    .getByRole("combobox")
+    .filter({ hasText: uiText("en-US", "diagnose.badcase.diagnoserLabel") })
+    .click()
+  const filtered = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return (
+      url.pathname.endsWith("/diagnose/records") &&
+      url.searchParams.get("diagnoser_uuid") === definition.uuid
+    )
+  })
+  await page.getByRole("option", { name: title, exact: true }).click()
+  await filtered
+  await row.click()
+  const drawer = page.getByRole("dialog", {
+    name: uiText("en-US", "diagnose.detail.title"),
+  })
+  await expect(drawer).toContainText(title)
+  await expect(drawer).toContainText(
+    "1 failed, 2 succeeded, and 0 had unknown status"
+  )
+})
