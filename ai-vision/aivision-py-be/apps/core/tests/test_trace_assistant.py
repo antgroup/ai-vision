@@ -218,12 +218,40 @@ class TraceAssistantTests(TestCase):
         self.assertNotIn("token_summary", str(trial))
         return trial["test_input"]["spans"][0], trial["spec"]["prompt"]
 
+    def test_chinese_recorded_usage_keeps_partial_and_zero_subtotals(self):
+        self.result["metrics"][0]["verdict"] = "bad"
+        for total, count in ((15, 5), (0, 2)):
+            calls = [("model", None, total)] + [("model", None, None)] * (count - 1)
+            for question in (
+                "这条轨迹已记录了多少 Token？",
+                "这条轨迹记录了多少 Token？",
+                "这条 Trace 已记录了多少 Token？",
+                "这条 Trace 记录了多少 Token？",
+            ):
+                with self.subTest(question=question, total=total):
+                    self.token_trial(calls, question=question)
+                    self.assertEqual(
+                        self.token_summary,
+                        {
+                            "scope": "loaded",
+                            "total_rows": count,
+                            "measured_rows": 1,
+                            "model_calls": count,
+                            "reported_model_calls": 1,
+                            "missing_model_calls": count - 1,
+                            "unknown_call_types": 0,
+                            "reported_model_tokens": total,
+                            "subtotal_status": "available",
+                        },
+                    )
+
     def test_token_summary_uses_the_requested_call_not_the_wider_subtotal(self):
         calls = [("other", None, None), ("model", 1, 15), ("model", 1, 792)]
         for question in (
             "How many tokens did [2] use?",
             "How many tokens were recorded for call [2]?",
             "[2] 记录了多少 Token？",
+            "调用 [2] 已记录了多少 Token？",
         ):
             snapshot, _ = self.token_trial(calls, question=question)
             self.assertEqual(
@@ -266,6 +294,8 @@ class TraceAssistantTests(TestCase):
             "How many input tokens were recorded?",
             "Which call used the most tokens?",
             "只统计失败调用的 Token 用量",
+            "这条轨迹中失败的调用已记录了多少 Token？",
+            "这条轨迹已记录了多少输入 Token？",
         ):
             with self.subTest(question=question):
                 self.token_trial(
@@ -453,12 +483,15 @@ class TraceAssistantTests(TestCase):
 
     def test_no_token_evidence_for_samples_or_unrelated_context(self):
         calls = [("model", None, 15)]
+        recorded = "这条轨迹已记录了多少 Token？"
         for options in (
             {"total_rows": 101},
             {"tokens_count": 0},
             {"question": "Which tool took longest?"},
             {"history": self.payload["history"]},
             {"excerpts": {"input": "private excerpt"}},
+            {"question": recorded, "history": self.payload["history"]},
+            {"question": recorded, "excerpts": {"input": "private excerpt"}},
         ):
             with self.subTest(options=options):
                 snapshot, prompt = self.token_trial(calls, **options)

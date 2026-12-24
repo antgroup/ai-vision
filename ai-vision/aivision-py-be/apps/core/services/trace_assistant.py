@@ -362,8 +362,8 @@ _USAGE_QUESTION = re.compile(
     r"(?:\? (?:include|list|show) (?:the names of )?the calls that reported (?:them|usage))?"
     r"|(?:what is the )?(?:recorded |total )?token (?:usage|count|coverage)"
     rf"(?: (?:in|of|for) {_SUBJECT})?"
-    rf"|(?:(?:这条\s*trace|(?:调用\s*)?{_CALL})\s*的?\s*)?"
-    r"(?:(?:实际)?(?:一共|总共)?(?:消耗|记录|使用|上报)了?多少\s*token"
+    rf"|(?:(?:这条\s*(?:trace|轨迹)|(?:调用\s*)?{_CALL})\s*的?\s*)?"
+    r"(?:(?:实际)?(?:一共|总共)?(?:消耗|已?记录|使用|上报)了?多少\s*token"
     r"|(?:已记录的?)?token\s*(?:用量|总量|小计|覆盖率)(?:是多少)?)"
     rf"|(?:(?:このトレース|{_CALL})の)?トークン(?:使用量|数|カバレッジ)(?:は(?:いくつ|どれくらい)ですか)?",
     re.I,
