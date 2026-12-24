@@ -1,4 +1,4 @@
-import { pilotPolicyIds, pilotProjectId } from "./pilotSetup.ts"
+import { pilotPolicyIds, pilotProjectId, protectQoderIdea } from "./pilotSetup.ts"
 
 type Section = Record<string, unknown>
 const prefix = "X-AIVision-Pilot-"
@@ -125,21 +125,28 @@ export function pilotSummary(
       ...Object.keys(after.agents).filter((id) => pilotProjectId(id) === appId),
       ...kept,
     ]),
-  ].filter((name) => after.agents?.[name]?.enabled !== false)
-  const changes = apps.map((name) => {
+  ]
+  const changes = apps.flatMap((name) => {
+    const policy = after.agents[name]
+    const protectionOnly = (entry?: Section) =>
+      name === "qoder-idea" &&
+      entry?.enabled === undefined &&
+      entry?.captureMessageContent === false
+    if (policy?.enabled === false || protectionOnly(policy)) return []
     const key = prefix + pilotProjectId(name)
     const previous = before.agents?.[name]
     const linked =
       before.otlpTrace?.headers?.[key] ?? before.http?.headers?.[key]
     const existing =
+      !protectionOnly(previous) &&
       previous?.enabled !== false &&
       (previous !== undefined || linked !== undefined)
     const capture =
       after.otlpTrace.captureMessageContent !== false &&
-      after.agents[name]?.captureMessageContent !== false
+      (policy === undefined || policy.captureMessageContent === true)
     const wasCapturing =
       before.otlpTrace?.captureMessageContent !== false &&
-      previous?.captureMessageContent !== false
+      (previous === undefined || previous.captureMessageContent === true)
     const action = !existing
       ? capture
         ? "addOn"
@@ -199,6 +206,8 @@ export function mergePilotConfig(
   const before = JSON.stringify(root)
   const next = JSON.parse(config)
   const added = new Set(Object.keys(next.agents))
+  if (next.agents["qoder-idea"]?.enabled === undefined)
+    added.delete("qoder-idea")
   const [key] = Object.keys(next.otlpTrace.headers)
   const credential = next.otlpTrace.headers[key]
   const agents = section(root, "agents")
@@ -218,6 +227,7 @@ export function mergePilotConfig(
     root.collectTrace,
     http.enabled,
     trace.captureMessageContent,
+    ...Object.values(agents).map((agent) => object(agent).captureMessageContent),
   ]) {
     if (value !== undefined && typeof value !== "boolean")
       throw new PilotMergeError("invalid")
@@ -269,6 +279,11 @@ export function mergePilotConfig(
   const existingProject = Object.keys(agents).some(
     (name) => pilotProjectId(name) === pilotProjectId(selected)
   )
+  for (const name of kept) {
+    if (pilotProjectId(name) !== projectId || !Object.hasOwn(agents, name))
+      continue
+    object(agents[name]).captureMessageContent ??= false
+  }
   if (!captureEdited) {
     for (const name of added) {
       if (disabled.has(name)) continue
@@ -279,11 +294,7 @@ export function mergePilotConfig(
       }
       const existing = object(agents[name]).captureMessageContent
       next.agents[name].captureMessageContent =
-        trace.captureMessageContent === false
-          ? false
-          : typeof existing === "boolean"
-            ? existing
-            : true
+        trace.captureMessageContent !== false && existing === true
     }
   }
   const applied = new Set<string>()
@@ -294,18 +305,11 @@ export function mergePilotConfig(
   }
   trace.endpoint = endpoint
   otlp[key] = credential
+  const captureWasOff = trace.captureMessageContent === false
   if ([...applied].some((name) => next.agents[name].captureMessageContent)) {
-    if (trace.captureMessageContent === false) {
+    if (captureWasOff) {
       for (const name of kept)
         section(agents, name).captureMessageContent = false
-      if (
-        kept.includes("qoder") &&
-        !Object.hasOwn(agents, "qoder-idea") &&
-        !kept.includes("qoder-idea")
-      ) {
-        section(agents, "qoder-idea").captureMessageContent = false
-        kept.push("qoder-idea")
-      }
     }
     trace.captureMessageContent = true
   } else if (
@@ -316,6 +320,14 @@ export function mergePilotConfig(
     )
   ) {
     trace.captureMessageContent = false
+  }
+  if (
+    trace.captureMessageContent !== false &&
+    (applied.has("qoder") || (captureWasOff && kept.includes("qoder"))) &&
+    !Object.hasOwn(agents, "qoder-idea")
+  ) {
+    protectQoderIdea(agents)
+    kept.push("qoder-idea")
   }
   http.enabled = httpOverride ?? httpEnabled(http)
   if (http.enabled || Object.hasOwn(routes, key)) routes[key] = credential

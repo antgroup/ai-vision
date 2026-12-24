@@ -264,7 +264,7 @@ function PilotConfiguration({
         appId={appId}
         selectedClient={selectedPolicyId}
         http={supplementalHttp}
-        captureEdited={captureEdited}
+        captureEdited={captureEdited || !showCaptureOption}
         onSourceChange={setSource}
       >
         {(output, hasInput) => (

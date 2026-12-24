@@ -424,7 +424,7 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
         expect(copied.agents[target].captureMessageContent).toBe(capture)
         if (target === "qoder") {
           expect(copied.agents["qoder-idea"]).toEqual(copied.agents.qoder)
-        } else if (source === "qoder" && capture) {
+        } else if (source === "qoder") {
           expect(copied.agents["qoder-idea"]).toEqual({
             captureMessageContent: false,
           })
@@ -724,6 +724,75 @@ test("switching from a shared child client to the IDE preserves capture", async 
         await expect(captureContent).toBeChecked({ checked: capture })
         expect(await copiedAgents()).toEqual(JSON.parse(source).agents)
       }
+    }
+    await page.keyboard.press("Escape")
+  }
+})
+
+test("omitted capture stays off for unchecked and hidden switches", async ({
+  page,
+}) => {
+  const { card, guide, windows, reveal, captureContent, copyConfig } =
+    await openPilotMarket(page)
+  for (const app of ["qoder", "doubao-work"]) {
+    const hidden = app === "doubao-work"
+    await card(hidden ? "Doubao" : "Qoder").getByRole("button").click()
+    if (hidden) await windows.click()
+    await guide
+      .getByRole("button", {
+        name: hidden ? "Doubao Work" : "Qoder IDE",
+        exact: true,
+      })
+      .click()
+    await guide
+      .getByRole("button", { name: text("agentAccess.createManualProject") })
+      .click()
+    await reveal.click()
+    const methods = hidden ? ["paste", "file", "explicit"] : ["paste", "file"]
+    for (const method of methods) {
+      const source = JSON.stringify({
+        agents: {
+          [app]: {
+            enabled: true,
+            captureMessageContent: method === "explicit" ? true : undefined,
+          },
+        },
+      })
+      if (method !== "file") {
+        await guide
+          .getByRole("button", { name: text("pilotMerge.pasteAction") })
+          .click()
+        await guide.getByPlaceholder(text("pilotMerge.paste")).fill(source)
+      } else {
+        await guide.locator('input[type="file"]').setInputFiles({
+          name: "import.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(source),
+        })
+        await expect(guide.getByText("import.json")).toBeVisible()
+      }
+      if (hidden) await expect(captureContent).toHaveCount(0)
+      else await expect(captureContent).not.toBeChecked()
+      const preview = guide
+        .locator("pre code")
+        .filter({ hasText: '"otlpTrace"' })
+      if (!(await preview.isVisible()))
+        await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+      await expect(preview).toBeVisible()
+      await copyConfig.click()
+      const copied = JSON.parse(
+        await page.evaluate(() => navigator.clipboard.readText())
+      )
+      expect(copied).toEqual(JSON.parse(await preview.innerText()))
+      expect(copied.agents[app].captureMessageContent).toBe(false)
+      expect(copied.otlpTrace.captureMessageContent).toBe(false)
+      await expect(guide.getByTestId("pilot-summary")).toContainText(
+        text(method === "explicit" ? "pilotMerge.stop" : "pilotMerge.keepOff").replace(
+          "{{app}}",
+          hidden ? "Doubao Work" : "Qoder"
+        )
+      )
+      await guide.getByRole("button", { name: text("pilotMerge.clear") }).click()
     }
     await page.keyboard.press("Escape")
   }

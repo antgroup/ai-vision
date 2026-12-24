@@ -178,13 +178,20 @@ export function pilotProjectPolicyIds(id: string) {
   return output ? [project, output] : [project]
 }
 
+export function protectQoderIdea(agents: Record<string, unknown>) {
+  if (Object.hasOwn(agents, "qoder-idea")) return
+  agents["qoder-idea"] = { captureMessageContent: false }
+}
+
 function pilotAgentPolicies(appId: string, captureMessageContent: boolean) {
-  return Object.fromEntries(
+  const agents = Object.fromEntries(
     pilotPolicyIds(appId).map((id) => [
       id,
       { enabled: true, captureMessageContent },
     ])
   )
+  if (appId === "qoder" && captureMessageContent) protectQoderIdea(agents)
+  return agents
 }
 
 function pilotConfigurationParts({
