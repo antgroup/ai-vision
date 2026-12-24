@@ -446,6 +446,9 @@ deny contains make_advice(
 
 _aivision_billing_span_attrs := {
     "aivision.billing.mode",
+    "aivision.billing.usage",
+    "aivision.billing.dimensions",
+    "aivision.billing.cost",
     "aivision.billing.estimate_list_price",
 }
 
@@ -469,7 +472,7 @@ _aivision_ingest_resource_attrs := {
 # @weaver.rule.zh: 校验 span:base 的「命名空间」规则 `disallowed_attr_prefix`，确保遥测满足 AiVision 语义约定。
 # @weaver.rule.entity: span:base
 # @weaver.rule.category.zh: 命名空间
-# @weaver.rule.fields: _internal., agentic., ant., gen_ai., service., telemetry., user., aivision.billing.mode, aivision.billing.estimate_list_price, aivision.otlp.scope.name, aivision.otlp.scope.version, aivision.otlp.sdk.language
+# @weaver.rule.fields: _internal., agentic., ant., gen_ai., service., telemetry., user., aivision.billing.mode, aivision.billing.usage, aivision.billing.dimensions, aivision.billing.cost, aivision.billing.estimate_list_price, aivision.otlp.scope.name, aivision.otlp.scope.version, aivision.otlp.sdk.language
 # @weaver.rule.placement: span_attributes
 # @weaver.rule.constraint.type: namespace
 # @weaver.rule.check.zh: Rego 条件命中 `disallowed_attr_prefix` 并产生 advice 时报告。
@@ -502,7 +505,7 @@ deny contains make_advice(
 # @weaver.rule.zh: 校验 span:base 的「命名空间」规则 `disallowed_attr_prefix`，确保遥测满足 AiVision 语义约定。
 # @weaver.rule.entity: span:base
 # @weaver.rule.category.zh: 命名空间
-# @weaver.rule.fields: _internal., agentic., ant., gen_ai., service., telemetry., user., aivision.billing.mode, aivision.billing.estimate_list_price, aivision.otlp.scope.name, aivision.otlp.scope.version, aivision.otlp.sdk.language
+# @weaver.rule.fields: _internal., agentic., ant., gen_ai., service., telemetry., user., aivision.billing.mode, aivision.billing.usage, aivision.billing.dimensions, aivision.billing.cost, aivision.billing.estimate_list_price, aivision.otlp.scope.name, aivision.otlp.scope.version, aivision.otlp.sdk.language
 # @weaver.rule.placement: span_attributes
 # @weaver.rule.constraint.type: namespace
 # @weaver.rule.check.zh: Rego 条件命中 `disallowed_attr_prefix` 并产生 advice 时报告。
