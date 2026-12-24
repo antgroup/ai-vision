@@ -6197,6 +6197,38 @@
     "refresh": "Refresh cost analysis"
   },
   "modelPricing": {
+    "import": {
+      "title": "Import price rules",
+      "description": "Preview a JSON or YAML document with up to 500 rules before saving. Import creates new effective-dated rules in this Space.",
+      "format": "Document format",
+      "document": "Rule document",
+      "file": "Upload JSON or YAML",
+      "fileLimit": "The document exceeds 1 MiB.",
+      "example": "Load example",
+      "validated": "Validated rules: {{count}}",
+      "preview": "Validate and preview",
+      "commit": "Import rules",
+      "error": "Could not import price rules."
+    },
+    "tariff": {
+      "discount": "Settlement multiplier {{value}}",
+      "conversion": "USD per currency unit: {{value}}",
+      "overrides": "Conditional overrides: {{count}}",
+      "nativeAmount": "Original amount: {{currency}} {{value}}",
+      "meters": {
+        "input": "Input tokens",
+        "output": "Output tokens",
+        "cacheReadInput": "Cache read tokens",
+        "cacheWriteInput": "Cache write tokens",
+        "reasoning": "Reasoning tokens",
+        "images": "Images",
+        "videoSeconds": "Video seconds",
+        "audioSeconds": "Audio seconds",
+        "characters": "Characters",
+        "requests": "Requests",
+        "embeddingTokens": "Embedding tokens"
+      }
+    },
     "observability": {
       "recordedCost": "Recorded cost",
       "sourceCostsHint": "This amount comes from your integration."
@@ -6406,6 +6438,8 @@
           "reference": "Selected reference prices"
         },
         "reasons": {
+          "tariff_condition_missing": "Missing usage or dimensions for a conditional price",
+          "invalid_reported_cost": "Invalid reported cost or currency conversion",
           "officialPrice": "No official rate is available for this model, so the estimate is unavailable.",
           "publisherExchangeRate": "The publisher lists a price in another currency. An exchange rate is needed to estimate the cost.",
           "price": "A token rate is missing, so the full amount cannot be estimated.",

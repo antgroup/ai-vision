@@ -73,6 +73,16 @@ class ModelPricingRuleCreateView(APIView):
         return success_response(pricing.serialize_rule(rule))
 
 
+class ModelPricingRuleImportView(APIView):
+    def post(self, request, space_id):
+        ctx = _context(request, space_id, MODEL_PRICING_MANAGE)
+        try:
+            result = pricing.import_rules(space=ctx.space, user=request.user, data=request.data)
+        except pricing.PricingValidationError as exc:
+            return error_response(exc.public_message)
+        return success_response(result)
+
+
 class ModelPricingRuleDetailView(APIView):
     @transaction.atomic
     def delete(self, request, space_id, rule_id):

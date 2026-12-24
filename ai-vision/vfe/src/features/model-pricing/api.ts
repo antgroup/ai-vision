@@ -61,6 +61,16 @@ export async function createPricingRule(
     await api.post<Envelope<PricingRule>>(`${base(spaceId)}/rules`, input)
   ).data
 }
+export async function importPricingRules(
+  spaceId: string,
+  input: { format: "json" | "yaml"; document: string; preview: boolean }
+) {
+  return throwOnApiError(
+    await api.post<
+      Envelope<{ count: number; preview: boolean; rules: PricingRule[] }>
+    >(`${base(spaceId)}/rules/import`, input)
+  ).data
+}
 export async function deletePricingRule(spaceId: string, uuid: string) {
   throwOnApiError(
     await api.delete<Envelope<unknown>>(
@@ -71,14 +81,17 @@ export async function deletePricingRule(spaceId: string, uuid: string) {
 
 export const inventoryRetry = {
   retry: (failureCount: number, error: Error) =>
-    failureCount === 0 && error instanceof ApiBusinessError &&
-    error.statusCode === 429 && error.code === 3037 &&
+    failureCount === 0 &&
+    error instanceof ApiBusinessError &&
+    error.statusCode === 429 &&
+    error.code === 3037 &&
     inventoryRetryDelay(error) <= 30_000,
   retryDelay: (_attempt: number, error: Error) => inventoryRetryDelay(error),
 }
 
 function inventoryRetryDelay(error: Error) {
-  const header = error instanceof ApiBusinessError ? error.retryAfter?.trim() : undefined
+  const header =
+    error instanceof ApiBusinessError ? error.retryAfter?.trim() : undefined
   if (!header) return 1000
   if (/^\d+$/.test(header)) return Number(header) * 1000
   const date = Date.parse(header)

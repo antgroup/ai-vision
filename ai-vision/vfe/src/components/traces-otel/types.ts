@@ -42,6 +42,8 @@ export interface OTelSpan {
       total: string | null
       source?: string | null
       currency?: string
+      nativeCurrency?: string
+      nativeTotal?: string
       reason?: string | null
       pricingSource?: string | null
       billingMode?: string | null

@@ -1,6 +1,6 @@
 # Model pricing and cost coverage
 
-AI Vision estimates native text-token costs using reported monetary values,
+AI Vision estimates native text-token and explicitly measured multimodal costs using reported monetary values,
 explicit deployment prices, Space pricing rules, and a models.dev catalog.
 These estimates are observability data, not provider invoices.
 Model pricing, coverage and converted display amounts are **Beta**.
@@ -22,7 +22,7 @@ timestamp. Ambiguous identical timestamps remain unknown. Future rules do not
 replace earlier applicable prices. Fuzzy candidates are suggestions only; they
 are never selected automatically.
 
-Rates use decimal USD per million tokens. Canonical input includes cache reads
+Legacy text-token rules use decimal USD per million tokens. Rich Space tariffs preserve the original currency and an explicit, versioned USD conversion. Canonical input includes cache reads
 and writes, and output includes reasoning tokens. Cache reads, cache writes,
 and reasoning use a separate rate (including an explicit zero) only when both
 the rate and the token count are available. Measured optional tokens are
@@ -32,13 +32,179 @@ contributes to the known subtotal. When a breakdown is not reported, there is no
 separate charge or deduction for it; the remaining observed input/output
 is still priced. Unreported breakdowns remain unknown in usage, not zero.
 Missing required base rates or inclusive counts, overlapping buckets, and
-unsupported tariff conditions preserve a null cost with a reason.
+unsupported legacy/catalog tariff conditions preserve a null cost with a reason.
 
 The complete total remains unknown if any included billable call has unknown
 cost. A separate known subtotal can be displayed for non-overlapping calls.
 Reference costs are part of that subtotal and are also identified separately;
 do not add them a second time. Nested generation calls with ambiguous ownership
 disable additive totals and subtotals, even if every call reports a measurement.
+
+## Supplier tariffs for multiple modalities
+
+Space administrators can import up to 500 price rules at once from **Model
+Pricing → Price rules → Import price rules**. Upload or paste JSON or YAML
+(maximum 1 MiB), validate and review the preview, then import. Validation and
+committing use the same server-side rules and the import is atomic; existing
+effective-dated rules with the same identity are rejected. YAML anchors and
+aliases, duplicate keys and credential fields are rejected. Existing manual
+text-token rules still accept their original `rates` format.
+
+A rich manual rule supplies `tariff` instead of `rates`. It matches the exact
+observed `gen_ai.provider.name` and `gen_ai.request.model`. The source
+currency, quote, settlement discount, and frozen USD conversion factor remain
+in the saved rule. The conversion factor is USD per one unit of the source
+currency. This is a tariff input, separate from display-only FX snapshots.
+For USD, use one or omit the conversion. For other currencies, supply the
+conversion explicitly. Amounts and rates are decimal values; quote them as
+strings in configuration to keep their precision.
+
+The following synthetic example configures a supplier-wide 20% discount and
+an image tariff. It also configures a different supplier for the same model.
+Defaults apply to rich tariffs in the import document; a model-specific
+tariff value takes precedence. They are materialized when importing each
+versioned rule.
+
+```yaml
+supplierDefaults:
+  example-supplier-a:
+    currency: CNY
+    usdPerCurrencyUnit: "0.125"
+    discount: "0.8"
+rules:
+  - provider: example-supplier-a
+    model: illustration-v1
+    kind: manual
+    effectiveFrom: "2026-01-01T00:00:00Z"
+    tariff:
+      rates:
+        images: {price: "1.25", per: "1"}
+      overrides:
+        - when:
+            dimensions: {resolution: "2048x2048"}
+          rates:
+            images: {price: "2", per: "1"}
+  - provider: example-supplier-b
+    model: illustration-v1
+    kind: manual
+    effectiveFrom: "2026-01-01T00:00:00Z"
+    tariff:
+      currency: USD
+      discount: "0.9"
+      rates:
+        images: {price: "0.20", per: "1"}
+```
+
+Each meter specifies its price and the measured quantity covered by that price.
+Text rates default to one million tokens, including `embeddingTokens`. Other
+meters default to one unit. A rule can combine independent meters in a call.
+The supported meters are:
+
+| Meter | Measurement |
+| --- | --- |
+| `input`, `output` | Inclusive text-token usage, with separately measured cache and reasoning buckets removed |
+| `cacheReadInput`, `cacheWriteInput`, `reasoning` | The individual token bucket |
+| `images` | Number of generated images |
+| `videoSeconds` | Generated or billed video duration in seconds |
+| `audioSeconds` | Billed audio duration in seconds, including speech synthesis or recognition |
+| `characters` | Billed characters, for example for speech synthesis |
+| `embeddingTokens` | Billed embedding tokens |
+| `requests` | Number of billed API requests |
+
+Overrides replace selected base rates in declaration order. Each override
+can require an exclusive `aboveInputTokens` threshold, exact `dimensions`
+(e.g. resolution, quality, provider service tier), or a local-time `window`.
+Conditions within an override are combined with AND. For time-of-use prices,
+specify the IANA `timezone`, weekdays 0 (Monday) to 6 (Sunday), and inclusive
+`startMinute` / exclusive `endMinute` in the range 0–1440. Split a window that
+crosses midnight into two entries. Use the off-peak price as the base and
+override peak windows. The example below applies an independent context tier
+and peak window to base token rates.
+
+```json
+{
+  "currency": "CNY",
+  "usdPerCurrencyUnit": "0.125",
+  "discount": "0.65",
+  "rates": {
+    "input": {"price": "2"},
+    "output": {"price": "8"},
+    "cacheReadInput": {"price": "0.04"}
+  },
+  "overrides": [
+    {
+      "when": {"aboveInputTokens": 272000},
+      "rates": {"input": {"price": "4"}, "output": {"price": "12"}}
+    },
+    {
+      "when": {
+        "window": {
+          "timezone": "Asia/Shanghai",
+          "weekdays": [0, 1, 2, 3, 4],
+          "startMinute": 540,
+          "endMinute": 720
+        }
+      },
+      "rates": {"output": {"price": "16"}}
+    }
+  ]
+}
+```
+
+### Report usage from an integration
+
+Set `gen_ai.provider.name` to the actual billed supplier selected for this
+call, and `gen_ai.request.model` to its configured model ID. Each actual
+supplier attempt should have its own model-call Span. Supported operation
+names include `image_generation`, `video_generation`, `audio_generation`,
+`speech_synthesis`, `speech_recognition` and `model_request` in addition to the
+existing text and embedding operations. Use `aivision.billing.mode=pay_as_you_go`
+when the call is billed individually.
+
+Report text and cache usage using the existing GenAI semantic attributes.
+Report other measured meters and pricing dimensions as JSON object strings
+on the Span. Example OpenTelemetry attributes:
+
+```json
+{
+  "gen_ai.provider.name": "example-supplier-a",
+  "gen_ai.request.model": "illustration-v1",
+  "gen_ai.operation.name": "image_generation",
+  "aivision.billing.mode": "pay_as_you_go",
+  "aivision.billing.usage": "{\"images\":2}",
+  "aivision.billing.dimensions": "{\"resolution\":\"2048x2048\"}"
+}
+```
+
+Use actual billed quantities, including explicit zero where applicable.
+Missing required quantities, unreported cache buckets that have rates,
+unknown conditional dimensions, and overlapping inclusive token counts leave
+the call cost unknown. AI Vision does not infer billed duration or image count
+from an attachment, and does not assume that a missing request count is one.
+For the image example, two 2048x2048 images cost CNY 3.20 after discount or
+USD 0.40 at the explicitly configured conversion. These estimates participate
+in existing cost coverage and exact-provider inventory grouping.
+
+When the integration already knows the final settled cost, report it once
+on the billed call as `aivision.billing.cost`. For example:
+
+```json
+{
+  "aivision.billing.mode": "pay_as_you_go",
+  "aivision.billing.cost": "{\"currency\":\"CNY\",\"total\":\"3.20\",\"usdPerCurrencyUnit\":\"0.125\"}"
+}
+```
+
+The explicit reported amount takes precedence over a tariff estimate and
+legacy cost attributes. Invalid monetary evidence remains unknown. Subscription
+classification still applies. The original currency and amount are returned on
+the observation as `nativeCurrency` and `nativeTotal`; canonical aggregates
+remain in USD to avoid summing unlike currencies. The separate display
+currency option remains available.
+
+No database migration is required. Rich rules are stored in the existing
+Space-owned versioned rates JSON field. Older backends do not evaluate rich
+tariffs, so these rules require an updated backend before use.
 
 ## Catalog and history
 
@@ -325,6 +491,7 @@ The authenticated API base is
 | `GET /catalog` | Search provider/model candidates; reference search must be explicit |
 | `POST /sync` | Refresh shared catalog; optional `source=auto\|api\|repository` and repository `revision`; administrator only |
 | `POST /rules` | Create an immutable effective rule version; administrator only |
+| `POST /rules/import` | Atomic administrator-only import or preview, with `{format, document, preview}` |
 | `DELETE /rules/{uuid}` | Deactivate a rule within this Space; administrator only |
 | `GET /inventory` | Model-level native cost evidence for explicit `from`/`to` bounds |
 | `GET /exchange-rates` | Current dated public FX snapshot and refresh capability; Space members |

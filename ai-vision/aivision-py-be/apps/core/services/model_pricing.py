@@ -17,6 +17,7 @@ from io import BytesIO
 from pathlib import Path
 
 import requests as http_requests
+import yaml
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -27,6 +28,7 @@ from apps.core.trace_query.routing import resolve_signoz_runtime_config
 from apps.core.trace_query.semantics.usage import pricing_identity
 from apps.core.trace_query.types import BaseTraceQuery, TraceQueryServiceError
 from apps.core.models.model_pricing import ModelPricingCatalogSnapshot, ModelPricingCatalogState, ModelPricingRule
+from apps.core.services.tariffs import TariffError, normalize_tariff
 from apps.core.services.official_model_pricing import CATALOG_PRICE_PRIORITY
 from apps.core.services.publisher_subscription_prices import subscription_price_supplements
 
@@ -388,7 +390,9 @@ def search_catalog(*, provider='', model='', q='', reference=False):
 
 def serialize_rule(rule):
     return {'uuid': rule.uuid, 'provider': rule.provider, 'model': rule.model, 'kind': rule.kind,
-            'rates': rule.rates, 'estimateListPrice': rule.estimate_list_price,
+            'rates': {key: value for key, value in rule.rates.items() if key != 'tariff'},
+            **({'tariff': rule.rates['tariff']} if 'tariff' in rule.rates else {}),
+            'estimateListPrice': rule.estimate_list_price,
             'effectiveFrom': rule.effective_from.isoformat(), 'version': rule.uuid,
             'catalogProvider': rule.catalog_provider or None, 'catalogModel': rule.catalog_model or None,
             'catalogSnapshot': rule.catalog_snapshot or None, 'active': rule.gmt_deleted is None,
@@ -403,7 +407,7 @@ def create_rule(*, space, user, data):
     require_space_permission(user=user, space_id=space.uuid, permission=MODEL_PRICING_MANAGE, lock=True)
     if not isinstance(data, dict):
         raise PricingValidationError('Rule must be an object')
-    allowed = {'provider', 'model', 'kind', 'rates', 'effectiveFrom', 'catalogProvider', 'catalogModel', 'catalogSnapshot', 'estimateListPrice'}
+    allowed = {'provider', 'model', 'kind', 'rates', 'effectiveFrom', 'catalogProvider', 'catalogModel', 'catalogSnapshot', 'estimateListPrice', 'tariff'}
     if set(data) - allowed:
         raise PricingValidationError('Unknown pricing rule fields')
     provider = _identity(data.get('provider'), 'provider', 128)
@@ -415,6 +419,8 @@ def create_rule(*, space, user, data):
     kind = data.get('kind')
     if kind not in ('manual', 'alias', 'reference', 'subscription'):
         raise PricingValidationError('Invalid pricing rule kind')
+    if 'tariff' in data and (kind != 'manual' or 'rates' in data):
+        raise PricingValidationError('Tariffs are a manual rule alternative to token rates')
     estimate_list_price = data.get('estimateListPrice', False)
     if type(estimate_list_price) is not bool or (estimate_list_price and kind != 'subscription'):
         raise PricingValidationError(
@@ -445,14 +451,20 @@ def create_rule(*, space, user, data):
             )
         rates = {}
     elif kind == 'manual':
-        material = data.get('rates')
-        if not isinstance(material, dict) or set(material) - set(RATE_KEYS):
-            raise PricingValidationError('Unsupported rate fields')
-        rates = {key: _rate(material.get(key)) for key in RATE_KEYS}
-        if rates['input'] is None or rates['output'] is None:
-            raise PricingValidationError(
-                'Manual input and output rates are required; use explicit zero for free tokens'
-            )
+        if 'tariff' in data:
+            try:
+                rates = {'tariff': normalize_tariff(data['tariff'])}
+            except TariffError as exc:
+                raise PricingValidationError(str(exc)) from None
+        else:
+            material = data.get('rates')
+            if not isinstance(material, dict) or set(material) - set(RATE_KEYS):
+                raise PricingValidationError('Unsupported rate fields')
+            rates = {key: _rate(material.get(key)) for key in RATE_KEYS}
+            if rates['input'] is None or rates['output'] is None:
+                raise PricingValidationError(
+                    'Manual input and output rates are required; use explicit zero for free tokens'
+                )
         if any(data.get(key) for key in ('catalogProvider', 'catalogModel', 'catalogSnapshot')):
             raise PricingValidationError('Manual rules cannot select a catalog model')
     else:
@@ -478,6 +490,91 @@ def create_rule(*, space, user, data):
         effective_from=effective, rates=rates, estimate_list_price=estimate_list_price,
         catalog_provider=catalog_provider, catalog_model=catalog_model,
         catalog_snapshot=catalog_snapshot)
+
+
+MAX_RULE_IMPORT_BYTES = 1024 * 1024
+MAX_RULE_IMPORT_COUNT = 500
+
+
+def _unique_rule_mapping(pairs):
+    result = {}
+    for key, value in pairs:
+        if not isinstance(key, str) or key in result:
+            raise PricingValidationError('Rule document keys must be unique strings')
+        result[key] = value
+    return result
+
+
+class RuleDocumentLoader(yaml.SafeLoader):
+    """Keep ISO timestamps as text and preserve decimal prices."""
+    yaml_implicit_resolvers = {
+        key: [(tag, regex) for tag, regex in resolvers if tag != 'tag:yaml.org,2002:timestamp']
+        for key, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+
+
+RuleDocumentLoader.add_constructor(
+    'tag:yaml.org,2002:map', lambda loader, node: _unique_rule_mapping(loader.construct_pairs(node)))
+RuleDocumentLoader.add_constructor(
+    'tag:yaml.org,2002:float', lambda loader, node: Decimal(loader.construct_scalar(node)))
+
+
+def parse_rule_import(data):
+    """Accept a bounded, credential-free JSON or YAML rule document."""
+    if not isinstance(data, dict) or set(data) != {'format', 'document', 'preview'}:
+        raise PricingValidationError('Expected format, document and preview')
+    material, format_name, preview = data['document'], data['format'], data['preview']
+    if (not isinstance(material, str) or len(material.encode('utf-8')) > MAX_RULE_IMPORT_BYTES
+            or format_name not in ('json', 'yaml') or type(preview) is not bool):
+        raise PricingValidationError('Invalid import format or document size')
+    try:
+        if format_name == 'json':
+            parsed = json.loads(material, parse_float=Decimal, object_pairs_hook=_unique_rule_mapping)
+        else:
+            # Disallow aliases and anchors to keep expansion and recursion bounded.
+            if any(isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken))
+                   for token in yaml.scan(material)):
+                raise PricingValidationError('YAML anchors and aliases are unsupported')
+            parsed = yaml.load(material, Loader=RuleDocumentLoader)
+    except (ValueError, InvalidOperation, yaml.YAMLError, RecursionError) as exc:
+        if isinstance(exc, PricingValidationError):
+            raise
+        raise PricingValidationError('Invalid rule import document') from None
+    if (not isinstance(parsed, dict) or set(parsed) - {'rules', 'supplierDefaults'}
+            or not isinstance(parsed.get('rules'), list) or not 1 <= len(parsed['rules']) <= MAX_RULE_IMPORT_COUNT):
+        raise PricingValidationError('Expected a rules array of 1 to 500 entries')
+    defaults = parsed.get('supplierDefaults', {})
+    if not isinstance(defaults, dict) or len(defaults) > MAX_RULE_IMPORT_COUNT:
+        raise PricingValidationError('Invalid supplier defaults')
+    normalized_defaults = {}
+    for provider, fields in defaults.items():
+        provider = _identity(provider, 'supplier default provider', 128)
+        if provider in normalized_defaults or not pricing_identity(provider):
+            raise PricingValidationError('Supplier defaults require unique known providers')
+        if not isinstance(fields, dict) or set(fields) - {'currency', 'usdPerCurrencyUnit', 'discount'}:
+            raise PricingValidationError('Supplier defaults allow currency, conversion and discount only')
+        normalized_defaults[provider] = fields
+    rules = []
+    for rule in parsed['rules']:
+        if isinstance(rule, dict) and isinstance(rule.get('provider'), str) and isinstance(rule.get('tariff'), dict):
+            fields = normalized_defaults.get(rule['provider'].strip(), {})
+            rule = {**rule, 'tariff': {**fields, **rule['tariff']}}
+        rules.append(rule)
+    return rules, preview
+
+
+@transaction.atomic
+def import_rules(*, space, user, data):
+    rules, preview = parse_rule_import(data)
+    serialized = []
+    for index, rule in enumerate(rules, start=1):
+        try:
+            serialized.append(serialize_rule(create_rule(space=space, user=user, data=rule)))
+        except PricingValidationError as exc:
+            raise PricingValidationError(f'Rule {index}: {exc.public_message}') from None
+    if preview:
+        transaction.set_rollback(True)
+    return {'count': len(serialized), 'preview': preview, 'rules': serialized}
 
 
 def get_space_model_prices(space):

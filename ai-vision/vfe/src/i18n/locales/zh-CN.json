@@ -6184,6 +6184,38 @@
     "refresh": "刷新费用分析"
   },
   "modelPricing": {
+    "import": {
+      "title": "导入价格规则",
+      "description": "支持 JSON 或 YAML，最多 500 条规则，保存前可先校验预览。导入会在当前空间创建有明确生效时间的新规则。",
+      "format": "文档格式",
+      "document": "规则文档",
+      "file": "上传 JSON 或 YAML",
+      "fileLimit": "文档不能超过 1 MiB。",
+      "example": "加载示例",
+      "validated": "已校验 {{count}} 条规则",
+      "preview": "校验并预览",
+      "commit": "导入规则",
+      "error": "价格规则导入失败。"
+    },
+    "tariff": {
+      "discount": "结算折扣系数 {{value}}",
+      "conversion": "每单位原币折合美元：{{value}}",
+      "overrides": "{{count}} 条条件定价",
+      "nativeAmount": "原币费用：{{currency}} {{value}}",
+      "meters": {
+        "input": "输入 Token",
+        "output": "输出 Token",
+        "cacheReadInput": "缓存读取 Token",
+        "cacheWriteInput": "缓存写入 Token",
+        "reasoning": "推理 Token",
+        "images": "图片张数",
+        "videoSeconds": "视频秒数",
+        "audioSeconds": "音频秒数",
+        "characters": "字符数",
+        "requests": "请求次数",
+        "embeddingTokens": "Embedding Token"
+      }
+    },
     "observability": {
       "recordedCost": "已记录费用",
       "sourceCostsHint": "金额由数据接入方提供。"
@@ -6393,6 +6425,8 @@
           "reference": "所选参考价"
         },
         "reasons": {
+          "tariff_condition_missing": "缺少条件定价所需的用量或规格",
+          "invalid_reported_cost": "上报费用或币种换算无效",
           "officialPrice": "暂无可用的模型官方价，无法估算。",
           "publisherExchangeRate": "厂商以其他币种报价，缺少换算汇率，暂时无法估算。",
           "price": "缺少适用的 Token 单价，无法计算完整费用。",

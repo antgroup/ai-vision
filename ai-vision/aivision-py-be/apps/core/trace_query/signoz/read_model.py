@@ -27,9 +27,9 @@ MODEL_FIELD = "attributes.gen_ai.request.model"
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    # Previously truncated previews can lose the attachment descriptor needed
-    # for redaction. Regenerate them from source before they can be reused.
-    data = {"semantics": "native-trace-summary-v29-pilot-semantics", "prices": prices}
+    # Previously truncated previews can lose attachment redaction descriptors.
+    # New tariff and reported-cost semantics also require regenerated projections.
+    data = {"semantics": "native-trace-summary-v30-multimodal-tariffs", "prices": prices}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 

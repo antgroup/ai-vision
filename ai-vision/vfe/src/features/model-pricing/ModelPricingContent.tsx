@@ -39,6 +39,7 @@ import {
   PricingModelResolver,
   type ModelIdentity,
 } from "./PricingModelResolver"
+import { PricingRuleImport, TariffSummary } from "./PricingRuleImport"
 import { PricingSettingsDialog } from "./PricingSettingsDialog"
 import { pricingModelState, pricingNeedsAttention } from "./presentation"
 import { isValidPricingWindow } from "./timeRange"
@@ -84,6 +85,7 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
   const [resolver, setResolver] = useState<
     (ModelIdentity & { coverage?: CostCoverage }) | null
   >(null)
+  const [importing, setImporting] = useState(false)
   const [deleting, setDeleting] = useState<PricingRule | null>(null)
   const [filter, setFilter] = useState<"all" | "attention">("all")
   const criteria = useMemo(
@@ -570,6 +572,17 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
               </Button>
               <Button
                 size="sm"
+                variant="outline"
+                disabled={!canManage}
+                onClick={() => {
+                  rememberFocus()
+                  setImporting(true)
+                }}
+              >
+                {t("modelPricing.import.title")}
+              </Button>
+              <Button
+                size="sm"
                 disabled={!canManage}
                 onClick={() => {
                   rememberFocus()
@@ -581,6 +594,14 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
               </Button>
             </div>
           </div>
+          {importing && (
+            <PricingRuleImport
+              spaceId={spaceId}
+              onClose={() => setImporting(false)}
+              onSaved={refresh}
+              onReturnFocus={restoreFocus}
+            />
+          )}
           {summary.isLoading ? (
             <p role="status" className="py-8 text-sm text-muted-foreground">
               {t("common.loading")}
@@ -628,7 +649,9 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
                           {t(`modelPricing.kinds.${rule.kind}`)}
                         </TableCell>
                         <TableCell className="min-w-48">
-                          {rule.kind === "subscription" ? (
+                          {rule.tariff ? (
+                            <TariffSummary tariff={rule.tariff} />
+                          ) : rule.kind === "subscription" ? (
                             <span className="text-muted-foreground">—</span>
                           ) : (
                             <RateSummary rates={rule.rates} />

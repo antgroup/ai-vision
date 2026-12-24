@@ -19,6 +19,8 @@ _OPERATIONS = {
     "chat": "GENERATION",
     **dict.fromkeys(_EXPLICIT_BILLING_OPERATIONS, "GENERATION"),
     "text_completion": "GENERATION",
+    **dict.fromkeys(("image_generation", "video_generation", "audio_generation",
+                     "speech_synthesis", "speech_recognition", "model_request"), "GENERATION"),
     "embeddings": "EMBEDDING",
     "embedding": "EMBEDDING",
     "execute_tool": "TOOL",

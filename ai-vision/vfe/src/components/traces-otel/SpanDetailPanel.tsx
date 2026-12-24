@@ -506,9 +506,10 @@ export function SpanDetailPanel({
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome = skillInfo && !skillDetails.association
-      ? resolveSkillReadEvidence(span).call
-      : resolveToolSpanOutcome(span, displayedOutput)
+    const outcome =
+      skillInfo && !skillDetails.association
+        ? resolveSkillReadEvidence(span).call
+        : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit
     // span status, and a recorded span error always wins in the presentation.
     if (outcome === "error" || mcpInfo || skillInfo) {
@@ -680,6 +681,18 @@ export function SpanDetailPanel({
           compact
         />
       )}
+
+      {span.costCoverage?.additive &&
+        span.usage?.cost?.nativeCurrency &&
+        span.usage.cost.nativeCurrency !== "USD" &&
+        typeof span.usage.cost.nativeTotal === "string" && (
+          <p className="text-xs text-muted-foreground">
+            {t("modelPricing.tariff.nativeAmount", {
+              currency: span.usage.cost.nativeCurrency,
+              value: span.usage.cost.nativeTotal,
+            })}
+          </p>
+        )}
 
       {span.status?.message && (
         <div

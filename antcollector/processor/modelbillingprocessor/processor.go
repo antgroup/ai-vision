@@ -88,7 +88,8 @@ func isModelCall(attrs pcommon.Map) bool {
 
 func classifyOperation(operation string) (isModel, known bool) {
 	switch operation {
-	case "chat", "text_completion", "generate_content", "realtime_inference", "embeddings", "embedding":
+	case "chat", "text_completion", "generate_content", "realtime_inference", "embeddings", "embedding",
+		"image_generation", "video_generation", "audio_generation", "speech_synthesis", "speech_recognition", "model_request":
 		return true, true
 	case "execute_tool", "invoke_agent", "retrieval":
 		return false, true

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
+from apps.core.services.tariffs import TariffError, calculate_tariff, reported_cost
 from apps.core.services.official_model_pricing import OfficialModelPriceIndex, PUBLISHER_PRICE_SOURCES
 
 FIELDS = ("input", "output", "total", "cacheReadInput", "cacheWriteInput", "reasoning")
@@ -374,6 +375,15 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         "catalogModel": None,
         "catalogSnapshot": None,
     }
+    if "aivision.billing.cost" in attrs:
+        try:
+            amount, currency, native = reported_cost(_object(attrs["aivision.billing.cost"]))
+        except TariffError:
+            result["reason"] = "invalid_reported_cost"
+            return result
+        result.update(total=_text(amount), source="reported", pricingSource="reported",
+                      nativeCurrency=currency, nativeTotal=_text(native))
+        return result
     raw = _object(attrs.get("langfuse.observation.cost_details"))
     if raw:
         result["details"] = {
@@ -511,6 +521,27 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     )
     if price.get("unsupportedReason"):
         result["reason"] = str(price["unsupportedReason"])
+        return result
+    if "tariff" in price:
+        try:
+            amounts, currency, native = calculate_tariff(
+                price["tariff"], usage, _object(attrs.get("aivision.billing.usage")),
+                _object(attrs.get("aivision.billing.dimensions")), when,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            reason = str(exc)
+            result["reason"] = reason if reason in {
+                "tariff_condition_missing", "usage_missing", "price_bucket_missing", "overlapping_usage_buckets",
+            } else "invalid_price_configuration"
+            return result
+        result.update(total=_text(sum(amounts.values(), Decimal(0))), source="estimated",
+                      nativeCurrency=currency, nativeTotal=_text(native),
+                      details={key: _text(value) for key, value in amounts.items()})
+        for direction, meters in (("input", ("input", "cacheReadInput", "cacheWriteInput")),
+                                  ("output", ("output", "reasoning"))):
+            values = [amounts[key] for key in meters if key in amounts]
+            if values:
+                result[direction] = _text(sum(values, Decimal(0)))
         return result
     unit = _decimal(price.get("unitTokens"))
     if not unit or result["currency"] != "USD" or not price.get("version"):
@@ -663,6 +694,7 @@ def normalize_usage(
         or key
         in {
             "langfuse.observation.usage_details", "langfuse.observation.cost_details",
+            "aivision.billing.usage", "aivision.billing.dimensions", "aivision.billing.cost",
             "agentic.usage.input_tokens.missing", "agentic.usage.output_tokens.missing",
         }
     }

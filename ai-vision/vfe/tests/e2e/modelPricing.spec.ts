@@ -268,6 +268,29 @@ async function pricingPage(
       const body = request.postData() ? request.postDataJSON() : null
       writes.push({ path, body })
       expect(request.headers()["x-csrftoken"]).toBe("fixture-csrf")
+      if (path === `${base}/rules/import`) {
+        const input = JSON.parse(String(body.document))
+        const imported = input.rules.map(
+          (item: Record<string, unknown>, index: number) => ({
+            ...item,
+            uuid: `import-${index}`,
+            version: `import-${index}`,
+            active: true,
+            createdAt: "2026-10-26T00:00:00Z",
+            rates: {},
+            tariff: {
+              ...(item.tariff as Record<string, unknown>),
+              overrides: [],
+            },
+          })
+        )
+        if (!body.preview) rules.push(...imported)
+        return ok({
+          preview: body.preview,
+          count: imported.length,
+          rules: imported,
+        })
+      }
       if (path.endsWith("/sync")) {
         await finishSync
         if (failSync)
@@ -1807,3 +1830,53 @@ for (const missing of ["provider", "model"] as const) {
     ).toBe(true)
   })
 }
+
+test("preview and import a native-currency image tariff", async ({
+  page,
+}, testInfo) => {
+  const fixture = await pricingPage(page)
+  await openRules(page)
+  await page
+    .getByRole("button", { name: uiText("en-US", "modelPricing.import.title") })
+    .click()
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "modelPricing.import.example"),
+    })
+    .click()
+  const commit = page.getByRole("button", {
+    name: uiText("en-US", "modelPricing.import.commit"),
+  })
+  await expect(commit).toBeDisabled()
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "modelPricing.import.preview"),
+    })
+    .click()
+  await expect(
+    page.getByText("example-supplier / example-image-model", { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText("Settlement multiplier 0.8", { exact: false })
+  ).toBeVisible()
+  await expect(commit).toBeEnabled()
+  await page.screenshot({
+    path: testInfo.outputPath("tariff-import-preview.png"),
+  })
+  await commit.click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(
+    page.getByText("example-image-model", { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText("Images: 1.25 / 1", { exact: true })
+  ).toBeVisible()
+  expect(
+    fixture.writes
+      .filter((entry) => entry.path.endsWith("/rules/import"))
+      .map((entry) => entry.body?.preview)
+  ).toEqual([true, false])
+  await page.screenshot({
+    path: testInfo.outputPath("tariff-import-rules.png"),
+  })
+})
