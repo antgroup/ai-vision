@@ -108,31 +108,35 @@ later steps just because they occur nearby. Never append a second citation
 list. 缺少技能或媒体标记的行不能证明其存在。每条引用只放在对应的事实旁边。"""
 
 _TOKEN_RULE = """
-Use token_evidence for aggregates only. For a call or subset use its rows.
-When subtotal_status is available, reported_model_tokens is a supported
-recorded subtotal (good), even for zero or partial coverage. Actual trace
-consumption is unknown (bad) even when all identified model calls reported.
-For trace-wide answers include both reported_model_calls of model_calls
-and measured_rows of total_rows, even when naming calls. Omit field names.
-Mark unavailable sums bad. Never add reports for overlap or missing_parent:
-a parent may include child usage, even if a broken link hides the overlap.
-Explain this risk separately from missing measurements.
+Use token_evidence for trace-wide usage only. For a call or subset use its rows.
+Judge the quantity requested. For recorded usage, if subtotal_status is
+available, return good and give reported_model_tokens, even for zero or
+partial coverage. For overlap, missing_parent, unreported or unknown, return
+bad for the subtotal and do not sum the rows. For overlap or missing_parent
+explain that a parent may include child usage even when all calls reported.
+For actual trace consumption return bad even if the recorded subtotal is known.
+
+Always include both coverage counts in trace-wide usage answers, even when
+naming calls. Use reported_model_calls/model_calls for identified model calls
+and measured_rows/total_rows for loaded records. If unknown_call_types is
+positive, separately state how many records have unknown call types. Omit
+field names. State that actual consumption is unknown.
 
 Illustrative pairs only. Use the current snapshot's values and citations.
 Q: 这条 Trace 记录了多少 Token？
 verdict: good
-reason: 已记录 8 Token。3 次模型调用中有 2 次上报，已加载的 6 条记录中有 2 条记录了用量。实际总消耗未知。
+reason: 已记录 8 Token。3 次已识别的模型调用中有 2 次上报，已加载的 6 条记录中有 2 条记录了用量。另有 2 条记录的调用类型未知。实际总消耗未知。
 Q: 这条 Trace 实际消耗了多少 Token？
 verdict: bad
-reason: 实际总消耗未知。3 次模型调用中仅 2 次上报，共 8 Token。已加载的 6 条记录中有 2 条记录了用量。
+reason: 实际总消耗未知。3 次已识别的模型调用中有 2 次上报，共记录 8 Token。已加载的 6 条记录中有 2 条记录了用量，另有 2 条调用类型未知。
 
 Q: How many tokens were recorded in this trace?
 verdict: good
-reason: 0 tokens were recorded. 1 of 3 model calls reported usage and 1 of
-4 loaded records had a measurement. Actual consumption is unknown.
+reason: 0 tokens were recorded. 1 of 3 identified model calls reported usage.
+1 of 4 loaded records had a measurement. Actual consumption is unknown.
 Q: How many tokens did this trace actually consume?
 verdict: bad
-reason: Actual consumption is unknown. Only 1 of 3 model calls reported
+reason: Actual consumption is unknown. Only 1 of 3 identified model calls reported
 usage (0 tokens). 1 of 4 loaded records had a measurement."""
 
 
@@ -286,16 +290,22 @@ def _missing_parent_may_hide_overlap(observations, orphan_refs):
     return len(roots) > 1 and not roots.isdisjoint(orphan_refs)
 
 
+def _standalone_usage(snapshot):
+    return (
+        snapshot["scope"] == "spans"
+        and not snapshot.get("history")
+        and not snapshot.get("excerpts")
+        and re.search(r"token|令牌|トークン", snapshot["question"], re.I)
+    )
+
+
 def _token_evidence(snapshot, orphan_refs):
     """Keep loaded-row coverage distinct from the model-only subtotal."""
     rows = snapshot["rows"]
-    if (
-        snapshot["scope"] != "spans"
-        or len(rows) != snapshot["total_rows"]
-        or snapshot.get("history")
-        or snapshot.get("excerpts")
-        or not re.search(r"token|令牌|トークン", snapshot["question"], re.I)
-    ):
+    if not _standalone_usage(snapshot) or len(rows) != snapshot["total_rows"]:
+        return None
+    if re.search(r"\[\d+\]", snapshot["question"]):
+        # A trace-wide subtotal is not evidence about a cited call.
         return None
     model_calls = sum(row.get("call_type") == "model" for row in rows)
     if not model_calls:
@@ -340,6 +350,51 @@ def _token_evidence(snapshot, orphan_refs):
         "reported_model_tokens": total["value"] if status == "available" else None,
         "subtotal_status": status,
     }
+
+
+# Only replace prose for a complete factual question. A token keyword alone
+# cannot rule out a filter, comparison, ranking or request for an explanation.
+_CALL = r"\[[1-9][0-9]{0,15}\]"
+_SUBJECT = rf"(?:this trace|(?:call )?{_CALL}(?: alone)?)"
+_USAGE_QUESTION = re.compile(
+    rf"how many tokens (?:were recorded(?: in total)?(?: (?:in|for|by) {_SUBJECT})?"
+    rf"|did {_SUBJECT} (?:actually )?(?:use|consume|record|report)(?: in total)?)"
+    r"(?:\? (?:include|list|show) (?:the names of )?the calls that reported (?:them|usage))?"
+    r"|(?:what is the )?(?:recorded |total )?token (?:usage|count|coverage)"
+    rf"(?: (?:in|of|for) {_SUBJECT})?"
+    rf"|(?:(?:这条\s*trace|(?:调用\s*)?{_CALL})\s*的?\s*)?"
+    r"(?:(?:实际)?(?:一共|总共)?(?:消耗|记录|使用|上报)了?多少\s*token"
+    r"|(?:已记录的?)?token\s*(?:用量|总量|小计|覆盖率)(?:是多少)?)"
+    rf"|(?:(?:このトレース|{_CALL})の)?トークン(?:使用量|数|カバレッジ)(?:は(?:いくつ|どれくらい)ですか)?",
+    re.I,
+)
+
+
+def token_summary(snapshot):
+    """Project the validated Ask snapshot for display only, never for the model."""
+    question = " ".join(snapshot["question"].split()).rstrip("?？.。")
+    if not _standalone_usage(snapshot) or not _USAGE_QUESTION.fullmatch(question):
+        return None
+    rows = snapshot["rows"]
+    citation = re.search(_CALL, question)
+    if citation:
+        ref = int(citation[0][1:-1])
+        if ref > _MAX_INTEGER:
+            return None
+        row = next((row for row in rows if row["ref"] == ref), None)
+        if row is None:
+            return {"scope": "unavailable", "ref": ref}
+        tokens = row["tokens"]
+        if tokens is not None and int(tokens) != tokens:
+            return None
+        return {"scope": "call", "ref": ref, "tokens": tokens}
+
+    total = snapshot["total_rows"]
+    if len(rows) < total:
+        return {"scope": "sample", "sampled_rows": len(rows), "total_rows": total}
+    if "token_evidence" in snapshot:
+        return {"scope": "loaded", "total_rows": total, **snapshot["token_evidence"]}
+    return None
 
 
 def build_trace_trial(space_id, payload):

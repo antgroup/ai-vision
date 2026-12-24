@@ -208,12 +208,70 @@ class TraceAssistantTests(TestCase):
         metric["reason"] = "Model answer [1]."
         response = self.ask(payload)
         self.assertEqual(response.status_code, 200)
+        data = response.data["data"].copy()
+        self.token_summary = data.pop("token_summary", None)
         self.assertEqual(
-            response.data["data"],
+            data,
             {"answer": metric["reason"], "supported": metric["verdict"] == "good"},
         )
         trial = self.post.call_args.kwargs["json"]
+        self.assertNotIn("token_summary", str(trial))
         return trial["test_input"]["spans"][0], trial["spec"]["prompt"]
+
+    def test_token_summary_uses_the_requested_call_not_the_wider_subtotal(self):
+        calls = [("other", None, None), ("model", 1, 15), ("model", 1, 792)]
+        for question in (
+            "How many tokens did [2] use?",
+            "How many tokens were recorded for call [2]?",
+            "[2] 记录了多少 Token？",
+        ):
+            snapshot, _ = self.token_trial(calls, question=question)
+            self.assertEqual(
+                self.token_summary, {"scope": "call", "ref": 2, "tokens": 15}
+            )
+            self.assertNotIn("token_evidence", snapshot)
+        snapshot, _ = self.token_trial(calls)
+        self.assertEqual(self.token_summary["reported_model_tokens"], 807)
+        self.assertEqual(
+            self.token_summary,
+            {"scope": "loaded", "total_rows": 3, **snapshot["token_evidence"]},
+        )
+
+    def test_token_summary_never_extrapolates_from_a_sample(self):
+        calls = [("model", None, 0), ("model", None, None)] + [
+            ("tool", None, None)
+        ] * 98
+        self.token_trial(calls, total_rows=101)
+        self.assertEqual(
+            self.token_summary,
+            {"scope": "sample", "sampled_rows": 100, "total_rows": 101},
+        )
+        for ref, tokens in ((1, 0), (2, None)):
+            self.token_trial(
+                calls, total_rows=101, question=f"How many tokens did [{ref}] use?"
+            )
+            self.assertEqual(
+                self.token_summary, {"scope": "call", "ref": ref, "tokens": tokens}
+            )
+        self.token_trial(
+            calls, total_rows=101, question="How many tokens did [101] use?"
+        )
+        self.assertEqual(self.token_summary, {"scope": "unavailable", "ref": 101})
+
+    def test_token_summary_does_not_replace_analysis_or_assume_a_wider_scope(self):
+        for question in (
+            "Why did [2] use so many tokens?",
+            "How many tokens did [1] and [2] use?",
+            "How many tokens were recorded by chat-model?",
+            "How many input tokens were recorded?",
+            "Which call used the most tokens?",
+            "只统计失败调用的 Token 用量",
+        ):
+            with self.subTest(question=question):
+                self.token_trial(
+                    [("model", None, 15), ("model", None, 792)], question=question
+                )
+                self.assertIsNone(self.token_summary)
 
     def test_token_coverage_distinguishes_loaded_rows_from_model_calls(self):
         calls = [
@@ -227,6 +285,10 @@ class TraceAssistantTests(TestCase):
         self.assertEqual(snapshot["total_rows"], 5)
         self.assertEqual(snapshot["summary"]["tokens_count"], 1)
         self.assertEqual(
+            self.token_summary,
+            {"scope": "loaded", "total_rows": 5, **snapshot["token_evidence"]},
+        )
+        self.assertEqual(
             snapshot["token_evidence"],
             {
                 "measured_rows": 1,
@@ -239,7 +301,20 @@ class TraceAssistantTests(TestCase):
             },
         )
         self.assertIn("token_evidence", prompt)
+        self.assertIn("identified model calls", prompt)
+        self.assertIn("unknown_call_types", prompt)
         self.assertNotIn("{{trace_id}}", prompt)
+
+    def test_canonical_native_siblings_use_model_and_loaded_row_denominators(self):
+        # Direct and cache-backed spans produce the same canonical Ask rows.
+        calls = [("other", None, None), ("model", 1, 15), ("model", 1, 792)]
+        snapshot, _ = self.token_trial(calls, tokens_count=2)
+        evidence = snapshot["token_evidence"]
+        self.assertEqual(evidence["reported_model_tokens"], 807)
+        self.assertEqual(evidence["reported_model_calls"], 2)
+        self.assertEqual(evidence["model_calls"], 2)
+        self.assertEqual(evidence["measured_rows"], 2)
+        self.assertEqual(snapshot["total_rows"], 3)
 
     def test_reported_model_subtotal_is_independent_of_the_question(self):
         for totals in ((15, None, None, None, None), (0, None)):
@@ -251,6 +326,10 @@ class TraceAssistantTests(TestCase):
                 )
                 evidence = recorded["token_evidence"]
                 self.assertEqual(actual["token_evidence"], evidence)
+                self.assertEqual(
+                    self.token_summary["reported_model_tokens"],
+                    evidence["reported_model_tokens"],
+                )
                 self.assertEqual(evidence["model_calls"], len(totals))
                 self.assertEqual(evidence["reported_model_calls"], 1)
                 self.assertEqual(evidence["missing_model_calls"], len(totals) - 1)
@@ -295,11 +374,13 @@ class TraceAssistantTests(TestCase):
             ),
         ):
             with self.subTest(calls=calls):
-                snapshot, _ = self.token_trial(calls)
+                snapshot, prompt = self.token_trial(calls)
                 evidence = snapshot["token_evidence"]
                 self.assertEqual(evidence["reported_model_calls"], count)
                 self.assertEqual(evidence["reported_model_tokens"], subtotal)
                 self.assertEqual(evidence["subtotal_status"], status)
+                self.assertEqual(self.token_summary["subtotal_status"], status)
+                self.assertIn(status, prompt)
 
     def test_missing_parent_can_hide_overlap_between_reporting_calls(self):
         root = ("other", None, None)
@@ -322,6 +403,7 @@ class TraceAssistantTests(TestCase):
                 self.assertEqual(evidence["measured_rows"], 2)
                 self.assertEqual(evidence["reported_model_tokens"], subtotal)
                 self.assertEqual(evidence["subtotal_status"], status)
+                self.assertEqual(self.token_summary["subtotal_status"], status)
                 self.assertIn(status, prompt)
                 self.assertNotIn("parent_missing", str(snapshot))
 
@@ -354,6 +436,7 @@ class TraceAssistantTests(TestCase):
 
         snapshot, _ = self.token_trial([("model", None, 0.0), ("model", None, None)])
         self.assertEqual(snapshot["token_evidence"]["reported_model_tokens"], 0)
+        self.assertEqual(self.token_summary["reported_model_tokens"], 0)
         self.assertEqual(snapshot["token_evidence"]["reported_model_calls"], 1)
 
     def test_token_evidence_does_not_override_the_model_verdict(self):
@@ -365,6 +448,8 @@ class TraceAssistantTests(TestCase):
             [("model", None, 7), ("model", 1, 7), ("model", None, 15)], orphan_ref=3
         )
         self.assertEqual(snapshot["token_evidence"]["subtotal_status"], "overlap")
+        self.assertIsNone(self.token_summary["reported_model_tokens"])
+        self.assertEqual(self.token_summary["subtotal_status"], "overlap")
 
     def test_no_token_evidence_for_samples_or_unrelated_context(self):
         calls = [("model", None, 15)]
@@ -377,6 +462,8 @@ class TraceAssistantTests(TestCase):
         ):
             with self.subTest(options=options):
                 snapshot, prompt = self.token_trial(calls, **options)
+                if "total_rows" not in options:
+                    self.assertIsNone(self.token_summary)
                 self.assertNotIn("token_evidence", snapshot)
                 self.assertNotIn("token_evidence", prompt)
                 self.assertNotIn("private excerpt", prompt)
@@ -564,6 +651,7 @@ class TraceAssistantTests(TestCase):
         for updates in (
             {"space_uuid": "another"},
             {"token_evidence": {"reported_model_tokens": 123}},
+            {"token_summary": {"scope": "call", "ref": 7, "tokens": 123}},
             {"rows": [{**row, "token_evidence": {}}]},
             {"rows": [{**row, "cost": 1}]},
             {"api_key": "fixture"},

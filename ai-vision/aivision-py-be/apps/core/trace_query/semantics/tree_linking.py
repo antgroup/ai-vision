@@ -204,28 +204,28 @@ def normalize_observation_tree_links(
             continue
 
         meta_span_id = meta_span_ids.get(observation_id)
-        fallback_parent_observation_id = _find_fallback_parent_observation_id(
+        path_parent = _find_fallback_parent_observation_id(
             meta_span_id,
             span_id_to_observation_id,
             own_observation_id=observation_id,
         )
-
-        # An own path takes precedence for recovery, but a child link still
-        # establishes a missing parent if the path cannot be resolved.
-        linked_parent = span_link_parent_span_ids.get(observation_id)
-        if fallback_parent_observation_id is None and meta_span_id is None:
-            fallback_parent_observation_id = _find_fallback_parent_observation_id(
-                linked_parent,
+        link_span_id = span_link_parent_span_ids.get(observation_id)
+        link_parent = None
+        if link_span_id and (meta_span_id is None or mark_missing_parents):
+            link_parent = _find_fallback_parent_observation_id(
+                link_span_id,
                 span_id_to_observation_id,
                 own_observation_id=observation_id,
                 include_self=True,
             )
 
-        normalized_observation["parentObservationId"] = fallback_parent_observation_id
-        if (
-            mark_missing_parents
-            and fallback_parent_observation_id is None
-            and (parent_observation_id is not None or linked_parent is not None)
+        # The span's own path wins for display. Conflicting fallbacks cannot
+        # establish a single parent for token aggregation.
+        parent = path_parent if meta_span_id else link_parent
+        normalized_observation["parentObservationId"] = parent
+        if mark_missing_parents and (
+            (parent is None and (parent_observation_id or link_span_id))
+            or (link_parent and link_parent != parent)
         ):
             normalized_observation["parentMissing"] = True
         normalized.append(normalized_observation)

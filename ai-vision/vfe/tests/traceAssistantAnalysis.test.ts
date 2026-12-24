@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
+import { createInstance } from "i18next"
 import type { LangfuseObservation } from "../src/agents/types/langfuse.ts"
 import {
   answerLocally,
@@ -19,6 +21,7 @@ import {
   type EvidenceRow,
 } from "../src/components/traces/assistant/evidence.ts"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
+import { usageAnswer } from "../src/components/traces/assistant/tokenSummary.ts"
 
 const empty: EvidenceRow = {
   id: "raw",
@@ -125,18 +128,24 @@ test("native spans distinguish empty parent IDs from unresolved links", async ()
   }
 })
 
-async function captureAsk(rows: EvidenceRow[]) {
+async function captureAsk(rows: EvidenceRow[], summary?: unknown) {
   const requests: {
     rows: ReturnType<typeof modelRows>
+    total_rows: number
     summary: { tokens_count: number }
   }[] = []
   const { askModel } = nativeUiHarness({
     "./analysis": { modelRows },
+    "./tokenSummary": { usageAnswer },
     "@/lib/api": {
       fetchWithAuth: async (_url: string, options: { body: string }) => {
         requests.push(JSON.parse(options.body))
         return Response.json({
-          data: { answer: "Recorded usage", supported: true },
+          data: {
+            answer: "Recorded usage",
+            supported: true,
+            token_summary: summary,
+          },
         })
       },
       throwOnApiError: (body: unknown) => body,
@@ -149,6 +158,7 @@ async function captureAsk(rows: EvidenceRow[]) {
     connection: { uuid: "model", modelName: "model" },
     scope: "spans" as const,
     question: "How many tokens were recorded?",
+    t: (key: string) => key,
     rows,
     stats: await run(rows),
     signal: new AbortController().signal,
@@ -158,6 +168,140 @@ async function captureAsk(rows: EvidenceRow[]) {
   const first = await askModel(args)
   return { askModel, args, first, requests }
 }
+
+test("only a matching token summary can replace model prose and citations", async () => {
+  const rows = [15, 792].map((tokens) => ({
+    ...empty,
+    callType: "model" as const,
+    tokens,
+  }))
+  const summary = {
+    scope: "loaded",
+    total_rows: 2,
+    measured_rows: 2,
+    reported_model_calls: 2,
+    model_calls: 2,
+    unknown_call_types: 0,
+    missing_model_calls: 0,
+    reported_model_tokens: 807,
+    subtotal_status: "available",
+  }
+  const { first, askModel, args } = await captureAsk(rows, summary)
+  assert.equal(first.verifiedUsage, true)
+  assert.deepEqual(first.refs, [2, 1])
+  for (const change of [
+    { question: "How many tokens did [1] use?" },
+    { answers: [first] },
+    { excerpts: { input: "private" } },
+    { scope: "traces" as const },
+  ]) {
+    const answer = await askModel({ ...args, ...change })
+    assert.equal(answer.text, "Recorded usage")
+    assert.deepEqual(answer.refs, [])
+  }
+  for (const invalid of [
+    { ...summary, reported_model_tokens: -1 },
+    { ...summary, subtotal_status: "overlap" },
+    { ...summary, model_calls: 3 },
+    { ...summary, missing_model_calls: 1 },
+    { ...summary, total_rows: 101 },
+    { scope: "call", ref: 1, tokens: 15 },
+  ]) {
+    assert.equal(
+      usageAnswer(
+        invalid,
+        args.question,
+        modelRows(rows, args.stats, args.question, [], "spans"),
+        args.stats,
+        args.t
+      ),
+      undefined
+    )
+  }
+})
+
+test("verified usage cites only reporting calls and labels a partial source list", async () => {
+  const translation = JSON.parse(
+    readFileSync(
+      new URL("../src/i18n/locales/en-US.json", import.meta.url),
+      "utf8"
+    )
+  )
+  const t = await createInstance().init({
+    lng: "en",
+    resources: { en: { translation } },
+  })
+  for (const [reported, subtotal, refs] of [
+    [0, null, []],
+    [1, 0, [2]],
+    [2, 1, [3, 2]],
+    [5, 10, [6, 5, 4, 3, 2]],
+    [6, 15, [7, 6, 5, 4, 3]],
+  ] as const) {
+    const rows = Array.from({ length: reported + 1 }, (_, i) => ({
+      ...empty,
+      id: `private-${i}`,
+      callType: "model" as const,
+      tokens: i === 0 ? null : i - 1,
+    }))
+    const stats = await run(rows)
+    const question = "How many tokens were recorded?"
+    const answer = usageAnswer(
+      {
+        scope: "loaded",
+        total_rows: rows.length,
+        measured_rows: reported,
+        model_calls: rows.length,
+        reported_model_calls: reported,
+        missing_model_calls: 1,
+        unknown_call_types: 0,
+        reported_model_tokens: subtotal,
+        subtotal_status: reported ? "available" : "unreported",
+      },
+      question,
+      modelRows(rows, stats, question, [], "spans"),
+      stats,
+      t
+    )
+    assert.ok(answer)
+    assert.deepEqual(answer.refs, refs)
+    assert.deepEqual(
+      answer.text.match(/\[\d+\]/g) ?? [],
+      refs.map((ref) => `[${ref}]`)
+    )
+    if (reported === 6)
+      assert.match(answer.text, /Showing 5 of 6 reporting calls/)
+    else assert.doesNotMatch(answer.text, /Showing/)
+    assert.doesNotMatch(answer.text, /private-/)
+  }
+})
+
+test("a bounded token sample answers a submitted citation by ref, never by position", async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "model" as const,
+    tokens: i === 100 ? 15 : 0,
+  }))
+  const { args } = await captureAsk(rows)
+  const question = "How many tokens did [101] use?"
+  const sample = modelRows(rows, args.stats, question, [], "spans")
+  const present = (value: unknown, q = question) =>
+    usageAnswer(value, q, sample, args.stats, args.t)
+  assert.equal(sample.length, 100)
+  assert.deepEqual(
+    present({ scope: "call", ref: 101, tokens: 15 })?.refs,
+    [101]
+  )
+  assert.equal(present({ scope: "call", ref: 101, tokens: 807 }), undefined)
+  assert.equal(present({ scope: "call", ref: 1, tokens: 0 }), undefined)
+  const bounded = { scope: "sample", sampled_rows: 100, total_rows: 101 }
+  assert.equal(present(bounded), undefined)
+  assert.deepEqual(present(bounded, args.question), {
+    text: "traceAssistant.tokenSummary.sample",
+    refs: [],
+  })
+})
 
 test("Ask preserves canonical native totals with and without cache buckets", async () => {
   const root = {
@@ -206,6 +350,7 @@ test("Ask preserves canonical native totals with and without cache buckets", asy
     ])
     const {
       requests: [body],
+      args: { stats },
     } = await captureAsk(rows)
     assert.deepEqual(
       body.rows.map((row) => [row.call_type, row.parent_ref, row.tokens]),
@@ -215,7 +360,9 @@ test("Ask preserves canonical native totals with and without cache buckets", asy
         ["model", 1, 792],
       ]
     )
-    assert.equal(body.summary.tokens_count, 2)
+    const models = stats.byType.model
+    assert.deepEqual([models.summary.tokens_count, models.total], [2, 2])
+    assert.deepEqual([body.summary.tokens_count, body.total_rows], [2, 3])
     assert.doesNotMatch(
       JSON.stringify(body),
       /7\.77|input_cache_read|usage_details/
@@ -291,6 +438,31 @@ test("Ask marks unresolved Langfuse parents only for standalone token questions"
     assert.ok(request.rows.every((row) => !("parent_missing" in row)))
   }
   assert.doesNotMatch(JSON.stringify(requests), /-id|parentMissing/)
+})
+
+test("conflicting Langfuse links only obscure the parent for token aggregation", async () => {
+  const call = {
+    id: "A",
+    type: "GENERATION",
+    parentObservationId: null,
+    startTime: "2026-01-01T00:00:00Z",
+    usage: { total: 15 },
+  } as LangfuseObservation
+  for (const conflict of [false, true]) {
+    const rows = langfuseSpans([
+      call,
+      { ...call, id: "C", type: "SPAN", usage: null },
+      { ...call, id: "B", parentObservationId: "C", parentMissing: conflict },
+    ])
+    const { askModel, args, requests } = await captureAsk(rows)
+    await askModel({ ...args, question: "Which call failed?" })
+    const [tokens, other] = requests
+    assert.equal(tokens.rows[2].parent_ref, conflict ? null : 2)
+    assert.equal(tokens.rows[2].parent_missing, conflict ? true : undefined)
+    assert.equal(other.rows[2].parent_ref, 2)
+    assert.ok(!("parent_missing" in other.rows[2]))
+    assert.equal(rows[2].parentId, "C")
+  }
 })
 
 test("large traces retain sparse, stable source references without leaking IDs", async () => {

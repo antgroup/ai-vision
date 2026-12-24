@@ -571,17 +571,18 @@ export function modelRows(
     rows.every(({ tokens }) => tokens === null || Number.isSafeInteger(tokens))
   return rows.flatMap((row, i) => {
     if (rows.length > MODEL_ROW_LIMIT && !priority.has(i + 1)) return []
-    // Langfuse may already have cleared an unresolved parent ID.
-    const parentRef = row.parentId ? refs.get(row.parentId) : undefined
-    const parentMissing = row.parentId
-      ? parentRef === undefined
-      : row.parentMissing
+    // Langfuse can retain a display parent even when two fallback links
+    // disagree. Only the token snapshot needs to omit that uncertain edge.
+    const parentRef = row.parentId ? (refs.get(row.parentId) ?? null) : null
+    const parentMissing =
+      checkOverlap &&
+      (row.parentMissing || (row.parentId && parentRef === null))
     return [
       {
         ref: i + 1,
         name: bounded(row.name),
-        parent_ref: parentRef ?? null,
-        ...(checkOverlap && parentMissing ? { parent_missing: true } : {}),
+        parent_ref: parentMissing ? null : parentRef,
+        ...(parentMissing ? { parent_missing: true } : {}),
         status: row.status,
         ...(row.callType ? { call_type: row.callType } : {}),
         duration_ms: row.durationMs,

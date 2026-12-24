@@ -665,6 +665,27 @@ class TraceQueryFoundationTests(SimpleTestCase):
                 self.assertEqual(normalized["parentObservationId"], expected_parent)
                 self.assertIs(normalized.get("parentMissing", False), missing)
 
+    def test_conflicting_fallback_parents_preserve_the_display_tree(self):
+        reporter = {"id": "A", "metaSpanId": "0.2"}
+        branch = {"id": "C", "metaSpanId": "1.2"}
+        for target, conflict in (("0.2", True), ("1.2", False)):
+            with self.subTest(target=target):
+                attrs = {
+                    "__meta__.spanId": "1.2.3",
+                    "_internal.span_link.role": "child",
+                    "_internal.sofa.span_id": target,
+                }
+                child = {"id": "B", "metadata": {"attributes": attrs}}
+                observations = [reporter, branch, child]
+                display = normalize_observation_tree_links(observations)[-1]
+                self.assertEqual(display["parentObservationId"], "C")
+                self.assertNotIn("parentMissing", display)
+                detail = normalize_observation_tree_links(
+                    observations, mark_missing_parents=True
+                )[-1]
+                self.assertEqual(detail["parentObservationId"], "C")
+                self.assertIs(detail.get("parentMissing", False), conflict)
+
     def test_normalize_trace_detail_tree_links_ignores_missing_observation_list(self):
         trace_detail = {"id": "trace-1", "observations": "not-a-list"}
 
