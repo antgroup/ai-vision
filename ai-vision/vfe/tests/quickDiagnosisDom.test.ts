@@ -5,6 +5,7 @@ import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { JSDOM } from "jsdom"
+import { createInstance, type TFunction } from "i18next"
 import React, { act, createElement, useState } from "react"
 import ts from "typescript"
 const require = createRequire(import.meta.url)
@@ -885,7 +886,8 @@ function transcriptRecord(
 function loadTranscriptDrawer(
   toast: Partial<
     Record<"info" | "success" | "error", (message: string) => void>
-  > = {}
+  > = {},
+  t?: TFunction
 ) {
   const SheetPart = ({ children }: { children: React.ReactNode }) =>
     createElement("div", null, children)
@@ -900,6 +902,7 @@ function loadTranscriptDrawer(
         useUser: () => ({ user: { user_uuid: "user" } }),
       },
       "@/i18n": { isChineseLocale: () => true },
+      ...(t && { "react-i18next": { useTranslation: () => ({ t }) } }),
       "@/components/ui/sheet": {
         Sheet: SheetPart,
         SheetContent: SheetPart,
@@ -4386,6 +4389,103 @@ test("inline diagnosis results prioritize verdict and evidence without legacy au
     await act(async () => details.click())
     assert.deepEqual(opened, [record.uuid])
   })
+})
+
+test("inline and reopened tool findings use the locale and keep the original snapshot intact", async () => {
+  const reason = "工具失败 1 次；详见成功、失败和未知计数"
+  const definition = {
+    uuid: "definition",
+    name: "工具执行结果",
+    key: "tool_success",
+    version: "3.0.0",
+    revision: "1.6.0",
+    score_role: "signal",
+    weight: 1,
+  }
+  const metric = {
+    name: "tool_success_rate",
+    verdict: "bad",
+    reason,
+    evidence: { counts: { success: 2, failure: 1, unknown: 0 } },
+  }
+  const record = transcriptRecord(
+    { user_query: "原始请求", agent_output: "原始回答" },
+    {
+      definition,
+      diagnoser_version: "3.0.0",
+      summary: reason,
+      metrics: [metric],
+    }
+  )
+  const original = structuredClone(record)
+  for (const [lng, title, counts] of [
+    ["zh-CN", "工具执行结果", "失败 1 次，成功 2 次，状态未知 0 次"],
+    [
+      "en-US",
+      "Tool Execution Results",
+      "1 failed, 2 succeeded, and 0 had unknown status",
+    ],
+    ["ja-JP", "ツールの実行結果", "失敗 1 件、成功 2 件、状態不明 0 件"],
+  ]) {
+    const i18n = createInstance()
+    const translation = JSON.parse(
+      readFileSync(resolve(sourceRoot, `i18n/locales/${lng}.json`), "utf8")
+    )
+    const t = await i18n.init({ lng, resources: { [lng]: { translation } } })
+    await withQuickDOM(async ({ dom, render }) => {
+      const { TraceDiagnosisResult } = load(
+        "components/diagnose/TraceDiagnosisResult.tsx",
+        new Map(),
+        { "react-i18next": { useTranslation: () => ({ t }) } }
+      ) as typeof import("../src/components/diagnose/TraceDiagnosisResult.tsx")
+      const show = (item: unknown) =>
+        render(
+          createElement(TraceDiagnosisResult, {
+            task: recordRaceTask("succeeded", 0) as never,
+            records: [item] as never,
+            total: 1,
+            onOpenRecord: () => {},
+          })
+        )
+      const text = () => dom.window.document.body.textContent ?? ""
+      await show(record)
+      assert.ok(text().includes(title) && text().includes(counts))
+      assert.ok(!text().includes(reason))
+      if (lng === "en-US") {
+        for (const overrides of [
+          { key: "rule_custom" },
+          { revision: "1.7.0" },
+          { version: "4.0.0" },
+          { name: "My own check" },
+        ]) {
+          const frozen = { ...definition, ...overrides }
+          await show({ ...record, definition: frozen })
+          assert.ok(text().includes(frozen.name) && text().includes(reason))
+        }
+        await show({ ...record, metrics: [{ ...metric, evidence: {} }] })
+        assert.ok(text().includes(reason))
+        await show({ ...record, summary: "Saved conclusion" })
+        assert.ok(
+          text().includes("Saved conclusion") && text().includes(reason)
+        )
+      }
+
+      globalThis.fetch = async (url) => {
+        assert.ok(String(url).endsWith("records/record-safe"))
+        return success(record)
+      }
+      const Drawer = loadTranscriptDrawer({}, t)
+      await render(
+        createElement(Drawer, {
+          ...transcriptTraceProps,
+          recordUuid: record.uuid,
+        })
+      )
+      assert.ok(text().includes(title) && text().includes(counts))
+      assert.ok(text().includes("原始请求") && text().includes("原始回答"))
+      assert.deepEqual(record, original)
+    })
+  }
 })
 
 test("failed inline records localize only confirmed projection causes and avoid repeated generic reasons", async () => {
