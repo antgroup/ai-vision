@@ -225,9 +225,11 @@ export default function MemberManagement() {
   }, [members, roleFilter, search])
 
   const totalPages = Math.max(1, Math.ceil(filteredMembers.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  if (page !== safePage) setPage(safePage)
   const pagedMembers = filteredMembers.slice(
-    (page - 1) * PAGE_SIZE,
-    page * PAGE_SIZE
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
   )
 
   const handleSearchChange = (value: string) => {
@@ -786,7 +788,7 @@ export default function MemberManagement() {
               <span className="text-xs text-muted-foreground">
                 {t("spaceSettings.members.pagination", {
                   count: filteredMembers.length,
-                  page,
+                  page: safePage,
                   pages: totalPages,
                 })}
               </span>
@@ -794,16 +796,16 @@ export default function MemberManagement() {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
+                  disabled={safePage <= 1}
+                  onClick={() => setPage(Math.max(1, safePage - 1))}
                 >
                   {t("common.prev")}
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => p + 1)}
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage(Math.min(totalPages, safePage + 1))}
                 >
                   {t("common.next")}
                 </Button>
