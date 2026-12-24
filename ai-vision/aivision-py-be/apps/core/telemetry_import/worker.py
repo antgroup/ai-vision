@@ -581,8 +581,9 @@ class TelemetryImportWorker:
             raise JobHalted
 
     def _boundary(self, job):
-        with self._checkpoint(job) as current:
+        with self._checkpoint_session(job, renew=False) as (current, now):
             self._check_running(current)
+            self._renew_lease_if_due(current, now)
         if job.space.type != 2 and job.creator_id is None:
             raise JobFailure("target_agent_unavailable")
         if error := target_error(job, job.creator):
@@ -595,11 +596,15 @@ class TelemetryImportWorker:
         self._sleep(job, delay, self.writer.sleep)
 
     def _sleep(self, job, delay, sleeper):
+        slept = False
         while delay > 0:
             self._boundary(job)
             pause = min(delay, 1.0)
             sleeper(pause)
             delay -= pause
+            slept = True
+        if slept:
+            self._boundary(job)
 
     def run_claimed_job(self, job):
         try:
@@ -622,6 +627,7 @@ class TelemetryImportWorker:
                         adapter.source_type,
                         allowed_hosts=settings.AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS,
                         before_request=lambda: self._boundary(job),
+                        on_progress=lambda: self._boundary(job),
                     ),
                     rate_limit_rps=job.rate_limit_rps,
                     window_from=job.window_from,
@@ -1118,6 +1124,7 @@ class TelemetryImportWorker:
                 payload,
                 before_send=admit,
                 wait_for_retry=wait_for_retry,
+                wait=lambda delay: self._sleep(job, delay, self.writer.sleep),
             )
         except CollectorConfigurationError as exc:
             with self._checkpoint(job):

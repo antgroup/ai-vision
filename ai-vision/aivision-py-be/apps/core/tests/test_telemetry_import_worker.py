@@ -36,7 +36,7 @@ from apps.core.models import (
     TraceDeletionCommand,
 )
 from apps.core.services.ingest_token import verify_ingest_token
-from apps.core.telemetry_import import batching, worker, writer
+from apps.core.telemetry_import import batching, outbound_guard, worker, writer
 from apps.core.telemetry_import.adapters.langfuse_v3 import LangfuseImportAdapter
 from apps.core.telemetry_import.contracts import (
     AdapterContext,
@@ -4584,3 +4584,257 @@ class LeaseRenewalThrottlingTests(JobFixtures, TestCase):
             constraints["idx_ti_job_state_lease"]["columns"],
             ["state", "lease_expires_at"],
         )
+
+    def _reset_single_job(self):
+        TelemetryImportJob.objects.all().delete()
+        self.job = self.create_job()
+        self.clock = FakeClock()
+        self.writer = writer.CollectorWriter(
+            clock=self.clock.now, sleep=self.clock.sleep, jitter=lambda *_: 0.25
+        )
+        self.forward.reset_mock()
+
+    def _run_slow_scores_fixture(self, *, page_chunk_delays, on_page2_chunk=None):
+        self._reset_single_job()
+        dataset, server, _ = SlowLangfuseWorkerTests.start_source(
+            self, observations=1, scores=300
+        )
+        for score in dataset.scores:
+            score["traceId"] = ""
+        for score in dataset.scores[100:200]:
+            score["comment"] = "x" * 2850
+        self.job.rate_limit_rps = 5
+        self.job.save(update_fields=["rate_limit_rps"])
+        engine = self.engine(
+            LangfuseImportAdapter(), verify=verified, now=self.wall_clock
+        )
+        read_body = outbound_guard._read_bounded_body
+        pages = []
+        page2_chunks = 0
+
+        def timed_body(response, **kwargs):
+            nonlocal page2_chunks
+            last = server.request_log[-1]
+            if not last["path"].endswith("/scores"):
+                return read_body(response, **kwargs)
+            page = int(last["query"]["page"])
+            raw_read = response.read
+            delays = []
+
+            def delayed_read(*args, **kw):
+                nonlocal page2_chunks
+                chunk = raw_read(*args, **kw)
+                if chunk:
+                    delay = page_chunk_delays[page]
+                    self.clock.sleep(delay)
+                    delays.append(delay)
+                    if page == 2:
+                        page2_chunks += 1
+                        if on_page2_chunk is not None:
+                            on_page2_chunk(page2_chunks)
+                return chunk
+
+            with patch.object(response, "read", side_effect=delayed_read):
+                body = read_body(response, **kwargs)
+            pages.append((page, len(body), delays))
+            return body
+
+        with patch.object(outbound_guard, "_read_bounded_body", side_effect=timed_body):
+            self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        return pages, page2_chunks
+
+    def test_slow_scores_response_renews_lease_and_completes_in_one_pass(self):
+        pages, page2_chunks = self._run_slow_scores_fixture(
+            page_chunk_delays={1: 15, 2: 22, 3: 1}
+        )
+        self.assertGreaterEqual(page2_chunks, 5)
+        self.assertEqual([page for page, _, _ in pages], [1, 2, 3])
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(self.forward.call_count, 1)
+        self.assertEqual(
+            self.job.report_summary["left_behind"]["scores_left_behind"], 0
+        )
+
+    def test_slow_scores_response_stops_on_ownership_loss_expiry_or_pause(self):
+        # Ownership change mid-body stops immediately without reviving lease or finishing.
+        def steal_on_chunk_2(chunk_index):
+            if chunk_index == 2:
+                TelemetryImportJob.objects.filter(pk=self.job.pk).update(
+                    lease_owner="other-worker",
+                    lease_expires_at=self.wall_clock() + worker.LEASE_DURATION,
+                )
+
+        pages, page2_chunks = self._run_slow_scores_fixture(
+            page_chunk_delays={1: 15, 2: 22, 3: 1},
+            on_page2_chunk=steal_on_chunk_2,
+        )
+        self.assertEqual(page2_chunks, 2)
+        self.assertEqual([page for page, _, _ in pages], [1])
+        self.assertEqual(self.job.state, State.RUNNING)
+        self.assertEqual(self.job.lease_owner, "other-worker")
+        self.assertEqual(self.job.report_summary, {})
+
+        # Lease expiry mid-body stops without reviving lease.
+        pages, page2_chunks = self._run_slow_scores_fixture(
+            page_chunk_delays={1: 15, 2: 110, 3: 1}
+        )
+        self.assertEqual(page2_chunks, 1)
+        self.assertEqual([page for page, _, _ in pages], [1])
+        self.assertEqual(self.job.state, State.RUNNING)
+        self.assertLessEqual(self.job.lease_expires_at, self.wall_clock())
+        self.assertEqual(self.job.report_summary, {})
+
+        # Pause mid-body stops immediately and releases cleanly to PAUSED.
+        def pause_on_chunk_2(chunk_index):
+            if chunk_index == 2:
+                transition_job(self.space, self.user, self.job.uuid, "pause")
+
+        pages, page2_chunks = self._run_slow_scores_fixture(
+            page_chunk_delays={1: 15, 2: 22, 3: 1},
+            on_page2_chunk=pause_on_chunk_2,
+        )
+        self.assertEqual(page2_chunks, 2)
+        self.assertEqual([page for page, _, _ in pages], [1])
+        self.assertEqual(self.job.state, State.PAUSED)
+        self.assertEqual(self.job.lease_owner, "")
+        self.assertIsNone(self.job.lease_expires_at)
+
+    def _run_paced_collector_case(self, *, rate, reject, span_count=None):
+        self._reset_single_job()
+        adapter = MultiSpanAdapter(
+            count=span_count if span_count is not None else (1 if reject else 501)
+        )
+        fetch = adapter.fetch_and_build_trace
+
+        def slow_fetch(*args, **kwargs):
+            self.clock.sleep(15)
+            return fetch(*args, **kwargs)
+
+        adapter.fetch_and_build_trace = slow_fetch
+        start = timezone.now()
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        provider = StoredTraceProvider(self.job, self.clock)
+        sent = []
+
+        def forward(upstream, payload, *args, **kwargs):
+            sent.append(round(self.clock.now(), 3))
+            if reject:
+                return response(429, retry_after=1)
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        engine = self.engine(adapter, now=wall_clock, provider=provider)
+        with self.settings(
+            AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS=rate,
+            AIVISION_NATIVE_TRACE_HISTORY_START=(
+                self.job.window_from - timedelta(days=1)
+            ).isoformat(),
+        ):
+            self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        return sent, self.job.traces.get()
+
+    def test_collector_pacing_preserves_lease_for_multipart_and_retries(self):
+        sent, trace = self._run_paced_collector_case(rate=0.009, reject=False)
+        self.assertEqual(sent, [15.0, 126.111])
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(trace.delivery_state, Delivery.VERIFIED)
+
+        for rate, expected_sent in (
+            (0.009, [15.0, 126.111, 237.222]),
+            (2.0, [15.0, 16.0, 17.0]),
+        ):
+            with self.subTest(rate=rate):
+                sent, trace = self._run_paced_collector_case(rate=rate, reject=True)
+                self.assertEqual(sent, expected_sent)
+                self.assertEqual(self.job.state, State.COMPLETED_WITH_ERRORS)
+                self.assertEqual(trace.delivery_state, Delivery.REJECTED)
+                self.assertEqual(self.job.counters.get("write_backoffs"), 2)
+
+    def _assert_pacing_wait_aborts(self, *, reject, interrupt, interrupt_at):
+        self._reset_single_job()
+        triggered = False
+        start = timezone.now()
+
+        def wall_clock():
+            return start + timedelta(seconds=self.clock.now())
+
+        def interrupt_sleep(delay):
+            nonlocal triggered
+            self.clock.sleep(delay)
+            if not triggered and self.clock.now() >= interrupt_at:
+                triggered = True
+                if interrupt == "pause":
+                    transition_job(self.space, self.user, self.job.uuid, "pause")
+                elif interrupt == "cancel":
+                    transition_job(self.space, self.user, self.job.uuid, "cancel")
+                else:
+                    TelemetryImportJob.objects.filter(pk=self.job.pk).update(
+                        lease_owner="other-worker",
+                        lease_expires_at=wall_clock() + worker.LEASE_DURATION,
+                    )
+
+        self.writer = writer.CollectorWriter(
+            clock=self.clock.now,
+            sleep=interrupt_sleep,
+            jitter=lambda *_: 0.25,
+        )
+        adapter = MultiSpanAdapter(count=1 if reject else 501)
+        fetch = adapter.fetch_and_build_trace
+
+        def slow_fetch(*args, **kwargs):
+            self.clock.sleep(15)
+            return fetch(*args, **kwargs)
+
+        adapter.fetch_and_build_trace = slow_fetch
+        provider = StoredTraceProvider(self.job, self.clock)
+        sent = []
+
+        def forward(upstream, payload, *args, **kwargs):
+            sent.append(round(self.clock.now(), 3))
+            if reject:
+                return response(429, retry_after=1)
+            provider.store(payload)
+            return response()
+
+        self.forward.side_effect = forward
+        engine = self.engine(adapter, now=wall_clock, provider=provider)
+        with self.settings(
+            AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS=0.009,
+            AIVISION_NATIVE_TRACE_HISTORY_START=(
+                self.job.window_from - timedelta(days=1)
+            ).isoformat(),
+        ):
+            self.assertTrue(engine.run_once())
+        self.job.refresh_from_db()
+        self.assertTrue(triggered)
+        self.assertEqual(sent, [15.0])
+        if interrupt == "pause":
+            self.assertEqual(self.job.state, State.PAUSED)
+            self.assertEqual(self.job.lease_owner, "")
+        elif interrupt == "cancel":
+            self.assertEqual(self.job.state, State.CANCELLED)
+            self.assertEqual(self.job.lease_owner, "")
+        else:
+            self.assertEqual(self.job.state, State.RUNNING)
+            self.assertEqual(self.job.lease_owner, "other-worker")
+
+    def test_collector_pacing_wait_aborts_on_pause_cancel_and_lease_loss(self):
+        for reject in (False, True):
+            for interrupt in ("pause", "cancel", "steal"):
+                for interrupt_at in (50.0, 126.1):
+                    with self.subTest(
+                        reject=reject,
+                        interrupt=interrupt,
+                        interrupt_at=interrupt_at,
+                    ):
+                        self._assert_pacing_wait_aborts(
+                            reject=reject,
+                            interrupt=interrupt,
+                            interrupt_at=interrupt_at,
+                        )
