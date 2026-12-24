@@ -32,6 +32,7 @@ import type { QuickInvalidatedScope } from "../TraceDiagnosisPanel"
 import { fetchDiagnosisStats, listJobs } from "../diagnoseApi"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { DiagnosisScopeSummary } from "../DiagnosisScopeSummary"
+import { localizedStatsTask } from "../diagnosisResultLabels"
 import { scopeFromQuality } from "../diagnosisScope"
 import { isUserSharedSpace } from "../resourceScopes"
 import type {
@@ -439,7 +440,7 @@ export function QualityOverviewView({
     point: QualityTrendHoverPoint
   } | null>(null)
   const statsTasks = useMemo(() => seriesData?.tasks ?? [], [seriesData?.tasks])
-  const resolvedTask = effectiveTaskUuid
+  const rawTask = effectiveTaskUuid
     ? pointRevoked ||
       denied ||
       pointSourceDeleted ||
@@ -448,6 +449,12 @@ export function QualityOverviewView({
       ? undefined
       : findStatsTask(pointData?.tasks ?? [], effectiveTaskUuid)
     : findStatsTask(statsTasks)
+  const labelMetadata =
+    currentTaskSucceeded && !taskQuery.isFetching ? task : undefined
+  const resolvedTask = useMemo(
+    () => localizedStatsTask(rawTask, labelMetadata, t),
+    [rawTask, labelMetadata, t]
+  )
   // Retrying metadata clears the error and returns to pending until it settles.
   const retryingMetadata = taskQuery.isPending && taskQuery.isFetched
   // A successful window is independent of the fixed read. Its definitions
@@ -465,8 +472,14 @@ export function QualityOverviewView({
       isTemporaryFailure(taskQuery.error) ||
       (currentTaskSucceeded &&
         (!pointQuery.isError || isTemporaryFailure(pointQuery.error))))
-  const definitionTask =
-    resolvedTask ?? (windowOnly ? findStatsTask(statsTasks) : undefined)
+  const definitionTask = useMemo(
+    () =>
+      resolvedTask ??
+      (windowOnly
+        ? localizedStatsTask(findStatsTask(statsTasks), undefined, t)
+        : undefined),
+    [resolvedTask, windowOnly, statsTasks, t]
+  )
   const hoveredTrendPoint =
     resolvedTask && seriesData && trendHoverState?.scopeKey === hoverScopeKey
       ? trendHoverState.point
@@ -825,7 +838,11 @@ export function QualityOverviewView({
   const resolvedTaskUuid = resolvedTask?.task_uuid
   const displayedTaskUuid = hoveredTrendPoint?.taskUuid || resolvedTaskUuid
   const displayedTask = hoveredTrendPoint
-    ? findStatsTask(statsTasks, displayedTaskUuid)
+    ? localizedStatsTask(
+        findStatsTask(statsTasks, displayedTaskUuid),
+        labelMetadata,
+        t
+      )
     : resolvedTask
   const displayedQualityScore = hoveredTrendPoint
     ? hoveredTrendPoint.qualityScore

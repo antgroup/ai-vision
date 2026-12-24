@@ -1,71 +1,12 @@
 import { specialistLabels } from "./specialistLabels"
 import type { TFunction } from "i18next"
-import type {
-  DiagnoserDTO,
-  DiagnosisRecordDTO,
-  DiagnosisRunOption,
-} from "./types"
+import type { DiagnoserDTO, DiagnosisRunOption } from "./types"
 
-// A copy can share the tool_success key. AgentLens runs copies under a
-// different executor revision, so only recognize the shipped v3 snapshot.
-export function builtinToolResultLabels(
-  record: DiagnosisRecordDTO,
-  t: TFunction
-) {
-  const frozen = record.definition
-  if (
-    (record.definition_source !== "task_snapshot" &&
-      record.definition_source !== "record_snapshot") ||
-    frozen?.key !== "tool_success" ||
-    frozen.uuid !== record.diagnoser_uuid ||
-    frozen.version !== "3.0.0" ||
-    record.diagnoser_version !== frozen.version ||
-    frozen.revision !== "1.6.0" ||
-    frozen.name !== "工具执行结果"
-  )
-    return null
-
-  const name = t("diagnose.diagnoser.builtinNamesV3.tool_success")
-  const metric = record.metrics[0]
-  const counts = metric?.evidence?.counts
-  if (
-    record.execution.status !== "succeeded" ||
-    record.verdict !== "bad" ||
-    record.metrics.length !== 1 ||
-    metric.name !== "tool_success_rate" ||
-    metric.verdict !== "bad" ||
-    !counts ||
-    typeof counts !== "object"
-  )
-    return { name }
-
-  const { success, failure, unknown } = counts as Record<string, unknown>
-  if (
-    ![success, failure, unknown].every(
-      (value) =>
-        typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ) ||
-    failure === 0 ||
-    record.summary !== metric.reason ||
-    record.summary !== `工具失败 ${failure} 次；详见成功、失败和未知计数`
-  )
-    return { name }
-
-  return {
-    name,
-    summary: t("diagnose.quick.toolCallOutcomes", {
-      success,
-      failure,
-      unknown,
-    }),
-  }
-}
-
-const coreVariants = new Set([
-  "task_completion.text_response",
-  "task_completion.executed_artifact",
-  "report_fidelity.observed_fact_comparison",
-  "answer_grounding.provided_context",
+export const coreVariantNames = new Map([
+  ["task_completion.text_response", "文本回应检查"],
+  ["task_completion.executed_artifact", "实际交付检查"],
+  ["report_fidelity.observed_fact_comparison", "执行声明核对"],
+  ["answer_grounding.provided_context", "资料支持检查"],
 ])
 
 function coreVariant(identity: {
@@ -86,7 +27,7 @@ function coreVariant(identity: {
     return null
   }
   const key = `${builtin_key}.${canonical_variant}`
-  return coreVariants.has(key) ? key : null
+  return coreVariantNames.has(key) ? key : null
 }
 
 export function savedCoreVariant(dto: DiagnoserDTO): string | null {

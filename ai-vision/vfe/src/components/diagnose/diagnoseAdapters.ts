@@ -17,6 +17,7 @@ import type {
 import { isUserSharedSpace } from "./resourceScopes"
 import { specialistLabels } from "./specialistLabels"
 import { builtinRuleSource } from "./builtinDiagnoserPolicy"
+import { builtinResultLabels } from "./diagnosisResultLabels"
 import { coreDiagnoserLabels, savedCoreVariant } from "./diagnosisRunLabels"
 
 /* ── DTO → UI conversion ── */
@@ -45,9 +46,11 @@ function _experimentGroupIds(value: string | undefined): string[] {
 
 export function toRecord(
   dto: DiagnosisRecordListItemDTO,
-  _diagnosers: DiagnoserDTO[]
+  _diagnosers: DiagnoserDTO[],
+  t?: TFunction
 ): BadCaseResult {
   void _diagnosers // Frozen Record metadata is authoritative; keep the existing call signature.
+  const labels = t ? builtinResultLabels(dto, t) : null
   const frozen =
     dto.definition_source === "task_snapshot" ||
     dto.definition_source === "record_snapshot"
@@ -58,7 +61,8 @@ export function toRecord(
     jobUuid: dto.job_uuid,
     reviewStatus: dto.review_status,
     diagnoserUuid: dto.diagnoser_uuid,
-    diagnoserName: frozen?.name || dto.diagnoser_uuid,
+    diagnoserName: labels?.name ?? (frozen?.name || dto.diagnoser_uuid),
+    // AgentLens searches the stored summary before pagination.
     summary: dto.summary,
     verdict: dto.verdict,
     traceId: dto.target_id,

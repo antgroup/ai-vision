@@ -1231,21 +1231,20 @@ for (const denied of [403, 404]) {
     await (await refresh).finished()
     await context.setOffline(true)
     await page.waitForFunction(() => !navigator.onLine)
-    const deniedAlert = page
-      .getByRole("alert", { includeHidden: true })
-      .filter({ hasText: `HTTP ${denied}` })
-    await expect(deniedAlert).toBeVisible()
     await expect(card).toHaveCount(0)
     // Leave while a default automatic retry would be paused offline.
     await page.clock.fastForward(1_500)
-    await page.getByRole("link", { name: "Agent 轨迹", exact: true }).click()
+    const traces = page.getByRole("link", { name: "Agent 轨迹", exact: true })
+    await traces.click()
     await expect(page).toHaveURL(/\/trace\?/)
-    // The URL can change before Diagnosers unmounts and stops refetching on reconnect.
-    await expect(deniedAlert).not.toBeAttached()
+    // The URL can change before React unmounts the Diagnosers page.
+    // Reconnecting during that gap would refetch the still-observed list.
+    await expect(traces).toHaveAttribute("aria-current", "page")
 
     status = 503
     await context.setOffline(false)
     await page.waitForFunction(() => navigator.onLine)
+    expect(responses).toEqual([200, denied])
     await page.goBack()
     await expect(page).toHaveURL(routeUrl)
     const error = page.getByRole("alert").filter({ hasText: "HTTP 503" })
@@ -1261,6 +1260,7 @@ for (const denied of [403, 404]) {
     await expect(
       page.getByRole("dialog", { name: customLlm.name })
     ).toContainText(String(customLlm.spec.prompt))
+    expect(responses).toEqual([200, denied, 503, 503, 200])
   })
 }
 

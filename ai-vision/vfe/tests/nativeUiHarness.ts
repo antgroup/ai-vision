@@ -406,6 +406,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./shared/shareExpiration": "components/traces/shared/shareExpiration.ts",
     "@/lib/formatters": "lib/formatters.ts",
     "./builtinDiagnoserPolicy": "components/diagnose/builtinDiagnoserPolicy.ts",
+    "./diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
+    "../diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
   }
   const shells = new Set([

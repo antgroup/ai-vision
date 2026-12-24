@@ -18,10 +18,12 @@ import {
   parseTraceTimeBoundMs,
 } from "@/agents/traces/sofaTraceTime"
 
+import { toRecord } from "../../diagnoseAdapters"
 import { listRecords } from "../../recordApi"
 import type {
-  DiagnosisStatsDiagnoser,
+  BadCaseResult,
   DiagnosisRecordListItemDTO,
+  DiagnosisStatsDiagnoser,
   OverviewTraceEvidence,
 } from "../../types"
 import { sanitizeQuestionPreview } from "./overviewFormatters"
@@ -107,7 +109,9 @@ export function CategoryTraceTable({
     retry: false,
   })
 
-  const records = query.isError ? [] : (query.data?.items ?? [])
+  const records = query.isError
+    ? []
+    : (query.data?.items ?? []).map((dto) => toRecord(dto, [], t))
   const total = query.data?.total ?? 0
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -120,9 +124,9 @@ export function CategoryTraceTable({
       to: new Date(toMs).toISOString(),
     }
   })()
-  const openTrace = (record: DiagnosisRecordListItemDTO) => {
+  const openTrace = (record: BadCaseResult) => {
     if (onOpenTrace) {
-      onOpenTrace(record.target_id, record.job_uuid, record.uuid, {
+      onOpenTrace(record.traceId, record.jobUuid, record.uuid, {
         summary: record.summary,
       })
       return
@@ -130,7 +134,7 @@ export function CategoryTraceTable({
     navigate(
       buildTraceDetailHref(
         new URLSearchParams(),
-        record.target_id,
+        record.traceId,
         traceTimeRange
       )
     )
@@ -180,28 +184,25 @@ export function CategoryTraceTable({
               >
                 <td
                   className="max-w-0 px-3 py-1 align-middle"
-                  title={record.target_id}
+                  title={record.traceId}
                 >
                   <span className="block truncate text-sm text-[var(--color-text-primary)]">
-                    {sanitizeQuestionPreview(record.target_id)}
+                    {sanitizeQuestionPreview(record.traceId)}
                   </span>
                 </td>
                 <td className="px-3 py-1 align-middle">
                   <span
                     className="block truncate text-xs text-[var(--color-text-secondary)]"
-                    title={
-                      record.definition_source === "task_snapshot"
-                        ? (record.definition?.name ?? record.diagnoser_uuid)
-                        : record.diagnoser_uuid
-                    }
+                    title={record.diagnoserName}
                   >
-                    {record.definition_source === "task_snapshot"
-                      ? (record.definition?.name ?? record.diagnoser_uuid)
-                      : record.diagnoser_uuid}
+                    {record.diagnoserName}
                   </span>
                 </td>
                 <td className="max-w-0 px-3 py-1 align-middle">
-                  <span className="block truncate text-xs leading-5 text-[var(--color-text-description)]">
+                  <span
+                    title={record.summary}
+                    className="block truncate text-xs leading-5 text-[var(--color-text-description)]"
+                  >
                     {record.summary}
                   </span>
                 </td>
