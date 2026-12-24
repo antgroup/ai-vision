@@ -96,8 +96,9 @@ STAGE_SIZE = timedelta(days=1)
 MIN_STAGE_SIZE = timedelta(minutes=15)
 STAGE_TRACE_LIMIT = 1000
 INITIAL_SUB_BATCH_TRACES = 5
-SUB_BATCH_TRACES = 25
-MAX_BATCH_WAIT_SECONDS = 5.0
+SUB_BATCH_TRACES = 100
+INITIAL_BATCH_WAIT_SECONDS = 5.0
+STEADY_BATCH_WAIT_SECONDS = 30.0
 JOURNAL_CHUNK_SIZE = 250
 MAX_RETENTION_SNAPSHOT_ATTEMPTS = 8
 DISCOVERY_SUMMARY_PAGES = 4
@@ -487,7 +488,8 @@ class TelemetryImportWorker:
         is_trace_deleted=None,
         initial_sub_batch_traces=INITIAL_SUB_BATCH_TRACES,
         sub_batch_traces=SUB_BATCH_TRACES,
-        max_batch_wait_seconds=MAX_BATCH_WAIT_SECONDS,
+        initial_batch_wait_seconds=INITIAL_BATCH_WAIT_SECONDS,
+        steady_batch_wait_seconds=STEADY_BATCH_WAIT_SECONDS,
     ):
         self.registry = registry if registry is not None else get_default_registry()
         self.stopped = stopped if stopped is not None else Event()
@@ -507,7 +509,8 @@ class TelemetryImportWorker:
         self.is_trace_deleted = is_trace_deleted
         self.initial_sub_batch_traces = initial_sub_batch_traces
         self.sub_batch_traces = sub_batch_traces
-        self.max_batch_wait_seconds = max_batch_wait_seconds
+        self.initial_batch_wait_seconds = initial_batch_wait_seconds
+        self.steady_batch_wait_seconds = steady_batch_wait_seconds
         self._inventory_key = None
         self._inventory_bounds = None
         self._inventory_gap = False
@@ -1003,10 +1006,12 @@ class TelemetryImportWorker:
                     self._reconcile(job, ctx, adapter, mapper, trace)
 
         def flush_if_expired():
-            if (
-                batch_started is not None
-                and self.clock() - batch_started >= self.max_batch_wait_seconds
-            ):
+            wait_limit = (
+                self.steady_batch_wait_seconds
+                if first_batch_flushed
+                else self.initial_batch_wait_seconds
+            )
+            if batch_started is not None and self.clock() - batch_started >= wait_limit:
                 flush()
 
         for trace in _journal_rows(traces):

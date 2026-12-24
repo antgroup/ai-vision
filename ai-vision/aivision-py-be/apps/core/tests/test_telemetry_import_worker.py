@@ -1970,11 +1970,18 @@ class SubBatchWorkerTests(JobFixtures, TestCase):
             + [Delivery.DISCOVERED] * (len(self.adapter.trace_ids) - size),
         )
 
+    def test_sub_batch_defaults(self):
+        self.assertEqual(worker.INITIAL_SUB_BATCH_TRACES, 5)
+        self.assertEqual(worker.SUB_BATCH_TRACES, 100)
+        self.assertEqual(worker.INITIAL_BATCH_WAIT_SECONDS, 5.0)
+        self.assertEqual(worker.STEADY_BATCH_WAIT_SECONDS, 30.0)
+
     def test_single_stage_verifies_first_batch_before_fetching_later_traces(self):
+        self.adapter.trace_ids = tuple(f"trace-{i}" for i in range(1, 111))
         verified_before_fetch = {}
 
         def fetch(ctx, source_id, *args, **kwargs):
-            if source_id in ("trace-5", "trace-6", "trace-31"):
+            if source_id in ("trace-5", "trace-6", "trace-106"):
                 verified_before_fetch[source_id] = self.verified_ids()
             return DEFAULT
 
@@ -1983,14 +1990,14 @@ class SubBatchWorkerTests(JobFixtures, TestCase):
 
         self.assertEqual(self.job.stages.count(), 1)
         self.assertEqual(self.job.state, State.COMPLETED)
-        self.assert_writes(5, 25, 5)
-        self.assert_verified_prefix(35)
+        self.assert_writes(5, 100, 5)
+        self.assert_verified_prefix(110)
         self.assertEqual(
             verified_before_fetch,
             {
                 "trace-5": [],
                 "trace-6": list(self.adapter.trace_ids[:5]),
-                "trace-31": list(self.adapter.trace_ids[:30]),
+                "trace-106": list(self.adapter.trace_ids[:105]),
             },
         )
 
@@ -2024,11 +2031,35 @@ class SubBatchWorkerTests(JobFixtures, TestCase):
             return DEFAULT
 
         self.fetch.side_effect = fetch
-        self.run_job(max_batch_wait_seconds=1.0)
+        self.run_job(initial_batch_wait_seconds=1.0)
 
         self.assertEqual(verified_before_second_fetch, ["trace-1"])
         self.assert_writes(1, 2)
         self.assert_verified_prefix(3)
+
+    def test_slow_source_uses_initial_and_steady_wait_limits(self):
+        fetch_delays = [2.0, 2.0, 1.0] + [1.0] * 31
+        self.adapter.trace_ids = tuple(
+            f"trace-{i}" for i in range(1, len(fetch_delays) + 1)
+        )
+        delays = iter(fetch_delays)
+        write_times = []
+
+        def fetch(*args, **kwargs):
+            self.clock.sleep(next(delays))
+            return DEFAULT
+
+        def forward(*args, **kwargs):
+            write_times.append(self.clock.now())
+            return self.store_batch(*args, **kwargs)
+
+        self.fetch.side_effect = fetch
+        self.forward.side_effect = forward
+        self.run_job()
+
+        self.assert_writes(3, 30, 1)
+        self.assertEqual(write_times, [5.0, 35.0, 36.0])
+        self.assert_verified_prefix(34)
 
     def test_batch_timeout_flushes_during_skipped_traces(self):
         self.adapter.trace_ids = self.adapter.trace_ids[:5]
@@ -2084,7 +2115,7 @@ class SubBatchWorkerTests(JobFixtures, TestCase):
         self.adapter.trace_ids = self.adapter.trace_ids[:4]
 
         def slow_verify(*args, **kwargs):
-            self.clock.sleep(worker.MAX_BATCH_WAIT_SECONDS)
+            self.clock.sleep(worker.STEADY_BATCH_WAIT_SECONDS)
             return verified(*args, **kwargs)
 
         with patch.object(worker, "MAX_BATCH_SPANS", 2):
@@ -2113,7 +2144,7 @@ class SubBatchWorkerTests(JobFixtures, TestCase):
 
         self.fetch.side_effect = None
         transition_job(self.space, self.user, self.job.uuid, "resume")
-        self.run_job()
+        self.run_job(sub_batch_traces=25)
         self.assertEqual(self.job.state, State.COMPLETED)
         self.assert_writes(5, 25, 5)
         self.assert_verified_prefix(35)
@@ -2155,7 +2186,7 @@ class SubBatchWorkerTests(JobFixtures, TestCase):
         )
 
         self.fetch.side_effect = None
-        self.run_job()
+        self.run_job(sub_batch_traces=25)
         self.assertEqual(self.job.state, State.COMPLETED)
         self.assert_writes(5, 25, 5)
         self.assert_verified_prefix(35)
