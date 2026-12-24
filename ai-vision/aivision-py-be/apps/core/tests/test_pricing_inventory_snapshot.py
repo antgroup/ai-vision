@@ -170,6 +170,26 @@ class PricingInventorySnapshotTests(TestCase):
         self.get.assert_called_once()
         self.legacy.assert_not_called()
 
+    def test_raw_and_projected_inventory_keep_independently_priced_meters(self):
+        pricing.create_rule(space=self.space, user=self.users[0], data={
+            'provider': 'openai', 'model': 'mixed', 'kind': 'manual',
+            'effectiveFrom': '2026-01-01T00:00:00Z',
+            'tariff': {'currency': 'USD', 'rates': {'input': {'price': '2'}, 'images': {'price': '1'}},
+                       'overrides': [{'when': {'dimensions': {'quality': 'hd'}}, 'rates': {'images': {'price': '3'}}}]},
+        })
+        detail = self.detail(model='mixed', usage=False)
+        attrs = detail['spans'][0]['attributes']
+        attrs.update({'aivision.billing.mode': 'pay_as_you_go', 'gen_ai.usage.input_tokens': 100})
+        for reason, usage in (('usage_missing', '{}'), ('tariff_condition_missing', '{"images":1}')):
+            attrs['aivision.billing.usage'] = usage
+            for raw in (True, False):
+                with self.subTest(reason=reason, raw=raw):
+                    result = self.serve(self.payload([detail], raw=raw))
+                    self.assertEqual(result.status_code, 200, result.data)
+                    coverage = result.data['data']['costCoverage']
+                    self.assertEqual((coverage['knownCostCalls'], coverage['knownSubtotal']), (0, '0.0002'))
+                    self.assertEqual(coverage['unknownReasons'], {reason: 1})
+
     def test_cache_usage_without_separate_rate_keeps_native_inventory_estimate(self):
         pricing.create_rule(space=self.space, user=self.users[0], data={
             'provider': 'openai', 'model': 'cache-optional', 'kind': 'manual',

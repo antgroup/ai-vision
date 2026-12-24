@@ -71,6 +71,9 @@ export function CostGuidance({
       {has("tariff_condition_missing") && (
         <p>{t("modelPricing.cost.popup.reasons.tariff_condition_missing")}</p>
       )}
+      {has("invalid_metered_usage") && (
+        <p>{t("modelPricing.cost.popup.reasons.invalid_metered_usage")}</p>
+      )}
       {has("invalid_reported_cost") && (
         <p>{t("modelPricing.cost.popup.reasons.invalid_reported_cost")}</p>
       )}

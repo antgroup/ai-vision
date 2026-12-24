@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
-from apps.core.services.tariffs import OTHER_METERS, TariffError, calculate_tariff, reported_cost
+from apps.core.services.tariffs import TariffError, calculate_tariff, parse_metered_usage, reported_cost
 from apps.core.services.official_model_pricing import OfficialModelPriceIndex, PUBLISHER_PRICE_SOURCES
 
 FIELDS = ("input", "output", "total", "cacheReadInput", "cacheWriteInput", "reasoning")
@@ -363,7 +363,7 @@ def _official_base_estimate(usage, *, model, provider, prices, observed_at):
     return estimate
 
 
-def _record_estimate(result, amounts, *, partial):
+def _record_estimate(result, amounts, *, reason):
     """Only complete, reconciled estimates populate the call's cost fields."""
     directions = {}
     for direction, meters in (("input", ("input", "cacheReadInput", "cacheWriteInput")),
@@ -373,13 +373,12 @@ def _record_estimate(result, amounts, *, partial):
             directions[direction] = _text(sum(values, Decimal(0)))
         reported = result.get("reportedCost", {}).get(direction)
         if reported is not None and reported != directions.get(direction):
-            partial = True
-    if partial:
-        result["reason"] = "price_bucket_missing"
+            reason = reason or "price_bucket_missing"
+    result["reason"] = reason
     if amounts:
         result.update(source="estimated", details={key: _text(value) for key, value in amounts.items()})
         subtotal = _text(sum(amounts.values(), Decimal(0)))
-        if partial:
+        if reason:
             result["knownSubtotal"] = subtotal
         else:
             result.update(total=subtotal, **directions)
@@ -555,19 +554,21 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     ):
         result.update(reportedCost=_reported_evidence(result), input=None, output=None)
         result.pop("details", None)
-    other = _object(attrs.get("aivision.billing.usage"))
+    try:
+        other = parse_metered_usage(attrs.get("aivision.billing.usage", {}))
+    except TariffError:
+        result["reason"] = "invalid_metered_usage"
+        return result
     if "tariff" in price:
         try:
-            amounts, currency, native = calculate_tariff(
+            amounts, currency, native, reason = calculate_tariff(
                 price["tariff"], usage, other, _object(attrs.get("aivision.billing.dimensions")), when,
             )
         except (KeyError, TypeError, ValueError) as exc:
-            reason = str(exc)
-            result["reason"] = reason if reason in {
-                "tariff_condition_missing", "usage_missing", "price_bucket_missing", "overlapping_usage_buckets",
-            } else "invalid_price_configuration"
+            result["reason"] = ("overlapping_usage_buckets" if str(exc) == "overlapping_usage_buckets"
+                                else "invalid_price_configuration")
             return result
-        _record_estimate(result, amounts, partial=native is None)
+        _record_estimate(result, amounts, reason=reason)
         if result["total"] is not None:
             result.update(nativeCurrency=currency, nativeTotal=_text(native))
         return result
@@ -579,7 +580,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result["reason"] = "usage_missing"
         return result
     # Remove measured optional buckets from inclusive totals even when unpriced.
-    unpriced_usage = any(_decimal(value) for key, value in other.items() if key in OTHER_METERS)
+    unpriced_usage = any(other.values())
     parts = {"input": Decimal(usage["input"]), "output": Decimal(usage["output"])}
     for key, base in (("cacheReadInput", "input"), ("cacheWriteInput", "input"), ("reasoning", "output")):
         count = usage[key]
@@ -602,7 +603,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         amounts[key] = value * rate / unit
     if unpriced_usage and not any(parts.values()):
         amounts = {}
-    _record_estimate(result, amounts, partial=unpriced_usage)
+    _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None)
     return result
 
 

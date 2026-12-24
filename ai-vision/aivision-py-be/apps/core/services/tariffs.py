@@ -3,8 +3,10 @@
 Native prices are recorded with a frozen conversion rate to USD, the existing
 aggregation currency. Nothing is fetched from a provider on a trace read.
 """
+from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, localcontext
+import json
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -178,6 +180,24 @@ def _matches(condition, usage, dims, observed_at):
     return None if missing else True
 
 
+def parse_metered_usage(raw):
+    """Validate the complete billing object separately from standard token usage."""
+    def unique_meters(pairs):
+        meters = dict(pairs)
+        if len(meters) != len(pairs):
+            raise TariffError("Duplicate usage meter")
+        return meters
+
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw, parse_float=Decimal, object_pairs_hook=unique_meters)
+        except (ValueError, InvalidOperation, RecursionError) as exc:
+            raise TariffError("Invalid metered usage") from exc
+    if not isinstance(raw, Mapping) or not OTHER_METERS.issuperset(raw):
+        raise TariffError("Invalid usage meters")
+    return {key: decimal(value) for key, value in raw.items()}
+
+
 def _quantities(usage, other):
     quantities = {key: usage.get(key) for key in TOKEN_METERS}
     # Token totals include measured cache and reasoning buckets.
@@ -185,33 +205,43 @@ def _quantities(usage, other):
         value = quantities[key]
         if value is not None and quantities[base] is not None:
             quantities[base] -= value
-    for key in OTHER_METERS:
-        quantities[key] = decimal(other[key]) if key in other and other[key] is not None else None
+    quantities.update({key: other.get(key) for key in OTHER_METERS})
     if any(v is not None and v < 0 for v in quantities.values()):
         raise TariffError("overlapping_usage_buckets")
     return quantities
 
 
 def calculate_tariff(tariff, usage, other, dims, observed_at: datetime | None):
-    """Return priced USD components, original currency and native total.
+    """Return USD components, currency, native total and any reason for a partial estimate.
 
     Missing rates leave the total unknown, but independently priced usage
     can still contribute to a subtotal. A zero rate is an explicit price.
     """
+    quantities = _quantities(usage, other)
     rates = dict(tariff["rates"])
+    unresolved = set()
     for override in tariff["overrides"]:
+        affected = {key for key in override["rates"] if quantities[key]}
+        if not affected:
+            continue
         matches = _matches(override["when"], usage, dims, observed_at)
         if matches is None:
-            raise TariffError("tariff_condition_missing")
-        if matches:
+            unresolved.update(affected)
+        elif matches:
+            # A later matching override replaces earlier rates for these meters.
             rates.update(override["rates"])
-    quantities = _quantities(usage, other)
+            unresolved.difference_update(affected)
+    reason = None
     if any(quantities[key] is None for key in rates):
-        raise TariffError("usage_missing")
-    missing_rate = any(value and key not in rates for key, value in quantities.items())
-    if missing_rate and not any(quantities[key] for key in rates):
+        reason = "usage_missing"
+    elif unresolved:
+        reason = "tariff_condition_missing"
+    elif any(value and key not in rates for key, value in quantities.items()):
+        reason = "price_bucket_missing"
+    priced = {key: rate for key, rate in rates.items() if quantities[key] is not None and key not in unresolved}
+    if reason and not any(quantities[key] for key in priced):
         # Empty priced buckets do not prove any portion of the call was free.
-        return {}, tariff["currency"], None
+        return {}, tariff["currency"], None, reason
     with localcontext() as context:
         context.prec = 40
         discount = decimal(tariff["discount"], positive=True)
@@ -219,10 +249,11 @@ def calculate_tariff(tariff, usage, other, dims, observed_at: datetime | None):
         native = {
             key: decimal(quantities[key]) * decimal(rate["price"])
             / decimal(rate["per"], positive=True) * discount
-            for key, rate in rates.items()
+            for key, rate in priced.items()
         }
         converted = {key: value * conversion for key, value in native.items()}
-        return converted, tariff["currency"], None if missing_rate else sum(native.values(), Decimal(0))
+        total = None if reason else sum(native.values(), Decimal(0))
+        return converted, tariff["currency"], total, reason
 
 
 def reported_cost(raw):

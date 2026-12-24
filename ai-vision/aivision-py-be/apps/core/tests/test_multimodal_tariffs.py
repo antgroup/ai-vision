@@ -69,8 +69,37 @@ class MultimodalTariffTests(SimpleTestCase):
         self.assertEqual(Decimal(result["details"]["cacheReadInput"]), Decimal("0.000002"))
         self.assertEqual(Decimal(cost([price], when="2026-02-02T07:00:00Z", **attrs)["total"]),
                          Decimal("0.000202"))
-        self.assertEqual(cost([price], **{"gen_ai.usage.output_tokens": 20})["reason"],
-                         "tariff_condition_missing")
+        missing = cost([price], **{"gen_ai.usage.output_tokens": 20})
+        self.assertEqual((missing["reason"], missing.get("knownSubtotal")), ("usage_missing", "0.00008"))
+
+    def test_image_quality_is_required_only_for_positive_image_usage(self):
+        price = tariff_price("supplier-a", currency="USD",
+                             rates={"input": {"price": "2"}, "images": {"price": "1"}},
+                             overrides=[{"when": {"dimensions": {"quality": "hd"}},
+                                         "rates": {"images": {"price": "3"}}}])
+        attrs = {"gen_ai.usage.input_tokens": 100, "aivision.billing.usage": {"images": 0}}
+        self.assertEqual(cost([price], **attrs)["total"], "0.0002")
+        attrs["aivision.billing.usage"] = {"images": 1}
+        partial = cost([price], **attrs)
+        self.assertEqual((partial["total"], partial["reason"], partial.get("knownSubtotal")),
+                         (None, "tariff_condition_missing", "0.0002"))
+        attrs["aivision.billing.dimensions"] = {"quality": "hd"}
+        self.assertEqual(cost([price], **attrs)["total"], "3.0002")
+
+    def test_later_override_can_resolve_an_uncertain_rate_for_one_meter(self):
+        price = tariff_price("supplier-a", currency="USD",
+                             rates={"images": {"price": "1"}, "requests": {"price": "2"}},
+                             overrides=[
+                                 {"when": {"dimensions": {"quality": "hd"}},
+                                  "rates": {"images": {"price": "3"}, "requests": {"price": "4"}}},
+                                 {"when": {"dimensions": {"tier": "pro"}}, "rates": {"images": {"price": "5"}}},
+                             ])
+        attrs = {"aivision.billing.usage": {"images": 2, "requests": 1},
+                 "aivision.billing.dimensions": {"tier": "pro"}}
+        result = cost([price], **attrs)
+        self.assertEqual((result["total"], result["knownSubtotal"], result["details"]), (None, "10", {"images": "10"}))
+        attrs["aivision.billing.usage"]["requests"] = 0
+        self.assertEqual(cost([price], **attrs)["total"], "10")
 
     def test_video_resolution_audio_and_requests_are_measured(self):
         price = tariff_price("supplier-a", currency="USD",
@@ -94,6 +123,7 @@ class MultimodalTariffTests(SimpleTestCase):
 
     def test_reported_actual_cost_supersedes_estimate_and_keeps_native_amount(self):
         attrs = {"aivision.billing.cost": '{"currency":"CNY","total":"10","usdPerCurrencyUnit":"0.125"}',
+                 "aivision.billing.usage": "not-json",
                  "gen_ai.usage.total_cost": "7", "aivision.billing.mode": "pay_as_you_go"}
         result = cost([], **attrs)
         self.assertEqual((result["source"], result["nativeCurrency"], Decimal(result["total"])),
@@ -163,6 +193,34 @@ class MultimodalTariffTests(SimpleTestCase):
         self.assertEqual(actual["knownSubtotal"], "0.0002")
         attrs.update({"gen_ai.usage.cache_read.input_tokens": 100, "gen_ai.usage.reasoning_tokens": 20})
         self.assertIsNone(cost([price], **attrs).get("knownSubtotal"))
+
+    def test_invalid_metered_usage_cannot_produce_a_complete_estimate(self):
+        price = tariff_price("supplier-a", currency="USD", rates={"images": {"price": "1"}})
+        legacy = {key: value for key, value in price.items() if key != "tariff"}
+        legacy.update(unitTokens=1000000, input="2", output="4")
+        tokens = {"gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 20}
+        for usage in ("not-json", "[]", None, '{"images":"bad","images":1}', {"gpuSeconds": 2},
+                      {"images": 2, "gpuSeconds": 3}, {"images": 1, "audioSeconds": "bad"},
+                      {"images": "bad"}, {"images": -1}, {"images": "NaN"}, {"images": "Infinity"},
+                      {"images": None}, {"images": True}):
+            for rule, attrs in ((legacy, tokens), (price, {})):
+                with self.subTest(usage=usage, tariff="tariff" in rule):
+                    result = cost([rule], **{**attrs, "aivision.billing.usage": usage})
+                    self.assertEqual((result["total"], result["reason"]), (None, "invalid_metered_usage"))
+
+    def test_missing_input_preserves_discounted_and_converted_image_subtotal(self):
+        price = tariff_price("supplier-a", currency="CNY", usdPerCurrencyUnit="0.125", discount="0.8",
+                             rates={"input": {"price": "2"}, "images": {"price": "1.25"}})
+        call = media_call(price, **{"aivision.billing.mode": "pay_as_you_go",
+                                   "aivision.billing.usage": {"images": 2}})
+        result = call["usage"]["cost"]
+        self.assertIsNone(result["total"])
+        self.assertIsNone(result.get("nativeTotal"))
+        self.assertEqual((result.get("knownSubtotal"), result.get("details")), ("0.25", {"images": "0.25"}))
+        coverage = aggregate_usage([call])["costCoverage"]
+        self.assertEqual((coverage["knownCostCalls"], coverage["knownSubtotal"]), (0, "0.25"))
+        self.assertEqual(coverage["partialCostSources"], {"manual": 1})
+        self.assertEqual(coverage["unknownReasons"], {"usage_missing": 1})
 
     def test_missing_meter_prices_preserve_only_converted_priced_usage(self):
         price = tariff_price("supplier-a", currency="CNY", usdPerCurrencyUnit="0.125",

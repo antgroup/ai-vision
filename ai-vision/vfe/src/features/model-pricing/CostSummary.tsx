@@ -203,6 +203,7 @@ export function CostSummary({
     price_not_effective: "price",
     price_bucket_missing: "price",
     tariff_condition_missing: "tariff_condition_missing",
+    invalid_metered_usage: "invalid_metered_usage",
     invalid_reported_cost: "invalid_reported_cost",
     provider_unknown: "identity",
     model_unknown: "identity",

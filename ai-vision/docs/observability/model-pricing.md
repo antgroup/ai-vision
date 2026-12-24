@@ -197,16 +197,25 @@ on the Span. Example OpenTelemetry attributes:
 ```
 
 Use actual billed quantities, including explicit zero where applicable.
-Missing required quantities, unreported cache buckets that have rates,
-unknown conditional dimensions, and overlapping inclusive token counts leave
-the call cost unknown. AI Vision does not infer billed duration or image count
+`aivision.billing.usage` must be a JSON object with unique, supported meter
+names and finite, non-negative decimal quantities. Malformed or unsupported
+usage leaves the estimate unknown (`invalid_metered_usage`), even when
+token prices are available. A reported settlement still takes precedence.
+
+Missing required quantities, unreported cache buckets that have rates, and
+overlapping inclusive token counts leave the call cost unknown. An override
+requires its dimensions only when it affects a positive quantity. For example,
+a missing image quality does not affect token costs when zero images were billed.
+AI Vision does not infer billed duration or image count
 from an attachment, and does not assume that a missing request count is one.
 For the image example, two 2048x2048 images cost CNY 3.20 after discount or
 USD 0.40 at the explicitly configured conversion. These estimates participate
 in existing cost coverage and exact-provider inventory grouping.
 
 A positive measured quantity without a price leaves the total unknown.
-Independently priced quantities contribute to the known subtotal. An explicit
+Independently priced quantities contribute to the known subtotal after discount
+and currency conversion, even if another meter lacks a quantity or a required
+pricing condition. Only a complete estimate has a native total. An explicit
 zero price counts as a priced quantity. A partial SDK charge that cannot be
 reconciled with an estimate stays in `reportedCost` and prevents a complete
 total. For example, a reported input charge of USD 2 and an independent image

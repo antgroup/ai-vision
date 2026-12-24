@@ -653,16 +653,17 @@ test("rich tariff failures explain their actual causes and retain full evidence"
     detail: pricedTrace(
       {
         ...complete,
-        billableCalls: 6,
+        billableCalls: 7,
         knownCostCalls: 0,
         aliasCalls: 0,
         catalogCalls: 0,
-        unknownCalls: 6,
+        unknownCalls: 7,
         knownSubtotal: null,
         unknownReasons: {
           [richReason]: 1,
           [missingPrice]: 1,
           tariff_condition_missing: 1,
+          invalid_metered_usage: 1,
           invalid_reported_cost: 1,
           unsupported_currency: 1,
           invalid_billing_mode: 1,
@@ -679,6 +680,7 @@ test("rich tariff failures explain their actual causes and retain full evidence"
     "currency",
     "invalidBilling",
     "tariff_condition_missing",
+    "invalid_metered_usage",
     "invalid_reported_cost",
   ]) {
     const explanation = details.getByText(

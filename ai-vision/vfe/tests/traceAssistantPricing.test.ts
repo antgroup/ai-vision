@@ -93,12 +93,16 @@ test("pricing guidance uses real control names, respects read-only access and di
         spaceId,
         unknownReasons: {
           "tariff_condition_missing:private-rule": 1,
+          invalid_metered_usage: 1,
           invalid_reported_cost: 1,
         },
       })
     )
     assert.ok(
       invalid.includes(pricing.cost.popup.reasons.tariff_condition_missing)
+    )
+    assert.ok(
+      invalid.includes(pricing.cost.popup.reasons.invalid_metered_usage)
     )
     assert.ok(
       invalid.includes(pricing.cost.popup.reasons.invalid_reported_cost)
