@@ -137,6 +137,36 @@ test("Generation filter uses reported model operations and does not override a r
   ])
 })
 
+test("error filters recognize explicit Pilot failures only on reported tool calls", () => {
+  const root = span("root", {}, { status: { code: "OK", message: "" } })
+  const result = (id: string, outcome: string, operation = "execute_tool") =>
+    span(
+      id,
+      {
+        "gen_ai.operation.name": operation,
+        "pilot.tool.outcome": outcome,
+      },
+      { status: { code: "UNSET", message: "" } }
+    )
+  const children = [
+    result("read", "error"),
+    result("retry", "ok"),
+    result("cancelled", "cancelled"),
+    result("blocked", "blocked"),
+    result("model", "error", "chat"),
+  ]
+  const tree = [
+    { spanId: "root", children: children.map((s) => leaf(s.span_id)) },
+  ]
+  const spans = [root, ...children]
+  const filters = { ...createSpanFilters(), errorOnly: true }
+
+  assert.deepEqual(ids(filterSpans(spans, filters)), ["read"])
+  assert.deepEqual(ids(getCompletedTurnToolErrorIds(spans, "root", tree)), [
+    "read",
+  ])
+})
+
 test("focus filters hide only declared tool errors in the completed trace branch", () => {
   const error = { code: "STATUS_CODE_ERROR", message: "failed" }
   const root = span("root", {}, { status: { code: "OK", message: "" } })

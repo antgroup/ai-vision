@@ -25,6 +25,7 @@ import {
   submitFeedback,
   toDetail,
 } from "../diagnoseApi"
+import { builtinResultLabels } from "../diagnosisResultLabels"
 import type {
   RawTraceProjection,
   SemanticTraceProjection,
@@ -313,7 +314,10 @@ function TraceTranscriptDrawerContent({
     }
     return labels
   }, [overviewEvidence?.hitMetrics])
+  const resultLabels = recordDTO ? builtinResultLabels(recordDTO, t) : null
+  const diagnoserName = resultLabels?.name ?? detail?.diagnoserName
   const evidenceOverview =
+    resultLabels?.summary ||
     detail?.summary ||
     (hasCurrentProjection ? overviewEvidence?.summary?.trim() : undefined)
   const diagnosisInput = detail?.evidence.renderedPrompt
@@ -620,14 +624,14 @@ function TraceTranscriptDrawerContent({
             ) : (
               <span className="inline-block h-5 w-14 animate-pulse rounded-full bg-muted" />
             )}
-            {detail?.diagnoserName && (
+            {diagnoserName && (
               <>
                 <span className="h-3 w-px bg-border" />
                 <span
                   className="max-w-48 truncate text-foreground"
-                  title={detail.diagnoserName}
+                  title={diagnoserName}
                 >
-                  {detail.diagnoserName}
+                  {diagnoserName}
                 </span>
               </>
             )}

@@ -88,11 +88,13 @@ export function DiagnoserDetailDrawer({
     !!coreVariant && modelConnection?.apiKeyConfigured === false
   const modelConnectionStatus = !diagnoser.modelConnectionUuid
     ? t("diagnose.diagnoser.detail.modelNotConfigured")
-    : modelConnection?.status === "available" && !coreModelKeyMissing
-      ? t("diagnose.diagnoser.form.connected")
-      : modelConnection?.status === "unavailable" || coreModelKeyMissing
-        ? t("diagnose.diagnoser.form.connectionFailed")
-        : t("diagnose.diagnoser.form.untested")
+    : !modelConnection
+      ? t("diagnose.diagnoser.modelUnknown")
+      : modelConnection?.status === "available" && !coreModelKeyMissing
+        ? t("diagnose.diagnoser.form.connected")
+        : modelConnection?.status === "unavailable" || coreModelKeyMissing
+          ? t("diagnose.diagnoser.form.connectionFailed")
+          : t("diagnose.diagnoser.form.untested")
   const executionKey = "diagnose.diagnoser.llmExecution"
   const optionLabel = (value: unknown) =>
     t(
@@ -509,10 +511,10 @@ export function DiagnoserDetailDrawer({
                       <TableBody>
                         {metrics.map((metric, index) => (
                           <TableRow key={index}>
-                            <TableCell className="font-mono text-sm">
+                            <TableCell className="w-2/5 font-mono text-sm wrap-anywhere whitespace-normal">
                               {(metric.name as string) || "—"}
                             </TableCell>
-                            <TableCell className="text-sm">
+                            <TableCell className="text-sm wrap-anywhere whitespace-normal">
                               {(metric.desc as string) || "—"}
                             </TableCell>
                           </TableRow>

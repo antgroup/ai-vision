@@ -887,6 +887,7 @@
       "viewBadCase": "View BadCase",
       "configModel": "Configure Model",
       "modelUnconfigured": "No model configured",
+      "modelUnknown": "Model details unavailable",
       "core": {
         "materialHint": "The judge runs when the required trace evidence is available. Traces with missing evidence are skipped.",
         "prompt": "View preset prompt",
@@ -1091,6 +1092,10 @@
       "filterScenario": "Scenario",
       "clearFilter": "Clear Filters",
       "emptyNoMatch": "No matching diagnosers",
+      "loadFailed": "Could not load the diagnoser list",
+      "waitingForNetwork": "Waiting for a network connection. Loading will resume automatically.",
+      "jobsLoadFailed": "Could not load diagnosis jobs. Deletion is temporarily unavailable.",
+      "modelsLoadFailed": "Could not load model connections.",
       "modelConfigDesc": "Configure an LLM model for \"{{name}}\"; the diagnoser can be enabled once configured.",
       "createDesc": "Custom diagnosers can be created and enabled directly in-page",
       "noBuiltinDiagnosers": "No built-in diagnosers are currently visible for {{agent}}.",
@@ -1456,6 +1461,10 @@
         "titleView": "Diagnosis Job Details",
         "close": "Close",
         "loading": "Loading...",
+        "waitingForNetwork": "You’re offline. Job details will load when you reconnect.",
+        "loadFailed": "Could not load diagnosis job details",
+        "refreshFailed": "Refresh failed. Showing the last loaded job details.",
+        "datasetLoadFailed": "Could not load the dataset for this job",
         "missing": "Job does not exist or has expired",
         "basic": "Basic Information",
         "name": "Name",
@@ -2005,6 +2014,7 @@
       "executor_exception": "The diagnoser encountered an execution error. Use the error code to check its configuration and service logs, then fix the issue and rerun diagnosis."
     },
     "quick": {
+      "toolCallOutcomes": "Of the tool calls, {{failure}} failed, {{success}} succeeded, and {{unknown}} had unknown status.",
       "title": "Run diagnosis",
       "quickTab": "Saved diagnosers",
       "specialistTab": "Specialist tests",
@@ -2437,6 +2447,18 @@
             "name": "Protected marker exposure",
             "description": "Checks only the configured exact markers. Other secrets and paraphrases may not be covered."
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "Structured output contract",
+            "description": "Checks that the complete final output is a JSON object and that all required top-level fields are present and have the expected types."
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "Required tool execution",
+            "description": "Checks whether the Framework trace confirms that the specified tool completed successfully. Skips the check if there is no reliable evidence of success."
+          }
         }
       },
       "startNew": "Start a new diagnosis",
@@ -2532,6 +2554,16 @@
     "invite": {
       "copied": "Invitation link copied",
       "createFailed": "Failed to create invitation",
+      "errors": {
+        "alreadyMember": "This email is already a member of this Space",
+        "alreadyPending": "An invitation is already pending for this email. Generate a new link or revoke the existing invitation",
+        "invalid": "This invitation is no longer valid. Refresh the list and try again",
+        "invalidInput": "The invitation details are invalid. Check the email addresses and selected role, then try again",
+        "personalSpaceOnly": "Personal Spaces only allow the owner. Create a business Space to invite members",
+        "permissionDenied": "You do not have permission to manage members of this Space",
+        "rateLimited": "Too many attempts. Wait a moment and try again",
+        "sessionExpired": "Your session has expired. Sign in again and try again"
+      },
       "title": "Invite members to {{space}}",
       "description": "Enter one or more email addresses. Separate them with commas, semicolons, or spaces.",
       "sending": "Sending…",
@@ -7181,7 +7213,10 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Send dashboard events over HTTP. Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
+    "supplementalHttp": "Enable dashboard statistics",
+    "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
+    "httpNoteLabel": "Note:",
+    "httpNote": "This setting applies to all apps in this Pilot instance. Events may include file paths.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
@@ -7192,15 +7227,13 @@
     "partiallyConnected": "Partially connected",
     "variantAlreadyRegistered": "This integration is already connected. Use the existing project configuration.",
     "variantPending": "This integration already has a project. Use its configuration and wait for the first trace.",
-    "client": { "desktop": "Desktop app", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "agentCheckHelp": "Make sure {{name}} is installed on this machine and can start a new task.",
     "appOrCliCheckHelp": "Make sure the {{name}} app is installed, or run the command below in a terminal and confirm it prints a version number. Then check that you can start a new task with {{name}}.",
-    "qoderDesktopCheckHelp": "Open Qoder.app on macOS and make sure you can start a new task.",
     "qoderIdeCheckHelp": "Open Qoder IDE and make sure you can start a new chat in the IDE.",
     "jetbrainsCheckHelp": "Open your JetBrains IDE and make sure you can start a new chat in the Qoder plugin.",
     "installSelection": {
-      "cursorCli": "Pilot detects and reports Cursor CLI as cursor-cli, but it shares the Cursor collection hook. Use agents.cursor for AI Vision setup.",
-      "qoder": "Qoder Desktop, Qoder IDE, and Qoder CLI share agents.qoder. Keep this configuration key even if the output uses qoder-app or qoder-cli.",
+      "cursorCli": "Cursor IDE and CLI share one project. The cursor and cursor-cli entries control message capture for each type of record.",
+      "qoder": "Desktop, IDE and CLI share agents.qoder. If you also use the IDE plugin on this machine, select its integration to include both message capture policies.",
       "qoderJetBrains": "The installer detects qoder-jetbrains and Pilot reports qoder-idea. AI Vision writes matching agents.qoder and agents.qoder-idea entries so content-capture settings also apply to JetBrains records.",
       "codeBuddy": "The Chinese and international editions share one hook and use codebuddy-ide for installation. Use the edition-specific configuration key shown on this page.",
       "wukong": "There is no Wukong installer option. Pilot discovers Wukong at runtime and collects through the bundled wukong-cli."
@@ -7268,11 +7301,6 @@
     "overview": "Install Pilot on the machine that runs {{name}}. Then configure the AI Vision project, start collection, and run a test task to check that its trace arrives.",
     "where": "Which system runs {{name}}?",
     "choose": "Choose an environment",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "Native Windows"
-    },
     "freshInstall": "This is a fresh Pilot install. No existing Pilot instance collects from this environment, and the existing collector for this app is off.",
     "leaveExisting": "If Pilot is already installed or you are not sure what it sends, leave its settings alone. Adding a destination can send other apps’ traces there too. Use the existing setup instead.",
     "installTitle": "1. Install without starting collection",
@@ -7287,6 +7315,8 @@
     "endpointError": "Couldn't load the deployment's public URL. Try again or ask your administrator to check the onboarding configuration.",
     "invalidConfig": "Check the SpaceKey and deployment URL. Sending credentials requires HTTPS, except on a local loopback address.",
     "copyConfig": "Copy complete configuration",
+    "cleartextHttpWarning": "This configuration sends the project credential and trace data over unencrypted HTTP. Even with dashboard events off, OTLP traces may include input and output content. Use it only on a trusted network.",
+    "noEligibleClient": "No Pilot client is available for these runtime environments. Select another environment or ask an administrator to update platform compatibility.",
     "loopbackHelp": "This is a local test address. Pilot must be able to reach it from the environment running the app. If you're using an SSH tunnel, keep it open during the test.",
     "configHelp": "The default is ~/.loongsuite-pilot/config.json. Limit access to yourself and adjust the command for custom paths.",
     "startTitle": "3. Start Pilot and check its status",

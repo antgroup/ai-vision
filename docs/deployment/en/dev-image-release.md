@@ -121,11 +121,22 @@ verify the release was not published. Then manually dispatch **Release images**
 on the same tag with `publish=true` and the explicit skip. Review the omission in
 the workflow summary and disclose it in the release notes.
 
-Formal releases and their previews package the ARM64 macOS CLI and Rust hooks
-on `macos-26`. Before uploading, the workflow checks ARM64 architecture and
-the declared deployment target: at most macOS 12.0 for the Go CLI and macOS 11.0
-for the Rust hooks. The Go CLI requires macOS 12 Monterey or later. Release-tier
-macOS ARM64 source checks also run on macOS 26, including the Native
+Formal releases and previews build the ARM64 macOS CLI and Rust hooks on
+`macos-26` by default. If capacity blocks packaging, manually dispatch
+**Release images** with `use_macos_15_arm64=true`. This selects `macos-15`
+for those two builds only. Automatic tag runs, Daily and Dev are unchanged.
+
+- For a branch preview, set `release_preview=true` and `publish=false`.
+- If a tag run stalls during qualification, stop it and confirm publication
+  has not started. Dispatch on the same tag with `publish=true`. The release
+  still requires independent approval. For an interrupted publication, follow
+  [the recovery procedure](#recover-a-formal-release-publication).
+
+On either runner the workflow checks the shipped binaries before upload.
+They must be ARM64 and declare a minimum macOS version no higher than 12.0
+for the Go CLI or 11.0 for all three Rust hooks. The Go CLI requires macOS 12
+Monterey or later. Runner selection is independent of `skip_macos_source_tests`.
+Release-tier macOS ARM64 source checks still use macOS 26, including the Native
 checks and the evidence consumed by Weaver. These source jobs share a
 `queue: max` group and request one hosted macOS ARM64 runner at a time. A failed packaged
 database smoke reports the last observed deployment phase and fixed error
@@ -204,6 +215,16 @@ native memory operation readback on the packaged data backend. The final `releas
 and `release-acceptance` artifacts contain the original distributed assets,
 the Personal Edition installers, manifests, archives, and verified receipts.
 Use the final acceptance for promotion and the versioned Release for downloads.
+
+For product version `0.8.1`, each native Linux job upgrades both v0.7.1 and
+v0.8.0 to the packaged candidate. Each path tests preflight refusals, recovery
+after migration failure, readiness timeout and installer interruption, and
+authenticated reads and writes after recovery, upgrade and recreation.
+The final job checks all four `personal-upgrades-<attempt>-<architecture>`
+receipts against the historical releases and candidate files. It records
+them under `personal_upgrades` in `candidate-acceptance.json`. Publication
+and retries recheck these receipts. See the
+[upgrade and recovery procedure](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance).
 
 ## Review and promote the frozen candidate
 

@@ -175,6 +175,7 @@ def snapshot_inputs(source, components):
                      "scripts/native_build.py", "scripts/build_native.sh", "pyproject.toml", "uv.lock",
                      "apps/core/data/models-dev-api.zip", "apps/core/data/models-dev-LICENSE",
                      "apps/core/data/models-dev-NOTICE.txt",
+                     "apps/core/services/agent-platform-support.json",
                      "apps/core/trace_query/langfuse/native_v1_contract.json",
                      "apps/core/fixtures/onboarding_demo.otlp"))
         if (backend / "aivision_backend/build-info.json").is_file():

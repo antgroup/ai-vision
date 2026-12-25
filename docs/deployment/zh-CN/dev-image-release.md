@@ -113,9 +113,21 @@ Nemo Relay 场景）。SDK 到浏览器验收以及 OceanBase 和 seekdb 制品�
 并确认版本尚未发布；然后在同一标签手动运行 **Release images**，设置
 `publish=true` 并显式选择跳过。在工作流摘要中核对跳过项，并在发布说明中披露。
 
-正式发布及其预演使用 `macos-26` 打包 macOS ARM64 CLI 和 Rust hook。上传前，
-工作流核验实际交付二进制的 ARM64 架构，并检查部署目标：Go CLI 不高于 macOS 12.0，Rust hooks 不高于 macOS 11.0。Go CLI 需要 macOS 12 Monterey 或更高版本。正式发布的 macOS ARM64 源码检查
-也在 macOS 26 上运行，其中包括 Native 检查及 Weaver 使用的证据。这些源码作业
+正式发布和预演默认在 `macos-26` 上打包 macOS ARM64 CLI 和 Rust hook。
+如果打包任务因容量不足无法启动，可手动运行 **Release images** 并设置
+`use_macos_15_arm64=true`。只有这两项构建会改用 `macos-15`。
+自动标签构建、Daily 和 Dev 保持不变。
+
+- 分支预演时，设置 `release_preview=true` 和 `publish=false`。
+- 如果标签构建阻塞在验收阶段，先停止该任务，确认尚未开始发布，再在同一标签上
+  设置 `publish=true` 手动运行。发布仍需独立审批。若发布中途被打断，
+  请按[正式发布恢复流程](#恢复正式版或-rc-发布)处理。
+
+两种机器都要在上传前校验实际交付的二进制文件。架构必须为 ARM64，声明的最低
+macOS 版本对 Go CLI 不得高于 12.0，对三个 Rust hook 均不得高于 11.0。
+Go CLI 需要 macOS 12 Monterey 或更高版本。机器选择与 `skip_macos_source_tests`
+相互独立。正式发布的 macOS ARM64 源码检查仍在 macOS 26 上运行，
+其中包括 Native 检查及 Weaver 使用的证据。这些源码作业
 共用一个 `queue: max` 队列，每次只申请一台托管 macOS ARM64 runner。数据库制品 smoke 失败时，
 Actions 记录最后观测到的部署阶段和固定错误类别，原始日志留在 runner 内。
 
@@ -175,6 +187,13 @@ Claude 内部和进程端到端 p95 均低于 50 ms，以及 Claude PostToolUse 
 两种架构均使用包内数据后端验证原生记忆操作回读。
 最终的 `release-assets` 与 `release-acceptance` 保留分布式附件，加入个人版
 安装器、清单、压缩包和验收凭证。晋级使用最终凭证，安装下载使用固定版本 Release。
+
+当产品版本为 `0.8.1` 时，两个原生 Linux 架构的作业会分别从 v0.7.1 和 v0.8.0
+升级到候选包。每条路径都要验证预检能拦截异常，并验证迁移失败、就绪超时和安装器中断后的恢复。
+每次恢复、升级和重建容器后，都要用原凭据读取历史数据、写入并读回新数据。
+最终验收会用历史发布和候选包核对 `personal-upgrades-<attempt>-<architecture>` 中的四份回执，
+将结果写入 `candidate-acceptance.json` 的 `personal_upgrades` 字段。发布和重试时会重新核验。参阅
+[个人版原地升级和恢复步骤](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance)。
 
 ## 审阅并推进冻结候选
 

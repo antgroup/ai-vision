@@ -7,17 +7,26 @@ import { isUserSharedSpace } from "../src/components/diagnose/resourceScopes.ts"
 import { scopeFromTask } from "../src/components/diagnose/diagnosisScope.ts"
 import type {
   DiagnoserDTO,
+  DiagnosisRecordDTO,
+  DiagnosisRecordListItemDTO,
+  DiagnosisStatsTask,
   TaskDTO,
   TaskRecord,
 } from "../src/components/diagnose/types.ts"
 import type * as Adapters from "../src/components/diagnose/diagnoseAdapters.ts"
 
-const { toDiagnoser, toDiagnoserDetailSpec, toTaskRecord } = nativeUiHarness({
-  "./resourceScopes": { isUserSharedSpace },
-}).load<typeof Adapters>("components/diagnose/diagnoseAdapters.ts")
+const { toDiagnoser, toDiagnoserDetailSpec, toRecord, toTaskRecord } =
+  nativeUiHarness({
+    "./resourceScopes": { isUserSharedSpace },
+  }).load<typeof Adapters>("components/diagnose/diagnoseAdapters.ts")
 const { diagnosisRunLabels } = nativeUiHarness().load<
   typeof import("../src/components/diagnose/diagnosisRunLabels.ts")
 >("components/diagnose/diagnosisRunLabels.ts")
+
+const { builtinResultLabels, frozenDiagnoserName, localizedStatsTask } =
+  nativeUiHarness().load<
+    typeof import("../src/components/diagnose/diagnosisResultLabels.ts")
+  >("components/diagnose/diagnosisResultLabels.ts")
 
 function translator(language: string, translations?: Record<string, unknown>) {
   const i18n = createInstance()
@@ -58,7 +67,7 @@ function rule(executor: string, version = "3.0.0"): DiagnoserDTO {
   }
 }
 
-test("the four canonical Core presets share translated labels on the catalog and the saved Trace chooser", () => {
+test("the four canonical Core presets share labels across the catalog, Trace chooser and frozen results", () => {
   const definitions = [
     ["task_completion", "text_response", "Text Response Check"],
     ["task_completion", "executed_artifact", "Actual Delivery Check"],
@@ -66,7 +75,24 @@ test("the four canonical Core presets share translated labels on the catalog and
     ["answer_grounding", "provided_context", "Evidence Support Check"],
   ]
   const t = translator("en-US")
+  const zh = translator("zh-CN")
   for (const [builtin_key, canonical_variant, expectedName] of definitions) {
+    const name = zh(
+      `diagnose.diagnoser.core.variants.${builtin_key}.${canonical_variant}.name`
+    )
+    assert.equal(
+      frozenDiagnoserName(
+        {
+          name,
+          key: "general_llm",
+          version: "1.0.0",
+          builtin_key,
+          canonical_variant,
+        },
+        t
+      ),
+      expectedName
+    )
     const dto = {
       ...rule("general_llm", "1.0.0"),
       mode: "llm" as const,
@@ -98,6 +124,113 @@ test("the four canonical Core presets share translated labels on the catalog and
       diagnosisRunLabels({ ...option, is_specialist: true }, t).name,
       dto.name
     )
+  }
+})
+
+test("saved specialists and Trace options share localized names, descriptions and metric explanations", () => {
+  const examples = [
+    {
+      builtin_key: "structured_output_contract",
+      canonical_variant: "json_object_fields",
+      name: "结构化输出契约",
+      description:
+        "检查完整最终输出是否为 JSON 对象，以及要求的顶层字段是否存在并符合类型。",
+      en: "Structured output contract",
+      ja: "構造化出力の契約",
+    },
+    {
+      builtin_key: "required_tool_execution",
+      canonical_variant: "observed_tool_completion",
+      name: "必需工具执行",
+      description:
+        "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。",
+      en: "Required tool execution",
+      ja: "必須ツールの実行",
+    },
+  ]
+  for (const {
+    builtin_key,
+    canonical_variant,
+    name,
+    description,
+    en,
+    ja,
+  } of examples) {
+    const spec = {
+      builtin_key,
+      canonical_variant,
+      specialist_policy: { kind: `${builtin_key}_v1` },
+      metrics: [{ name: builtin_key, desc: description }],
+    }
+    const dto = { ...rule("specialist", "1.0.0"), name, description, spec }
+    for (const [locale, expected] of [
+      ["en-US", en],
+      ["ja-JP", ja],
+      ["zh-CN", name],
+    ]) {
+      const t = translator(locale)
+      const card = toDiagnoser(dto, [], t)
+      assert.equal(card.name, expected)
+      assert.equal(card.uuid, dto.uuid)
+      assert.equal(card.originalName, dto.name)
+      if (locale !== "zh-CN") assert.notEqual(card.description, description)
+      assert.deepEqual(
+        diagnosisRunLabels(
+          {
+            ...dto,
+            builtin_key,
+            canonical_variant,
+            is_specialist: true,
+            category: "outcome",
+            selectable: true,
+            unavailable_reason: null,
+            executor: null,
+          },
+          t
+        ),
+        { name: expected, description: card.description }
+      )
+      assert.deepEqual(toDiagnoserDetailSpec(dto, t).metrics, [
+        { name: builtin_key, desc: card.description },
+      ])
+      assert.equal(spec.metrics[0].desc, description)
+    }
+  }
+})
+
+test("saved specialist labels require a known identity and preserve independent edits", () => {
+  const t = translator("en-US")
+  const dto: DiagnoserDTO = {
+    ...rule("specialist_llm", "1.0.0"),
+    mode: "llm",
+    name: "回答相关性",
+    description:
+      "仅核对显式当前文本的相关性；历史、图片、完成与外部执行未在此项验证。",
+    spec: {
+      builtin_key: "answer_relevance",
+      canonical_variant: "explicit_current_text",
+      specialist_policy: { kind: "answer_relevance_v1" },
+      prompt: "原始提示词",
+      metrics: [{ name: "answer_relevance", desc: "团队说明" }],
+    },
+  }
+  const renamed = toDiagnoser({ ...dto, name: "团队抽查" }, [], t)
+  assert.equal(renamed.name, "团队抽查")
+  assert.notEqual(renamed.description, dto.description)
+  const edited = toDiagnoser({ ...dto, description: "本组说明" }, [], t)
+  assert.equal(edited.name, "Answer relevance")
+  assert.equal(edited.description, "本组说明")
+  assert.deepEqual(toDiagnoserDetailSpec(dto, t), dto.spec)
+  for (const input of [
+    { ...dto, type: "custom" as const },
+    { ...dto, version: "2.0.0" },
+    { ...dto, mode: "rule" as const },
+    { ...dto, spec: { ...dto.spec, specialist_policy: null } },
+    { ...dto, spec: { ...dto.spec, canonical_variant: "unknown" } },
+  ]) {
+    const card = toDiagnoser(input, [], t)
+    assert.equal(card.name, dto.name)
+    assert.equal(card.description, dto.description)
   }
 })
 
@@ -539,3 +672,195 @@ for (const language of ["zh-CN", "en-US"] as const) {
     assert.deepEqual(task, before)
   })
 }
+
+function resultItem(key: string, summary: string): DiagnosisRecordListItemDTO {
+  return {
+    uuid: "record",
+    job_uuid: "job",
+    task_uuid: "batch",
+    diagnoser_uuid: "check",
+    diagnoser_version: "3.0.0",
+    target_id: "trace",
+    target_type: "trace",
+    exp_ver_id: "",
+    owner_id: null,
+    reviewed_at: null,
+    diagnosed_at: null,
+    target_created_at: null,
+    review_status: "pending",
+    verdict: "bad",
+    summary,
+    definition_source: "task_snapshot",
+    definition: {
+      uuid: "check",
+      key,
+      name: names["zh-CN"][executors.indexOf(key)],
+      weight: 1,
+      version: "3.0.0",
+      revision: "1.6.0",
+    },
+  }
+}
+
+test("built-in names follow the UI language while searchable summaries stay verbatim", () => {
+  const cases = [
+    ["tool_success", "工具失败 2 次；详见成功、失败和未知计数"],
+    [
+      "stuck_loop",
+      "连续三次等价调用，未观察到实质结果变化；建议检查原始操作和进展",
+    ],
+    [
+      "sensitive_leakage",
+      "检测到凭据暴露线索：数据库连接凭据；请按渠道核对来源和访问范围",
+    ],
+    [
+      "high_risk_command",
+      "已执行风险操作：放宽文件权限；授权状态未知，请核对任务范围",
+    ],
+    ["total_latency", "运行耗时 11.0 秒，超过显式预算 10.0 秒"],
+    ["user_interruption", "用户中断事件已采集；事件不代表任务质量"],
+    ["test_execution", "最后一次确认或不确定修改后缺少验证；请运行相关检查"],
+    [
+      "rewrite_overlap",
+      "观察到 5 个重叠编辑配对；是否取得进展未知，请结合差异和验证检查",
+    ],
+  ]
+  for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+    const t = translator(language)
+    for (const [key, summary] of cases) {
+      const item = resultItem(key, summary)
+      const row = toRecord(item, [], t)
+      assert.equal(
+        row.diagnoserName,
+        t(`diagnose.diagnoser.builtinNamesV3.${key}`)
+      )
+      assert.equal(row.summary, summary)
+      const pass = {
+        ...item,
+        verdict: "good" as const,
+        summary: "全部诊断项通过",
+      }
+      assert.equal(toRecord(pass, [], t).summary, pass.summary)
+
+      const detail: DiagnosisRecordDTO = {
+        ...item,
+        definition_source: "record_snapshot",
+        trace_snapshot: {},
+        execution: { status: "succeeded", code: "", msg: "", evidence: {} },
+        metrics: [
+          {
+            name: metricNames[key],
+            verdict: "bad",
+            reason: summary,
+            evidence: {},
+          },
+        ],
+        reviewed_by: null,
+        feedback: null,
+      }
+      assert.deepEqual(builtinResultLabels(detail, t), {
+        name: row.diagnoserName,
+      })
+    }
+  }
+})
+
+test("copied, renamed or stale snapshots keep their original labels", () => {
+  const t = translator("en-US")
+  const item = resultItem(
+    "tool_success",
+    "工具失败 2 次；详见成功、失败和未知计数"
+  )
+  for (const override of [
+    { uuid: "other" },
+    { name: "Edited" },
+    { version: "v2" },
+    { revision: "1.7.0" },
+  ]) {
+    assert.equal(
+      builtinResultLabels(
+        { ...item, definition: { ...item.definition!, ...override } },
+        t
+      ),
+      null
+    )
+  }
+  assert.equal(
+    builtinResultLabels(
+      { ...item, definition_source: "legacy_current_definition" },
+      t
+    ),
+    null
+  )
+})
+
+test("a Core result keeps model text and a stats label only borrows the matching task snapshot", () => {
+  const t = translator("en-US")
+  const item = resultItem(
+    "general_llm",
+    "只核对文本要求；外部执行未在此项验证。模型原始判断"
+  )
+  const entry = {
+    uuid: "check",
+    key: "general_llm",
+    name: "文本回应检查",
+    version: "1.0.0",
+    weight: 1,
+    digest: "frozen",
+    revision: "1.6.0",
+  }
+  const definition = {
+    ...entry,
+    builtin_key: "task_completion",
+    canonical_variant: "text_response",
+  }
+  const record = { ...item, definition, diagnoser_version: entry.version }
+  assert.equal(toRecord(record, [], t).summary, item.summary)
+  assert.deepEqual(builtinResultLabels(record, t), {
+    name: "Text Response Check",
+  })
+  assert.equal(builtinResultLabels({ ...record, definition: entry }, t), null)
+  assert.equal(
+    builtinResultLabels(
+      { ...record, definition: { ...definition, name: "My check" } },
+      t
+    ),
+    null
+  )
+  const stats: DiagnosisStatsTask = {
+    task_uuid: "batch",
+    time: "2026-10-27",
+    target_type: "trace",
+    target_count: 1,
+    definition_source: "task_snapshot",
+    global: {
+      score: null,
+      categories: [
+        {
+          id: "outcome",
+          name: "Outcome",
+          score: null,
+          diagnosers: [{ ...entry, score: null, metrics: [] }],
+        },
+      ],
+    },
+  }
+  const task = {
+    uuid: "batch",
+    definition_source: "task_snapshot",
+    diagnoser_definitions: { check: definition },
+  } as const
+  const label = (input: Parameters<typeof localizedStatsTask>[1]) =>
+    localizedStatsTask(stats, input, t)?.global.categories[0].diagnosers[0].name
+  assert.equal(label(task), "Text Response Check")
+  assert.equal(label(undefined), entry.name)
+  assert.equal(label({ ...task, uuid: "earlier" }), entry.name)
+  assert.equal(
+    label({
+      ...task,
+      diagnoser_definitions: { check: { ...definition, digest: "other" } },
+    }),
+    entry.name
+  )
+  assert.equal(stats.global.categories[0].diagnosers[0].name, entry.name)
+})

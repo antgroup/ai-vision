@@ -5,6 +5,7 @@ import io
 import json
 import re
 import tarfile
+from pathlib import Path
 
 import requests
 
@@ -26,6 +27,147 @@ DEFINITION_PATH = re.compile(r"(?:loongsuite-pilot/)?agents\.d/([a-z0-9-]+)\.jso
 PLATFORMS = {"darwin": "macos", "linux": "linux", "win32": "windows"}
 # These installer identities share another Agent's configuration gate.
 SHARED_CONFIG_IDS = {"cursor-cli", "qoder-jetbrains"}
+SHARED_CLIENT_PROJECTS = {"cursor-cli": "cursor", "qoder-jetbrains": "qoder"}
+SUPPORT_CODE = "loongsuite-pilot-support"
+SUPPORT_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/main/docs/agent-platform-support.json"
+MIN_SUPPORT_RATIO = 0.5
+
+
+def validate_support(rows):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Expected a nonempty Pilot support matrix")
+    clients = set()
+    result = []
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) and row[key].strip() for key in ("client", "id")
+        ):
+            raise ValueError("Invalid Pilot client")
+        if row["client"] in clients or any(
+            row.get(key) not in ("supported", "unsupported", "unverified") for key in PLATFORMS
+        ):
+            raise ValueError("Duplicate client or invalid Pilot platform status")
+        clients.add(row["client"])
+        result.append({key: row[key] for key in ("client", "id", *PLATFORMS)})
+    return result
+
+
+def refresh_support():
+    with requests.get(SUPPORT_URL, timeout=(5, 15), stream=True) as response:
+        response.raise_for_status()
+        payload = bytearray()
+        for chunk in response.iter_content(16384):
+            payload.extend(chunk)
+            if len(payload) > 512 * 1024:
+                raise ValueError("Pilot support matrix too large")
+    rows = validate_support(json.loads(payload))
+    baseline = platform_support()["rows"]
+    if baseline and len(rows) < len(baseline) * MIN_SUPPORT_RATIO:
+        raise ValueError(
+            f"Pilot support matrix shrank from {len(baseline)} to {len(rows)} clients"
+        )
+    previous, _ = stored_support()
+    if isinstance(previous, list):
+        rows = retain_support_rows(rows, previous)
+    PlatformConfig.objects.update_or_create(
+        platform_code=SUPPORT_CODE,
+        defaults={"platform_name": "LoongSuite Pilot platform support", "config": {"rows": rows}},
+    )
+
+
+def bundled_support():
+    snapshot = Path(__file__).with_name("agent-platform-support.json")
+    return validate_support(json.loads(snapshot.read_bytes()))
+
+
+def snapshot_support():
+    """Regenerate the offline snapshot from the last validated matrix."""
+    rows, _ = stored_support()
+    snapshot = Path(__file__).with_name("agent-platform-support.json")
+    snapshot.write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n")
+    return len(rows)
+
+
+def install_platforms(rows):
+    result = {}
+    for row in rows:
+        agent_id = row["id"]
+        if agent_id == "codebuddy-ide" and row["client"] == "CodeBuddy IDE (International)":
+            agent_id = "codebuddy-ide-intl"
+        agent_id = SHARED_CLIENT_PROJECTS.get(agent_id, agent_id)
+        supported = {name for key, name in PLATFORMS.items() if row[key] == "supported"}
+        result.setdefault(agent_id, set()).update(supported)
+    return {
+        agent_id: [name for name in PLATFORMS.values() if name in supported]
+        for agent_id, supported in result.items()
+    }
+
+
+def retain_support_rows(rows, fallback):
+    known = {row["client"] for row in rows}
+    result = list(rows)
+    validated = []
+    for candidate in fallback:
+        if not isinstance(candidate, dict):
+            continue
+        try:
+            row = validate_support([candidate])[0]
+        except ValueError:
+            continue
+        validated.append(row)
+    new_counts = {}
+    for row in rows:
+        new_counts[row["id"]] = new_counts.get(row["id"], 0) + 1
+    fallback_counts = {}
+    for row in validated:
+        fallback_counts[row["id"]] = fallback_counts.get(row["id"], 0) + 1
+    for row in validated:
+        client = row["client"]
+        if client in known:
+            continue
+        if new_counts.get(row["id"], 0) >= fallback_counts[row["id"]]:
+            continue
+        result.append(row)
+        known.add(client)
+    return result
+
+
+def stored_support():
+    state = PlatformConfig.objects.filter(platform_code=SUPPORT_CODE).first()
+    if state and (state.config or {}).get("rows"):
+        rows = state.config["rows"]
+        if isinstance(rows, list):
+            rows = retain_support_rows(rows, bundled_support())
+        return rows, state.gmt_modified.isoformat()
+    return bundled_support(), None
+
+
+def apply_release_support(rows, definitions):
+    if not isinstance(definitions, dict):
+        return [dict(row) for row in rows]
+    result = []
+    for row in rows:
+        restricted = dict(row)
+        definition = definitions.get(row["id"])
+        release_platforms = (
+            definition.get("platforms") if isinstance(definition, dict) else None
+        )
+        if isinstance(release_platforms, list):
+            allowed = set(release_platforms)
+            for key, platform in PLATFORMS.items():
+                if restricted[key] == "supported" and platform not in allowed:
+                    restricted[key] = "unsupported"
+        result.append(restricted)
+    return result
+
+
+def platform_support():
+    rows, updated_at = stored_support()
+    definitions = catalog_state().get("definitions", {})
+    return {
+        "rows": apply_release_support(rows, definitions),
+        "updated_at": updated_at,
+    }
 
 
 def catalog_state():
@@ -153,7 +295,7 @@ def normalize_definition(agent_id, definition):
     return result
 
 
-def catalog_with_release(bundled, definitions):
+def catalog_with_release(bundled, definitions, *, apply_release_platforms=True):
     """Overlay package metadata on stable AI Vision identities, then append new Agents."""
     catalog = []
     used_ids = {"kimi", "kimi-cli", *SHARED_CONFIG_IDS}
@@ -164,9 +306,22 @@ def catalog_with_release(bundled, definitions):
             used_ids.add(agent_id)
             if definition := definitions.get(agent_id):
                 pilot = {**pilot}
-                for field in ("platforms", "cli_command"):
-                    if definition.get(field):
-                        pilot[field] = definition[field]
+                if (
+                    definition.get("platforms") is not None
+                    and (
+                        apply_release_platforms
+                        or not isinstance(pilot.get("platforms"), list)
+                    )
+                ):
+                    declared = definition["platforms"]
+                    existing = pilot.get("platforms")
+                    pilot["platforms"] = (
+                        [platform for platform in existing if platform in declared]
+                        if isinstance(existing, list)
+                        else list(declared)
+                    )
+                if definition.get("cli_command"):
+                    pilot["cli_command"] = definition["cli_command"]
                 plugin = {**plugin, "pilot": pilot}
         catalog.append(plugin)
 

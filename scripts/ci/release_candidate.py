@@ -12,7 +12,7 @@ import windows_release_cli
 
 from product_registry import IMAGE_ROLES, require_product_repository
 from release_assets import PERSONAL_ARCHITECTURES, file_sha256, release_asset_names
-from release_personal import expected_receipts
+from release_personal import expected_receipts, expected_upgrade_receipts, read_upgrade_receipts
 from release_publish import api, validate_bundle
 
 BACKENDS = ("oceanbase", "seekdb")
@@ -71,7 +71,8 @@ def sanitize_smoke(summary, directory, backend):
     return smoke_identity(directory, backend)
 
 
-def freeze(directory, receipts, *, repository, source_sha, build_id, base_only=False, personal=None, windows_cli=None):
+def freeze(directory, receipts, *, repository, source_sha, build_id, base_only=False,
+           personal=None, personal_upgrades=None, windows_cli=None):
     plan, _ = validate_bundle(directory, source_sha, build_id, repository=repository, base_only=base_only)
     expected_smokes = {backend: smoke_identity(directory, backend) for backend in BACKENDS}
     if receipts != expected_smokes:
@@ -93,6 +94,13 @@ def freeze(directory, receipts, *, repository, source_sha, build_id, base_only=F
         acceptance["personal_edition"] = expected
     elif personal is not None:
         raise ValueError("unexpected Personal Edition receipts")
+    if "personal_edition" in acceptance and plan["product_version"] == "0.8.1":
+        upgrades = expected_upgrade_receipts(acceptance["personal_edition"])
+        if json.dumps(personal_upgrades, sort_keys=True) != json.dumps(upgrades, sort_keys=True):
+            raise ValueError("qualification requires all four exact Personal Edition upgrade receipts")
+        acceptance["personal_upgrades"] = upgrades
+    elif personal_upgrades is not None:
+        raise ValueError("unexpected Personal Edition upgrade receipts")
     if windows_release_cli.included(manifest):
         expected_windows = windows_release_cli.receipt_identity(
             directory / windows_release_cli.ASSET, source_sha=source_sha,
@@ -110,6 +118,7 @@ def verify_frozen(directory, acceptance, *, repository, source_sha, build_id, ba
     if not isinstance(acceptance, dict) or acceptance != freeze(
         directory, acceptance.get("smokes"), repository=repository, source_sha=source_sha,
         build_id=build_id, base_only=base_only, personal=acceptance.get("personal_edition"),
+        personal_upgrades=acceptance.get("personal_upgrades"),
         windows_cli=acceptance.get("windows_cli"),
     ):
         raise ValueError("acceptance differs from frozen source, attempt or asset bytes")
@@ -281,14 +290,15 @@ def main():
         value = sanitize_smoke(json.loads(args.summary.read_text()), args.directory, args.backend)
     elif args.command == "freeze":
         receipts = {backend: json.loads((args.receipts / f"smoke-{backend}.json").read_text()) for backend in BACKENDS}
-        personal = None
+        personal = personal_upgrades = None
         if args.personal_receipts:
             personal = {arch: json.loads((args.personal_receipts / f"personal-{arch}.json").read_text())
                         for arch in PERSONAL_ARCHITECTURES}
+            personal_upgrades = read_upgrade_receipts(args.personal_receipts / "upgrades")
         windows_path = args.receipts / windows_release_cli.RECEIPT
         windows_cli = json.loads(windows_path.read_text()) if windows_path.is_file() else None
         value = freeze(args.directory, receipts, base_only=args.base_only, personal=personal,
-                       windows_cli=windows_cli,
+                       personal_upgrades=personal_upgrades, windows_cli=windows_cli,
                        repository=os.environ["GITHUB_REPOSITORY"],
                        source_sha=os.environ["GITHUB_SHA"],
                        build_id=f"{os.environ['GITHUB_RUN_ID']}.{os.environ['GITHUB_RUN_ATTEMPT']}")

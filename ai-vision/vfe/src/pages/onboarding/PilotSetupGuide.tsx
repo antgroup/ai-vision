@@ -15,6 +15,7 @@ import {
   pilotConfigOrigin,
   pilotConfiguration,
   pilotInstallCommands,
+  pilotUsesCleartextHttp,
   type PilotEnvironment,
   type PilotGuidePlatform,
 } from "./pilotSetup"
@@ -22,10 +23,11 @@ import {
   useOnboardingCopy,
   useOnboardingPublicUrl,
   useOnboardingTraceVerification,
+  usePilotSupport,
   useProjectOnboardingCredential,
 } from "./useOnboarding"
 
-type ClientCheck = "desktop" | "ide" | "cli" | "jetbrains"
+import { clientOptions } from "./pilotClients"
 const agentCliCommands: Partial<Record<string, string>> = {
   AntigravityCLI: "agy",
   Cursor: "cursor-agent",
@@ -90,6 +92,7 @@ function PilotCommand({
 function PilotConfiguration({
   platform,
   appId,
+  clientId,
   projectUuid,
   isPendingProject,
   readOnly,
@@ -97,17 +100,21 @@ function PilotConfiguration({
 }: {
   platform: PilotGuidePlatform
   appId: string
+  clientId?: string
   projectUuid: string
   isPendingProject?: boolean
   readOnly?: boolean
   showCaptureOption: boolean
 }) {
   const { t } = useTranslation()
-  const [captureMessageContent, setCaptureMessageContent] = useState(false)
+  const [source, setSource] = useState("")
+  const [captureOverride, setCaptureOverride] = useState<boolean>()
   const [captureEdited, setCaptureEdited] = useState(false)
-  const [supplementalHttp, setSupplementalHttp] = useState(false)
+  const [httpOverride, setHttpOverride] = useState<boolean>()
   const deploymentUrl = useOnboardingPublicUrl()
-  const allowSameOriginHttp = import.meta.env.DEV
+  const allowSameOriginHttp =
+    import.meta.env.DEV ||
+    import.meta.env.VITE_PILOT_HTTP_ORIGIN === window.location.origin
   const configOrigin =
     deploymentUrl.data &&
     pilotConfigOrigin(
@@ -125,11 +132,23 @@ function PilotConfiguration({
   const revealedKey = credential.key
   const [manualKey, setManualKey] = useState("")
   const projectKey = revealedKey ?? manualKey.trim()
+  const configurationAgentId =
+    appId === "qoder" && clientId === "qoder-jetbrains" ? "qoder-idea" : appId
+  const selectedPolicyId =
+    appId === "cursor" && clientId === "cursor-cli"
+      ? "cursor-cli"
+      : configurationAgentId
+  const imported = pilotSwitches(source, selectedPolicyId)
+  const captureMessageContent = captureOverride ?? imported.capture
+  const supplementalHttp = httpOverride ?? imported.http
+  const cleartextHttp = Boolean(
+    configOrigin && pilotUsesCleartextHttp(configOrigin)
+  )
   const previewOrigin = "https://example.invalid"
   const previewKey = "<PROJECT_KEY>"
   const { copy, copiedLabel, copyErrorLabel } = useOnboardingCopy()
   const configOptions = {
-    agentId: appId,
+    agentId: configurationAgentId,
     projectUuid,
     allowHttp: allowSameOriginHttp,
     captureMessageContent: showCaptureOption && captureMessageContent,
@@ -193,8 +212,8 @@ function PilotConfiguration({
             className="mt-1 size-4 shrink-0"
             checked={captureMessageContent}
             onChange={(event) => {
+              setCaptureOverride(event.target.checked)
               setCaptureEdited(true)
-              setCaptureMessageContent(event.target.checked)
             }}
           />
           <span>
@@ -212,9 +231,20 @@ function PilotConfiguration({
           type="checkbox"
           className="mt-1 size-4 shrink-0"
           checked={supplementalHttp}
-          onChange={(event) => setSupplementalHttp(event.target.checked)}
+          onChange={(event) => setHttpOverride(event.target.checked)}
         />
-        <span>{t("pilotOnboarding.supplementalHttp")}</span>
+        <span>
+          <span className="block font-medium">
+            {t("pilotOnboarding.supplementalHttp")}
+          </span>
+          <span className="block text-muted-foreground">
+            {t("pilotOnboarding.supplementalHttpHelp")}
+          </span>
+          <span className="mt-1 block text-muted-foreground">
+            <strong>{t("pilotOnboarding.httpNoteLabel")}</strong>{" "}
+            {t("pilotOnboarding.httpNote")}
+          </span>
+        </span>
       </label>
       {viewExistingCredential && (
         <div className="space-y-2">
@@ -224,18 +254,22 @@ function PilotConfiguration({
           {credentialFeedback}
         </div>
       )}
+      {cleartextHttp && (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+        >
+          {t("pilotOnboarding.cleartextHttpWarning")}
+        </p>
+      )}
       <PilotLocalMerge
         config={config}
         platform={platform}
         appId={appId}
+        selectedClient={selectedPolicyId}
         http={supplementalHttp}
-        captureEdited={captureEdited}
-        onSourceChange={(text) => {
-          setCaptureEdited(false)
-          const switches = pilotSwitches(text, appId)
-          setCaptureMessageContent(switches.capture)
-          setSupplementalHttp(switches.http)
-        }}
+        captureEdited={captureEdited || !showCaptureOption}
+        onSourceChange={setSource}
       >
         {(output, hasInput) => (
           <div className="space-y-2">
@@ -323,6 +357,7 @@ function PilotConfiguration({
 function PilotPreview({
   product,
   appId,
+  clientId,
   projectUuid,
   preparing,
   canManage,
@@ -335,6 +370,7 @@ function PilotPreview({
 }: {
   product: string
   appId: string
+  clientId?: string
   projectUuid?: string
   preparing: boolean
   canManage: boolean
@@ -383,6 +419,7 @@ function PilotPreview({
               platform={codexPlatform}
               key={`${appId}:${projectUuid}`}
               appId={appId}
+              clientId={clientId}
               projectUuid={projectUuid}
               isPendingProject={isPendingProject}
               readOnly={readOnly}
@@ -521,12 +558,36 @@ export function InlinePilotSetupGuide({
   host?: string
   pilotCliCommand?: string
   supportedPlatforms: readonly PilotEnvironment[]
-  variants?: { product: string; label: string }[]
+  variants?: {
+    product: string
+    label: string
+    appId?: string
+    platforms?: readonly string[]
+  }[]
   onVariantChange: (product: string) => void
 }) {
   const { t } = useTranslation()
   const platformLabelId = useId()
-  const [selectedClient, setSelectedClient] = useState<ClientCheck>()
+  const [selectedClient, setSelectedClient] = useState<string>()
+  const { data: clients = [] } = usePilotSupport()
+  const optionVariants = variants ?? [
+    {
+      product: props.product,
+      label: agentName,
+      appId: props.appId,
+      platforms: supportedPlatforms,
+    },
+  ]
+  const options = clientOptions(
+    clients,
+    optionVariants,
+    platform || "unix",
+    supportedPlatforms
+  )
+  const choices = options.filter((option) => option.product === props.product)
+  const activeClient =
+    choices.find((option) => option.label === selectedClient) ?? choices[0]
+  const checkedAgentName = activeClient?.label ?? agentName
   const codex = props.product === "Codex"
   const mac = supportedPlatforms.includes("macos")
   const linux = supportedPlatforms.includes("linux")
@@ -579,77 +640,34 @@ export function InlinePilotSetupGuide({
               codex
                 ? "pilotOnboarding.codex.platformHelp"
                 : "pilotOnboarding.inline.platformHelp",
-              { name: agentName }
+              { name: checkedAgentName }
             )}
           </p>
         </div>
         {platformOptions.map((value) => {
           const windows = value === "windows"
           const shellPlatform = windows ? "windows" : "unix"
-          const qoderClients: ClientCheck[] = []
-          if (!windows && value !== "linux" && mac) qoderClients.push("desktop")
-          qoderClients.push("ide", "cli")
-          if (!windows) qoderClients.push("jetbrains")
-          const clientChecks: ClientCheck[] = []
-          if (props.product === "Qoder") {
-            clientChecks.push(...qoderClients)
-          } else if (props.product === "Cursor") {
-            clientChecks.push("desktop")
-            if (!windows) clientChecks.push("cli")
-          } else if (props.product === "Antigravity") {
-            clientChecks.push("desktop")
-          } else if (
-            !sharedClientCommand &&
-            (cli || props.product === "TraeAgent")
-          ) {
-            clientChecks.push("cli")
-          }
-          const client =
-            selectedClient && clientChecks.includes(selectedClient)
-              ? selectedClient
-              : clientChecks[0]
-          const cursorClientName = (kind: ClientCheck | undefined) =>
-            kind === "cli" ? "Cursor CLI" : "Cursor"
-          const checkedAgentName =
-            props.product === "Cursor"
-              ? cursorClientName(client)
-              : props.product === "GrokBuild"
-                ? "Grok Build CLI"
-                : agentName
-          const clientOption = (product: string, kind: ClientCheck) => ({
-            product,
-            kind,
-            label:
-              product === "Cursor"
-                ? cursorClientName(kind)
-                : product === "Qoder" && kind === "desktop"
-                  ? "Qoder"
-                  : t(`pilotOnboarding.client.${kind}`),
-          })
-          const options: {
-            product: string
-            kind?: ClientCheck
-            label: string
-          }[] = variants
-            ? variants.flatMap(({ product, label }) =>
-                product === "Qoder"
-                  ? qoderClients.map((kind) => clientOption(product, kind))
-                  : [{ product, label }]
-              )
-            : clientChecks.map((kind) => clientOption(props.product, kind))
+          const client = checkedAgentName.endsWith("JetBrains")
+            ? "jetbrains"
+            : /\bCLI\b/.test(checkedAgentName)
+              ? "cli"
+              : /\bIDE\b/.test(checkedAgentName)
+                ? "ide"
+                : /\b(Desktop|App)$/.test(checkedAgentName)
+                  ? "desktop"
+                  : cli && !sharedClientCommand
+                    ? "cli"
+                    : undefined
           let checkHelpKey = "pilotOnboarding.agentCheckHelp"
           if (client === "desktop") {
-            checkHelpKey =
-              props.product === "Qoder"
-                ? "pilotOnboarding.qoderDesktopCheckHelp"
-                : "pilotOnboarding.codex.desktopCheckHelp"
-          } else if (client === "ide") {
+            checkHelpKey = "pilotOnboarding.codex.desktopCheckHelp"
+          } else if (client === "ide" && props.product === "Qoder") {
             checkHelpKey = "pilotOnboarding.qoderIdeCheckHelp"
           } else if (client === "jetbrains") {
             checkHelpKey = "pilotOnboarding.jetbrainsCheckHelp"
           } else if (client === "cli" && cliCheck) {
             checkHelpKey = "pilotOnboarding.codex.cliCheckHelp"
-          } else if (sharedClientCommand) {
+          } else if (sharedClientCommand && !client) {
             checkHelpKey = "pilotOnboarding.appOrCliCheckHelp"
           }
           let installResultKey = "pilotOnboarding.inline.installResult"
@@ -665,7 +683,7 @@ export function InlinePilotSetupGuide({
               client === "jetbrains"
                 ? "pilotOnboarding.installSelection.qoderJetBrains"
                 : "pilotOnboarding.installSelection.qoder"
-          } else if (props.product === "Cursor" && client === "cli") {
+          } else if (props.product === "Cursor") {
             installResultKey = "pilotOnboarding.installSelection.cursorCli"
           }
           const InstallSteps = props.readOnly ? "details" : "div"
@@ -711,9 +729,9 @@ export function InlinePilotSetupGuide({
                       )}
                       className="flex flex-wrap gap-2"
                     >
-                      {options.map(({ product, kind, label }) => (
+                      {options.map(({ product, label }) => (
                         <Button
-                          key={kind ? `${product}:${kind}` : product}
+                          key={`${product}:${label}`}
                           type="button"
                           size="sm"
                           variant="outline"
@@ -721,10 +739,10 @@ export function InlinePilotSetupGuide({
                           className="aria-pressed:border-primary aria-pressed:bg-accent"
                           aria-pressed={
                             props.product === product &&
-                            (!kind || client === kind)
+                            checkedAgentName === label
                           }
                           onClick={() => {
-                            if (kind) setSelectedClient(kind)
+                            setSelectedClient(label)
                             if (variants) onVariantChange(product)
                           }}
                         >
@@ -736,9 +754,10 @@ export function InlinePilotSetupGuide({
                   <p className="text-sm text-muted-foreground">
                     {t(checkHelpKey, { name: checkedAgentName })}
                   </p>
-                  {(client === "cli" || sharedClientCommand) && cliCheck && (
-                    <PilotCommand command={cliCheck[shellPlatform]} compact />
-                  )}
+                  {(client === "cli" || (!client && sharedClientCommand)) &&
+                    cliCheck && (
+                      <PilotCommand command={cliCheck[shellPlatform]} compact />
+                    )}
                 </section>
                 <section className="space-y-2">
                   <h4 className="font-medium">
@@ -746,7 +765,7 @@ export function InlinePilotSetupGuide({
                   </h4>
                   <p className="text-muted-foreground">
                     {t(`pilotOnboarding.inline.installHelp.${shellPlatform}`, {
-                      name: agentName,
+                      name: checkedAgentName,
                     })}
                   </p>
                   <PilotCommand
@@ -755,7 +774,7 @@ export function InlinePilotSetupGuide({
                   />
                   <p className="text-muted-foreground">
                     {t(installResultKey, {
-                      name: agentName,
+                      name: checkedAgentName,
                     })}
                   </p>
                 </section>
@@ -772,7 +791,11 @@ export function InlinePilotSetupGuide({
                   />
                 </section>
               </InstallSteps>
-              <PilotPreview {...props} codexPlatform={value} />
+              <PilotPreview
+                {...props}
+                clientId={activeClient?.clientId}
+                codexPlatform={value}
+              />
               {!codex && (
                 <p className="text-xs text-muted-foreground">
                   {t("pilotOnboarding.preview")}

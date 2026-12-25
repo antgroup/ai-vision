@@ -272,6 +272,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./rootCompletion.ts": "components/traces-otel/rootCompletion.ts",
     "./spanStatus": "components/traces-otel/spanStatus.ts",
     "./spanStatus.ts": "components/traces-otel/spanStatus.ts",
+    "@/components/traces-otel/spanStatus": "components/traces-otel/spanStatus.ts",
     "./toolSpanPresentation": "components/traces-otel/toolSpanPresentation.ts",
     "./toolSpanPresentation.ts":
       "components/traces-otel/toolSpanPresentation.ts",
@@ -302,6 +303,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./SpecialistTrialEvidence":
       "components/diagnose/diagnoser/SpecialistTrialEvidence.tsx",
     "../specialistPolicy": "components/diagnose/specialistPolicy.ts",
+    "./specialistPolicy": "components/diagnose/specialistPolicy.ts",
+    "./specialistLabels": "components/diagnose/specialistLabels.ts",
+    "../specialistLabels": "components/diagnose/specialistLabels.ts",
     "./trialResult": "components/diagnose/diagnoser/trialResult.ts",
     "./utils": "components/traces-otel/shared/utils.ts",
     "./JsonDetailWidgets":
@@ -398,6 +402,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./shared/shareExpiration": "components/traces/shared/shareExpiration.ts",
     "@/lib/formatters": "lib/formatters.ts",
     "./builtinDiagnoserPolicy": "components/diagnose/builtinDiagnoserPolicy.ts",
+    "./diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
+    "../diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
   }
   const shells = new Set([

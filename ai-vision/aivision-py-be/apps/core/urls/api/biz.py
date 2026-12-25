@@ -41,6 +41,7 @@ from apps.core.views import (
     TokenDistributionView,
     TopAgentsView,
 )
+from apps.core.views.agent import PilotSupportView
 from apps.core.views.agent_installation import AgentInstallationTokenView
 from apps.core.views.ingest_tokens import (
     SpaceIngestGateView,
@@ -195,6 +196,7 @@ urlpatterns = [
         name="space_member_role_update",
     ),
     path("v1/agent-types", AgentTypeListView.as_view(), name="agent_type_list"),
+    path("v1/pilot-support", PilotSupportView.as_view(), name="pilot_support"),
     path("v1/agents", AgentListView.as_view(), name="agent_list"),
     path("v1/apikeys", ApiKeyListView.as_view(), name="apikey_list"),
     path(

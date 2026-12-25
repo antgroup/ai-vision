@@ -36,7 +36,7 @@ INSTALLER_SPEC.loader.exec_module(installer)
 
 class InstallerTelemetryEnvironmentTests(unittest.TestCase):
     def test_docker_run_forwards_only_configured_telemetry_settings(self):
-        args = SimpleNamespace(name="candidate", web_port=5174, otlp_port=4318, timeout=1)
+        args = SimpleNamespace(name="candidate", web_port=5174, otlp_port=4318, timeout=1, upgrade=False)
         manifest = {"platform": "linux/arm64", "release_tag": TAG, "base_release": TAG}
         healthy = json.dumps({"Running": True, "Health": {"Status": "healthy"}})
         with patch.dict(os.environ, {
@@ -48,7 +48,7 @@ class InstallerTelemetryEnvironmentTests(unittest.TestCase):
         }, clear=True), patch.object(installer, "prepare_resource"), \
              patch.object(installer, "output", side_effect=["container-id", healthy]) as docker, \
              redirect_stdout(StringIO()):
-            installer.install(args, manifest, None, ({}, {}), image="sha256:fixture")
+            installer.install(args, manifest, None, ({}, {}, "candidate-data"), image="sha256:fixture")
 
         command = docker.call_args_list[0].args
         self.assertEqual(command[-9:], (

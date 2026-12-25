@@ -296,6 +296,7 @@ export interface Diagnoser {
   uuid: string
   spaceUuid: string
   name: string
+  originalName?: string
   description: string
   type: DiagnoserType
   engine: DiagnoserEngine

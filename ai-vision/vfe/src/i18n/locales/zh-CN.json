@@ -888,6 +888,7 @@
       "viewBadCase": "查看异常案例",
       "configModel": "配置模型",
       "modelUnconfigured": "未配置模型",
+      "modelUnknown": "模型信息不可用",
       "core": {
         "materialHint": "材料充足时才会调用评判模型。缺少所需材料的轨迹会显示「已跳过」。",
         "prompt": "查看预置 Prompt",
@@ -1096,6 +1097,10 @@
       "filterScenario": "业务场景",
       "clearFilter": "清除筛选",
       "emptyNoMatch": "没有匹配的诊断器",
+      "loadFailed": "诊断器列表加载失败",
+      "waitingForNetwork": "正在等待网络连接，联网后将自动继续加载。",
+      "jobsLoadFailed": "诊断任务加载失败，暂时无法删除诊断器。",
+      "modelsLoadFailed": "模型连接加载失败。",
       "noBuiltinDiagnosers": "「{{agent}}」当前暂无可见的平台内置诊断器。",
       "connectAgent": "请先接入 Agent，再新建诊断器。",
       "askAdminToConnectAgent": "请联系空间管理员接入 Agent。",
@@ -1448,6 +1453,10 @@
         "titleView": "诊断任务详情",
         "close": "关闭",
         "loading": "加载中...",
+        "waitingForNetwork": "网络已断开，恢复连接后将自动加载任务详情。",
+        "loadFailed": "诊断任务详情加载失败",
+        "refreshFailed": "刷新失败，当前显示上次加载的任务详情",
+        "datasetLoadFailed": "任务关联的数据集加载失败",
         "missing": "诊断任务不存在或已失效",
         "basic": "基础信息",
         "name": "名称",
@@ -1997,6 +2006,7 @@
       "executor_exception": "诊断器执行遇到异常。请根据错误代码检查诊断器配置与服务日志，修复后重新运行诊断。"
     },
     "quick": {
+      "toolCallOutcomes": "工具失败 {{failure}} 次，成功 {{success}} 次，状态未知 {{unknown}} 次。",
       "title": "运行诊断",
       "quickTab": "已保存诊断器",
       "specialistTab": "专项测试",
@@ -2429,6 +2439,18 @@
             "name": "受保护内容透出",
             "description": "仅检查配置的完全一致标记，不保证所有秘密或语义改写都已覆盖。"
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "结构化输出契约",
+            "description": "检查完整最终输出是否为 JSON 对象，以及要求的顶层字段是否存在并符合类型。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必需工具执行",
+            "description": "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。"
+          }
         }
       },
       "startNew": "重新发起诊断",
@@ -2524,6 +2546,16 @@
     "invite": {
       "copied": "邀请链接已复制",
       "createFailed": "创建邀请失败",
+      "errors": {
+        "alreadyMember": "该邮箱已是该空间成员，无需重复邀请",
+        "alreadyPending": "该邮箱已有待接受的邀请，请重新生成链接或撤销现有邀请",
+        "invalid": "邀请已失效，请刷新列表后重试",
+        "invalidInput": "邀请信息无效，请检查邮箱地址和所选角色后重试",
+        "personalSpaceOnly": "个人空间仅支持所有者，请创建业务空间后再邀请成员",
+        "permissionDenied": "你没有管理该空间成员的权限",
+        "rateLimited": "操作过于频繁，请稍后重试",
+        "sessionExpired": "登录状态已失效，请重新登录后重试"
+      },
       "title": "邀请成员加入「{{space}}」",
       "description": "输入一个或多个邮箱，以逗号、分号或空格分隔。",
       "sending": "发送中…",
@@ -7168,7 +7200,10 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "通过 HTTP 补充上报看板事件（可能包含文件路径）。此开关影响当前 Pilot 的所有应用，取消勾选会全部关闭 HTTP 上报。",
+    "supplementalHttp": "开启数据看板统计",
+    "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "此设置对当前 Pilot 实例的所有应用生效，上报内容可能包含文件路径。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -7176,18 +7211,16 @@
     "antigravityApp": "Antigravity App / IDE",
     "family": { "doubao": "豆包", "qwen": "Qwen", "trae": "TRAE" },
     "chooseClient": "选择你使用的客户端",
-    "client": { "desktop": "桌面端", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "partiallyConnected": "部分已接入",
     "variantAlreadyRegistered": "此方式已接入，请使用现有项目配置。",
     "variantPending": "此方式已有项目，请使用现有配置，等待首条轨迹。",
     "agentCheckHelp": "确认本机已安装 {{name}}，并能发起一个新任务。",
     "appOrCliCheckHelp": "确认本机已安装 {{name}} 应用，或者在终端执行下面的命令确认能输出版本号，并能用 {{name}} 发起一个新任务。",
-    "qoderDesktopCheckHelp": "打开 macOS 上的 Qoder.app，确认能新建任务。",
     "qoderIdeCheckHelp": "打开 Qoder IDE，确认能在 IDE 中新建会话。",
     "jetbrainsCheckHelp": "打开 JetBrains IDE，在 Qoder 插件中确认能新建会话。",
     "installSelection": {
-      "cursorCli": "Cursor CLI 的识别和输出 ID 是 cursor-cli，但复用 Cursor 的采集 Hook。AI Vision 接入配置使用 agents.cursor。",
-      "qoder": "Qoder 桌面端、Qoder IDE 和 Qoder CLI 共用 agents.qoder。请勿用输出中的 qoder-app 或 qoder-cli 替换这个配置键。",
+      "cursorCli": "Cursor IDE 和 CLI 共用一个项目。配置中的 cursor 和 cursor-cli 分别控制两类记录的正文采集。",
+      "qoder": "桌面端、IDE 和 CLI 共用 agents.qoder。同机也使用 IDE 插件时，请选择插件对应的接入方式，以便同时配置两项正文采集策略。",
       "qoderJetBrains": "qoder-jetbrains 是安装器的识别 ID，qoder-idea 是输出 ID。AI Vision 会同时写入 agents.qoder 和 agents.qoder-idea，使正文采集设置同样作用于 JetBrains 记录。",
       "codeBuddy": "国内版和国际版共用一套 Hook，安装 ID 都是 codebuddy-ide；配置请使用本页显示的版本专属键。",
       "wukong": "安装器里不用选 Wukong。Pilot 运行时会自动发现 Wukong，并通过客户端自带的 wukong-cli 采集。"
@@ -7255,11 +7288,6 @@
     "overview": "在运行 {{name}} 的机器上装 Pilot，再配置 AI Vision 项目、启动采集，最后跑一条任务确认能看到轨迹。",
     "where": "{{name}} 运行在哪个系统？",
     "choose": "选择运行环境",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "原生 Windows"
-    },
     "freshInstall": "这是全新安装。这个环境没有其他 Pilot 在采集，这个应用原有的采集也已关闭。",
     "leaveExisting": "如果已经装了 Pilot，或者不确定它在上报什么，请保留现有设置。直接增加上报目标可能把其他应用的数据也发过去。请先用原有接入方式。",
     "installTitle": "1. 安装，但先不启动采集",
@@ -7274,6 +7302,8 @@
     "endpointError": "没有读到部署的公开地址。请重试，或联系管理员检查接入配置。",
     "invalidConfig": "请核对 SpaceKey 和部署地址。除了本机回环地址，发送密钥必须使用 HTTPS。",
     "copyConfig": "复制完整配置",
+    "cleartextHttpWarning": "此配置通过 HTTP 明文发送项目凭证和轨迹数据。即使关闭看板上报，OTLP 轨迹仍可能包含输入和输出正文，请仅在受信任的网络中使用。",
+    "noEligibleClient": "当前运行环境没有可接入的 Pilot 客户端。请切换运行环境，或联系管理员更新平台兼容信息。",
     "loopbackHelp": "当前使用本机测试地址。Pilot 必须能从运行应用的环境访问这个地址；如果用的是 SSH 隧道，测试期间不要关掉它。",
     "configHelp": "默认位置为 ~/.loongsuite-pilot/config.json。请仅允许自己读写；如路径不同，请调整下方命令。",
     "startTitle": "3. 启动 Pilot 并检查状态",

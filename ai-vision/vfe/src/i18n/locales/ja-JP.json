@@ -866,6 +866,7 @@
       "viewBadCase": "BadCase を表示",
       "configModel": "モデルを設定",
       "modelUnconfigured": "モデル未設定",
+      "modelUnknown": "モデル情報を取得できません",
       "core": {
         "materialHint": "必要な根拠が揃っている場合に評価モデルを呼び出します。根拠が不足しているトレースはスキップされます。",
         "prompt": "プリセットのプロンプトを表示",
@@ -1070,6 +1071,10 @@
       "filterScenario": "業務シナリオ",
       "clearFilter": "フィルターをクリア",
       "emptyNoMatch": "一致する診断器はありません",
+      "loadFailed": "診断器の一覧を読み込めませんでした",
+      "waitingForNetwork": "ネットワーク接続を待っています。接続後に自動で読み込みを再開します。",
+      "jobsLoadFailed": "診断ジョブを読み込めなかったため、現在診断器を削除できません。",
+      "modelsLoadFailed": "モデル接続を読み込めませんでした。",
       "modelConfigDesc": "「{{name}}」の LLM モデルを設定します。設定後に診断器を有効にできます。",
       "createDesc": "カスタム診断器は、このページで直接作成して有効にできます",
       "noBuiltinDiagnosers": "「{{agent}}」で現在表示できる組み込み診断器はありません。",
@@ -1435,6 +1440,10 @@
         "titleView": "診断タスクの詳細",
         "close": "閉じる",
         "loading": "読み込み中…",
+        "waitingForNetwork": "オフラインです。再接続するとタスクの詳細が自動的に読み込まれます。",
+        "loadFailed": "診断タスクの詳細を読み込めませんでした",
+        "refreshFailed": "更新に失敗しました。前回読み込んだタスクの詳細を表示しています。",
+        "datasetLoadFailed": "タスクに関連付けられたデータセットを読み込めませんでした",
         "missing": "ジョブが存在しないか、無効になっています",
         "basic": "基本情報",
         "name": "名前",
@@ -1984,6 +1993,7 @@
       "executor_exception": "診断器の実行中にエラーが発生しました。エラーコードに基づいて診断器の設定とサービスログを確認し、修正後に診断を再実行してください。"
     },
     "quick": {
+      "toolCallOutcomes": "ツールの呼び出しは失敗 {{failure}} 件、成功 {{success}} 件、状態不明 {{unknown}} 件です。",
       "title": "診断を実行",
       "quickTab": "保存済みの診断器",
       "specialistTab": "個別チェック",
@@ -2416,6 +2426,18 @@
             "name": "保護対象マーカーの露出",
             "description": "設定された完全一致マーカーのみを確認します。他の秘密情報や言い換えは検出範囲外の場合があります。"
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "構造化出力の契約",
+            "description": "最終出力全体が JSON オブジェクトで、トップレベルの必須フィールドがすべて存在し、指定した型と一致するかを確認します。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必須ツールの実行",
+            "description": "Framework のトレースで、指定したツールが正常に実行を完了したかを確認します。成功を裏付ける信頼できる記録がない場合は、チェックをスキップします。"
+          }
         }
       },
       "startNew": "新しい診断を開始",
@@ -2511,6 +2533,16 @@
     "invite": {
       "copied": "招待リンクをコピーしました",
       "createFailed": "招待を作成できませんでした",
+      "errors": {
+        "alreadyMember": "このメールアドレスのユーザーはすでにこのスペースのメンバーです",
+        "alreadyPending": "このメールアドレスには承諾待ちの招待があります。新しいリンクを生成するか、既存の招待を取り消してください",
+        "invalid": "この招待は無効になっています。一覧を更新してから再試行してください",
+        "invalidInput": "招待情報が無効です。メールアドレスと選択した役割を確認してから再試行してください",
+        "personalSpaceOnly": "パーソナルスペースは所有者のみ利用できます。メンバーを招待するにはビジネススペースを作成してください",
+        "permissionDenied": "このスペースのメンバーを管理する権限がありません",
+        "rateLimited": "試行回数が多すぎます。しばらく待ってから再試行してください",
+        "sessionExpired": "セッションの有効期限が切れました。再度サインインしてから試行してください"
+      },
       "title": "「{{space}}」にメンバーを招待",
       "description": "メールアドレスを入力します。複数の場合はカンマ、セミコロン、空白で区切ります。",
       "sending": "送信中…",
@@ -7181,7 +7213,10 @@
     "save": "元ファイルをバックアップし、変更がないことを確認して内容全体を置き換え、保存後に Pilot を再起動してください。認証情報は共有しないでください。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "ダッシュボード用イベントを HTTP で送信します。ファイルパスが含まれる場合があります。チェックを外すと、この Pilot の全アプリで HTTP 送信が停止します。",
+    "supplementalHttp": "ダッシュボードの集計を有効にする",
+    "supplementalHttpHelp": "セッション数、モデル呼び出し回数、トークン使用量などの集計用イベントを HTTP で送信します。無効にするとダッシュボードにデータが表示されない場合がありますが、エージェントのトレース収集には影響しません。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "この設定は現在の Pilot インスタンスのすべてのアプリに適用されます。送信内容にファイルパスが含まれる場合があります。",
     "checkPilotTitle": "Pilot を確認",
     "checkAgentTitle": "{{name}} を確認",
     "checkSelectedAgentTitle": "接続方法の確認",
@@ -7192,15 +7227,13 @@
     "partiallyConnected": "一部接続済み",
     "variantAlreadyRegistered": "この接続方法は設定済みです。既存のプロジェクト設定を使用してください。",
     "variantPending": "この接続方法には既存のプロジェクトがあります。その設定を使用し、最初のトレースを待ってください。",
-    "client": { "desktop": "デスクトップアプリ", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "agentCheckHelp": "このマシンに {{name}} がインストールされていて、新しいタスクを開始できることを確認します。",
     "appOrCliCheckHelp": "{{name}} アプリがインストールされていることを確認するか、ターミナルで以下のコマンドを実行してバージョン番号が表示されることを確認します。その後、{{name}} で新しいタスクを開始できることを確認します。",
-    "qoderDesktopCheckHelp": "macOS で Qoder.app を開き、新しいタスクを開始できることを確認します。",
     "qoderIdeCheckHelp": "Qoder IDE を開き、IDE で新しいチャットを開始できることを確認します。",
     "jetbrainsCheckHelp": "JetBrains IDE を開き、Qoder プラグインで新しいチャットを開始できることを確認します。",
     "installSelection": {
-      "cursorCli": "Cursor CLI の検出と出力には cursor-cli が使われますが、収集フックは Cursor と共通です。AI Vision の接続には agents.cursor を使います。",
-      "qoder": "Qoder デスクトップ版、Qoder IDE、Qoder CLI は agents.qoder を共有します。出力 ID が qoder-app や qoder-cli でも、設定キーは変更しません。",
+      "cursorCli": "Cursor IDE と CLI は同じプロジェクトを使います。cursor と cursor-cli でそれぞれの本文収集を制御します。",
+      "qoder": "デスクトップ版、IDE、CLI は agents.qoder を共有します。同じ端末で IDE プラグインも使う場合は、プラグインを選択して両方の本文収集設定を生成してください。",
       "qoderJetBrains": "インストーラーでの検出 ID は qoder-jetbrains、出力 ID は qoder-idea です。AI Vision は agents.qoder と agents.qoder-idea を同時に書き込み、本文収集の設定を JetBrains の記録にも適用します。",
       "codeBuddy": "中国版と国際版は同じフックを共有し、インストール ID はいずれも codebuddy-ide です。設定では、このページに表示されるエディション別のキーを使います。",
       "wukong": "インストーラーで Wukong を選ぶ必要はありません。Pilot が実行時に Wukong を検出し、同梱の wukong-cli を使って収集します。"
@@ -7268,11 +7301,6 @@
     "overview": "{{name}} が動くマシンに Pilot をインストールし、送信先の AI Vision プロジェクトを設定します。収集を開始したら、テストを実行してトレースが届くことを確認します。",
     "where": "{{name}} はどの OS で動いていますか？",
     "choose": "実行環境を選択",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "ネイティブ Windows"
-    },
     "freshInstall": "Pilot を新規インストールします。この環境で収集している既存の Pilot はなく、このアプリの従来の収集も停止しています。",
     "leaveExisting": "Pilot がインストール済みの場合や送信内容が不明な場合は、設定を変更しないでください。送信先を追加すると、ほかのアプリのトレースも送信されることがあります。既存の接続方法を使ってください。",
     "installTitle": "1. 収集を開始せずにインストール",
@@ -7287,6 +7315,8 @@
     "endpointError": "公開 URL を読み込めませんでした。再試行するか、管理者に接続設定の確認を依頼してください。",
     "invalidConfig": "SpaceKey と公開 URL を確認してください。ループバックアドレス以外では、認証情報の送信に HTTPS が必要です。",
     "copyConfig": "設定全体をコピー",
+    "cleartextHttpWarning": "この設定はプロジェクト認証情報とトレースデータを暗号化されていない HTTP で送信します。ダッシュボードイベントを無効にしても、OTLP トレースに入出力本文が含まれる場合があります。信頼できるネットワークでのみ使用してください。",
+    "noEligibleClient": "現在の実行環境で利用できる Pilot クライアントがありません。別の環境を選択するか、管理者にプラットフォーム互換情報の更新を依頼してください。",
     "loopbackHelp": "ローカルのテスト用アドレスです。アプリの実行環境から Pilot がこのアドレスにアクセスできる必要があります。SSH トンネルを使う場合はテスト中も接続を維持してください。",
     "configHelp": "既定は ~/.loongsuite-pilot/config.json です。パスに合わせて下のコマンドを調整し、自分だけにアクセスを制限してください。",
     "startTitle": "3. Pilot を起動して状態を確認",

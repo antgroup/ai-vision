@@ -89,6 +89,19 @@ interface JobDrawerProps {
   onSwitchToEdit: () => void
 }
 
+interface LoadFailure {
+  source: "job" | "dataset"
+  status?: number
+}
+
+function httpStatus(error: unknown) {
+  return error instanceof Error &&
+    "statusCode" in error &&
+    typeof error.statusCode === "number"
+    ? error.statusCode
+    : undefined
+}
+
 function durationToMilliseconds(value: string): number {
   const match = value.match(/^(\d+)(m|h|d)$/)
   if (!match) return 0
@@ -231,11 +244,26 @@ export function JobDrawer({
   const readonly = mode === "view" || !canEdit
   const enabled = open && mode === "view" && !!jobUuid
 
-  const jobQuery = useQuery({
+  const jobQuery = useQuery<JobDTO | null>({
     queryKey: ["diagnose-job", spaceId, jobUuid],
-    queryFn: () => getJob(spaceId, jobUuid!),
+    queryFn: async ({ client, queryKey }) => {
+      try {
+        return await getJob(spaceId, jobUuid!)
+      } catch (error) {
+        const status = httpStatus(error)
+        if (status === 403 || status === 404) {
+          // A failed refetch replaces the error but keeps the previous data.
+          // Clear only an existing detail, even if an automatic retry follows.
+          client.setQueryData<JobDTO | null>(queryKey, (cached) =>
+            cached ? null : undefined
+          )
+        }
+        throw error
+      }
+    },
     enabled,
   })
+  const { data: job = null, refetch: refetchJob } = jobQuery
 
   const diagnosersQuery = useQuery({
     queryKey: ["diagnosers", spaceId, agentUuid],
@@ -260,7 +288,6 @@ export function JobDrawer({
     () => datasetsQuery.data?.items ?? [],
     [datasetsQuery.data?.items]
   )
-  const job = jobQuery.data ?? null
   const editableResourceSpaceUuid =
     mode === "edit" && job ? job.space_uuid : spaceId
 
@@ -338,7 +365,7 @@ export function JobDrawer({
     jobUuid: string
     initial: JobFormData
   } | null>(null)
-  const [editLoadError, setEditLoadError] = useState<Error | null>(null)
+  const [editLoadError, setEditLoadError] = useState<LoadFailure | null>(null)
 
   const defaultDatasetTemplate = useMemo(
     () => normalizeDatasetTemplate(defaultSpecQuery.data),
@@ -346,16 +373,18 @@ export function JobDrawer({
   )
 
   useEffect(() => {
-    if (!open || mode !== "edit" || !jobUuid) return
+    if (!open || mode !== "edit" || !jobUuid || editLoadError) return
     let cancelled = false
 
     async function loadEditForm(uuid: string) {
-      const freshJob = await queryClient.fetchQuery({
-        queryKey: ["diagnose-job", spaceId, uuid],
-        queryFn: () => getJob(spaceId, uuid),
-        staleTime: 0,
+      const { data: freshJob, error } = await refetchJob({
+        cancelRefetch: false,
       })
       if (cancelled) return
+      if (error || !freshJob) {
+        setEditLoadError({ source: "job", status: httpStatus(error) })
+        return
+      }
       const dataset = await queryClient.fetchQuery({
         queryKey: ["diagnose-dataset", spaceId, freshJob.dataset_uuid],
         queryFn: () => getDataset(spaceId, freshJob.dataset_uuid),
@@ -368,13 +397,14 @@ export function JobDrawer({
       setNameError("")
     }
 
-    void loadEditForm(jobUuid).catch((error: Error) => {
-      if (!cancelled) setEditLoadError(error)
+    void loadEditForm(jobUuid).catch((error: unknown) => {
+      if (!cancelled)
+        setEditLoadError({ source: "dataset", status: httpStatus(error) })
     })
     return () => {
       cancelled = true
     }
-  }, [open, mode, spaceId, jobUuid, queryClient])
+  }, [open, mode, spaceId, jobUuid, queryClient, refetchJob, editLoadError])
 
   useEffect(() => {
     if (open && mode === "edit") return
@@ -434,6 +464,19 @@ export function JobDrawer({
     mode === "create"
       ? !!defaultDatasetTemplate && !defaultSpecQuery.isError
       : !!editBaseline && editBaseline.jobUuid === jobUuid
+  const loadFailure: LoadFailure | null =
+    mode === "edit"
+      ? editLoadError
+      : mode === "view" && (jobQuery.isError || !job)
+        ? { source: "job", status: httpStatus(jobQuery.error) }
+        : null
+  const waitingForNetwork =
+    jobQuery.isPaused || (mode === "edit" && linkedDatasetQuery.isPaused)
+  const loading =
+    (mode === "edit" && !hasDatasetConfig && !editLoadError) ||
+    (mode === "view" &&
+      !job &&
+      (jobQuery.isPending || jobQuery.isFetching || waitingForNetwork))
   const canSubmit =
     form.name.trim() !== "" &&
     selectedDiagnoserUuids.length > 0 &&
@@ -555,38 +598,69 @@ export function JobDrawer({
               {t("diagnose.job.drawer.close")}
             </Button>
           </div>
-          {mode === "view" && job ? (
+          {jobUuid && (mode === "view" || editLoadError) ? (
             <p className="mt-1 font-mono text-xs text-muted-foreground">
-              {t("diagnose.job.history.jobId")}: {job.uuid.slice(0, 12)}
+              {t("diagnose.job.history.jobId")}: {jobUuid.slice(0, 12)}
             </p>
           ) : null}
         </div>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-          {mode === "edit" && editLoadError ? (
-            <Alert variant="destructive">
-              <AlertDescription>{editLoadError.message}</AlertDescription>
-            </Alert>
-          ) : (mode === "edit" && !hasDatasetConfig) ||
-            (mode === "view" && jobQuery.isLoading) ? (
-            <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+          {loading ? (
+            <div
+              role="status"
+              className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
+            >
               <Loader2 className="size-4 animate-spin" />
-              {t("diagnose.job.drawer.loading")}
+              {waitingForNetwork
+                ? t("diagnose.job.drawer.waitingForNetwork")
+                : t("diagnose.job.drawer.loading")}
             </div>
-          ) : mode !== "create" && !job ? (
+          ) : loadFailure?.source === "job" && loadFailure.status === 404 ? (
             <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
               {t("diagnose.job.drawer.missing")}
             </div>
-          ) : readonly && job ? (
-            <JobDetailView
-              job={job}
-              form={form}
-              diagnosers={diagnosers}
-              diagnosersLoading={
-                diagnosersQuery.isLoading || jobDiagnosersQuery.isLoading
-              }
-              creatorNameMap={creatorNameMap}
-            />
+          ) : loadFailure || (readonly && mode !== "create") ? (
+            <>
+              {loadFailure ? (
+                <Alert variant="destructive" className="mb-4">
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      {loadFailure.source === "dataset"
+                        ? t("diagnose.job.drawer.datasetLoadFailed")
+                        : mode === "view" && job
+                          ? t("diagnose.job.drawer.refreshFailed")
+                          : t("diagnose.job.drawer.loadFailed")}
+                      {loadFailure.status
+                        ? ` (HTTP ${loadFailure.status})`
+                        : null}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={jobQuery.isFetching || waitingForNetwork}
+                      onClick={() => {
+                        if (mode === "edit") setEditLoadError(null)
+                        else void refetchJob()
+                      }}
+                    >
+                      {t("common.retry")}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {job && !editLoadError && (
+                <JobDetailView
+                  job={job}
+                  form={form}
+                  diagnosers={diagnosers}
+                  diagnosersLoading={
+                    diagnosersQuery.isLoading || jobDiagnosersQuery.isLoading
+                  }
+                  creatorNameMap={creatorNameMap}
+                />
+              )}
+            </>
           ) : (
             <div className="flex flex-col gap-5">
               <SectionTitle>{t("diagnose.job.drawer.basic")}</SectionTitle>
@@ -991,7 +1065,7 @@ export function JobDrawer({
           )}
         </div>
 
-        {!readonly || canEdit ? (
+        {canEdit && (mode !== "view" || job) ? (
           <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t px-4 py-4 sm:px-6">
             {readonly ? (
               <Button onClick={onSwitchToEdit}>
