@@ -136,6 +136,7 @@ export function LoongSuiteOnboardingPage() {
       {go && <a className="underline" href="https://github.com/alibaba/loongsuite-go/releases/tag/v1.15.0">LoongSuite Go · otel v1.15.0</a>}
       {guide.language === "Python" && (!complete || !guide.example) && <p>{t("loongsuite.existing")}</p>}
       {guide.id === "openai-agents" && <p>{t("loongsuite.source")}</p>}
+      {guide.id === "google-adk" && <p>{t("loongsuite.adk")}</p>}
     </div>)}
     codeBlocks={blocks}
   />

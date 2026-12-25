@@ -15,6 +15,21 @@ test("JS application plugins use a loopback receiver and leave project authoriza
 })
 import { environment, guides, install } from "../src/pages/onboarding/loongsuite.ts"
 
+test("LangChain agents install both instrumentations exactly once", () => {
+  for (const id of ["langchain", "local-agents", "langgraph", "deepagents"]) {
+    const guide = guides.find(item => item.id === id)
+    assert.ok(guide)
+    for (const complete of [false, true]) {
+      const command = install(guide, complete)
+      assert.ok(command)
+      for (const plugin of ["langchain", "langgraph"]) {
+        const dependency = `loongsuite-instrumentation-${plugin}${complete ? "[instruments]" : ""}==0.9.0`
+        assert.equal(command.split(dependency).length, 2, `${id}: ${dependency}`)
+      }
+    }
+  }
+})
+
 test("OTLP headers select only the requested project and use HTTP protobuf", () => {
   const first = environment("https://example.org", "one", "test-only")
   const second = environment("https://example.org", "two", "other")
@@ -34,6 +49,22 @@ test("Go uses compile-time instrumentation, not Python, and unpublished packages
   assert.match(commands["openai-agents"], /subdirectory=util\/opentelemetry-util-genai/)
   assert.match(commands["openai-agents"], /subdirectory=instrumentation-loongsuite\/loongsuite-instrumentation-openai-agents/)
   assert.match(commands.deepagents!, /loongsuite-instrumentation-langgraph/)
+})
+
+test("ADK uses native tracing without registering a second model span", () => {
+  const adk = guides.find(guide => guide.id === "google-adk")!
+  for (const complete of [true, false]) {
+    const command = install(adk, complete)!
+    assert.doesNotMatch(command, /loongsuite-instrumentation-google-adk/)
+    assert.match(command, /&& OTEL_PYTHON_DISABLED_INSTRUMENTATIONS=.*google-adk" loongsuite-instrument/)
+  }
+  assert.ok(guides.every(guide => guide === adk || !install(guide)?.includes("OTEL_PYTHON_DISABLED_INSTRUMENTATIONS")))
+})
+
+test("custom Agents models attach measured usage to one generation", () => {
+  const example = guides.find(guide => guide.id === "openai-agents")!.example!
+  assert.equal(example.match(/with generation_span\(/g)?.length, 1)
+  assert.match(example, /span.span_data.usage = dict\(input_tokens=inputs, output_tokens=outputs\)/)
 })
 
 test("only standalone examples initialize modules or pin SDK versions", () => {

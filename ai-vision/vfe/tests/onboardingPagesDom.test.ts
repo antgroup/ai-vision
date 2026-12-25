@@ -148,7 +148,8 @@ async function fixture(
   editProject?: {
     framework?: string | null
     credentialAccess?: "denied" | "quota"
-  }
+  },
+  loongSuiteLocale?: "zh-CN" | "en-US"
 ) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: "https://vision.example/access/onboarding",
@@ -206,8 +207,11 @@ async function fixture(
   const root = createRoot(dom.window.document.getElementById("root")!)
   const i18n = createInstance()
   await i18n.init({
-    lng: "zh-CN",
-    resources: { "zh-CN": { translation: messages } },
+    lng: loongSuiteLocale ?? "zh-CN",
+    resources: {
+      "zh-CN": { translation: messages },
+      "en-US": { translation: require("../src/i18n/locales/en-US.json") },
+    },
     initImmediate: false,
   })
   const requests: {
@@ -463,7 +467,7 @@ async function fixture(
     product === "Hermes"
       ? "AgentsPage"
       : product === "langfuse"
-        ? "LangfuseOnboardingPage"
+        ? loongSuiteLocale ? "LoongSuiteOnboardingPage" : "LangfuseOnboardingPage"
         : "RelayOnboardingPage"
   const Page = loadSource(path.join(sourceRoot, `pages/${componentName}.tsx`))[
     product === "Hermes" ? "default" : componentName
@@ -597,6 +601,49 @@ async function fixture(
       }
     },
   }
+}
+
+for (const locale of ["zh-CN", "en-US"] as const) {
+  test(`LoongSuite ${locale} switches guides and copies the current example`, async () => {
+    const page = await fixture("langfuse", false, false, false, 2, undefined, locale)
+    try {
+      await page.selectProject("Project B")
+      const content = () => page.document.body.textContent ?? ""
+      const switchTab = async (label: string) => {
+        const tab = page.button(label)
+        await act(async () => {
+          tab.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 }))
+        })
+        assert.equal(tab.getAttribute("aria-selected"), "true")
+      }
+      assert.ok(content().includes(page.text("loongsuite.description")))
+      assert.ok(!content().includes("loongsuite.description"))
+      for (const dark of [false, true]) {
+        page.document.documentElement.classList.toggle("dark", dark)
+        await page.click("LangChain")
+        assert.match(content(), /loongsuite-instrumentation-langgraph/)
+        await page.click("LangGraph")
+        const copy = page.document.querySelector<HTMLButtonElement>(
+          `button[aria-label="${page.text("common.copy")} app.py"]`
+        )
+        assert.ok(copy)
+        await act(async () => copy.click())
+        assert.match(page.copiedTexts.at(-1)!, /StateGraph/)
+        await switchTab("Go")
+        assert.match(content(), /otel go build/)
+        await switchTab("Java")
+        assert.match(content(), /GenAiTelemetryHandler/)
+        await switchTab("TypeScript")
+        await page.click("OpenClaw")
+        assert.match(content(), /openclaw plugins install/)
+        await page.click("Claude Code")
+        assert.doesNotMatch(content(), /openclaw plugins install/)
+        await switchTab("Python")
+      }
+    } finally {
+      await page.cleanup()
+    }
+  })
 }
 
 for (const [product, guide, framework] of [

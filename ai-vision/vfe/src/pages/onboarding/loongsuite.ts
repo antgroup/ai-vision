@@ -71,12 +71,19 @@ func main() {
     fmt.Println(result)
     time.Sleep(6 * time.Second)
 }` },
-  { id: "openai-agents", name: "OpenAI Agents SDK", dependency: "openai-agents==0.28.0", example: `from agents import trace, agent_span, function_span
+  { id: "openai-agents", name: "OpenAI Agents SDK", dependency: "openai-agents==0.28.0", example: `from agents import trace, agent_span, function_span, generation_span
+
+def generate(model, infer):
+    with generation_span(model=model) as span:
+        answer, inputs, outputs = infer()
+        span.span_data.usage = dict(input_tokens=inputs, output_tokens=outputs)
+        return answer
 
 with trace("local"):
     with agent_span(name="demo"):
+        number = generate("demo", lambda: (2, 3, 1))
         with function_span(name="double"):
-            print(2 * 2)` },
+            print(number * 2)` },
   { id: "claude-agent-sdk", name: "Claude Agent SDK", dependency: "claude-agent-sdk==0.1.7", example: `import asyncio
 from claude_agent_sdk import query
 
@@ -293,9 +300,9 @@ export function install(guide: Guide, complete = false) {
     const build = "otel go build -o ./instrumented-app . && ./instrumented-app"
     return complete ? `go mod init example.org/tracecheck && go get ${guide.dependency} && ${build}` : build
   }
-  const plugins = guide.id === "mcp-workflow" ? [] : [guide.id === "local-agents" ? "langchain" : guide.id]
+  const plugins = ["mcp-workflow", "google-adk"].includes(guide.id) ? [] : [guide.id === "local-agents" ? "langchain" : guide.id]
   if (["deepagents", "langgraph"].includes(guide.id)) plugins.push("langchain")
-  if (guide.id === "deepagents") plugins.push("langgraph")
+  if (["deepagents", "langchain", "local-agents"].includes(guide.id)) plugins.push("langgraph")
   const source = "https://github.com/alibaba/loongsuite-python/archive/67e82cfd43a4b339624db6e880701d6c0713a640.zip#subdirectory="
   const packages = guide.id === "openai-agents"
     ? [`'${source}util/opentelemetry-util-genai'`, `'${source}instrumentation-loongsuite/loongsuite-instrumentation-openai-agents'`]
@@ -304,5 +311,8 @@ export function install(guide: Guide, complete = false) {
   if (guide.id === "agentscope" && complete) {
     packages.push("mcp==1.30.0", "greenlet==3.5.6", "tqdm==4.70.2")
   }
-  return `python -m pip install ${complete ? guide.dependency + " " : ""}loongsuite-distro==0.9.0 opentelemetry-exporter-otlp-proto-http==1.45.2 ${packages.join(" ")} && loongsuite-instrument python app.py`
+  const runtime = guide.id === "google-adk"
+    ? 'OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="${OTEL_PYTHON_DISABLED_INSTRUMENTATIONS:+$OTEL_PYTHON_DISABLED_INSTRUMENTATIONS,}google-adk" loongsuite-instrument python app.py'
+    : "loongsuite-instrument python app.py"
+  return `python -m pip install ${complete ? guide.dependency + " " : ""}loongsuite-distro==0.9.0 opentelemetry-exporter-otlp-proto-http==1.45.2 ${packages.join(" ")} && ${runtime}`
 }

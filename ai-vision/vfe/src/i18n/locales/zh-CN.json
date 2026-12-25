@@ -86,7 +86,8 @@
     "description": "通过 OTLP 接入 LangChain、LangGraph、Eino 等框架和 Agent SDK。",
     "supportIntro": "选择开发语言、接入类型和对应的框架或 SDK，查看接入步骤。",
     "existing": "在已有项目中运行，按实际入口替换 app.py。请先关闭重复插桩。",
-    "source": "实验性源码安装：请使用独立虚拟环境，勿与其他 GenAI 插件混装。示例只创建本地 SDK 追踪节点，请勿设置模型密钥。",
+    "adk": "Google ADK 2.17.1 自带追踪。启动命令仅对当前进程禁用重复的 ADK 插件，避免同一次调用计算两次 Token。",
+    "source": "实验性源码安装：请使用独立虚拟环境，勿与其他 GenAI 插件混装。示例使用模拟用量，请勿设置模型密钥。自定义模型若未生成模型节点，请在 get_response 中用 generation_span 包裹推理并写入实际用量。已有模型节点时不要重复添加。",
     "example": "在空目录中按文件名保存示例，Python 请用独立虚拟环境。仅测试本地采集，不调用真实模型。"
   },
   "upgradeGuide": {

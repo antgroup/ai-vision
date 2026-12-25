@@ -86,7 +86,8 @@
     "description": "Send traces from LangChain, LangGraph, Eino and agent SDKs over OTLP.",
     "supportIntro": "Select your language, integration type, and framework or SDK to see the setup steps.",
     "existing": "Run in your existing project. Replace app.py with your entry point and disable duplicate instrumentation first.",
-    "source": "Experimental source install. Use a separate virtual environment without other GenAI plugins. The example creates local SDK spans only; leave model keys unset.",
+    "adk": "Google ADK 2.17.1 includes tracing. The command disables the duplicate ADK plugin only for this process to avoid counting tokens twice.",
+    "source": "Experimental source install. Use a separate virtual environment without other GenAI plugins. The example uses simulated usage; leave model keys unset. If your custom model does not emit a generation span, wrap inference in generation_span inside get_response and record actual usage. Do not add a second span.",
     "example": "Save the named file in an empty directory. Use a fresh virtual environment for Python. This tests collection without a live model."
   },
   "upgradeGuide": {
