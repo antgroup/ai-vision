@@ -4762,6 +4762,7 @@
   },
   "receipt": {
     "generating": "レシートを作成中…",
+    "loadFailed": "選択したエージェントのトークン使用量を読み込めませんでした。",
     "title": "Token 使用量レシート",
     "customer": "ユーザー",
     "period": "集計期間",
@@ -4771,12 +4772,22 @@
     "value": "値",
     "inputTokens": "入力 Token（キャッシュを除く）",
     "outputTokens": "出力 Token",
-    "cacheTokens": "キャッシュ Token",
+    "cacheReadTokens": "キャッシュ読み取り Token",
+    "cacheWriteTokens": "キャッシュ書き込み Token",
+    "cacheWriteScope": "キャッシュ書き込みの報告元は {{agents}} のみです",
     "cacheHitRate": "キャッシュヒット率",
     "totalTokens": "Token 合計",
     "agentShare": "Agent ごとの使用量の割合",
     "tokens": "Token 数",
     "partialFailure": "一部の Agent データを読み込めませんでした。取得できたデータのみ表示しています。",
+    "partialResults": {
+      "knownTokens_one": "取得済みのトークン数 {{tokens}}",
+      "knownTokens_other": "取得済みのトークン数 {{tokens}}",
+      "loadedAgents": "Agent {{total}} 件中 {{loaded}} 件を読み込み済み",
+      "share": "取得済みの使用量に占める割合",
+      "unavailable": "取得できません",
+      "retry": "{{agent}} を再試行"
+    },
     "noAgents": "このスペースには Token レシートを作成できる Claude / Codex 系の Agent がありません。",
     "agents": "Agent を選択",
     "selectAll": "すべて選択",
@@ -4785,6 +4796,8 @@
     "saved": "レシート画像を保存しました",
     "saveFailed": "レシート画像を保存できませんでした",
     "saveFailedWithReason": "レシート画像を保存できませんでした：{{message}}",
+    "unavailableAgents": "次の Agent は利用できません：{{agents}}。レシートを作成するには別の Agent を選択してください。",
+    "skippedAgents": "利用できない Agent をスキップしました：{{agents}}。",
     "selectOne": "Agent を 1 つ以上選択してください"
   },
   "charts": {
@@ -7275,8 +7288,10 @@
     "save": "元ファイルをバックアップし、変更がないことを確認して内容全体を置き換え、保存後に Pilot を再起動してください。認証情報は共有しないでください。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "ダッシュボード用イベントを HTTP で送信",
-    "supplementalHttpHelp": "ファイルパスが含まれる場合があります。チェックを外すと、この Pilot の全アプリで HTTP 送信が停止します。",
+    "supplementalHttp": "ダッシュボードの集計を有効にする",
+    "supplementalHttpHelp": "セッション数、モデル呼び出し回数、トークン使用量などの集計用イベントを HTTP で送信します。無効にするとダッシュボードにデータが表示されない場合がありますが、エージェントのトレース収集には影響しません。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "この設定は現在の Pilot インスタンスのすべてのアプリに適用されます。送信内容にファイルパスが含まれる場合があります。",
     "checkPilotTitle": "Pilot を確認",
     "checkAgentTitle": "{{name}} を確認",
     "checkSelectedAgentTitle": "接続方法の確認",

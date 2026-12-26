@@ -4762,6 +4762,7 @@
   },
   "receipt": {
     "generating": "Generating receipt…",
+    "loadFailed": "Could not load token usage for the selected Agents.",
     "title": "Token usage receipt",
     "customer": "User",
     "period": "Period",
@@ -4771,12 +4772,22 @@
     "value": "Value",
     "inputTokens": "Input tokens (excluding cache)",
     "outputTokens": "Output tokens",
-    "cacheTokens": "Cached tokens",
+    "cacheReadTokens": "Cache read tokens",
+    "cacheWriteTokens": "Cache write tokens",
+    "cacheWriteScope": "Cache writes reported by {{agents}}",
     "cacheHitRate": "Cache hit rate",
     "totalTokens": "Total tokens",
     "agentShare": "Usage share by Agent",
     "tokens": "Tokens",
     "partialFailure": "Some Agent data could not be loaded. Only available data is shown.",
+    "partialResults": {
+      "knownTokens_one": "{{tokens}} known token",
+      "knownTokens_other": "{{tokens}} known tokens",
+      "loadedAgents": "{{loaded}} of {{total}} Agents loaded",
+      "share": "Share of known usage",
+      "unavailable": "Unavailable",
+      "retry": "Retry {{agent}}"
+    },
     "noAgents": "This space has no available Claude or Codex Agents to generate a token receipt.",
     "agents": "Select Agents",
     "selectAll": "Select all",
@@ -4785,6 +4796,8 @@
     "saved": "Receipt image saved",
     "saveFailed": "Failed to save receipt image",
     "saveFailedWithReason": "Failed to save receipt image: {{message}}",
+    "unavailableAgents": "Unavailable Agents: {{agents}}. Select another Agent to generate a receipt.",
+    "skippedAgents": "Skipped unavailable Agents: {{agents}}.",
     "selectOne": "Select at least one Agent"
   },
   "charts": {
@@ -7275,8 +7288,10 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Send dashboard events over HTTP",
-    "supplementalHttpHelp": "Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
+    "supplementalHttp": "Enable dashboard statistics",
+    "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
+    "httpNoteLabel": "Note:",
+    "httpNote": "This setting applies to all apps in this Pilot instance. Events may include file paths.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
