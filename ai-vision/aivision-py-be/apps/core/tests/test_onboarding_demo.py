@@ -1,4 +1,7 @@
+import json
+from collections import defaultdict
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -14,6 +17,7 @@ from apps.core.models import Agent, AgentTypeConfig, DataSource, Space, SpaceKey
 from apps.core.services.ingest_token import verify_ingest_token
 from apps.core.services.onboarding_demo import (
     OnboardingDemoError,
+    demo_readback_window,
     load_demo_sample,
     rebase_demo_sample,
 )
@@ -22,7 +26,106 @@ from apps.core.tests.helpers import (
     create_test_agent,
     create_test_space_member,
 )
+from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.semantics.skill_recognition import project_preview_skill
 from apps.core.trace_query.types import TraceQueryServiceError
+from apps.core.views.langfuse_ingest import normalize_langfuse_otlp_payload
+
+_HOUR_NS = 60 * 60 * 1_000_000_000
+_ANCHOR = {"anchor_ns": "1800000000000000000"}
+
+
+def readback_targets(receipt):
+    """Every trace the server confirms in storage before reusing a batch."""
+    targets = {
+        receipt["trace_id"]: receipt["span_count"],
+        receipt["comparison_trace_id"]: receipt["comparison_span_count"],
+        receipt["cost_comparison"]["previous_trace_id"]: receipt["cost_comparison"][
+            "previous_span_count"
+        ],
+    }
+    for scenario in receipt["scenarios"].values():
+        targets[scenario["trace_id"]] = scenario["span_count"]
+    for turn in receipt["scenarios"]["session"]["turns"]:
+        targets[turn["trace_id"]] = turn["span_count"]
+    return targets
+
+
+def sample_spans(request):
+    return [
+        span
+        for resource in request.resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+    ]
+
+
+def values(span):
+    result = {}
+    for item in span.attributes:
+        kind = item.value.WhichOneof("value")
+        result[item.key] = getattr(item.value, kind) if kind else None
+    return result
+
+
+def rebased_sample(anchor=_ANCHOR, agent="sample-agent"):
+    sample, digest = load_demo_sample()
+    receipt, readback = rebase_demo_sample(
+        sample, agent, {"sample_digest": digest, **anchor}
+    )
+    return sample, receipt, readback
+
+
+def _decode(value):
+    kind = value.WhichOneof("value")
+    if kind == "array_value":
+        return [_decode(item) for item in value.array_value.values]
+    if kind == "kvlist_value":
+        return {item.key: _decode(item.value) for item in value.kvlist_value.values}
+    return getattr(value, kind) if kind else None
+
+
+def native_details(request, agent_uuid):
+    """Complete Trace details, as stored after the collector accepts a batch."""
+    normalized = ExportTraceServiceRequest.FromString(
+        normalize_langfuse_otlp_payload(
+            request.SerializeToString(), None, agent_product="langfuse"
+        )
+    )
+    traces = defaultdict(list)
+    for resource in normalized.resource_spans:
+        resource_attributes = {
+            item.key: _decode(item.value) for item in resource.resource.attributes
+        }
+        resource_attributes.update(
+            {"aivision.space.id": "space", "aivision.agent.id": agent_uuid}
+        )
+        for scope in resource.scope_spans:
+            for span in scope.spans:
+                trace_id = span.trace_id.hex()
+                traces[trace_id].append(
+                    {
+                        "trace_id": trace_id,
+                        "span_id": span.span_id.hex(),
+                        "parent_span_id": span.parent_span_id.hex(),
+                        "name": span.name,
+                        "start_time_unix_nano": span.start_time_unix_nano,
+                        "end_time_unix_nano": span.end_time_unix_nano,
+                        "status": {"code": span.status.code, "message": span.status.message},
+                        "attributes": {
+                            item.key: _decode(item.value) for item in span.attributes
+                        },
+                        "resource_attributes": dict(resource_attributes),
+                    }
+                )
+    return [
+        {
+            "traceId": trace_id,
+            "spans": spans,
+            "meta": {"complete": True, "expectedSpanCount": len(spans)},
+        }
+        for trace_id, spans in traces.items()
+    ]
 
 
 class DemoConsentTests(SimpleTestCase):
@@ -126,6 +229,249 @@ class DemoSampleTests(SimpleTestCase):
                 "sample-agent",
                 {"sample_digest": digest, "anchor_ns": "1800000000000000000"},
             )
+
+    def test_sample_without_previous_period_data_is_rejected(self):
+        sample, digest = load_demo_sample()
+        newest = max(span.end_time_unix_nano for span in sample_spans(sample))
+        removed = 0
+        for index in reversed(range(len(sample.resource_spans))):
+            ends = [
+                span.end_time_unix_nano
+                for scope in sample.resource_spans[index].scope_spans
+                for span in scope.spans
+            ]
+            if 24 * _HOUR_NS <= newest - max(ends) < 48 * _HOUR_NS:
+                del sample.resource_spans[index]
+                removed += 1
+        self.assertGreater(removed, 0)
+
+        with self.assertRaises(OnboardingDemoError):
+            rebase_demo_sample(sample, "sample-agent", {"sample_digest": digest, **_ANCHOR})
+
+    def test_priced_periods_rank_models_differently_until_renewal(self):
+        sample, receipt, readback = rebased_sample()
+        anchor = int(_ANCHOR["anchor_ns"])
+        spans = sample_spans(sample)
+        ends = {}
+        for span in spans:
+            trace_id = span.trace_id.hex()
+            ends[trace_id] = max(ends.get(trace_id, 0), span.end_time_unix_nano)
+        ages = {trace_id: anchor - end for trace_id, end in ends.items()}
+        unknown = receipt["scenarios"]["unknown_usage"]["trace_id"]
+        current = {trace_id for trace_id, age in ages.items() if age < 24 * _HOUR_NS}
+        previous = {
+            trace_id
+            for trace_id, age in ages.items()
+            if 24 * _HOUR_NS <= age < 48 * _HOUR_NS
+        }
+        self.assertEqual(set(ages) - current - previous, {unknown})
+        comparison = receipt["cost_comparison"]
+        self.assertIn(comparison["previous_trace_id"], previous)
+        self.assertEqual(readback[comparison["previous_trace_id"]], comparison["previous_span_count"])
+        # The anchor renews after 16 hours. Until then neither cohort leaves its
+        # period, and the unreported call never enters the priced comparison.
+        drift = 16 * _HOUR_NS
+        self.assertLess(max(ages[trace_id] for trace_id in current) + drift, 24 * _HOUR_NS)
+        self.assertGreaterEqual(min(ages[trace_id] for trace_id in previous), 24 * _HOUR_NS)
+        self.assertLess(max(ages[trace_id] for trace_id in previous) + drift, 48 * _HOUR_NS)
+        self.assertGreaterEqual(ages[unknown], 48 * _HOUR_NS)
+        self.assertLess(ages[unknown] + drift, 72 * _HOUR_NS)
+
+        spend = {"current": defaultdict(Decimal), "previous": defaultdict(Decimal)}
+        for span in spans:
+            attrs = values(span)
+            if attrs.get("langfuse.observation.type") not in {"generation", "embedding"}:
+                continue
+            trace_id = span.trace_id.hex()
+            if trace_id == unknown:
+                self.assertIs(attrs["aivision.demo.usage_reported"], False)
+                self.assertNotIn("langfuse.observation.usage_details", attrs)
+                self.assertNotIn("langfuse.observation.cost_details", attrs)
+                continue
+            self.assertIs(attrs["aivision.demo.simulated_cost"], True)
+            period = "current" if trace_id in current else "previous"
+            cost = json.loads(attrs["langfuse.observation.cost_details"])["total"]
+            spend[period][attrs["gen_ai.request.model"]] += Decimal(str(cost))
+        models = {"gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1", "text-embedding-3-small"}
+        self.assertEqual(set(spend["current"]) | set(spend["previous"]), models)
+        self.assertTrue(all(spend["previous"][model] for model in models))
+        delta = {model: spend["current"][model] - spend["previous"][model] for model in models}
+        growth = {model: delta[model] / spend["previous"][model] for model in models}
+        self.assertEqual(spend["current"]["gpt-4.1"], 0)
+        self.assertEqual(max(models, key=lambda model: spend["current"][model]), "gpt-4o-mini")
+        self.assertEqual(max(models, key=delta.__getitem__), "gpt-4o-mini")
+        self.assertEqual(min(models, key=delta.__getitem__), "gpt-4.1")
+        self.assertEqual(max(models, key=lambda model: abs(delta[model])), "gpt-4.1")
+        self.assertEqual(max(models, key=growth.__getitem__), "gpt-4.1-mini")
+
+    def test_release_review_shows_subagent_mcp_skill_approval_and_documents(self):
+        sample, receipt, readback = rebased_sample()
+        scene = receipt["scenarios"]["subagent"]
+        all_spans = sample_spans(sample)
+        spans = [span for span in all_spans if span.trace_id.hex() == scene["trace_id"]]
+        self.assertEqual(len(spans), scene["span_count"])
+        self.assertEqual(readback[scene["trace_id"]], scene["span_count"])
+        by_name = {span.name: span for span in spans}
+        root = next(span for span in spans if not span.parent_span_id)
+        # Without root IO, Trace previews come from the single primary agent.
+        self.assertFalse(
+            {
+                "langfuse.observation.input",
+                "langfuse.observation.output",
+                "gen_ai.input.messages",
+                "gen_ai.output.messages",
+            }
+            & set(values(root))
+        )
+        reviewer = by_name["Release reviewer"]
+        delegation = by_name["policy-verifier"]
+        child = by_name["invoke_agent policy-verifier"]
+        self.assertEqual(reviewer.parent_span_id, root.span_id)
+        self.assertEqual(delegation.parent_span_id, reviewer.span_id)
+        self.assertEqual(child.parent_span_id, delegation.span_id)
+        self.assertEqual(delegation.span_id.hex(), scene["span_id"])
+        delegated, invoked = values(delegation), values(child)
+        self.assertEqual(delegated["agentic.tool.type"], "subagent")
+        self.assertEqual(delegation.status.code, Status.STATUS_CODE_OK)
+        self.assertEqual(invoked["gen_ai.operation.name"], "invoke_agent")
+        self.assertEqual(invoked["agentic.subagent.id"], delegated["agentic.subagent.id"])
+        primary = [
+            span
+            for span in spans
+            if values(span).get("langfuse.observation.type") == "agent"
+            and not any(key.startswith("agentic.subagent.") for key in values(span))
+        ]
+        self.assertEqual(primary, [reviewer])
+
+        read = by_name["read_file"]
+        self.assertEqual(read.parent_span_id, child.span_id)
+        self.assertEqual(
+            project_preview_skill({"attributes": values(read), "status": {"code": "OK"}}),
+            {"name": "capacity-checklist", "derived": True, "native": False, "usage": "counted"},
+        )
+        approval, reserve = by_name["Approve the quota reservation"], by_name["reserve_quota"]
+        approved, reserved = values(approval), values(reserve)
+        self.assertEqual(approved["agentic.decision.type"], "tool_approval")
+        self.assertEqual(approved["agentic.decision.choice"], "allow")
+        # Use an action value the localized decision views understand.
+        self.assertEqual(approved["agentic.decision.action"], "auto_approved")
+        self.assertEqual(approved["gen_ai.tool.call.id"], reserved["gen_ai.tool.call.id"])
+        self.assertLessEqual(approval.end_time_unix_nano, reserve.start_time_unix_nano)
+        self.assertEqual(reserved["agentic.tool.name"], "capacity_registry.reserve_quota")
+        self.assertEqual(reserve.status.code, Status.STATUS_CODE_OK)
+        self.assertEqual(
+            {
+                values(span)["agentic.tool.name"]
+                for span in all_spans
+                if values(span).get("agentic.tool.type") == "mcp"
+            },
+            {"storage_policy.retrieve_policy", "capacity_registry.reserve_quota"},
+        )
+        self.assertEqual(
+            {
+                values(span)["agentic.decision.type"]
+                for span in all_spans
+                if "agentic.decision.type" in values(span)
+            },
+            {"model_routing", "tool_approval"},
+        )
+        report = values(by_name["Draft the release readiness report"])["langfuse.observation.output"]
+        self.assertIn("# Orion release readiness", report)
+        self.assertIn("| Check | Result | Evidence |", report)
+        page = json.loads(values(by_name["publish_status_page"])["gen_ai.tool.call.arguments"])["html"]
+        self.assertTrue(page.startswith("<!doctype html>"))
+        self.assertNotIn("<script", page.lower())
+        self.assertNotIn("http", page.lower())
+
+    def test_each_anchored_batch_has_an_isolated_comparison_scene(self):
+        sample, digest = load_demo_sample()
+        batches = []
+        for state in (
+            {"sample_digest": digest, **_ANCHOR},
+            {"sample_digest": digest, "anchor_ns": str(int(_ANCHOR["anchor_ns"]) + 17 * _HOUR_NS)},
+            {"sample_digest": f"{digest}-next", **_ANCHOR},
+        ):
+            request = ExportTraceServiceRequest()
+            request.CopyFrom(sample)
+            receipt, _ = rebase_demo_sample(request, "sample-agent", state)
+            priced = receipt["cost_comparison"]["scene"]
+            unknown = receipt["scenarios"]["unknown_usage"]["trace_id"]
+            self.assertRegex(priced, r"^demo-[0-9a-f]{12}$")
+            for resource in request.resource_spans:
+                scenes = [
+                    item.value.string_value
+                    for item in resource.resource.attributes
+                    if item.key == "ant.agent.scene"
+                ]
+                trace_ids = {
+                    span.trace_id.hex() for scope in resource.scope_spans for span in scope.spans
+                }
+                expected = priced.replace("demo-", "demo-unknown-", 1) if unknown in trace_ids else priced
+                self.assertEqual(scenes, [expected])
+            batches.append(priced)
+        self.assertEqual(len(set(batches)), 3)
+
+    def test_active_scene_isolates_overlapping_batches_in_window_metrics(self):
+        sample, digest = load_demo_sample()
+
+        def batch(state, *, legacy=False):
+            request = ExportTraceServiceRequest()
+            request.CopyFrom(sample)
+            receipt, _ = rebase_demo_sample(request, "demo-agent", state)
+            if legacy:
+                # Batches imported before this change carry no scene.
+                for resource in request.resource_spans:
+                    attributes = resource.resource.attributes
+                    for index in reversed(range(len(attributes))):
+                        if attributes[index].key == "ant.agent.scene":
+                            del attributes[index]
+            return native_details(request, "demo-agent"), receipt
+
+        anchor = int(_ANCHOR["anchor_ns"]) + 5 * 60 * 1_000_000_000
+        old, _ = batch({"sample_digest": digest, **_ANCHOR}, legacy=True)
+        new, receipt = batch({"sample_digest": f"{digest}-next", "anchor_ns": str(anchor)})
+        scope = [
+            {
+                "field": "resource.attributes.ant.agent.scene",
+                "op": "=",
+                "value": receipt["cost_comparison"]["scene"],
+            }
+        ]
+        end_ms = anchor // 1_000_000 + 1
+        for older, newer in ((24, 0), (48, 24)):
+            low, high = end_ms - older * 3_600_000, end_ms - newer * 3_600_000
+            params = {"groupBy": "model", "from": low, "to": high}
+
+            def in_period(details, low=low, high=high):
+                return [
+                    detail
+                    for detail in details
+                    if low * 1_000_000
+                    <= min(span["start_time_unix_nano"] for span in detail["spans"])
+                    < high * 1_000_000
+                ]
+
+            combined = NativeTraceWindow(in_period(old + new), project_id="space", prices=[])
+            alone = NativeTraceWindow(in_period(new), project_id="space", prices=[])
+            isolated = combined.metrics({**params, "filters": scope})
+            expected = alone.metrics(params)
+            with self.subTest(period=(older, newer)):
+                self.assertGreater(combined.metrics(params)["traceCount"], expected["traceCount"])
+                self.assertEqual(isolated["traceCount"], expected["traceCount"])
+                self.assertEqual(isolated["usage"]["cost"], expected["usage"]["cost"])
+                self.assertIsNotNone(isolated["usage"]["cost"]["total"])
+                self.assertEqual(
+                    isolated["coverage"]["knownUsageCalls"],
+                    isolated["coverage"]["billableCalls"],
+                )
+
+    def test_readback_window_covers_the_rebased_sample(self):
+        sample, _, _ = rebased_sample()
+        spans = sample_spans(sample)
+        window = demo_readback_window(sample)
+        self.assertEqual(window["to"], int(_ANCHOR["anchor_ns"]) // 1_000_000 + 1)
+        self.assertLessEqual(window["from"], min(span.start_time_unix_nano for span in spans) // 1_000_000)
+        self.assertLessEqual(window["from"], window["to"] - 54 * 3_600_000)
 
 
 @override_settings(
@@ -310,6 +656,7 @@ class OnboardingDemoTests(TestCase):
             len({span.start_time_unix_nano // hour_ns for span in roots}), 6
         )
         normalized_models = set()
+        unreported = []
         for span in spans:
             attrs = {item.key: item.value for item in span.attributes}
             kind_attr = attrs.get("langfuse.observation.type")
@@ -317,6 +664,15 @@ class OnboardingDemoTests(TestCase):
             if kind not in {"generation", "embedding"}:
                 continue
             normalized_models.add(attrs["gen_ai.request.model"].string_value)
+            scenario = attrs.get("aivision.demo.scenario")
+            if scenario is not None and scenario.string_value == "unknown_usage":
+                # Missing usage is never normalized into zero tokens or cost.
+                unreported.append(span)
+                self.assertFalse(
+                    any(key.startswith("gen_ai.usage.") for key in attrs), attrs.keys()
+                )
+                self.assertNotIn("langfuse.observation.cost_details", attrs)
+                continue
             input_tokens = attrs["gen_ai.usage.input_tokens"].int_value
             output_tokens = attrs["gen_ai.usage.output_tokens"].int_value
             self.assertGreater(input_tokens, 0)
@@ -326,14 +682,26 @@ class OnboardingDemoTests(TestCase):
             )
             if kind == "embedding":
                 self.assertEqual(output_tokens, 0)
+        self.assertEqual(len(unreported), 1)
         self.assertEqual(
             normalized_models,
-            {"gpt-4o-mini", "gpt-4.1-mini", "text-embedding-3-small"},
+            {"gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1", "text-embedding-3-small"},
         )
         scenarios = receipt["scenarios"]
-        self.assertEqual(set(scenarios), {"session", "mcp", "skill", "decision", "memory"})
+        self.assertEqual(
+            set(scenarios),
+            {
+                "session",
+                "mcp",
+                "skill",
+                "decision",
+                "memory",
+                "subagent",
+                "unknown_usage",
+            },
+        )
         by_id = {(span.trace_id.hex(), span.span_id.hex()): span for span in spans}
-        for scenario in ("mcp", "skill", "decision", "memory"):
+        for scenario in ("mcp", "skill", "decision", "memory", "subagent", "unknown_usage"):
             target = scenarios[scenario]
             span = by_id[(target["trace_id"], target["span_id"])]
             attrs = {item.key: item.value for item in span.attributes}
@@ -372,6 +740,99 @@ class OnboardingDemoTests(TestCase):
             healthy_root.end_time_unix_nano - healthy_root.start_time_unix_nano,
         )
 
+    def _payload_scenes(self, call):
+        request = ExportTraceServiceRequest.FromString(call.kwargs["data"])
+        scenes = {}
+        for resource in request.resource_spans:
+            scene = next(
+                item.value.string_value
+                for item in resource.resource.attributes
+                if item.key == "ant.agent.scene"
+            )
+            for scope in resource.scope_spans:
+                for span in scope.spans:
+                    scenes[span.trace_id.hex()] = scene
+        return scenes
+
+    @patch("apps.core.views.langfuse_ingest.requests.post")
+    @patch("apps.core.views.onboarding_demo.remote")
+    def test_fresh_import_scopes_the_priced_comparison_to_its_batch(self, remote, send):
+        business = create_test_agent(
+            space=self.space,
+            agent_type=self.agent_type,
+            agent_product="langfuse",
+            name="My Agent",
+        )
+        before = Agent.objects.values().get(pk=business.pk)
+        remote.side_effect = self._builtin_response
+        send.return_value = Mock(status_code=200, content=b"")
+
+        receipt = self._confirm().data["data"]
+
+        self.assertEqual(send.call_count, 1)
+        claims = verify_ingest_token(send.call_args.kwargs["headers"]["Authorization"])
+        self.assertEqual(claims["aid"], receipt["agent_uuid"])
+        scenes = self._payload_scenes(send.call_args)
+        scene = receipt["cost_comparison"]["scene"]
+        unknown = receipt["scenarios"]["unknown_usage"]["trace_id"]
+        self.assertEqual(scenes.pop(unknown), scene.replace("demo-", "demo-unknown-", 1))
+        self.assertEqual(set(scenes.values()), {scene})
+        self.assertIn(receipt["cost_comparison"]["previous_trace_id"], scenes)
+        self.assertEqual(Agent.objects.values().get(pk=business.pk), before)
+        self.assertEqual(Agent.objects.filter(space=self.space).count(), 2)
+
+    @patch("apps.core.views.langfuse_ingest.requests.post")
+    @patch("apps.core.views.onboarding_demo.remote")
+    def test_new_sample_version_adds_an_isolated_batch_to_the_same_agent(
+        self, remote, send
+    ):
+        business = create_test_agent(
+            space=self.space,
+            agent_type=self.agent_type,
+            agent_product="langfuse",
+            name="My Agent",
+        )
+        before = Agent.objects.values().get(pk=business.pk)
+        remote.side_effect = self._builtin_response
+        send.return_value = Mock(status_code=200, content=b"")
+        first = self._confirm("zh-CN").data["data"]
+        demo = Agent.objects.get(uuid=first["agent_uuid"])
+        demo.name = "My renamed demo"
+        demo.save(update_fields=["name"])
+
+        # An upgraded bundle within the same 24 hours overlaps the earlier batch.
+        _, digest = load_demo_sample()
+        upgraded = f"{digest}-next"
+        later = timezone.now() + timedelta(minutes=5)
+        with patch(
+            "apps.core.views.onboarding_demo.load_demo_sample",
+            side_effect=lambda: (load_demo_sample()[0], upgraded),
+        ), patch("django.utils.timezone.now", return_value=later):
+            second = self._confirm("en-US").data["data"]
+            self.assertEqual(self._confirm().data["data"], second)
+
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(second["agent_uuid"], first["agent_uuid"])
+        self.assertEqual(second["diagnoser_uuid"], first["diagnoser_uuid"])
+        self.assertNotEqual(
+            second["cost_comparison"]["scene"], first["cost_comparison"]["scene"]
+        )
+        self.assertFalse(set(readback_targets(first)) & set(readback_targets(second)))
+        self.assertNotEqual(
+            first["scenarios"]["session"]["session_id"],
+            second["scenarios"]["session"]["session_id"],
+        )
+        old_scenes = self._payload_scenes(send.call_args_list[0])
+        new_scenes = self._payload_scenes(send.call_args_list[1])
+        self.assertFalse(set(old_scenes) & set(new_scenes))
+        self.assertFalse(set(old_scenes.values()) & set(new_scenes.values()))
+        self.assertIn(second["cost_comparison"]["scene"], new_scenes.values())
+        demo.refresh_from_db()
+        self.assertEqual(demo.name, "My renamed demo")
+        self.assertEqual(demo.metadata["onboarding_demo"]["sample_digest"], upgraded)
+        self.assertEqual(Agent.objects.values().get(pk=business.pk), before)
+        self.assertEqual(Agent.objects.filter(space=self.space).count(), 2)
+
     @patch("apps.core.views.langfuse_ingest.requests.post")
     @patch("apps.core.views.onboarding_demo.remote")
     def test_old_sample_refreshes_without_creating_a_second_agent(self, remote, send):
@@ -388,6 +849,11 @@ class OnboardingDemoTests(TestCase):
         self.assertEqual(first["agent_uuid"], refreshed["agent_uuid"])
         self.assertEqual(first["diagnoser_uuid"], refreshed["diagnoser_uuid"])
         self.assertNotEqual(first["trace_id"], refreshed["trace_id"])
+        # Renewal keeps the old batch but gives the new one its own scene.
+        self.assertNotEqual(
+            first["cost_comparison"]["scene"], refreshed["cost_comparison"]["scene"]
+        )
+        self.assertFalse(set(readback_targets(first)) & set(readback_targets(refreshed)))
         self.assertIn("comparison_trace_id", first)
         self.assertNotEqual(
             first["comparison_trace_id"], refreshed["comparison_trace_id"]
@@ -415,14 +881,7 @@ class OnboardingDemoTests(TestCase):
             "django.utils.timezone.now", return_value=now + timedelta(minutes=1)
         ):
             self.assertEqual(self._confirm().data["data"], receipt)
-        targets = {
-            receipt["trace_id"]: receipt["span_count"],
-            receipt["comparison_trace_id"]: receipt["comparison_span_count"],
-        }
-        for scenario in receipt["scenarios"].values():
-            targets[scenario["trace_id"]] = scenario["span_count"]
-        for turn in receipt["scenarios"]["session"]["turns"]:
-            targets[turn["trace_id"]] = turn["span_count"]
+        targets = readback_targets(receipt)
 
         def complete(*, trace_id, **kwargs):
             return {"meta": {"complete": True, "expectedSpanCount": targets[trace_id]}}
@@ -434,6 +893,18 @@ class OnboardingDemoTests(TestCase):
             self.assertEqual(self._confirm().data["data"], receipt)
 
         self.assertEqual(read.call_count, 1 + len(targets))
+        self.assertEqual(
+            {call.kwargs["trace_id"] for call in read.call_args_list[1:]}, set(targets)
+        )
+        # The readback covers the rebased sample, not a fixed 24-hour window.
+        request = ExportTraceServiceRequest.FromString(send.call_args.kwargs["data"])
+        window = demo_readback_window(request)
+        anchor_ms = max(span.end_time_unix_nano for span in sample_spans(request)) // 1_000_000
+        for call in read.call_args_list:
+            params = call.kwargs["query_params"]
+            self.assertEqual((params["from"], params["to"]), (window["from"], window["to"]))
+        self.assertEqual(window["to"], anchor_ms + 1)
+        self.assertLessEqual(window["from"], anchor_ms - 54 * 3_600_000)
         self.assertEqual(send.call_count, 2)
         self.assertEqual(
             send.call_args_list[0].kwargs["data"], send.call_args.kwargs["data"]
@@ -471,16 +942,7 @@ class OnboardingDemoTests(TestCase):
         self.assertEqual(Agent.objects.filter(space=self.space).count(), 1)
         self.assertEqual(send.call_count, 1)
 
-        targets = {
-            receipt["trace_id"]: receipt["span_count"],
-            receipt["comparison_trace_id"]: receipt["comparison_span_count"],
-            **{
-                scene["trace_id"]: scene["span_count"]
-                for scene in receipt["scenarios"].values()
-            },
-        }
-        for turn in receipt["scenarios"]["session"]["turns"]:
-            targets[turn["trace_id"]] = turn["span_count"]
+        targets = readback_targets(receipt)
 
         def complete(*, trace_id, **kwargs):
             return {"meta": {"complete": True, "expectedSpanCount": targets[trace_id]}}
@@ -559,16 +1021,7 @@ class OnboardingDemoTests(TestCase):
         remote.side_effect = self._builtin_response
         send.return_value = Mock(status_code=200, content=b"")
         receipt = self._confirm().data["data"]
-        targets = {
-            receipt["trace_id"]: receipt["span_count"],
-            receipt["comparison_trace_id"]: receipt["comparison_span_count"],
-            **{
-                scene["trace_id"]: scene["span_count"]
-                for scene in receipt["scenarios"].values()
-            },
-        }
-        for turn in receipt["scenarios"]["session"]["turns"]:
-            targets[turn["trace_id"]] = turn["span_count"]
+        targets = readback_targets(receipt)
         memory_trace_id = receipt["scenarios"]["memory"]["trace_id"]
 
         def read(*, trace_id, **kwargs):

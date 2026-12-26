@@ -21,6 +21,7 @@ from apps.core.services.onboarding_demo import (
     DEMO_METADATA_KEY,
     OnboardingDemoError,
     authorize_demo,
+    demo_readback_window,
     load_demo_sample,
     rebase_demo_sample,
     reserve_demo_agent,
@@ -78,14 +79,13 @@ def _import_sample(agent, upstream, payload):
         raise OnboardingDemoError("Collector did not accept every sample span")
 
 
-def _needs_import(agent, user, state, trace_id, span_count):
+def _needs_import(agent, user, state, trace_id, span_count, window):
     accepted_at = state["accepted_at"]
     if accepted_at is None:
         return True
     if timezone.now().timestamp() - accepted_at < _INGEST_SETTLING_SECONDS:
         # The gateway can acknowledge before storage has flushed the batch.
         return False
-    anchor_ms = int(state["anchor_ns"]) // 1_000_000
     detail = get_default_trace_query_service().get_trace_detail(
         space=agent.space,
         user=user,
@@ -93,8 +93,9 @@ def _needs_import(agent, user, state, trace_id, span_count):
         query_params={
             "agent_product": agent.agent_product,
             "agent_uuid": agent.uuid,
-            "from": anchor_ms - 86_400_000,
-            "to": anchor_ms + 1,
+            # Cover the actual rebased sample, including the previous period.
+            "from": window["from"],
+            "to": window["to"],
         },
         source_system_override="signoz",
     )
@@ -118,6 +119,7 @@ def _prepare_demo(user, space_id, agent_id, sample, digest, upstream):
     if state["sample_digest"] != digest:
         raise OnboardingDemoError("Sample version changed; retry the current version")
     receipt, traces_to_check = rebase_demo_sample(sample, agent.uuid, state)
+    window = demo_readback_window(sample)
     diagnoser_uuid = _prepare_rule(agent, space_id)
     changed = agent.status != 1
     # Trace routing recognizes pending Agents; a disabled example may be
@@ -126,7 +128,7 @@ def _prepare_demo(user, space_id, agent_id, sample, digest, upstream):
         agent.status = 2
         agent.save(update_fields=["status", "gmt_modified"])
     if any(
-        _needs_import(agent, user, state, trace_id, count)
+        _needs_import(agent, user, state, trace_id, count, window)
         for trace_id, count in traces_to_check.items()
     ):
         _import_sample(agent, upstream, sample.SerializeToString())

@@ -35,10 +35,12 @@ _SERVER = "storage_policy"
 _RETRIEVE = "retrieve_policy"
 _DESCRIPTION = "Retrieve the tenant's storage policy from its vector index."
 _USAGE_METHOD = "Synthetic lexical token counts for the example"
+_UNREPORTED_USAGE_METHOD = "Not reported by the legacy gateway"
 _SCENARIO = "aivision.demo.scenario"
 _SAMPLE_ENCODING = "aivision.onboarding.demo"
 _GENERAL_MODEL = "gpt-4o-mini"
 _REVIEW_MODEL = "gpt-4.1-mini"
+_FLAGSHIP_MODEL = "gpt-4.1"
 _EMBEDDING_MODEL = "text-embedding-3-small"
 _SKILL = "retention-audit"
 _DECISION = "Choose a model for the audit summary"
@@ -52,6 +54,24 @@ _MEMORY_RECALL = "powercontext.recall"
 _MEMORY_READ = "powercontext.prepare_context"
 _MEMORY_SEARCH = "powercontext.memory.search"
 _MEMORY_FORECAST = "Forecast with remembered policy"
+_CAPACITY_SERVER = "capacity_registry"
+_RESERVE = "reserve_quota"
+_RESERVE_DESCRIPTION = "Reserve archive storage quota for a tenant in the capacity registry."
+# MCP server and description for each tool dispatched through an MCP client.
+_MCP_TOOLS = {
+    _RETRIEVE: (_SERVER, _DESCRIPTION),
+    _RESERVE: (_CAPACITY_SERVER, _RESERVE_DESCRIPTION),
+}
+_SUBAGENT = "policy-verifier"
+_SUBAGENT_AGENT = f"invoke_agent {_SUBAGENT}"
+_SUBAGENT_ID = "demo-orion-policy-verifier"
+_SKILL_FILE = "/workspace/skills/capacity-checklist/SKILL.md"
+_READ_FILE = "read_file"
+_PUBLISH = "publish_status_page"
+_APPROVAL = "Approve the quota reservation"
+_UNREPORTED_COMPLETION = "Legacy gateway completion"
+# Built-in tools whose transport is the agent runtime rather than MCP or a Skill.
+_BUILTIN_TOOLS = {_READ_FILE, _PUBLISH}
 _MEMORY_OPERATIONS = {
     _MEMORY_CAPTURE: ("powercontext.client", "capture_content_source", "dependency"),
     _MEMORY_READ: ("powercontext.client", "prepare_context", "dependency"),
@@ -63,6 +83,7 @@ _MEMORY_OPERATIONS = {
 _DEMO_RATES = {
     _GENERAL_MODEL: (Decimal("0.30"), Decimal("1.20")),
     _REVIEW_MODEL: (Decimal("0.80"), Decimal("3.20")),
+    _FLAGSHIP_MODEL: (Decimal("2.00"), Decimal("8.00")),
     _EMBEDDING_MODEL: (Decimal("0.08"), Decimal(0)),
 }
 _MINUTE_NS = 60_000_000_000
@@ -72,8 +93,16 @@ _INDEX_DEADLINE_MS = 250
 _SIMULATED_MODEL_LATENCY_MS = {
     _GENERAL_MODEL: 145,
     _REVIEW_MODEL: 285,
+    _FLAGSHIP_MODEL: 420,
     _EMBEDDING_MODEL: 22,
 }
+# Current runs stay within six hours and prior-period runs within 28-30 hours
+# of the newest span. The backend renews an anchor after 16 hours, so both
+# cohorts remain in the current and previous 24-hour windows until renewal.
+# The unreported-usage example stays older than 48 hours to keep the priced
+# period comparison complete; it remains within a three-day range.
+_PREVIOUS_PERIOD_MINUTES = (28 * 60, 30 * 60)
+_UNREPORTED_USAGE_AGE_MINUTES = 54 * 60
 
 
 @dataclass(frozen=True)
@@ -166,6 +195,24 @@ _RUNS = (
             "Turn the previous forecast into a release review note for Finance. Include the peak volume and retention window.",
         ),
     ),
+    # The previous 24-hour period ran release reviews on the larger model. The
+    # current period moved them to the smaller review model, so spend, growth
+    # and movement rankings lead with different models.
+    DemoRun(
+        "success",
+        "orion",
+        1795,
+        60,
+        model=_FLAGSHIP_MODEL,
+        session="demo-orion-rollout-review-prior",
+        followups=(
+            "Release Engineering expects 14 GiB per day during the rollout window. Rework your previous estimate.",
+            "Summarize your previous estimate for the release review, with the policy reference for the on-call engineer.",
+        ),
+    ),
+    DemoRun("success", "atlas", 1760, 70, model=_FLAGSHIP_MODEL),
+    DemoRun("retry", "nova", 1725, 275),
+    DemoRun("success", "nova", 1690, 45),
 )
 
 
@@ -252,13 +299,19 @@ class DemoSDKSession(SDKSession):
                     "decision": "Route a compliance review",
                     "memory_write": "Remember the Atlas storage policy",
                     "memory_read": "Plan Atlas weekend capacity",
+                    "digest": "Summarize the storage on-call handoff",
+                    "unreported_usage": "Replay a forecast through the legacy gateway",
                 }[phase],
                 as_type="agent",
                 input=[{"role": "user", "content": prompt}],
                 metadata={
                     "scenario": run.scenario,
                     "tenant": run.tenant,
-                    "usage_method": _USAGE_METHOD,
+                    "usage_method": (
+                        _UNREPORTED_USAGE_METHOD
+                        if phase == "unreported_usage"
+                        else _USAGE_METHOD
+                    ),
                     "data_source": "Simulated demonstration; model timing and cost are generated locally",
                 },
             ) as observation:
@@ -397,15 +450,30 @@ def attribute(attributes, key):
 
 def prepare_tool_span(span):
     # The SDK records the real LangChain tool call but does not know its transport.
-    # Every retrieve_policy invocation in DemoRAGFixture is dispatched via MCP.
-    if span.name == _RETRIEVE:
+    # Every retrieve_policy and reserve_quota invocation is dispatched via MCP.
+    if span.name in _MCP_TOOLS:
+        server, description = _MCP_TOOLS[span.name]
         for key, value in {
             "agentic.tool.type": "mcp",
-            "agentic.tool.raw_name": f"mcp__{_SERVER}__{_RETRIEVE}",
-            "agentic.tool.name": f"{_SERVER}.{_RETRIEVE}",
-            "gen_ai.tool.description": _DESCRIPTION,
+            "agentic.tool.raw_name": f"mcp__{server}__{span.name}",
+            "agentic.tool.name": f"{server}.{span.name}",
+            "gen_ai.tool.description": description,
         }.items():
             span.attributes.add(key=key, value={"string_value": value})
+    if span.name in _BUILTIN_TOOLS:
+        add_attributes(
+            span.attributes,
+            {
+                "agentic.tool.type": "builtin",
+                "agentic.tool.name": span.name,
+                "agentic.tool.raw_name": span.name,
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": span.name,
+                "gen_ai.tool.call.arguments": attribute(
+                    span.attributes, "langfuse.observation.input"
+                ),
+            },
+        )
     if span.status.code == Status.STATUS_CODE_UNSET:
         output = json.loads(
             attribute(span.attributes, "langfuse.observation.output") or "null"
@@ -428,7 +496,7 @@ def add_attributes(attributes, values):
         attributes.add(key=key, value=encoded)
 
 
-def prepare_model_span(span, kind):
+def prepare_model_span(span, kind, *, usage_reported=True):
     # LangChain defaults unnamed calls to the implementation class name.
     if kind == "generation" and span.name == DemoPolicyChat.__name__:
         span.name = "Chat completion"
@@ -436,6 +504,28 @@ def prepare_model_span(span, kind):
     usage = json.loads(
         attribute(span.attributes, "langfuse.observation.usage_details") or "{}"
     )
+    if not usage_reported:
+        # A gateway that reports neither usage nor cost must stay unknown.
+        # Never synthesize zero tokens or a zero amount for this call.
+        if (
+            kind != "generation"
+            or model not in _DEMO_RATES
+            or usage
+            or attribute(span.attributes, "langfuse.observation.cost_details")
+        ):
+            raise ValueError(f"Unexpected usage on unreported call {span.name}")
+        add_attributes(
+            span.attributes,
+            {
+                "gen_ai.provider.name": "openai",
+                "gen_ai.request.model": model,
+                "gen_ai.response.model": model,
+                "aivision.billing.mode": "pay_as_you_go",
+                "aivision.demo.usage_reported": False,
+                "aivision.demo.simulated_latency_ms": _SIMULATED_MODEL_LATENCY_MS[model],
+            },
+        )
+        return
     if (
         model not in _DEMO_RATES
         or not all(type(usage.get(key)) is int for key in ("input", "output", "total"))
@@ -478,9 +568,13 @@ def prepare_model_span(span, kind):
 def prepare_demo_span(span, kind, *, scenario):
     add_attributes(span.attributes, {_SAMPLE_ENCODING: True})
     if kind in {"generation", "embedding"}:
-        prepare_model_span(span, kind)
+        prepare_model_span(span, kind, usage_reported=scenario != "unknown_usage")
+        if scenario == "unknown_usage":
+            add_attributes(span.attributes, {_SCENARIO: scenario})
     if kind == "tool":
         prepare_tool_span(span)
+    if scenario == "subagent":
+        prepare_release_span(span)
     if not span.parent_span_id:
         # Session and Trace detail consume the standard message arrays directly.
         for name in ("input", "output"):
@@ -539,6 +633,63 @@ def prepare_demo_span(span, kind, *, scenario):
             span.attributes,
             {"gen_ai.span.kind": "LLM", "agentic.response.index": "0"},
         )
+
+
+def prepare_release_span(span):
+    """Record the delegation, approval and call links the SDK cannot infer."""
+    if span.name == _SUBAGENT:
+        task = json.loads(attribute(span.attributes, "langfuse.observation.input"))
+        add_attributes(
+            span.attributes,
+            {
+                _SCENARIO: "subagent",
+                "agentic.tool.type": "subagent",
+                "agentic.tool.name": _SUBAGENT,
+                "agentic.tool.raw_name": _SUBAGENT,
+                "gen_ai.operation.name": "execute_tool",
+                "agentic.subagent.id": _SUBAGENT_ID,
+                "agentic.subagent.type": _SUBAGENT,
+                "agentic.subagent.mode": "sync",
+                "agentic.subagent.description": task["task"],
+            },
+        )
+    elif span.name == _SUBAGENT_AGENT:
+        add_attributes(
+            span.attributes,
+            {
+                "gen_ai.operation.name": "invoke_agent",
+                "gen_ai.agent.name": _SUBAGENT,
+                "agentic.subagent.id": _SUBAGENT_ID,
+                "agentic.subagent.type": _SUBAGENT,
+                "agentic.subagent.mode": "sync",
+            },
+        )
+    elif span.name == _APPROVAL:
+        record = json.loads(attribute(span.attributes, "langfuse.observation.output"))
+        add_attributes(
+            span.attributes,
+            {
+                "agentic.decision.type": "tool_approval",
+                "agentic.decision.provider": "policy-engine",
+                "agentic.decision.model": "jev-latest",
+                "agentic.decision.choice": record["choice"],
+                "agentic.decision.applied": record["choice"],
+                "agentic.decision.action": "auto_approved",
+                "agentic.decision.confidence": record["confidence"],
+                "agentic.decision.options": json.dumps(record["options"]),
+                "agentic.decision.latency_ms": (
+                    span.end_time_unix_nano - span.start_time_unix_nano
+                )
+                / 1_000_000,
+                "agentic.decision.raw": json.dumps(record),
+                "gen_ai.tool.call.id": record["tool_call_id"],
+            },
+        )
+    elif span.name == _RESERVE:
+        call_id = json.loads(
+            attribute(span.attributes, "langfuse.observation.metadata.tool_call_id")
+        )
+        add_attributes(span.attributes, {"gen_ai.tool.call.id": call_id})
 
 
 def prepare_memory_span(span, scenario):
@@ -952,6 +1103,269 @@ async def capture_memory(sdk):
     return written["trace_id"], recalled["trace_id"]
 
 
+_CAPACITY_CHECKLIST = """---
+name: capacity-checklist
+description: Confirm retention and archive capacity before a storage rollout.
+---
+# Capacity checklist
+
+1. Read the tenant's current retention policy.
+2. Reserve retention days × daily GiB in the encrypted archive.
+3. Request approval before reserving quota in the capacity registry.
+"""
+
+_RELEASE_REPORT = """# Orion release readiness
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Retention window | Pass | policy-orion keeps application audit logs for 30 days |
+| Archive capacity | Reserved | 300 GiB in capacity_registry |
+| Quota approval | Allowed | policy-engine, confidence 0.94 |
+
+Reserve **300 GiB** for Orion's rollout: 10 GiB per day for the 30-day retention window.
+"""
+
+# A compact static page: no scripts, external resources or binary assets.
+_RELEASE_HTML = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    "<title>Orion release readiness</title><style>"
+    "body{font-family:system-ui,sans-serif;margin:24px;color:#1f2937}"
+    "table{border-collapse:collapse}th,td{border:1px solid #d1d5db;padding:6px 10px;text-align:left}"
+    ".pass{color:#047857;font-weight:600}</style></head><body>"
+    "<h1>Orion release readiness</h1>"
+    "<p>Reserve <strong>300 GiB</strong> for the 30-day retention window.</p>"
+    "<table><tr><th>Check</th><th>Result</th></tr>"
+    '<tr><td>Retention window</td><td class="pass">Pass</td></tr>'
+    '<tr><td>Archive capacity</td><td class="pass">Reserved</td></tr>'
+    '<tr><td>Quota approval</td><td class="pass">Allowed</td></tr>'
+    "</table></body></html>"
+)
+
+
+def read_workspace_file(file_path: str) -> str:
+    """Read the bundled Skill instructions from the simulated agent workspace."""
+    if file_path != _SKILL_FILE:
+        raise ToolException(f"{file_path}: No such file or directory")
+    return _CAPACITY_CHECKLIST
+
+
+def publish_status_page(title: str, html: str) -> dict:
+    """Publish the release readiness page to the simulated status site."""
+    return {"title": title, "page": "orion-release-readiness.html", "bytes": len(html)}
+
+
+async def capture_release_review(sdk):
+    """A primary agent delegates to a subagent, then reserves quota via MCP."""
+    sdk.run = DemoRun("release-review", "orion", 48, 0, model=_REVIEW_MODEL)
+    sid = "demo-orion-release-readiness"
+    policy = _POLICIES["orion"]
+    reserve_gib = policy.retention_days * policy.daily_gib
+    prompt = (
+        "Prepare Orion's release readiness report. Ask the policy verifier to confirm the "
+        "retention checklist, then reserve the archive quota the rollout needs."
+    )
+    task = f"Verify Orion's retention checklist before we reserve {reserve_gib} GiB."
+    calls = []
+    server = FastMCP(_CAPACITY_SERVER)
+
+    @server.tool(name=_RESERVE, description=_RESERVE_DESCRIPTION)
+    async def reserve_quota(tenant: str, gib: int) -> dict:
+        await asyncio.sleep(0.04)
+        return {
+            "tenant": tenant,
+            "reserved_gib": gib,
+            "reservation_id": f"reservation-{tenant}-{gib}",
+            "state": "reserved",
+        }
+
+    async def reserve_via_mcp(tenant: str, gib: int) -> dict:
+        async with create_connected_server_and_client_session(server) as client:
+            result = await client.call_tool(_RESERVE, {"tenant": tenant, "gib": gib})
+        calls.append({"kind": "mcp_call", "tool": _RESERVE, "failed": result.isError})
+        text = " ".join(
+            item.text for item in result.content if isinstance(item, TextContent)
+        )
+        if result.isError:
+            raise ToolException(text)
+        return result.structuredContent or json.loads(text)
+
+    tools = {
+        _READ_FILE: StructuredTool.from_function(
+            read_workspace_file,
+            name=_READ_FILE,
+            description="Read a file from the agent workspace.",
+        ),
+        _RESERVE: StructuredTool.from_function(
+            coroutine=reserve_via_mcp, name=_RESERVE, description=_RESERVE_DESCRIPTION
+        ),
+        _PUBLISH: StructuredTool.from_function(
+            publish_status_page,
+            name=_PUBLISH,
+            description="Publish a static status page for the release.",
+        ),
+    }
+    config, _ = sdk.config(sid)
+
+    async def call(name, args, call_id=None):
+        message = await tools[name].ainvoke(
+            {
+                "name": name,
+                "args": args,
+                "id": call_id or f"call-{uuid4().hex}",
+                "type": "tool_call",
+            },
+            config=config,
+        )
+        if message.status != "success":
+            raise ValueError(f"{name} did not complete")
+        return message.content
+
+    with propagate_attributes(
+        session_id=sid,
+        user_id="demo-orion",
+        tags=["onboarding-demo", "release-review"],
+    ):
+        # The entry span records no conversation of its own, so Trace previews
+        # come from the single primary agent rather than the subagent.
+        with sdk.client.start_as_current_observation(
+            name="Orion release readiness",
+            metadata={
+                "scenario": "release-review",
+                "tenant": "orion",
+                "usage_method": _USAGE_METHOD,
+                "data_source": "Simulated demonstration; model timing and cost are generated locally",
+            },
+        ):
+            trace_id = sdk.client.get_current_trace_id()
+            with sdk.client.start_as_current_observation(
+                name="Release reviewer",
+                as_type="agent",
+                input=[{"role": "user", "content": prompt}],
+            ) as reviewer:
+                await capture_answer(
+                    sdk,
+                    "Plan the release review",
+                    _REVIEW_MODEL,
+                    [HumanMessage(content=prompt)],
+                    f"Delegate the retention checklist to {_SUBAGENT}, then request approval "
+                    f"to reserve {reserve_gib} GiB in the capacity registry.",
+                )
+                with sdk.client.start_as_current_observation(
+                    name=_SUBAGENT,
+                    as_type="tool",
+                    input={"task": task, "tenant": "orion"},
+                ) as delegation:
+                    with sdk.client.start_as_current_observation(
+                        name=_SUBAGENT_AGENT,
+                        as_type="agent",
+                        input=[{"role": "user", "content": task}],
+                    ) as verifier:
+                        checklist = await call(_READ_FILE, {"file_path": _SKILL_FILE})
+                        verdict = await capture_answer(
+                            sdk,
+                            "Check the retention checklist",
+                            _GENERAL_MODEL,
+                            [
+                                SystemMessage(content=checklist),
+                                HumanMessage(content=task),
+                            ],
+                            f"Checklist passed: policy-orion keeps {policy.log_type} for "
+                            f"{policy.retention_days} days, so the rollout needs {reserve_gib} GiB "
+                            f"at {policy.daily_gib} GiB per day.",
+                        )
+                        verifier.update(output=[{"role": "assistant", "content": verdict}])
+                    delegation.update(output={"status": "success", "verdict": verdict})
+                call_id = f"call-{uuid4().hex}"
+                with sdk.client.start_as_current_observation(
+                    name=_APPROVAL,
+                    input={
+                        "tool": f"{_CAPACITY_SERVER}.{_RESERVE}",
+                        "tenant": "orion",
+                        "gib": reserve_gib,
+                    },
+                    metadata={
+                        "data_source": "Scripted demonstration of a tool approval decision"
+                    },
+                ) as approval:
+                    await asyncio.sleep(0.02)
+                    approval.update(
+                        output={
+                            "choice": "allow",
+                            "confidence": 0.94,
+                            "options": {"allow": 0.94, "ask_user": 0.05, "deny": 0.01},
+                            "tool_call_id": call_id,
+                            "reason": "The reservation matches the verified retention requirement.",
+                        }
+                    )
+                reservation = await call(
+                    _RESERVE, {"tenant": "orion", "gib": reserve_gib}, call_id
+                )
+                report = await capture_answer(
+                    sdk,
+                    "Draft the release readiness report",
+                    _REVIEW_MODEL,
+                    [
+                        SystemMessage(
+                            content=f"Verifier: {verdict}\nReservation: {reservation}"
+                        ),
+                        HumanMessage(content=prompt),
+                    ],
+                    _RELEASE_REPORT,
+                )
+                await call(
+                    _PUBLISH, {"title": "Orion release readiness", "html": _RELEASE_HTML}
+                )
+                reviewer.update(output=[{"role": "assistant", "content": report}])
+    if len(calls) != 1 or calls[0]["failed"]:
+        raise ValueError("The quota reservation did not complete through MCP")
+    return trace_id, calls
+
+
+async def capture_prior_digest(sdk):
+    """A short previous-period call gives the review model a small baseline."""
+    sdk.run = DemoRun("handoff-digest", "orion", 0, 0, model=_REVIEW_MODEL)
+    sid = "demo-orion-oncall-handoff"
+    prompt = (
+        "Summarize Orion's storage handoff for the next on-call engineer in one sentence."
+    )
+    with sdk.root(sid, "digest", prompt) as root:
+        root["output"] = await capture_answer(
+            sdk,
+            "Summarize the handoff",
+            _REVIEW_MODEL,
+            [HumanMessage(content=prompt)],
+            "Orion keeps 30 days of application audit logs; confirm the 300 GiB reserve before the rollout.",
+        )
+        return root["trace_id"]
+
+
+async def capture_unreported_usage(sdk):
+    """A gateway response without usage or cost, kept outside the priced periods."""
+    sdk.run = DemoRun("unreported-usage", "nova", 0, 0)
+    sid = "demo-nova-legacy-gateway"
+    policy = _POLICIES["nova"]
+    prompt = (
+        "Re-run Nova's quarter-end storage estimate through the legacy gateway so we can "
+        "compare it with the current forecast."
+    )
+    answer = (
+        f"Reserve {policy.retention_days * policy.daily_gib} GiB for Nova: {policy.daily_gib} GiB "
+        f"per day for {policy.retention_days} days. The legacy gateway did not report token usage."
+    )
+    with sdk.root(sid, "unreported_usage", prompt) as root:
+        with sdk.client.start_as_current_observation(
+            name=_UNREPORTED_COMPLETION,
+            as_type="generation",
+            model=_GENERAL_MODEL,
+            input=[{"role": "user", "content": prompt}],
+            metadata={"usage_method": _UNREPORTED_USAGE_METHOD},
+        ) as completion:
+            await asyncio.sleep(_SIMULATED_MODEL_LATENCY_MS[_GENERAL_MODEL] / 1000)
+            completion.update(output=[{"role": "assistant", "content": answer}])
+        root["output"] = answer
+        return root["trace_id"]
+
+
 async def capture_sessions(sdk):
     run_id = uuid4().hex
     sessions = {}
@@ -978,11 +1392,17 @@ async def capture_sessions(sdk):
     skill = await capture_skill(sdk)
     decision = await capture_decision(sdk)
     memory_write, memory_read = await capture_memory(sdk)
+    release, release_calls = await capture_release_review(sdk)
+    digest = await capture_prior_digest(sdk)
+    unreported = await capture_unreported_usage(sdk)
     system_examples = (
-        ("skill", skill, 20),
-        ("decision", decision, 25),
-        ("", memory_write, 18),
-        ("memory", memory_read, 4),
+        ("skill", skill, 20, []),
+        ("decision", decision, 25, []),
+        ("", memory_write, 18, []),
+        ("memory", memory_read, 4, []),
+        ("subagent", release, 48, release_calls),
+        ("", digest, 1745, []),
+        ("unknown_usage", unreported, _UNREPORTED_USAGE_AGE_MINUTES, []),
     )
     return [sessions[index] for index in range(len(_RUNS))], system_examples
 
@@ -993,6 +1413,12 @@ def main():
         "--out", type=Path, required=True, help="Destination OTLP protobuf file"
     )
     args = parser.parse_args()
+    earliest, latest = _PREVIOUS_PERIOD_MINUTES
+    if any(
+        6 * 60 < run.age_minutes < earliest or run.age_minutes > latest
+        for run in _RUNS
+    ):
+        raise ValueError("Every run must belong to the current or previous cohort")
     repo = Path(__file__).resolve().parents[4]
     clear_environment()
     payload = ExportTraceServiceRequest()
@@ -1073,12 +1499,12 @@ def main():
                     end_ns=anchor_ns - (run.age_minutes - turn * 2) * _MINUTE_NS,
                     expect_embedding=False,
                 )
-        for scenario, trace_id, age in system_examples:
+        for scenario, trace_id, age, mcp_calls in system_examples:
             append_trace(
                 payload,
                 capture.exports,
                 bytes.fromhex(trace_id),
-                [],
+                mcp_calls,
                 expected_failure=False,
                 end_ns=anchor_ns - age * _MINUTE_NS,
                 expect_embedding=False,
