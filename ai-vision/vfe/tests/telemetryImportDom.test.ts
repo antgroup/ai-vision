@@ -10,6 +10,7 @@ import ts from "typescript"
 
 import type { V2SpaceAgentsResponse } from "../src/agents/lib/observabilityV2Api.ts"
 import type { AgentType } from "../src/contexts/AgentContext.tsx"
+import { importRefreshInterval } from "../src/features/telemetry-import/jobProgress.ts"
 import {
   localDateTime,
   presetWindowRange,
@@ -229,6 +230,8 @@ async function fixture({
     traceStatus,
     savedSourceId: saved ? 42 : (null as number | null),
     detail: {} as Partial<ImportJobDetail>,
+    detailFailure: undefined as "network" | number | undefined,
+    detailRetryAfter: undefined as string | undefined,
     listSnapshot: undefined as ImportJobSummary | undefined,
     sessionMatch: false,
     sessionFilter: mappedSession,
@@ -349,7 +352,17 @@ async function fixture({
       preflight = {}
       return ok(job())
     }
-    if (url === `${base}/${jobId}`) return ok(job())
+    if (url === `${base}/${jobId}`) {
+      const failure = observed.detailFailure
+      if (failure === "network") throw new TypeError("Failed to fetch")
+      if (failure) {
+        const headers = new Headers()
+        if (observed.detailRetryAfter)
+          headers.set("Retry-After", observed.detailRetryAfter)
+        return new Response(null, { status: failure, headers })
+      }
+      return ok(job())
+    }
     if (url.startsWith(`${base}/${jobId}/verified-traces`)) {
       if (observed.traceStatus === "expired") return expired()
       if (observed.traceStatus === "bounds_unavailable")
@@ -2089,6 +2102,90 @@ test("start conflict prompts for Check and lifecycle consequences are confirmed 
     ["start", "check", "start", "pause", "resume", "cancel", "close"]
   )
 })
+
+async function pollingJob(context: TestContext, state: ImportJobState) {
+  context.mock.timers.enable({
+    apis: ["Date", "setInterval", "setTimeout"],
+    now: Date.parse(start),
+  })
+  const ui = await fixture({ path: jobRoute, state })
+  context.after(ui.close)
+  const tick = async (ms: number) => {
+    await act(async () => context.mock.timers.tick(ms))
+    // Flush React Query's notifications after the request settles.
+    await act(async () => context.mock.timers.tick(0))
+  }
+  const reads = () =>
+    ui.requests.filter(({ url }) => url === `${base}/${jobId}`).length
+  await tick(0)
+  assert.ok(ui.button("jobs.refresh"))
+  return { ui, tick, reads }
+}
+
+for (const [state, failure, automatic] of [
+  ["queued", "network", true],
+  ["running", 408, true],
+  ["running", 429, true],
+  ["running", 503, true],
+  ["running", 403, false],
+  ["running", 404, false],
+] as const) {
+  test(`${state} detail recovers ${automatic ? "automatically" : "on manual refresh"} after ${failure} failure`, async (context) => {
+    const { ui, tick, reads } = await pollingJob(context, state)
+    const warning = "telemetryImport.jobs.refreshFailed"
+
+    ui.observed.detailFailure = failure
+    await tick(importRefreshInterval)
+    await tick(1_000)
+    await tick(2_000)
+    assert.ok(ui.text().includes(warning))
+    assert.ok(ui.text().includes(`telemetryImport.status.${state}`))
+    assert.equal(reads(), 4) // Initial load, failed poll and two retries.
+
+    ui.observed.detailFailure = undefined
+    ui.observed.state = "completed"
+    await tick(importRefreshInterval)
+    assert.equal(reads(), automatic ? 5 : 4)
+    if (!automatic) {
+      await act(async () => ui.button("jobs.refresh")?.click())
+      await tick(0)
+    }
+    assert.ok(ui.text().includes("telemetryImport.status.completed"))
+    assert.ok(!ui.text().includes(warning))
+    await tick(importRefreshInterval)
+    assert.equal(reads(), 5)
+  })
+}
+
+for (const status of [429, 503]) {
+  test(`detail respects Retry-After on ${status} for both retries and the next poll`, async (context) => {
+    const { ui, tick, reads } = await pollingJob(context, "running")
+    ui.observed.detailFailure = status
+    const failAfter = async (ms: number) => {
+      ui.observed.detailRetryAfter =
+        status === 429 ? "60" : new Date(Date.now() + ms + 60_000).toUTCString()
+      await tick(ms)
+    }
+    await failAfter(importRefreshInterval)
+    for (const count of [2, 3]) {
+      await tick(59_999)
+      assert.equal(reads(), count)
+      await failAfter(1)
+    }
+    assert.ok(ui.text().includes("telemetryImport.jobs.refreshFailed"))
+    ui.observed.detailFailure = undefined
+    await tick(59_999)
+    assert.equal(reads(), 4)
+    await tick(1)
+    assert.equal(reads(), 5)
+    assert.ok(!ui.text().includes("telemetryImport.jobs.refreshFailed"))
+    ui.observed.state = "completed"
+    await tick(importRefreshInterval)
+    assert.ok(ui.text().includes("telemetryImport.status.completed"))
+    await tick(importRefreshInterval)
+    assert.equal(reads(), 6)
+  })
+}
 
 test("active detail polls and offers retry only when a failed delivery is eligible", async (context) => {
   const ui = await fixture({

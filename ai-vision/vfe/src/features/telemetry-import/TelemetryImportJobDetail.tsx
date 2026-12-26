@@ -14,6 +14,7 @@ import {
   TriangleAlert,
 } from "lucide-react"
 
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
 import { AlertDialogContent } from "@/components/dialogs/AlertDialogContent"
 import {
   AlertDialog,
@@ -327,6 +328,28 @@ function ConfirmJobAction({
   )
 }
 
+// Longer delays overflow browser timers and can cause immediate retries.
+const MAX_TIMER_DELAY = 2_147_483_647
+
+function jobRetryAfterMs(error: Error) {
+  const { status } = parseTelemetryImportError(error)
+  if (status !== 429 && status !== 503) return 0
+  const retryAfter = parseTraceErrorRetryAfter(error)
+  return retryAfter ? Math.max(0, retryAfter.retryAt - Date.now()) : 0
+}
+
+function jobPollInterval(error: Error | null) {
+  if (!error || error instanceof TypeError) return importRefreshInterval
+  const { status } = parseTelemetryImportError(error)
+  const transient =
+    status === 408 || status === 429 || (status !== undefined && status >= 500)
+  if (!transient) return false
+  const delay = jobRetryAfterMs(error)
+  return delay > MAX_TIMER_DELAY
+    ? false
+    : Math.max(importRefreshInterval, delay)
+}
+
 export function TelemetryImportJobDetail({
   spaceId,
   jobUuid,
@@ -358,14 +381,15 @@ export function TelemetryImportJobDetail({
     queryFn: ({ signal }) =>
       telemetryImportApi.getJob(spaceId, jobUuid, signal),
     staleTime: 1500,
-    retry: 2,
+    retry: (attempt, error) =>
+      attempt < 2 && jobRetryAfterMs(error) <= MAX_TIMER_DELAY,
+    // Keep the usual one- and two-second backoff unless the server asks for longer.
+    retryDelay: (attempt, error) =>
+      Math.max(1_000 * 2 ** attempt, jobRetryAfterMs(error)),
     refetchOnWindowFocus: false,
-    refetchInterval: (query) =>
-      !operation &&
-      query.state.data &&
-      liveImportStates.has(query.state.data.state) &&
-      query.state.status !== "error"
-        ? importRefreshInterval
+    refetchInterval: ({ state: { data, error } }) =>
+      !operation && data && liveImportStates.has(data.state)
+        ? jobPollInterval(error)
         : false,
   })
   const job = detail.data
