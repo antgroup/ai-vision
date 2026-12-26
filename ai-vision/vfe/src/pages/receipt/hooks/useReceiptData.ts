@@ -125,7 +125,8 @@ export function buildReceiptAgents(
     agent_name?: string
     runtime_type?: string
     display_name?: string | null
-  }[]
+  }[],
+  requestedProducts: readonly string[] = []
 ): ReceiptAgentDescriptor[] {
   const seen = new Set<string>()
   const result: ReceiptAgentDescriptor[] = []
@@ -153,10 +154,24 @@ export function buildReceiptAgents(
   for (const { agentLabel } of result) {
     counts.set(agentLabel, (counts.get(agentLabel) ?? 0) + 1)
   }
+  // The skipped selection shows raw product IDs, so reserve those labels too.
+  for (const product of new Set(requestedProducts)) {
+    if (!seen.has(product)) {
+      counts.set(product, (counts.get(product) ?? 0) + 1)
+    }
+  }
+  const reservedLabels = new Set(counts.keys())
   for (const agent of result) {
     const { agentLabel, agentProduct } = agent
     if (counts.get(agentLabel) !== 1 && agentLabel !== agentProduct) {
-      agent.agentLabel = `${agentLabel} (${agentProduct})`
+      const qualified = `${agentLabel} (${agentProduct})`
+      let label = qualified
+      // A raw ID or another display name can already equal the qualified label.
+      for (let suffix = 2; reservedLabels.has(label); suffix++) {
+        label = `${qualified} (${suffix})`
+      }
+      reservedLabels.add(label)
+      agent.agentLabel = label
     }
   }
   return result

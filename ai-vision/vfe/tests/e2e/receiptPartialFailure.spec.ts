@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import { expect, test, type Page } from "@playwright/test"
 import type { AgentQueryPayload } from "../../src/agents/types"
 import {
@@ -12,6 +13,7 @@ async function openReceipt(
     claudeControl,
     retryGate,
     standalone = false,
+    requested,
     language = "en-US",
     products = ["Codex", "ClaudeCode"],
     summary,
@@ -19,6 +21,7 @@ async function openReceipt(
     claudeControl?: { allowRetry: boolean }
     retryGate?: Promise<void>
     standalone?: boolean
+    requested?: string
     language?: string
     products?: string[]
     summary?: (
@@ -96,13 +99,13 @@ async function openReceipt(
     )
     await route.fulfill({ status: result.status, json: result.body })
   })
-  await page.goto(
-    standalone ? "/receipt-spa" : `/receipt?spaceId=${guideSpace}&range=3h`
-  )
+  const params = new URLSearchParams({ spaceId: guideSpace, range: "3h" })
+  if (requested) params.set("agents", requested)
+  await page.goto(standalone ? "/receipt-spa" : `/receipt?${params}`)
   return requests
 }
 
-async function downloadReceipt(page: Page) {
+async function downloadReceipt(page: Page, filename?: string) {
   // Inspect the actual SVG passed to the PNG rasterizer.
   await page.evaluate(() => {
     const serialize = XMLSerializer.prototype.serializeToString
@@ -117,8 +120,12 @@ async function downloadReceipt(page: Page) {
     }
   })
   const download = page.waitForEvent("download")
-  await page.getByRole("button", { name: "Save receipt" }).click()
-  expect((await download).suggestedFilename()).toMatch(/\.png$/)
+  await page
+    .getByRole("button", { name: /Save receipt|保存小票|レシートを保存/ })
+    .click()
+  const image = await download
+  expect(image.suggestedFilename()).toMatch(/\.png$/)
+  if (filename) await image.saveAs(test.info().outputPath(filename))
   return page.evaluate(() => sessionStorage.getItem("receiptSvg"))
 }
 
@@ -148,6 +155,67 @@ test("partial receipt exports known usage and retries only the unavailable Agent
   expect(requests.ClaudeCode).toHaveLength(2)
   expect(requests.ClaudeCode[1]).toEqual(requests.ClaudeCode[0])
 })
+
+for (const [language, before, after, unavailable] of [
+  [
+    "en-US",
+    "120 known tokens · 1 of 3 Agents loaded",
+    "160 known tokens · 2 of 3 Agents loaded",
+    "Unavailable",
+  ],
+  [
+    "zh-CN",
+    "已知用量 120 Token · 已加载 1 / 3 个 Agent",
+    "已知用量 160 Token · 已加载 2 / 3 个 Agent",
+    "暂不可用",
+  ],
+  [
+    "ja-JP",
+    "取得済みのトークン数 120 · Agent 3 件中 1 件を読み込み済み",
+    "取得済みのトークン数 160 · Agent 3 件中 2 件を読み込み済み",
+    "取得できません",
+  ],
+]) {
+  test(`export keeps the skipped selection before and after retry (${language})`, async ({
+    page,
+  }) => {
+    if (language === "zh-CN")
+      await page.setViewportSize({ width: 390, height: 844 })
+    const requested = "Codex,ClaudeCode,RetiredAgent"
+    const requests = await openReceipt(page, { language, requested })
+    const skipped = await page
+      .getByRole("complementary")
+      .getByRole("status")
+      .innerText()
+    expect(skipped).toContain("RetiredAgent")
+    const retry = page.getByRole("button", { name: /ClaudeCode/ })
+    await expect(retry).toBeEnabled()
+    const first = await downloadReceipt(page, "before-retry.png")
+    await retry.click()
+    await expect(retry).toHaveCount(0)
+    const second = await downloadReceipt(page, "after-retry.png")
+    if (language === "zh-CN") {
+      for (const stage of ["before", "after"]) {
+        const png = await readFile(test.info().outputPath(`${stage}-retry.png`))
+        // The export is 2x. A clipped desktop card still produces a 904px PNG.
+        expect(png.readUInt32BE(16)).toBeLessThanOrEqual(390 * 2)
+      }
+    }
+    expect(first).toContain(before)
+    expect(first).toContain(skipped)
+    expect(first).toContain(`ClaudeCode${unavailable}`)
+    expect(first).toContain("100.0%")
+    expect(second).toContain(after)
+    expect(second).toContain(skipped)
+    expect(second).not.toContain(`ClaudeCode${unavailable}`)
+    expect(second).toContain("75.0%")
+    expect(second).toContain("25.0%")
+    expect(requests.Codex).toHaveLength(1)
+    expect(requests.ClaudeCode).toHaveLength(2)
+    expect(requests.ClaudeCode[1]).toEqual(requests.ClaudeCode[0])
+    expect(new URL(page.url()).searchParams.get("agents")).toBe(requested)
+  })
+}
 
 for (const change of ["selection", "time range"]) {
   test(`a late retry is ignored after a ${change} change`, async ({ page }) => {
@@ -362,3 +430,77 @@ test("colliding labels identify each product in the receipt, PNG and retry name"
   expect(requests[failed]).toHaveLength(2)
   expect(requests[success]).toHaveLength(1)
 })
+
+for (const { title, skipped, label } of [
+  {
+    title:
+      "a skipped raw product ID cannot collide with a queried receipt label",
+    skipped: ["Claude Code"],
+    label: "Claude Code (Ant Claude Code)",
+  },
+  {
+    title:
+      "a qualified receipt label cannot collide with another skipped raw ID",
+    skipped: ["Claude Code", "Claude Code (Ant Claude Code)"],
+    label: "Claude Code (Ant Claude Code) (2)",
+  },
+]) {
+  test(title, async ({ page }) => {
+    const product = "Ant Claude Code"
+    const requested = ["Codex", product, ...skipped].join(",")
+    const requests = await openReceipt(page, {
+      products: ["Codex", product],
+      requested,
+      summary: (id, attempt) => {
+        if (id === "Codex") return { input_tokens: 100, output_tokens: 20 }
+        if (attempt === 1) return null
+        return {
+          input_tokens: 10,
+          output_tokens: 20,
+          cache_creation_tokens: 10,
+        }
+      },
+    })
+    const count = skipped.length + 2
+    const beforeCoverage = `120 known tokens · 1 of ${count} Agents loaded`
+    const afterCoverage = `160 known tokens · 2 of ${count} Agents loaded`
+    const skippedNote = `Skipped unavailable Agents: ${new Intl.ListFormat("en-US", { style: "narrow" }).format(skipped)}.`
+    await expect(page.getByText(beforeCoverage)).toBeVisible()
+    const retry = page.getByRole("button", { name: /^Retry Claude Code/ })
+    await expect(retry).toBeEnabled()
+    const retryName = await retry.getAttribute("aria-label")
+    const before = await downloadReceipt(page, "collision-before-retry.png")
+    await page.screenshot({
+      path: test.info().outputPath("collision-before-ui.png"),
+      fullPage: true,
+    })
+    await retry.click()
+    await expect(page.getByText(afterCoverage)).toBeVisible()
+    await expect(retry).toHaveCount(0)
+    const after = await downloadReceipt(page, "collision-after-retry.png")
+    await page.screenshot({
+      path: test.info().outputPath("collision-after-ui.png"),
+      fullPage: true,
+    })
+
+    expect(retryName).toBe(`Retry ${label}`)
+    await expect(page.getByRole("checkbox", { name: label })).toBeChecked()
+    await expect(
+      page.getByText(`Cache writes reported by ${label}`, { exact: true })
+    ).toBeVisible()
+    expect(before).toContain(beforeCoverage)
+    expect(before).toContain(`${label}Unavailable`)
+    expect(before).toContain(skippedNote)
+    expect(before).not.toContain("Retry")
+    expect(after).toContain(afterCoverage)
+    expect(after).toContain(`${label}25.0%`)
+    expect(after).toContain(`Cache writes reported by ${label}`)
+    expect(after).toContain(skippedNote)
+    expect(after).not.toContain(`${label}Unavailable`)
+    expect(requests.Codex).toHaveLength(1)
+    expect(requests[product]).toHaveLength(2)
+    expect(requests[product][1]).toEqual(requests[product][0])
+    expect(Object.keys(requests)).toEqual(["Codex", product])
+    expect(new URL(page.url()).searchParams.get("agents")).toBe(requested)
+  })
+}

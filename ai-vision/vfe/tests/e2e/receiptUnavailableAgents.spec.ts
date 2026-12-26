@@ -180,6 +180,13 @@ test("an empty Space preserves the unavailable filter and sends no summaries", a
   await expect(
     page.getByRole("status").filter({ hasText: "RetiredAgent" })
   ).toBeVisible()
+  const emptyReceipt = page
+    .getByRole("heading", { name: "Token usage receipt" })
+    .locator("..")
+  await expect(emptyReceipt).toContainText(
+    "Skipped unavailable Agents: RetiredAgent."
+  )
+  await expect(page.getByText("Total tokens", { exact: true })).toHaveCount(0)
   await expectSelection("RetiredAgent", [])
 })
 
