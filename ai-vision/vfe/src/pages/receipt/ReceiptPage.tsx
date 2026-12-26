@@ -92,19 +92,19 @@ export default function ReceiptPage() {
     [user]
   )
 
+  // null awaits initialization. An empty array means the user cleared the selection.
+  const [requestedProducts, setRequestedProducts] = useState<string[] | null>(
+    null
+  )
+
   const availableAgents: ReceiptAgentDescriptor[] = useMemo(
-    () => buildReceiptAgents(agents, agentTypes),
-    [agents, agentTypes]
+    () => buildReceiptAgents(agents, agentTypes, requestedProducts ?? []),
+    [agents, agentTypes, requestedProducts]
   )
 
   const agentsByProduct = useMemo(
     () => new Map(availableAgents.map((agent) => [agent.agentProduct, agent])),
     [availableAgents]
-  )
-
-  // null awaits initialization. An empty array means the user cleared the selection.
-  const [requestedProducts, setRequestedProducts] = useState<string[] | null>(
-    null
   )
 
   useEffect(() => {
