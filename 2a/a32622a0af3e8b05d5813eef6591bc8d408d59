@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/tests/test_build_info.py
+  s_f5d0b45035935d::t_22223507c98d6d 154,172-173
+ai-vision/aivision-py-be/apps/core/tests/test_local_auth.py
+  s_f5d0b45035935d::t_22223507c98d6d 67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2aa32622a0af3e8b05d5813eef6591bc8d408d59",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_22223507c98d6d": 17
+  }
+}

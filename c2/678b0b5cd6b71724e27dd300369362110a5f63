@@ -1,0 +1,32 @@
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_f5d0b45035935d::t_a8ec51f645fb31 89-97,99,629-632,637
+ai-vision/aivision-py-be/apps/core/tests/test_serve_with_projector.py
+  s_f5d0b45035935d::t_3d34d6345045f0 552,576
+  s_f5d0b45035935d::t_745a7061b542d8 68-69,331,334,338,342
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_ingest_mappings.py
+  s_f5d0b45035935d::t_5f414df013a730 818-827
+  s_f5d0b45035935d::t_1275b24692eb7e 792-817
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "c2678b0b5cd6b71724e27dd300369362110a5f63",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1275b24692eb7e": 5,
+    "t_3d34d6345045f0": 1,
+    "t_5f414df013a730": 5,
+    "t_745a7061b542d8": 1,
+    "t_a8ec51f645fb31": 5
+  }
+}

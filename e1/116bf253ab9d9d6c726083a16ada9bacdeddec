@@ -1,0 +1,58 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_041c019177d5ea::t_dfd8026c1f5e99 75-92
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_041c019177d5ea::t_dfd8026c1f5e99 75-92
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_041c019177d5ea::t_dfd8026c1f5e99 75-92
+agentlens/docs/projection/framework.md
+  s_041c019177d5ea::t_3bd7527a569f55 3-4
+agentlens/src/agentlens/service/datasource/otel_mapper.py
+  s_041c019177d5ea::t_57e64f3332592c 116,118-121
+agentlens/tests/signoz/test_otel_mapper.py
+  s_041c019177d5ea::t_e29eb9cd2e8def 47-59
+ai-vision/vfe/src/components/traces-otel/spanKind.ts
+  s_041c019177d5ea::t_87de647567055f 62-64
+ai-vision/vfe/src/components/traces-otel/spanUsage.ts
+  s_041c019177d5ea::t_fcfe2431930063 174
+ai-vision/vfe/src/components/traces/shared/traceExport.ts
+  s_041c019177d5ea::t_6078aef61fe2f8 86-87,90
+ai-vision/vfe/src/components/traces/shared/traceUserInput.ts
+  s_041c019177d5ea::t_57a81da657da12 131-133
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_041c019177d5ea::t_c843b2dae9f323 1154-1165
+ai-vision/vfe/src/pages/LoongSuiteOnboardingPage.tsx
+  s_041c019177d5ea::t_31e25dcfeafca7 1-130
+ai-vision/vfe/src/pages/onboarding/HighlightedCode.tsx
+  s_041c019177d5ea::t_03ffcc812ea0f5 7-8,11,15-16
+ai-vision/vfe/src/pages/onboarding/OnboardingPageTemplate.tsx
+  s_041c019177d5ea::t_085d483bea18a3 139-140
+ai-vision/vfe/src/pages/onboarding/localAgents.ts
+  s_041c019177d5ea::t_86125edfc01df2 1-67
+ai-vision/vfe/src/pages/onboarding/loongsuite.ts
+  s_041c019177d5ea::t_d696ea9ea25f42 1-389
+ai-vision/vfe/src/router.tsx
+  s_041c019177d5ea::t_1ebc29c2c35302 21,189-192
+ai-vision/vfe/tests/loongsuite.test.ts
+  s_041c019177d5ea::t_bf973d1c39f96e 1-65
+ai-vision/vfe/tests/spanUsage.test.ts
+  s_041c019177d5ea::t_057dc265fe0f00 56-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "e1116bf253ab9d9d6c726083a16ada9bacdeddec",
+  "prompts": {},
+  "sessions": {
+    "s_041c019177d5ea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278bc-3bb8-7262-82b3-e435b4fea57c",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_dfd8026c1f5e99": 53
+  }
+}

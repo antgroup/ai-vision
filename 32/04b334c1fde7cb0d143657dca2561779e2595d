@@ -1,0 +1,40 @@
+ai-vision/vfe/tests/e2e/pilotSharedConfig.spec.ts
+  s_eafb080bc8ecf9::t_4dd4c5d83a394a 294-295
+  s_eafb080bc8ecf9::t_0d46d09ea7e532 65,243,271-279,286-293,307-309
+ai-vision/vfe/src/pages/onboarding/pilotMerge.ts
+  s_eafb080bc8ecf9::t_023988ebf85894 116,120
+  s_eafb080bc8ecf9::t_ccf4e40f810494 4-11,82-85,91-94,149-156,164,170,172-185
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_eafb080bc8ecf9::t_ccf4e40f810494 106-107,228-232
+ai-vision/vfe/tests/pilotSetup.test.ts
+  s_eafb080bc8ecf9::t_93510ce81138a3 296-299,351-354,360-361
+  s_eafb080bc8ecf9::t_74d4bab4f9d81c 9-12,181-184,215,258-295,300-350,355-359,362-366
+  s_eafb080bc8ecf9::t_5398962da6c206 367
+ai-vision/vfe/src/pages/onboarding/PilotLocalMerge.tsx
+  s_eafb080bc8ecf9::t_ccf4e40f810494 31,65,205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3204b334c1fde7cb0d143657dca2561779e2595d",
+  "prompts": {},
+  "sessions": {
+    "s_eafb080bc8ecf9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c74-9cde-7390-a95b-3fa6592cf88e",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_023988ebf85894": 2,
+    "t_0d46d09ea7e532": 2,
+    "t_4dd4c5d83a394a": 2,
+    "t_74d4bab4f9d81c": 2,
+    "t_7e7bb41bfb548c": 2,
+    "t_93510ce81138a3": 2,
+    "t_ccf4e40f810494": 2
+  }
+}

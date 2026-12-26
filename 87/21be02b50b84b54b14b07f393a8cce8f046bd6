@@ -1,0 +1,93 @@
+ai-vision/agent-plugins/tests/native_agent_e2e/test_platform_verify.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 66,74,121,123-124,169-209
+  s_632ae95ede407c::t_a84309d03fdf51 210
+deploy/all-in-one/upgrade_smoke.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 70-71,144,153-154,170-176,188-193,224-238
+deploy/config/release-dependencies.json
+  s_632ae95ede407c::t_cf1eee062bc9c0 2
+ai-vision/vfe/tests/e2e/receiptUnavailableAgents.spec.ts
+  s_632ae95ede407c::t_cf1eee062bc9c0 1-230
+.github/workflows/release-cli.yml
+  s_632ae95ede407c::t_cf1eee062bc9c0 14-19,68,83
+ai-vision/vfe/src/pages/receipt/utils/normalize.ts
+  s_632ae95ede407c::t_cf1eee062bc9c0 21-22,32,72,95-101,126
+deploy/all-in-one/README.md
+  s_632ae95ede407c::t_cf1eee062bc9c0 98-102,130-132,138-143
+deploy/all-in-one/test_upgrade_smoke.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 6,25-26,33,98-103,138-174
+.github/workflows/release-plugins.yml
+  s_632ae95ede407c::t_cf1eee062bc9c0 34-39,72,118,140
+ai-vision/vfe/tests/e2e/receiptPartialFailure.spec.ts
+  s_632ae95ede407c::t_cf1eee062bc9c0 1-364
+.github/workflows/release-images.yml
+  s_632ae95ede407c::t_cf1eee062bc9c0 19-22,284-287,295-298
+ai-vision/vfe/src/pages/receipt/Toolbar.tsx
+  s_632ae95ede407c::t_cf1eee062bc9c0 23,34,41-58,62,94-95,107-109
+ai-vision/vfe/src/pages/receipt/hooks/useReceiptData.ts
+  s_632ae95ede407c::t_cf1eee062bc9c0 14,63-64,67-76,78-80,152-161,167,194,196,199,211-254,258,264-265,268-270,272,274,278,280-315,329-331
+deploy/all-in-one/test_upgrade.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 18,58,69-70,72-74,76-78,80-81,117-151,191-199,203-208
+scripts/ci/test_plugin_build_scope.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 237,239-245,257-262,264-271,273,275,278-292
+  s_632ae95ede407c::t_89ca79832c4bae 293
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_632ae95ede407c::t_cf1eee062bc9c0 243-246
+docs/deployment/zh-CN/dev-image-release.md
+  s_632ae95ede407c::t_55b0bb6d5d5c32 116,118-119,128-131
+  s_632ae95ede407c::t_cf1eee062bc9c0 117,120-127,132
+scripts/ci/test_workflow_contracts.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 1284
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_632ae95ede407c::t_cf1eee062bc9c0 4765,4775-4777,4783-4790,4799-4800,7291-7294
+ai-vision/vfe/src/pages/receipt/Receipt.tsx
+  s_632ae95ede407c::t_cf1eee062bc9c0 15,54-56,161-163,166-167,170-172,176-233,302,304,329,332-348,360-388,395-399,414,434
+docs/deployment/en/dev-image-release.md
+  s_632ae95ede407c::t_55b0bb6d5d5c32 124-128,136-143
+  s_632ae95ede407c::t_cf1eee062bc9c0 129-135,144
+ai-vision/agent-plugins/tests/native_agent_e2e/platform_verify.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 177-188,499-501
+VERSION
+  s_632ae95ede407c::t_cf1eee062bc9c0 1
+ai-vision/vfe/tests/e2e/receiptCache.spec.ts
+  s_632ae95ede407c::t_cf1eee062bc9c0 1-181
+ai-vision/agent-plugins/tests/framework_e2e/test_verify_rag.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 723,725-731,791-795,811,820-842
+  s_632ae95ede407c::t_8b8ca91a7b5c11 843
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_632ae95ede407c::t_cf1eee062bc9c0 4752,4762-4764,4770-4776,4785-4786,7277-7280
+ai-vision/vfe/src/pages/receipt/ReceiptPage.tsx
+  s_632ae95ede407c::t_cf1eee062bc9c0 26,43-50,61,66,100-106,111-121,123-132,134-136,138-143,147-163,165,168-169,171,186-192,206,232,245-255,266-268
+ai-vision/agent-plugins/tests/framework_e2e/verify_rag.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 1022-1034,1124-1125
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_632ae95ede407c::t_cf1eee062bc9c0 4765,4775-4777,4783-4790,4799-4800,7291-7294
+ai-vision/vfe/src/pages/receipt/ReceiptSpaPage.tsx
+  s_632ae95ede407c::t_cf1eee062bc9c0 9-10,12,27,56-57,59,61,74-78,84-108
+ai-vision/vfe/tests/e2e/receiptQueryFailure.spec.ts
+  s_632ae95ede407c::t_cf1eee062bc9c0 1-125
+deploy/all-in-one/install-all-in-one.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 792-800,807-812
+deploy/all-in-one/upgrade_faults.py
+  s_632ae95ede407c::t_cf1eee062bc9c0 13,22-31,83-86,88-90,93,96-100,104,106-113,124-126,131-133,136-137,139-140,142-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8721be02b50b84b54b14b07f393a8cce8f046bd6",
+  "prompts": {},
+  "sessions": {
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0737b9b8ae1b24": 60,
+    "t_55b0bb6d5d5c32": 60,
+    "t_cf1eee062bc9c0": 60
+  }
+}

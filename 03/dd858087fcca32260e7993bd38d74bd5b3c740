@@ -1,0 +1,58 @@
+docs/deployment/zh-CN/dev-image-release.md
+  s_f5d0b45035935d::t_d2ac2c3da57b7f 35-38
+docs/deployment/en/dev-image-release.md
+  s_f5d0b45035935d::t_d2ac2c3da57b7f 36-39
+scripts/ci/release_publish.py
+  s_f5d0b45035935d::t_13007a16aca19f 492,512,515,519-520,531,1089,1110-1111
+  s_f5d0b45035935d::t_b2b5dbd6185558 461-485,984,1087-1088,1090-1105,1145-1146
+  s_f5d0b45035935d::t_b57f21a5791c2f 487-491,511,513-514,516-518,533
+.github/workflows/release-images.yml
+  s_f5d0b45035935d::t_c0994719e2a27e 57-60,92,100,108,118,163,197-200,939-940,975-976,980-1016,1022-1023
+  s_f5d0b45035935d::t_6f8db9d1c727df 109-111,114-117
+scripts/ci/test_public_release.py
+  s_f5d0b45035935d::t_41c2595edde470 224
+scripts/ci/test_workflow_contracts.py
+  s_f5d0b45035935d::t_0baea4136ef0e5 136-156,158,160-163,166-178
+  s_f5d0b45035935d::t_a1a56c7c38267c 184
+  s_f5d0b45035935d::t_f7ca1b18ca3960 157,159,164-165,192-196,279-286
+scripts/ci/test_ci_runtime_budget.py
+  s_f5d0b45035935d::t_a1a56c7c38267c 48
+scripts/ci/test_release.py
+  s_f5d0b45035935d::t_7f22f6141abd86 1236-1237,1239,1265-1269,1526-1530,1532-1543,1545-1554,1556-1563,1568-1573
+  s_f5d0b45035935d::t_b7714c90e5a394 1410-1411,1594
+  s_f5d0b45035935d::t_c5f1837763371c 1575-1580,1582-1584,1586-1593
+  s_f5d0b45035935d::t_cddcbc19a10eed 51-59,455,683,1400-1409
+  s_f5d0b45035935d::t_043df16f930315 47,445,801-802,1238,1359,1531,1544,1555,1564-1567,1574,1581,1585
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "03dd858087fcca32260e7993bd38d74bd5b3c740",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_043df16f930315": 12,
+    "t_0baea4136ef0e5": 12,
+    "t_13007a16aca19f": 12,
+    "t_41c2595edde470": 12,
+    "t_6f8db9d1c727df": 12,
+    "t_7f22f6141abd86": 12,
+    "t_a1a56c7c38267c": 12,
+    "t_b2b5dbd6185558": 12,
+    "t_b57f21a5791c2f": 12,
+    "t_c0994719e2a27e": 12,
+    "t_c5f1837763371c": 12,
+    "t_cddcbc19a10eed": 12,
+    "t_d2ac2c3da57b7f": 12,
+    "t_f7ca1b18ca3960": 12
+  }
+}

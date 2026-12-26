@@ -1,0 +1,22 @@
+ai-vision/aivision-py-be/apps/core/tests/test_serve_with_projector.py
+  s_f5d0b45035935d::t_b8fd22077577c6 119-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "dbd8b0aeb1958d64d5b6261d5016863c4c8ca8e6",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b8fd22077577c6": 24
+  }
+}

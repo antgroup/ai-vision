@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/tests/test_telemetry_import_concurrent_benchmark.py
+  s_f5d0b45035935d::t_a5277ec6878359 252-254,520
+  s_f5d0b45035935d::t_5ee2baa29bd90b 31-34,235-238,241-250,521-528,531,559-560,620-651,808-819
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "67a070b9be691e56b0f256cb75482eadfdcf2d96",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5ee2baa29bd90b": 42,
+    "t_a5277ec6878359": 42
+  }
+}

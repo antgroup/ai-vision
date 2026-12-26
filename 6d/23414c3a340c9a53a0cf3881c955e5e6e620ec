@@ -1,0 +1,30 @@
+aivision-cli/README.md
+  s_f5d0b45035935d::t_86cc1546638f2e 991-1000
+aivision-cli/internal/cli/release_test.go
+  s_f5d0b45035935d::t_86cc1546638f2e 24,96,111,115
+  s_f5d0b45035935d::t_932c2dae5404ca 93,97-110,112-114,116
+  s_f5d0b45035935d::t_e617eaf9ddae0c 203-206
+aivision-cli/internal/cli/release.go
+  s_f5d0b45035935d::t_86cc1546638f2e 190,212,215-216,220,224-226,228,236-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6d23414c3a340c9a53a0cf3881c955e5e6e620ec",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_86cc1546638f2e": 1,
+    "t_932c2dae5404ca": 1,
+    "t_e617eaf9ddae0c": 1
+  }
+}

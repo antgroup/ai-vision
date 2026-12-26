@@ -1,0 +1,41 @@
+ai-vision/vfe/tests/e2e/traceLabs.spec.ts
+  s_876a47bfdd99e5::t_3b635ae1de4bcf 6,20-23,71-74,79,88-90,120-139,143-152,306-309
+  s_876a47bfdd99e5::t_6b46455f24ab74 87,91-119,140-142
+  s_876a47bfdd99e5::t_b12a809a3e794a 80-82
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_876a47bfdd99e5::t_04c65260513fde 125,1243-1245,1247-1252,1324,1462-1468,2417,2422,2551,2610
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  s_876a47bfdd99e5::t_3b635ae1de4bcf 1631-1638
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  s_876a47bfdd99e5::t_87dbda3d1aa9e8 765-768
+ai-vision/vfe/tests/e2e-platform/onboardingDemo.spec.ts
+  s_876a47bfdd99e5::t_87dbda3d1aa9e8 199-202,347
+ai-vision/vfe/tests/e2e/productGuide.spec.ts
+  s_876a47bfdd99e5::t_87dbda3d1aa9e8 1320,1637
+ai-vision/vfe/tests/e2e/traceRootProcessReview.spec.ts
+  s_876a47bfdd99e5::t_3b635ae1de4bcf 74-86,88-103
+  s_876a47bfdd99e5::t_6b46455f24ab74 87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "94bf067d54783c4e9171ae8f2d1daa0c9ecdc1ef",
+  "prompts": {},
+  "sessions": {
+    "s_876a47bfdd99e5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278b4-5dc6-7d72-8882-5f0349eb6938",
+        "model": "laochou3/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04c65260513fde": 2,
+    "t_3b635ae1de4bcf": 2,
+    "t_6b46455f24ab74": 2,
+    "t_87dbda3d1aa9e8": 2,
+    "t_b12a809a3e794a": 2
+  }
+}

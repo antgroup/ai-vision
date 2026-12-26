@@ -1,0 +1,25 @@
+ai-vision/agent-plugins/agentic-otel-common/src/hook_build.rs
+  s_f5d0b45035935d::t_5c6fefef8fe816 1-35
+ai-vision/agent-plugins/claudecode/cchooks/build.rs
+  s_f5d0b45035935d::t_ce395c0682c190 2-4,10
+ai-vision/agent-plugins/codex/cdxhooks/build.rs
+  s_f5d0b45035935d::t_1bc7ad9465b268 2-4,10
+scripts/ci/README.md
+  s_f5d0b45035935d::t_fb632b084696e0 164-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "988d05638baae433249601b1e67388e8f52dc539",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

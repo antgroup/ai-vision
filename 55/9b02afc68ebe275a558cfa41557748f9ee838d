@@ -1,0 +1,28 @@
+ai-vision/agent-plugins/codex/cdxhooks/src/worker.rs
+  s_c24db9ec2e44f7::t_fdd4efa8a59397 706-733,735,1978-1982
+  s_c24db9ec2e44f7::t_b36c42e637c49d 1977
+  s_c24db9ec2e44f7::t_799edeafade811 734
+  s_c24db9ec2e44f7::t_fb50fc3c66581d 736
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "559b02afc68ebe275a558cfa41557748f9ee838d",
+  "prompts": {},
+  "sessions": {
+    "s_c24db9ec2e44f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29692-8feb-7dc1-93a4-4a308d68f9a8",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ab38a106c9ce97": 15,
+    "t_b36c42e637c49d": 15,
+    "t_c28b71646b76ac": 15,
+    "t_fdd4efa8a59397": 15
+  }
+}

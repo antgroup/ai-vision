@@ -1,0 +1,22 @@
+ai-vision/vfe/tests/e2e/personalBuiltinDiagnoser.spec.ts
+  s_25eddfee2590f0::t_4649f1e418974a 1182-1183,1185-1187,1192,1208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "98b92e7e03e23cc878f2328248679b924fb99004",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4649f1e418974a": 51
+  }
+}

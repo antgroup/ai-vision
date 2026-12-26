@@ -1,0 +1,35 @@
+README.zh-CN.md
+  s_64732d5dafa99b::t_ea9719d253d4f7 51
+  s_64732d5dafa99b::t_1d41c537173104 54-55,58
+README.ja.md
+  s_64732d5dafa99b::t_ea9719d253d4f7 47
+  s_64732d5dafa99b::t_1d41c537173104 50-51,54
+README.md
+  s_64732d5dafa99b::t_ea9719d253d4f7 47
+  s_64732d5dafa99b::t_1d41c537173104 50-51,54
+skills/README.md
+  s_64732d5dafa99b::t_7478a38e6db094 25-26,31-32,38-40
+  s_64732d5dafa99b::t_6dcfb2f8141af8 19,27-30,33-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1bed0f8b953967bdb3c2bb6808355165b5a588c4",
+  "prompts": {},
+  "sessions": {
+    "s_64732d5dafa99b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282c7-d77d-7380-9d90-e56724978af9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1d41c537173104": 11,
+    "t_6dcfb2f8141af8": 11,
+    "t_7478a38e6db094": 11,
+    "t_ea9719d253d4f7": 11
+  }
+}

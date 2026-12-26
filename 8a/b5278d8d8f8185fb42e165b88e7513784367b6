@@ -1,0 +1,21 @@
+ai-vision/vfe/tests/e2e/observationKeyErrors.spec.ts
+  s_1b66192c99816a::t_3baf59fee8a40c 1,4-53,55-79,83,107-109
+ai-vision/vfe/src/pages/settings/SettingsPage.tsx
+  s_1b66192c99816a::t_1b5de7332a954d 34,332,927
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "8ab5278d8d8f8185fb42e165b88e7513784367b6",
+  "prompts": {},
+  "sessions": {
+    "s_1b66192c99816a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28edf-f02f-7fd2-be71-e54f0cfa58d2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

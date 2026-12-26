@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py
+  s_44442941f48271::t_b13f753e238f82 584
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_onboarding.py
+  s_44442941f48271::t_b13f753e238f82 667
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f2092e2bc3c179e7a4da456fd32cef3c607633c2",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b13f753e238f82": 49
+  }
+}

@@ -1,0 +1,31 @@
+scripts/ci/README.md
+  s_f5d0b45035935d::t_c7e1535876a733 163-166
+scripts/ci/test_native_workflow_scope.py
+  s_f5d0b45035935d::t_ba0ff678f183d1 375,379-380
+  s_f5d0b45035935d::t_a2321610d2a7d7 142,157-158,363-374,376-378,381-382
+  s_f5d0b45035935d::t_484fe83bcc25c5 383
+.github/workflows/native-agent-e2e.yml
+  s_f5d0b45035935d::t_f4157253c194b7 144-153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "8645c0d20e6db2e702ea305caa9c5241cccebe4b",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a2321610d2a7d7": 6,
+    "t_ba0ff678f183d1": 6,
+    "t_c7e1535876a733": 6,
+    "t_f4157253c194b7": 6
+  }
+}

@@ -1,0 +1,24 @@
+docs/rfcs/loongsuite-framework.md
+  s_041c019177d5ea::t_d217f21f84ebfc 1-96
+docs/rfcs/README.md
+  s_041c019177d5ea::t_d217f21f84ebfc 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "3423d1da7733e146132ae77a1621997306998311",
+  "prompts": {},
+  "sessions": {
+    "s_041c019177d5ea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278bc-3bb8-7262-82b3-e435b4fea57c",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d217f21f84ebfc": 87
+  }
+}

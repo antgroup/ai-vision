@@ -1,0 +1,48 @@
+ai-vision/agent-plugins/weaver/policies/aivision/traces/README.md
+  s_b9c11d5acf12ab::t_907bea9f8c2b38 47-50
+ai-vision/agent-plugins/docs/standard/aivision/model-spans.md
+  s_b9c11d5acf12ab::t_0de449f06f00a7 83-92
+  s_b9c11d5acf12ab::t_432f302c16578a 313-318
+  s_b9c11d5acf12ab::t_78d00e5bedff1c 93
+ai-vision/agent-plugins/docs/semconv/spans.yaml
+  s_b9c11d5acf12ab::t_e465fd843a449a 249-251,295-297
+ai-vision/agent-plugins/docs/aivision-traces.md
+  s_b9c11d5acf12ab::t_907bea9f8c2b38 78-81
+ai-vision/agent-plugins/weaver/policies/aivision/traces/base/violations_compatibility_deprecated_genai.rego
+  s_b9c11d5acf12ab::t_e465fd843a449a 449-451,475,508
+ai-vision/agent-plugins/docs/semconv/traces.md
+  s_b9c11d5acf12ab::t_61c8637d4fc28a 78
+  s_b9c11d5acf12ab::t_0de449f06f00a7 89
+  s_b9c11d5acf12ab::t_432f302c16578a 87,113
+  s_b9c11d5acf12ab::t_09010fecd39001 88
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_b9c11d5acf12ab::t_8b613a34794db5 676,686,688-690,693,695-697,699-702
+  s_b9c11d5acf12ab::t_3019eabadece15 149-158,677,681,685,692,694,698,831-834,836-842
+  s_b9c11d5acf12ab::t_3db950b154f7ce 159
+ai-vision/agent-plugins/docs/semconv/attribute_groups.yaml
+  s_b9c11d5acf12ab::t_e465fd843a449a 29-51,241-264
+ai-vision/agent-plugins/weaver/policies/aivision/traces/base/README.md
+  s_b9c11d5acf12ab::t_907bea9f8c2b38 25-28
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_sdk_encoding.py
+  s_b9c11d5acf12ab::t_3b8621c4c45470 135-147,149-158,160-162,166-168,170-173,178-179,190-198,200-209
+  s_b9c11d5acf12ab::t_4cafd6323e88e5 199,212-215
+  s_b9c11d5acf12ab::t_e7720c9586bad8 148,159,163-165,169,174-177,180-189
+ai-vision/agent-plugins/docs/aivision-rules.md
+  s_b9c11d5acf12ab::t_907bea9f8c2b38 130-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "c6b6c9377bc03d93daefe03b6ea4ea3603111a0a",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+GOVERNANCE.md
+  s_65574f431ff765::t_89574796ae614a 83-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "c2c1b948ed07d3a320ee2f520235b582b73b287e",
+  "prompts": {},
+  "sessions": {
+    "s_65574f431ff765": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f39-a1c0-7c01-acf5-9d6be77dad3a",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

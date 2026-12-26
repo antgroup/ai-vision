@@ -1,0 +1,22 @@
+scripts/ci/test_ci_runtime_budget.py
+  s_632ae95ede407c::t_9df4ef4ac499dd 121,125-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "28ba89dc63c1fd432b76eaf0cbe7076cd8e79ed1",
+  "prompts": {},
+  "sessions": {
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9df4ef4ac499dd": 24
+  }
+}

@@ -1,0 +1,57 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 6435,6440,6473
+ai-vision/aivision-py-be/apps/core/services/tariffs.py
+  s_b9c11d5acf12ab::t_cf08bdbceccc9c 6,9,183,185-200,208,215,220,222,224-226,229-231,233-234,236-242,244,252,255-256
+  s_b9c11d5acf12ab::t_17f392734d2b9e 184
+ai-vision/vfe/src/features/model-pricing/CostSummary.tsx
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 206
+ai-vision/docs/observability/model-pricing.md
+  s_b9c11d5acf12ab::t_c19c7a8961f71f 200-209,216-218
+ai-vision/aivision-py-be/apps/core/tests/test_pricing_inventory_snapshot.py
+  s_b9c11d5acf12ab::t_c19c7a8961f71f 173-192
+ai-vision/aivision-py-be/apps/core/trace_query/metrics_projection.py
+  s_b9c11d5acf12ab::t_cd5bbb3d2202ce 34-36
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 6448,6453,6486
+ai-vision/vfe/src/components/traces/assistant/costQuestions.ts
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 359
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 6448,6453,6486
+ai-vision/vfe/tests/traceAssistantPricing.test.ts
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 96,104-105
+  s_b9c11d5acf12ab::t_58ecb4c9502591 106
+ai-vision/vfe/src/components/traces/assistant/CostGuidance.tsx
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 74-76
+ai-vision/aivision-py-be/apps/core/tests/test_multimodal_tariffs.py
+  s_b9c11d5acf12ab::t_41e7c43e5d8171 72-87,126,197-201,204-207,209-213,216-223
+  s_b9c11d5acf12ab::t_cd5bbb3d2202ce 202-203
+  s_b9c11d5acf12ab::t_17f392734d2b9e 89-102
+  s_b9c11d5acf12ab::t_182e2dfb7aad56 208,214-215
+  s_b9c11d5acf12ab::t_e7b4201d8503d0 88,224
+ai-vision/vfe/tests/e2e/compactCostSummary.spec.ts
+  s_b9c11d5acf12ab::t_40cdc4f25901cb 656,660,666,683
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_b9c11d5acf12ab::t_cd5bbb3d2202ce 18,366,376-377,381,557-561,564,568-569,571,583,606
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "a0b905c53f55f72f5c89b6f03513047eda789d5f",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17f392734d2b9e": 6,
+    "t_c19c7a8961f71f": 6,
+    "t_cd5bbb3d2202ce": 6,
+    "t_cf08bdbceccc9c": 6
+  }
+}

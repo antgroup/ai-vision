@@ -1,0 +1,26 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_4045b14af11f6c::t_b8074e461622e7 7262-7263
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_4045b14af11f6c::t_b8074e461622e7 7275-7276
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_4045b14af11f6c::t_b8074e461622e7 7275-7276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "6f536490d5d511350f2131ca4ded61146c2ecd09",
+  "prompts": {},
+  "sessions": {
+    "s_4045b14af11f6c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2aad0-f6b9-7150-ad05-7eaa8b29c0dd",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b8074e461622e7": 9
+  }
+}

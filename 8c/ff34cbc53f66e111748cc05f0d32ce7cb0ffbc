@@ -1,0 +1,48 @@
+.github/workflows/release-plugins.yml
+  s_632ae95ede407c::t_343e8265d32e3b 212-214
+  s_632ae95ede407c::t_3cf8dcbc6f2d75 215
+scripts/ci/release_hooks.py
+  s_632ae95ede407c::t_cffd81bdc249cb 19,100-118,123-124
+scripts/ci/release_reuse.py
+  s_632ae95ede407c::t_cffd81bdc249cb 105-106,108,121-122,124,126-128
+docs/deployment/en/dev-image-release.md
+  s_632ae95ede407c::t_2d0446acb460fe 303-315
+scripts/ci/test_release_hooks.py
+  s_632ae95ede407c::t_62686b2331936a 135-158,168-169,254-255
+  s_632ae95ede407c::t_a31cc09192588b 10,13
+  s_632ae95ede407c::t_d9a5a8e85a93f6 280-283,288,290-298,301-304,307-308
+  s_632ae95ede407c::t_3fa667057f02e9 70,72-87,89,191-209,212,216,219-226,230-253,256-260
+  s_632ae95ede407c::t_007ae309816181 299-300,310-311
+  s_632ae95ede407c::t_bea1fc27eebaaa 261
+docs/deployment/zh-CN/dev-image-release.md
+  s_632ae95ede407c::t_2d0446acb460fe 264-268
+scripts/ci/test_plugin_build_scope.py
+  s_632ae95ede407c::t_26a7112403934e 228-240,242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8cff34cbc53f66e111748cc05f0d32ce7cb0ffbc",
+  "prompts": {},
+  "sessions": {
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_007ae309816181": 2,
+    "t_26a7112403934e": 1,
+    "t_2d0446acb460fe": 61,
+    "t_343e8265d32e3b": 1,
+    "t_3fa667057f02e9": 61,
+    "t_62686b2331936a": 61,
+    "t_a31cc09192588b": 61,
+    "t_cffd81bdc249cb": 61,
+    "t_d9a5a8e85a93f6": 2
+  }
+}

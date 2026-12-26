@@ -1,0 +1,27 @@
+scripts/ci/README.md
+  s_632ae95ede407c::t_80eb5eb1548b4c 90,201
+.github/workflows/framework-e2e.yml
+  s_632ae95ede407c::t_80eb5eb1548b4c 171,212
+scripts/ci/test_ci_runtime_budget.py
+  s_632ae95ede407c::t_018537f7034931 121-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "32fddd54b9d836517dd493839508ec2c71eba48c",
+  "prompts": {},
+  "sessions": {
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_018537f7034931": 23,
+    "t_80eb5eb1548b4c": 23
+  }
+}

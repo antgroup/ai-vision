@@ -1,0 +1,40 @@
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_4bf69127104a42 4712,5002
+  s_25eddfee2590f0::t_af3ee320fc24e7 4991
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_4bf69127104a42 4712,5002
+  s_25eddfee2590f0::t_07ca5a1a279b03 4991
+ai-vision/vfe/src/components/traces/assistant/AssistantPlot.tsx
+  s_25eddfee2590f0::t_4bf69127104a42 31,33-38,46-47
+ai-vision/vfe/src/components/traces/assistant/renderPlot.ts
+  s_25eddfee2590f0::t_4bf69127104a42 9-10,12,80-91
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_4bf69127104a42 4699,4978,4989
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_4bf69127104a42 5,520,523-525
+ai-vision/vfe/tests/e2e/traceAssistantComplex.spec.ts
+  s_25eddfee2590f0::t_b1a72bcaacfdaa 540-553,555-588
+  s_25eddfee2590f0::t_b4975c121ee4c6 507-508,511-513,554
+ai-vision/vfe/src/components/traces/assistant/QuestionHistory.tsx
+  s_25eddfee2590f0::t_4bf69127104a42 82-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "abc2c5d9223d83ed7b290271852fae91ff96eb41",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4bf69127104a42": 3,
+    "t_b4975c121ee4c6": 3
+  }
+}

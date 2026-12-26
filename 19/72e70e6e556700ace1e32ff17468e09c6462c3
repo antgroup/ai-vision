@@ -1,0 +1,25 @@
+ai-vision/vfe/tests/e2e/localAuth.spec.ts
+  s_1396641bcd6528::t_0dcbced94a697b 285-299,301-316
+  s_1396641bcd6528::t_88970eef3dd56d 300
+ai-vision/vfe/src/pages/LocalAuthPage.tsx
+  s_1396641bcd6528::t_0dcbced94a697b 194,196,233-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1972e70e6e556700ace1e32ff17468e09c6462c3",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0dcbced94a697b": 18
+  }
+}
