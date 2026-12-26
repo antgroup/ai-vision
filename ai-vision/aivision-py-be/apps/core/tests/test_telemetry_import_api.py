@@ -335,6 +335,7 @@ class TelemetryImportAPITests(TestCase):
             agent_type=self.agent_type,
             agent_product="import",
             name="Pending",
+            custom_name="Checkout Agent",
             status=2,
         )
         invalid_type = AgentTypeConfig.objects.create(
@@ -392,10 +393,14 @@ class TelemetryImportAPITests(TestCase):
                 {
                     "uuid": agent.uuid,
                     "name": agent.name,
+                    "custom_name": custom_name,
                     "agent_product": agent.agent_product,
                     "status": agent.status,
                 }
-                for agent in (pending, self.agent)
+                for agent, custom_name in (
+                    (pending, "Checkout Agent"),
+                    (self.agent, None),
+                )
             ],
         )
 

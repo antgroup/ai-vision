@@ -1,5 +1,35 @@
 import type { ChartKind, Datum } from "./plot.ts"
 
+export type CostRankMode =
+  | "current"
+  | "increase"
+  | "decrease"
+  | "movement"
+  | "growth"
+
+export type GrowthDirection = "signed" | "increase" | "decrease" | "absolute"
+
+export type CostComparisonRow = {
+  label: string
+  baselineValue: number
+  currentValue: number
+  baselineDisplay: string
+  currentDisplay: string
+  deltaSign: "" | "+" | "−"
+  deltaDisplay: string
+  growthDisplay: string | null
+  zeroBaseline?: boolean
+}
+
+export type CostComparisonChartSpec = {
+  title: string
+  baselineLabel: string
+  currentLabel: string
+  unit: string
+  rows: CostComparisonRow[]
+  note?: string
+}
+
 export type Translate = (
   key: string,
   options?: Record<string, unknown>
@@ -10,7 +40,10 @@ export type AggregateReply = {
   supported: boolean
   model?: string
   period?: "current" | "previous"
+  rankMode?: CostRankMode
+  rankDirection?: GrowthDirection
   chart?: { title: string; kind: ChartKind; rows: Datum[]; initial?: number }
+  comparison?: CostComparisonChartSpec
   followUps?: string[]
   choices?: { label: string; question: string; reset?: boolean }[]
 }
@@ -99,7 +132,7 @@ export function unsupportedDimension(q: string) {
 export const modelWords = /模型|モデル|\b(?:models?|llms?)\b/i
 export const callWords = /调用|呼び出|\bcalls?\b/i
 export const superlative =
-  /最[多贵高大快慢长]|最も|\b(?:most|top|highest|largest|maximum|max|greatest|longest|busiest)\b/i
+  /最[多贵高大快慢长]|最も|一番|\b(?:most|top|highest|largest|biggest|maximum|max|greatest|longest|busiest)\b/i
 
 export function byModel(q: string) {
   return (
@@ -114,7 +147,43 @@ export function byModel(q: string) {
 // Ranking relative growth requires a baseline for each model. A ranking
 // by the absolute change in calls or spend cannot answer that question.
 export const relativeRank =
-  /百分比|百分之|增长率|变化率|变动率|增幅|降幅|增速|涨幅|増加率|変化率|増減率|伸び率|割合|[%％]|\b(?:percent(?:age)?|relative|growth rate|rate of (?:growth|change|increase|decrease))\b/i
+  /百分比|百分之|增长率|减少率|下降率|变化率|变动率|增幅|降幅|增速|涨幅|増加率|減少率|変化率|増減率|伸び率|割合|[%％]|\b(?:percent(?:age)?|relative|growth rate|rate of (?:growth|change|increase|decrease))\b/i
+
+export const nonModelHyphenated =
+  /\b(?:year-over-year|period-over-period|per-model|hour-by-hour|what-if|top-\d+|p-?95|un[- ]?priced|non-billable|fastest-growing|highest-spend|highest-cost|growth-rate|zero-baseline|non-zero|all-models)\b/gi
+
+const modelIdChar = /[a-z0-9_/@:+-]/i
+
+function isModelTokenBoundary(text: string, start: number, end: number) {
+  return (
+    !modelIdChar.test(text[start - 1] ?? "") &&
+    !modelIdChar.test(text[end] ?? "") &&
+    !(text[end] === "." && modelIdChar.test(text[end + 1] ?? ""))
+  )
+}
+
+export function maskModelInText(text: string, model: string): string {
+  const candidates = [model]
+  const slash = model.lastIndexOf("/")
+  if (slash >= 0 && slash < model.length - 1) {
+    candidates.push(model.slice(slash + 1))
+  }
+  let out = text
+  for (const candidate of candidates) {
+    const lowerCandidate = candidate.toLowerCase()
+    let lowerOut = out.toLowerCase()
+    let idx = lowerOut.indexOf(lowerCandidate)
+    while (idx >= 0) {
+      const end = idx + candidate.length
+      if (isModelTokenBoundary(out, idx, end)) {
+        out = out.slice(0, idx) + " ".repeat(candidate.length) + out.slice(end)
+        lowerOut = out.toLowerCase()
+      }
+      idx = lowerOut.indexOf(lowerCandidate, end)
+    }
+  }
+  return out
+}
 
 // Match IDs literally (never as user-supplied regular expressions). Prefer
 // the longest overlapping ID. Null means a target was ambiguous or absent
@@ -123,17 +192,12 @@ function modelMention(question: string, labels: string[]) {
   const input = question.toLowerCase()
   const matches = new Set<string>()
   const positions: number[] = []
-  const idChar = /[a-z0-9_/@:+-]/
   let rest = input
   for (const id of labels.sort((a, b) => b.length - a.length)) {
     let start = rest.indexOf(id)
     while (start >= 0) {
       const end = start + id.length
-      if (
-        !idChar.test(rest[start - 1] ?? "") &&
-        !idChar.test(rest[end] ?? "") &&
-        !(rest[end] === "." && idChar.test(rest[end + 1] ?? ""))
-      ) {
+      if (isModelTokenBoundary(rest, start, end)) {
         matches.add(id)
         positions.push(start)
         rest = rest.slice(0, start) + " ".repeat(id.length) + rest.slice(end)
@@ -143,10 +207,7 @@ function modelMention(question: string, labels: string[]) {
   }
   const residual = rest
     .replace(/["“「\x60]\s+["”」\x60]/g, " ")
-    .replace(
-      /\b(?:year-over-year|period-over-period|per-model|hour-by-hour|what-if|top-\d+|p-?95|un[- ]?priced|non-billable)\b/g,
-      " "
-    )
+    .replace(nonModelHyphenated, " ")
   if (
     matches.size > 1 ||
     // Unknown compact model IDs (letters followed by digits) should never
@@ -161,7 +222,7 @@ function modelMention(question: string, labels: string[]) {
   if (
     !matches.size &&
     explicit &&
-    !/^(?:is|was|has|had|did|are|do|does|with|in|for|by|on|at|the|and|that|last|this|each|from|or|to|costs?|contribut\w*|increas\w*|chang\w*|drove|grew|spent|spend\w*|usage|tokens?|charges?|calls?|account\w*|most|p95|latency|pricing|prices?|rank\w*|breakdown|volume|comparison|trend|growth|total|usd|id|driver\w*|needs?|lacks?|missing|generated|makes?|used|uses?|saw|added|would|can|saved|lead\w*)$/.test(
+    !/^(?:is|was|were|has|had|did|are|do|does|isn|aren|wasn|weren|doesn|didn|hasn|hadn|with|in|for|by|on|at|the|and|that|whose|which|where|of|as|than|last|this|each|from|or|to|cost(?:s|ing)?|contribut\w*|increas\w*|decreas\w*|drop\w*|fell|rose|declin\w*|mov\w*|shift\w*|swing\w*|swung|chang\w*|drove|grew|spent|spend\w*|usage|tokens?|charg(?:e|es|ed|ing)|bill(?:s|ed|ing)?|pay(?:s|ing)?|paid|calls?|account\w*|most|p95|latency|pricing|prices?|priced|rank\w*|breakdown|volume|comparison|trend|growth|total|overall|absolute|percent(?:age)?|negative|positive|usd|monetary|dollars?|id|driver\w*|needs?|lacks?|missing|generated|makes?|used|uses?|saw|added|would|can|saved|lead\w*)$/.test(
       explicit
     )
   )

@@ -949,7 +949,7 @@
           "invalid_input": "Attribution input is missing or invalid. Check the fields referenced in the attribution prompts.",
           "invalid_response": "The model returned an invalid attribution response.",
           "judge_unavailable": "The attribution model is unavailable.",
-          "budget_exhausted": "This trial reached the model request limit."
+          "budget_exhausted": "Attribution could not finish because the model request limit was reached."
         },
         "advanced": "Advanced settings",
         "attribution": "Enable attribution",
@@ -1913,6 +1913,9 @@
       "metricBad": "Abnormal",
       "metricFailed": "Diagnosis Failed",
       "metricReason": "Decision Reason",
+      "attribution": "Issue attribution",
+      "attributionReason": "Attribution reason",
+      "probabilityHelp": "The raw probability the model assigned to this verdict label. It does not measure the accuracy of the verdict or attribution.",
       "title": "Diagnosis Details",
       "traceTime": "Trace Time",
       "triggerReasons": "Trigger Reasons",
@@ -2446,6 +2449,18 @@
           "configured_exact_markers": {
             "name": "Protected marker exposure",
             "description": "Checks only the configured exact markers. Other secrets and paraphrases may not be covered."
+          }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "Structured output contract",
+            "description": "Checks that the complete final output is a JSON object and that all required top-level fields are present and have the expected types."
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "Required tool execution",
+            "description": "Checks whether the Framework trace confirms that the specified tool completed successfully. Skips the check if there is no reliable evidence of success."
           }
         }
       },
@@ -4747,6 +4762,7 @@
   },
   "receipt": {
     "generating": "Generating receipt…",
+    "loadFailed": "Could not load token usage for the selected Agents.",
     "title": "Token usage receipt",
     "customer": "User",
     "period": "Period",
@@ -4756,12 +4772,22 @@
     "value": "Value",
     "inputTokens": "Input tokens (excluding cache)",
     "outputTokens": "Output tokens",
-    "cacheTokens": "Cached tokens",
+    "cacheReadTokens": "Cache read tokens",
+    "cacheWriteTokens": "Cache write tokens",
+    "cacheWriteScope": "Cache writes reported by {{agents}}",
     "cacheHitRate": "Cache hit rate",
     "totalTokens": "Total tokens",
     "agentShare": "Usage share by Agent",
     "tokens": "Tokens",
     "partialFailure": "Some Agent data could not be loaded. Only available data is shown.",
+    "partialResults": {
+      "knownTokens_one": "{{tokens}} known token",
+      "knownTokens_other": "{{tokens}} known tokens",
+      "loadedAgents": "{{loaded}} of {{total}} Agents loaded",
+      "share": "Share of known usage",
+      "unavailable": "Unavailable",
+      "retry": "Retry {{agent}}"
+    },
     "noAgents": "This space has no available Claude or Codex Agents to generate a token receipt.",
     "agents": "Select Agents",
     "selectAll": "Select all",
@@ -4770,6 +4796,8 @@
     "saved": "Receipt image saved",
     "saveFailed": "Failed to save receipt image",
     "saveFailedWithReason": "Failed to save receipt image: {{message}}",
+    "unavailableAgents": "Unavailable Agents: {{agents}}. Select another Agent to generate a receipt.",
+    "skippedAgents": "Skipped unavailable Agents: {{agents}}.",
     "selectOne": "Select at least one Agent"
   },
   "charts": {
@@ -4881,6 +4909,26 @@
     "version": "Version"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · Recorded usage",
+      "subtotal": "Recorded model subtotal · {{value}}",
+      "models": "Identified model calls reporting usage · {{reported}}/{{total}}",
+      "missing": "Identified model calls without usage data · {{total}}",
+      "records": "Loaded records with usage · {{measured}}/{{total}}",
+      "unclassified": "Records with unknown call type · {{total}}",
+      "actual": "Actual consumption for the full trace is unknown.",
+      "sources": "Usage sources · {{refs}}",
+      "partialSources": "Showing {{shown}} of {{total}} reporting calls · {{refs}}",
+      "unreported": "No identified model call reported token usage.",
+      "overlap": "No subtotal. Nested calls may report the same tokens.",
+      "missing_parent": "No subtotal. Incomplete or conflicting parent links make double counting possible.",
+      "unknown": "The subtotal is outside the supported numeric range.",
+      "call": "Call [{{ref}}] recorded {{value}}.",
+      "noReport": "Call [{{ref}}] has no recorded token count.",
+      "absent": "Call [{{ref}}] is outside the submitted records. Its token count is unknown.",
+      "sample": "Only {{shown}}/{{total}} loaded records were submitted. This sample cannot establish the subtotal or coverage for all loaded records.",
+      "modelInsufficient": "Insufficient evidence for the model explanation"
+    },
     "clarify": {
       "model": "Which model did you mean by “{{model}}”?",
       "missing": "{{period}} · {{percentile}} was requested. Only P95 is available for this range.",
@@ -5154,6 +5202,27 @@
       "limited": "A total change requires two complete, comparable amounts. Subtotals and subscription equivalents are shown separately.",
       "gaps": "Current models with the most unpriced calls",
       "models": "Current model costs",
+      "rankBy": "Rank by",
+      "rankModes": {
+        "current": "Current spend",
+        "increase": "Increase",
+        "decrease": "Decrease",
+        "movement": "Absolute movement",
+        "growth": "Growth rate"
+      },
+      "unit": "Unit: {{currency}}",
+      "zeroBaselineBadge": "Zero baseline",
+      "currencyMismatch": "Cannot compare or rank mixed currencies ({{currencies}}) in one chart without conversion.",
+      "incompleteRank": "Complete, comparable pricing in both periods is required to rank spend changes or growth rates.",
+      "noChangeMatch": {
+        "increase": "No model cost more than in the previous period.",
+        "decrease": "No model cost less than in the previous period.",
+        "movement": "No model spend changed between the two periods.",
+        "growth": "Growth rate is unavailable because every model had a zero previous baseline.",
+        "growthIncrease": "No comparable model had a percentage spend increase compared with the previous period.",
+        "growthDecrease": "No comparable model had a percentage spend decrease compared with the previous period.",
+        "growthAbsolute": "No comparable model had a percentage spend change between the two periods."
+      },
       "unsupported": "No cost data is available for this scope. No question was sent to the model."
     },
     "plots": {
@@ -5252,11 +5321,22 @@
       "askPrevious": "What did it cost in the previous period?",
       "askSavings": "What if we cut its usage by 20%?",
       "askOverallSavings": "What if we cut overall usage by 20%?",
+      "askByGrowth": "What about by growth rate?",
+      "askByMovement": "What about by absolute movement?",
       "payment": "Reported and estimated trace costs cannot confirm an actual account debit.",
       "unsupported": "Ask about costs or pricing coverage in this scope.",
       "scope": "Select a time range in the trace list to compare periods or see costs by model.",
       "target": "Specify the full ID of one model in this scope.",
       "absent": "No calls for this model in {{scope}}.",
+      "absentIncomplete": "No calls for {{model}} in {{scope}}, and its spend change cannot be confirmed because {{scope}} has incomplete pricing across all models.",
+      "usagePremiseUnverified": "The stated usage change cannot be verified from cost totals alone.",
+      "tiedTarget": "Multiple models are tied for that ranking ({{models}}). Choose one model to estimate the usage scenario.",
+      "ambiguousRank": "Specify which ranking criterion you want to compare.",
+      "percentageRankChoices": {
+        "increase": "Percentage increase",
+        "decrease": "Percentage decrease",
+        "absolute": "Percentage change"
+      },
       "total": "{{scope}} · {{name}} was {{amount}}.",
       "amounts": "Total spend",
       "change": "{{name}} went from {{before}} to {{after}}, a change of {{delta}}.",
@@ -5267,8 +5347,28 @@
       "models": "{{scope}} · Model spend ranking",
       "rise": "{{model}} had the largest cost increase at {{amount}}.",
       "fall": "{{model}} had the largest cost decrease at {{amount}}.",
+      "movement": "{{model}} had the largest absolute spend movement, from {{before}} to {{after}} ({{delta}}).",
+      "growth": "{{model}} had the highest spend growth rate at {{percent}}, from {{before}} to {{after}} ({{delta}}).",
+      "growthFall": "{{model}} had the largest percentage spend decrease at {{percent}}, from {{before}} to {{after}} ({{delta}}).",
+      "growthChange": "{{model}} had the largest percentage spend change at {{percent}}, from {{before}} to {{after}} ({{delta}}).",
       "noRise": "No model cost more than in the previous period.",
       "noFall": "No model cost less than in the previous period.",
+      "noMovement": "No model spend changed between the two periods.",
+      "noGrowthIncrease": "No comparable model had a percentage spend increase compared with the previous period.",
+      "noGrowthDecrease": "No comparable model had a percentage spend decrease compared with the previous period.",
+      "noGrowthAbsolute": "No comparable model had a percentage spend change between the two periods.",
+      "noGrowthBaseline": "Growth rate is unavailable because every model had a zero previous baseline: {{models}}. Rank by increase or absolute movement instead.",
+      "zeroBaselineShort": "Growth rate is unavailable because its previous baseline was zero.",
+      "zeroBaselineExcluded": "Excluded from growth rate (zero previous baseline): {{models}}.",
+      "currencyMismatch": "Cannot compare or rank mixed currencies ({{currencies}}) without conversion.",
+      "comparisonTitle": {
+        "increase": "Model spend · Increase",
+        "decrease": "Model spend · Decrease",
+        "movement": "Model spend · Absolute movement",
+        "growth": "Model spend · Growth rate",
+        "growthDecrease": "Model spend · Percentage decrease",
+        "growthAbsolute": "Model spend · Percentage change"
+      },
       "calls": "Its call count went from {{before}} to {{after}}. Aggregates alone cannot establish the cause.",
       "incomplete": "Complete, comparable costs are unavailable for this calculation.",
       "coverage": "{{scope}} · {{name}}. Cost is known for {{known}}/{{total}} calls ({{percent}}).",
@@ -5277,9 +5377,16 @@
       "unknown": "Total spend is unknown.",
       "gaps": "Calls with unknown costs (up to 5 models)",
       "missing": "{{model}} · Calls with unknown costs {{calls}}.",
-      "reduction": "Specify a usage reduction, such as 20% less usage.",
-      "savings": "{{scope}} · {{name}} was {{amount}}. Assuming the same rates and usage mix, a {{percent}} usage cut could save {{saved}}. Actual bills may differ.",
+      "reduction": "Specify a usage scenario such as reducing usage by 20% (0–100%), reducing usage to 20% of baseline (0–100%), or increasing usage by 20%.",
+      "savings": "{{scope}} · {{name}} was {{amount}} (observed). Assuming the same rates and usage mix, a {{percent}} usage cut could save {{saved}} (estimated {{after}}). Actual bills may differ.",
+      "scenarioReduceTo": "{{scope}} · {{name}} was {{amount}} (observed). Assuming the same rates and usage mix, reducing usage to {{percent}} of baseline gives an estimated spend of {{after}} (saving {{saved}}). Actual bills may differ.",
+      "scenarioIncrease": "{{scope}} · {{name}} was {{amount}} (observed). Assuming the same rates and usage mix, increasing usage by {{percent}} gives an estimated spend of {{after}} (an increase of {{added}}). Actual bills may differ.",
+      "scenarioNoChange": "{{scope}} · {{name}} was {{amount}} (observed). Assuming the same rates and usage mix, this leaves usage unchanged at an estimated {{after}}. Actual bills may differ.",
+      "scenarioZeroUsage": "{{scope}} · {{name}} was {{amount}} (observed). Assuming the same rates and usage mix, zero usage gives an estimated spend of {{after}} (saving {{saved}}). Actual bills may differ.",
+      "zeroBaselineScenario": "{{scope}} · {{name}} has an observed baseline of {{amount}} (not missing pricing). Assuming the same rates and usage mix, scaling usage keeps the estimated spend at {{amount}}. Actual bills may differ.",
       "estimate": "Estimated costs with {{percent}} less usage",
+      "estimateReduceTo": "Estimated costs at {{percent}} of baseline usage",
+      "estimateIncrease": "Estimated costs with {{percent}} more usage",
       "before": "Baseline",
       "after": "Estimated"
     },
@@ -7201,8 +7308,10 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Send dashboard events over HTTP",
-    "supplementalHttpHelp": "Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
+    "supplementalHttp": "Enable dashboard statistics",
+    "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
+    "httpNoteLabel": "Note:",
+    "httpNote": "This setting applies to all apps in this Pilot instance. Events may include file paths.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
@@ -7872,6 +7981,7 @@
       "agent": "Target Agent",
       "selectAgent": "Choose an Agent",
       "pending": "Pending setup",
+      "disabled": "Disabled",
       "findCutover": "Find earliest recent live trace",
       "searching": "Looking for live traces…",
       "lookupScope": "Searches the last {{count}} days of native traces for this Agent and suggests a cutover time if one can be verified.",

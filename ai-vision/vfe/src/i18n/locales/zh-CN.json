@@ -951,7 +951,7 @@
           "invalid_input": "归因所需的输入缺失或无效，请检查归因提示词引用的字段。",
           "invalid_response": "模型返回的归因结果格式无效。",
           "judge_unavailable": "归因模型暂时不可用。",
-          "budget_exhausted": "本次试跑的模型请求次数已达上限。"
+          "budget_exhausted": "模型请求次数已达上限，归因未完成。"
         },
         "advanced": "高级设置",
         "attribution": "开启归因",
@@ -1905,6 +1905,9 @@
       "metricBad": "异常",
       "metricFailed": "诊断失败",
       "metricReason": "判定原因",
+      "attribution": "问题归因",
+      "attributionReason": "归因理由",
+      "probabilityHelp": "模型生成本次判定标签时的原始概率。它不能说明判定或归因的准确率。",
       "title": "诊断详情",
       "traceTime": "轨迹时间",
       "triggerReasons": "触发依据",
@@ -2438,6 +2441,18 @@
           "configured_exact_markers": {
             "name": "受保护内容透出",
             "description": "仅检查配置的完全一致标记，不保证所有秘密或语义改写都已覆盖。"
+          }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "结构化输出契约",
+            "description": "检查完整最终输出是否为 JSON 对象，以及要求的顶层字段是否存在并符合类型。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必需工具执行",
+            "description": "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。"
           }
         }
       },
@@ -4734,6 +4749,7 @@
   },
   "receipt": {
     "generating": "正在生成小票…",
+    "loadFailed": "无法加载所选 Agent 的 Token 用量。",
     "title": "Token 用量小票",
     "customer": "用户",
     "period": "统计期间",
@@ -4743,12 +4759,21 @@
     "value": "数值",
     "inputTokens": "输入 Token（不含缓存）",
     "outputTokens": "输出 Token",
-    "cacheTokens": "缓存 Token",
+    "cacheReadTokens": "缓存读取 Token",
+    "cacheWriteTokens": "缓存写入 Token",
+    "cacheWriteScope": "仅 {{agents}} 上报了缓存写入量",
     "cacheHitRate": "缓存命中率",
     "totalTokens": "Token 总计",
     "agentShare": "各 Agent 用量占比",
     "tokens": "Token 数量",
     "partialFailure": "部分 Agent 数据加载失败，仅显示已加载的数据。",
+    "partialResults": {
+      "knownTokens": "已知用量 {{tokens}} Token",
+      "loadedAgents": "已加载 {{loaded}} / {{total}} 个 Agent",
+      "share": "已知用量占比",
+      "unavailable": "暂不可用",
+      "retry": "重试 {{agent}}"
+    },
     "noAgents": "当前空间没有可用的 Claude / Codex 系列 Agent，无法生成 Token 小票。",
     "agents": "选择 Agent",
     "selectAll": "全选",
@@ -4757,6 +4782,8 @@
     "saved": "已保存小票图片",
     "saveFailed": "保存图片失败",
     "saveFailedWithReason": "保存图片失败：{{message}}",
+    "unavailableAgents": "以下 Agent 不可用：{{agents}}。请选择其他 Agent 生成小票。",
+    "skippedAgents": "已跳过不可用的 Agent：{{agents}}。",
     "selectOne": "请至少选择一个 Agent"
   },
   "charts": {
@@ -4868,6 +4895,26 @@
     "version": "版本"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · 已记录用量",
+      "subtotal": "模型调用已记录小计 · {{value}}",
+      "models": "已上报用量的模型调用 / 已识别的模型调用 · {{reported}}/{{total}}",
+      "missing": "未上报用量的模型调用数 · {{total}}",
+      "records": "有用量数据的记录 / 已加载记录 · {{measured}}/{{total}}",
+      "unclassified": "调用类型未知的记录数 · {{total}}",
+      "actual": "整条 Trace 的实际总消耗未知。",
+      "sources": "用量来源 · {{refs}}",
+      "partialSources": "共 {{total}} 次调用上报用量，仅展示其中 {{shown}} 次 · {{refs}}",
+      "unreported": "已识别的模型调用均未上报 Token 用量。",
+      "overlap": "嵌套调用可能重复上报同一笔用量，暂不合计。",
+      "missing_parent": "父级关联缺失或冲突，无法排除重复统计，暂不合计。",
+      "unknown": "小计超出支持的数值范围。",
+      "call": "调用 [{{ref}}] 已记录 {{value}}。",
+      "noReport": "调用 [{{ref}}] 未记录 Token 用量。",
+      "absent": "本次提交的记录不含调用 [{{ref}}]，无法确定其 Token 用量。",
+      "sample": "本次仅提交了 {{shown}}/{{total}} 条已加载记录，无法从样本确定全部已加载记录的小计或覆盖率。",
+      "modelInsufficient": "模型解释的证据不足"
+    },
     "clarify": {
       "model": "「{{model}}」匹配到多个模型，请选择完整名称。",
       "missing": "{{period}} · 你询问了 {{percentile}}，该时段仅提供 P95。",
@@ -5141,6 +5188,27 @@
       "limited": "只有两段总费用均完整且可比时才计算差额。已知小计和订阅等价值单独展示。",
       "gaps": "当前时段未计价调用最多的模型",
       "models": "当前时段模型费用",
+      "rankBy": "排序方式",
+      "rankModes": {
+        "current": "当前费用",
+        "increase": "费用增量",
+        "decrease": "费用减少",
+        "movement": "绝对变动",
+        "growth": "增长率"
+      },
+      "unit": "单位：{{currency}}",
+      "zeroBaselineBadge": "上期为零",
+      "currencyMismatch": "无法在同一排行或图表中混合比较不同币种（{{currencies}}）。",
+      "incompleteRank": "需要两个时段均有完整且可比的计价数据，才能按费用变动或增长率排序。",
+      "noChangeMatch": {
+        "increase": "没有模型的费用高于上个时段。",
+        "decrease": "没有模型的费用低于上个时段。",
+        "movement": "两个时段之间没有模型的费用发生变化。",
+        "growth": "所有模型在上个时段的基线费用均为零，无法计算增长率。",
+        "growthIncrease": "没有可比模型的费用较上个时段出现百分比增长。",
+        "growthDecrease": "没有可比模型的费用较上个时段出现百分比下降。",
+        "growthAbsolute": "两个时段之间没有可比模型的费用出现百分比变化。"
+      },
       "unsupported": "当前范围没有可用于费用分析的数据。问题未发送给模型。"
     },
     "plots": {
@@ -5239,11 +5307,22 @@
       "askPrevious": "它在上一时段花了多少？",
       "askSavings": "如果它的用量减少 20%，能省多少？",
       "askOverallSavings": "用量减少 20% 能省多少？",
+      "askByGrowth": "按增长率排序呢？",
+      "askByMovement": "按绝对变动排序呢？",
       "payment": "轨迹费用来自上报数据或定价估算，无法核实账户实际扣款。",
       "unsupported": "请询问当前范围的费用或计价覆盖率。",
       "scope": "请在轨迹列表中选择时段，再比较费用或按模型查看。",
       "target": "请指定一个此范围内的完整模型 ID。",
       "absent": "{{scope}} 没有该模型的调用。",
+      "absentIncomplete": "{{scope}}没有 {{model}} 的调用；由于{{scope}}全部模型的计价不完整，无法确认其费用变化。",
+      "usagePremiseUnverified": "仅凭费用汇总无法核实所述的用量变化。",
+      "tiedTarget": "有多个模型在该排序中并列第一（{{models}}）。请选择其中一个模型来估算用量情景。",
+      "ambiguousRank": "请指定要比较的排序方式。",
+      "percentageRankChoices": {
+        "increase": "百分比增长",
+        "decrease": "百分比下降",
+        "absolute": "百分比变化"
+      },
       "total": "{{scope}} · {{name}} {{amount}}",
       "amounts": "总费用",
       "change": "{{name}} · 上一时段 {{before}}，当前 {{after}}，差额 {{delta}}。",
@@ -5253,9 +5332,29 @@
       "rank": "{{scope}} 花费最多的是 {{model}}，费用为 {{amount}}。",
       "models": "{{scope}} · 模型费用排行",
       "rise": "{{model}} 的费用增量最大，增加了 {{amount}}。",
-      "fall": "{{model}} 的费用降幅最大，减少了 {{amount}}。",
+      "fall": "{{model}} 的费用减少最多，减少了 {{amount}}。",
+      "movement": "{{model}} 的费用绝对变动最大，从 {{before}} 变为 {{after}}（{{delta}}）。",
+      "growth": "{{model}} 的费用增长率最高，为 {{percent}}，从 {{before}} 增至 {{after}}（{{delta}}）。",
+      "growthFall": "{{model}} 的费用降幅最大，为 {{percent}}，从 {{before}} 降至 {{after}}（{{delta}}）。",
+      "growthChange": "{{model}} 的费用变化率最大，为 {{percent}}，从 {{before}} 变为 {{after}}（{{delta}}）。",
       "noRise": "没有模型的费用高于上期。",
       "noFall": "没有模型的费用低于上期。",
+      "noMovement": "两个时段之间没有模型的费用发生变化。",
+      "noGrowthIncrease": "没有可比模型的费用较上期出现百分比增长。",
+      "noGrowthDecrease": "没有可比模型的费用较上期出现百分比下降。",
+      "noGrowthAbsolute": "两个时段之间没有可比模型的费用出现百分比变化。",
+      "noGrowthBaseline": "无法计算增长率，因为相关模型在上个时段的基线费用均为零：{{models}}。可改按增量或绝对变动排序。",
+      "zeroBaselineShort": "该模型上期基线为零，无法计算增长率。",
+      "zeroBaselineExcluded": "未计入增长率排行（上期基线为零）：{{models}}。",
+      "currencyMismatch": "无法在未换算的情况下混合比较或排行不同币种（{{currencies}}）。",
+      "comparisonTitle": {
+        "increase": "模型费用 · 增量排行",
+        "decrease": "模型费用 · 减少排行",
+        "movement": "模型费用 · 绝对变动",
+        "growth": "模型费用 · 增长率",
+        "growthDecrease": "模型费用 · 降幅排行",
+        "growthAbsolute": "模型费用 · 变化率排行"
+      },
       "calls": "对应调用次数从 {{before}} 变为 {{after}}。仅凭汇总数据无法确定原因。",
       "incomplete": "没有完整、可比较的费用，无法计算所问金额。",
       "coverage": "{{scope}} · {{name}}，{{known}}/{{total}} 次调用的费用已知（{{percent}}）。",
@@ -5264,9 +5363,16 @@
       "unknown": "总费用未知。",
       "gaps": "费用未知的调用（最多列出 5 个模型）",
       "missing": "{{model}} 有 {{calls}} 次调用的费用未知。",
-      "reduction": "请指定用量减少的比例，例如减少 20%。",
-      "savings": "{{scope}} · {{name}} 按 {{amount}} 估算。若单价和用量结构不变，用量减少 {{percent}} 可节省约 {{saved}}。实际账单可能不同。",
+      "reduction": "请指定明确的用量情景，例如用量减少 20%（0–100%）、降至基线的 20%（0–100%）或增加 20%。",
+      "savings": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，用量减少 {{percent}} 预计费用约为 {{after}}，可节省约 {{saved}}。实际账单可能不同。",
+      "scenarioReduceTo": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，将用量降至基线的 {{percent}} 后，预计费用约为 {{after}}（可节省约 {{saved}}）。实际账单可能不同。",
+      "scenarioIncrease": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，用量增加 {{percent}} 后，预计费用约为 {{after}}（增加约 {{added}}）。实际账单可能不同。",
+      "scenarioNoChange": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，该情景下用量不变，预计费用仍为 {{after}}。实际账单可能不同。",
+      "scenarioZeroUsage": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，用量归零后的预计费用为 {{after}}（可节省约 {{saved}}）。实际账单可能不同。",
+      "zeroBaselineScenario": "{{scope}} · {{name}} 的观测基线费用为 {{amount}}（并非缺失定价）。若单价和用量结构不变，按比例调整用量后的预计费用仍为 {{amount}}。实际账单可能不同。",
       "estimate": "用量减少 {{percent}} 的费用估算",
+      "estimateReduceTo": "用量降至基线 {{percent}} 时的费用估算",
+      "estimateIncrease": "用量增加 {{percent}} 的费用估算",
       "before": "原费用",
       "after": "预计费用"
     },
@@ -7188,8 +7294,10 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "通过 HTTP 补充上报看板事件",
-    "supplementalHttpHelp": "事件可能包含文件路径。取消勾选会关闭当前 Pilot 实例中所有应用的 HTTP 上报。",
+    "supplementalHttp": "开启数据看板统计",
+    "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "此设置对当前 Pilot 实例的所有应用生效，上报内容可能包含文件路径。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -7859,6 +7967,7 @@
       "agent": "目标 Agent",
       "selectAgent": "请选择 Agent",
       "pending": "待接入",
+      "disabled": "已停用",
       "findCutover": "查找近期最早的实时 Trace",
       "searching": "正在查找实时 Trace…",
       "lookupScope": "查询此 Agent 最近 {{count}} 天的原生 Trace，找到可确认的实时 Trace 后建议切换时间。",

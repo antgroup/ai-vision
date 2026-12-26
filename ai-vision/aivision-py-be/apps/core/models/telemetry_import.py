@@ -77,7 +77,7 @@ class TelemetryImportJob(models.Model):
     id_scheme = models.PositiveSmallIntegerField(default=1)
     state = models.CharField(max_length=32, choices=State.choices, default=State.DRAFT)
     lease_owner = models.CharField(max_length=128, blank=True, default="")
-    lease_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
     preflight_result = models.JSONField(default=dict, blank=True)
     counters = models.JSONField(default=dict, blank=True)

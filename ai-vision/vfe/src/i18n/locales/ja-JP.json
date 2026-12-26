@@ -928,7 +928,7 @@
           "invalid_input": "原因分析の入力が不足しているか無効です。原因分析のプロンプトが参照するフィールドを確認してください。",
           "invalid_response": "モデルが返した原因分析の結果の形式が無効です。",
           "judge_unavailable": "原因分析用のモデルを利用できません。",
-          "budget_exhausted": "今回の試行でモデルへのリクエスト数が上限に達しました。"
+          "budget_exhausted": "モデルへのリクエスト数が上限に達したため、原因分析を完了できませんでした。"
         },
         "advanced": "詳細設定",
         "attribution": "原因分析を有効化",
@@ -1892,6 +1892,9 @@
       "metricBad": "異常",
       "metricFailed": "診断失敗",
       "metricReason": "判定理由",
+      "attribution": "問題の原因",
+      "attributionReason": "原因と判断した理由",
+      "probabilityHelp": "モデルが今回の判定ラベルを生成したときの確率です。判定や原因分析の正確さを示すものではありません。",
       "title": "診断の詳細",
       "traceTime": "トレースの時刻",
       "triggerReasons": "実行の根拠",
@@ -2425,6 +2428,18 @@
           "configured_exact_markers": {
             "name": "保護対象マーカーの露出",
             "description": "設定された完全一致マーカーのみを確認します。他の秘密情報や言い換えは検出範囲外の場合があります。"
+          }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "構造化出力の契約",
+            "description": "最終出力全体が JSON オブジェクトで、トップレベルの必須フィールドがすべて存在し、指定した型と一致するかを確認します。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必須ツールの実行",
+            "description": "Framework のトレースで、指定したツールが正常に実行を完了したかを確認します。成功を裏付ける信頼できる記録がない場合は、チェックをスキップします。"
           }
         }
       },
@@ -4747,6 +4762,7 @@
   },
   "receipt": {
     "generating": "レシートを作成中…",
+    "loadFailed": "選択したエージェントのトークン使用量を読み込めませんでした。",
     "title": "Token 使用量レシート",
     "customer": "ユーザー",
     "period": "集計期間",
@@ -4756,12 +4772,22 @@
     "value": "値",
     "inputTokens": "入力 Token（キャッシュを除く）",
     "outputTokens": "出力 Token",
-    "cacheTokens": "キャッシュ Token",
+    "cacheReadTokens": "キャッシュ読み取り Token",
+    "cacheWriteTokens": "キャッシュ書き込み Token",
+    "cacheWriteScope": "キャッシュ書き込みの報告元は {{agents}} のみです",
     "cacheHitRate": "キャッシュヒット率",
     "totalTokens": "Token 合計",
     "agentShare": "Agent ごとの使用量の割合",
     "tokens": "Token 数",
     "partialFailure": "一部の Agent データを読み込めませんでした。取得できたデータのみ表示しています。",
+    "partialResults": {
+      "knownTokens_one": "取得済みのトークン数 {{tokens}}",
+      "knownTokens_other": "取得済みのトークン数 {{tokens}}",
+      "loadedAgents": "Agent {{total}} 件中 {{loaded}} 件を読み込み済み",
+      "share": "取得済みの使用量に占める割合",
+      "unavailable": "取得できません",
+      "retry": "{{agent}} を再試行"
+    },
     "noAgents": "このスペースには Token レシートを作成できる Claude / Codex 系の Agent がありません。",
     "agents": "Agent を選択",
     "selectAll": "すべて選択",
@@ -4770,6 +4796,8 @@
     "saved": "レシート画像を保存しました",
     "saveFailed": "レシート画像を保存できませんでした",
     "saveFailedWithReason": "レシート画像を保存できませんでした：{{message}}",
+    "unavailableAgents": "次の Agent は利用できません：{{agents}}。レシートを作成するには別の Agent を選択してください。",
+    "skippedAgents": "利用できない Agent をスキップしました：{{agents}}。",
     "selectOne": "Agent を 1 つ以上選択してください"
   },
   "charts": {
@@ -4881,6 +4909,26 @@
     "version": "バージョン"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · 記録された使用量",
+      "subtotal": "モデル呼び出しの記録済み小計 · {{value}}",
+      "models": "識別済みのモデル呼び出しのうち使用量を報告した件数 · {{reported}}/{{total}}",
+      "missing": "使用量を報告していないモデル呼び出しの件数 · {{total}}",
+      "records": "読み込んだレコードのうち使用量の記録がある件数 · {{measured}}/{{total}}",
+      "unclassified": "呼び出しの種類が不明なレコード数 · {{total}}",
+      "actual": "トレース全体の実際の消費量は不明です。",
+      "sources": "使用量の参照元 · {{refs}}",
+      "partialSources": "使用量を報告した {{total}} 件の呼び出しのうち {{shown}} 件を表示 · {{refs}}",
+      "unreported": "識別済みのどのモデル呼び出しにもトークン使用量の記録がありません。",
+      "overlap": "入れ子の呼び出しで使用量が重複している可能性があるため、小計を表示できません。",
+      "missing_parent": "親子関係に欠落または矛盾があり、重複を除外できないため、小計を表示できません。",
+      "unknown": "小計がサポートされている数値の範囲を超えています。",
+      "call": "呼び出し [{{ref}}] の記録は {{value}} です。",
+      "noReport": "呼び出し [{{ref}}] にはトークン使用量の記録がありません。",
+      "absent": "送信したレコードに呼び出し [{{ref}}] が含まれていないため、使用量は不明です。",
+      "sample": "読み込んだレコードのうち {{shown}}/{{total}} 件だけを送信しました。このサンプルから全件の小計やカバレッジは確定できません。",
+      "modelInsufficient": "モデルの説明を裏付ける根拠が不足しています"
+    },
     "clarify": {
       "model": "「{{model}}」に該当するモデルを選んでください。",
       "missing": "{{period}} · {{percentile}} が指定されました。この期間で利用できるのは P95 のみです。",
@@ -5154,6 +5202,27 @@
       "limited": "両期間の合計が完全で比較可能な場合のみ差額を計算します。小計とサブスクリプションの相当額は別に表示します。",
       "gaps": "今期の料金不明の呼び出しが多いモデル",
       "models": "今期のモデル費用",
+      "rankBy": "並び替え",
+      "rankModes": {
+        "current": "現在の費用",
+        "increase": "増加額",
+        "decrease": "減少額",
+        "movement": "絶対変動",
+        "growth": "増加率"
+      },
+      "unit": "単位：{{currency}}",
+      "zeroBaselineBadge": "前期ゼロ",
+      "currencyMismatch": "異なる通貨（{{currencies}}）を換算せず同じランキングやグラフで比較できません。",
+      "incompleteRank": "費用の変動や増加率で並べるには、両期間の完全で比較可能な料金データが必要です。",
+      "noChangeMatch": {
+        "increase": "前期より費用が増加したモデルはありません。",
+        "decrease": "前期より費用が減少したモデルはありません。",
+        "movement": "両期間で費用が変動したモデルはありません。",
+        "growth": "全モデルの前期ベースラインがゼロのため、増加率を計算できません。",
+        "growthIncrease": "前期より費用が割合で増加した比較可能なモデルはありません。",
+        "growthDecrease": "前期より費用が割合で減少した比較可能なモデルはありません。",
+        "growthAbsolute": "両期間で費用が割合で変化した比較可能なモデルはありません。"
+      },
       "unsupported": "この範囲に費用分析用のデータがありません。質問は送信されていません。"
     },
     "plots": {
@@ -5252,11 +5321,22 @@
       "askPrevious": "そのモデルの前期の費用は？",
       "askSavings": "そのモデルの利用量を 20% 削減すると？",
       "askOverallSavings": "全体の利用量を 20% 削減すると？",
+      "askByGrowth": "増加率順では？",
+      "askByMovement": "絶対変動順では？",
       "payment": "トレースの費用は報告額または見積額です。実際の引き落とし額は確認できません。",
       "unsupported": "この範囲の費用または費用の判明率について質問してください。",
       "scope": "期間比較やモデル別の費用を確認するには、トレース一覧で期間を選んでください。",
       "target": "この範囲に含まれるモデルの完全な ID を 1 件指定してください。",
       "absent": "{{scope}} にはこのモデルの呼び出しがありません。",
+      "absentIncomplete": "{{scope}}には {{model}} の呼び出しがありませんが、{{scope}}の全モデルで料金データが不完全なため、費用の変化を確定できません。",
+      "usagePremiseUnverified": "費用の集計値だけでは、指定された利用量の変化を確認できません。",
+      "tiedTarget": "その順位で複数のモデルが同率 1 位です（{{models}}）。利用量シナリオを見積もるモデルを 1 つ選んでください。",
+      "ambiguousRank": "比較する並び替え基準を指定してください。",
+      "percentageRankChoices": {
+        "increase": "増加率",
+        "decrease": "減少率",
+        "absolute": "変化率"
+      },
       "total": "{{scope}} · {{name}} は {{amount}} です。",
       "amounts": "合計費用",
       "change": "{{name}} は {{before}} から {{after}} になり、差額は {{delta}} です。",
@@ -5267,8 +5347,28 @@
       "models": "{{scope}} · モデル別費用ランキング",
       "rise": "費用の増加額が最大のモデルは {{model}} で、{{amount}} 増加しました。",
       "fall": "費用の減少額が最大のモデルは {{model}} で、{{amount}} 減少しました。",
+      "movement": "費用の絶対変動が最大のモデルは {{model}} で、{{before}} から {{after}}（{{delta}}）になりました。",
+      "growth": "費用の増加率が最も高いモデルは {{model}} で {{percent}}、{{before}} から {{after}}（{{delta}}）になりました。",
+      "growthFall": "費用の減少率が最も大きいモデルは {{model}} で {{percent}}、{{before}} から {{after}}（{{delta}}）になりました。",
+      "growthChange": "費用の変化率が最も大きいモデルは {{model}} で {{percent}}、{{before}} から {{after}}（{{delta}}）になりました。",
       "noRise": "前期より費用が増加したモデルはありません。",
       "noFall": "前期より費用が減少したモデルはありません。",
+      "noMovement": "両期間で費用が変動したモデルはありません。",
+      "noGrowthIncrease": "前期より費用が割合で増加した比較可能なモデルはありません。",
+      "noGrowthDecrease": "前期より費用が割合で減少した比較可能なモデルはありません。",
+      "noGrowthAbsolute": "両期間で費用が割合で変化した比較可能なモデルはありません。",
+      "noGrowthBaseline": "対象モデルの前期ベースラインがゼロのため増加率を計算できません：{{models}}。増加額または絶対変動で並べてください。",
+      "zeroBaselineShort": "前期ベースラインがゼロのため、増加率は計算できません。",
+      "zeroBaselineExcluded": "増加率ランキングから除外（前期ベースラインがゼロ）：{{models}}。",
+      "currencyMismatch": "異なる通貨（{{currencies}}）を換算せず比較またはランキングできません。",
+      "comparisonTitle": {
+        "increase": "モデル費用 · 増加額順",
+        "decrease": "モデル費用 · 減少額順",
+        "movement": "モデル費用 · 絶対変動順",
+        "growth": "モデル費用 · 増加率順",
+        "growthDecrease": "モデル費用 · 減少率順",
+        "growthAbsolute": "モデル費用 · 変化率順"
+      },
       "calls": "呼び出し回数は {{before}} 回から {{after}} 回になりました。集計値だけでは原因を特定できません。",
       "incomplete": "比較可能な費用がそろっていないため、金額を計算できません。",
       "coverage": "{{scope}} · {{name}}。費用が判明した呼び出しは {{known}}/{{total}} 件（{{percent}}）です。",
@@ -5277,9 +5377,16 @@
       "unknown": "合計費用は不明です。",
       "gaps": "費用不明の呼び出し（最大 5 モデル）",
       "missing": "{{model}} の呼び出し {{calls}} 件の費用が不明です。",
-      "reduction": "利用量の削減率を指定してください（例 20% 削減）。",
-      "savings": "{{scope}} · {{name}} は {{amount}} です。単価と利用構成が変わらない場合、利用量を {{percent}} 削減すると約 {{saved}} 節約できます。実際の請求額とは異なる場合があります。",
-      "estimate": "利用量を {{percent}} 削減した場合の費用",
+      "reduction": "利用量のシナリオを指定してください（例：20% 削減（0–100%）、ベースラインの 20% に削減（0–100%）、または 20% 増加）。",
+      "savings": "{{scope}} · {{name}} の観測費用は {{amount}} です。単価と利用構成が変わらない場合、利用量を {{percent}} 削減すると推定費用は約 {{after}} となり、約 {{saved}} 節約できます。実際の請求額とは異なる場合があります。",
+      "scenarioReduceTo": "{{scope}} · {{name}} の観測費用は {{amount}} です。単価と利用構成が変わらない場合、利用量をベースラインの {{percent}} に削減すると推定費用は約 {{after}}（約 {{saved}} 節約）になります。実際の請求額とは異なる場合があります。",
+      "scenarioIncrease": "{{scope}} · {{name}} の観測費用は {{amount}} です。単価と利用構成が変わらない場合、利用量を {{percent}} 増加すると推定費用は約 {{after}}（約 {{added}} 増加）になります。実際の請求額とは異なる場合があります。",
+      "scenarioNoChange": "{{scope}} · {{name}} の観測費用は {{amount}} です。単価と利用構成が変わらない場合、利用量は変わらず推定費用は {{after}} のままです。実際の請求額とは異なる場合があります。",
+      "scenarioZeroUsage": "{{scope}} · {{name}} の観測費用は {{amount}} です。単価と利用構成が変わらない場合、利用量をゼロにすると推定費用は {{after}}（約 {{saved}} 節約）になります。実際の請求額とは異なる場合があります。",
+      "zeroBaselineScenario": "{{scope}} · {{name}} の観測ベースライン費用は {{amount}} です（料金欠損ではありません）。単価と利用構成が変わらない場合、利用量を増減しても推定費用は {{amount}} のままです。実際の請求額とは異なる場合があります。",
+      "estimate": "利用量を {{percent}} 削減した場合の推定費用",
+      "estimateReduceTo": "利用量をベースラインの {{percent}} にした場合の推定費用",
+      "estimateIncrease": "利用量を {{percent}} 増加した場合の推定費用",
       "before": "元の費用",
       "after": "推定費用"
     },
@@ -7201,8 +7308,10 @@
     "save": "元ファイルをバックアップし、変更がないことを確認して内容全体を置き換え、保存後に Pilot を再起動してください。認証情報は共有しないでください。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "ダッシュボード用イベントを HTTP で送信",
-    "supplementalHttpHelp": "ファイルパスが含まれる場合があります。チェックを外すと、この Pilot の全アプリで HTTP 送信が停止します。",
+    "supplementalHttp": "ダッシュボードの集計を有効にする",
+    "supplementalHttpHelp": "セッション数、モデル呼び出し回数、トークン使用量などの集計用イベントを HTTP で送信します。無効にするとダッシュボードにデータが表示されない場合がありますが、エージェントのトレース収集には影響しません。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "この設定は現在の Pilot インスタンスのすべてのアプリに適用されます。送信内容にファイルパスが含まれる場合があります。",
     "checkPilotTitle": "Pilot を確認",
     "checkAgentTitle": "{{name}} を確認",
     "checkSelectedAgentTitle": "接続方法の確認",
@@ -7872,6 +7981,7 @@
       "agent": "対象エージェント",
       "selectAgent": "エージェントを選択",
       "pending": "セットアップ待ち",
+      "disabled": "無効",
       "findCutover": "直近の最も早いライブトレースを探す",
       "searching": "ライブトレースを検索しています…",
       "lookupScope": "このエージェントの直近 {{count}} 日間のネイティブトレースを検索し、確認できた場合に切り替え時刻を提案します。",

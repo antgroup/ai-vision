@@ -67,7 +67,7 @@ Agents. Source hosts are displayed as origins, and credentials are omitted.
       {"id": 1, "source_type": "langfuse", "name": "Historical Traces", "host": "https://history.example", "is_default": true}
     ],
     "eligible_agents": [
-      {"uuid": "b6fa5e5a-344d-4abf-8a56-6ebcd988df93", "name": "Target Agent", "agent_product": "fixture-agent", "status": 1}
+      {"uuid": "b6fa5e5a-344d-4abf-8a56-6ebcd988df93", "name": "Target Agent", "custom_name": "Checkout Agent", "agent_product": "fixture-agent", "status": 1}
     ],
     "worker_mode": "embedded",
     "worker_mode_supported": true,

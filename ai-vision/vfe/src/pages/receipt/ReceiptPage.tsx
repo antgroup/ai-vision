@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 
+import { Button } from "@/components/ui/button"
 import { useAgent } from "@/contexts/AgentContext"
 import { useUser } from "@/contexts/UserContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
@@ -39,27 +40,30 @@ import { getReceiptMonth } from "./utils/timeRange"
 
 const URL_PARAM_AGENTS = "agents"
 
-function parseUrlAgents(value: string | null): string[] {
+// Legacy links use a comma-separated list. Repeated parameters preserve IDs
+// containing literal commas or surrounding whitespace without double decoding.
+const URL_PARAM_PRODUCT = "receiptAgent"
+
+function parseUrlAgents(params: URLSearchParams): string[] {
+  const ids = params.getAll(URL_PARAM_PRODUCT).filter(Boolean)
+  if (ids.length) return [...new Set(ids)]
+  const value = params.get(URL_PARAM_AGENTS)
   if (!value) return []
-  return value
+  const products = value
     .split(",")
     .map((p) => p.trim())
     .filter(Boolean)
-}
-
-function selectionsEqual(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false
-  const setB = new Set(b)
-  return a.every((item) => setB.has(item))
+  return [...new Set(products)]
 }
 
 export default function ReceiptPage() {
   const { t } = useTranslation()
-  const { agents, agentTypes } = useAgent()
+  const { agents, agentTypes, loading: agentsLoading } = useAgent()
   const { user } = useUser()
   const { setCustomTime } = useTimeFilter()
   const [searchParams, setSearchParams] = useSearchParams()
   const timeInitialized = useRef(false)
+  const [retryTick, setRetryTick] = useState(0)
 
   useEffect(() => {
     // Router updates can recreate setCustomTime. Default only on page entry.
@@ -93,60 +97,78 @@ export default function ReceiptPage() {
     [agents, agentTypes]
   )
 
-  // null = not yet initialized from URL/availableAgents
-  const [selectedProducts, setSelectedProducts] = useState<string[] | null>(
+  const agentsByProduct = useMemo(
+    () => new Map(availableAgents.map((agent) => [agent.agentProduct, agent])),
+    [availableAgents]
+  )
+
+  // null awaits initialization. An empty array means the user cleared the selection.
+  const [requestedProducts, setRequestedProducts] = useState<string[] | null>(
     null
   )
 
-  // Initialize selection once agents load. Prefer URL filter; otherwise select first 4.
   useEffect(() => {
-    if (selectedProducts !== null) return
-    if (availableAgents.length === 0) return
+    if (requestedProducts !== null || agentsLoading) return
+    const products = parseUrlAgents(searchParams)
+    if (products.length) {
+      startTransition(() => setRequestedProducts(products))
+    } else if (availableAgents.length) {
+      const defaults = availableAgents
+        .slice(0, 4)
+        .map((agent) => agent.agentProduct)
+      startTransition(() => setRequestedProducts(defaults))
+    }
+  }, [requestedProducts, agentsLoading, searchParams, availableAgents])
 
-    const urlAgents = parseUrlAgents(searchParams.get(URL_PARAM_AGENTS))
-    const validUrlAgents = urlAgents.filter((p) =>
-      availableAgents.some((a) => a.agentProduct === p)
-    )
-    const initial =
-      validUrlAgents.length > 0
-        ? validUrlAgents
-        : availableAgents.slice(0, 4).map((a) => a.agentProduct)
-    startTransition(() => setSelectedProducts(initial))
-  }, [availableAgents, searchParams, selectedProducts])
+  const { selectedDescriptors, unavailableProducts } = useMemo(() => {
+    const selectedDescriptors: ReceiptAgentDescriptor[] = []
+    const unavailableProducts: string[] = []
+    for (const product of requestedProducts ?? []) {
+      const agent = agentsByProduct.get(product)
+      if (agent) selectedDescriptors.push(agent)
+      else if (!agentsLoading) unavailableProducts.push(product)
+    }
+    return { selectedDescriptors, unavailableProducts }
+  }, [requestedProducts, agentsByProduct, agentsLoading])
 
-  // Mirror selection back into the URL — replace, not push, to keep history clean.
   useEffect(() => {
-    if (selectedProducts === null) return
-    const currentParam = searchParams.get(URL_PARAM_AGENTS) ?? ""
-    const nextValue = selectedProducts.join(",")
-    if (currentParam === nextValue) return
-
+    if (!requestedProducts || agentsLoading || unavailableProducts.length)
+      return
     const next = new URLSearchParams(searchParams)
-    if (nextValue) {
-      next.set(URL_PARAM_AGENTS, nextValue)
+    next.delete(URL_PARAM_PRODUCT)
+    if (requestedProducts.some((id) => id.includes(",") || id.trim() !== id)) {
+      next.delete(URL_PARAM_AGENTS)
+      for (const id of requestedProducts) next.append(URL_PARAM_PRODUCT, id)
+    } else if (requestedProducts.length) {
+      next.set(URL_PARAM_AGENTS, requestedProducts.join(","))
     } else {
       next.delete(URL_PARAM_AGENTS)
     }
-    setSearchParams(next, { replace: true })
-  }, [selectedProducts, searchParams, setSearchParams])
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true })
+    }
+  }, [
+    requestedProducts,
+    agentsLoading,
+    unavailableProducts,
+    searchParams,
+    setSearchParams,
+  ])
 
-  const selectedDescriptors = useMemo(() => {
-    if (selectedProducts === null) return []
-    const lookup = new Map(availableAgents.map((a) => [a.agentProduct, a]))
-    return selectedProducts
-      .map((p) => lookup.get(p))
-      .filter((a): a is ReceiptAgentDescriptor => Boolean(a))
-  }, [selectedProducts, availableAgents])
+  const selectedProducts =
+    requestedProducts === null
+      ? null
+      : selectedDescriptors.map((agent) => agent.agentProduct)
 
-  const { shares, totals, loading, errors, timeRange } = useReceiptData({
+  const receipt = useReceiptData({
     selectedAgents: selectedDescriptors,
+    retryTick,
   })
 
+  const { shares, totals, loading, errors, timeRange } = receipt
+
   const handleSelectionChange = (next: string[]) => {
-    setSelectedProducts((prev) => {
-      if (prev !== null && selectionsEqual(prev, next)) return prev
-      return next
-    })
+    setRequestedProducts(next)
   }
 
   const rangeStart = useMemo(
@@ -161,7 +183,13 @@ export default function ReceiptPage() {
 
   const errorCount = Object.keys(errors).length
   const effectiveSelected = selectedProducts ?? []
-  const hasData = effectiveSelected.length > 0 && shares.length > 0
+  const allFailed =
+    selectedDescriptors.length > 0 &&
+    selectedDescriptors.every(({ agentProduct }) =>
+      Object.hasOwn(errors, agentProduct)
+    )
+  const hasData =
+    effectiveSelected.length > 0 && !allFailed && shares.length > 0
 
   // Image export — wraps Receipt in a padded snapshot target so the layered
   // box-shadow has room to render in the PNG instead of being clipped.
@@ -175,6 +203,7 @@ export default function ReceiptPage() {
     try {
       const { toPng } = await import("html-to-image")
       const dataUrl = await toPng(node, {
+        filter: (element) => !(element instanceof HTMLButtonElement),
         pixelRatio: 2,
         cacheBust: true,
         backgroundColor: "transparent",
@@ -200,6 +229,7 @@ export default function ReceiptPage() {
         <ReceiptToolbar
           availableAgents={availableAgents}
           selectedProducts={effectiveSelected}
+          unavailableProducts={unavailableProducts}
           onChange={handleSelectionChange}
           loading={loading}
           onSave={handleSave}
@@ -212,6 +242,17 @@ export default function ReceiptPage() {
             <div className="flex w-full max-w-[420px] items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-20 text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400">
               {t("receipt.selectOne")}
             </div>
+          ) : allFailed ? (
+            <div className="flex w-full max-w-[420px] flex-col items-center gap-4 rounded-2xl border bg-card px-6 py-20 text-center text-sm text-card-foreground">
+              <p role="alert">{t("receipt.loadFailed")}</p>
+              <Button
+                variant="outline"
+                disabled={loading}
+                onClick={() => setRetryTick((tick) => tick + 1)}
+              >
+                {loading ? t("receipt.generating") : t("common.retry")}
+              </Button>
+            </div>
           ) : (
             <div ref={captureRef} className="px-4 pb-6">
               <Receipt
@@ -222,6 +263,9 @@ export default function ReceiptPage() {
                 user={receiptUser}
                 loading={loading}
                 hasError={errorCount > 0}
+                unreportedAgents={receipt.unreportedAgents}
+                failedAgents={receipt.failedAgents}
+                onRetry={receipt.retryAgent}
               />
             </div>
           )}
