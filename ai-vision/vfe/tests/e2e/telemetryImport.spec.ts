@@ -21,6 +21,7 @@ import {
   crossesStage,
   emptyList,
   entryPoints,
+  error,
   expiredAt,
   failing,
   failingId,
@@ -175,6 +176,81 @@ test("a new import starts without probes and a disabled deployment blocks setup"
   ])
   expect(native).toEqual([])
   expect(unexpected).toEqual([])
+})
+
+test("a blocked start shows the specific reasons or the preflight message alone", async ({
+  page,
+}) => {
+  const { imports, native } = await fixture(page, { state: "ready" })
+  await page.goto(jobPath)
+  const key = "telemetry_import_preflight_blocked"
+  const reasons = page
+    .getByRole("alert")
+    .filter({ hasText: t("blocking") })
+    .getByRole("listitem")
+  const blockStart = async (blockers?: string[]) => {
+    await page.route(
+      `**${importApi}/${jobId}/start`,
+      (route) =>
+        error(route, 409, key, { error_key: key, blocking_errors: blockers }),
+      { times: 1 }
+    )
+    await importButton(page, "actions.start").click()
+  }
+
+  const agent = "target_agent_unavailable"
+  const active = "space_import_already_active"
+  await blockStart([agent, active, agent])
+  await expect(reasons).toHaveText([
+    t(`issues.${agent}`),
+    t(`issues.${active}`),
+  ])
+
+  await blockStart(["future_blocker"])
+  await expect(reasons).toHaveText([
+    t("issues.unknownCode").replace("{{code}}", "future_blocker"),
+  ])
+
+  await blockStart()
+  await expect(reasons).toHaveText([t(`issues.${key}`)])
+  expect(imports.some(({ url }) => url.pathname.endsWith("/readiness"))).toBe(
+    false
+  )
+  expect(native).toEqual([])
+})
+
+test("draft creation explains target Agent lookup and ownership errors", async ({
+  page,
+}) => {
+  const { native } = await fixture(page, { saved: false })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  const alert = page.getByRole("alert").filter({ hasText: t("blocking") })
+  for (const [status, key] of [
+    [404, "target_agent_not_found"],
+    [403, "target_agent_not_owned"],
+  ] as const) {
+    await page.route(
+      `**${importApi}`,
+      (route) => error(route, status, key, { error_key: key }),
+      { times: 1 }
+    )
+    await importButton(page, "target.createCheck").click()
+    await expect(alert.getByRole("listitem")).toHaveText([t(`issues.${key}`)])
+  }
+  expect(native).toEqual([])
 })
 
 test("a returning Admin lists and opens an existing import without checking readiness", async ({

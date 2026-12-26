@@ -45,9 +45,9 @@ export function ImportIssues({
 }
 
 export function ImportRequestError({ error }: { error: unknown }) {
-  const parsed = parseTelemetryImportError(error)
-  const keys = [
-    ...new Set([...(parsed.key ? [parsed.key] : []), ...parsed.blockers]),
-  ]
+  const { key, blockers } = parseTelemetryImportError(error)
+  const hasPreflightDetails =
+    key === "telemetry_import_preflight_blocked" && blockers.length > 0
+  const keys = key && !hasPreflightDetails ? [key, ...blockers] : blockers
   return <ImportIssues kind="blocking" keys={keys.length ? keys : [""]} />
 }
