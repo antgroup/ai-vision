@@ -51,6 +51,7 @@ interface ReceiptProps {
   rangeEnd: Date
   user?: ReceiptUser | null
   hasError?: boolean
+  unavailableProducts?: string[]
   unreportedAgents: UseReceiptDataReturn["unreportedAgents"]
   failedAgents: UseReceiptDataReturn["failedAgents"]
   onRetry: (product: string) => void
@@ -158,6 +159,7 @@ export function Receipt({
   rangeEnd,
   user,
   hasError = false,
+  unavailableProducts = [],
   unreportedAgents,
   failedAgents,
   onRetry,
@@ -168,8 +170,8 @@ export function Receipt({
   const [skeletonTimedOut, setSkeletonTimedOut] = useState(false)
   const handleTimeout = useCallback(() => setSkeletonTimedOut(true), [])
   const missingCount = unreportedAgents.length + failedAgents.length
-  const agentCount = shares.length + missingCount
-  const partial = missingCount > 0 && shares.length > 0
+  const agentCount = shares.length + missingCount + unavailableProducts.length
+  const partial = shares.length > 0 && shares.length < agentCount
   const noData = totals.totalTokens === 0 && shares.length === 0
   const isFirstLoad = noData && !skeletonTimedOut
 
@@ -219,10 +221,22 @@ export function Receipt({
           </button>
         </div>
       ))}
+      {unavailableProducts.length > 0 && (
+        <p className="text-xs [overflow-wrap:anywhere] text-zinc-600 dark:text-zinc-300">
+          {t("receipt.skippedAgents", {
+            agents: new Intl.ListFormat(i18n.resolvedLanguage, {
+              style: "narrow",
+            }).format(unavailableProducts),
+          })}
+        </p>
+      )}
     </>
   )
 
-  if (shares.length === 0 && missingCount > 0) {
+  if (
+    shares.length === 0 &&
+    (missingCount > 0 || (!loading && unavailableProducts.length > 0))
+  ) {
     return (
       <div className="w-full max-w-[420px] space-y-3 rounded-sm bg-card p-7 text-card-foreground">
         <h2 className="text-sm font-semibold">{t("receipt.title")}</h2>

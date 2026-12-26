@@ -237,7 +237,7 @@ export default function ReceiptPage() {
           canSave={hasData && !loading}
         />
 
-        <div className="min-w-0 flex-1 lg:flex lg:justify-center">
+        <div className="max-w-full min-w-0 flex-1 lg:flex lg:justify-center">
           {availableAgents.length > 0 && effectiveSelected.length === 0 ? (
             <div className="flex w-full max-w-[420px] items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-20 text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400">
               {t("receipt.selectOne")}
@@ -263,6 +263,7 @@ export default function ReceiptPage() {
                 user={receiptUser}
                 loading={loading}
                 hasError={errorCount > 0}
+                unavailableProducts={unavailableProducts}
                 unreportedAgents={receipt.unreportedAgents}
                 failedAgents={receipt.failedAgents}
                 onRetry={receipt.retryAgent}
