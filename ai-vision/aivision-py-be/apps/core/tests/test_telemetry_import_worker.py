@@ -9,7 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import DEFAULT, Mock, patch
 
 import requests
 from django.core.management import call_command
@@ -942,8 +942,11 @@ class WorkerTests(JobFixtures, TestCase):
             next_cursor = str(offset + 100) if offset + 100 < len(child_ids) else None
             return DiscoveryPage(tuple(child_ids[offset : offset + 100]), next_cursor)
 
-        def mark_already_present(job, ctx, adapter, mapper, traces, summaries):
+        def mark_already_present(
+            job, ctx, adapter, mapper, traces, summaries, *, first_batch_flushed
+        ):
             traces.update(delivery_state=Delivery.ALREADY_PRESENT)
+            return first_batch_flushed
 
         engine = self.engine(adapter)
         with (
@@ -1908,6 +1911,297 @@ class WorkerTests(JobFixtures, TestCase):
         self.assertFalse(closed.traces.exists())
         self.assertEqual(closed.journal_pruned_at, now)
         self.assertIsNone(young.journal_pruned_at)
+
+
+@job_settings
+class SubBatchWorkerTests(JobFixtures, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    self.job.window_from - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        self.adapter = MultiSpanAdapter(count=1)
+        self.adapter.trace_ids = tuple(f"trace-{i}" for i in range(1, 36))
+        self.fetch = self.enterContext(
+            patch.object(
+                self.adapter,
+                "fetch_and_build_trace",
+                wraps=self.adapter.fetch_and_build_trace,
+            )
+        )
+        self.provider = StoredTraceProvider(self.job, self.clock)
+        self.forward.side_effect = self.store_batch
+
+    def store_batch(self, upstream, payload, *args, **kwargs):
+        self.provider.store(payload)
+        return response()
+
+    def run_job(self, **options):
+        super().run_job(self.adapter, provider=self.provider, **options)
+
+    def assert_writes(self, *batch_sizes):
+        batches = [spans(call.args[1]) for call in self.forward.call_args_list]
+        self.assertEqual([len(batch) for batch in batches], list(batch_sizes))
+        mapper = make_mapper(self.job.source_namespace)
+        self.assertEqual(
+            [span.trace_id.hex() for batch in batches for span in batch],
+            [
+                mapper.map_trace_id(id_)
+                for id_ in self.adapter.trace_ids[: sum(batch_sizes)]
+            ],
+        )
+
+    def verified_ids(self):
+        return list(
+            self.job.traces.filter(delivery_state=Delivery.VERIFIED)
+            .order_by("pk")
+            .values_list("source_trace_id", flat=True)
+        )
+
+    def assert_verified_prefix(self, size):
+        self.assertEqual(
+            list(
+                self.job.traces.order_by("pk").values_list("delivery_state", flat=True)
+            ),
+            [Delivery.VERIFIED] * size
+            + [Delivery.DISCOVERED] * (len(self.adapter.trace_ids) - size),
+        )
+
+    def test_sub_batch_defaults(self):
+        self.assertEqual(worker.INITIAL_SUB_BATCH_TRACES, 5)
+        self.assertEqual(worker.SUB_BATCH_TRACES, 100)
+        self.assertEqual(worker.INITIAL_BATCH_WAIT_SECONDS, 5.0)
+        self.assertEqual(worker.STEADY_BATCH_WAIT_SECONDS, 30.0)
+
+    def test_single_stage_verifies_first_batch_before_fetching_later_traces(self):
+        self.adapter.trace_ids = tuple(f"trace-{i}" for i in range(1, 111))
+        verified_before_fetch = {}
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id in ("trace-5", "trace-6", "trace-106"):
+                verified_before_fetch[source_id] = self.verified_ids()
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+
+        self.assertEqual(self.job.stages.count(), 1)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_writes(5, 100, 5)
+        self.assert_verified_prefix(110)
+        self.assertEqual(
+            verified_before_fetch,
+            {
+                "trace-5": [],
+                "trace-6": list(self.adapter.trace_ids[:5]),
+                "trace-106": list(self.adapter.trace_ids[:105]),
+            },
+        )
+
+    def test_later_stage_uses_steady_state_limit(self):
+        self.job.window_to += timedelta(days=1)
+        self.job.save(update_fields=["window_to"])
+        self.adapter.trace_ids = self.adapter.trace_ids[:8]
+
+        def discover(ctx, stage_from, stage_to, cursor):
+            ids = self.adapter.trace_ids
+            return DiscoveryPage(
+                ids[:2] if stage_from == self.job.window_from else ids[2:], None
+            )
+
+        with patch.object(self.adapter, "discover_stage", side_effect=discover):
+            self.run_job(initial_sub_batch_traces=3, sub_batch_traces=4)
+
+        self.assertEqual(self.job.stages.count(), 2)
+        self.assert_writes(2, 4, 2)
+        self.assert_verified_prefix(8)
+
+    def test_batch_timeout_includes_first_trace_fetch(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:3]
+        verified_before_second_fetch = []
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-1":
+                self.clock.sleep(1.5)
+            elif source_id == "trace-2":
+                verified_before_second_fetch.extend(self.verified_ids())
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job(initial_batch_wait_seconds=1.0)
+
+        self.assertEqual(verified_before_second_fetch, ["trace-1"])
+        self.assert_writes(1, 2)
+        self.assert_verified_prefix(3)
+
+    def test_slow_source_uses_initial_and_steady_wait_limits(self):
+        fetch_delays = [2.0, 2.0, 1.0] + [1.0] * 31
+        self.adapter.trace_ids = tuple(
+            f"trace-{i}" for i in range(1, len(fetch_delays) + 1)
+        )
+        delays = iter(fetch_delays)
+        write_times = []
+
+        def fetch(*args, **kwargs):
+            self.clock.sleep(next(delays))
+            return DEFAULT
+
+        def forward(*args, **kwargs):
+            write_times.append(self.clock.now())
+            return self.store_batch(*args, **kwargs)
+
+        self.fetch.side_effect = fetch
+        self.forward.side_effect = forward
+        self.run_job()
+
+        self.assert_writes(3, 30, 1)
+        self.assertEqual(write_times, [5.0, 35.0, 36.0])
+        self.assert_verified_prefix(34)
+
+    def test_batch_timeout_flushes_during_skipped_traces(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:5]
+        verified_before_fourth_fetch = []
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id in ("trace-2", "trace-3", "trace-4"):
+                if source_id == "trace-4":
+                    verified_before_fourth_fetch.extend(self.verified_ids())
+                self.clock.sleep(3)
+                return MultiSpanAdapter(count=0).fetch_and_build_trace(
+                    ctx, source_id, *args, **kwargs
+                )
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+
+        self.assertEqual(verified_before_fourth_fetch, ["trace-1"])
+        self.assertEqual(self.verified_ids(), ["trace-1", "trace-5"])
+        self.assertEqual(self.forward.call_count, 2)
+        self.assertEqual(
+            self.job.traces.filter(
+                delivery_state=Delivery.TRACE_WITHOUT_OBSERVATIONS
+            ).count(),
+            3,
+        )
+
+    def test_span_limit_flushes_below_trace_limit(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:4]
+        self.adapter.count = batching.MAX_BATCH_SPANS // 2
+        self.forward.side_effect = None
+        super().run_job(self.adapter, verified)
+
+        self.assertEqual(
+            [len(spans(call.args[1])) for call in self.forward.call_args_list],
+            [batching.MAX_BATCH_SPANS] * 2,
+        )
+        self.assert_verified_prefix(4)
+
+    def test_byte_limit_flushes_below_trace_limit(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:3]
+        self.adapter.span_bytes = batching.MAX_BATCH_BYTES // 2
+        self.forward.side_effect = None
+        super().run_job(self.adapter, verified)
+
+        self.assert_writes(1, 1, 1)
+        for call in self.forward.call_args_list:
+            self.assertLessEqual(len(call.args[1]), batching.MAX_BATCH_BYTES)
+        self.assert_verified_prefix(3)
+
+    def test_overflow_flush_starts_a_fresh_batch_timer_after_slow_verification(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:4]
+
+        def slow_verify(*args, **kwargs):
+            self.clock.sleep(worker.STEADY_BATCH_WAIT_SECONDS)
+            return verified(*args, **kwargs)
+
+        with patch.object(worker, "MAX_BATCH_SPANS", 2):
+            super().run_job(self.adapter, slow_verify)
+
+        self.assert_writes(2, 2)
+        self.assert_verified_prefix(4)
+
+    def test_pause_and_resume_uses_steady_state_without_duplicate_writes(self):
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-6":
+                transition_job(self.space, self.user, self.job.uuid, "pause")
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+        self.assertEqual(self.job.state, State.PAUSED)
+        self.assert_writes(5)
+        self.assert_verified_prefix(5)
+        self.assertFalse(
+            self.job.traces.filter(
+                delivery_state=Delivery.DISCOVERED,
+                source_observation_count__isnull=False,
+            ).exists()
+        )
+
+        self.fetch.side_effect = None
+        transition_job(self.space, self.user, self.job.uuid, "resume")
+        self.run_job(sub_batch_traces=25)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_writes(5, 25, 5)
+        self.assert_verified_prefix(35)
+
+    def test_cancel_discards_buffered_sub_batch_and_preserves_verified_traces(self):
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-7":
+                transition_job(self.space, self.user, self.job.uuid, "cancel")
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+
+        self.assertEqual(self.job.state, State.CANCELLED)
+        self.assert_writes(5)
+        self.assert_verified_prefix(5)
+        self.assertEqual(self.fetch.call_count, 7)
+        buffered = self.job.traces.get(source_trace_id="trace-6")
+        self.assertEqual(buffered.source_observation_count, 1)
+        self.assertEqual(buffered.attempts, 0)
+
+    def test_expired_lease_recovers_mid_stage_and_replay_skips_writes(self):
+        class ProcessDied(BaseException):
+            pass
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-7":
+                raise ProcessDied
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        with self.assertRaises(ProcessDied):
+            self.run_job()
+        self.assert_writes(5)
+        self.assert_verified_prefix(5)
+        self.assertEqual(self.job.stages.get().state, Stage.FETCHING)
+        TelemetryImportJob.objects.filter(pk=self.job.pk).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        self.fetch.side_effect = None
+        self.run_job(sub_batch_traces=25)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_writes(5, 25, 5)
+        self.assert_verified_prefix(35)
+
+        self.job = self.create_job(
+            window_from=self.job.window_from, window_to=self.job.window_to
+        )
+        self.provider.job = self.job
+        self.run_job()
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(
+            self.job.traces.filter(delivery_state=Delivery.ALREADY_PRESENT).count(), 35
+        )
+        self.assert_writes(5, 25, 5)
 
 
 @job_settings

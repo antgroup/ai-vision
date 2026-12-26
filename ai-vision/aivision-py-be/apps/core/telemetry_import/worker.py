@@ -96,6 +96,10 @@ LEASE_RENEWAL_INTERVAL = timedelta(seconds=20)
 STAGE_SIZE = timedelta(days=1)
 MIN_STAGE_SIZE = timedelta(minutes=15)
 STAGE_TRACE_LIMIT = 1000
+INITIAL_SUB_BATCH_TRACES = 5
+SUB_BATCH_TRACES = 100
+INITIAL_BATCH_WAIT_SECONDS = 5.0
+STEADY_BATCH_WAIT_SECONDS = 30.0
 JOURNAL_CHUNK_SIZE = 250
 MAX_RETENTION_SNAPSHOT_ATTEMPTS = 8
 DISCOVERY_SUMMARY_PAGES = 4
@@ -498,6 +502,10 @@ class TelemetryImportWorker:
         max_poll_delay_seconds=DEFAULT_MAX_POLL_DELAY_SECONDS,
         capacity_backoff_base_seconds=DEFAULT_CAPACITY_BACKOFF_BASE_SECONDS,
         is_trace_deleted=None,
+        initial_sub_batch_traces=INITIAL_SUB_BATCH_TRACES,
+        sub_batch_traces=SUB_BATCH_TRACES,
+        initial_batch_wait_seconds=INITIAL_BATCH_WAIT_SECONDS,
+        steady_batch_wait_seconds=STEADY_BATCH_WAIT_SECONDS,
     ):
         self.registry = registry if registry is not None else get_default_registry()
         self.stopped = stopped if stopped is not None else Event()
@@ -515,6 +523,10 @@ class TelemetryImportWorker:
         self.max_poll_delay_seconds = max_poll_delay_seconds
         self.capacity_backoff_base_seconds = capacity_backoff_base_seconds
         self.is_trace_deleted = is_trace_deleted
+        self.initial_sub_batch_traces = initial_sub_batch_traces
+        self.sub_batch_traces = sub_batch_traces
+        self.initial_batch_wait_seconds = initial_batch_wait_seconds
+        self.steady_batch_wait_seconds = steady_batch_wait_seconds
         self._inventory_key = None
         self._inventory_bounds = None
         self._inventory_gap = False
@@ -991,6 +1003,9 @@ class TelemetryImportWorker:
         return prepared
 
     def _fetch(self, job, ctx, adapter, mapper, trace_summaries):
+        first_batch_flushed = job.traces.filter(
+            delivery_state=Delivery.VERIFIED
+        ).exists()
         stages = job.stages.filter(
             state__in=(Stage.DISCOVERED, Stage.FETCHING, Stage.COMPLETED),
         ).order_by("stage_from", "pk")
@@ -1002,27 +1017,54 @@ class TelemetryImportWorker:
                     self._check_running(current)
                     stage.state = Stage.FETCHING
                     stage.save(update_fields=["state", "gmt_modified"])
-                self._write_stage(
+                first_batch_flushed = self._write_stage(
                     job,
                     ctx,
                     adapter,
                     mapper,
                     traces.select_related("stage"),
                     trace_summaries,
+                    first_batch_flushed=first_batch_flushed,
                 )
             with self._checkpoint(job) as current:
                 self._check_running(current)
                 self._finish_stage(stage)
 
-    def _write_stage(self, job, ctx, adapter, mapper, traces, trace_summaries):
+    def _write_stage(
+        self,
+        job,
+        ctx,
+        adapter,
+        mapper,
+        traces,
+        trace_summaries,
+        *,
+        first_batch_flushed=False,
+    ):
         batch = []
         size = count = 0
+        batch_started = None
 
         def flush():
+            nonlocal size, count, batch_started, first_batch_flushed
             if batch:
-                self._send_batch(job, batch)
-                for trace, _, _ in batch:
+                entries = list(batch)
+                batch.clear()
+                size = count = 0
+                batch_started = None
+                self._send_batch(job, entries)
+                first_batch_flushed = True
+                for trace, _, _ in entries:
                     self._reconcile(job, ctx, adapter, mapper, trace)
+
+        def flush_if_expired():
+            wait_limit = (
+                self.steady_batch_wait_seconds
+                if first_batch_flushed
+                else self.initial_batch_wait_seconds
+            )
+            if batch_started is not None and self.clock() - batch_started >= wait_limit:
+                flush()
 
         for trace in _journal_rows(traces):
             if (
@@ -1030,40 +1072,52 @@ class TelemetryImportWorker:
                 and has_dispatch_evidence(trace)
             ):
                 self._reconcile(job, ctx, adapter, mapper, trace)
+                flush_if_expired()
                 continue
             trace_data = (
                 trace_summaries.get(trace.source_trace_id)
                 if trace.source_observation_count is None
                 else None
             )
+            fetch_started = self.clock()
             prepared = self._prepare(
                 job, ctx, adapter, mapper, trace, trace_data=trace_data
             )
-            if prepared is None:
-                continue
-            if trace.delivery_state == Delivery.DISCOVERED and self._already_present(
-                job, trace, prepared.expectation
+            if prepared is None or (
+                trace.delivery_state == Delivery.DISCOVERED
+                and self._already_present(job, trace, prepared.expectation)
             ):
+                flush_if_expired()
                 continue
             if len(prepared.parts) != 1:
                 flush()
-                batch = []
-                size = count = 0
                 self._send_pending_parts(job, trace, prepared)
                 self._reconcile(job, ctx, adapter, mapper, trace)
+                first_batch_flushed = True
                 continue
             part = prepared.parts[0]
-            if (
+            if batch and (
                 size + len(part.payload) > MAX_BATCH_BYTES
                 or count + len(part.span_ids) > MAX_BATCH_SPANS
             ):
                 flush()
-                batch = []
-                size = count = 0
+                batch_started = self.clock()
+            elif batch_started is None:
+                batch_started = fetch_started
             batch.append((trace, 0, part))
             size += len(part.payload)
             count += len(part.span_ids)
+            trace_limit = (
+                self.sub_batch_traces
+                if first_batch_flushed
+                else self.initial_sub_batch_traces
+            )
+            if len(batch) >= trace_limit:
+                flush()
+            else:
+                flush_if_expired()
         flush()
+        return first_batch_flushed
 
     def _send_pending_parts(self, job, trace, prepared, *, indices=None):
         for index, part in enumerate(prepared.parts):
