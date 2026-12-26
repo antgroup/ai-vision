@@ -225,9 +225,21 @@ class PluginBuildScopeTests(unittest.TestCase):
                     if results == expected:
                         self.assertFalse(evaluate_condition(jobs['merge']['if'], values, cancelled=True))
 
-    def test_only_shared_checks_are_limited_to_linux_x64(self):
+    def test_onboarding_runs_with_node_even_when_hooks_are_reused(self):
+        jobs = workflow()['jobs']
+        checks = [(name, step) for name, job in jobs.items() for step in job['steps']
+                  if step.get('run') == 'make test-onboarding']
+        self.assertEqual([name for name, _ in checks], ['node-plugins'])
+        step = checks[0][1]
+        self.assertNotIn('if', step)
+        self.assertFalse(step.get('continue-on-error'))
+        steps = jobs['node-plugins']['steps']
+        self.assertTrue(any(s.get('uses', '').startswith('actions/setup-node@') and 'if' not in s
+                            for s in steps[:steps.index(step)]))
+
+    def test_only_shared_hook_checks_are_limited_to_linux_x64(self):
         steps = workflow()['jobs']['rust-hooks']['steps']
-        for command in ('make test-onboarding', 'make test-privacy-replay', 'make test-metrics-auth'):
+        for command in ('make test-privacy-replay', 'make test-metrics-auth'):
             step, = [s for s in steps if s.get('run') == command]
             self.assertEqual(step['if'], "matrix.target == 'x86_64-unknown-linux-gnu'")
         for command in ('make test-privacy-hooks', 'make verify-hook-dist'):

@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import tarfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -65,14 +67,26 @@ class HookReuseTests(unittest.TestCase):
                           build_id="112.3")
         self.prior = dict(release_tag="v0.8.0", source_sha=self.origin,
                           rust_hooks=hooks.receipt(self.archive, self.build))
-        # The only external command simulated here is the Release download.
+        # Exercise the real manifest, tag and archive checks against a local Release.
         fake = repo.directory.parent / "gh"
-        fake.write_text('#!/bin/sh\nset -eu\ntest "$1 $2 $3" = "release download v0.8.0"\n'
-                        'test "$5" = antgroup/ai-vision\ntest "$7" = plugin-dist.tar.gz\n'
-                        'cp "$ARCHIVE" "${9}/plugin-dist.tar.gz"\n')
+        fake.write_text("""#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$1 $2" in
+  "api repos/antgroup/ai-vision/releases/tags/v0.8.0") cat release.json ;;
+  "api repos/antgroup/ai-vision/git/ref/tags/v0.8.0") cat tag.json ;;
+  "release download")
+    test "$3" = v0.8.0 && test "$5" = antgroup/ai-vision || exit 1
+    case "$7" in
+      release-manifest.json) test "$9" = SHA256SUMS; cp release-manifest.json SHA256SUMS "${11}/" ;;
+      plugin-dist.tar.gz) touch download-attempted; cp plugin-dist.tar.gz "$9/" ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+""")
         fake.chmod(0o755)
-        env = patch.dict(os.environ, PATH=str(fake.parent) + os.pathsep + os.environ["PATH"],
-                         ARCHIVE=str(self.archive))
+        env = patch.dict(os.environ, PATH=str(fake.parent) + os.pathsep + os.environ["PATH"])
         env.start()
         self.addCleanup(env.stop)
 
@@ -99,7 +113,6 @@ class HookReuseTests(unittest.TestCase):
 
     def test_build_inputs_invalidate_but_unrelated_changes_do_not(self):
         for name in (hooks.PLUGINS + "/codex/cdxhooks/Cargo.lock",
-                     hooks.PLUGINS + "/agentic-otel-common/src/state.rs",
                      hooks.PLUGINS + "/scripts/build_plugins.py",
                      ".github/workflows/release-plugins.yml", ".cargo/config.toml",
                      "scripts/ci/check_macos_arm64_release.py"):
@@ -119,6 +132,30 @@ class HookReuseTests(unittest.TestCase):
         self.assertNotIn("files", self.plan())
         self.assertFalse(self.output.exists())
 
+    def test_each_local_cargo_dependency_affects_the_hook_fingerprint(self):
+        root = test_release_reuse.ROOT.resolve()
+        pending = {root / hooks.PLUGINS / agent["source"]
+                   for agent in json.loads(self.catalog.read_text()) if agent.get("binary")}
+        visited = set()
+        while pending:
+            crate = pending.pop()
+            if crate in visited:
+                continue
+            visited.add(crate)
+            manifest = tomllib.loads((crate / "Cargo.toml").read_text())
+            for section in (manifest, *manifest.get("target", {}).values()):
+                for group in ("dependencies", "build-dependencies", "dev-dependencies"):
+                    for spec in section.get(group, {}).values():
+                        if isinstance(spec, dict) and "path" in spec:
+                            pending.add((crate / spec["path"]).resolve())
+            with self.subTest(crate=crate.relative_to(root)):
+                source = self.root / crate.relative_to(root) / "src/lib.rs"
+                source.parent.mkdir(parents=True, exist_ok=True)
+                before = hooks.context(self.root, "HEAD")
+                source.write_text("// changed local source\n")
+                self.repo.commit()
+                self.assertNotEqual(hooks.context(self.root, "HEAD"), before)
+
     def test_legacy_and_higher_macos_floor_rebuild_without_staging(self):
         del self.prior["rust_hooks"]
         self.assertNotIn("files", self.plan())
@@ -128,7 +165,8 @@ class HookReuseTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_archive_or_per_file_digest_mismatch_fails_closed(self):
-        self.prior["rust_hooks"]["files"].clear()
+        files = self.prior["rust_hooks"]["files"]
+        files[next(iter(files))] = "f" * 64
         with self.assertRaisesRegex(ValueError, "hashes"):
             self.plan()
         self.archive.write_bytes(b"replaced")
@@ -150,21 +188,76 @@ class HookReuseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "merged"):
             hooks.receipt(self.archive, self.prior["rust_hooks"])
 
-    def test_planner_marks_only_verified_fragments_for_upload(self):
+    def prepare_release(self, record, *, listed=True, checksum=None):
+        directory = self.archive.parent
+        names = ["release-manifest.json", "SHA256SUMS"] + ([hooks.ARCHIVE] if listed else [])
+        release = dict(tag_name="v0.8.0", draft=False, published_at="2026-12-20T00:00:00Z",
+                       assets=[dict(name=name) for name in names])
+        (directory / "release.json").write_text(json.dumps(release))
+        (directory / "tag.json").write_text(json.dumps({"object": dict(type="commit", sha=self.origin)}))
+        # Include the plugin catalog added by setUp in the reusable backend context.
+        self.repo.write_plan("125", "9")
+        previous = release_reuse.prepare(self.root, self.repo.directory)
+        prior = dict(self.repo.prior, product_version="0.8.0", release_tag="v0.8.0",
+                     source_sha=self.origin, rust_hooks=record,
+                     component_inputs={k: v["context_sha256"] for k, v in previous.items()},
+                     component_builds={k: v["identity"] for k, v in previous.items()})
+        payload = json.dumps(prior).encode()
+        (directory / "release-manifest.json").write_bytes(payload)
+        digest = checksum or self.prior["rust_hooks"]["archive_sha256"]
+        (directory / "SHA256SUMS").write_text(
+            f"{hashlib.sha256(payload).hexdigest()}  release-manifest.json\n{digest}  {hooks.ARCHIVE}\n")
         self.repo.write_plan("126", "10")
         output = self.output.with_name("output")
+        output.write_text("")
         argv = ["release_reuse.py", "prepare", "--root", str(self.root), "--directory",
                 str(self.repo.directory), "--hooks-dir", str(self.output), "--release", "v0.8.0"]
-        prior = dict(self.prior, source_repository=PUBLIC_REPOSITORY)
         with (patch.object(sys, "argv", argv),
-              patch.dict(os.environ, GITHUB_REPOSITORY=PUBLIC_REPOSITORY, GITHUB_OUTPUT=str(output)),
-              patch("release_reuse.published_manifest", return_value=prior)):
+              patch.dict(os.environ, GITHUB_REPOSITORY=PUBLIC_REPOSITORY, GITHUB_OUTPUT=str(output))):
             release_reuse.main()
         plan = json.loads((self.repo.directory / "release-plan.json").read_text())
-        self.assertIn("reuse_hooks=true", output.read_text())
-        self.assertEqual(plan["rust_hooks"]["files"], prior["rust_hooks"]["files"])
+        components = json.loads((self.repo.directory / "component-plan.json").read_text())
+        return plan, components, output.read_text().splitlines()
+
+    def test_planner_marks_only_verified_fragments_for_upload(self):
+        plan, images, output = self.prepare_release(self.prior["rust_hooks"])
+        self.assertIn("reuse_hooks=true", output)
+        self.assertEqual(images["aivision-be"]["ref"], self.repo.prior["images"]["aivision-be"])
+        self.assertEqual(plan["rust_hooks"]["files"], self.prior["rust_hooks"]["files"])
         self.assertEqual(plan["rust_hooks"]["build_id"], "112.3")
         self.assertTrue((self.output / "codex/latest.json").is_file())
+
+    def test_missing_hook_proof_or_unlisted_archive_rebuilds_only_hooks_and_backend(self):
+        for missing in ("context_sha256", "source_sha", "build_id", "files", "archive_sha256", "asset"):
+            with self.subTest(missing=missing):
+                record = {k: v for k, v in self.prior["rust_hooks"].items() if k != missing}
+                plan, images, output = self.prepare_release(record, listed=missing != "asset")
+                self.assertIn("reuse_hooks=false", output)
+                self.assertNotIn("files", plan["rust_hooks"])
+                self.assertEqual(plan["rust_hooks"]["build_id"], plan["build_id"])
+                self.assertFalse(self.output.exists())
+                self.assertFalse((self.archive.parent / "download-attempted").exists())
+                self.assertIsNone(images["aivision-be"]["ref"])
+                self.assertEqual(images["aivision-be"]["identity"]["build_id"], plan["build_id"])
+                for name, ref in self.repo.prior["images"].items():
+                    if name != "aivision-be":
+                        self.assertEqual(images[name]["ref"], ref)
+
+    def test_missing_proof_does_not_hide_conflicting_evidence_or_download_errors(self):
+        record = dict(self.prior["rust_hooks"])
+        del record["files"]
+        with self.assertRaisesRegex(ValueError, "archive checksum"):
+            self.prepare_release(record, listed=False, checksum="f" * 64)
+        for key in ("source_sha", "build_id"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identity"):
+                self.prepare_release(dict(record, **{key: "invalid"}))
+        with self.assertRaisesRegex(ValueError, "hashes"):
+            self.prepare_release(dict(record, files={}))
+        self.archive.unlink()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare_release(self.prior["rust_hooks"])
+        self.assertTrue((self.archive.parent / "download-attempted").exists())
+        self.assertFalse(self.output.exists())
 
     def test_force_bypasses_release_lookup(self):
         self.repo.write_plan("126", "10")
@@ -184,19 +277,38 @@ class HookReuseTests(unittest.TestCase):
 
 
 class HookPublicationTests(unittest.TestCase):
-    def test_manifest_binds_verified_files_and_rejects_mixed_provenance(self):
+    def test_reused_hooks_merge_with_fresh_node_plugins_and_retain_provenance(self):
+        reuse = HookReuseTests()
+        reuse.setUp()
+        self.addCleanup(reuse.doCleanups)
         assets = test_release.AssetTests()
         assets.setUp()
         self.addCleanup(assets.doCleanups)
         directory = assets.directory
-        plugin_archive(directory / hooks.ARCHIVE)
-        identity = dict(source_sha=test_release.SHA, build_id="123.2", context_sha256="b" * 64)
-        assets.plan["rust_hooks"] = identity
+        assets.plan["rust_hooks"] = reuse.plan()
         (directory / "release-plan.json").write_text(json.dumps(assets.plan))
+
+        node, dist = directory.parent / "node", directory.parent / "dist"
+        package = node / "opencode/1.0.0/plugin.tgz"
+        package.parent.mkdir(parents=True)
+        package.write_bytes(b"new Node build")
+        download = dict(platform="all", arch="all", filename=package.name,
+                        sha256=hashlib.sha256(package.read_bytes()).hexdigest())
+        (node / "opencode/latest.json").write_text(json.dumps(dict(version="1.0.0", downloads=[download])))
+        merge = test_release_reuse.ROOT / hooks.PLUGINS / "scripts/merge_plugin_dist.py"
+        subprocess.run([sys.executable, merge, "--output", dist, node, reuse.output],
+                       check=True, stdout=subprocess.DEVNULL, timeout=30)
+        bundle = directory / hooks.ARCHIVE
+        with tarfile.open(bundle, "w:gz") as archive:
+            archive.add(dist, arcname=".")
+
         assets.assemble()
         validate_bundle(directory, test_release.SHA, "123.2")
+        with tarfile.open(bundle) as archive:
+            self.assertEqual(archive.extractfile("./opencode/1.0.0/plugin.tgz").read(), package.read_bytes())
         manifest = json.loads((directory / "release-manifest.json").read_text())
-        self.assertEqual(manifest["rust_hooks"], hooks.receipt(directory / hooks.ARCHIVE, identity))
+        digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        self.assertEqual(manifest["rust_hooks"], dict(reuse.prior["rust_hooks"], archive_sha256=digest))
         assets.plan["rust_hooks"]["build_id"] = "999.1"
         (directory / "release-plan.json").write_text(json.dumps(assets.plan))
         with self.assertRaisesRegex(ValueError, "provenance"):

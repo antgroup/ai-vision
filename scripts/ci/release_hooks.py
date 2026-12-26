@@ -16,6 +16,7 @@ PLUGINS = "ai-vision/agent-plugins"
 HOOKS = {"claude-code": "cchooks", "codex": "cdxhooks", "kimi": "kimihooks"}
 TARGETS = {("darwin", "arm64"), ("darwin", "x64"), ("linux-gnu", "arm64"), ("linux-gnu", "x64")}
 ARCHIVE = "plugin-dist.tar.gz"
+REQUIRED_EVIDENCE = {"source_sha", "build_id", "context_sha256", "archive_sha256", "files"}
 
 
 def context(root, source):
@@ -96,17 +97,33 @@ def read_hooks(archive, destination=None):
     return hashes
 
 
+def hook_evidence(manifest):
+    """Missing fields permit a rebuild. Reject invalid evidence even in a partial record."""
+    record = manifest.get("rust_hooks", {})
+    if not isinstance(record, dict):
+        raise ValueError("invalid native hook record")
+    for key, pattern in (("source_sha", r"[a-f0-9]{40}"), ("build_id", r"[1-9][0-9]*\.[1-9][0-9]*")):
+        if key in record and (not isinstance(record[key], str) or not re.fullmatch(pattern, record[key])):
+            raise ValueError("invalid native hook build identity")
+    for key in ("context_sha256", "archive_sha256"):
+        if key in record and (not isinstance(record[key], str) or not re.fullmatch(r"[a-f0-9]{64}", record[key])):
+            raise ValueError(f"invalid native hook checksum: {key}")
+    if "files" in record:
+        files = record["files"]
+        if not isinstance(files, dict) or not files or any(
+                not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in files.values()):
+            raise ValueError("invalid native hook hashes")
+    return record
+
+
 def plan_hooks(root, plan, prior, output, repository):
     """Keep the original build identity across successive releases."""
     fingerprint = context(root, plan["source_sha"])
     fresh = dict(source_sha=plan["source_sha"], build_id=plan["build_id"], context_sha256=fingerprint)
-    previous = (prior or {}).get("rust_hooks")
-    if not previous or previous["context_sha256"] != fingerprint:
+    previous = hook_evidence(prior or {})
+    if not REQUIRED_EVIDENCE.issubset(previous) or previous["context_sha256"] != fingerprint:
         return fresh
     origin = previous["source_sha"]
-    if (not re.fullmatch(r"[a-f0-9]{40}", origin)
-            or not re.fullmatch(r"[1-9][0-9]*\.[1-9][0-9]*", previous["build_id"])):
-        raise ValueError("invalid native hook build identity")
     subprocess.run(["git", "merge-base", "--is-ancestor", origin, prior["source_sha"]], cwd=root, check=True)
     if any(context(root, sha) != fingerprint for sha in {origin, prior["source_sha"]}):
         raise ValueError("native hook inputs differ from their published source")

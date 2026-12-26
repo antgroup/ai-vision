@@ -300,14 +300,19 @@ longer confirm its registration, generate a new command from the
 
 The latest published versioned product Release is the default reuse baseline; `reuse_release` selects one explicitly. CI verifies its manifest, checksum and source tag. Unchanged tracked build contexts may retain their image digest and actual original identity; missing metadata or changed inputs trigger a new build. `force_rebuild=true` refreshes builds/base images. Source and deployment test success are never reused.
 
-The workflow summary reports the original Rust hook build ID and commit. The
-first release without a compatible `rust_hooks` record builds all 13 binaries
-natively. Later candidates can reuse that complete set from a published ancestor
-when the tracked inputs still match. The workflow checks the archive and each
-file against the release manifest, stages only the hooks and checks the merged
-bundle again. A checksum mismatch stops qualification. New builds run the
-installer and developer replay checks on Linux x64 and keep native production
-checks on each target. Rebuilding hooks also rebuilds the backend that serves them.
+The workflow summary reports the original Rust hook build ID and commit.
+Candidates can reuse all 13 binaries together from a published ancestor when
+the tracked inputs match. The workflow checks the archive and each file against
+the release manifest, stages only the hooks and checks the merged bundle again.
+
+If the `rust_hooks` record lacks a required field or the Release no longer lists
+`plugin-dist.tar.gz`, the workflow rebuilds the hooks and the backend that serves
+them. Other eligible images remain reusable. Invalid build identities, conflicting
+checksums and failures downloading a listed archive stop qualification.
+
+Installer checks run in the Node plugin job on every build, including reuse.
+Fresh hook builds also run developer replay checks on Linux x64 and native
+production checks on each target.
 
 Use `force_rebuild=true` to refresh the toolchain or unpinned dependencies.
 Reusing hooks removes both Mac hook jobs. Both Mac CLI jobs, Node plugin builds,

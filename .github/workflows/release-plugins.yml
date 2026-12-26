@@ -104,11 +104,6 @@ jobs:
             ${{ env.PLUGINS_DIR }}/kimi/kimihooks
           key: ${{ matrix.target }}-${{ matrix.glibc || 'native' }}
 
-      - name: Test installer checks
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        working-directory: ${{ env.PLUGINS_DIR }}
-        run: make test-onboarding
-
       - name: Test metrics runtime authorization
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         working-directory: ${{ env.PLUGINS_DIR }}
@@ -213,6 +208,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Test installer checks
+        working-directory: ${{ env.PLUGINS_DIR }}
+        run: make test-onboarding
 
       - name: Build Node plugins
         working-directory: ${{ env.PLUGINS_DIR }}

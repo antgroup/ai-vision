@@ -102,9 +102,10 @@ def published_manifest(root, tag, *, allow_ineligible=False, repository=PUBLIC_R
     release = json.loads(run("gh", "api", f"repos/{repository}/releases/tags/{tag}"))
     if release.get("draft") is not False or release.get("tag_name") != tag or not release.get("published_at"):
         raise ValueError("reuse requires an already published versioned Release")
-    if not any(asset.get("name") == "release-manifest.json" for asset in release.get("assets", [])):
+    assets = {asset.get("name") for asset in release.get("assets", [])}
+    if "release-manifest.json" not in assets:
         return None  # A legacy Release has no reusable image metadata.
-    if not any(asset.get("name") == "SHA256SUMS" for asset in release.get("assets", [])):
+    if "SHA256SUMS" not in assets:
         raise ValueError("prior published manifest has no checksum asset")
     with tempfile.TemporaryDirectory(prefix="aivision-reuse-") as directory:
         run("gh", "release", "download", tag, "--repo", repository,
@@ -117,10 +118,14 @@ def published_manifest(root, tag, *, allow_ineligible=False, repository=PUBLIC_R
         if matches != [hashlib.sha256(payload).hexdigest()]:
             raise ValueError("prior published manifest checksum does not match")
         manifest = json.loads(payload)
-        if "rust_hooks" in manifest:
+        hooks = release_hooks.hook_evidence(manifest)
+        if "archive_sha256" in hooks:
             matches = [line.split("  ", 1)[0] for line in checksums if line.endswith("  " + release_hooks.ARCHIVE)]
-            if matches != [manifest["rust_hooks"]["archive_sha256"]]:
+            if matches != [hooks["archive_sha256"]]:
                 raise ValueError("prior plugin archive checksum differs from its manifest")
+        if release_hooks.ARCHIVE not in assets:
+            # The remaining image evidence is still usable. A listed asset must download successfully.
+            manifest.pop("rust_hooks", None)
     if manifest.get("product_version") != tag[1:]:
         raise ValueError("prior published manifest version differs from its Release")
     if manifest.get("source_repository") != repository or manifest.get("release_tag") != tag:
