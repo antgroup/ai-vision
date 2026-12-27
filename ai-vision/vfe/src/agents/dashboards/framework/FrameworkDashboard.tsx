@@ -86,6 +86,42 @@ const EVENT_KIND_LABEL_KEY: Record<string, string> = {
   tool: "metrics.framework.toolCallCount",
 }
 
+function frameworkQueryRetry(
+  queryClient: ReturnType<typeof useQueryClient>,
+  failureCount: number,
+  error: Error
+): boolean {
+  if (isTraceCapacityError(error)) return false
+  if (isTraceBusyError(error)) {
+    const wait = parseTraceErrorRetryAfter(error)
+    return failureCount === 0 && (!wait || wait.delayMs <= 30_000)
+  }
+  const defaultRetry = queryClient.getDefaultOptions?.().queries?.retry
+  if (defaultRetry === false) return false
+  if (defaultRetry === true) return true
+  if (typeof defaultRetry === "number") return failureCount < defaultRetry
+  if (typeof defaultRetry === "function") {
+    return defaultRetry(failureCount, error)
+  }
+  return failureCount < 1
+}
+
+function frameworkQueryRetryDelay(
+  queryClient: ReturnType<typeof useQueryClient>,
+  attempt: number,
+  error: Error
+): number {
+  if (isTraceBusyError(error)) {
+    return parseTraceErrorRetryAfter(error)?.delayMs ?? 1_000
+  }
+  const defaultRetryDelay =
+    queryClient.getDefaultOptions?.().queries?.retryDelay
+  if (typeof defaultRetryDelay === "function") {
+    return defaultRetryDelay(attempt, error)
+  }
+  return defaultRetryDelay ?? 1_000
+}
+
 export function FrameworkDashboard({
   agentProduct,
   agentUuid,
@@ -240,20 +276,10 @@ export function FrameworkDashboard({
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
-    retry: (failureCount, error) => {
-      if (isTraceCapacityError(error)) return false
-      if (isTraceBusyError(error)) {
-        const wait = parseTraceErrorRetryAfter(error)
-        return failureCount === 0 && (!wait || wait.delayMs <= 30_000)
-      }
-      return failureCount < 1
-    },
-    retryDelay: (_attempt, error) => {
-      if (isTraceBusyError(error)) {
-        return parseTraceErrorRetryAfter(error)?.delayMs ?? 1_000
-      }
-      return 1_000
-    },
+    retry: (failureCount, error) =>
+      frameworkQueryRetry(queryClient, failureCount, error),
+    retryDelay: (attempt, error) =>
+      frameworkQueryRetryDelay(queryClient, attempt, error),
   })
 
   const previousMetrics =
@@ -402,20 +428,10 @@ export function FrameworkDashboard({
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
-    retry: (failureCount, error) => {
-      if (isTraceCapacityError(error)) return false
-      if (isTraceBusyError(error)) {
-        const wait = parseTraceErrorRetryAfter(error)
-        return failureCount === 0 && (!wait || wait.delayMs <= 30_000)
-      }
-      return failureCount < 1
-    },
-    retryDelay: (_attempt, error) => {
-      if (isTraceBusyError(error)) {
-        return parseTraceErrorRetryAfter(error)?.delayMs ?? 1_000
-      }
-      return 1_000
-    },
+    retry: (failureCount, error) =>
+      frameworkQueryRetry(queryClient, failureCount, error),
+    retryDelay: (attempt, error) =>
+      frameworkQueryRetryDelay(queryClient, attempt, error),
     // Retain only pagination counts while loading another page.
     placeholderData: (previousData, previousQuery) =>
       previousData?.data &&
