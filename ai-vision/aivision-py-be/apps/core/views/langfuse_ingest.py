@@ -584,7 +584,12 @@ def _apply_openinference_io(span):
             )
 
     oi_output = _string_attribute(span.attributes, _OI_OUTPUT_VALUE)
-    if oi_output and not _string_attribute(span.attributes, "gen_ai.output.messages"):
+    has_langfuse_output = _string_attribute(span.attributes, _OUTPUT_ATTRIBUTE)
+    if (
+        oi_output
+        and not has_langfuse_output
+        and not _string_attribute(span.attributes, "gen_ai.output.messages")
+    ):
         output_messages = _normalize_openinference_io(oi_output, field="output")
         if output_messages is not None:
             _set_missing_attribute(
@@ -826,24 +831,8 @@ def _normalize_langfuse_span(span, *, hermes_relay=False):
             )
 
     if not is_embedding:
-        for source, target in (
-            (_INPUT_ATTRIBUTE, "gen_ai.input.messages"),
-            (_OUTPUT_ATTRIBUTE, "gen_ai.output.messages"),
-        ):
-            if is_generation:
-                messages = _normalize_messages(
-                    _string_attribute(span.attributes, source)
-                )
-                if messages is not None:
-                    if source == _OUTPUT_ATTRIBUTE:
-                        parsed = json.loads(messages)
-                        for message in parsed:
-                            if message.get("role") == "user":
-                                message["role"] = "assistant"
-                        messages = json.dumps(parsed, ensure_ascii=False)
-                    _set_missing_attribute(
-                        span.attributes, target, source=source, string_value=messages
-                    )
+        # Read paths resolve langfuse.observation.input/output on demand; avoid
+        # duplicating large I/O bodies into gen_ai.input/output.messages at ingest.
         _apply_openinference_io(span)
 
     tool_name = (

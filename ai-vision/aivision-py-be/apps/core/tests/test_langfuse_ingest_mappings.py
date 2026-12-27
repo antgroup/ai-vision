@@ -65,46 +65,39 @@ class LangfuseNormalizeSpanMappingsTests(TestCase):
                 ["langfuse"],
             )
 
-    def test_generation_maps_input_output_to_messages(self):
+    def test_generation_does_not_duplicate_langfuse_io_into_genai_messages(self):
+        raw_input = json.dumps(
+            [
+                {"role": "system", "content": "You are an expert."},
+                {"role": "user", "content": "What is Langfuse?"},
+            ]
+        )
+        raw_output = json.dumps(
+            [{"role": "assistant", "content": "Langfuse is..."}]
+        )
         span = _make_span(
             "Chat",
             {
                 "langfuse.observation.type": "generation",
-                "langfuse.observation.model.name": "glm-5.2",
-                "langfuse.observation.input": json.dumps(
-                    [
-                        {"role": "system", "content": "You are an expert."},
-                        {"role": "user", "content": "What is Langfuse?"},
-                    ]
-                ),
-                "langfuse.observation.output": json.dumps(
-                    [{"role": "assistant", "content": "Langfuse is..."}]
-                ),
+                "langfuse.observation.model.name": "gpt-4o",
+                "langfuse.observation.input": raw_input,
+                "langfuse.observation.output": raw_output,
             },
         )
         _normalize_langfuse_span(span)
         attrs = _attr_dict(span)
-        self.assertEqual(
-            attrs["gen_ai.input.messages"].string_value,
-            json.dumps(
-                [
-                    {"role": "system", "content": "You are an expert."},
-                    {"role": "user", "content": "What is Langfuse?"},
-                ],
-                ensure_ascii=False,
-            ),
-        )
-        self.assertEqual(
-            attrs["gen_ai.output.messages"].string_value,
-            json.dumps(
-                [{"role": "assistant", "content": "Langfuse is..."}],
-                ensure_ascii=False,
-            ),
-        )
-        self.assertEqual(attrs["gen_ai.request.model"].string_value, "glm-5.2")
+        self.assertNotIn("gen_ai.input.messages", attrs)
+        self.assertNotIn("gen_ai.output.messages", attrs)
+        self.assertEqual(attrs["langfuse.observation.input"].string_value, raw_input)
+        self.assertEqual(attrs["langfuse.observation.output"].string_value, raw_output)
+        self.assertEqual(attrs["gen_ai.request.model"].string_value, "gpt-4o")
+        self.assertEqual(attrs["gen_ai.provider.name"].string_value, "openai")
         self.assertEqual(attrs["gen_ai.operation.name"].string_value, "chat")
+        sources = json.loads(attrs["aivision.normalization.sources"].string_value)
+        self.assertNotIn("gen_ai.input.messages", sources)
+        self.assertNotIn("gen_ai.output.messages", sources)
 
-    def test_generation_string_input_wrapped_as_user_message(self):
+    def test_generation_string_input_not_duplicated_and_explicit_genai_preserved(self):
         span = _make_span(
             "Chat",
             {
@@ -114,13 +107,80 @@ class LangfuseNormalizeSpanMappingsTests(TestCase):
         )
         _normalize_langfuse_span(span)
         attrs = _attr_dict(span)
+        self.assertNotIn("gen_ai.input.messages", attrs)
         self.assertEqual(
-            attrs["gen_ai.input.messages"].string_value,
-            json.dumps(
-                [{"role": "user", "content": "What is Langfuse?"}],
-                ensure_ascii=False,
-            ),
+            attrs["langfuse.observation.input"].string_value, "What is Langfuse?"
         )
+
+        explicit_messages = json.dumps([{"role": "user", "content": "Explicit OTel"}])
+        explicit_span = _make_span(
+            "ChatExplicit",
+            {
+                "langfuse.observation.type": "generation",
+                "gen_ai.input.messages": explicit_messages,
+                "langfuse.observation.input": "Langfuse raw",
+            },
+        )
+        _normalize_langfuse_span(explicit_span)
+        explicit_attrs = _attr_dict(explicit_span)
+        self.assertEqual(
+            explicit_attrs["gen_ai.input.messages"].string_value, explicit_messages
+        )
+        self.assertEqual(
+            explicit_attrs["langfuse.observation.input"].string_value, "Langfuse raw"
+        )
+
+    def test_large_langfuse_generation_payload_is_not_doubled_on_ingest(self):
+        large_input = json.dumps([{"role": "user", "content": "x" * 65536}])
+        large_output = json.dumps([{"role": "assistant", "content": "y" * 65536}])
+        request = ExportTraceServiceRequest()
+        scope = request.resource_spans.add().scope_spans.add()
+        span = scope.spans.add(
+            name="ChatLarge",
+            trace_id=b"0123456789abcdef",
+            span_id=b"01234567",
+            start_time_unix_nano=1780000000000000001,
+            end_time_unix_nano=1780000000000000009,
+        )
+        for key, value in (
+            ("langfuse.observation.type", "generation"),
+            ("langfuse.observation.model.name", "gpt-4o"),
+            ("langfuse.observation.input", large_input),
+            ("langfuse.observation.output", large_output),
+        ):
+            span.attributes.add(key=key).value.string_value = value
+
+        raw_bytes = request.SerializeToString()
+        normalized_bytes = normalize_langfuse_otlp_payload(
+            raw_bytes, None, agent_product="langfuse"
+        )
+        # Only compact non-I/O metadata is added; payload must not roughly double.
+        self.assertLess(len(normalized_bytes), len(raw_bytes) + 4096)
+
+        parsed = ExportTraceServiceRequest.FromString(normalized_bytes)
+        out_span = parsed.resource_spans[0].scope_spans[0].spans[0]
+        attrs = _attr_dict(out_span)
+        self.assertNotIn("gen_ai.input.messages", attrs)
+        self.assertNotIn("gen_ai.output.messages", attrs)
+        self.assertEqual(attrs["gen_ai.request.model"].string_value, "gpt-4o")
+        self.assertEqual(attrs["gen_ai.operation.name"].string_value, "chat")
+        self.assertEqual(attrs["gen_ai.provider.name"].string_value, "openai")
+
+        from apps.core.trace_query.semantics.observations import project_observation
+
+        projected = project_observation(
+            {
+                "trace_id": out_span.trace_id.hex(),
+                "span_id": out_span.span_id.hex(),
+                "name": out_span.name,
+                "start_time_unix_nano": out_span.start_time_unix_nano,
+                "end_time_unix_nano": out_span.end_time_unix_nano,
+                "attributes": {k: v.string_value for k, v in attrs.items()},
+            },
+            project_id="space-1",
+        )
+        self.assertEqual(projected["input"], json.loads(large_input))
+        self.assertEqual(projected["output"], json.loads(large_output))
 
     def test_tool_maps_tool_name(self):
         span = _make_span(
@@ -496,24 +556,21 @@ class OpenInferenceIOMappingTests(TestCase):
         )
 
     def test_langfuse_observation_output_not_overwritten_by_output_value(self):
-        """两个来源同时存在时，保留 generation 已写入的 gen_ai.output.messages。"""
+        """两个来源同时存在时，不将 output.value 提升为 gen_ai.output.messages，保留原生 Langfuse 输出。"""
+        authoritative = json.dumps([{"role": "assistant", "content": "authoritative"}])
         span = _make_span(
             "Chat",
             {
                 "langfuse.observation.type": "generation",
-                "langfuse.observation.output": json.dumps(
-                    [{"role": "assistant", "content": "authoritative"}]
-                ),
+                "langfuse.observation.output": authoritative,
                 "output.value": "fallback text",
             },
         )
         _normalize_langfuse_span(span)
         attrs = _attr_dict(span)
+        self.assertNotIn("gen_ai.output.messages", attrs)
         self.assertEqual(
-            attrs["gen_ai.output.messages"].string_value,
-            json.dumps(
-                [{"role": "assistant", "content": "authoritative"}], ensure_ascii=False
-            ),
+            attrs["langfuse.observation.output"].string_value, authoritative
         )
 
 
@@ -870,10 +927,8 @@ class TraceSemanticsNormalizationTests(SimpleTestCase):
             {"input": 100, "output": 3},
         )
         self.assertEqual(attrs["gen_ai.conversation.id"].string_value, "s-one")
-        self.assertEqual(
-            json.loads(attrs["gen_ai.input.messages"].string_value)[0]["content"],
-            "question",
-        )
+        self.assertNotIn("gen_ai.input.messages", attrs)
+        self.assertEqual(attrs["langfuse.observation.input"].string_value, "question")
 
     def test_embedding_retains_operation_and_raw_io(self):
         span = _make_span(
