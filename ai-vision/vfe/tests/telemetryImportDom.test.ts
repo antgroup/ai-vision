@@ -155,6 +155,7 @@ async function fixture({
   reportExpired = false,
   exportExpired = false,
   disabledTarget,
+  activeAgentTypeId,
   activeAgentName,
   activeAgentCustomName,
   agentTypes = [],
@@ -174,6 +175,7 @@ async function fixture({
   reportExpired?: boolean
   exportExpired?: boolean
   disabledTarget?: NonNullable<V2SpaceAgentsResponse["disabled_agents"]>[number]
+  activeAgentTypeId?: number | null
   activeAgentName?: string
   activeAgentCustomName?: string | null
   agentTypes?: AgentType[]
@@ -227,6 +229,9 @@ async function fixture({
     blocked,
     staleOnStart,
     traceStatus,
+    targetDisabled: !!disabledTarget,
+    agentReads: 0,
+    agentReadFails: false,
     savedSourceId: saved ? 42 : (null as number | null),
     detail: {} as Partial<ImportJobDetail>,
     listSnapshot: undefined as ImportJobSummary | undefined,
@@ -515,6 +520,7 @@ async function fixture({
       useAgent: () => ({
         agents: agents.map((agent) => ({
           ...agent,
+          agent_type_id: activeAgentTypeId,
           name: activeAgentName ?? agent.name,
           custom_name: activeAgentCustomName,
         })),
@@ -531,6 +537,17 @@ async function fixture({
     "./OperationLogs": { default: empty },
     "./UnifiedKeysSection": { default: empty },
     "@/agents/lib/observabilityV2Api": {
+      getSpaceAgents: async (spaceId: string) => {
+        assert.equal(spaceId, space.id)
+        observed.agentReads++
+        if (observed.agentReadFails) throw new Error("Inventory unavailable")
+        return {
+          agents: observed.targetDisabled
+            ? []
+            : [{ ...agent, agent_type_id: activeAgentTypeId }],
+          disabled_agents: observed.targetDisabled ? [agent] : [],
+        }
+      },
       getDatasourceConfig: async () => ({
         traceSources: ["langfuse"],
         eventSources: [],
@@ -1352,6 +1369,7 @@ test("active Session filters poll, refetch on repeat submission, and refresh wit
   await ui.flushUntil(() => ui.text().includes(traceB), 5500)
   assert.equal(ui.observed.state, "running")
   assert.equal(filtered().length, 2)
+  assert.equal(ui.observed.agentReads, 1)
 
   ui.observed.sessionMatch = false
   await ui.click("traces.filter")
@@ -1363,6 +1381,7 @@ test("active Session filters poll, refetch on repeat submission, and refresh wit
   await ui.click("jobs.refresh")
   await ui.flushUntil(() => ui.text().includes(traceB))
   assert.equal(filtered().length, 4)
+  assert.equal(ui.observed.agentReads, 2)
   assert.ok(unfiltered().length > firstPageRequests)
   assert.match(ui.text(), new RegExp(mappedSession))
   assert.equal(document.querySelector("textarea")?.value, raw)
@@ -1440,6 +1459,120 @@ test("a polled completion immediately updates cached history and Refresh job als
   )
 })
 
+for (const { scenario, typeId, disabledTarget, detail, canOpen } of [
+  { scenario: "a valid Agent type ID", typeId: 1, canOpen: true },
+  { scenario: "an explicit null Agent type ID", typeId: null, canOpen: false },
+  { scenario: "an omitted Agent type ID", canOpen: true },
+  {
+    scenario: "a missing job product",
+    detail: { target_agent_product: undefined },
+    canOpen: true,
+  },
+  {
+    scenario: "a disabled target and no job product",
+    disabledTarget: {
+      uuid: seed.target_agent_uuid,
+      agent_product: seed.target_agent_product,
+    },
+    detail: { target_agent_product: undefined },
+    canOpen: false,
+  },
+  {
+    scenario: "a missing target",
+    detail: { target_agent_uuid: "deleted-agent" },
+    canOpen: false,
+  },
+]) {
+  test(`verified Trace navigation for a historical job with ${scenario}`, async (context) => {
+    const ui = await fixture({
+      state: "completed",
+      traceStatus: "verified_available",
+      activeAgentTypeId: typeId,
+      disabledTarget,
+    })
+    context.after(ui.close)
+    if (detail) ui.observed.detail = detail
+    await ui.click("flow.history")
+    await ui.openJob()
+    await ui.flushUntil(
+      () =>
+        ui.text().includes("traces.openNative") ||
+        ui.text().includes("traces.scopeUnavailable")
+    )
+
+    const link = document.querySelector<HTMLAnchorElement>('a[href^="/trace?"]')
+    if (canOpen) {
+      assert.ok(link)
+      const { searchParams } = new URL(link.href)
+      assert.equal(searchParams.get("agent_uuid"), seed.target_agent_uuid)
+      assert.equal(searchParams.get("agent"), seed.target_agent_product)
+    } else {
+      assert.equal(link?.href, undefined)
+      assert.match(ui.text(), /traces\.scopeUnavailable/)
+    }
+  })
+}
+
+for (const wasDisabled of [true, false]) {
+  test(`verified Trace links reflect a target ${wasDisabled ? "re-enabled" : "disabled"} after page load and recheck on job refresh`, async (context) => {
+    const ui = await fixture({
+      state: "completed",
+      traceStatus: "verified_available",
+      disabledTarget: wasDisabled
+        ? {
+            uuid: seed.target_agent_uuid,
+            agent_product: seed.target_agent_product,
+          }
+        : undefined,
+    })
+    context.after(ui.close)
+    const checkTarget = async (disabled: boolean) => {
+      const link = () =>
+        document.querySelector<HTMLAnchorElement>('a[href^="/trace?"]')
+      await ui.flushUntil(() =>
+        disabled ? ui.text().includes("traces.scopeUnavailable") : !!link()
+      )
+      assert.equal(!!link(), !disabled)
+      if (!disabled) {
+        assert.equal(
+          new URL(link()!.href).searchParams.get("agent_uuid"),
+          seed.target_agent_uuid
+        )
+      }
+      assert.equal(ui.text().includes("target.disabled"), disabled)
+    }
+    await ui.click("flow.history")
+    assert.equal(ui.observed.agentReads, 0)
+    ui.observed.targetDisabled = !wasDisabled
+    await ui.openJob()
+    await checkTarget(!wasDisabled)
+    assert.equal(ui.observed.agentReads, 1)
+    ui.observed.targetDisabled = wasDisabled
+    await ui.click("jobs.refresh")
+    await checkTarget(wasDisabled)
+    assert.equal(ui.observed.agentReads, 2)
+  })
+}
+
+test("a failed target check keeps verified IDs visible and recovers on job refresh", async (context) => {
+  const ui = await fixture({
+    state: "completed",
+    traceStatus: "verified_available",
+  })
+  context.after(ui.close)
+  ui.observed.agentReadFails = true
+  await ui.click("flow.history")
+  await ui.openJob()
+  await ui.flushUntil(() => ui.text().includes("appState.agentsFailed"))
+  assert.ok(ui.text().includes(traceA))
+  assert.equal(document.querySelector('a[href^="/trace?"]'), null)
+  assert.equal(ui.observed.agentReads, 1)
+  ui.observed.agentReadFails = false
+  await ui.click("jobs.refresh")
+  await ui.flushUntil(() => !!document.querySelector('a[href^="/trace?"]'))
+  assert.equal(ui.observed.agentReads, 2)
+})
+
 test("running import enables the trace panel on verification, pages results and filters only by the mapped Session ID", async (context) => {
   const ui = await fixture({ path: jobRoute, state: "running" })
   context.after(ui.close)
@@ -1447,6 +1580,7 @@ test("running import enables the trace panel on verification, pages results and 
     ui.text().includes("traces.status.pending_verification")
   )
   assert.equal(document.querySelector("textarea"), null)
+  assert.equal(ui.observed.agentReads, 0)
   assert.match(ui.text(), /results\.writeBackoffs/)
   assert.match(ui.text(), /results\.readbackBackoffs/)
   await ui.click("results.runtime")
@@ -1516,6 +1650,7 @@ test("running import enables the trace panel on verification, pages results and 
   await ui.click("traces.clear")
   assert.equal(document.querySelector("textarea")?.value, "")
   assert.match(ui.text(), new RegExp(traceA))
+  assert.equal(ui.observed.agentReads, 1)
 })
 
 for (const traceStatus of [
@@ -1540,6 +1675,7 @@ for (const traceStatus of [
       ui.text().includes(`telemetryImport.traces.${message}`)
     )
     assert.equal(document.querySelector('a[href^="/trace?"]'), null)
+    assert.equal(ui.observed.agentReads, 0)
   })
 }
 

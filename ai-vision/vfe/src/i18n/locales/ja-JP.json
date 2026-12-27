@@ -7800,7 +7800,7 @@
         "no_verified_writes": "検証済みの書き込みがないままジョブが終了しました（既存 {{unchanged}} 件、例外 {{exceptions}} 件）。"
       },
       "openNative": "ネイティブ Trace を開く",
-      "scopeUnavailable": "この Trace の対象エージェントを特定できませんでした。",
+      "scopeUnavailable": "対象エージェントは利用できません",
       "boundsUnavailable": "検証済み Trace の時間範囲を取得できず、このページからネイティブ Trace を開けません。",
       "incompleteSource": "ソースが不完全 · {{reason}}",
       "observedRange": "観測された時間範囲",

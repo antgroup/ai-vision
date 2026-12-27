@@ -7786,7 +7786,7 @@
         "no_verified_writes": "任务已结束，没有已验证的写入（{{unchanged}} 个原已存在，{{exceptions}} 个异常）。"
       },
       "openNative": "打开原生 Trace",
-      "scopeUnavailable": "无法确定此 Trace 的目标 Agent。",
+      "scopeUnavailable": "目标 Agent 不可用",
       "boundsUnavailable": "无法取得已验证的 Trace 时间范围，当前页无法跳转到原生 Trace。",
       "incompleteSource": "源数据不完整 · {{reason}}",
       "observedRange": "实际观测范围",

@@ -7800,7 +7800,7 @@
         "no_verified_writes": "This job ended without verified writes. Already present ({{unchanged}}) · Exceptions ({{exceptions}})."
       },
       "openNative": "Open native Trace",
-      "scopeUnavailable": "The target Agent for this Trace could not be resolved.",
+      "scopeUnavailable": "Target Agent unavailable",
       "boundsUnavailable": "The verified Trace time bounds are unavailable. Native Trace navigation is unavailable for this page.",
       "incompleteSource": "Incomplete source · {{reason}}",
       "observedRange": "Observed time range",

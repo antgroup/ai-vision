@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useAgent } from "@/contexts/AgentContext"
 import { TelemetryImportResults } from "./TelemetryImportResults"
+import { useImportAgents } from "./useImportAgents"
 import {
   importJobQueryKey,
   importJobsQueryKey,
@@ -154,6 +155,7 @@ function ImportWorkspace({
   const { agents, disabledAgents, agentTypes } = useAgent()
   const [search, setSearch] = useSearchParams()
   const job = search.get("job")
+  const { data: inventory } = useImportAgents(spaceId, job || "", false)
   const tab = search.get("view") === "history" ? "history" : "new"
   const [created, setCreated] = useState<{
     id: string
@@ -194,10 +196,11 @@ function ImportWorkspace({
       heading.current.scrollIntoView({ block: "nearest" })
     }
   }, [job, confirming])
-  const inventory = [...agents, ...(disabledAgents ?? [])]
   const resolveTarget: ResolveImportTarget = (uuid, fallbackProduct) => {
-    const active = agents.find((a) => a.uuid === uuid)
-    const disabled = disabledAgents?.find((a) => a.uuid === uuid)
+    const active = (inventory?.agents ?? agents).find((a) => a.uuid === uuid)
+    const disabled = (
+      inventory ? inventory.disabled_agents : disabledAgents
+    )?.find((a) => a.uuid === uuid)
     const matched = active ?? disabled
     const eligible = matched
       ? undefined
@@ -324,17 +327,7 @@ function ImportWorkspace({
             initialError={created?.id === job ? created.error : undefined}
             onEditScope={confirming ? () => navigate("new") : undefined}
             renderResults={(data) => (
-              <TelemetryImportResults
-                job={data}
-                readiness={info}
-                fallbackProduct={
-                  info?.eligible_agents?.find(
-                    (a) => a.uuid === data.target_agent_uuid
-                  )?.agent_product ??
-                  inventory.find((a) => a.uuid === data.target_agent_uuid)
-                    ?.agent_product
-                }
-              />
+              <TelemetryImportResults job={data} readiness={info} />
             )}
           />
         </>

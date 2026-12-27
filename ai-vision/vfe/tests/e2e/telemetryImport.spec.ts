@@ -377,6 +377,44 @@ for (const { locale, dark } of [
     if (locale !== "ja-JP")
       await capture(page, `agent-labels-detail-narrow-${screenshotSuffix}`)
   })
+
+  test(`${locale} hides native Trace links for a disabled target even with an active Agent of the same product`, async ({
+    page,
+  }) => {
+    const { controls, imports, native, unexpected } = await fixture(page, {
+      state: "completed",
+      journal: "verified_available",
+      locale,
+      dark,
+    })
+    const target = controls.eligibleAgents[0]
+    await page.route(`**/api/v2/spaces/${spaceId}/agents`, (route) =>
+      ok(route, {
+        agents: [{ ...target, uuid: "another-agent" }],
+        agent_types: [],
+        disabled_agents: [
+          { uuid: agentUuid, agent_product: target.agent_product },
+        ],
+      })
+    )
+    await openJournal(page)
+    const unavailable = importRow(page, failingId).getByText(
+      t("traces.scopeUnavailable", locale),
+      { exact: true }
+    )
+    await expectUnclippedText(unavailable)
+    await expect(
+      page.getByRole("link", { name: t("traces.openNative", locale) })
+    ).toHaveCount(0)
+    await capture(page, `disabled-target-traces-${locale}`)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expectUnclippedText(unavailable)
+    expect(imports.some(({ url }) => url.pathname.endsWith("/readiness"))).toBe(
+      false
+    )
+    expect(native).toEqual([])
+    expect(unexpected).toEqual([])
+  })
 }
 
 for (const { title, role, personal } of [
