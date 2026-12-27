@@ -1,7 +1,9 @@
 import type { OTelSpan } from "./types"
 
 /** Prefer the reported status object, then fall back to the flat status field. */
-export function normalizedStatusCode(span: OTelSpan): string | null {
+export function normalizedStatusCode(
+  span: Pick<OTelSpan, "status" | "status_code">
+): string | null {
   const statusCode = span.status?.code
   const value =
     statusCode === undefined ||
