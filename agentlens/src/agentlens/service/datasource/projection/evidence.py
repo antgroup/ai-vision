@@ -26,6 +26,68 @@ OUTPUT_KEYS = (
 _ROLES = {"human": "user", "ai": "assistant", "function": "tool"}
 
 
+def normalize_langfuse_messages(
+    value: Any, *, default_role: str = "user"
+) -> list[dict[str, Any]] | None:
+    """Normalize a Langfuse observation I/O value into a gen_ai message list on demand.
+
+    Matches the message shapes previously materialized at ingest time:
+      - JSON or Python list of message dicts containing ``role``
+      - Dict containing a non-empty ``messages`` list of role dicts
+      - Plain or JSON-encoded non-empty string wrapped as a single ``default_role`` message
+      - Non-empty list of non-message items wrapped as a single ``default_role`` message
+    Arbitrary dicts (e.g. tool argument objects or state blobs) return None.
+    """
+    if value in (None, ""):
+        return None
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            parsed = value
+
+    if isinstance(parsed, list):
+        if not parsed:
+            return None
+        if all(isinstance(item, dict) and item.get("role") for item in parsed):
+            return [dict(item) for item in parsed]
+        if any(
+            isinstance(item, dict)
+            and (
+                isinstance(item.get("data"), dict)
+                or item.get("type")
+                in {
+                    "human",
+                    "ai",
+                    "system",
+                    "tool",
+                    "function",
+                    "user",
+                    "assistant",
+                    "constructor",
+                }
+            )
+            for item in parsed
+        ):
+            return None
+        return [{"role": default_role, "content": parsed}]
+
+    if isinstance(parsed, dict):
+        nested = parsed.get("messages")
+        if (
+            isinstance(nested, list)
+            and nested
+            and all(isinstance(item, dict) and item.get("role") for item in nested)
+        ):
+            return [dict(item) for item in nested]
+        return None
+
+    if isinstance(parsed, str):
+        return [{"role": default_role, "content": parsed}] if parsed else None
+    return None
+
+
 def decode(value: Any) -> Any:
     """Decode an explicitly selected SDK metadata/container, never a body field."""
     if not isinstance(value, str):

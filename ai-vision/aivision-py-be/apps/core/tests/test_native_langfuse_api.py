@@ -660,3 +660,79 @@ class NativeHistoryWindowTests(SimpleTestCase):
         self.assertTrue(
             all(call["to"] - call["from"] <= 31 * 86400000 for call in calls)
         )
+
+
+class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
+    """Verify aivision-py-be trace readers handle Langfuse generation spans without gen_ai I/O."""
+
+    def test_native_window_search_preview_content_and_read_model_without_genai_messages(self):
+        from apps.core.trace_query.content import ContentFilter, native_trace_content_types
+        from apps.core.trace_query.native_query import NativeTraceWindow
+        from apps.core.trace_query.signoz.read_model_projection import build_projection
+
+        detail = {
+            "traceId": "lf-on-demand-1",
+            "spans": [
+                {
+                    "trace_id": "lf-on-demand-1",
+                    "span_id": "span-gen-1",
+                    "parent_span_id": "",
+                    "name": "Chat",
+                    "start_time_unix_nano": "2026-10-03T01:00:00.000000000Z",
+                    "end_time_unix_nano": "2026-10-03T01:00:02.000000000Z",
+                    "resource": {
+                        "aivision.space.id": "space-1",
+                        "aivision.agent.id": "agent-1",
+                        "ant.agent.product": "langfuse",
+                    },
+                    "attributes": {
+                        "langfuse.observation.type": "generation",
+                        "langfuse.observation.model.name": "gpt-4o",
+                        "gen_ai.request.model": "gpt-4o",
+                        "gen_ai.operation.name": "chat",
+                        "gen_ai.provider.name": "openai",
+                        "langfuse.observation.input": json.dumps(
+                            [{"role": "user", "content": "Explain on-demand Langfuse reading"}]
+                        ),
+                        "langfuse.observation.output": json.dumps(
+                            [{"role": "assistant", "content": "Reads langfuse.observation directly."}]
+                        ),
+                    },
+                }
+            ],
+        }
+
+        window = NativeTraceWindow([detail], project_id="space-1", include_previews=True)
+        listed = window.list({"searchType": "input", "keyword": "on-demand"})
+        self.assertEqual([row["trace_id"] for row in listed["data"]], ["lf-on-demand-1"])
+        listed_out = window.list({"searchType": "output", "keyword": "directly"})
+        self.assertEqual([row["trace_id"] for row in listed_out["data"]], ["lf-on-demand-1"])
+        preview = listed["data"][0]["ioPreview"]
+        self.assertIn("Explain on-demand Langfuse reading", preview["input"])
+        self.assertIn("Reads langfuse.observation directly.", preview["output"])
+
+        topics = native_trace_content_types(
+            window.traces[0], ContentFilter(types=("conversation",)), allow_media=True
+        )
+        self.assertIn("conversation", topics)
+
+        projected = build_projection(
+            {
+                "supported": True,
+                "contract": "native-trace-source-v1",
+                "complete": True,
+                "trace_id": "lf-on-demand-1",
+                "source_revision": 1,
+                "maintenance_generation": 1,
+                "scope_valid": True,
+                "source_user_id": "user-1",
+                "source_agent_product": "langfuse",
+                "span_count": 1,
+                "spans": detail["spans"],
+            },
+            space_id="space-1",
+            prices=[],
+            include_topics=True,
+        )
+        self.assertIn("on-demand", projected["input_text"])
+        self.assertIn("directly", projected["output_text"])

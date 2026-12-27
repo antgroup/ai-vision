@@ -1108,6 +1108,7 @@ function buildQuickExpressions(
     t("rawTracePicker.detectedInput"),
     firstObservedSpanExpression(spans, [
       "attributes.gen_ai.input.messages",
+      "attributes.langfuse.observation.input",
       "attributes.gen_ai.input",
       "input",
     ]),
@@ -1119,6 +1120,7 @@ function buildQuickExpressions(
       spans,
       [
         "attributes.gen_ai.output.messages",
+        "attributes.langfuse.observation.output",
         "attributes.gen_ai.output",
         "output",
       ],

@@ -709,3 +709,125 @@ class TestEndToEnd:
         assert "What is 2+2?" in rendered
         assert "4" in rendered
         assert "gpt-4" in rendered
+
+
+class TestLangfuseExpressionFallback:
+    """Verify gen_ai.input/output.messages expressions fall back on demand to Langfuse I/O."""
+
+    def test_nested_and_flat_langfuse_generation_fallback(self):
+        nested_trace = {
+            "spans": [
+                {
+                    "span_id": "s1",
+                    "name": "generation-nested",
+                    "attributes": {
+                        "gen_ai.span.kind": "LLM",
+                        "langfuse.observation.type": "generation",
+                        "langfuse.observation.input": json.dumps(
+                            [
+                                {"role": "system", "content": "Be helpful."},
+                                {"role": "user", "content": "Nested question"},
+                            ]
+                        ),
+                        "langfuse.observation.output": json.dumps(
+                            [{"role": "assistant", "content": "Nested answer"}]
+                        ),
+                    },
+                }
+            ]
+        }
+        flat_trace = {
+            "spans": [
+                {
+                    "span_id": "s2",
+                    "name": "generation-flat",
+                    "attributes.gen_ai.span.kind": "LLM",
+                    "attributes.langfuse.observation.type": "generation",
+                    "attributes.langfuse.observation.input": json.dumps(
+                        {"messages": [{"role": "user", "content": "Flat question"}]}
+                    ),
+                    "attributes.langfuse.observation.output": json.dumps("Flat string answer"),
+                }
+            ]
+        }
+
+        nested_data = preprocess(nested_trace)
+        flat_data = preprocess(flat_trace)
+        # Preprocessing must not synthesize or mutate keys into the raw spans.
+        assert "gen_ai.input.messages" not in nested_data["spans"][0]["attributes"]
+        assert "attributes.gen_ai.input.messages" not in flat_data["spans"][0]
+
+        assert query(
+            "spans[0].attributes.gen_ai.input.messages[role:user].content", nested_data
+        ) == ["Nested question"]
+        assert query(
+            "spans[0].attributes.gen_ai.output.messages[role:assistant].content", nested_data
+        ) == ["Nested answer"]
+        assert query("spans[0].attributes.gen_ai.input.messages.role", nested_data) == [
+            "system",
+            "user",
+        ]
+
+        assert query("spans[0].attributes.gen_ai.input.messages[role:user].content", flat_data) == [
+            "Flat question"
+        ]
+        assert query(
+            "spans[0].attributes.gen_ai.output.messages[role:assistant].content", flat_data
+        ) == ["Flat string answer"]
+
+    def test_plain_string_and_explicit_precedence_and_non_generation_exclusions(self):
+        trace = {
+            "spans": [
+                {
+                    "span_id": "s-plain",
+                    "name": "plain",
+                    "attributes.langfuse.observation.type": "generation",
+                    "attributes.langfuse.observation.input": "Raw prompt",
+                    "attributes.langfuse.observation.output": "Raw completion",
+                },
+                {
+                    "span_id": "s-explicit",
+                    "name": "explicit",
+                    "attributes.langfuse.observation.type": "generation",
+                    "attributes.gen_ai.input.messages": json.dumps(
+                        [{"role": "user", "content": "Explicit prompt"}]
+                    ),
+                    "attributes.langfuse.observation.input": json.dumps(
+                        [{"role": "user", "content": "Langfuse prompt"}]
+                    ),
+                },
+                {
+                    "span_id": "s-tool",
+                    "name": "tool",
+                    "attributes.langfuse.observation.type": "tool",
+                    "attributes.langfuse.observation.input": json.dumps({"query": "weather"}),
+                    "attributes.langfuse.observation.output": "sunny",
+                },
+                {
+                    "span_id": "s-embed",
+                    "name": "embed",
+                    "attributes.langfuse.observation.type": "embedding",
+                    "attributes.langfuse.observation.input": json.dumps(["a", "b"]),
+                },
+                {
+                    "span_id": "s-dict",
+                    "name": "dict-only",
+                    "attributes.langfuse.observation.type": "generation",
+                    "attributes.langfuse.observation.input": json.dumps({"k": "v"}),
+                },
+            ]
+        }
+        data = preprocess(trace)
+        assert query(
+            "spans[name:plain].attributes.gen_ai.input.messages[role:user].content", data
+        ) == ["Raw prompt"]
+        assert query(
+            "spans[name:plain].attributes.gen_ai.output.messages[role:assistant].content", data
+        ) == ["Raw completion"]
+        assert query(
+            "spans[name:explicit].attributes.gen_ai.input.messages[role:user].content", data
+        ) == ["Explicit prompt"]
+        assert query("spans[name:tool].attributes.gen_ai.input.messages", data) == []
+        assert query("spans[name:tool].attributes.gen_ai.output.messages", data) == []
+        assert query("spans[name:embed].attributes.gen_ai.input.messages", data) == []
+        assert query("spans[name:dict-only].attributes.gen_ai.input.messages", data) == []
