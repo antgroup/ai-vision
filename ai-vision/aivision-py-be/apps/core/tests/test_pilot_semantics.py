@@ -1111,6 +1111,49 @@ class PilotSemanticsTests(SimpleTestCase):
                 self.assertEqual(fields.get("pilot.tool.outcome"), expected)
                 self.assertNotIn("code.tool.exit_code", fields)
 
+    def test_script_examples_in_mcp_output_do_not_fail_the_call(self):
+        failed = text_blocks(
+            "Script failed\nWall time 0.1 seconds\nOutput:\n",
+            "Script error:\nError: sample",
+        )
+        completed = text_blocks(
+            "Script completed\nWall time 0.1 seconds\nOutput:\n",
+            '{"exit_code":7,"output":"example"}',
+        )
+        for name, example in (("exec", failed), ("wait", failed), ("exec", completed)):
+            for result in (
+                result_blocks(example),
+                "Wall time: 0.1 seconds\nOutput:\n" + example,
+            ):
+                record = tool(
+                    name,
+                    result,
+                    **{
+                        "mcp.server_id": "docs",
+                        "gen_ai.tool.call.id": "example",
+                        "tool.result.status": "success",
+                    },
+                )
+                span = self.normalize([record], product="Codex")[0]
+                entry = {
+                    **record,
+                    "event.name": "tool.result",
+                    "event.id": "example",
+                    "time_unix_nano": "1250000000",
+                }
+                events = _tool_call_attributes([entry])
+                self.assertEqual(span["attributes"]["gen_ai.tool.call.result"], result)
+                for source, fields in (
+                    ("otlp", span["attributes"]),
+                    ("http", events["example"]),
+                ):
+                    with self.subTest(tool=name, source=source, result=result):
+                        self.assertEqual(fields.get("pilot.tool.outcome"), "ok")
+                        self.assertNotIn("error.type", fields)
+                        self.assertNotIn("code.tool.exit_code", fields)
+                with self.subTest(tool=name, source="mcp", result=result):
+                    self.assertEqual(_mcp_call(span, "Codex")["status"], "ok")
+
     def test_wrapped_failure_and_cancelled_attempts(self):
         error = '{"error":"controlled"}'
         for raw in (

@@ -8,6 +8,7 @@ from apps.core.services.pilot_evidence import correlate_tools
 
 from .tool_outcome import (
     codex_script_failed,
+    has_script_header,
     script_result_blocks,
     shell_header_outcome,
     tool_span_outcome,
@@ -192,7 +193,9 @@ def _outcome(fields, status_code=0):
             r"Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):", message
         ):
             return "error"
-        fields = {**fields, "gen_ai.tool.call.result": message}
+        # Keep the outer result when the tool returns a script example.
+        if not has_script_header(message):
+            fields = {**fields, "gen_ai.tool.call.result": message}
     if (
         fields.get("error.type")
         or status in ("error", "failure", "failed")
