@@ -71,6 +71,10 @@ _COST_DIRECTION_ALIASES = {
     "input": ALIASES["cacheReadInput"] + ALIASES["cacheWriteInput"],
     "output": ALIASES["reasoning"],
 }
+_INPUT_COST_BUCKETS = (
+    "input_cache_read", "input_cache_creation", "cache_read_input_tokens",
+    "cache_creation_input_tokens", "cache_write_input_tokens",
+)
 
 
 class _FrozenPrice(dict):
@@ -240,7 +244,9 @@ def _unattributed_cost(attrs, usage, *, model, provider, observed_at):
     result = _pay_as_you_go_cost({}, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
     reported = _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
     result["reason"] = "invalid_reported_cost" if reported["reason"] == "invalid_reported_cost" else "cost_missing"
-    if any(reported.get(key) is not None for key in ("input", "output", "total")):
+    if "reportedCost" in reported:
+        result["reportedCost"] = reported["reportedCost"]
+    elif any(reported.get(key) is not None for key in ("input", "output", "total")):
         result["reportedCost"] = _reported_evidence(reported)
     return result
 
@@ -366,14 +372,24 @@ def _official_base_estimate(usage, *, model, provider, prices, observed_at):
 def _record_estimate(result, amounts, *, reason):
     """Only complete, reconciled estimates populate the call's cost fields."""
     directions = {}
+    evidence = result.get("reportedCost", {})
     for direction, meters in (("input", ("input", "cacheReadInput", "cacheWriteInput")),
                               ("output", ("output", "reasoning"))):
         values = [amounts[key] for key in meters if key in amounts]
         if values:
             directions[direction] = _text(sum(values, Decimal(0)))
-        reported = result.get("reportedCost", {}).get(direction)
+        reported = evidence.get(direction)
         if reported is not None and reported != directions.get(direction):
             reason = reason or "price_bucket_missing"
+    # Check any remaining SDK fees separately from the inclusive directions.
+    details = evidence.get("details", {})
+    remaining = details.keys() - {"input", "input_cost", "output", "output_cost"}
+    if "input" in details:
+        remaining.difference_update(_INPUT_COST_BUCKETS)
+    if "output" in details:
+        remaining.discard("output_reasoning" if "output_reasoning" in details else "reasoning_tokens")
+    if any(details[key] != _text(amounts.get(key)) for key in remaining):
+        reason = reason or "price_bucket_missing"
     result["reason"] = reason
     if amounts:
         result.update(source="estimated", details={key: _text(value) for key, value in amounts.items()})
@@ -382,6 +398,56 @@ def _record_estimate(result, amounts, *, reason):
             result["knownSubtotal"] = subtotal
         else:
             result.update(total=subtotal, **directions)
+
+
+# Only an explicitly marked live catalog valuation can price an older
+# observation without asserting an historical effective date. Frozen rules
+# (including alias/reference selections) always obey their explicit date.
+def _current_catalog(item):
+    return item.get("pricingSource") == "catalog" and item.get("valuationBasis") == "current_catalog"
+
+
+def _select_price(provider, model, prices, observed_at):
+    if not provider:
+        return None, None, "provider_unknown"
+    if not model:
+        return None, None, "model_unknown"
+    if prices is not None and (
+        not isinstance(prices, (list, tuple))
+        or (not prices.valid if isinstance(prices, IndexedModelPrices)
+            else any(not isinstance(item, dict) for item in prices))
+    ):
+        return None, None, "invalid_price_configuration"
+    candidates = (list(prices.candidates(provider, model)) if isinstance(prices, IndexedModelPrices) else [
+        item for item in prices or [] if _metered_price(item) and item.get("model") == model and item.get("provider") == provider
+    ])
+    if not candidates:
+        return None, None, "price_not_configured"
+    if any(not _current_catalog(item) and _price_time(item.get("effectiveFrom")) is None
+           or type(item.get("pricingPriority", 350)) is not int for item in candidates):
+        return None, None, "invalid_price_configuration"
+    when = _price_time(observed_at) if observed_at is not None else None
+    if (observed_at is not None and when is None
+            or observed_at is None and sum(not _current_catalog(item) for item in candidates) > 1):
+        return None, None, "pricing_time_missing"
+    candidates = [item for item in candidates
+                  if _current_catalog(item) or when is None or _price_time(item["effectiveFrom"]) <= when]
+    if not candidates:
+        return None, None, "price_not_effective"
+    # Only a confirmed, effective reference can replace an explicitly
+    # unsupported automatic catalog tariff. Invalid explicit rules and missing
+    # usage still follow the usual validation path and remain unknown.
+    if any(item.get("pricingSource") == "reference" for item in candidates):
+        candidates = [item for item in candidates
+                      if not (_current_catalog(item) and item.get("unsupportedReason"))]
+    def rank(item):
+        return (item.get("pricingPriority", 350),
+                _price_time(item.get("effectiveFrom")) or datetime.min.replace(tzinfo=timezone.utc))
+    candidates.sort(key=rank, reverse=True)
+    price = candidates[0]
+    if len(candidates) > 1 and rank(price) == rank(candidates[1]):
+        return None, None, "ambiguous_price_configuration"
+    return price, when, None
 
 
 def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
@@ -434,13 +500,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             + sum(
                 (
                     _decimal(raw.get(key)) or Decimal(0)
-                    for key in (
-                        "input_cache_read",
-                        "input_cache_creation",
-                        "cache_read_input_tokens",
-                        "cache_creation_input_tokens",
-                        "cache_write_input_tokens",
-                    )
+                    for key in _INPUT_COST_BUCKETS
                 ),
                 Decimal(0),
             )
@@ -457,7 +517,15 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result["source"] = "reported"
         result["pricingSource"] = "reported"
         return result
-    if raw:
+    # SDK token charges cannot settle a call with independent meters, even
+    # when both directions are present. A selected tariff can require meters
+    # that the caller did not report at all.
+    price, when, unavailable = _select_price(provider, model, prices, observed_at)
+    metered = "aivision.billing.usage" in attrs or (price is not None and "tariff" in price)
+    if metered and (result["input"] is not None or result["output"] is not None or result.get("details")):
+        result.update(reportedCost=_reported_evidence(result), input=None, output=None)
+        result.pop("details", None)
+    if raw and not metered:
         parts = {
             key: _decimal(value)
             for key, value in raw.items()
@@ -478,68 +546,18 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             result["source"] = "reported"
             result["pricingSource"] = "reported"
             return result
-    if result["input"] is not None and result["output"] is not None:
+    if not metered and result["input"] is not None and result["output"] is not None:
         result["total"] = _text(Decimal(result["input"]) + Decimal(result["output"]))
         result["source"] = "reported"
         result["pricingSource"] = "reported"
         return result
-    if not provider:
-        result["reason"] = "provider_unknown"
-        return result
-    if not model:
-        result["reason"] = "model_unknown"
-        return result
-    if prices is not None and (
-        not isinstance(prices, (list, tuple))
-        or (not prices.valid if isinstance(prices, IndexedModelPrices)
-            else any(not isinstance(item, dict) for item in prices))
-    ):
-        result["reason"] = "invalid_price_configuration"
-        return result
-    candidates = (list(prices.candidates(provider, model)) if isinstance(prices, IndexedModelPrices) else [
-        item for item in prices or [] if _metered_price(item) and item.get("model") == model and item.get("provider") == provider
-    ])
-    if not candidates:
-        result["reason"] = "price_not_configured"
-        return result
-    # Only an explicitly marked live catalog valuation can price an older
-    # observation without asserting an historical effective date. Frozen rules
-    # (including alias/reference selections) always obey their explicit date.
-    def current_catalog(item):
-        return item.get("pricingSource") == "catalog" and item.get("valuationBasis") == "current_catalog"
-
-    if any(not current_catalog(item) and _price_time(item.get("effectiveFrom")) is None
-           or type(item.get("pricingPriority", 350)) is not int for item in candidates):
-        result["reason"] = "invalid_price_configuration"
-        return result
-    when = _price_time(observed_at) if observed_at is not None else None
-    if (observed_at is not None and when is None
-            or observed_at is None and sum(not current_catalog(item) for item in candidates) > 1):
-        result["reason"] = "pricing_time_missing"
-        return result
-    candidates = [item for item in candidates
-                  if current_catalog(item) or when is None or _price_time(item["effectiveFrom"]) <= when]
-    if not candidates:
-        result["reason"] = "price_not_effective"
-        return result
-    # Only a confirmed, effective reference can replace an explicitly
-    # unsupported automatic catalog tariff. Invalid explicit rules and missing
-    # usage still follow the usual validation path and remain unknown.
-    if any(item.get("pricingSource") == "reference" for item in candidates):
-        candidates = [item for item in candidates
-                      if not (current_catalog(item) and item.get("unsupportedReason"))]
-    def rank(item):
-        return (item.get("pricingPriority", 350),
-                _price_time(item.get("effectiveFrom")) or datetime.min.replace(tzinfo=timezone.utc))
-    candidates.sort(key=rank, reverse=True)
-    price = candidates[0]
-    if len(candidates) > 1 and rank(price) == rank(candidates[1]):
-        result["reason"] = "ambiguous_price_configuration"
+    if unavailable:
+        result["reason"] = unavailable
         return result
     result.update(
         currency=price.get("currency", "USD"),
         pricingVersion=price.get("version"),
-        pricingEffectiveFrom=None if current_catalog(price) else price.get("effectiveFrom"),
+        pricingEffectiveFrom=None if _current_catalog(price) else price.get("effectiveFrom"),
         pricingSource=price.get("pricingSource", "manual"),
         valuationBasis=price.get("valuationBasis", "effective_price"),
         **{key: price.get(key) for key in ("catalogProvider", "catalogModel", "catalogSnapshot")},
@@ -547,13 +565,6 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     if price.get("unsupportedReason"):
         result["reason"] = str(price["unsupportedReason"])
         return result
-    # A single reported direction is evidence, not a component of a separate
-    # estimate. Only a matching estimate can account for that direction.
-    if ("tariff" in price or "aivision.billing.usage" in attrs) and (
-        result["input"] is not None or result["output"] is not None
-    ):
-        result.update(reportedCost=_reported_evidence(result), input=None, output=None)
-        result.pop("details", None)
     try:
         other = parse_metered_usage(attrs.get("aivision.billing.usage", {}))
     except TariffError:

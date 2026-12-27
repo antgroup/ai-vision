@@ -278,6 +278,43 @@ class MultimodalTariffTests(SimpleTestCase):
                 self.assertEqual(trace["costCoverage"]["knownCostCalls"], 0)
                 self.assertEqual(trace["costCoverage"]["knownSubtotal"], "0.25")
 
+    def test_sdk_cost_fragments_do_not_settle_metered_calls(self):
+        price = tariff_price("supplier-a", currency="CNY", usdPerCurrencyUnit="0.125", discount="0.8",
+                             rates={"images": {"price": "1.25"}})
+        for attrs in ({"langfuse.observation.cost_details": '{"input":2}'},
+                      {"langfuse.observation.cost_details": '{"input":2,"output":1}'},
+                      {"gen_ai.usage.input_cost": "2", "gen_ai.usage.output_cost": "1"}):
+            with self.subTest(attrs=attrs):
+                partial = cost([price], **attrs, **{"aivision.billing.usage": {"images": 2}})
+                self.assertIsNone(partial["total"])
+                self.assertEqual(partial["reportedCost"]["input"], "2")
+                self.assertIsNone(partial["reportedCost"]["total"])
+                self.assertEqual(partial["knownSubtotal"], "0.25")
+                missing = cost([price], **attrs)
+                self.assertEqual((missing["total"], missing["reason"]), (None, "usage_missing"))
+                self.assertEqual(missing["reportedCost"]["input"], "2")
+                settled = cost([price], **attrs, **{"gen_ai.usage.total_cost": "0"})
+                self.assertEqual((settled["total"], settled["source"]), ("0", "reported"))
+        extra = cost([price], **{"aivision.billing.usage": {"images": 2},
+                                 "langfuse.observation.cost_details": '{"request_fee":2}'})
+        self.assertEqual((extra["total"], extra["knownSubtotal"]), (None, "0.25"))
+        self.assertEqual(extra["reportedCost"]["details"], {"request_fee": "2"})
+
+    def test_matching_reported_token_directions_still_include_image_charge(self):
+        price = tariff_price("supplier-a", currency="USD", rates={
+            "input": {"price": "2"}, "output": {"price": "4"}, "images": {"price": "0.1"},
+        })
+        attrs = {"gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 20,
+                 "langfuse.observation.cost_details": '{"input":0.0002,"output":0.00008}',
+                 "aivision.billing.usage": {"images": 2}}
+        estimate = cost([price], **attrs)
+        self.assertEqual((estimate["total"], estimate["source"]), ("0.20028", "estimated"))
+        self.assertEqual(estimate["reportedCost"]["output"], "0.00008")
+        plan = cost([price], **attrs, **{"aivision.billing.mode": "subscription"})
+        self.assertIsNone(plan["total"])
+        self.assertEqual(plan["reportedCost"]["input"], "0.0002")
+        self.assertIsNone(plan["reportedCost"]["total"])
+
     def test_invalid_tariff_fields(self):
         base = {"currency": "CNY", "usdPerCurrencyUnit": "0.125", "rates": {"images": {"price": "1"}}}
         for patch in ({"discount": "1.1"}, {"usdPerCurrencyUnit": "0"}, {"currency": "cny"},

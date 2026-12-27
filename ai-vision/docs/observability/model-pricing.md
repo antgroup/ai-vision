@@ -216,10 +216,12 @@ A positive measured quantity without a price leaves the total unknown.
 Independently priced quantities contribute to the known subtotal after discount
 and currency conversion, even if another meter lacks a quantity or a required
 pricing condition. Only a complete estimate has a native total. An explicit
-zero price counts as a priced quantity. A partial SDK charge that cannot be
-reconciled with an estimate stays in `reportedCost` and prevents a complete
-total. For example, a reported input charge of USD 2 and an independent image
-estimate of USD 0.25 do not establish the final amount.
+zero price counts as a priced quantity. When the call reports metered usage
+or matches a tariff, SDK input and output charges alone cannot establish
+the final amount. AI Vision keeps these amounts in `reportedCost` and checks
+them against the estimate. For example, an unmatched USD 2 input charge
+leaves the total unknown, while an independent USD 0.25 image estimate
+contributes to the known subtotal.
 
 When the integration already knows the final settled cost, report it once
 on the billed call as `aivision.billing.cost`. For example:
@@ -381,6 +383,11 @@ Native model-call details receive the server's canonical `usage` and
 checks from the complete trace; the browser never calculates prices from raw
 attributes. For an oversized trace, the native detail reader uses the scoped
 outline and span count to verify the ancestry of an individually loaded call.
+If the outline omits billing evidence, the drawer can verify up to 24 calls
+in a single batch, prioritizing explicit pay-as-you-go calls. A legacy call
+whose billing evidence cannot be verified keeps its token counts but leaves
+the overall cost unknown. This limit applies to the drawer's outline, not
+to the inventory computed from complete observations.
 External Langfuse views retain source-provided USD amounts, display
 them in the selected currency with exchange-rate evidence, and preserve explicit
 zero. Catalog price supplementation applies to native records only.

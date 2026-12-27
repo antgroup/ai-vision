@@ -37,11 +37,12 @@ from apps.core.trace_query.semantics.observations import (
     observation_source,
     project_observation,
     pilot_terminal_text,
+    reported_observation_kinds,
     span_resource,
     trace_output_state,
 )
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
-from apps.core.trace_query.semantics.usage import BILLING_OBJECTS
+from apps.core.trace_query.semantics.usage import BILLING_OBJECTS, STANDARD
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
     BaseTraceQuery,
@@ -134,6 +135,21 @@ def _reconciled_pilot_tool_status(outline_span, span):
 _PREVIEW_BATCH_LIMIT = 24
 _PREVIEW_TEXT_LIMIT = 16384
 _SPAN_SCOPE_KEYS = ("from", "to", "space_id", "user", "agent_product")
+_BILLING_SUPPLEMENT = (*BILLING_OBJECTS, *STANDARD["reasoning"])
+
+
+def _may_charge_legacy_call(attrs):
+    # Without a mode, an omitted billing object can make a legacy charge
+    # look attributable. Plain spans and unpriceable usage need no body read.
+    if not any(key in attrs for key in (
+        "gen_ai.usage.total_cost", "gen_ai.usage.input_cost", "gen_ai.usage.output_cost",
+        "langfuse.observation.cost_details", "gen_ai.provider.name", "gen_ai.system",
+    )):
+        return False
+    kind, _ = reported_observation_kinds(attrs)
+    return kind in ("GENERATION", "LLM", "EMBEDDING") or (
+        kind in ("SPAN", "DECISION") and attrs.get("agentic.decision.type") in ("model_routing", "tool_approval")
+    )
 
 
 def _span_batch_scope(params):
@@ -1087,19 +1103,36 @@ class SignozTraceProvider:
 
     def _outline_billing(self, query, client, params, spans, *, verify_agent, direct_spans):
         """The pinned outline attests legacy fields only, even on a settled call."""
-        candidates = {
-            row["span_id"]: row for row in spans
-            if row.get("outline_pricing_evidence") == "complete"
-            and observation_source(row)[1].get("aivision.billing.mode") == "pay_as_you_go"
-        }
-        if not candidates:
-            return spans
+        paid, legacy = {}, {}
+        for row in spans:
+            if row.get("outline_pricing_evidence") != "complete":
+                continue
+            _, attrs = observation_source(row)
+            mode = attrs.get("aivision.billing.mode")
+            # Settlement takes precedence. Usage or dimensions alone cannot
+            # prove the outline retained settlement or every reasoning alias.
+            if "aivision.billing.cost" in attrs:
+                continue
+            if mode == "pay_as_you_go":
+                paid[row["span_id"]] = row
+            elif mode is None and _may_charge_legacy_call(attrs):
+                legacy[row["span_id"]] = row
+        if not paid and not legacy:
+            return spans, set()
 
         # Only enrich the internal projection. Never return bodies in an outline
         # or expand the selected-span path into a second batch of direct reads.
-        if direct_spans is None:
-            ids = [sid for sid, row in candidates.items() if _span_source_revision(row)
+        selected = direct_spans is not None
+        if not selected:
+            ids = [sid for sid, row in paid.items() if _span_source_revision(row)
                    and not row.get("contentUnavailableReason")]
+            # Spend the remaining budget on unclassified calls. Keep their
+            # measured tokens even if we cannot certify every legacy charge.
+            for sid, row in legacy.items():
+                if len(ids) >= _PREVIEW_BATCH_LIMIT:
+                    break
+                if _span_source_revision(row) and not row.get("contentUnavailableReason"):
+                    ids.append(sid)
             direct_spans = []
             if 0 < len(ids) <= _PREVIEW_BATCH_LIMIT:
                 scope = _span_batch_scope(params)
@@ -1119,25 +1152,28 @@ class SignozTraceProvider:
                 self._verify_scope(query, [row for row in direct_spans if not row.get("contentUnavailableReason")],
                                    verify_agent=verify_agent)
 
-        verified = {}
+        projected = {}
         for row in direct_spans:
             sid = row.get("span_id")
-            outline = candidates.get(sid)
+            outline = paid.get(sid) or legacy.get(sid)
             if (not outline or row.get("contentUnavailableReason") or not _span_source_revision(row)
                     or _span_source_revision(row) != _span_source_revision(outline)
                     or _span_snapshot_identity(row) != _span_snapshot_identity(outline)):
                 continue
             _, attrs = observation_source(row)
-            if attrs.get("aivision.billing.mode") != "pay_as_you_go":
+            if attrs.get("aivision.billing.mode") != ("pay_as_you_go" if sid in paid else None):
                 continue
-            extra = {k: attrs[k] for k in BILLING_OBJECTS if k in attrs}
+            extra = {k: attrs[k] for k in _BILLING_SUPPLEMENT if k in attrs}
             if len(json.dumps(extra)) > _PREVIEW_TEXT_LIMIT:
                 continue
-            verified[sid] = {**outline, "attributes": {**(outline.get("attributes") or {}), **extra}}
-        return [
-            verified.get(row["span_id"]) or {**row, "outline_pricing_evidence": "clipped"}
-            if row["span_id"] in candidates else row for row in spans
-        ]
+            projected[sid] = {**outline, "attributes": {**(outline.get("attributes") or {}), **extra}}
+        # Selected calls are priced from their complete bodies by
+        # _add_direct_span_usage, which checks revisions or compares the
+        # original legacy evidence when a data plane has no revision token.
+        unverified = set() if selected else legacy.keys() - projected.keys()
+        for sid in paid.keys() - projected.keys():
+            projected[sid] = {**paid[sid], "outline_pricing_evidence": "clipped"}
+        return [projected.get(row["span_id"], row) for row in spans], unverified
 
     def _read_trace_detail(self, query, client, params, *, verify_agent=True, prices=None, view=None, direct_spans=None):
         count_params = {key: value for key, value in params.items()
@@ -1230,11 +1266,14 @@ class SignozTraceProvider:
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
             projection = result
+            unverified = set()
             if is_outline:
-                projection = {**result, "spans": self._outline_billing(
+                projected_spans, unverified = self._outline_billing(
                     query, client, count_params, spans, verify_agent=verify_agent, direct_spans=direct_spans,
-                )}
-            canonical = project_native_trace(projection, project_id=str(query.space.uuid), prices=prices)
+                )
+                projection = {**result, "spans": projected_spans}
+            canonical = project_native_trace(projection, project_id=str(query.space.uuid), prices=prices,
+                                             unverified_billing_ids=unverified)
             root = next(span for span in canonical["observations"] if span["id"] == canonical["rootObservationId"])
             result["semantics"] = {key: canonical[key] for key in (
                 "input", "output", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",

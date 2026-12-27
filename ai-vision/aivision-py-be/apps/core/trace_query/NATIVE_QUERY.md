@@ -126,12 +126,14 @@ does not promise that every physical column is publicly queryable.
   and ancestry evidence. Older outlines and clipped values leave the subtotal
   unknown. Selecting a span can restore its reported usage and cost. A matching
   storage revision and verified ancestry determine whether it contributes to
-  the subtotal. The pinned SigNoz outline can omit the JSON billing attributes
-  even when its legacy pricing evidence is complete. For explicit
-  `pay_as_you_go` calls, the drawer verifies usage, dimensions and settlement
-  in one scoped batch of at most 24 spans. This requires matching row revisions
-  and structural identities. Missing evidence or a batch over the limit leaves
-  totals unknown. The outline response does not include the fetched bodies.
+  the subtotal. The pinned SigNoz outline can omit JSON billing attributes
+  and reasoning token aliases even when legacy evidence is marked complete.
+  The drawer can verify up to 24 spans in one scoped batch using matching row
+  revisions and structural identities. Explicit `pay_as_you_go` calls take
+  priority. The remaining capacity covers legacy model calls that could
+  otherwise receive a charge despite missing billing evidence. Unverified
+  legacy calls keep their token usage but cannot supply a complete charge.
+  The outline response does not include the fetched bodies.
   A native `model_routing` or `tool_approval` decision is classified as a
   `GENERATION` call only when its span type is generic `SPAN`/`DECISION`, a
   nonempty model is available, and normalized input, output or total usage is

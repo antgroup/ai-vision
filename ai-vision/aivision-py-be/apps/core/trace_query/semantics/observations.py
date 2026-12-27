@@ -199,7 +199,7 @@ def span_resource(span):
     return resource
 
 
-def project_observation(span, *, project_id, trace_id=None, prices=None):
+def project_observation(span, *, project_id, trace_id=None, prices=None, unverified_billing=False):
     merged, attrs = observation_source(span)
     resource = span_resource(merged)
     if span.get("payload"):
@@ -242,7 +242,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         and compatibility_kind not in {"GENERATION", "EMBEDDING", "LLM"}
     )
     usage_context = {"model": model, "provider": provider, "prices": prices, "observed_at": iso_timestamp(start_ns)}
-    usage = normalize_usage(attrs, **usage_context, require_billing_mode=require_billing_mode)
+    usage = normalize_usage(attrs, **usage_context, require_billing_mode=require_billing_mode or unverified_billing)
     # Explicit model-backed decisions are calls, not generic parent rollups.
     # Reuse GENERATION so every usage consumer retains its dedup/ancestry rules.
     generic_decision = kind in {"SPAN", "DECISION"} or (
@@ -258,7 +258,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         if require_billing_mode:
             # This decision already qualified as a model call before the new
             # operation mapping. Preserve its established pricing behavior.
-            usage = normalize_usage(attrs, **usage_context)
+            usage = normalize_usage(attrs, **usage_context, require_billing_mode=unverified_billing)
     metadata = _metadata(attrs, "langfuse.observation.metadata")
     trace_metadata = _metadata(attrs, "langfuse.trace.metadata")
     level = str(attrs.get("langfuse.observation.level") or "DEFAULT").upper()
@@ -333,12 +333,13 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
     return result
 
 
-def project_trace(detail, *, project_id, prices=None):
+def project_trace(detail, *, project_id, prices=None, unverified_billing_ids=frozenset()):
     prices = indexed_model_prices(prices)
     trace_id = str(_first(detail, "traceId", "trace_id", "id") or "")
     observations = [
         project_observation(
-            item, project_id=project_id, trace_id=trace_id, prices=prices
+            item, project_id=project_id, trace_id=trace_id, prices=prices,
+            unverified_billing=item.get("span_id") in unverified_billing_ids,
         )
         for item in detail.get("spans", [])
     ]
@@ -699,14 +700,15 @@ def _pilot_turn_io(trace):
             trace.setdefault("ioSources", {})["output"] = None
 
 
-def project_native_trace(detail, *, project_id, prices=None, include_unanswered_input=False):
+def project_native_trace(detail, *, project_id, prices=None, include_unanswered_input=False,
+                         unverified_billing_ids=frozenset()):
     """Add native summaries without changing the public Langfuse v1 facade.
 
     Environment belongs to the selected root. Children resolve their own
     environment and never supply a trace fallback. Keep raw aliases intact so
     observation predicates and provenance remain inspectable.
     """
-    trace = project_trace(detail, project_id=project_id, prices=prices)
+    trace = project_trace(detail, project_id=project_id, prices=prices, unverified_billing_ids=unverified_billing_ids)
     _pilot_turn_io(trace)
     from .primary_agent_io import apply_primary_agent_io
 
