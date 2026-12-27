@@ -25,7 +25,7 @@ import {
   submitFeedback,
   toDetail,
 } from "../diagnoseApi"
-import { builtinToolResultLabels } from "../diagnosisRunLabels"
+import { builtinResultLabels } from "../diagnosisResultLabels"
 import type {
   RawTraceProjection,
   SemanticTraceProjection,
@@ -314,10 +314,10 @@ function TraceTranscriptDrawerContent({
     }
     return labels
   }, [overviewEvidence?.hitMetrics])
-  const toolLabels = recordDTO ? builtinToolResultLabels(recordDTO, t) : null
-  const diagnoserName = toolLabels?.name ?? detail?.diagnoserName
+  const resultLabels = recordDTO ? builtinResultLabels(recordDTO, t) : null
+  const diagnoserName = resultLabels?.name ?? detail?.diagnoserName
   const evidenceOverview =
-    toolLabels?.summary ||
+    resultLabels?.summary ||
     detail?.summary ||
     (hasCurrentProjection ? overviewEvidence?.summary?.trim() : undefined)
   const diagnosisInput = detail?.evidence.renderedPrompt
@@ -339,6 +339,7 @@ function TraceTranscriptDrawerContent({
             key,
           verdict: metric.verdict,
           reason: metric.reason,
+          attribution: metric.attribution,
         }))
     }
     return (evidenceHitMetrics ?? []).map((metric) => ({
@@ -695,6 +696,7 @@ function TraceTranscriptDrawerContent({
               {(detail || evidenceHitMetrics) && (
                 <DiagnosisConclusionSection
                   verdict={detail?.verdict}
+                  verdictProbability={detail?.evidence.verdictProbability}
                   summary={evidenceOverview}
                   metrics={diagnosisMetrics}
                   diagnosisInput={diagnosisInput}

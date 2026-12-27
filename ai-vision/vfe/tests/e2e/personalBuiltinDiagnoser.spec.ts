@@ -952,6 +952,61 @@ async function mockDiagnoserList(
   )
 }
 
+test("the catalog and job picker find the same specialist by its translated or stored name", async ({
+  page,
+}) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.job.manage"], {
+    language: "en-US",
+    type: 2,
+  })
+  const specialist: DiagnoserDTO = {
+    ...latencyRule,
+    uuid: "required-tool",
+    version: "1.0.0",
+    name: "必需工具执行",
+    description:
+      "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。",
+    spec: {
+      category: "process",
+      executor: "specialist_tool",
+      builtin_key: "required_tool_execution",
+      canonical_variant: "observed_tool_completion",
+      specialist_policy: {
+        kind: "required_tool_execution_v1",
+        tool_name: "lookup",
+      },
+    },
+  }
+  await mockDiagnoserList(page, () => 200, specialist)
+  await page.goto(routeUrl)
+  const title = "Required tool execution"
+  const card = page.getByRole("heading", { name: title })
+  const search = page.getByRole("searchbox")
+  await search.fill("missing")
+  await expect(card).toHaveCount(0)
+  await search.fill("  REQUIRED tool ")
+  await expect(card).toBeVisible()
+  await search.fill(specialist.name)
+  await card.click()
+  await expect(page).toHaveURL(new RegExp(`diagnoser=${specialist.uuid}`))
+
+  await page.goto(`${jobRoute}&create=1`)
+  const picker = page.getByRole("dialog")
+  const filter = picker.getByPlaceholder(
+    uiText("en-US", "diagnose.job.drawer.searchDiagnosers")
+  )
+  const check = picker.getByRole("checkbox", { name: title })
+  await filter.fill(specialist.name)
+  await check.click()
+  await filter.fill(title)
+  await expect(check).toBeChecked()
+  const label = picker.getByText(title, { exact: true })
+  await expect(label).toBeVisible()
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true
+  )
+})
+
 test("a failed diagnoser list can be retried without showing an empty result", async ({
   page,
 }) => {

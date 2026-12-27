@@ -1,4 +1,5 @@
 import {
+  matchesDiagnoserName,
   pathStartsWith,
   managementStatuses,
   statusKeys,
@@ -303,7 +304,7 @@ export function DiagnoserPage() {
       (!source || d.type === source) &&
       (!engine || d.engine === engine) &&
       (!status || d.managementStatus === status) &&
-      d.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+      matchesDiagnoserName(d, search)
   )
   const rootFolder: DirectoryFolder = {
     key: "all",

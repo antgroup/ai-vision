@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next"
+import { frozenDiagnoserName } from "./diagnosisResultLabels"
 import { skipReasonLabelKey, type DiagnosisScope } from "./diagnosisScope"
 
 /** Reused by Task details and the same batch's quality overview. */
@@ -15,6 +16,10 @@ export function DiagnosisScopeSummary({
   const label = (key: string) => t(`diagnose.scope.${key}`)
   const number = (value: number | null) =>
     value === null ? label("unknown") : value
+  const definitionName = (definition: DiagnosisScope["definitions"][number]) =>
+    scope.definitionSource === "task_snapshot"
+      ? frozenDiagnoserName(definition, t)
+      : definition.name
   const definitionLabel = {
     task_snapshot: "frozen",
     legacy_current_definition: "legacy",
@@ -109,7 +114,9 @@ export function DiagnosisScopeSummary({
                       key={definition.uuid}
                       className="border-t border-[var(--color-border)]"
                     >
-                      <td className="px-2 py-2">{definition.name}</td>
+                      <td className="px-2 py-2">
+                        {definitionName(definition)}
+                      </td>
                       <td className="px-2 py-2 tabular-nums">
                         {definition.version ?? "—"}
                       </td>
@@ -140,7 +147,7 @@ export function DiagnosisScopeSummary({
             </p>
             {scope.definitions.map((definition) => (
               <dl className="mt-2 space-y-1 break-all" key={definition.uuid}>
-                <dt className="font-medium">{definition.name}</dt>
+                <dt className="font-medium">{definitionName(definition)}</dt>
                 <dd className="font-mono">
                   {label("revision")}: {definition.revision ?? "—"}
                 </dd>

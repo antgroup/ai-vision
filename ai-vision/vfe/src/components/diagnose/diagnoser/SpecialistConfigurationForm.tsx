@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { listDiagnosers } from "../diagnoserApi"
+import { specialistLabels } from "../specialistLabels"
 import {
   getSpecialistCatalog,
   syncSpecialist,
@@ -557,7 +558,7 @@ function ScopedSpecialistConfigurationForm({
                 </option>
                 {savedItems.map((value) => (
                   <option key={value.uuid} value={value.uuid}>
-                    {value.name}
+                    {specialistLabels(value, t)?.name ?? value.name}
                   </option>
                 ))}
               </select>

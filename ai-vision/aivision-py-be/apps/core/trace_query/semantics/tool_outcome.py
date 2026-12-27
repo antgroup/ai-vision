@@ -17,6 +17,11 @@ _SCRIPT_OUTPUT_HEADER = re.compile(
     r"Script completed\r?\nWall time:?[ \t]+[0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\n"
     r"Output:[ \t]*(?:\r?\n)?"
 )
+_SECONDS = r"[0-9]+(?:\.[0-9]+)? seconds"
+_SCRIPT_FAILED_HEADER = re.compile(
+    rf"Script failed\r?\nWall time {_SECONDS}"
+    rf"(?: \(code-mode {_SECONDS}; overhead -?{_SECONDS}\))?\r?\nOutput:(?:\r?\n)?"
+)
 _WALL_TIME_OUTPUT_HEADER = re.compile(
     r"Wall time: [0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?"
 )
@@ -128,6 +133,21 @@ def transport_wrapper_outcome(result: object) -> str:
     if isinstance(result, list) and _MCP_TOOL_ERROR.match(text):
         return "error"
     return "unknown"
+
+
+def codex_script_failed(attributes: dict, blocks: object) -> bool:
+    """Only the first block of an exec or wait result carries the script status."""
+    if attributes.get("gen_ai.tool.name") not in ("exec", "wait"):
+        return False
+    if not isinstance(blocks, list) or not 2 <= len(blocks) <= 257:
+        return False
+    header = blocks[0]
+    return (
+        isinstance(header, dict)
+        and header.get("type") == "text"
+        and isinstance(header.get("content"), str)
+        and _SCRIPT_FAILED_HEADER.fullmatch(header["content"]) is not None
+    )
 
 
 def script_result_blocks(output: object) -> tuple[object, ...]:
@@ -277,6 +297,8 @@ def tool_span_outcome(
     if output is None:
         output = attributes.get("agentic.skill.output")
     result = _decode_result(output)
+    if codex_script_failed(attributes, result):
+        return "error"
     outcomes = _sdk_tool_message_outcomes(attributes, require_exit_for_success)
     if explicit == "ok":
         outcomes.append("ok")

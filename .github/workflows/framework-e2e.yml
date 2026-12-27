@@ -168,7 +168,7 @@ jobs:
     container:
       # Includes Chromium, system libraries and fonts. Match the locked Playwright version.
       image: mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -209,7 +209,7 @@ jobs:
           name: frontend-fixture-${{ github.run_id }}-${{ github.sha }}
           path: ai-vision/dist
       - name: Trace Labs browser regressions (API fixtures)
-        run: pnpm exec playwright test --shard=${{ matrix.shard }}/4 --global-timeout=900000
+        run: pnpm exec playwright test --shard=${{ matrix.shard }}/4 --global-timeout=1080000
       - name: Preserve the Windows and WSL2 Codex onboarding screenshots
         if: hashFiles('ai-vision/vfe/test-results/**/codex-windows-onboarding.png', 'ai-vision/vfe/test-results/**/codex-wsl2-onboarding.png') != ''
         uses: actions/upload-artifact@v4

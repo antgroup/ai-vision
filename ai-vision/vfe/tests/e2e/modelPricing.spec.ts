@@ -443,6 +443,58 @@ async function addRule(page: Page, language = "en-US") {
   return page.getByRole("dialog")
 }
 
+test("manual rules keep exact USD rates after saving and switching currency", async ({
+  page,
+}) => {
+  await pricingPage(page)
+  const tiny = "0.000000000000000012345678"
+  for (const [date, input] of [
+    ["2026-11-01T00:00", "1.231"],
+    ["2026-12-01T00:00", "1.234"],
+  ]) {
+    const dialog = await addRule(page)
+    await dialog.locator("#pricing-provider").fill("supplier-a")
+    await dialog.locator("#pricing-model").fill("atlas-v1")
+    await dialog.locator("#pricing-effective").fill(date)
+    await dialog.locator("#rate-input").fill(input)
+    await dialog.locator("#rate-output").fill("0")
+    await dialog.locator("#rate-cacheReadInput").fill(tiny)
+    await dialog
+      .getByRole("button", {
+        name: uiText("en-US", "modelPricing.rule.review"),
+      })
+      .click()
+    const review = dialog.getByTestId("pricing-rule-review")
+    await expect(review).toContainText(input)
+    await expect(review).toContainText(tiny)
+    await dialog
+      .getByRole("button", {
+        name: uiText("en-US", "modelPricing.rule.confirm"),
+      })
+      .click()
+    await expect(dialog).toHaveCount(0)
+  }
+
+  const rows = page.getByRole("row").filter({ hasText: "atlas-v1" })
+  await expect(rows).toHaveCount(2)
+  const first = rows.filter({ hasText: "Input: 1.231" })
+  const second = rows.filter({ hasText: "Input: 1.234" })
+  await expect(first).toContainText("USD")
+  await expect(second).toContainText("USD")
+  await expect(second).toContainText("Output: 0")
+  await expect(second).toContainText(tiny)
+  await expect(second).not.toContainText("Reasoning")
+
+  await openOverview(page)
+  await page
+    .locator("[data-pricing-currency-compact] select")
+    .selectOption("CNY")
+  await openRules(page)
+  await expect(first).toContainText("USD")
+  await expect(second).toContainText("1.234 (≈ CNY 8.88)")
+  await expect(second).toContainText(tiny)
+})
+
 test("a scoped candidate is immediately usable and editing its identity requires another search", async ({
   page,
 }) => {
@@ -1298,7 +1350,7 @@ for (const [language, currency, amount] of [
     )
     await dialog.locator("#pricing-provider").fill("openai")
     await dialog.locator("#pricing-model").fill("catalog-model")
-    await dialog.locator("#rate-input").fill("1.25")
+    await dialog.locator("#rate-input").fill(" 1.234 ")
     await dialog.locator("#rate-output").fill("5")
     await dialog.locator("#pricing-effective").fill("2026-10-01T00:00")
     await dialog
@@ -1307,7 +1359,9 @@ for (const [language, currency, amount] of [
         exact: true,
       })
       .click()
-    await expect(dialog.getByTestId("pricing-rule-review")).toContainText(
+    const review = dialog.getByTestId("pricing-rule-review")
+    await expect(review).toContainText("1.234 (≈ CNY 8.88)")
+    await expect(review).toContainText(
       uiText(language, "modelPricing.rates.displayTitle").replace(
         "{{currency}}",
         "USD"
@@ -1848,6 +1902,65 @@ for (const missing of ["provider", "model"] as const) {
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true)
+  })
+}
+
+for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`${language} pricing rule conflicts clear on edit and allow a corrected retry`, async ({
+    page,
+  }) => {
+    const fixture = await pricingPage(page, { language })
+    const dialog = await addRule(page, language)
+    const action = (key: string) =>
+      dialog.getByRole("button", {
+        name: uiText(language, "modelPricing.rule." + key),
+        exact: true,
+      })
+    const alert = dialog.getByRole("alert")
+    const effective = dialog.locator("#pricing-effective")
+    await dialog.locator("#pricing-provider").fill("private.example")
+    await dialog.locator("#pricing-model").fill("internal-model")
+    await effective.fill("2026-10-01T00:00")
+    await dialog.locator("#rate-input").fill("1.25")
+    await dialog.locator("#rate-output").fill("5")
+    await action("review").click()
+
+    for (const [key, data] of [
+      ["saveError", null],
+      ["conflict", { error_key: "PRICING_RULE_CONFLICT" }],
+    ] as const) {
+      await page.route(
+        "**/model-pricing/rules",
+        (route) =>
+          route.fulfill({
+            status: 400,
+            json: { code: 1001, message: "fixture-only diagnostic", data },
+          }),
+        { times: 1 }
+      )
+      await action("confirm").click()
+      await expect(alert).toHaveText(
+        uiText(language, "modelPricing.rule." + key)
+      )
+    }
+
+    await action("back").click()
+    await expect(alert).toHaveCount(0)
+    await expect(dialog.locator("#rate-input")).toHaveValue("1.25")
+    await effective.fill("2026-11-01T00:00")
+    const corrected = await effective.evaluate((input: HTMLInputElement) =>
+      new Date(input.value).toISOString()
+    )
+    await action("review").click()
+    await expect(alert).toHaveCount(0)
+    expect(fixture.writes).toHaveLength(0)
+    await action("confirm").click()
+    await expect(dialog).toHaveCount(0)
+    expect(fixture.writes).toHaveLength(1)
+    expect(fixture.writes[0].body).toMatchObject({
+      effectiveFrom: corrected,
+      rates: { input: "1.25", output: "5" },
+    })
   })
 }
 

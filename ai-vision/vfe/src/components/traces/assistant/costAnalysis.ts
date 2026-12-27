@@ -1,7 +1,10 @@
 import { z } from "zod"
 import type { CostCoverage } from "@/features/model-pricing/types"
 import type { NativeTraceMetricsResponse } from "@/components/traces-otel/api"
+import type { CostRankMode, GrowthDirection } from "./aggregateTypes.ts"
 import { loadWindowPair, type WindowMetrics } from "./windowAnalysis.ts"
+
+export type { CostRankMode, GrowthDirection }
 
 // Only use server-issued amounts. No browser token pricing, addition of
 // nested spans, or use of a subscription equivalent as a monetary total.
@@ -81,8 +84,7 @@ export function costDelta(before: Measurement, now: Measurement) {
   if (
     a === null ||
     b === null ||
-    before.coverage.currency !== "USD" ||
-    now.coverage.currency !== "USD"
+    before.coverage.currency !== now.coverage.currency
   )
     return null
   const { left, right, scale } = scaledCosts(a, b)
@@ -92,6 +94,25 @@ export function costDelta(before: Measurement, now: Measurement) {
     sign: diff === 0n ? "" : diff < 0n ? "−" : "+",
     amount: scale ? text.slice(0, -scale) + "." + text.slice(-scale) : text,
   }
+}
+
+export function formatGrowthPercent(
+  beforeAmount: string,
+  afterAmount: string
+): string | null {
+  const { left, right } = scaledCosts(beforeAmount, afterAmount)
+  if (left === 0n) return null
+  const diff = right - left
+  const sign = diff === 0n ? "" : diff < 0n ? "−" : "+"
+  const absDiff = diff < 0n ? -diff : diff
+  const hundredths = (absDiff * 10000n + left / 2n) / left
+  return (
+    sign +
+    (hundredths / 100n).toString() +
+    "." +
+    (hundredths % 100n).toString().padStart(2, "0") +
+    "%"
+  )
 }
 
 function readCosts(data: NativeTraceMetricsResponse) {
@@ -237,3 +258,331 @@ export async function analyzeCosts(
   }
 }
 export type CostAnalysis = Awaited<ReturnType<typeof analyzeCosts>>
+
+export type CostEvidenceCheck =
+  | { status: "ready"; currency: string }
+  | { status: "empty" }
+  | { status: "overlap" }
+  | { status: "currency_mismatch"; currencies: string[] }
+  | { status: "incomplete"; incompletePeriods: CostAnalysis["periods"] }
+
+export type ModelSpendRow = {
+  label: string | null
+  beforeAmount: string
+  afterAmount: string
+  deltaSign: "" | "+" | "−"
+  deltaAmount: string
+  growthPercent: string | null
+  zeroBaseline: boolean
+  beforeCalls: number
+  afterCalls: number
+}
+
+export type ModelSpendRanking =
+  | {
+      status: "ready"
+      mode: CostRankMode
+      growthDirection?: GrowthDirection
+      currency: string
+      rows: ModelSpendRow[]
+      zeroBaselineModels: ModelSpendRow[]
+      /** Comparable models before direction filtering (non-zero baseline count for growth mode). */
+      eligibleCount: number
+    }
+  | Exclude<CostEvidenceCheck, { status: "ready" }>
+
+export function comparisonTitleKey(
+  mode: Exclude<CostRankMode, "current">,
+  growthDirection?: GrowthDirection
+):
+  | "increase"
+  | "decrease"
+  | "movement"
+  | "growth"
+  | "growthDecrease"
+  | "growthAbsolute" {
+  if (mode === "growth") {
+    if (growthDirection === "decrease") return "growthDecrease"
+    if (growthDirection === "absolute") return "growthAbsolute"
+  }
+  return mode
+}
+
+export function noChangeMatchKey(
+  mode: Exclude<CostRankMode, "current">,
+  growthDirection: GrowthDirection | undefined,
+  eligibleCount: number
+):
+  | "increase"
+  | "decrease"
+  | "movement"
+  | "growth"
+  | "growthIncrease"
+  | "growthDecrease"
+  | "growthAbsolute" {
+  if (mode === "growth") {
+    if (eligibleCount === 0) return "growth"
+    if (growthDirection === "decrease") return "growthDecrease"
+    if (growthDirection === "absolute") return "growthAbsolute"
+    return "growthIncrease"
+  }
+  return mode
+}
+
+export function inspectCostEvidence(
+  periods: CostAnalysis["periods"],
+  includeModels = true
+): CostEvidenceCheck {
+  if (periods.every((p) => !p.coverage.billableCalls)) {
+    return { status: "empty" }
+  }
+  if (
+    periods.some(
+      (p) =>
+        !p.coverage.additive ||
+        (includeModels &&
+          p.models.some((m) => m.price && !m.price.coverage.additive))
+    )
+  ) {
+    return { status: "overlap" }
+  }
+  const currencies = new Set<string>()
+  for (const period of periods) {
+    if (period.coverage.billableCalls > 0) {
+      currencies.add(period.coverage.currency)
+    }
+    if (includeModels) {
+      for (const model of period.models) {
+        if (model.calls > 0 && model.price) {
+          currencies.add(model.price.coverage.currency)
+        }
+      }
+    }
+  }
+  if (currencies.size > 1) {
+    return { status: "currency_mismatch", currencies: [...currencies].sort() }
+  }
+  const incompletePeriods = periods.filter(
+    (p) =>
+      p.coverage.billableCalls > 0 &&
+      (p.total === null ||
+        p.coverage.unknownCalls > 0 ||
+        (includeModels &&
+          p.models.some(
+            (m) =>
+              !m.price ||
+              m.price.total === null ||
+              m.price.coverage.unknownCalls > 0
+          )))
+  )
+  if (incompletePeriods.length > 0) {
+    return { status: "incomplete", incompletePeriods }
+  }
+  return { status: "ready", currency: [...currencies][0] ?? "USD" }
+}
+
+function compareAmountsDesc(a: string, b: string) {
+  const { left, right } = scaledCosts(a, b)
+  return left === right ? 0 : left > right ? -1 : 1
+}
+
+function compareLabelsAsc(a: string | null, b: string | null) {
+  return (a ?? "").localeCompare(b ?? "")
+}
+
+// Re-rank across every returned model group before any UI or chat limits the
+// view to five rows. Exact BigInt scaling avoids float rounding on tiny values
+// and cross-multiplication compares growth rates without division loss.
+export function rankModelSpend(
+  result: CostAnalysis,
+  mode: CostRankMode,
+  options?: { periodIndex?: number; growthDirection?: GrowthDirection }
+): ModelSpendRanking {
+  if (mode === "current") {
+    const selected =
+      result.periods[options?.periodIndex ?? result.periods.length - 1]
+    if (!selected) return { status: "empty" }
+    const check = inspectCostEvidence([selected], true)
+    if (check.status !== "ready") return check
+    const rows: ModelSpendRow[] = selected.models
+      .map((model) => {
+        const amount = model.price!.total!
+        return {
+          label: model.label,
+          beforeAmount: amount,
+          afterAmount: amount,
+          deltaSign: "" as const,
+          deltaAmount: "0",
+          growthPercent: null,
+          zeroBaseline: false,
+          beforeCalls: model.calls,
+          afterCalls: model.calls,
+        }
+      })
+      .sort(
+        (a, b) =>
+          compareAmountsDesc(a.afterAmount, b.afterAmount) ||
+          b.afterCalls - a.afterCalls ||
+          compareLabelsAsc(a.label, b.label)
+      )
+    return {
+      status: "ready",
+      mode,
+      currency: check.currency,
+      rows,
+      zeroBaselineModels: [],
+      eligibleCount: rows.length,
+    }
+  }
+
+  if (result.periods.length < 2) return { status: "empty" }
+  const [before, after] = result.periods
+  const check = inspectCostEvidence([before, after], true)
+  if (check.status !== "ready") return check
+
+  const beforeMap = new Map(before.models.map((m) => [m.label, m]))
+  const afterMap = new Map(after.models.map((m) => [m.label, m]))
+  type Entry = {
+    row: ModelSpendRow
+    left: bigint
+    right: bigint
+    diff: bigint
+    absDiff: bigint
+  }
+  const entries: Entry[] = []
+  for (const label of new Set([...beforeMap.keys(), ...afterMap.keys()])) {
+    const old = beforeMap.get(label)
+    const now = afterMap.get(label)
+    const beforeAmount = old?.price?.total ?? "0"
+    const afterAmount = now?.price?.total ?? "0"
+    const { left, right, scale } = scaledCosts(beforeAmount, afterAmount)
+    const diff = right - left
+    const absDiff = diff < 0n ? -diff : diff
+    const deltaSign: "" | "+" | "−" = diff === 0n ? "" : diff < 0n ? "−" : "+"
+    const digits = absDiff.toString().padStart(scale + 1, "0")
+    const deltaAmount = scale
+      ? digits.slice(0, -scale) + "." + digits.slice(-scale)
+      : digits
+    entries.push({
+      row: {
+        label,
+        beforeAmount,
+        afterAmount,
+        deltaSign,
+        deltaAmount,
+        growthPercent: formatGrowthPercent(beforeAmount, afterAmount),
+        zeroBaseline: left === 0n,
+        beforeCalls: old?.calls ?? 0,
+        afterCalls: now?.calls ?? 0,
+      },
+      left,
+      right,
+      diff,
+      absDiff,
+    })
+  }
+
+  const tieBreak = (a: Entry, b: Entry) =>
+    compareAmountsDesc(a.row.deltaAmount, b.row.deltaAmount) ||
+    compareAmountsDesc(a.row.afterAmount, b.row.afterAmount) ||
+    b.row.afterCalls - a.row.afterCalls ||
+    compareLabelsAsc(a.row.label, b.row.label)
+
+  const compareSignedGrowthDesc = (a: Entry, b: Entry) => {
+    const lhs = a.diff * b.left
+    const rhs = b.diff * a.left
+    return lhs === rhs ? 0 : lhs > rhs ? -1 : 1
+  }
+  const compareAbsGrowthDesc = (a: Entry, b: Entry) => {
+    const lhs = a.absDiff * b.left
+    const rhs = b.absDiff * a.left
+    return lhs === rhs ? 0 : lhs > rhs ? -1 : 1
+  }
+
+  if (mode === "increase") {
+    const rows = entries
+      .filter((e) => e.diff > 0n)
+      .sort(tieBreak)
+      .map((e) => e.row)
+    return {
+      status: "ready",
+      mode,
+      currency: check.currency,
+      rows,
+      zeroBaselineModels: [],
+      eligibleCount: entries.length,
+    }
+  }
+  if (mode === "decrease") {
+    const rows = entries
+      .filter((e) => e.diff < 0n)
+      .sort(tieBreak)
+      .map((e) => e.row)
+    return {
+      status: "ready",
+      mode,
+      currency: check.currency,
+      rows,
+      zeroBaselineModels: [],
+      eligibleCount: entries.length,
+    }
+  }
+  if (mode === "movement") {
+    const rows = entries
+      .filter((e) => e.diff !== 0n)
+      .sort(tieBreak)
+      .map((e) => e.row)
+    return {
+      status: "ready",
+      mode,
+      currency: check.currency,
+      rows,
+      zeroBaselineModels: [],
+      eligibleCount: entries.length,
+    }
+  }
+
+  const direction = options?.growthDirection ?? "signed"
+  const zeroEntries = entries
+    .filter((e) => e.left === 0n)
+    .sort(
+      (a, b) =>
+        compareAmountsDesc(a.row.afterAmount, b.row.afterAmount) ||
+        b.row.afterCalls - a.row.afterCalls ||
+        compareLabelsAsc(a.row.label, b.row.label)
+    )
+  const positiveZeroEntries = zeroEntries.filter((e) => e.right > 0n)
+  const zeroBaselineModels = (
+    positiveZeroEntries.length > 0 ? positiveZeroEntries : zeroEntries
+  ).map((e) => e.row)
+
+  const eligible = entries.filter((e) => e.left > 0n)
+  let selected: Entry[]
+  if (direction === "increase") {
+    selected = eligible
+      .filter((e) => e.diff > 0n)
+      .sort((a, b) => compareSignedGrowthDesc(a, b) || tieBreak(a, b))
+  } else if (direction === "decrease") {
+    selected = eligible
+      .filter((e) => e.diff < 0n)
+      .sort((a, b) => compareAbsGrowthDesc(a, b) || tieBreak(a, b))
+  } else if (direction === "absolute") {
+    selected = eligible
+      .filter((e) => e.diff !== 0n)
+      .sort((a, b) => compareAbsGrowthDesc(a, b) || tieBreak(a, b))
+  } else {
+    selected = eligible.sort(
+      (a, b) => compareSignedGrowthDesc(a, b) || tieBreak(a, b)
+    )
+  }
+
+  return {
+    status: "ready",
+    mode,
+    growthDirection: direction,
+    currency: check.currency,
+    rows: selected.map((e) => e.row),
+    zeroBaselineModels,
+    eligibleCount: eligible.length,
+  }
+}
