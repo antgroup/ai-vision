@@ -248,6 +248,10 @@ import {
 } from "@/agents/traces/traceListThresholds"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
+import {
   isTraceBusyError,
   isTraceCapacityError,
   isTraceContentInspectionLimit,
@@ -313,8 +317,17 @@ function nativeListNotice(
       retryable: false,
       clearContent: true,
     }
-  if (isTracePreparationFailed(error))
+  if (isTracePreparationFailed(error)) {
+    const capacity = classifyCapacityError(error)
+    if (capacity && capacity.category !== "generic_capacity") {
+      return {
+        kind: "error",
+        label: capacityErrorMessageKey(capacity, "traceList"),
+        retryable: false,
+      }
+    }
     return { kind: "error", label: "traceLabels.listPreparationFailed" }
+  }
   if (isTracePreparationRangeError(error))
     return {
       kind: "error",
@@ -967,7 +980,11 @@ export default function NativeTracePage({
     (traceQueryLoading ||
       traceFetchStatus === "fetching" ||
       traceFetchStatus === "paused")
+  const traceCapacityInfo = classifyCapacityError(tracesQueryError)
+  const sessionCapacityInfo = classifyCapacityError(sessionsQueryError)
   const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
+  const sessionCapacityExceeded = isTraceCapacityError(sessionsQueryError)
+  const smallerPageSize = [10, 20, 50].filter((n) => n < limit).at(-1)
   const activeListKey = view === "trace" ? traceQueryKey : sessionQueryKey
   const refetchList = view === "trace" ? refetchTraces : refetchSessions
   const activeListError = view === "trace" ? tracesError : sessionsError
@@ -1001,7 +1018,9 @@ export default function NativeTracePage({
     enabled: listEnabled,
     suspendTimer:
       activeListError &&
-      (!!rawNotice || (view === "trace" && traceCapacityExceeded)),
+      (!!rawNotice ||
+        (view === "trace" && traceCapacityExceeded) ||
+        (view === "session" && sessionCapacityExceeded)),
   })
 
   const submitContentSearch = (value: TraceSearchValue): Promise<void> => {
@@ -1560,7 +1579,10 @@ export default function NativeTracePage({
   const tokenSortCapacityExceeded =
     traceCapacityExceeded &&
     sortField === "total_tokens" &&
-    !listFilters.content
+    !listFilters.content &&
+    (!traceCapacityInfo?.reason ||
+      traceCapacityInfo.category === "window_source_limit" ||
+      traceCapacityInfo.category === "generic_capacity")
 
   const columns = [
     "Timestamp",
@@ -2245,12 +2267,18 @@ export default function NativeTracePage({
               ) : (
                 <div className="flex flex-col items-center gap-2 py-16 text-center">
                   <OctagonAlert className="size-5 text-destructive" />
-                  <p className="text-sm text-muted-foreground">
+                  <p
+                    role="alert"
+                    className="max-w-xl text-sm text-muted-foreground"
+                  >
                     {t(
                       tokenSortCapacityExceeded
                         ? "traceFilters.tokenSortCapacity"
-                        : traceCapacityExceeded
-                          ? "traceFilters.queryCapacity"
+                        : traceCapacityInfo
+                          ? capacityErrorMessageKey(
+                              traceCapacityInfo,
+                              "traceList"
+                            )
                           : "traceLabels.dataLoadFailed"
                     )}
                   </p>
@@ -2265,6 +2293,20 @@ export default function NativeTracePage({
                       }}
                     >
                       {t("traceFilters.sortByTime")}
+                    </Button>
+                  ) : traceCapacityInfo?.category === "page_encoded_limit" &&
+                    smallerPageSize !== undefined ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setLimit(smallerPageSize)
+                        setPage(1)
+                      }}
+                    >
+                      {t("queryCapacity.reducePageSize", {
+                        count: smallerPageSize,
+                      })}
                     </Button>
                   ) : !traceCapacityExceeded ? (
                     <Button
@@ -2531,16 +2573,39 @@ export default function NativeTracePage({
           ) : sessionDisplayError ? (
             <div className="flex flex-col items-center gap-2 py-16 text-center">
               <OctagonAlert className="size-5 text-destructive" />
-              <p className="text-sm text-muted-foreground">
-                {t("traceLabels.dataLoadFailed")}
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void refetchSessions()}
+              <p
+                role="alert"
+                className="max-w-xl text-sm text-muted-foreground"
               >
-                {t("common.retry")}
-              </Button>
+                {t(
+                  sessionCapacityInfo
+                    ? capacityErrorMessageKey(sessionCapacityInfo, "traceList")
+                    : "traceLabels.dataLoadFailed"
+                )}
+              </p>
+              {sessionCapacityInfo?.category === "page_encoded_limit" &&
+              smallerPageSize !== undefined ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLimit(smallerPageSize)
+                    setPage(1)
+                  }}
+                >
+                  {t("queryCapacity.reducePageSize", {
+                    count: smallerPageSize,
+                  })}
+                </Button>
+              ) : !sessionCapacityExceeded ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refetchSessions()}
+                >
+                  {t("common.retry")}
+                </Button>
+              ) : null}
             </div>
           ) : sessionsLoading ? (
             <div className="flex flex-col gap-3">

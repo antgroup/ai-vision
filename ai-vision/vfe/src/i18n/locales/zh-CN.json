@@ -8137,5 +8137,17 @@
       "verify_mismatch_circuit_breaker": "写入验证连续不匹配，导入已自动暂停。",
       "consecutiveVerificationMismatches": "写入验证连续 {{value}} 次不匹配，导入已自动暂停。"
     }
+  },
+  "queryCapacity": {
+    "busy": "当前查询并发已满，请稍后重试。",
+    "pageEncodedLimit": "当前分页结果超出响应大小上限。请调小每页条数或缩小时间范围。",
+    "pageEncodedLimitNoPage": "当前查询响应超出编码大小上限。请选择更短的时间范围。",
+    "windowSourceLimit": "当前时间范围的数据量超出查询窗口上限。请缩小时间范围（仅调小分页大小可能无法解决）。",
+    "windowSourceLimitNoPage": "当前时间范围的数据量超出查询窗口上限。请选择更短的时间范围。",
+    "singleTraceLimit": "当前范围内存在单条轨迹超出单轨迹负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败；请尝试筛选排除或单独排查该轨迹。",
+    "singleSpanLimit": "当前范围内存在单个 Span 超出单 Span 负载上限。仅缩小时间范围无法减小该 Span 体积；请查看元数据或筛选其他轨迹。",
+    "genericWindow": "查询数据超出容量上限。请选择更短的时间范围。",
+    "genericDetail": "该轨迹超出查询大小上限。",
+    "reducePageSize": "切换为每页 {{count}} 条"
   }
 }

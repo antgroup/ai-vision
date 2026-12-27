@@ -31,6 +31,15 @@ import {
 } from "@/components/bizcharts/eventtable/EventTable"
 import { DataTable } from "@/components/bizcharts/datatable/DataTable"
 import type { TableColumn } from "@/lib/schemas/observability"
+import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
+import {
+  isTraceBusyError,
+  isTraceCapacityError,
+} from "@/agents/traces/tracePreparation"
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
 import { cn } from "@/lib/utils"
 import { useSourceSystem } from "@/contexts/SourceSystemContext"
 import {
@@ -231,6 +240,20 @@ export function FrameworkDashboard({
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
+    retry: (failureCount, error) => {
+      if (isTraceCapacityError(error)) return false
+      if (isTraceBusyError(error)) {
+        const wait = parseTraceErrorRetryAfter(error)
+        return failureCount === 0 && (!wait || wait.delayMs <= 30_000)
+      }
+      return failureCount < 1
+    },
+    retryDelay: (_attempt, error) => {
+      if (isTraceBusyError(error)) {
+        return parseTraceErrorRetryAfter(error)?.delayMs ?? 1_000
+      }
+      return 1_000
+    },
   })
 
   const previousMetrics =
@@ -276,8 +299,14 @@ export function FrameworkDashboard({
         ? "metrics.framework.chat"
         : "metrics.framework.embedding"
     )
-  const metricsError =
-    metricsQuery.error instanceof Error
+  const metricsCapacityError = classifyCapacityError(metricsQuery.error)
+  const metricsRetryAfter =
+    metricsCapacityError?.category === "busy"
+      ? parseTraceErrorRetryAfter(metricsQuery.error)
+      : null
+  const metricsError = metricsCapacityError
+    ? t(capacityErrorMessageKey(metricsCapacityError, "metrics"))
+    : metricsQuery.error instanceof Error
       ? metricsQuery.error.message
       : metricsQuery.error
         ? t("metrics.loadFailed")
@@ -373,6 +402,20 @@ export function FrameworkDashboard({
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
+    retry: (failureCount, error) => {
+      if (isTraceCapacityError(error)) return false
+      if (isTraceBusyError(error)) {
+        const wait = parseTraceErrorRetryAfter(error)
+        return failureCount === 0 && (!wait || wait.delayMs <= 30_000)
+      }
+      return failureCount < 1
+    },
+    retryDelay: (_attempt, error) => {
+      if (isTraceBusyError(error)) {
+        return parseTraceErrorRetryAfter(error)?.delayMs ?? 1_000
+      }
+      return 1_000
+    },
     // Retain only pagination counts while loading another page.
     placeholderData: (previousData, previousQuery) =>
       previousData?.data &&
@@ -666,7 +709,11 @@ export function FrameworkDashboard({
     }
   }, [metrics, t])
 
-  const queryRecovery = (kind: UseSectionQueryReturn["errorKind"]) => {
+  const queryRecovery = (
+    kind: UseSectionQueryReturn["errorKind"],
+    errorObject?: unknown,
+    retry?: () => void
+  ) => {
     if (kind === "crypto-unavailable") {
       return t("metrics.framework.encryptedQueryUnavailable")
     }
@@ -684,9 +731,39 @@ export function FrameworkDashboard({
         </span>
       )
     }
+    const capacity = classifyCapacityError(errorObject)
+    if (capacity) {
+      const label = t(capacityErrorMessageKey(capacity, "metrics"))
+      if (capacity.retryable && retry) {
+        return (
+          <span className="inline-flex flex-wrap items-center justify-center gap-2">
+            <span>{label}</span>
+            <button
+              type="button"
+              className="rounded-md border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-2"
+              onClick={retry}
+            >
+              {t("common.retry")}
+            </button>
+          </span>
+        )
+      }
+      return label
+    }
   }
-  const activityRecovery = queryRecovery(eventsTimeseriesQuery.errorKind)
-  const operationsRecovery = queryRecovery(eventStreamQuery.errorKind)
+  const activityCapacityError = classifyCapacityError(
+    eventsTimeseriesQuery.errorObject
+  )
+  const sessionCapacityError = classifyCapacityError(sessionQuery.error)
+  const activityRecovery = queryRecovery(
+    eventsTimeseriesQuery.errorKind,
+    eventsTimeseriesQuery.errorObject
+  )
+  const operationsRecovery = queryRecovery(
+    eventStreamQuery.errorKind,
+    eventStreamQuery.errorObject,
+    eventStreamQuery.refetch
+  )
   const activityVisible = !collapsed && trend === "activity"
   const refreshFailed = Boolean(
     (metrics && metricsError) ||
@@ -834,9 +911,32 @@ export function FrameworkDashboard({
             </p>
           ) : null}
           {metricsError && !metrics ? (
-            <p className="text-destructive">
-              {t("metrics.loadFailed")}: {metricsError}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-destructive">
+              <p>
+                {metricsCapacityError
+                  ? metricsError
+                  : `${t("metrics.loadFailed")}: ${metricsError}`}
+              </p>
+              {metricsRetryAfter ? (
+                <span className="text-xs text-muted-foreground">
+                  {t("traceLabels.retryAfterSeconds", {
+                    seconds: Math.max(
+                      0,
+                      Math.ceil(metricsRetryAfter.delayMs / 1_000)
+                    ),
+                  })}
+                </span>
+              ) : null}
+              {metricsCapacityError?.retryable !== false ? (
+                <button
+                  type="button"
+                  className="rounded-md border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-2"
+                  onClick={() => void metricsQuery.refetch()}
+                >
+                  {t("common.retry")}
+                </button>
+              ) : null}
+            </div>
           ) : metricsLoading ? (
             <p aria-hidden="true" className="flex h-5 items-center">
               <span className="h-3 w-36 rounded bg-muted" />
@@ -1062,7 +1162,10 @@ export function FrameworkDashboard({
                 emptyText={t("dashboard.emptyEventTrend")}
                 updatedAt={eventsTimeseriesQuery.updatedAt}
                 onRetry={
-                  activityRecovery ? undefined : eventsTimeseriesQuery.refetch
+                  activityCapacityError?.retryable === false ||
+                  (activityRecovery && !activityCapacityError)
+                    ? undefined
+                    : eventsTimeseriesQuery.refetch
                 }
               />
             )}
@@ -1246,7 +1349,15 @@ export function FrameworkDashboard({
                 sessionQuery.isFetching ||
                 sessionQuery.isPlaceholderData
               }
-              error={sessionQuery.error ? t("metrics.loadFailed") : undefined}
+              error={
+                sessionCapacityError
+                  ? t(
+                      capacityErrorMessageKey(sessionCapacityError, "traceList")
+                    )
+                  : sessionQuery.error
+                    ? t("metrics.loadFailed")
+                    : undefined
+              }
               emptyText={t("dashboard.emptySessions")}
               page={String(sessionCurrent)}
               pageOptions={sessionPageOptions}

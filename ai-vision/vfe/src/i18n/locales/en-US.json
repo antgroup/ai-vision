@@ -8151,5 +8151,17 @@
       "verify_mismatch_circuit_breaker": "Consecutive write verification mismatches automatically paused this import.",
       "consecutiveVerificationMismatches": "This import paused automatically after {{value}} consecutive write verification mismatches."
     }
+  },
+  "queryCapacity": {
+    "busy": "Query capacity is temporarily busy. Retry shortly.",
+    "pageEncodedLimit": "This page exceeds the response size limit. Reduce the page size or narrow the time range.",
+    "pageEncodedLimitNoPage": "This response exceeds the encoded size limit. Choose a shorter time range.",
+    "windowSourceLimit": "Data in this time range exceeds the query window budget. Narrow the time range (reducing page size alone may not help).",
+    "windowSourceLimitNoPage": "Data in this time range exceeds the query window budget. Choose a shorter time range.",
+    "singleTraceLimit": "A single Trace in this range exceeds the Trace payload limit. Narrowing the time range will still fail while that Trace is included; filter it out or inspect it individually.",
+    "singleSpanLimit": "A single Span in this range exceeds the per-Span payload limit. Narrowing the time range will not reduce that Span’s size; inspect its metadata or filter to other Traces.",
+    "genericWindow": "Query data exceeds the capacity limit. Choose a shorter time range.",
+    "genericDetail": "This Trace exceeds the query size limit.",
+    "reducePageSize": "Switch to {{count}} per page"
   }
 }
