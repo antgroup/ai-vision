@@ -1,3 +1,4 @@
+import { useEventWindow } from "@/agents/shared/hooks/useEventWindow"
 import { useDashboardSectionPresentation } from "@/agents/shared/dashboardSectionPresentation"
 import {
   measurementNumber,
@@ -17,18 +18,12 @@ import {
 import { StatsCard } from "@/components/bizcharts/statscard/StatsCard"
 import { ChartPanel } from "@/components/bizcharts/charts/ChartPanel"
 import type { ChartMetricConfig } from "@/components/bizcharts/charts/ChartPanel"
-import {
-  EventTable,
-  type EventTableRow,
-  type EventTableOption,
-} from "@/components/bizcharts/eventtable/EventTable"
-import { formatToken, formatDuration } from "@/lib/formatters"
+import { formatToken } from "@/lib/formatters"
 import { cn } from "@/lib/utils"
 import { useSourceSystem } from "@/contexts/SourceSystemContext"
 import { selectQuery } from "../queries-select"
 import {
   seriesColors,
-  asNumber,
   prepareTimeseriesRows,
   pivotTimeseries,
 } from "../shared/chartHelpers"
@@ -42,57 +37,6 @@ export interface OverviewSectionProps {
   dashboardSummary?: UseSectionQueryReturn
   eventStream?: UseSectionQueryReturn
   confirmedEmpty?: boolean
-}
-
-function firstValue(row: Record<string, unknown>, keys: string[]) {
-  for (const key of keys) {
-    if (row[key] !== null && row[key] !== undefined) return row[key]
-  }
-  return undefined
-}
-
-function formatTokenCell(value: unknown) {
-  return formatToken(asNumber(value))
-}
-
-function createRows(rows: Record<string, unknown>[]): EventTableRow[] {
-  const maxCost = Math.max(
-    ...rows.map((r) =>
-      asNumber(firstValue(r, ["cost_ms", "duration_ms", "cost"]))
-    ),
-    1
-  )
-
-  return rows.map((r, i) => {
-    const cost = asNumber(firstValue(r, ["cost_ms", "duration_ms", "cost"]))
-    const event = firstValue(r, ["event", "event_type", "type"])
-    return {
-      id: String(r.id ?? r.event_id ?? `${r.time ?? i}-${i}`),
-      time: String(firstValue(r, ["time", "timestamp", "gmt_create"]) ?? "-"),
-      event: String(event ?? "-"),
-      cost: formatDuration(cost),
-      costRatio: (cost / maxCost) * 100,
-      model: String(firstValue(r, ["model", "model_name"]) ?? "-"),
-      inputTokens: formatTokenCell(firstValue(r, ["input_tokens", "input"])),
-      cacheReadTokens: formatTokenCell(
-        firstValue(r, ["cache_read_tokens", "cache_read", "cache_tokens"])
-      ),
-      outputTokens: formatTokenCell(firstValue(r, ["output_tokens", "output"])),
-    }
-  })
-}
-
-function buildEventOptions(
-  rows: EventTableRow[],
-  allLabel: string
-): EventTableOption[] {
-  const types = Array.from(new Set(rows.map((r) => String(r.event))))
-    .filter(Boolean)
-    .sort()
-  return [
-    { label: allLabel, value: "all" },
-    ...types.map((t) => ({ label: t, value: t })),
-  ]
 }
 
 export function OverviewSection({
@@ -131,16 +75,15 @@ export function OverviewSection({
   })
   const dashboardSummary = sharedDashboardSummary ?? localDashboardSummary
 
-  const localEvents = useSectionQuery({
+  const eventQuery = {
     queryKey: eventStreamQuery.queryKey,
     scope,
     spaceId,
     agentProduct,
     timeRange,
     refreshTick,
-    enabled: !sharedEventStream,
-  })
-  const events = sharedEventStream ?? localEvents
+  }
+  const { events, eventTable } = useEventWindow(eventQuery, sharedEventStream)
   const tokenTimeseries = useSectionQuery({
     queryKey: tokenTimeseriesQuery.queryKey,
     scope,
@@ -167,42 +110,6 @@ export function OverviewSection({
   )
 
   const activeTimeSeconds = measurementSeconds(measurements?.active_time_ms)
-
-  const allEventRows = useMemo(
-    () => createRows((events.data?.rows ?? []) as Record<string, unknown>[]),
-    [events.data]
-  )
-
-  const [eventPage, setEventPage] = useState("1")
-  const [eventPageSize, setEventPageSize] = useState("10")
-  const [eventType, setEventType] = useState("all")
-  const [showAll, setShowAll] = useState(false)
-
-  const filteredRows = useMemo(() => {
-    if (eventType === "all") return allEventRows
-    return allEventRows.filter((r) => r.event === eventType)
-  }, [allEventRows, eventType])
-
-  const numericPageSize = Math.max(1, Number(eventPageSize) || 10)
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredRows.length / numericPageSize)
-  )
-  const numericPage = Math.min(Math.max(1, Number(eventPage) || 1), totalPages)
-  const pagedRows = showAll
-    ? filteredRows
-    : filteredRows.slice(
-        (numericPage - 1) * numericPageSize,
-        numericPage * numericPageSize
-      )
-  const pageOptions: EventTableOption[] = useMemo(
-    () =>
-      Array.from({ length: totalPages }, (_, i) => ({
-        label: t("common.page", { page: i + 1 }),
-        value: String(i + 1),
-      })),
-    [totalPages, t]
-  )
 
   const tokenTrendCharts = useMemo(() => {
     const rows = (tokenTimeseries.data?.rows ?? []) as Record<string, unknown>[]
@@ -233,6 +140,15 @@ export function OverviewSection({
       },
     ]
 
+    if (
+      rows.some((row) => measurementNumber(row.cache_creation_tokens) !== null)
+    )
+      metrics.push({
+        key: "cache_creation_tokens",
+        name: t("metrics.tokensCacheCreation"),
+        color: seriesColors[4],
+        strokeDasharray: "6 3",
+      })
     return prepareTimeseriesRows(rows, metrics, timeRange, undefined, {
       preserveMissingValues: true,
     })
@@ -319,7 +235,7 @@ export function OverviewSection({
             error={dashboardSummary.error}
           />
           <StatsCard
-            className="col-span-3"
+            className="col-span-2"
             title={t("metrics.tokensCacheRead")}
             helpText={t("dashboard.cacheHelp")}
             value={measurementNumber(measurements?.cache_read_tokens)}
@@ -330,7 +246,18 @@ export function OverviewSection({
             error={dashboardSummary.error}
           />
           <StatsCard
-            className="col-span-3"
+            className="col-span-2"
+            title={t("metrics.tokensCacheCreation")}
+            helpText={t("dashboard.cacheWriteHelp")}
+            value={measurementNumber(measurements?.cache_creation_tokens)}
+            unitType="token"
+            tone="info"
+            metricRole="detail"
+            loading={dashboardSummary.loading && !dashboardSummary.data}
+            error={dashboardSummary.error}
+          />
+          <StatsCard
+            className="col-span-2"
             title={t("metrics.tokensReasoning")}
             helpText={t("dashboard.reasoningHelp")}
             value={measurementNumber(measurements?.reasoning_tokens)}
@@ -366,7 +293,16 @@ export function OverviewSection({
           />
           <StatsCard
             className="col-span-2"
-            title={t("dashboard.activeTime")}
+            title={t(
+              summaryRow?.pilot_activity_partial === true
+                ? "dashboard.partialActiveTime"
+                : "dashboard.activeTime"
+            )}
+            helpText={
+              summaryRow?.pilot_activity_partial === true
+                ? t("dashboard.partialActiveTimeHelp")
+                : undefined
+            }
             value={activeTimeSeconds}
             unitType="duration"
             tone="error"
@@ -376,42 +312,7 @@ export function OverviewSection({
         </div>
 
         {/* Event stream */}
-        <EventTable
-          className="col-span-24 xl:col-span-17"
-          rows={pagedRows}
-          title={t("metrics.eventStream")}
-          loading={events.loading}
-          error={events.error ? t("metrics.loadFailed") : undefined}
-          total={filteredRows.length}
-          page={String(numericPage)}
-          pageOptions={pageOptions}
-          pageSize={eventPageSize}
-          pageSizeOptions={[
-            { label: t("common.perPage", { count: 10 }), value: "10" },
-            { label: t("common.perPage", { count: 20 }), value: "20" },
-            { label: t("common.perPage", { count: 50 }), value: "50" },
-          ]}
-          eventType={eventType}
-          eventTypeOptions={buildEventOptions(
-            allEventRows,
-            t("dashboard.allEvents")
-          )}
-          showAll={showAll}
-          onPageChange={setEventPage}
-          onPageSizeChange={(v) => {
-            setEventPage("1")
-            setEventPageSize(v)
-            setShowAll(false)
-          }}
-          onEventTypeChange={(v) => {
-            setEventPage("1")
-            setEventType(v)
-          }}
-          onShowAllToggle={() => {
-            setShowAll((prev) => !prev)
-            setEventPage("1")
-          }}
-        />
+        {eventTable}
 
         {/* Token trend (4 lines: input/output/cache/reasoning) */}
         <ChartPanel

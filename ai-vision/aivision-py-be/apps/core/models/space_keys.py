@@ -73,6 +73,12 @@ class SpaceKey(models.Model):
         grants = self.trace_delete_agent_uuids
         return isinstance(grants, list) and agent_uuid in grants
 
+    def permits_ingest_agent(self, agent):
+        if self.onboarding_agent_id is None:
+            # A hard-deleted project's credential must not become a space key.
+            return not self.onboarding_ciphertext
+        return self.onboarding_agent_id == agent.pk
+
     def clean(self):
         # 创建策略收敛到 services/space_key_policy，避免散落的空间类型判断。
         from ..services.space_key_policy import can_create_for

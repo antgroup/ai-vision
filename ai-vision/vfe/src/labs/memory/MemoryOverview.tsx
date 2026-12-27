@@ -60,6 +60,14 @@ export function MemoryOverview({
         {
           label: t("labs.mcp.overview.calls"),
           value: overview.calls.toLocaleString(),
+          hint:
+            overview.operationCalls === undefined
+              ? undefined
+              : t("dashboard.memoryCallBreakdown", {
+                  operations: overview.operationCalls,
+                  management: overview.managementCalls,
+                  other: overview.otherCalls,
+                }),
           help: t(
             callEntity
               ? `labs.memory.${callEntity}.scopeNote`

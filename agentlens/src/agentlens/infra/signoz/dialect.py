@@ -57,23 +57,27 @@ def quote_literal(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
-def parse_period(value: str) -> datetime:
-    """Parse a SigNoz-style period literal into a naive local datetime."""
+def _parse_period_raw(value: str) -> datetime:
     text = value.strip()
     for fmt in _PERIOD_FORMATS:
         try:
-            parsed = datetime.strptime(text, fmt)
+            return datetime.strptime(text, fmt)
         except ValueError:
             continue
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone().replace(tzinfo=None)
-        return parsed
     raise ValueError(f"cannot parse period: {value!r}")
 
 
+def parse_period(value: str) -> datetime:
+    """Parse a SigNoz-style period literal into a naive local datetime."""
+    parsed = _parse_period_raw(value)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed
+
+
 def period_to_unix_nano(value: str) -> int:
-    """Convert a period literal (local naive time) into epoch nanoseconds."""
-    parsed = parse_period(value)
+    """Convert a period literal (aware ISO or local naive) into epoch nanoseconds."""
+    parsed = _parse_period_raw(value)
     return int(parsed.timestamp()) * 1_000_000_000 + parsed.microsecond * 1_000
 
 

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next"
 import { isSpaceAccessDenied, throwOnApiError } from "@/lib/api"
+import { isTraceCapacityError } from "@/agents/traces/tracePreparation"
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -12,11 +13,11 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
-  HERMES_SKILL_RELATION_BATCH_SIZE,
-  hermesSkillRelationCandidates,
+  SKILL_RELATION_BATCH_SIZE,
+  skillRelationCandidates,
   isOpenCodeSkillCommandWithoutResult,
   resolveSkillReadEvidence,
-  resolveSkillSpanDetail,
+  resolveSkillCardDetail,
 } from "@/labs/skill/skillDisplay"
 import {
   isStructuredTraceValue,
@@ -57,6 +58,7 @@ import { PowerContextRunCard } from "@/labs/memory/PowerContextRunCard"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
 import { PowerContextSpanIcon } from "@/labs/memory/powerContextSpanIcons"
 import { DshSpanDetails } from "./DshSpanDetails"
+import { getToolSpanTitleFallback } from "./toolSpanPresentation"
 
 const IO_KEYS = new Set([
   "gen_ai.input.messages",
@@ -86,12 +88,16 @@ interface SpanDetailPanelProps {
   contentMode?: "enhanced" | "raw"
   formatMode?: "formatted" | "json"
   spanData?: OTelSpan | null
+  outlineSpan?: OTelSpan | null
+  /** Share reads only within the same authorized outline. */
+  outlineReadKey?: string
   direct?: boolean
   onDirectSpanLoaded?: (span: OTelSpan) => void
   rootSpan?: boolean
   focusIO?: "input" | "output"
   focusIOAttributeKey?: string
   focusIORequest?: number
+  focusOutput?: unknown
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   traceSpans?: OTelSpan[]
@@ -118,12 +124,15 @@ export function SpanDetailPanel({
   formatMode = "formatted",
   contentMode,
   spanData,
+  outlineSpan,
+  outlineReadKey,
   direct = false,
   onDirectSpanLoaded,
   rootSpan = false,
   focusIO,
   focusIOAttributeKey,
   focusIORequest,
+  focusOutput,
   labsApi = true,
   traceSpans,
   focusEventIndex,
@@ -149,12 +158,19 @@ export function SpanDetailPanel({
     eventCollapse?.spanId === spanId
       ? eventCollapse.collapsed
       : selectedEventIndex === undefined
+  const skipContent =
+    outlineSpan?.contentUnavailableReason === "span_payload_limit"
+  const readScope = [
+    "nativeSpanDetail",
+    spaceId,
+    userUuid,
+    traceId,
+    outlineReadKey,
+  ]
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
-      "nativeSpanDetail",
-      spaceId,
-      userUuid,
-      traceId,
+      ...readScope,
+      "body",
       spanId,
       agentProduct,
       agentUuid,
@@ -164,9 +180,11 @@ export function SpanDetailPanel({
       fromTimestamp,
       toTimestamp,
       direct,
+      outlineSpan?.source_row_revision,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchNativeSpanDetail(spaceId, traceId, spanId, {
+        signal,
         agentProduct,
         agentUuid,
         direct,
@@ -177,14 +195,40 @@ export function SpanDetailPanel({
         to: toTimestamp,
         sourceSystem,
       }).then(throwOnApiError),
-    enabled: !spanData && !!spaceId && !!traceId && !!spanId,
+    enabled: !skipContent && !spanData && !!spaceId && !!traceId && !!spanId,
     refetchOnWindowFocus: false,
     retry: direct ? false : undefined,
   })
-  const span = spanData ?? (data?.code === 0 ? data.data : null)
+  // A body can grow between the outline and the direct read. Keep the
+  // original node metadata in that case and ignore any cached body.
+  const limitError =
+    !spanData &&
+    !!error &&
+    (isTraceCapacityError(error) ||
+      ("statusCode" in error && error.statusCode === 413))
+  const body = data?.code === 0 ? data.data : null
+  // Older sources may not return a revision. Never display a different
+  // revision or another node under this outline's selection.
+  const changed =
+    direct &&
+    !skipContent &&
+    !limitError &&
+    body &&
+    (body.trace_id !== traceId ||
+      body.span_id !== spanId ||
+      (outlineSpan?.source_row_revision &&
+        body.source_row_revision &&
+        outlineSpan.source_row_revision !== body.source_row_revision))
+  const span =
+    skipContent || limitError
+      ? outlineSpan
+      : (spanData ?? (changed ? null : body))
+  const contentLimited =
+    limitError || span?.contentUnavailableReason === "span_payload_limit"
   useEffect(() => {
     if (
       direct &&
+      !contentLimited &&
       !isFetching &&
       !error &&
       span?.trace_id === traceId &&
@@ -192,20 +236,26 @@ export function SpanDetailPanel({
     ) {
       onDirectSpanLoaded?.(span)
     }
-  }, [direct, isFetching, error, span, traceId, spanId, onDirectSpanLoaded])
+  }, [
+    direct,
+    contentLimited,
+    isFetching,
+    error,
+    span,
+    traceId,
+    spanId,
+    onDirectSpanLoaded,
+  ])
   const enhanced = contentMode
     ? contentMode === "enhanced"
     : formatMode !== "json"
   const relationCandidates =
-    direct && enhanced && span && traceSpans
-      ? hermesSkillRelationCandidates(span, traceSpans)
+    direct && !contentLimited && enhanced && span && traceSpans
+      ? skillRelationCandidates(span, traceSpans)
       : []
   const { data: relations, error: relationError } = useQuery({
     queryKey: [
-      "nativeSpanDetail",
-      spaceId,
-      userUuid,
-      traceId,
+      ...readScope,
       "skillRelations",
       agentProduct,
       agentUuid,
@@ -223,11 +273,11 @@ export function SpanDetailPanel({
       for (
         let offset = 0;
         offset < relationCandidates.length;
-        offset += HERMES_SKILL_RELATION_BATCH_SIZE
+        offset += SKILL_RELATION_BATCH_SIZE
       ) {
         const batch = relationCandidates.slice(
           offset,
-          offset + HERMES_SKILL_RELATION_BATCH_SIZE
+          offset + SKILL_RELATION_BATCH_SIZE
         )
         const response = await fetchNativeSpanBatch(
           spaceId,
@@ -279,9 +329,36 @@ export function SpanDetailPanel({
     event?.scrollIntoView?.({ block: "nearest" })
     event?.focus({ preventScroll: true })
   }, [spanId, selectedEventIndex, eventsCollapsed, data, spanData])
+  const panelRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focusIO !== "output") return
+    const panel = panelRef.current
+    const messageTarget = panel?.querySelector<HTMLElement>(
+      ".trace-output [data-message-focus-target]"
+    )
+    if (messageTarget) {
+      messageTarget.focus({ preventScroll: true })
+      return
+    }
+    const target =
+      panel?.querySelector("[data-focused-io]") ??
+      panel?.querySelector(".trace-output")
+    target
+      ?.querySelector<HTMLElement>("[data-output-heading]")
+      ?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ block: "start", inline: "nearest" })
+  }, [
+    focusIO,
+    focusIORequest,
+    focusIOAttributeKey,
+    focusOutput,
+    spanId,
+    data,
+    spanData,
+  ])
 
   if (accessDenied) return null
-  if (isLoading) {
+  if (isLoading && !skipContent) {
     return (
       <div className="flex flex-col gap-3 p-4">
         <Skeleton className="h-6 w-1/2" />
@@ -296,16 +373,21 @@ export function SpanDetailPanel({
     return (
       <div className="p-6 text-center text-sm text-muted-foreground">
         {t(
-          error && "statusCode" in error && error.statusCode === 413
+          contentLimited
             ? "traceLabels.spanTooLarge"
-            : "traceLabels.spanLoadFailed"
+            : changed
+              ? "traceLabels.spanChanged"
+              : "traceLabels.spanLoadFailed"
         )}
       </div>
     )
   }
 
   const skillTraceSpans = relations
-    ? traceSpans?.map((item) => relations.get(item.span_id) ?? item)
+    ? traceSpans?.map((item) => {
+        const related = relations.get(item.span_id)
+        return related ? { ...item, ...related } : item
+      })
     : traceSpans
 
   // Legacy JSON-format callers still expect one SDK-envelope decode. Only
@@ -345,7 +427,7 @@ export function SpanDetailPanel({
   const presentation = getModelSpanPresentation(span)
   const decisionInfo = resolveDecisionSpanInfo(attrs)
   const mcpInfo = resolveMcpSpanInfo(attrs)
-  const skillDetails = resolveSkillSpanDetail(span, traceSpans)
+  const skillDetails = resolveSkillCardDetail(span, traceSpans)
   const skillInfo = skillDetails?.info
   const noStandaloneSkillResult =
     enhanced &&
@@ -357,13 +439,21 @@ export function SpanDetailPanel({
       ? resolvePowerContextSpan(span)
       : null
   const modelLabelKey = !decisionInfo && !mcpInfo ? presentation.labelKey : null
+  const toolFallback =
+    !decisionInfo &&
+    !mcpInfo &&
+    !skillInfo &&
+    !powerContextInfo &&
+    !modelLabelKey
+      ? getToolSpanTitleFallback(span)
+      : null
   const displayName = powerContextInfo
     ? t(powerContextInfo.labelKey)
     : modelLabelKey
       ? t(modelLabelKey)
-      : span.name || t("traceLabels.unnamedSpan")
+      : toolFallback?.displayName || span.name || t("traceLabels.unnamedSpan")
   const originalName =
-    (modelLabelKey || powerContextInfo) && span.name
+    (modelLabelKey || powerContextInfo || toolFallback) && span.name
       ? t("modelSpan.originalName", { name: span.name })
       : null
 
@@ -405,16 +495,18 @@ export function SpanDetailPanel({
   const missingInput = original
     ? inputData === undefined
     : displayedInput === undefined
-  const missingOutput = original
-    ? outputData === undefined
-    : !noStandaloneSkillResult && displayedOutput === undefined
+  const missingOutput =
+    !(focusIO === "output" && focusedField) &&
+    (original
+      ? outputData === undefined
+      : !noStandaloneSkillResult && displayedOutput === undefined)
   let contentModel = !decisionInfo
     ? resolveSpanContent(span, displayedInput, displayedOutput, {
         tool: Boolean(mcpInfo || skillInfo),
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome = skillInfo
+    const outcome = skillInfo && !skillDetails.association
       ? resolveSkillReadEvidence(span).call
       : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit
@@ -535,12 +627,8 @@ export function SpanDetailPanel({
     </>
   )
 
-  return (
-    <div
-      className="flex h-full flex-col gap-3 overflow-auto p-3"
-      data-testid="native-span-detail"
-      data-span-id={span.span_id}
-    >
+  const header = (
+    <>
       {/* Header */}
       <div>
         <h4
@@ -582,7 +670,7 @@ export function SpanDetailPanel({
         )}
       </div>
 
-      {enhanced && <DshSpanDetails span={span} />}
+      {!contentLimited && enhanced && <DshSpanDetails span={span} />}
 
       {span.costCoverage && (
         <CostSummary
@@ -613,9 +701,10 @@ export function SpanDetailPanel({
       )}
 
       <DetailSection
+        key={contentLimited ? "limited" : "full"}
         title={t("traceLabels.callInfo")}
         collapsible
-        defaultCollapsed
+        defaultCollapsed={!contentLimited}
       >
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
           <dt className="text-muted-foreground">Span ID</dt>
@@ -661,7 +750,29 @@ export function SpanDetailPanel({
           )}
         </div>
       </DetailSection>
+    </>
+  )
 
+  const panelProps = {
+    className: "flex h-full flex-col gap-3 overflow-auto p-3",
+    "data-testid": "native-span-detail",
+    "data-span-id": span.span_id,
+    ref: panelRef,
+  }
+  if (contentLimited) {
+    return (
+      <div {...panelProps}>
+        {header}
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("traceLabels.spanTooLarge")}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div {...panelProps}>
+      {header}
       {original && (
         <p
           data-testid="privacy-original-note"
@@ -680,6 +791,7 @@ export function SpanDetailPanel({
               key={focusedField.attributeKey}
               value={focusedField.value}
               variant={focusIO}
+              focusOnMount
               focusRequest={focusIORequest}
             />
           ) : (
@@ -775,6 +887,7 @@ export function SpanDetailPanel({
             model={contentModel}
             focusIO={focusedField ? undefined : focusIO}
             focusRequest={primaryFocusRequest}
+            focusOutput={focusedField ? undefined : focusOutput}
             argumentNote={<ReportedFieldOmissions resource={span.resource} />}
           />
         </TraceEnhancedContent>

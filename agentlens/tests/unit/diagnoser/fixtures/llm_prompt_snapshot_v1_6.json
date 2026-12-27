@@ -1,0 +1,71 @@
+{
+  "dataset": {
+    "agent_uuid": "agent",
+    "name": "fixture",
+    "space_uuid": "space",
+    "spec": {
+      "query": {
+        "group_batch_size": 10,
+        "group_time_window_min": 10,
+        "limit": 1000,
+        "time_offset": "1h",
+        "time_range": "1d"
+      },
+      "runtime_type": "codex"
+    },
+    "type": "signoz",
+    "uuid": "dataset"
+  },
+  "diagnosers": [
+    {
+      "agent_uuid": "agent",
+      "description": "",
+      "digest": "c2bcd8bdde7d1f3366174eae2ecdffa1b7dfd41af8d4923705193e816dd32f7f",
+      "key": "llm_custom",
+      "mode": "llm",
+      "model_connection": {
+        "endpoint": "https://example.test/v1",
+        "model_name": "fixture",
+        "uuid": "model"
+      },
+      "name": "Reply check",
+      "prompt_digest": "0f134ff282df6b6d276ffa2bfe69dfb5f6d78b7ce2e4e64d3cfcca5cf94634f4",
+      "revision": "1.6.0",
+      "space_uuid": "space",
+      "spec": {
+        "category": "outcome",
+        "enable_thinking": false,
+        "metrics": [
+          {
+            "desc": "",
+            "name": "quality"
+          }
+        ],
+        "model_connection_uuid": "model",
+        "prompt": "Reply: {{ agent_output }} / {{agent_output}}",
+        "score_role": "quality",
+        "temperature": 0,
+        "weight": 0
+      },
+      "type": "custom",
+      "uuid": "dg",
+      "version": "v1"
+    }
+  ],
+  "executor_revision": "1.6.0",
+  "job": {
+    "agent_uuid": "agent",
+    "dataset_uuid": "dataset",
+    "diagnoser_uuids": [
+      "dg"
+    ],
+    "name": "fixture",
+    "space_uuid": "space",
+    "spec": {
+      "save_badcase_only": true
+    },
+    "uuid": "job"
+  },
+  "schema_version": 1,
+  "score_policy_version": "lightweight-v1"
+}

@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	manifests "github.com/antgroup/ai-vision/aivision-cli/deploy/kubernetes"
@@ -369,22 +370,26 @@ func TestWaitFailureAndImagePullDiagnostics(t *testing.T) {
 			a, out := testApp(t, f)
 			if mode == "timeout" {
 				f.blockRollout = "deployment/signoz-ob"
-				a.Config.Values["TIMEOUT"] = "1s"
 			} else {
 				f.failJob = "aivision-database-init"
 			}
 			pod := fixture("Pod", a.Config.Namespace, "failed-init")
 			pod["metadata"].(map[string]any)["labels"] = map[string]string{"app.kubernetes.io/part-of": "aivision"}
 			f.put(pod)
-			err := a.Cast(context.Background())
+			// Let the blocked rollout hit its real stage deadline in virtual
+			// time without racing earlier manifest processing on slow runners.
+			var err error
+			synctest.Test(t, func(t *testing.T) {
+				err = a.Cast(t.Context())
+			})
 			if err == nil || strings.Contains(out.String(), "Deployment ready.") {
 				t.Fatal("failed cast succeeded")
 			}
 			if !strings.Contains(out.String(), "Diagnostics") || !strings.Contains(out.String(), "unauthorized") {
 				t.Fatalf("missing diagnostics: %s", out.String())
 			}
-			if mode == "timeout" && !strings.Contains(err.Error(), "deadline exceeded") {
-				t.Fatalf("missing timeout: %v", err)
+			if mode == "timeout" && (!strings.Contains(err.Error(), "data-backend") || !strings.Contains(err.Error(), "deadline exceeded")) {
+				t.Fatalf("expected data-backend rollout timeout: %v", err)
 			}
 		})
 	}

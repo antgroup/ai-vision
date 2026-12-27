@@ -13,7 +13,11 @@ on:
   workflow_dispatch:
     inputs:
       skip_macos_source_tests:
-        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        description: Skip macOS source tests only. New Mac binaries still require native checks.
+        type: boolean
+        default: false
+      use_macos_15_arm64:
+        description: Use macOS 15 for ARM64 CLI and hook builds in formal previews and tagged releases only
         type: boolean
         default: false
       publish:
@@ -39,11 +43,11 @@ on:
         type: string
         required: false
       reuse_release:
-        description: Prior versioned published Release for unchanged images; default is the latest published versioned Release
+        description: Published versioned Release to check for unchanged images and Rust hooks. Defaults to the latest versioned Release.
         type: string
         required: false
       force_rebuild:
-        description: Rebuild all owned images, including unchanged contexts, to refresh base images or build dependencies
+        description: Rebuild all owned images and Rust hooks, even when their inputs are unchanged
         type: boolean
         default: false
       snapshot_date:
@@ -54,6 +58,10 @@ on:
         description: Accepted Daily version for this snapshot day; 1 omits the suffix, 2 appends .2; reruns keep the same value
         type: string
         default: '1'
+      daily_retry_version:
+        description: Internal target version for one automatic Daily requalification. Leave blank for manual runs.
+        type: string
+        required: false
       candidate_channel:
         description: Product candidate channel; auto keeps the selected rolling alias or uses dev for a unique trial alias
         type: choice
@@ -85,7 +93,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.event_name == 'schedule' && 'release-publication' || format('release-inputs-{0}', github.run_id) }}
+      group: ${{ (github.event_name == 'schedule' || inputs.daily_retry_version) && 'release-publication' || format('release-inputs-{0}', github.run_id) }}
       queue: max
     permissions:
       contents: read
@@ -93,7 +101,7 @@ jobs:
     outputs:
       skip_candidate: ${{ steps.baseline.outputs.skip_candidate }}
     steps:
-      - if: github.event_name == 'schedule'
+      - if: github.event_name == 'schedule' || inputs.daily_retry_version
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -101,9 +109,17 @@ jobs:
       - id: baseline
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAILY_RETRY_VERSION: ${{ inputs.daily_retry_version }}
+          RETRY_ALLOWED: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.tag == 'daily' && inputs.publish &&
+                !inputs.release_preview && !inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+          if [[ -n "${DAILY_RETRY_VERSION:-}" && "${RETRY_ALLOWED:-}" != true ]]; then
+            echo '::error::daily_retry_version is reserved for automatic Daily publication retries.'
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != schedule && -z "${DAILY_RETRY_VERSION:-}" ]]; then
             echo 'skip_candidate=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -136,6 +152,7 @@ jobs:
       tier: ${{ steps.plan.outputs.tier }}
       personal_edition: ${{ steps.plan.outputs.personal_edition }}
       sdk_coverage: ${{ steps.reuse.outputs.sdk_coverage }}
+      reuse_hooks: ${{ steps.reuse.outputs.reuse_hooks }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,6 +165,7 @@ jobs:
           INPUT_RELEASE_PREVIEW: ${{ inputs.release_preview }}
           INPUT_SNAPSHOT_DATE: ${{ inputs.snapshot_date }}
           INPUT_DAILY_REVISION: ${{ inputs.daily_revision }}
+          DAILY_RETRY_VERSION: ${{ inputs.daily_retry_version }}
           INPUT_CANDIDATE_CHANNEL: ${{ inputs.candidate_channel }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -181,6 +199,10 @@ jobs:
           RELEASE_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
           export RELEASE_CREATED_AT
           python3 scripts/ci/release_plan.py plan --file "$RUNNER_TEMP/release-plan/release-plan.json"
+          if [[ -n "${DAILY_RETRY_VERSION:-}" ]]; then
+            jq -e --arg version "$DAILY_RETRY_VERSION" \
+              '.alias == "daily" and .product_version == $version' "$RUNNER_TEMP/release-plan/release-plan.json"
+          fi
       - id: images
         run: |
           image_repositories=$(python3 scripts/ci/public_registry.py repositories)
@@ -236,9 +258,17 @@ jobs:
           FORCE_REBUILD: ${{ inputs.force_rebuild }}
         run: |
           set -euo pipefail
-          args=()
+          args=(--hooks-dir "$RUNNER_TEMP/reused-hooks")
           if [[ "$FORCE_REBUILD" == true ]]; then args+=(--force); fi
           python3 scripts/ci/release_reuse.py prepare --directory "$RUNNER_TEMP/release-plan" --release "$REUSE_RELEASE" "${args[@]}"
+      - name: Stage verified Rust hooks for the plugin merge
+        if: steps.reuse.outputs.reuse_hooks == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-dist-${{ github.run_attempt }}-reused-hooks
+          path: ${{ runner.temp }}/reused-hooks/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: release-plan-${{ github.run_attempt }}
@@ -250,7 +280,11 @@ jobs:
     needs: [prepare]
     uses: ./.github/workflows/release-plugins.yml
     with:
-      use_macos_26_arm64: ${{ needs.prepare.outputs.tier == 'release' }}
+      reuse_hooks: ${{ needs.prepare.outputs.reuse_hooks == 'true' }}
+      formal_release: ${{ needs.prepare.outputs.tier == 'release' }}
+      use_macos_15_arm64: >-
+        ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.tier == 'release' &&
+        inputs.use_macos_15_arm64 == true }}
     permissions:
       contents: read
 
@@ -258,7 +292,10 @@ jobs:
     needs: [prepare, plugins]
     uses: ./.github/workflows/release-cli.yml
     with:
-      use_macos_26_arm64: ${{ needs.prepare.outputs.tier == 'release' }}
+      formal_release: ${{ needs.prepare.outputs.tier == 'release' }}
+      use_macos_15_arm64: >-
+        ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.tier == 'release' &&
+        inputs.use_macos_15_arm64 == true }}
       plugin_dist: true
       product_version: ${{ needs.prepare.outputs.product_version }}
       run_number: ${{ needs.prepare.outputs.run_number }}
@@ -462,7 +499,6 @@ jobs:
       contents: read
     outputs:
       platform_images: ${{ steps.qualify.outputs.platform_images }}
-      deployment_images: ${{ steps.qualify.outputs.deployment_images }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -476,9 +512,7 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/public_registry.py verify --manifest release/release-manifest.json
           fixtures=$(python3 scripts/ci/public_registry.py source-fixtures --manifest release/release-manifest.json)
-          deployment=$(python3 scripts/ci/public_registry.py source-fixtures --manifest release/release-manifest.json --use-data-backend)
           echo "platform_images=$fixtures" >> "$GITHUB_OUTPUT"
-          echo "deployment_images=$deployment" >> "$GITHUB_OUTPUT"
 
   public-source-checks:
     needs: [prepare, public-registry]
@@ -491,8 +525,7 @@ jobs:
       skip_macos_source_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}
       sdk_coverage: ${{ needs.prepare.outputs.sdk_coverage || 'full' }}
       public_platform_images: ${{ needs.public-registry.outputs.platform_images }}
-      public_deploy_images: ${{ needs.public-registry.outputs.deployment_images }}
-      sdk_use_data_backend: ${{ needs.prepare.outputs.channel == 'daily' }}
+      require_candidate_images: true
     permissions:
       contents: read
       packages: read
@@ -631,7 +664,7 @@ jobs:
           - architecture: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ needs.prepare.outputs.product_version == '0.8.1' && 150 || 75 }}
     permissions:
       contents: read
     env:
@@ -674,6 +707,22 @@ jobs:
             --output "$RUNNER_TEMP/personal-assets"
           python3 deploy/all-in-one/smoke.py --directory "$RUNNER_TEMP/personal-assets" \
             --architecture "$PERSONAL_ARCH" --receipt "$RUNNER_TEMP/personal-$PERSONAL_ARCH.json"
+      - name: Verify both in-place upgrades against the packaged v0.8.1 candidate
+        if: needs.prepare.outputs.product_version == '0.8.1'
+        run: |
+          set -euo pipefail
+          for source in v0.7.1 v0.8.0; do
+            python3 deploy/all-in-one/upgrade_smoke.py --source-tag "$source" \
+              --target-dir "$RUNNER_TEMP/personal-assets" --architecture "$PERSONAL_ARCH" \
+              --receipt "$RUNNER_TEMP/upgrades/$source-$PERSONAL_ARCH.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: needs.prepare.outputs.product_version == '0.8.1'
+        with:
+          name: personal-upgrades-${{ github.run_attempt }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/upgrades/*.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: personal-assets-${{ github.run_attempt }}-${{ matrix.architecture }}
@@ -736,12 +785,22 @@ jobs:
           pattern: personal-smoke-${{ github.run_attempt }}-*
           path: receipts
           merge-multiple: true
+      - if: needs.prepare.outputs.product_version == '0.8.1'
+        uses: actions/download-artifact@v4
+        with:
+          name: personal-upgrades-${{ github.run_attempt }}-amd64
+          path: receipts/upgrades/amd64
+      - if: needs.prepare.outputs.product_version == '0.8.1'
+        uses: actions/download-artifact@v4
+        with:
+          name: personal-upgrades-${{ github.run_attempt }}-arm64
+          path: receipts/upgrades/arm64
       - if: needs.prepare.outputs.personal_edition == 'true'
         uses: actions/download-artifact@v4
         with:
           name: cli-smoke-${{ github.run_attempt }}-windows-x64
           path: receipts
-      - name: Verify both native receipts and freeze the final release bytes
+      - name: Verify native installation and required upgrade receipts before freezing the release
         if: needs.prepare.outputs.personal_edition == 'true'
         run: |
           set -euo pipefail
@@ -923,6 +982,8 @@ jobs:
 
   publish-development:
     name: publish verified development artifacts
+    outputs:
+      requalify: ${{ steps.publish.outputs.requalify }}
     concurrency:
       group: release-publication
       queue: max
@@ -957,16 +1018,55 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
+      - id: publish
+        run: |
           python3 scripts/ci/release_publish.py publish --directory release --acceptance acceptance/candidate-acceptance.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAILY_RETRY_VERSION: ${{ inputs.daily_retry_version }}
+
+  requalify-daily:
+    name: requalify Daily on develop after workflow changes
+    needs: [prepare, publish-development]
+    if: >-
+      !cancelled() && github.repository == 'antgroup/ai-vision' && github.ref == 'refs/heads/develop' &&
+      needs.publish-development.result == 'success' && needs.publish-development.outputs.requalify == 'true' &&
+      needs.prepare.outputs.channel == 'daily' && !inputs.daily_retry_version &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # Dispatch only. The replacement queues behind this run and repeats every gate.
+      - name: Queue a fresh candidate for the same Daily version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAILY_VERSION: ${{ needs.prepare.outputs.product_version }}
+          SNAPSHOT_DATE: ${{ needs.prepare.outputs.snapshot_date }}
+          DAILY_REVISION: ${{ needs.prepare.outputs.daily_revision }}
+          PERSONAL_EDITION: ${{ needs.prepare.outputs.personal_edition }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+          REUSE_RELEASE: ${{ inputs.reuse_release }}
+          SIGNOZ_IMAGE: ${{ inputs.signoz_image }}
+        run: |
+          set -euo pipefail
+          url=$(jq -n '{ref: "develop", inputs: {
+            tag: "daily", publish: "true", daily_retry_version: env.DAILY_VERSION,
+            snapshot_date: env.SNAPSHOT_DATE, daily_revision: env.DAILY_REVISION,
+            personal_edition: (env.PERSONAL_EDITION == "true" | tostring),
+            force_rebuild: (env.FORCE_REBUILD == "true" | tostring),
+            reuse_release: env.REUSE_RELEASE, signoz_image: env.SIGNOZ_IMAGE
+          }}' | gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/release-images.yml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' --input - | jq -er '.html_url')
+          echo "Daily $DAILY_VERSION was deferred because develop workflows changed. [Follow the replacement run]($url)." >> "$GITHUB_STEP_SUMMARY"
 
   daily-retention:
     needs: [check-scheduled-daily, prepare, publish-development]
     if: >-
       !cancelled() && (
-        (needs.publish-development.result == 'success' && needs.prepare.outputs.channel == 'daily') ||
+        (needs.publish-development.result == 'success' && needs.publish-development.outputs.requalify != 'true' &&
+         needs.prepare.outputs.channel == 'daily') ||
         (github.event_name == 'schedule' && needs.check-scheduled-daily.result == 'success' &&
          needs.check-scheduled-daily.outputs.skip_candidate == 'true'))
     permissions:

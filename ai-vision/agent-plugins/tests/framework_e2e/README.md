@@ -154,16 +154,20 @@ workflow 中固定 digest。需要更新时同时审查对应镜像仓库、支�
 诊断套件挂载当前 AgentLens 源码，仍使用 canonical `/internal/readyz` 数据库检查；
 当前挂载后端的 readiness 和发布候选的原始探针保持不变。
 
-产品 Daily 的 SDK Docker 矩阵直接运行候选清单中的 `data-backend@sha256:…`，使用产品健康探针，并在运行 SDK 前核对容器镜像 ID。全量覆盖的 110 项用例和精简覆盖使用同一条部署路径。
+产品发布流程中的 SDK、浏览器、诊断和原生 Agent 测试直接运行候选清单中的
+`data-backend@sha256:…`，使用产品健康探针，并在写入前核对容器镜像 ID。
+全量 110 项 SDK 用例和精简覆盖使用同一条部署路径。独立运行当前平台测试时，
+请使用同一份清单中的五个公开产品镜像和 OceanBase CE 镜像。
 
-独立源码测试使用的旧 SigNoz 基础镜像未包含
+旧版独立测试仍保留 SigNoz 精度补丁构建流程。该版本缺少当前 Trace 列表预处理接口，
+无法用于验收当前平台。旧 SigNoz 基础镜像未包含
 [AV-003](../../../../KNOWN_ISSUES.md#av-003存储查询中-telemetry-json-的大整数精度) 修复。
-为严格验证 SDK 原始纳秒和属性，CI 从固定上游 commit
+为严格验证 SDK 原始纳秒和属性，旧版构建器从固定上游 commit
 `1deab460854209ca0b18094d10128dcd0598aea9` 下载校验过的源码，应用
 `fixtures/signoz-native-nanos.patch`，运行新增的3个模块回归，再用 Go 1.25.7 构建临时
 Linux 候选 binary / 镜像。报告记录源码、补丁、binary 和镜像哈希；候选仅在本次
-runner 内使用，不发布、不修改参考仓库。这套 CI 的候选构建不等于旧基础镜像已修复；使用新版已包含修复的固定镜像
-进行本地验收时，应另记录其 digest / revision，且保持相同纳秒 oracle。
+runner 内使用，不发布、不修改参考仓库。新版固定镜像的验收仍需记录 digest 和源码版本，
+并保留相同的纳秒精度检查。
 Go 缓存和构建输入使用本轮独立目录，候选镜像完成后即回收，再启动数据库，
 避免占用部署磁盘；保留脱敏日志和哈希。镜像复制已设为可执行的二进制，兼容
 BuildKit 与旧 Docker 构建器。
@@ -182,9 +186,12 @@ artifact 只上传脱敏后的账本、SDK spans、接口对账结果和失败�
 因此这里的 2 GiB datafile 与 4 GiB log 配置在启动预检时需要至少 10 GiB 可用空间；
 构建缓存和所有固定服务镜像也会消耗部署磁盘，磁盘不足仍使测试失败。
 
-本地完整运行示例（镜像 JSON 使用 workflow 中的固定配置）：
+从仓库根目录运行时，将 `MANIFEST` 指向与当前提交匹配、已核验的 `release-manifest.json`。
+以下环境变量也适用于浏览器和原生 Agent 验收。
 
 ```sh
+images=$(python scripts/ci/public_registry.py source-fixtures --manifest "$MANIFEST") || exit 1
+export AIVISION_E2E_PLATFORM_IMAGES_JSON="$images"
 python ai-vision/agent-plugins/tests/framework_e2e/docker_database.py \
   --backend seekdb --out artifacts/docker-database \
   --backend-tests . --python ai-vision/aivision-py-be/.venv/bin/python
@@ -256,9 +263,11 @@ manifest 必须包含这些逐 case 证明；缺少 v1 或完整性证明的旧 
 字段的原始包络；页面分别核对 Enhanced 内容与 Original Tree / JSON 及剪贴板，不能用页面或
 API 值改写源预期。Attributes 的零值与缺失断言先确认该节已展开且表格可见。
 当前源码的 SigNoz native read API 共用两个前端请求槽位，匹配规范部署的后端查询并发预算。
+会话详情先取得本次成员列表，再加载各轮输入输出，避免两项读取同时与后台摘要任务争用查询槽位。
 排队请求取消后不发送；已发送请求只取消调用方等待，HTTP / JSON 仍读完才释放槽位，避免
 客户端 abort 后后端查询仍占槽。认证与旧版 API 不排入此队列，HTTP 错误仍原样传出，调度层不新增重试。
-页面用例在显式 reload、导航和退出前等待自身 native 请求完成，再检查全部真实 HTTP 错误；
+页面用例在显式 reload、导航和退出前等待自身 native 请求完成。Trace 列表准备中
+（HTTP 503、业务码 3039）必须由页面对同一查询的成功回读确认，其他 HTTP 错误仍会使测试失败。
 这个隔离边界不宣称限制其他标签页或外部客户端的查询。
 runner 为源码 Vite 设置 `VITE_DEV_API_PRESERVE_HOST=1`，使 `/api`、`/openapi`、
 `/project/` 代理保留浏览器入口 Host；平台 Nginx 继续转发该 Host。这样 Django 收到的

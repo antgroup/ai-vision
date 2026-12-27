@@ -105,7 +105,11 @@ export interface DiagnoserDTO {
 }
 
 export interface JobDTO {
-  trace_run?: { check_name: string | null; started_at: string | null }
+  trace_run?: {
+    check_name: string | null
+    started_at: string | null
+    task_uuid?: string | null
+  }
   uuid: string
   space_uuid: string
   agent_uuid: string
@@ -251,6 +255,7 @@ export interface BadCaseResult {
 
 export interface BadCaseDetail {
   uuid: string
+  verdict: DiagnosisVerdict
   reviewStatus: ReviewStatus
   diagnoserUuid: string
   diagnoserName: string
@@ -268,13 +273,25 @@ export interface DiagnosisEvidence {
   hitMetrics: string[]
   metricLabels?: Record<string, string>
   perMetric?: Record<string, PerMetricEvidence>
+  verdictProbability: number | null
   renderedPrompt?: string
 }
+
+export type MetricAttribution =
+  | { status: "succeeded"; classification: string; reason: string }
+  | {
+      status:
+        | "invalid_input"
+        | "invalid_response"
+        | "judge_unavailable"
+        | "budget_exhausted"
+    }
 
 export interface PerMetricEvidence {
   verdict: DiagnosisVerdict
   reason?: string | null
   evidence: Record<string, unknown>
+  attribution?: MetricAttribution
 }
 
 export interface BusinessImpactData {
@@ -283,9 +300,15 @@ export interface BusinessImpactData {
 }
 
 export interface Diagnoser {
+  managementStatus?:
+    | import("./diagnoser/management").ManagementStatus
+    | "unknown"
+  categoryPath?: string[]
+  legacyCategoryLabelKey?: string
   uuid: string
   spaceUuid: string
   name: string
+  originalName?: string
   description: string
   type: DiagnoserType
   engine: DiagnoserEngine

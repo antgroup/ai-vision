@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react"
 
+import { getDatasourceConfig } from "@/agents/lib/observabilityV2Api"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
 import {
@@ -70,7 +71,6 @@ import { SpaceType } from "@/lib/schemas/space"
 import {
   deleteDataset,
   deleteJob,
-  listDiagnosers,
   listJobs,
   listTasks,
   toDiagnoser,
@@ -78,6 +78,7 @@ import {
   triggerJob,
   updateJob,
 } from "@/components/diagnose/diagnoseApi"
+import { diagnoserListQuery } from "@/components/diagnose/diagnoserListQuery"
 import {
   isUserSharedSpace,
   isPlatformManagedJob,
@@ -123,7 +124,23 @@ export function JobPage() {
   const { t } = useTranslation()
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
+  const agentProduct = currentAgent?.agent_product ?? ""
   const isPersonal = currentSpace?.type === SpaceType.Personal
+  const canRunInPersonalSpace =
+    isPersonal &&
+    !!agentUuid &&
+    currentSpace.permissions.includes("diagnosis.execute")
+  const datasourceQuery = useQuery({
+    queryKey: ["datasourceConfig", spaceId, agentProduct],
+    queryFn: () => getDatasourceConfig(spaceId, agentProduct),
+    enabled: canRunInPersonalSpace && !!spaceId && !!agentProduct,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  })
+  const showRunHint =
+    canRunInPersonalSpace &&
+    datasourceQuery.isSuccess &&
+    datasourceQuery.data.traceSources?.includes("signoz")
   const canCreateDiagnosisJob =
     currentSpace?.permissions.includes("diagnosis.job.manage") ?? false
   const canResolveCreatePermission = !!currentSpace
@@ -155,11 +172,9 @@ export function JobPage() {
     enabled: !!spaceId && !!agentUuid,
   })
 
-  const diagnosersQuery = useQuery({
-    queryKey: ["diagnosers", spaceId, agentUuid, refreshTick],
-    queryFn: () => listDiagnosers(spaceId, agentUuid),
-    enabled: !!spaceId && !!agentUuid,
-  })
+  const diagnosersQuery = useQuery(
+    diagnoserListQuery(spaceId, agentUuid, refreshTick)
+  )
 
   const membersQuery = useQuery({
     queryKey: ["space-members", spaceId],
@@ -344,11 +359,21 @@ export function JobPage() {
           />
         </div>
 
-        {hasPersonalSchedule && (
+        {(hasPersonalSchedule || showRunHint) && (
           <Alert>
             <Info />
-            <AlertDescription>
-              {t("diagnose.job.personalScheduleHint")}
+            <AlertDescription className="grid gap-1">
+              {hasPersonalSchedule && (
+                <span>{t("diagnose.job.personalScheduleHint")}</span>
+              )}
+              {showRunHint && (
+                <span>
+                  {t("diagnose.job.personalRunHint", {
+                    action: t("diagnose.quick.open"),
+                    run: t("diagnose.quick.run"),
+                  })}
+                </span>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -396,7 +421,7 @@ export function JobPage() {
             ) : (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="mt-4 inline-flex">
+                  <span className="mt-4 inline-flex" tabIndex={0}>
                     <Button size="sm" className="h-8 gap-1.5" disabled>
                       <Plus className="size-3.5" />
                       {t("diagnose.job.createCta")}
@@ -469,7 +494,7 @@ export function JobPage() {
                   ) : (
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="inline-flex">
+                        <span className="inline-flex" tabIndex={0}>
                           <Button size="sm" className="h-8 gap-1.5" disabled>
                             <Plus className="size-3.5" />
                             {t("diagnose.job.createCta")}
@@ -764,6 +789,7 @@ function JobTableRow({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["diagnose-jobs"] })
+      queryClient.invalidateQueries({ queryKey: ["settings"] })
       toast.info(
         job.status === "enabled"
           ? t("diagnose.job.disabledToast")
@@ -783,6 +809,7 @@ function JobTableRow({
       queryClient.invalidateQueries({
         queryKey: ["diagnose-tasks", spaceId, job.uuid],
       })
+      queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
     onError: (e: Error) => toast.error(e.message),
   })

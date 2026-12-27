@@ -121,7 +121,9 @@ test("source-provided costs remain visible from lists through Trace, model call 
   await page.addInitScript(() =>
     localStorage.setItem("modelPricing.displayCurrency", "CNY")
   )
-  const fixture = await mcpPage(page)
+  const fixture = await mcpPage(page, {
+    spacePermissions: ["model_pricing.read"],
+  })
   const observation = {
     id: "source-model",
     traceId: "source-zero",

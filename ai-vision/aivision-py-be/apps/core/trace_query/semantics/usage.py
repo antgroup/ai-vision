@@ -31,9 +31,12 @@ STANDARD = {
         "gen_ai.usage.cache_creation.input_tokens",
         "gen_ai.usage.cache_write.input_tokens",
         "gen_ai.usage.cache_creation_input_tokens",
+        "gen_ai.usage.cache_write_input_tokens",
     ),
     "reasoning": (
+        "gen_ai.usage.reasoning_tokens",
         "gen_ai.usage.reasoning.output_tokens",
+        "gen_ai.usage.reasoning_output_tokens",
         "gen_ai.usage.output_reasoning_tokens",
     ),
 }
@@ -883,21 +886,21 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
         )
         for item in unique.values()
     ]
-    result = {
-        field: (
-            sum(usage[field] for usage in usages)
-            if usages and all(usage[field] is not None for usage in usages)
-            else None
-        )
-        for field in FIELDS
-    }
+    result = {}
+    sources = {}
+    for field in FIELDS:
+        reported = [usage[field] for usage in usages if usage[field] is not None]
+        if not reported:
+            result[field] = None
+            continue
+        if len(reported) != len(usages):
+            result[field] = None
+            continue
+        result[field] = sum(reported)
+        sources[field] = "aggregate_unique_calls"
     result.update(
         inputIncludesCache=True if result["input"] is not None else None,
-        source={
-            field: "aggregate_unique_calls"
-            for field in FIELDS
-            if result[field] is not None
-        },
+        source=sources,
         raw={},
         observationCount=len(usages),
         unknownReason=None,

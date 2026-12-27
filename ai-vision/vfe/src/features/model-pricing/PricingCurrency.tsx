@@ -123,7 +123,8 @@ export function PricingCurrencyProvider({
 
 export function SpacePricingCurrencyProvider({ children }: { children: ReactNode }) {
   const { currentSpace } = useSpace()
-  return <PricingCurrencyProvider spaceId={currentSpace?.id}>{children}</PricingCurrencyProvider>
+  const spaceId = currentSpace?.permissions?.includes("model_pricing.read") ? currentSpace.id : undefined
+  return <PricingCurrencyProvider spaceId={spaceId}>{children}</PricingCurrencyProvider>
 }
 
 /** Standalone shared summaries remain usable without the application provider. */

@@ -17,6 +17,9 @@ export interface MemoryQueryParams {
 }
 
 export interface MemoryOverviewData {
+  operationCalls?: number
+  managementCalls?: number
+  otherCalls?: number
   errors?: number
   errorRate?: number | null
   reportedStatusCalls?: number

@@ -37,14 +37,14 @@ import {
 } from "./skillApi"
 import {
   conflictingSkillName,
+  resolveSkillCardDetail,
   resolveSkillDetailFields,
   resolveSkillReadEvidence,
   resolveSkillRelatedSpans,
-  resolveSkillSpanDetail,
   skillTraceHref,
   type SkillRelatedFile,
 } from "./skillDisplay"
-import type { SkillQueryParams } from "./types"
+import type { SkillHistoryPage, SkillQueryParams } from "./types"
 
 const LINK_CLASS =
   "rounded-[6px] text-xs leading-5 text-[var(--color-labs)] underline decoration-[var(--color-border-labs)] underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
@@ -108,7 +108,7 @@ export function SkillSpanCard({
   // because the page never navigated away.
   const [configOpen, setConfigOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const fields = resolveSkillSpanDetail(span, traceSpans)
+  const fields = resolveSkillCardDetail(span, traceSpans)
   const configQuery = useQuery({
     queryKey: ["labs", "skill", "configs", spaceId],
     queryFn: ({ signal }) => listSkillConfigs(spaceId, signal),
@@ -341,7 +341,6 @@ export function SkillSpanCard({
           )}
         </dl>
         {sharedContent ? (
-          // Reuse the shared span viewer and its access controls.
           children
         ) : (
           <dl className={cn("mt-2", ROW_GRID_CLASS, "gap-y-2")}>
@@ -614,7 +613,7 @@ function SkillVersionAndFiles({
           <h4 className="font-medium">{t("labs.skill.span.relatedFiles")}</h4>
           <ul className="space-y-1 py-1">
             {files.map((file) => (
-              <li key={file.span.span_id}>
+              <li key={`${file.span.span_id}:${file.path}`}>
                 {onSelectSpan && !file.current ? (
                   <button
                     type="button"
@@ -696,13 +695,13 @@ function SkillVersionAndFilesWithHistory({
   const [pagination, setPagination] = useState({ scope, page: 1 })
   const page = pagination.scope === scope ? pagination.page : 1
   if (pagination.scope !== scope) setPagination({ scope, page })
-  const query = useQuery({
+  const query = useQuery<SkillHistoryPage>({
     queryKey: [...scopeKey, page],
     placeholderData: (previous, previousQuery) =>
       previousQuery && hashKey(previousQuery.queryKey.slice(0, -1)) === scope
         ? previous
         : undefined,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listSkillCallHistory(
         scanParams,
         name,
@@ -713,7 +712,8 @@ function SkillVersionAndFilesWithHistory({
           provenance: "all",
           sort: "recent",
         },
-        true
+        true,
+        signal
       ),
     enabled: open && Boolean(spaceId && scanParams.agentProduct),
   })

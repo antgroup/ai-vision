@@ -14,12 +14,18 @@ import { SpanTimelineMinimap } from "./SpanTimelineMinimap"
 import { computeTicks, useTimelineZoom } from "./useTimelineZoom"
 import { cn } from "@/lib/utils"
 import { getNativeSpanScene, type NativeSpanSearchMatch } from "./spanSearch"
-import { ErrorBadge, ModelBadge, TraceBadge } from "./shared/TraceBadge"
+import {
+  ErrorBadge,
+  ModelBadge,
+  SpanContentLimitBadge,
+  TraceBadge,
+} from "./shared/TraceBadge"
 import { isErrorSpan, resolveMcpSpanInfo } from "@/labs/mcp/mcpDisplay"
 import { resolveDecisionSpanInfo } from "@/components/labs/decision/decisionDisplay"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
-import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import { resolveSpanSkill } from "@/labs/skill/skillDisplay"
+import { getToolSpanTitleFallback } from "./toolSpanPresentation"
 
 const BAR_HEIGHT = 24
 const ROW_GAP = 2
@@ -379,7 +385,7 @@ export function SpanTimeline({
               !!span?.attributes &&
               (resolveDecisionSpanInfo(span.attributes) ||
                 resolveMcpSpanInfo(span.attributes) ||
-                resolveSkillSpanInfo(span.attributes))
+                resolveSpanSkill(span))
             const powerContext =
               span && !hasSpecializedTitle
                 ? resolvePowerContextSpan(span)
@@ -388,13 +394,17 @@ export function SpanTimeline({
               !hasSpecializedTitle && !powerContext
                 ? presentation.labelKey
                 : null
+            const toolFallback =
+              span && !hasSpecializedTitle && !powerContext && !modelLabelKey
+                ? getToolSpanTitleFallback(span)
+                : null
             const displayName = powerContext
               ? t(powerContext.labelKey)
               : modelLabelKey
                 ? t(modelLabelKey)
-                : rawName
+                : toolFallback?.displayName || rawName
             const originalName =
-              (powerContext || modelLabelKey) && span?.name
+              (powerContext || modelLabelKey || toolFallback) && span?.name
                 ? t("modelSpan.originalName", { name: span.name })
                 : undefined
             const startMs = span?.start_time_unix_nano
@@ -564,6 +574,9 @@ export function SpanTimeline({
                     </TraceBadge>
                   )}
                   {isError && <ErrorBadge />}
+                  {span?.contentUnavailableReason === "span_payload_limit" && (
+                    <SpanContentLimitBadge />
+                  )}
                   {matchingSpanIds !== undefined &&
                     !matchingSpanIds.has(spanId) && (
                       <span className="shrink-0 text-[10px] text-muted-foreground">

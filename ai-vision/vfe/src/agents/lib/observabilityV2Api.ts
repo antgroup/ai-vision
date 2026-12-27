@@ -94,7 +94,13 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
       try {
         const body = JSON.parse(trimmed)
         if (body.message) {
-          throw new Error(body.message)
+          const error = new Error(body.message) as Error & {
+            code?: unknown
+            status?: number
+          }
+          if (body.code !== undefined) error.code = body.code
+          error.status = response.status
+          throw error
         }
       } catch (e) {
         if (e instanceof Error && !e.message.startsWith("Unexpected")) throw e
@@ -160,7 +166,12 @@ export interface V2AgentType {
 export interface V2SpaceAgentsResponse {
   agents: V2Agent[]
   agent_types: V2AgentType[]
-  disabled_agents?: { uuid: string; agent_product: string }[]
+  disabled_agents?: {
+    uuid: string
+    agent_product: string
+    name?: string
+    custom_name?: string | null
+  }[]
 }
 
 export async function getSpaceAgents(

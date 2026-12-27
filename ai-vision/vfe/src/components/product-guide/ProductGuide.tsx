@@ -391,8 +391,6 @@ function GuideSession({
         "data-guide-trace",
         "data-guide-content-mode",
         "data-guide-diagnosis-source",
-        "data-guide-mcp-spans",
-        "data-process-focused",
         "data-state",
       ],
     })
@@ -443,18 +441,6 @@ function GuideSession({
   const ruleSucceeded =
     ruleSelected && diagnosis?.dataset.guideState === "succeeded"
   const targetDetail = !demo || detail?.dataset.guideTrace === demo.traceId
-  const processCall =
-    active && demo && targetDetail
-      ? visible(
-          '[data-trace-panel="process"] [data-process-focused="true"] button[data-process-source]'
-        )
-      : null
-  const mcpProcessCall = processCall
-    ?.closest<HTMLElement>("[data-guide-mcp-spans]")
-    ?.dataset.guideMcpSpans?.split(" ")
-    .includes(processCall.dataset.processSource ?? "")
-    ? processCall
-    : null
   const demoInRawMode = !!demo && detail?.dataset.guideContentMode === "raw"
   const demoEvidence =
     demo?.evidenceSpanId &&
@@ -696,11 +682,6 @@ function GuideSession({
     message = "enhancedMode"
     target = visible('[data-product-guide="trace-mode-enhanced"]')
   }
-  if (step === "enhanced" && !demoInRawMode && mcpProcessCall) {
-    message = "mcpProcess"
-    target = mcpProcessCall
-    action = "viewMcpCall"
-  }
   if (
     ["enhanced", "enhancedCall", "call", "inspect", "check"].includes(step) &&
     !detail
@@ -878,7 +859,6 @@ function GuideSession({
       navigate(guideRoute("/access", location.search))
     }
     if (action === "check") move("check")
-    if (action === "viewMcpCall") mcpProcessCall?.click()
     if (action === "importConfig") move("mcpConfig")
     if (action === "backToCall") {
       visible('[data-product-guide="mcp-config-close"]')?.click()

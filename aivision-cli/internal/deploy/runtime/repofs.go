@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -103,6 +104,9 @@ func (f *repoFS) renameVerifiedCheckout(repo ManagedRepo, tombstone string) erro
 	if _, err := f.root.Lstat(newRel); err == nil {
 		return fmt.Errorf("removal path %s already exists", tombstone)
 	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := state.ProtectDriverLocksFromPurge(info); err != nil {
 		return err
 	}
 	return f.root.Rename(oldRel, newRel)
@@ -324,6 +328,9 @@ func (f *repoFS) removeVerifiedTombstone(tombstone string, repo ManagedRepo) err
 	}
 	if !matches {
 		return fmt.Errorf("pending directory %s no longer matches its recorded identity", tombstone)
+	}
+	if err := state.ProtectDriverLocksFromPurge(info); err != nil {
+		return err
 	}
 	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {

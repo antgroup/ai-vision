@@ -18,6 +18,7 @@ class LlmCustomExecutor(LlmMetricExecutor):
             variables = _extract_var_names(str(self.spec.get("prompt") or "")) | set(
                 self.spec.get("required_vars", [])
             )
+            variables |= _extract_var_names(self.spec.get("system_prompt") or "")
             raw_roots = {"spans", "trace_id", "runtime_type", "source_type", "source_meta", "*"}
             if get_dedicated_projector(trace.runtime_type) and any(
                 name.split(".")[0].split("[")[0] not in raw_roots for name in variables

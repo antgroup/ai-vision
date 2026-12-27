@@ -59,6 +59,7 @@ import type {
   NativeIOItem,
 } from "./types"
 import { TRACE_LIST_FIELDS } from "./types"
+import { getSessionTurnTokens } from "./traceUsage"
 import { reportedTotal } from "./usage"
 import {
   sessionContent,
@@ -69,8 +70,18 @@ import {
 import { SessionStructuredContent } from "./SessionStructuredContent"
 import { SessionIOSources } from "./SessionIOSources"
 import { sessionMessagePreview } from "./sessionMessages"
-import { formatNanoTimestamp, nanoDurationMs, formatDurationMs } from "./format"
+import {
+  chronological,
+  formatNanoTimestamp,
+  nanoDurationMs,
+  formatDurationMs,
+} from "./format"
 import { parseNanoToMs } from "@/agents/traces/sofaTraceTime"
+import {
+  TraceAssistant,
+  TraceAssistantButton,
+  TraceListWorkspace,
+} from "@/components/traces/assistant/TraceAssistant"
 import { ShareDialog } from "@/components/traces/ShareDialog"
 import {
   buildNativeTraceExport,
@@ -367,8 +378,10 @@ export interface NativeSessionDetailPanelProps {
   onNavigateToTrace?: (
     traceId: string,
     startMs?: number,
-    endMs?: number | null
+    endMs?: number | null,
+    spanId?: string
   ) => void
+  hideSourceLinks?: boolean
   showHeaderActions?: boolean
   sessionData?:
     | (NativeSessionDetailResponse & {
@@ -376,6 +389,18 @@ export interface NativeSessionDetailPanelProps {
         io?: NativeIOItem[]
       })
     | null
+}
+
+function openSessionTrace(
+  trace: NativeTraceListItem,
+  navigate: NativeSessionDetailPanelProps["onNavigateToTrace"]
+) {
+  if (!trace.trace_id) return
+  navigate?.(
+    trace.trace_id,
+    parseNanoToMs(trace.start_time_unix_nano) ?? undefined,
+    parseNanoToMs(trace.end_time_unix_nano)
+  )
 }
 
 /* ------------------------------------------------------------------ */
@@ -399,6 +424,7 @@ export function NativeSessionDetailPanel({
   onToggleFullscreen,
   onClose,
   onNavigateToTrace,
+  hideSourceLinks = false,
   showHeaderActions = true,
   sessionData: externalSessionData,
 }: NativeSessionDetailPanelProps) {
@@ -411,6 +437,7 @@ export function NativeSessionDetailPanel({
   const [allCollapsed, setAllCollapsed] = useState(false)
   const [collapseSignal, setCollapseSignal] = useState(0)
   const [shareOpen, setShareOpen] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const [isDownloading, setIsDownloading] = useState(false)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
 
@@ -525,6 +552,7 @@ export function NativeSessionDetailPanel({
   // Step 2: Fetch traces for those IDs
   const {
     data: tracesResp,
+    dataUpdatedAt: tracesUpdatedAt,
     isLoading: tracesLoading,
     isFetching: tracesFetching,
     error: tracesError,
@@ -566,21 +594,18 @@ export function NativeSessionDetailPanel({
   })
 
   const rawTraces = useMemo(() => {
-    if (externalSessionData?.traces) {
-      return [...externalSessionData.traces].sort((a, b) => {
-        const aTime = parseNanoToMs(a.start_time_unix_nano) ?? 0
-        const bTime = parseNanoToMs(b.start_time_unix_nano) ?? 0
-        return aTime - bTime
-      })
-    }
-    if (!session || tracesFetching || tracesError) return []
+    if (
+      !externalSessionData?.traces &&
+      (!session || tracesFetching || tracesError)
+    )
+      return []
     const items =
-      tracesResp && tracesResp.code === 0 ? (tracesResp.data?.data ?? []) : []
-    return [...items].sort((a, b) => {
-      const aTime = parseNanoToMs(a.start_time_unix_nano) ?? 0
-      const bTime = parseNanoToMs(b.start_time_unix_nano) ?? 0
-      return aTime - bTime
-    })
+      externalSessionData?.traces ??
+      (tracesResp?.code === 0 ? tracesResp.data?.data : undefined) ??
+      []
+    return chronological(items, (item) => item.start_time_unix_nano).map(
+      ({ item }) => item
+    )
   }, [tracesResp, tracesFetching, tracesError, session, externalSessionData])
 
   // Async IO hydration
@@ -618,7 +643,13 @@ export function NativeSessionDetailPanel({
           signal
         )
       ),
-    enabled: !externalSessionData?.io && !!sessionId && traceIds.length > 0,
+    // Member lookup and IO share query capacity with summary preparation.
+    // Wait for the current list before fetching bodies for its turns.
+    enabled:
+      !externalSessionData?.io &&
+      !!sessionId &&
+      traceIds.length > 0 &&
+      rawTraces.length > 0,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
@@ -839,16 +870,54 @@ export function NativeSessionDetailPanel({
   const displayTraces = filteredIndices
     ? filteredIndices.map((i) => ({ trace: traces[i], originalIndex: i }))
     : traces.map((trace, i) => ({ trace, originalIndex: i }))
+  // Search only filters the cards. Preserve the original turn numbers for citations.
+  const canAsk =
+    showHeaderActions &&
+    !externalSessionData &&
+    !!onNavigateToTrace &&
+    session.sessionId === sessionId &&
+    rawTraces.length > 0 &&
+    rawTraces.every((row) => !row.session_id || row.session_id === sessionId)
 
   return (
-    <div
-      className="flex h-full flex-col"
+    <TraceListWorkspace
+      assistant={
+        canAsk &&
+        assistantOpen && (
+          <TraceAssistant
+            key={JSON.stringify([
+              spaceId,
+              sessionId,
+              sourceSystem,
+              agentProduct,
+              agentUuid,
+            ])}
+            snapshotKey={JSON.stringify([detailTimeRange, tracesUpdatedAt])}
+            session
+            source="nativeTraces"
+            demoCost={demoCost}
+            costEvidence={{
+              coverage: usage?.costCoverage ?? usage?.usage?.costCoverage,
+              total: usage?.usage?.cost?.total,
+            }}
+            items={rawTraces}
+            spaceId={spaceId}
+            onClose={() => setAssistantOpen(false)}
+            onInspect={(id) => {
+              const trace = rawTraces.find((row) => row.trace_id === id)
+              if (trace) openSessionTrace(trace, onNavigateToTrace)
+            }}
+          />
+        )
+      }
+      onDismiss={() => setAssistantOpen(false)}
+      className="flex h-full min-w-0 flex-col"
       data-testid="native-session-detail"
       data-session-id={session.sessionId}
     >
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border px-6 py-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-4">
+        <div className="flex min-w-0 flex-1 basis-32 items-center gap-3">
           <MessageSquare className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -862,7 +931,13 @@ export function NativeSessionDetailPanel({
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {canAsk && (
+            <TraceAssistantButton
+              open={assistantOpen}
+              onClick={() => setAssistantOpen((open) => !open)}
+            />
+          )}
           {showHeaderActions && (
             <>
               {demoCost && <DemoExamplesButton />}
@@ -1130,6 +1205,7 @@ export function NativeSessionDetailPanel({
                     : undefined)
                 }
                 onNavigateToTrace={onNavigateToTrace}
+                hideSourceLinks={hideSourceLinks}
                 forceCollapsed={allCollapsed}
                 collapseSignal={collapseSignal}
               />
@@ -1137,7 +1213,7 @@ export function NativeSessionDetailPanel({
           </div>
         )}
       </div>
-    </div>
+    </TraceListWorkspace>
   )
 }
 
@@ -1153,6 +1229,7 @@ function NativeSessionTurnCard({
   matched,
   searchQuery,
   onNavigateToTrace,
+  hideSourceLinks,
   forceCollapsed,
   collapseSignal,
 }: {
@@ -1163,6 +1240,7 @@ function NativeSessionTurnCard({
   matched?: boolean
   searchQuery?: string
   onNavigateToTrace?: NativeSessionDetailPanelProps["onNavigateToTrace"]
+  hideSourceLinks: boolean
   forceCollapsed: boolean
   collapseSignal: number
 }) {
@@ -1183,10 +1261,7 @@ function NativeSessionTurnCard({
     | undefined
   const inputContent = sessionFieldContent(trace.io, "input", inputRaw)
   const outputContent = sessionFieldContent(trace.io, "output", outputRaw)
-  const reported =
-    trace.total_tokens ?? trace["attributes.gen_ai.usage.total_tokens"]
-  const tokens =
-    typeof reported === "number" && Number.isFinite(reported) ? reported : null
+  const tokens = getSessionTurnTokens(trace)
   const durationMs = nanoDurationMs(
     trace.start_time_unix_nano,
     trace.end_time_unix_nano
@@ -1204,13 +1279,7 @@ function NativeSessionTurnCard({
 
   const handleViewTrace = (event: React.MouseEvent) => {
     event.stopPropagation()
-    if (onNavigateToTrace && trace.trace_id) {
-      onNavigateToTrace(
-        trace.trace_id,
-        parseNanoToMs(trace.start_time_unix_nano) ?? undefined,
-        parseNanoToMs(trace.end_time_unix_nano)
-      )
-    }
+    openSessionTrace(trace, onNavigateToTrace)
   }
 
   return (
@@ -1357,6 +1426,17 @@ function NativeSessionTurnCard({
           <SessionIOSources
             inputSource={trace.io?.inputSource}
             outputSource={trace.io?.outputSource}
+            onNavigate={
+              hideSourceLinks || !onNavigateToTrace
+                ? undefined
+                : (source) =>
+                    onNavigateToTrace(
+                      source.traceId,
+                      parseNanoToMs(trace.start_time_unix_nano) ?? undefined,
+                      parseNanoToMs(trace.end_time_unix_nano),
+                      source.spanId
+                    )
+            }
           />
         </>
       )}

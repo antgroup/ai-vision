@@ -52,11 +52,43 @@ export function ModelBadge({
   )
 }
 
+export function ToolBadge({
+  tool,
+  title,
+  className,
+  children = tool,
+  ...props
+}: TraceBadgeProps & { tool: string }) {
+  const { t } = useTranslation()
+  return (
+    <TraceBadge
+      title={title ?? `${t("traceLabels.tool")}: ${tool}`}
+      className={cn("font-mono", className)}
+      {...props}
+    >
+      {children}
+    </TraceBadge>
+  )
+}
+
 export function ErrorBadge() {
   const { t } = useTranslation()
   return (
     <TraceBadge tone="error" className="shrink-0">
       {t("traceLabels.error")}
+    </TraceBadge>
+  )
+}
+
+export function SpanContentLimitBadge() {
+  const { t } = useTranslation()
+  return (
+    <TraceBadge
+      tone="warning"
+      className="shrink-0"
+      title={t("traceLabels.spanTooLarge")}
+    >
+      {t("traceLabels.spanContentLimit")}
     </TraceBadge>
   )
 }

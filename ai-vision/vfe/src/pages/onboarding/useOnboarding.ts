@@ -19,12 +19,15 @@ import { useSpace } from "@/contexts/SpaceContext"
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { fetchNativeTraceDetail } from "@/components/traces-otel/api"
 import { useFirstTraceQuery } from "@/agents/shared/hooks/useFirstTraceQuery"
+import { computeTraceSpansTimeWindow } from "@/agents/traces/sofaTraceTime"
 
 import {
   buildTraceVerificationReport,
   expectedSpanCount,
   type TraceVerificationReport,
 } from "./traceVerificationReport"
+import { agentOnboardingMetadata } from "./pilotSetup"
+import type { PilotClient } from "./pilotClients"
 
 const SPACE_KEY_QUERY_KEY = "space-keys"
 
@@ -85,6 +88,43 @@ type UseOnboardingDetectionOptions = {
   product: string
   queryKeyPrefix: string
   projectUuid: string | null
+}
+
+export function usePilotSupport(enabled = true) {
+  return useQuery({
+    queryKey: ["pilot-support"],
+    queryFn: async ({ signal }): Promise<PilotClient[]> => {
+      const response = await fetch("/api/v1/pilot-support", { signal })
+      if (!response.ok) throw new Error(response.statusText)
+      const { data } = await response.json()
+      if (!Array.isArray(data?.rows))
+        throw new Error("Invalid Pilot support matrix")
+      return data.rows
+    },
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 6 * 3600_000,
+  })
+}
+
+export function useOnboardingPublicUrl() {
+  return useQuery({
+    queryKey: ["onboarding-public-url"],
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/public/onboarding/catalog.json", {
+        credentials: "omit",
+        signal,
+      })
+      if (!response.ok) throw new Error("Onboarding catalog unavailable")
+      const catalog: { code: number; data?: { cdn_base?: string } } =
+        await response.json()
+      if (catalog.code !== 0 || !catalog.data?.cdn_base)
+        throw new Error("Onboarding catalog has no deployment URL")
+      return catalog.data.cdn_base
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
 }
 
 export function useOnboardingCopy() {
@@ -206,7 +246,8 @@ export function useOnboardingCredentials({
 export function useProjectOnboardingCredential(
   projectUuid: string | null,
   oneTimeKeyName?: string,
-  isPendingProject = false
+  isPendingProject = false,
+  connectionDetails = false
 ) {
   const { currentSpace } = useSpace()
   const spaceId = currentSpace?.id ?? ""
@@ -215,8 +256,14 @@ export function useProjectOnboardingCredential(
   )
   const queryClient = useQueryClient()
   const scope = useMemo(
-    () => ({ spaceId, projectUuid, canReveal, oneTimeKeyName }),
-    [spaceId, projectUuid, canReveal, oneTimeKeyName]
+    () => ({
+      spaceId,
+      projectUuid,
+      canReveal,
+      oneTimeKeyName,
+      connectionDetails,
+    }),
+    [spaceId, projectUuid, canReveal, oneTimeKeyName, connectionDetails]
   )
   const activeScope = useRef<{
     scope: typeof scope
@@ -257,12 +304,13 @@ export function useProjectOnboardingCredential(
         const response = throwOnApiError(
           await api.post<{ code: number; data?: { key: string } }>(
             `/spaces/${target.spaceId}/agents/${target.projectUuid}/onboarding-credential`,
-            {}
+            target.connectionDetails ? { connection_details: true } : {}
           )
         )
         rawKey = response.data?.key
       } catch (error) {
         if (
+          target.connectionDetails ||
           !target.oneTimeKeyName ||
           !(error instanceof ApiBusinessError) ||
           error.statusCode !== 503 ||
@@ -361,7 +409,10 @@ export function useOnboardingProjects({
         {
           agent_product: product,
           name: applicationName.trim(),
-          ...(metadata ? { metadata } : {}),
+          metadata: {
+            ...(metadata ?? {}),
+            ...agentOnboardingMetadata("native"),
+          },
         }
       )
       return throwOnApiError(response)
@@ -458,12 +509,14 @@ export function useOnboardingTraceVerification({
   frameworkUpdate,
   verificationFramework = frameworkUpdate,
   onFrameworkSaved,
+  markProjectConnected = true,
 }: {
   product: string
   projectUuid: string | null
   frameworkUpdate?: string | null
   verificationFramework?: string | null
   onFrameworkSaved?: (framework: string | null) => void
+  markProjectConnected?: boolean
 }) {
   const { currentSpace } = useSpace()
   const { refreshAgents } = useAgent()
@@ -474,6 +527,7 @@ export function useOnboardingTraceVerification({
     key: string
     status: "pending" | "verified" | "error"
     report?: TraceVerificationReport
+    traceWindow?: { from: string; to: string } | null
     markError?: boolean
   } | null>(null)
   const spaceId = currentSpace?.id ?? ""
@@ -580,11 +634,16 @@ export function useOnboardingTraceVerification({
         response.data,
         expectedSpanCount(expectedCount)
       )
+      const traceWindow = computeTraceSpansTimeWindow(response.data.spans)
       if (
         outlineRead &&
         (response.data.view === "preview" || report.readState !== "complete")
       ) {
         throw new Error("Trace outline is incomplete in the selected project")
+      }
+      if (!markProjectConnected) {
+        setAttempt({ key, status: "verified", report })
+        return
       }
       try {
         await markConnected({
@@ -594,10 +653,17 @@ export function useOnboardingTraceVerification({
         })
       } catch {
         if (stillCurrent())
-          setAttempt({ key, status: "verified", report, markError: true })
+          setAttempt({
+            key,
+            status: "verified",
+            report,
+            traceWindow,
+            markError: true,
+          })
         return
       }
-      if (stillCurrent()) setAttempt({ key, status: "verified", report })
+      if (stillCurrent())
+        setAttempt({ key, status: "verified", report, traceWindow })
       if (frameworkUpdate !== undefined) onFrameworkSaved?.(frameworkUpdate)
       void refreshAgents({ silent: true })
     } catch {
@@ -613,6 +679,10 @@ export function useOnboardingTraceVerification({
       expectedCount.trim() && expectedSpanCount(expectedCount) === null
     ),
     report: attempt?.key === key ? (attempt.report ?? null) : null,
+    traceWindow:
+      attempt?.key === key && attempt.status === "verified"
+        ? (attempt.traceWindow ?? null)
+        : null,
     markError: attempt?.key === key && attempt.markError === true,
     valid,
     verify,

@@ -11,6 +11,7 @@ judge(prompt) → {metrics: [{name, verdict, reason, evidence?}]}：
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from typing import Any
@@ -116,26 +117,32 @@ def _probe_response_error(
     return ModelConnectionTestError.UNAVAILABLE
 
 
-def _extract_json(text: str) -> dict[str, Any] | None:
-    """从模型输出提取包含 metrics 的完整 JSON 对象。
+def _extract_json(
+    text: str, *, list_key: str = "metrics"
+) -> tuple[dict[str, Any], int | None] | None:
+    """Return the selected object and its character offset in the original message.
 
-    不用正则截取 ``{...}``，否则带 evidence 等嵌套对象的合法 JSON 会被截断。
+    A removed thinking block inside the object makes its token offsets unreliable.
     """
-    cleaned = _THINK_RE.sub("", text).strip()
+    cleaned = _THINK_RE.sub("", text)
     decoder = json.JSONDecoder()
-    objects: list[dict[str, Any]] = []
     for index, char in enumerate(cleaned):
         if char != "{":
             continue
         try:
-            value, _ = decoder.raw_decode(cleaned[index:])
+            value, end = decoder.raw_decode(cleaned, index)
         except (json.JSONDecodeError, ValueError, UnicodeError, RecursionError):
             continue
-        if isinstance(value, dict):
-            objects.append(value)
-    for value in objects:
-        if isinstance(value.get("metrics"), list):
-            return value
+        if isinstance(value, dict) and isinstance(value.get(list_key), list):
+            if cleaned != text:
+                for block in _THINK_RE.finditer(text):
+                    if block.start() >= end:
+                        break
+                    if block.start() > index:
+                        return value, None
+                    index += len(block[0])
+                    end += len(block[0])
+            return value, index
     return None
 
 
@@ -245,6 +252,7 @@ def _safe_error_suffix(metadata: dict[str, str]) -> str:
 def _build_messages(
     prompt: str,
     image_urls: list[str] | None = None,
+    system_prompt: str | None = None,
 ) -> list[dict[str, Any]]:
     """诊断 prompt（已渲染变量）+ 输出格式约束 → chat messages。
 
@@ -263,7 +271,7 @@ def _build_messages(
         "metrics 必须恰好包含任务中声明的全部 metric key，每个 key 只能出现一次。"
     )
     system_content = (
-        f"{_SYSTEM_PROMPT}\n\n"
+        f"{system_prompt or _SYSTEM_PROMPT}\n\n"
         "## 输出协议（必须严格遵守）\n"
         f"{fmt}\n"
         "不得输出 Markdown、代码块、分析过程、JSON 外文本或其他字段。"
@@ -281,6 +289,81 @@ def _build_messages(
         {"role": "system", "content": system_content},
         {"role": "user", "content": user_content},
     ]
+
+
+def _skip_space(text: str, index: int) -> int:
+    while index < len(text) and text[index] in " \t\r\n":
+        index += 1
+    return index
+
+
+def _member_start(text: str, start: int, field: str) -> int:
+    """Locate one direct member of an already parsed object, including escaped keys."""
+    decoder = json.JSONDecoder()
+    found = None
+    index = _skip_space(text, start + 1)
+    while text[index] != "}":
+        key, index = decoder.raw_decode(text, index)
+        colon = _skip_space(text, index)
+        index = _skip_space(text, colon + 1)
+        if key == field:
+            if found is not None:
+                raise ValueError("ambiguous JSON member")
+            found = index
+        _, index = decoder.raw_decode(text, index)
+        index = _skip_space(text, index)
+        if text[index] == ",":
+            index = _skip_space(text, index + 1)
+    if found is None:
+        raise ValueError("missing JSON member")
+    return found
+
+
+def _verdict_probability(choice: dict, root: int, verdict: str) -> float | None:
+    """Only attribute a complete, unambiguous verdict token to the observed label."""
+    try:
+        text = choice["message"]["content"]
+        if not isinstance(text, str):
+            return None
+        metrics = _member_start(text, root, "metrics")
+        metric = _skip_space(text, metrics + 1)
+        label = _member_start(text, metric, "verdict")
+        if not text.startswith(f'"{verdict}"', label):
+            return None
+        content = text.encode("utf-8")
+        start = len(text[: label + 1].encode("utf-8"))
+        end = start + len(verdict)
+        offset = 0
+        for item in choice["logprobs"]["content"]:
+            raw = item["bytes"]
+            if not isinstance(raw, list) or len(raw) > len(content) - offset:
+                return None
+            token = bytes(raw)
+            if not token or content[offset : offset + len(token)] != token:
+                return None
+            if offset == start and offset + len(token) == end:
+                probability = item["logprob"]
+                if (
+                    type(probability) in (int, float)
+                    and math.isfinite(probability)
+                    and -9999 < probability <= 0
+                ):
+                    return math.exp(probability)
+                return None
+            offset += len(token)
+            if offset > start:
+                return None
+    except (
+        AttributeError,
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+    ):
+        pass
+    return None
 
 
 class LLMJudge:
@@ -334,15 +417,31 @@ class LLMJudge:
         *,
         image_urls: list[str] | None = None,
         attempts: AttemptHooks | None = None,
+        system_prompt: str | None = None,
+        attribution: bool = False,
+        logprobs: bool | None = None,
     ) -> dict[str, Any]:
         """评判一条。耗尽重试仍失败 → JudgeUnavailable。"""
-        messages = _build_messages(prompt, image_urls)
+        if attribution:
+            messages = [
+                {
+                    "role": "system",
+                    "content": system_prompt
+                    if system_prompt and system_prompt.strip()
+                    else "Classify the supplied diagnostic findings.",
+                },
+                {"role": "user", "content": prompt},
+            ]
+        else:
+            messages = _build_messages(prompt, image_urls, system_prompt)
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "temperature": self.temperature,
         }
         payload.update(self._generation_options)
+        if logprobs is not None and not attribution:
+            payload["logprobs"] = logprobs
         if self._anthropic_compatible:
             # Current Claude models reject temperature=0; the compatibility API
             # ignores reasoning_effort and uses its own thinking defaults.
@@ -362,7 +461,10 @@ class LLMJudge:
         upstream_error: dict[str, str] = {}
         count = 0
         observations = []
-        for attempt in range(min(self.max_retries + 1, 3) if attempts else self.max_retries + 1):
+        retry_count = (
+            0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
+        )
+        for attempt in range(retry_count + 1):
             ticket = None
             if attempts is not None:
                 try:
@@ -425,7 +527,11 @@ class LLMJudge:
                     last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
                     stop_retry = resp.status_code < 500 and resp.status_code != 429
                 else:
-                    parsed = self._parse_response(resp)
+                    parsed = (
+                        self._parse_attribution(resp)
+                        if attribution
+                        else self._parse_response(resp, logprobs=logprobs)
+                    )
                     failure_kind = "unparseable_response" if parsed is None else ""
                     last_err = (
                         f"unparseable response: {_unparseable_detail(resp)}"
@@ -448,7 +554,7 @@ class LLMJudge:
                 return parsed
             if stop_retry:
                 break
-            if attempt < self.max_retries:
+            if attempt < retry_count:
                 time.sleep(self.backoff_sec * (attempt + 1))
         log_fields: dict[str, Any] = {
             "err": last_err,
@@ -537,9 +643,23 @@ class LLMJudge:
             code=failure,
         )
 
-    def _parse_response(self, resp: httpx.Response) -> dict[str, Any] | None:
+    def _parse_attribution(self, resp: httpx.Response) -> dict | None:
         try:
-            message = resp.json()["choices"][0]["message"]
+            content = _content_as_text(resp.json()["choices"][0]["message"]["content"])
+        except (IndexError, KeyError, TypeError, ValueError, RecursionError):
+            return None
+        selected = _extract_json(content or "", list_key="classifications")
+        if selected is None:
+            return None
+        data, _ = selected
+        return {"classifications": data["classifications"]}
+
+    def _parse_response(
+        self, resp: httpx.Response, *, logprobs: bool | None = None
+    ) -> dict[str, Any] | None:
+        try:
+            choice = resp.json()["choices"][0]
+            message = choice["message"]
         except (
             KeyError,
             IndexError,
@@ -555,9 +675,10 @@ class LLMJudge:
         content = _content_as_text(message.get("content"))
         if content is None:
             return None
-        data = _extract_json(content)
-        if data is None:
+        selected = _extract_json(content)
+        if selected is None:
             return None
+        data, root = selected
         raw_metrics = data.get("metrics")
         if not isinstance(raw_metrics, list) or not raw_metrics:
             return None
@@ -585,7 +706,12 @@ class LLMJudge:
                     "evidence": evidence,
                 }
             )
-        return {"metrics": metrics}
+        result: dict[str, Any] = {"metrics": metrics}
+        if logprobs and len(metrics) == 1 and root is not None:
+            value = _verdict_probability(choice, root, metrics[0]["verdict"])
+            if value is not None:
+                result["label_probability"] = {"source": "llm", "value": value}
+        return result
 
     def close(self) -> None:
         self._client.close()

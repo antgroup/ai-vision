@@ -211,10 +211,11 @@ class V2SpaceAgentsViewTests(TestCase):
         self.assertEqual(body["code"], 3001)
 
     def test_disabled_agents_excluded(self):
-        create_test_agent(
+        disabled_agent = create_test_agent(
             space=self.space,
             agent_product="ANT_CLAUDE_CODE",
             name="disabled-agent",
+            custom_name="Archived Agent",
             status=0,
         )
         self.client.force_authenticate(user=self.user)
@@ -224,6 +225,17 @@ class V2SpaceAgentsViewTests(TestCase):
         names = [a["name"] for a in data["agents"]]
         self.assertNotIn("disabled-agent", names)
         self.assertEqual(len(data["agents"]), 2)
+        self.assertEqual(
+            data["disabled_agents"],
+            [
+                {
+                    "uuid": disabled_agent.uuid,
+                    "agent_product": disabled_agent.agent_product,
+                    "name": disabled_agent.name,
+                    "custom_name": disabled_agent.custom_name,
+                }
+            ],
+        )
 
     def test_pending_agents_are_returned_by_agent_lists(self):
         create_test_agent(

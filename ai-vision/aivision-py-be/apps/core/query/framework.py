@@ -248,6 +248,7 @@ def query_framework(context, prepared, agent_product):
                 "cost_ms": observation["latency"] * 1000 if observation["latency"] is not None else None,
                 "model": observation["model"], "input_tokens": usage["input"],
                 "output_tokens": usage["output"], "cache_read_tokens": usage["cacheReadInput"],
+                "cache_creation_tokens": usage.get("cacheWriteInput"),
                 "total_tokens": usage["total"], "input": observation["input"], "output": observation["output"],
                 "status_code": observation["otelStatus"].get("code"),
                 **({'content_mode': 'preview', 'input_truncated': observation['input_truncated'],
@@ -258,5 +259,5 @@ def query_framework(context, prepared, agent_product):
                 for (at, kind), count in sorted(counts.items())]
     fields = rows[0].keys() if rows else []
     return {"columns": [{"key": key, "type": "number" if key in {
-        "cost_ms", "input_tokens", "output_tokens", "cache_read_tokens", "total_tokens", "count",
+        "cost_ms", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "total_tokens", "count",
     } else "string"} for key in fields], "rows": rows}

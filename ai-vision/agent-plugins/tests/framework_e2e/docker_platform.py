@@ -41,6 +41,7 @@ IMAGE_REPOS = {
     'agentlens': ('ghcr.io/ob-labs/agentlens',),
     'frontend': ('ghcr.io/ob-labs/aivision-fe',),
 }
+PUBLIC_DATA_BACKEND = 'ghcr.io/antgroup/ai-vision/data-backend'
 PUBLIC_SERVICE_REPOS = {
     'gateway': 'ghcr.io/antgroup/ai-vision/ingest-gateway',
     'backend': 'ghcr.io/antgroup/ai-vision/backend',
@@ -116,8 +117,7 @@ def image_refs(raw, *, candidate=False):
     approved = IMAGE_REPOS
     if candidate or public:
         approved = {**IMAGE_REPOS, **{key: (repo,) for key, repo in PUBLIC_SERVICE_REPOS.items()}}
-    if candidate:
-        approved['signoz'] = ('ghcr.io/antgroup/ai-vision/data-backend',)
+        approved['signoz'] = (PUBLIC_DATA_BACKEND,) if candidate else (PUBLIC_DATA_BACKEND, *IMAGE_REPOS['signoz'])
     for key, repositories in approved.items():
         expression = '(?:' + '|'.join(map(re.escape, repositories)) + r')@sha256:[0-9a-f]{64}'
         if not isinstance(images[key], str) or not re.fullmatch(expression, images[key]):
@@ -582,7 +582,6 @@ def main(argv=None, *, acceptance=None, target_factory=None, expected_cases=110,
     result = {'status': 'failed', 'namespace': namespace, 'data_backend': 'oceanbase',
               'checks': {}, 'os': platform.system(), 'expected_cases': expected_cases,
               'backend_source': 'current checkout apps/aivision_backend/manage.py',
-              'health_probe_mode': 'product-blueprint' if args.candidate_images else 'legacy-source-baseline-http',
               'other_services': 'explicit candidate image digests'}
     if acceptance is None:
         result['sdk_coverage'] = coverage
@@ -595,6 +594,11 @@ def main(argv=None, *, acceptance=None, target_factory=None, expected_cases=110,
             raise ValueError('Docker platform deployment is supported here only on Linux/macOS')
         images = image_refs(args.candidate_images or os.environ.get('AIVISION_E2E_PLATFORM_IMAGES_JSON'),
                             candidate=bool(args.candidate_images))
+        # Reusable platform suites receive the release manifest's image set
+        # through the environment. Never replace its data backend with the
+        # standalone precision fixture, which predates prepared Trace lists.
+        product_backend = images['signoz'].startswith(PUBLIC_DATA_BACKEND + '@')
+        result['health_probe_mode'] = 'product-blueprint' if product_backend else 'legacy-source-baseline-http'
         result['images'] = images
         with private_runtime(namespace, base=runtime_base, repo=args.repo) as runtime:
             cli, blueprint = runtime/'aiv', runtime/'blueprint.yaml'
@@ -610,7 +614,7 @@ def main(argv=None, *, acceptance=None, target_factory=None, expected_cases=110,
                                        'docker_architecture': docker_info.get('Architecture'),
                                        'free_disk_bytes_before_candidate': disk_free_bytes(args.repo, docker_info.get('DockerRootDir'))}
                 overlay = None
-                if not args.candidate_images:
+                if not product_backend:
                     candidate_started = True
                     candidate = build_candidate(smoke, Path(__file__).resolve().parent, runtime, namespace, images['signoz'])
                     result['signoz_precision_candidate'] = candidate
@@ -641,7 +645,7 @@ def main(argv=None, *, acceptance=None, target_factory=None, expected_cases=110,
                                        '--format', '{{.Image}}', name]).stdout.strip()
                     if not expected or actual != expected:
                         raise AssertionError('Running image does not match pinned candidate: ' + key)
-                    if key == 'signoz' and args.candidate_images:
+                    if key == 'signoz' and product_backend:
                         result['running_signoz'] = {'ref': images[key], 'image_id': actual}
                 result['checks']['running_images_match'] = True
                 sql = ('import os,json; os.environ.setdefault("DJANGO_SETTINGS_MODULE","aivision_backend.settings"); '

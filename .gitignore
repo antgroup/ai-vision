@@ -34,6 +34,8 @@ aivision.vars.yaml
 **/.claude/memory/
 **/.claude/settings.local.json
 .aivision/
+# Pilot runtime state under a literal, unexpanded home path.
+/~/.loongsuite-pilot/
 .antcckeys
 *.keys.json
 *.pem

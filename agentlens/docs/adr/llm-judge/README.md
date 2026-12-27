@@ -25,6 +25,7 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 
 | 对象关系 | 决策记录 | 标题 |
 |---|---|---|
+| Diagnoser → LLM Judge | [diagnoser/custom-prompt-stages@20261208-1751](../diagnoser/custom-prompt-stages.md#diagnoser-custom-prompt-stages20261208-1751) | Custom LLM prompt stages |
 | Diagnoser → LLM Judge | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |
 | Diagnoser → LLM Judge | [diagnoser/llm-request-limits@20261008-2220](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2220) | 保留字符串预算并支持数值推理强度 |
 | Diagnoser → LLM Judge | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |

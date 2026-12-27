@@ -848,6 +848,15 @@ class EntrypointTests(unittest.TestCase):
                 with patch.object(platform, "run_acceptance", return_value={}) as callback:
                     delegated.call_args.kwargs["acceptance"](namespace="unit-owned")
                     self.assertIs(callback.call_args.kwargs["extended"], True)
+                digest = "@sha256:" + "b" * 64
+                images = {key: repo_name + digest for key, repo_name in shared.PUBLIC_SERVICE_REPOS.items()}
+                images.update(oceanbase="oceanbase/oceanbase-ce" + digest, signoz=shared.PUBLIC_DATA_BACKEND + digest)
+                os.environ["AIVISION_E2E_PLATFORM_IMAGES_JSON"] = json.dumps(images)
+                archive = root / "source.tar.gz"
+                archive.touch()
+                with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+                    platform.main([*argv, "--signoz-source-archive", str(archive)])
+                self.assertIn("--signoz-source-archive", stderr.getvalue())
             for system, github, out in (("Windows", "", root / "evidence"), ("Darwin", "true", root / "evidence"),
                     ("Darwin", "", repo / "evidence")):
                 bad = argv[:]; bad[bad.index("--out") + 1] = str(out)

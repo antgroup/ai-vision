@@ -102,7 +102,11 @@ def _trace_job_label(receipt, context):
             and snapshot_name.strip()
         ):
             name = snapshot_name
-    return {"check_name": name, "started_at": context.get("started_at")}
+    return {
+        "check_name": name,
+        "started_at": context.get("started_at"),
+        "task_uuid": receipt.task_uuid,
+    }
 
 
 class QuickAPIView(APIView):

@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+METRIC_FIELD_MAX_LENGTH = 512
+
 
 @dataclass
 class MetricDefinition:

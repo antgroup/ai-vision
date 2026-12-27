@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, case, cast, func, select, table
@@ -123,13 +123,29 @@ def _esc(value: str) -> str:
     return value
 
 
-def _parse_time(value: str, field: str) -> datetime:
+def _parse_iso_time(value: str, field: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(value)
+        return datetime.fromisoformat(value)
     except (TypeError, ValueError) as exc:
         raise InvalidTimeRange(f"{field} must be an ISO datetime string") from exc
+
+
+def _is_ambiguous_local_time(local_dt: datetime) -> bool:
+    naive = local_dt.replace(tzinfo=None)
+    first = naive.replace(fold=0).astimezone()
+    second = naive.replace(fold=1).astimezone()
+    return first.utcoffset() != second.utcoffset()
+
+
+def _to_server_local_naive(parsed: datetime) -> datetime:
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone().replace(tzinfo=None)
+        local = parsed.astimezone()
+        if _is_ambiguous_local_time(local):
+            raise InvalidTimeRange(
+                "time range falls in an ambiguous repeated local DST hour; "
+                "run AgentLens in UTC or a fixed-offset timezone"
+            )
+        return local.replace(tzinfo=None)
     return parsed
 
 
@@ -139,13 +155,41 @@ def resolve_task_stats_window(
     *,
     now: datetime | None = None,
 ) -> tuple[datetime, datetime]:
-    now = now or datetime.now()
-    end = _parse_time(end_time, "end_time") if end_time else now
-    start = _parse_time(start_time, "start_time") if start_time else end - TASK_STATS_DEFAULT_WINDOW
-    if start >= end:
+    # Resolve defaults before validating. A missing end has the host's offset
+    # at that instant, which can differ from the start across a DST change.
+    raw_end = (
+        _parse_iso_time(end_time, "end_time") if end_time else (now or datetime.now()).astimezone()
+    )
+    end_utc = raw_end.astimezone(UTC)
+    raw_start = (
+        _parse_iso_time(start_time, "start_time")
+        if start_time
+        else (end_utc - TASK_STATS_DEFAULT_WINDOW).astimezone()
+    )
+    start_utc = raw_start.astimezone(UTC)
+    if start_utc >= end_utc:
         raise InvalidTimeRange("start_time must be earlier than end_time")
-    if end - start > TASK_STATS_MAX_WINDOW:
+
+    # A default end uses the host clock. Compare the client's offset with
+    # the host at the start instant, before any intervening DST transition.
+    different_start_offset = (
+        not end_time
+        and raw_start.tzinfo is not None
+        and raw_start.utcoffset() != start_utc.astimezone().utcoffset()
+    )
+    elapsed = end_utc - start_utc
+    wall_span = raw_end.replace(tzinfo=None) - raw_start.replace(tzinfo=None)
+    use_calendar = not different_start_offset and abs(elapsed - wall_span) <= timedelta(hours=1)
+    span = wall_span if use_calendar else elapsed
+    if span > TASK_STATS_MAX_WINDOW:
         raise InvalidTimeRange("time range must not exceed 7 days")
+    start = _to_server_local_naive(raw_start)
+    end = _to_server_local_naive(raw_end)
+    if start >= end:
+        raise InvalidTimeRange(
+            "time range cannot be represented unambiguously in server-local naive time "
+            "across a DST transition; run AgentLens in UTC or a fixed-offset timezone"
+        )
     return start, end
 
 

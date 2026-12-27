@@ -1,0 +1,657 @@
+{
+  "all_in_one_seekdb": {
+    "started_at": "2026-12-23T06:48:20.763465+00:00",
+    "ended_at": "2026-12-23T06:50:26.767981+00:00",
+    "passed": true,
+    "parameters": {
+      "space_uuid": "f37f6626-e7df-4b8d-9eab-dab0ec916dac",
+      "agent_uuid": "8f11ed7b-5982-4550-a287-04602d2b8529",
+      "agent_product": "langfuse",
+      "agent_product_filter": "langfuse",
+      "live_rps": 1.0,
+      "probe_rps": 1.0,
+      "visibility_poll_seconds": 0.25,
+      "job_poll_seconds": 0.5,
+      "request_timeout_seconds": 10,
+      "warmup_seconds": 10.0,
+      "before_seconds": 30.0,
+      "after_seconds": 30.0,
+      "baseline_timeout_seconds": 60,
+      "drain_seconds": 120.0,
+      "settle_seconds": 10.0,
+      "storage_mode": "docker-seekdb"
+    },
+    "environment": {
+      "store": "All-in-One seekdb",
+      "run_label": "pilot-default-2.0-rps",
+      "tested_commit": "5274b068e5bb4485935d8275d4530cd61fcb1f85",
+      "images": {
+        "all_in_one": "local/aiv-all-in-one:pr313-5274b068-arm64 (assembled from aiv-all-in-one:0.6.1-daily.20261207-arm64 base + 5274b068 backend/frontend/supervisor + pinned companion images)",
+        "backend": "local/backend:pr313-5274b068",
+        "frontend": "local/frontend:pr313-5274b068",
+        "data_backend": "ghcr.io/antgroup/ai-vision/data-backend:latest (sha256:44f98a080392e076784cc2b01b85f0265a731be7273b9ae25edb018fc0bb3280)",
+        "diagnosis": "ghcr.io/antgroup/ai-vision/diagnosis:latest (sha256:5bf00fe24061f4c64661cae37704996964e57b47e54fab25448cfc5058590c51)",
+        "ingest_gateway": "ghcr.io/antgroup/ai-vision/ingest-gateway:latest (sha256:fe93e5c83dcf2f3dbff64fff9ac463862eb79edaff159abca420d13afb0692e4)"
+      },
+      "database_version": "5.7.25-OceanBase seekdb-v1.4.0.0",
+      "resource_limits": {
+        "host": "macOS Apple Silicon arm64 (Docker Desktop Linux VM: 10 CPU, 7.75 GiB RAM)",
+        "container_cpus": 2,
+        "container_memory": "6g"
+      },
+      "history_origin": {
+        "configured": "2026-12-01T00:00:00Z",
+        "persisted_across_recreate_without_env": true
+      },
+      "job_limits": {
+        "max_window_days": 30,
+        "max_traces": 100000,
+        "max_running": 1,
+        "write_rate_limit_rps": 2.0
+      },
+      "batch_settings": {
+        "max_batch_bytes": 4194304,
+        "max_batch_spans": 500
+      }
+    },
+    "job": {
+      "job_uuid": "7f97570c-1485-4696-a8ee-228229a78bfb",
+      "readiness": {
+        "history_origin": "2026-12-01T00:00:00Z",
+        "worker_mode": "embedded",
+        "backend_replicas": 1,
+        "job_limits": {
+          "max_window_days": 30,
+          "max_traces": 100000,
+          "max_running": 1,
+          "write_rate_limit_rps": 2.0
+        },
+        "rate_limit_rps": 5.0
+      },
+      "time_to_first_verified_seconds": 23.273,
+      "pending_at_first_verified": true,
+      "state": "completed_with_errors",
+      "delivery_breakdown": {
+        "trace_without_observations": 12,
+        "verified": 96
+      },
+      "duration_seconds": 29.306,
+      "finished_at": "2026-12-23T06:49:33.171484Z"
+    },
+    "phases": {
+      "warmup": {
+        "started_mono": 506041.824227833,
+        "started_at": "2026-12-23T06:48:24.054468+00:00",
+        "ended_mono": 506051.829392541,
+        "ended_at": "2026-12-23T06:48:34.059682+00:00",
+        "duration_seconds": 10.005,
+        "live_visibility": {
+          "p50": 527.312,
+          "p95": 663.847,
+          "max": 663.847,
+          "sample_count": 11,
+          "accepted": 11,
+          "visible": 11,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 7,
+          "poll_timeouts": 0
+        },
+        "visibility_poll_attempts": {
+          "errors": 6,
+          "timeouts": 0,
+          "ok": 10
+        },
+        "session_filter": {
+          "p50": 440.503,
+          "p95": 609.245,
+          "max": 609.245,
+          "sample_count": 10,
+          "errors": 0,
+          "timeouts": 0
+        },
+        "trace_detail": {
+          "p50": 264.205,
+          "p95": 306.827,
+          "max": 306.827,
+          "sample_count": 11,
+          "errors": 0,
+          "timeouts": 0
+        }
+      },
+      "before": {
+        "started_mono": 506051.829392541,
+        "started_at": "2026-12-23T06:48:34.059682+00:00",
+        "ended_mono": 506081.829469666,
+        "ended_at": "2026-12-23T06:49:04.059917+00:00",
+        "duration_seconds": 30.0,
+        "live_visibility": {
+          "p50": 650.459,
+          "p95": 674.08,
+          "max": 678.381,
+          "sample_count": 30,
+          "accepted": 30,
+          "visible": 30,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 28,
+          "poll_timeouts": 0
+        },
+        "visibility_poll_attempts": {
+          "errors": 28,
+          "timeouts": 0,
+          "ok": 30
+        },
+        "session_filter": {
+          "p50": 413.377,
+          "p95": 530.322,
+          "max": 568.297,
+          "sample_count": 31,
+          "errors": 0,
+          "timeouts": 0
+        },
+        "trace_detail": {
+          "p50": 260.613,
+          "p95": 278.233,
+          "max": 292.979,
+          "sample_count": 29,
+          "errors": 0,
+          "timeouts": 0
+        }
+      },
+      "during": {
+        "started_mono": 506081.829469666,
+        "started_at": "2026-12-23T06:49:04.059917+00:00",
+        "ended_mono": 506111.135867791,
+        "ended_at": "2026-12-23T06:49:33.366469+00:00",
+        "duration_seconds": 29.306,
+        "live_visibility": {
+          "p50": 658.27,
+          "p95": 1008.779,
+          "max": 1009.8,
+          "sample_count": 29,
+          "accepted": 29,
+          "visible": 29,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 26,
+          "poll_timeouts": 0,
+          "delta_p95_ms_from_before": 334.699
+        },
+        "visibility_poll_attempts": {
+          "errors": 27,
+          "timeouts": 0,
+          "ok": 29
+        },
+        "session_filter": {
+          "p50": 438.529,
+          "p95": 736.731,
+          "max": 755.927,
+          "sample_count": 28,
+          "errors": 1,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 206.409
+        },
+        "trace_detail": {
+          "p50": 262.437,
+          "p95": 373.937,
+          "max": 767.023,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 95.704
+        }
+      },
+      "after": {
+        "started_mono": 506111.135867791,
+        "started_at": "2026-12-23T06:49:33.366469+00:00",
+        "ended_mono": 506141.145942541,
+        "ended_at": "2026-12-23T06:50:03.376706+00:00",
+        "duration_seconds": 30.01,
+        "live_visibility": {
+          "p50": 653.813,
+          "p95": 706.063,
+          "max": 711.177,
+          "sample_count": 30,
+          "accepted": 30,
+          "visible": 30,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 30,
+          "poll_timeouts": 0,
+          "delta_p95_ms_from_before": 31.983
+        },
+        "visibility_poll_attempts": {
+          "errors": 30,
+          "timeouts": 0,
+          "ok": 30
+        },
+        "session_filter": {
+          "p50": 426.215,
+          "p95": 471.518,
+          "max": 496.434,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": -58.804
+        },
+        "trace_detail": {
+          "p50": 255.638,
+          "p95": 299.99,
+          "max": 303.398,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 21.757
+        }
+      },
+      "drain": {
+        "started_mono": 506141.145942541,
+        "started_at": "2026-12-23T06:50:03.376706+00:00",
+        "ended_mono": 506141.370970166,
+        "ended_at": "2026-12-23T06:50:03.601734+00:00",
+        "duration_seconds": 0.225,
+        "live_visibility": {
+          "p50": null,
+          "p95": null,
+          "max": null,
+          "sample_count": 0,
+          "accepted": 0,
+          "visible": 0,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 0,
+          "poll_timeouts": 0
+        },
+        "visibility_poll_attempts": {
+          "errors": 0,
+          "timeouts": 0,
+          "ok": 1
+        },
+        "session_filter": {
+          "p50": null,
+          "p95": null,
+          "max": null,
+          "sample_count": 0,
+          "errors": 0,
+          "timeouts": 0
+        },
+        "trace_detail": {
+          "p50": null,
+          "p95": null,
+          "max": null,
+          "sample_count": 0,
+          "errors": 0,
+          "timeouts": 0
+        }
+      }
+    },
+    "live": {
+      "p50": 653.061,
+      "p95": 711.177,
+      "max": 1009.8,
+      "sample_count": 100,
+      "accepted": 100,
+      "visible": 100,
+      "missing_live_ids": [],
+      "send_errors": 0,
+      "send_timeouts": 0,
+      "poll_errors": 91,
+      "poll_timeouts": 0
+    },
+    "drain_seconds": 0.536,
+    "ui": {
+      "passed": true,
+      "start_clicked": true,
+      "time_to_first_verified_render_seconds": 26.244,
+      "first_open_link_target": "/trace?spaceId=f37f6626-e7df-4b8d-9eab-dab0ec916dac&agent=langfuse&agent_uuid=8f11ed7b-5982-4550-a287-04602d2b8529&source_system=signoz&traceId=6797344018a2701e2c671910f8f19fb3&trace_from=2026-12-15T08%3A00%3A00.000Z&trace_to=2026-12-15T08%3A00%3A04.001Z",
+      "job_state_at_render": "running",
+      "delivery_breakdown_at_render": {
+        "accepted_unverified": 8,
+        "trace_without_observations": 12,
+        "verified": 88
+      },
+      "later_batches_pending_at_render": true,
+      "reopen_from_results_passed": true,
+      "reopen_link_target": "/trace?spaceId=f37f6626-e7df-4b8d-9eab-dab0ec916dac&agent=langfuse&agent_uuid=8f11ed7b-5982-4550-a287-04602d2b8529&source_system=signoz&traceId=6797344018a2701e2c671910f8f19fb3&trace_from=2026-12-15T08%3A00%3A00.000Z&trace_to=2026-12-15T08%3A00%3A04.001Z",
+      "high_token_session_found": true,
+      "diagnosis_identified_failing_span": true,
+      "trace_compare_rendered": true,
+      "stage": "complete"
+    }
+  },
+  "oceanbase_ce": {
+    "started_at": "2026-12-23T07:45:15.467342+00:00",
+    "ended_at": "2026-12-23T07:47:30.760581+00:00",
+    "passed": true,
+    "parameters": {
+      "space_uuid": "fc9a0833-9449-4ab7-93d5-d82102cf2479",
+      "agent_uuid": "1d888045-1e34-491f-ba9a-f516f73ddd71",
+      "agent_product": "langfuse",
+      "agent_product_filter": "langfuse",
+      "live_rps": 1.0,
+      "probe_rps": 1.0,
+      "visibility_poll_seconds": 0.25,
+      "job_poll_seconds": 0.5,
+      "request_timeout_seconds": 10,
+      "warmup_seconds": 10.0,
+      "before_seconds": 30.0,
+      "after_seconds": 30.0,
+      "baseline_timeout_seconds": 60,
+      "drain_seconds": 120.0,
+      "settle_seconds": 10.0,
+      "storage_mode": "sql",
+      "minor_freeze": true
+    },
+    "environment": {
+      "store": "OceanBase CE",
+      "run_label": "pilot-default-2.0-rps",
+      "tested_commit": "5274b068e5bb4485935d8275d4530cd61fcb1f85",
+      "images": {
+        "database": "ghcr.io/oceanbase/oceanbase-ce:4.3.5.6-106000012026040916 (sha256:31086a6900c21c479c2bcd942b6a28c53b17a51f4e9b9eb8eafcc596adfcd2e3)",
+        "backend": "local/backend:pr313-5274b068",
+        "frontend": "local/frontend:pr313-5274b068",
+        "data_backend": "ghcr.io/antgroup/ai-vision/data-backend:latest (sha256:44f98a080392e076784cc2b01b85f0265a731be7273b9ae25edb018fc0bb3280)",
+        "diagnosis": "ghcr.io/antgroup/ai-vision/diagnosis:latest (sha256:5bf00fe24061f4c64661cae37704996964e57b47e54fab25448cfc5058590c51)",
+        "ingest_gateway": "ghcr.io/antgroup/ai-vision/ingest-gateway:latest (sha256:fe93e5c83dcf2f3dbff64fff9ac463862eb79edaff159abca420d13afb0692e4)"
+      },
+      "database_version": "5.7.25-OceanBase_CE-v4.3.5.6",
+      "resource_limits": {
+        "host": "macOS Apple Silicon arm64 (Docker Desktop Linux VM: 10 CPU, 7.75 GiB RAM)",
+        "oceanbase_mode": "mini",
+        "oceanbase_memory_limit": "6G (aivision_unit: 3G RAM, MAX_CPU=4, MIN_CPU=2)",
+        "backend_memory_limit": "1536M",
+        "data_backend_memory_limit": "1536M"
+      },
+      "history_origin": {
+        "configured": "2026-12-01T00:00:00Z",
+        "persisted_across_backend_restart": true
+      },
+      "job_limits": {
+        "max_window_days": 30,
+        "max_traces": 100000,
+        "max_running": 1,
+        "write_rate_limit_rps": 2.0
+      },
+      "batch_settings": {
+        "max_batch_bytes": 4194304,
+        "max_batch_spans": 500
+      }
+    },
+    "job": {
+      "job_uuid": "4bc28d8f-79dc-4ba8-aa52-bab2733c8dea",
+      "readiness": {
+        "history_origin": "2026-12-01T00:00:00Z",
+        "worker_mode": "embedded",
+        "backend_replicas": 1,
+        "job_limits": {
+          "max_window_days": 30,
+          "max_traces": 100000,
+          "max_running": 1,
+          "write_rate_limit_rps": 2.0
+        },
+        "rate_limit_rps": 5.0
+      },
+      "time_to_first_verified_seconds": 22.976,
+      "pending_at_first_verified": true,
+      "state": "completed_with_errors",
+      "delivery_breakdown": {
+        "trace_without_observations": 12,
+        "verified": 96
+      },
+      "duration_seconds": 29.578,
+      "finished_at": "2026-12-23T07:46:37.817190Z"
+    },
+    "phases": {
+      "warmup": {
+        "started_mono": 509466.542728041,
+        "started_at": "2026-12-23T07:45:28.727050+00:00",
+        "ended_mono": 509476.547839833,
+        "ended_at": "2026-12-23T07:45:38.732149+00:00",
+        "duration_seconds": 10.005,
+        "live_visibility": {
+          "p50": 791.393,
+          "p95": 804.124,
+          "max": 804.124,
+          "sample_count": 11,
+          "accepted": 11,
+          "visible": 11,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 15,
+          "poll_timeouts": 0
+        },
+        "visibility_poll_attempts": {
+          "errors": 13,
+          "timeouts": 0,
+          "ok": 10
+        },
+        "session_filter": {
+          "p50": 559.473,
+          "p95": 658.861,
+          "max": 658.861,
+          "sample_count": 11,
+          "errors": 0,
+          "timeouts": 0
+        },
+        "trace_detail": {
+          "p50": 313.61,
+          "p95": 331.829,
+          "max": 331.829,
+          "sample_count": 11,
+          "errors": 0,
+          "timeouts": 0
+        }
+      },
+      "before": {
+        "started_mono": 509476.547839833,
+        "started_at": "2026-12-23T07:45:38.732149+00:00",
+        "ended_mono": 509506.555873125,
+        "ended_at": "2026-12-23T07:46:08.740150+00:00",
+        "duration_seconds": 30.008,
+        "live_visibility": {
+          "p50": 800.167,
+          "p95": 823.308,
+          "max": 824.755,
+          "sample_count": 30,
+          "accepted": 30,
+          "visible": 30,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 50,
+          "poll_timeouts": 0
+        },
+        "visibility_poll_attempts": {
+          "errors": 50,
+          "timeouts": 0,
+          "ok": 30
+        },
+        "session_filter": {
+          "p50": 565.366,
+          "p95": 662.703,
+          "max": 666.242,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0
+        },
+        "trace_detail": {
+          "p50": 322.272,
+          "p95": 333.833,
+          "max": 335.692,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0
+        }
+      },
+      "during": {
+        "started_mono": 509506.555873125,
+        "started_at": "2026-12-23T07:46:08.740150+00:00",
+        "ended_mono": 509536.134002416,
+        "ended_at": "2026-12-23T07:46:38.318246+00:00",
+        "duration_seconds": 29.578,
+        "live_visibility": {
+          "p50": 805.185,
+          "p95": 1007.785,
+          "max": 1451.166,
+          "sample_count": 29,
+          "accepted": 29,
+          "visible": 29,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 36,
+          "poll_timeouts": 0,
+          "delta_p95_ms_from_before": 184.477
+        },
+        "visibility_poll_attempts": {
+          "errors": 38,
+          "timeouts": 0,
+          "ok": 29
+        },
+        "session_filter": {
+          "p50": 602.229,
+          "p95": 793.773,
+          "max": 1018.413,
+          "sample_count": 29,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 131.07
+        },
+        "trace_detail": {
+          "p50": 334.43,
+          "p95": 383.055,
+          "max": 482.848,
+          "sample_count": 29,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 49.222
+        }
+      },
+      "after": {
+        "started_mono": 509536.134002416,
+        "started_at": "2026-12-23T07:46:38.318246+00:00",
+        "ended_mono": 509566.13495675,
+        "ended_at": "2026-12-23T07:47:08.319172+00:00",
+        "duration_seconds": 30.001,
+        "live_visibility": {
+          "p50": 835.289,
+          "p95": 865.889,
+          "max": 868.637,
+          "sample_count": 30,
+          "accepted": 30,
+          "visible": 30,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 51,
+          "poll_timeouts": 0,
+          "delta_p95_ms_from_before": 42.581
+        },
+        "visibility_poll_attempts": {
+          "errors": 51,
+          "timeouts": 0,
+          "ok": 30
+        },
+        "session_filter": {
+          "p50": 579.194,
+          "p95": 695.966,
+          "max": 708.213,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 33.263
+        },
+        "trace_detail": {
+          "p50": 302.619,
+          "p95": 351.574,
+          "max": 357.32,
+          "sample_count": 30,
+          "errors": 0,
+          "timeouts": 0,
+          "delta_p95_ms_from_before": 17.741
+        }
+      },
+      "drain": {
+        "started_mono": 509566.13495675,
+        "started_at": "2026-12-23T07:47:08.319172+00:00",
+        "ended_mono": 509566.356324333,
+        "ended_at": "2026-12-23T07:47:08.540536+00:00",
+        "duration_seconds": 0.221,
+        "live_visibility": {
+          "p50": null,
+          "p95": null,
+          "max": null,
+          "sample_count": 0,
+          "accepted": 0,
+          "visible": 0,
+          "missing_live_ids": [],
+          "send_errors": 0,
+          "send_timeouts": 0,
+          "poll_errors": 0,
+          "poll_timeouts": 0
+        },
+        "visibility_poll_attempts": {
+          "errors": 0,
+          "timeouts": 0,
+          "ok": 1
+        },
+        "session_filter": {
+          "p50": null,
+          "p95": null,
+          "max": null,
+          "sample_count": 0,
+          "errors": 0,
+          "timeouts": 0
+        },
+        "trace_detail": {
+          "p50": null,
+          "p95": null,
+          "max": null,
+          "sample_count": 0,
+          "errors": 0,
+          "timeouts": 0
+        }
+      }
+    },
+    "live": {
+      "p50": 805.185,
+      "p95": 858.33,
+      "max": 1451.166,
+      "sample_count": 100,
+      "accepted": 100,
+      "visible": 100,
+      "missing_live_ids": [],
+      "send_errors": 0,
+      "send_timeouts": 0,
+      "poll_errors": 152,
+      "poll_timeouts": 0
+    },
+    "drain_seconds": 0.804,
+    "ui": {
+      "passed": true,
+      "start_clicked": true,
+      "time_to_first_verified_render_seconds": 26.167,
+      "first_open_link_target": "/trace?spaceId=fc9a0833-9449-4ab7-93d5-d82102cf2479&agent=langfuse&agent_uuid=1d888045-1e34-491f-ba9a-f516f73ddd71&source_system=signoz&traceId=5e0fe65659b217d4f463dac1205e163b&trace_from=2026-12-15T08%3A00%3A00.000Z&trace_to=2026-12-15T08%3A00%3A04.001Z",
+      "job_state_at_render": "running",
+      "delivery_breakdown_at_render": {
+        "accepted_unverified": 12,
+        "trace_without_observations": 12,
+        "verified": 84
+      },
+      "later_batches_pending_at_render": true,
+      "reopen_from_results_passed": true,
+      "reopen_link_target": "/trace?spaceId=fc9a0833-9449-4ab7-93d5-d82102cf2479&agent=langfuse&agent_uuid=1d888045-1e34-491f-ba9a-f516f73ddd71&source_system=signoz&traceId=5e0fe65659b217d4f463dac1205e163b&trace_from=2026-12-15T08%3A00%3A00.000Z&trace_to=2026-12-15T08%3A00%3A04.001Z",
+      "high_token_session_found": true,
+      "diagnosis_identified_failing_span": true,
+      "trace_compare_rendered": true,
+      "stage": "complete"
+    }
+  }
+}

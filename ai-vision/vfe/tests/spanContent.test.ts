@@ -3,8 +3,10 @@ import test from "node:test"
 import {
   resolveSpanContent,
   contentPreview,
+  findAssistantOutputMessage,
   messageRole,
   messageContent,
+  messageText,
   resolveToolOutcome,
   resolveToolSpanOutcome,
 } from "../src/components/traces-otel/spanContent.ts"
@@ -100,6 +102,27 @@ test("LangChain constructor messages retain empty content and raw metadata", () 
   if (result?.kind !== "conversation") return
   assert.equal(result.user.content, "")
   assert.deepEqual(result.latestOutput?.value, output.messages[0])
+})
+
+test("empty message content falls back to populated parts without changing empty messages", () => {
+  const parts = [{ type: "output_text", text: "Answer" }]
+  const withParts = { role: "assistant", content: "", parts }
+  assert.deepEqual(messageContent(withParts), parts)
+  assert.equal(messageText(withParts), "Answer")
+  assert.deepEqual(
+    messageContent({ role: "assistant", content: null, parts }),
+    parts
+  )
+  assert.deepEqual(
+    messageContent({ role: "assistant", content: [], parts }),
+    parts
+  )
+  assert.equal(messageContent({ role: "assistant", content: "" }), "")
+  assert.equal(messageText({ role: "assistant", content: "" }), "")
+  assert.deepEqual(
+    messageContent({ role: "assistant", content: "", parts: [] }),
+    ""
+  )
 })
 
 test("tool arguments decode bounded envelopes while raw values remain unchanged and zero is recorded", () => {
@@ -475,6 +498,80 @@ test("arbitrary output arrays remain one exact payload instead of fabricated mes
   assert.deepEqual(result.outputHistory, [])
 })
 
+test("recorded output messages remain indexed and matchable without user input", () => {
+  const output = [
+    { role: "assistant", content: "Earlier reply" },
+    { role: "assistant", content: "Answer", finish_reason: "stop" },
+    { role: "tool", content: "Internal note" },
+  ]
+  const result = resolveSpanContent(
+    span({ "gen_ai.span.kind": "AGENT" }),
+    undefined,
+    output
+  )
+  assert.equal(result?.kind, "conversation")
+  if (result?.kind !== "conversation") return
+  assert.equal(result.user, null)
+  assert.deepEqual(result.inputHistory, [])
+  assert.deepEqual(
+    result.outputHistory.map((message) => message.index),
+    [0, 1]
+  )
+  assert.deepEqual(result.latestOutput, { index: 2, value: output[2] })
+  assert.equal(
+    findAssistantOutputMessage(
+      [...result.outputHistory, result.latestOutput!],
+      "Answer"
+    )?.index,
+    1
+  )
+})
+
+test("business role fields do not become output messages without user input", () => {
+  const output = [
+    { role: "owner", name: "Reader A" },
+    { role: "assistant", name: "Reader B" },
+  ]
+  assert.equal(
+    resolveSpanContent(
+      span({ "gen_ai.span.kind": "AGENT" }),
+      undefined,
+      output
+    ),
+    null
+  )
+})
+
+test("mixed output records preserve original positions for reply matching", () => {
+  const input = [{ role: "user", content: "Question" }]
+  const output = [
+    { type: "reasoning", summary: [] },
+    { role: "assistant", content: "Earlier reply" },
+    { role: "assistant", content: "Answer" },
+    { role: "tool", content: "Internal note" },
+  ]
+  const result = resolveSpanContent(
+    span({ "gen_ai.input.messages": input }),
+    input,
+    output
+  )
+  assert.equal(result?.kind, "conversation")
+  if (result?.kind !== "conversation") return
+  assert.equal(result.user?.index, 0)
+  assert.deepEqual(
+    result.outputHistory.map((message) => message.index),
+    [0, 1, 2]
+  )
+  assert.deepEqual(result.latestOutput, { index: 3, value: output[3] })
+  assert.equal(
+    findAssistantOutputMessage(
+      [...result.outputHistory, result.latestOutput!],
+      "Answer"
+    )?.index,
+    2
+  )
+})
+
 test("explicit error content outranks a reported completed status and role labels preserve custom roles", () => {
   const result = resolveSpanContent(
     span({ "gen_ai.operation.name": "execute_tool" }),
@@ -483,6 +580,9 @@ test("explicit error content outranks a reported completed status and role label
   )
   assert.equal(result?.kind === "tool" && result.outcome, "error")
   assert.equal(messageRole({ role: "reviewer" }), "reviewer")
+  assert.equal(messageRole({ role: " Assistant " }), "assistant")
+  assert.equal(messageRole({ role: "SYSTEM" }), "system")
+  assert.equal(messageRole({ role: "Reviewer" }), "Reviewer")
   assert.equal(messageRole({ type: "ai", content: "answer" }), "assistant")
   assert.equal(
     messageRole({
@@ -491,6 +591,93 @@ test("explicit error content outranks a reported completed status and role label
       id: ["langchain_core", "messages", "SystemMessage"],
     }),
     "system"
+  )
+})
+
+test("assistant output lookup keeps the latest matching reply before trailing messages", () => {
+  const messages = [
+    {
+      index: 0,
+      value: { role: "assistant", content: "Earlier reply" },
+    },
+    {
+      index: 1,
+      value: {
+        role: "assistant",
+        content: [
+          { type: "text", text: "The library closes" },
+          { type: "output_text", text: "at 5 pm on Saturday." },
+        ],
+      },
+    },
+    { index: 2, value: { role: "tool", content: "Internal note" } },
+    { index: 3, value: { role: "developer", content: "Keep this note" } },
+  ]
+  assert.equal(
+    findAssistantOutputMessage(
+      messages,
+      "The library closes\nat 5 pm on Saturday."
+    )?.index,
+    1
+  )
+  assert.equal(findAssistantOutputMessage(messages, "Missing reply"), undefined)
+})
+
+test("assistant output lookup normalizes role casing and prefers the last identical reply", () => {
+  const messages = [
+    {
+      index: 0,
+      value: {
+        role: "Assistant",
+        content: "",
+        parts: [{ type: "output_text", text: "Answer" }],
+      },
+    },
+    {
+      index: 1,
+      value: {
+        role: "ASSISTANT",
+        content: [{ type: "output_text", text: "Answer" }],
+      },
+    },
+    { index: 2, value: { role: "Tool", content: "Internal note" } },
+  ]
+  assert.equal(findAssistantOutputMessage(messages, "Answer")?.index, 1)
+})
+
+test("assistant output lookup ignores ineligible records that repeat the reply", () => {
+  const eligible = { role: "assistant", content: "Answer" }
+  const reasoning = {
+    type: "reasoning",
+    role: "assistant",
+    content: "Answer",
+  }
+  assert.equal(
+    findAssistantOutputMessage(
+      [
+        { index: 0, value: eligible },
+        { index: 1, value: reasoning },
+      ],
+      "Answer"
+    )?.index,
+    0
+  )
+  assert.equal(
+    findAssistantOutputMessage([{ index: 1, value: reasoning }], "Answer"),
+    undefined
+  )
+  assert.equal(
+    findAssistantOutputMessage(
+      [
+        {
+          index: 0,
+          value: { type: "message", role: "assistant", content: "Answer" },
+        },
+        { index: 1, value: { type: "ai", content: "Answer" } },
+      ],
+      "Answer"
+    )?.index,
+    1
   )
 })
 
@@ -574,4 +761,68 @@ test("content views honor explicit operations and original SDK kinds before deri
       JSON.stringify(attributes)
     )
   }
+})
+
+test("tool-role text messages expose the exit status and transport failure their wrapper states", () => {
+  const message = (content: string) =>
+    JSON.stringify([{ role: "tool", parts: [{ type: "text", content }] }])
+  for (const [content, expected] of [
+    ["[stderr]\nMARKER\n[exit code: 7]", "error"],
+    ["(no output)\n[exit code: 0]", "ok"],
+    ["AIV219-S03-TOOL-OK\n", "unknown"],
+  ] as const) {
+    assert.equal(resolveToolOutcome(message(content)), expected, content)
+  }
+  assert.equal(
+    resolveToolSpanOutcome(
+      span({
+        "gen_ai.tool.call.result": message(
+          "Error: Error executing tool fail_business: rejected"
+        ),
+      }),
+      message("Error: Error executing tool fail_business: rejected")
+    ),
+    "error",
+    "a failed MCP call whose wrapper reports the failure is an error despite UNSET status"
+  )
+  for (const output of [
+    message("see [exit code: 7] above"),
+    JSON.stringify([
+      {
+        role: "assistant",
+        parts: [{ type: "text", content: "Error: Error executing tool x: y" }],
+      },
+    ]),
+    JSON.stringify([
+      {
+        role: "tool",
+        parts: [
+          { type: "text", content: "done" },
+          { type: "text", content: "[exit code: 3]" },
+        ],
+      },
+    ]),
+  ]) {
+    assert.equal(resolveToolOutcome(output), "unknown", output)
+  }
+})
+
+test("exec_command failures override a reported ok outcome without treating ordinary text as evidence", () => {
+  const failure = 'exec_command failed: CreateProcess { message: "No such file" }'
+  const s = span({
+    "pilot.tool.outcome": "ok",
+    "gen_ai.tool.call.result": failure,
+  })
+  assert.equal(resolveToolSpanOutcome(s, failure), "error")
+  assert.equal(resolveToolOutcome(failure), "error")
+  assert.equal(
+    resolveToolOutcome([{ type: "text", content: failure }]),
+    "error"
+  )
+  assert.equal(resolveToolOutcome("log\nexec_command failed: not this tool"), "unknown")
+  assert.equal(resolveToolOutcome("Error: Error executing tool x: y"), "unknown")
+  assert.equal(
+    resolveToolSpanOutcome(span({ "pilot.tool.outcome": "ok" }), "completed"),
+    "ok"
+  )
 })

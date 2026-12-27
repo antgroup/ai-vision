@@ -2,7 +2,9 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
+import { buildTraceDetailHref } from "@/agents/traces/sofaTraceTime"
 import { useSpace } from "@/contexts/SpaceContext"
+import { TelemetryImportShortcut } from "@/features/telemetry-import/TelemetryImportShortcut"
 import {
   OnboardingPageTemplate,
   type OnboardingCodeBlock,
@@ -83,6 +85,7 @@ function LangfuseOnboardingGuide({
   initialProjectId: string | null
 }) {
   const { t } = useTranslation()
+  const { currentSpace } = useSpace()
   const navigate = useNavigate()
   const [choice, setChoice] = useState<{
     frameworkId: string | null
@@ -461,10 +464,20 @@ function LangfuseOnboardingGuide({
         isRefreshing: manualRefreshing,
         onRefresh: refreshDetection,
         viewGraphLabel: t("langfuseOnboarding.viewGraph"),
-        onViewGraph: () =>
+        onViewGraph: () => {
+          const params = new URLSearchParams({
+            agent: LANGFUSE_AGENT_PRODUCT,
+            agent_uuid: selectedProjectUuid ?? "",
+            spaceId,
+          })
           navigate(
-            `/trace?agent=${LANGFUSE_AGENT_PRODUCT}&agent_uuid=${encodeURIComponent(selectedProjectUuid ?? "")}&spaceId=${encodeURIComponent(spaceId)}&traceId=${encodeURIComponent(verification.traceId.trim().toLowerCase())}`
-          ),
+            buildTraceDetailHref(
+              params,
+              verification.traceId.trim().toLowerCase(),
+              verification.traceWindow
+            )
+          )
+        },
       }}
       supportTitle={t("langfuseOnboarding.supportMatrixTitle")}
       supportIntro={
@@ -597,6 +610,9 @@ function LangfuseOnboardingGuide({
             </p>
           )}
           <TraceVerification verification={verification} />
+          {verification.verified && (
+            <TelemetryImportShortcut space={currentSpace} spaceId={spaceId} />
+          )}
         </>
       }
       advanced={

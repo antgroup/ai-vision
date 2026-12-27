@@ -74,8 +74,10 @@ for (const [source, options] of [
 
     await expect.poll(() => fixture.statsRequests.length).toBeGreaterThan(0)
     for (const url of fixture.statsRequests) {
-      expect(url.searchParams.get("start_time")).toBe("2026-10-22 00:00:00")
-      expect(url.searchParams.get("end_time")).toBe("2026-10-28 23:59:59")
+      expect(url.searchParams.get("start_time")).toBe(
+        "2026-10-22T00:00:00+00:00"
+      )
+      expect(url.searchParams.get("end_time")).toBe("2026-10-28T23:59:59+00:00")
     }
     expect(fixture.unexpected).toEqual([])
   })
@@ -89,8 +91,8 @@ test("the Bad Case list queries the month to date", async ({ page }) => {
 
   await expect.poll(() => fixture.recordsRequests.length).toBeGreaterThan(0)
   for (const url of fixture.recordsRequests) {
-    expect(url.searchParams.get("start_time")).toBe("2026-10-01 00:00:00")
-    expect(url.searchParams.get("end_time")).toBe("2026-10-28 12:00:00")
+    expect(url.searchParams.get("start_time")).toBe("2026-10-01T00:00:00+00:00")
+    expect(url.searchParams.get("end_time")).toBe("2026-10-28T12:00:00+00:00")
   }
   expect(fixture.unexpected).toEqual([])
 })
@@ -146,8 +148,10 @@ test.describe("New York daylight saving boundaries", () => {
 
     await expect.poll(() => fixture.statsRequests.length).toBeGreaterThan(0)
     for (const url of fixture.statsRequests) {
-      expect(url.searchParams.get("start_time")).toBe("2026-10-28 00:00:00")
-      expect(url.searchParams.get("end_time")).toBe("2026-11-03 23:59:59")
+      expect(url.searchParams.get("start_time")).toBe(
+        "2026-10-28T00:00:00-04:00"
+      )
+      expect(url.searchParams.get("end_time")).toBe("2026-11-03T23:59:59-05:00")
     }
     await expect(
       page.locator("main").getByRole("status").filter({ hasText: hint })
@@ -182,8 +186,10 @@ test.describe("New York daylight saving boundaries", () => {
 
     await expect.poll(() => fixture.statsRequests.length).toBeGreaterThan(0)
     for (const url of fixture.statsRequests) {
-      expect(url.searchParams.get("start_time")).toBe("2026-11-01 00:00:00")
-      expect(url.searchParams.get("end_time")).toBe("2026-11-08 00:00:00")
+      expect(url.searchParams.get("start_time")).toBe(
+        "2026-11-01T00:00:00-04:00"
+      )
+      expect(url.searchParams.get("end_time")).toBe("2026-11-08T00:00:00-05:00")
     }
     await expect(
       page.locator("main").getByRole("status").filter({ hasText: hint })
@@ -206,10 +212,10 @@ test.describe("New York daylight saving boundaries", () => {
       .poll(() => fixture.statsRequests.length)
       .toBeGreaterThan(requestsBeforeApply)
     expect(fixture.statsRequests.at(-1)?.searchParams.get("start_time")).toBe(
-      "2026-11-01 00:00:00"
+      "2026-11-01T00:00:00-04:00"
     )
     expect(fixture.statsRequests.at(-1)?.searchParams.get("end_time")).toBe(
-      "2026-11-08 00:00:00"
+      "2026-11-08T00:00:00-05:00"
     )
     expect(fixture.unexpected).toEqual([])
   })

@@ -174,6 +174,18 @@ def _io(span,direction):
     return next((_decoded(a[k]) for k in keys if k in a),None)
 
 
+def _session_io_matches(row, field, root):
+    value_key, source_key = field + 'Value', field + 'Source'
+    if value_key not in row or source_key not in row:
+        return False
+    value, source = row[value_key], row[source_key]
+    expected = _io(root, field)
+    if expected is None:
+        return value is None and source is None
+    return (value is not None and _decoded(value) == expected
+            and isinstance(source, dict) and source.get('traceId') == root['trace_id'])
+
+
 def _user(span):
     a=span.get('attributes',{})
     # user.id is a reserved collector identity, deliberately scrubbed from
@@ -303,6 +315,21 @@ def _safe_span_id(value):
     return value if isinstance(value,str) and len(value)==16 and all(c in '0123456789abcdef' for c in value.lower()) else {'invalid_type':type(value).__name__}
 
 
+def _native_list_preparing(status, payload, body):
+    """Only the OpenAPI preparation response for this exact window is transient."""
+    if (status != 503 or not isinstance(payload, dict)
+            or type(payload.get('code')) is not int or payload['code'] != 3039):
+        return False
+    details = payload.get('data')
+    if (not isinstance(details, dict) or set(details) - {'from', 'to', 'reason', 'query_id'}
+            or details.get('reason') not in ('preparing', 'preparation_not_found')
+            or any(type(details.get(k)) is not int or details[k] != body[k] for k in ('from', 'to'))):
+        return False
+    if 'query_id' not in details:
+        return details['reason'] == 'preparation_not_found'
+    return isinstance(details['query_id'], str) and len(details['query_id']) == 64
+
+
 def _paged(query,target,path,*,body=None,params=None,basic=False,limit=2,page_proof=None):
     rows=[]; declared=None
     for page in range(1,101):
@@ -318,6 +345,8 @@ def _paged(query,target,path,*,body=None,params=None,basic=False,limit=2,page_pr
                 'ids':[_safe_trace_id(row.get('trace_id') if isinstance(row,dict) else None)
                        for row in current[:200]] if isinstance(current,list) else [],
                 'meta':{key:_safe_page_fact(meta.get(key)) for key in ('page','limit','totalItems','totalPages','complete')}})
+            if page == 1 and _native_list_preparing(status, payload, body):
+                page_proof[-1]['preparing'] = True
         if status!=200 or not isinstance(payload,dict) or payload.get('code',0)!=0: return rows,False
         container=payload.get('data',{})
         if isinstance(container,list): current=container; meta=payload.get('meta',{})
@@ -337,7 +366,7 @@ def _paged(query,target,path,*,body=None,params=None,basic=False,limit=2,page_pr
 
 
 def _native_trace_inventory(query,target,path,*,body,expected,deadline,proof):
-    """Wait only for a complete, valid source subset; never hide page errors."""
+    """Wait for initial summary preparation or a valid subset, never a broken scan."""
     for attempt in range(1,62):
         pages=[]
         rows,complete=_paged(query,target,path,body=body,limit=1,page_proof=pages)
@@ -349,14 +378,15 @@ def _native_trace_inventory(query,target,path,*,body,expected,deadline,proof):
         entry={'attempt':attempt,'pages':pages,'complete':complete,'row_count':len(rows),
                'expected_count':len(expected),'unique':unique,'expected_subset':subset,'inventory_matches':matched}
         proof.append(entry)
-        if not complete or not subset or matched:
+        preparing = pages[0].get('preparing', False)
+        if not subset or matched or (not complete and not preparing):
             return rows,matched
-        # The strict pagination scan succeeded and returned no foreign or
-        # repeated IDs. A missing expected trace can still be in ingestion.
+        # OpenAPI returns Retry-After: 2 for 3039. A complete subset can
+        # still be in ingestion and shares the same original deadline.
         remaining=deadline-time.monotonic()
-        if remaining<=0:
+        if remaining<=0 or (preparing and remaining < 2):
             return rows,False
-        time.sleep(min(1,remaining))
+        time.sleep(2 if preparing else min(1,remaining))
     return rows,False
 
 
@@ -466,10 +496,9 @@ def verify_platform(report,target,*,query=None,poll_seconds=0):
                                     and _known_parts_equal(row.get('usage',{}),spans))
         else:
             roots=sorted((s for s in spans if not s.get('parent_span_id')),key=lambda s:s['start_time_unix_nano'])
-            check('platform.session.io.fields',bool(roots) and _decoded(row.get('inputValue'))==_io(roots[0],'input')
-                  and _decoded(row.get('outputValue'))==_io(roots[-1],'output')
-                  and row.get('inputSource',{}).get('traceId')==roots[0]['trace_id']
-                  and row.get('outputSource',{}).get('traceId')==roots[-1]['trace_id'])
+            check('platform.session.io.fields',bool(roots)
+                  and _session_io_matches(row, 'input', roots[0])
+                  and _session_io_matches(row, 'output', roots[-1]))
     status,public=query(target,'/api/public/sessions/'+urllib.parse.quote(session,safe=''),basic=True)
     session_traces=public.get('traces',[]) if isinstance(public,dict) else []
     ids=[r.get('id') for r in session_traces]

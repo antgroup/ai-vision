@@ -21,6 +21,7 @@ DIAGNOSIS_JOB_MANAGE = "diagnosis.job.manage"
 TELEMETRY_DASHBOARD_READ = "telemetry.dashboard.read"
 TELEMETRY_TRACE_READ = "telemetry.trace.read"
 TELEMETRY_TRACE_READ_SENSITIVE = "telemetry.trace.read_sensitive"
+TELEMETRY_HISTORY_IMPORT_MANAGE = "telemetry_history_import.manage"
 LEGACY_LANGFUSE_KEY_REVEAL = "legacy_langfuse_key.reveal"
 LEGACY_LANGFUSE_KEY_MANAGE = "legacy_langfuse_key.manage"
 
@@ -56,6 +57,7 @@ ADMIN_PERMISSIONS = DEVELOPER_PERMISSIONS | {
     SPACE_MEMBER_MANAGE,
     SPACE_KEY_MANAGE,
     LEGACY_LANGFUSE_KEY_MANAGE,
+    TELEMETRY_HISTORY_IMPORT_MANAGE,
 }
 
 ROLE_PERMISSIONS = {

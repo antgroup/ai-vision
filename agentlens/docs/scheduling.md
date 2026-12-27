@@ -151,6 +151,8 @@ Job Create/PATCH 统一限制 schedule cron 为合法五段表达式，最大相
   按 Job 高效获取最大 `scheduled_at`。
 - Scanner 每轮扫描前会结束上一轮的数据库读事务，避免 MySQL `REPEATABLE READ` 复用旧快照，
   导致运行期间新建或重新启用的定时 Job 一直不可见。
+- 冻结配置或创建 Task 遇到锁等待超时、死锁或序列化冲突时，Scanner 回滚当前 Job 的事务，
+  本轮继续调度其他 Job。下一轮按最新配置和原有调度基线重新判断该 Job 是否到期。
 
 相对查询窗口由 Runner 按 Task 逻辑时间计算：
 
@@ -376,6 +378,22 @@ Rescue 和 worker restart 只清统计、保留 execution_snapshot，同一 Task
 安全历史读取只检查已知 schema/安全形状，不要求当前可执行 ABI、退役 Executor 或 Projector。
 009 migration 只新增 nullable 列，legacy 原值保持可读。
 发布副本执行入口前，应确保 Worker 支持 `1.7.0`；回滚前应排空对应快照或保留兼容 Worker。
+
+Executor revision `1.8.0` applies to custom LLM system prompts, enabled attribution, explicit
+`logprobs`, and LLM user prompts with whitespace around an expression inside `{{...}}`.
+Even a user prompt alone can require this revision. Under `1.8.0`, `{{ agent_output }}` and
+`{{agent_output}}` resolve identically. The revision applies to the whole task, including
+copied Rules. Compact placeholders alone do not change the revision.
+
+Before upgrading, pause affected jobs and manual triggers. Let compatible workers finish
+outstanding tasks with padded placeholders, including any pending rescue attempts. Upgrade
+all API nodes, scheduler leader candidates and workers before resuming. Older writers can
+omit new prompt settings or select an older revision. Before rollback, drain `1.8.0` tasks
+or keep workers that support them.
+
+Retries, rescues and retests reuse the original snapshot. New workers reject pre-`1.8.0`
+snapshots with padded LLM placeholders before reading the source or calling a model.
+Start a new task to use the corrected rendering. Historical records remain readable.
 
 Common/Coding 八 Rule 的受管定义版本与 score_role 在新 Task 冻结和支持当前 ABI 的恢复时
 校验；旧版本/角色须显式同步，不能静默执行新算法。legacy 无快照 Task 同样在读取 Source 前

@@ -704,6 +704,37 @@ mod tests {
     }
 
     #[test]
+    fn lost_start_marker_allows_a_new_owner_to_drain_the_durable_queue() {
+        with_state_root(|_| {
+            let session_id = "lost-start-marker";
+            let payload = serde_json::json!({
+                "hook_event_name": "UserPromptSubmit", "session_id": session_id, "uuid": "first"
+            });
+            append_queue(session_id, &payload).unwrap();
+            let claim = || match claim_start_marker(session_id).unwrap() {
+                StartClaim::Claimed(token) => token,
+                StartClaim::Existing => panic!("missing marker must allow a fresh start"),
+            };
+            let owner = acquire_session(session_id).unwrap();
+            let old_token = claim();
+            drop(owner);
+            std::fs::remove_file(dirs::session_worker_start_file(session_id).unwrap()).unwrap();
+
+            let owner = acquire_session(session_id).unwrap();
+            let new_token = claim();
+            assert!(consume_start_marker(session_id, &old_token).is_err());
+            consume_start_marker(session_id, &new_token).unwrap();
+            let mut received = Vec::new();
+            drain_queue(session_id, Some(owner), |item| {
+                received.push(item.payload);
+                QueueDisposition::Ack
+            })
+            .unwrap();
+            assert_eq!(received, vec![payload]);
+        });
+    }
+
+    #[test]
     fn spawn_failure_persists_observable_marker_and_releases_owner() {
         with_state_root(|root| {
             let previous = std::env::var("CDXHOOKS_TEST_WORKER_SPAWN_FAILURE").ok();
@@ -1942,8 +1973,13 @@ fn write_start_marker_atomically(path: &Path, value: &Value) -> Result<(), Strin
     serde_json::to_writer(replacement.as_file_mut(), value).map_err(|error| error.to_string())?;
     replacement
         .flush()
-        .and_then(|_| replacement.as_file().sync_data())
         .map_err(|error| format!("{}: {error}", path.display()))?;
+    if value["status"] != "starting" {
+        replacement
+            .as_file()
+            .sync_data()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
     let (file, temporary) = replacement
         .keep()
         .map_err(|error| format!("{}: {}", path.display(), error.error))?;

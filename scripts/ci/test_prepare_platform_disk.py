@@ -202,7 +202,8 @@ if mode == 'remove_then_fail':
 class PlatformDiskWorkflowTests(unittest.TestCase):
     def test_only_selected_platform_and_candidate_jobs_prepare_sdk_capacity(self):
         root = Path(__file__).resolve().parents[2]
-        expected = {'diagnostics-e2e.yml': {'owned-platform-quick'},
+        expected = {'ci.yml': {'collector'},
+                    'diagnostics-e2e.yml': {'owned-platform-quick'},
                     'dockerhub-mirror.yml': {'distributed-smoke'},
                     'framework-e2e.yml': {'docker-platform', 'browser-platform', 'browser-platform-nvidia'},
                     'minimax-code-oci-candidate.yml': {'qualify'},
@@ -228,7 +229,7 @@ class PlatformDiskWorkflowTests(unittest.TestCase):
                 self.assertGreater(python_index, next(i for i, s in enumerate(steps) if s.get('uses') == 'actions/checkout@v4'))
                 count += 1
             self.assertEqual(found, selected)
-        self.assertEqual(count, 9)
+        self.assertEqual(count, 10)
         for path in (root / '.github/workflows').glob('*.yml'):
             if path.name not in expected:
                 self.assertNotIn('prepare_platform_disk.py', path.read_text())

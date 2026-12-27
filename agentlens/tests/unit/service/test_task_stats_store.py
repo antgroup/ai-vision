@@ -186,6 +186,177 @@ def test_window_defaults_and_rejects_invalid_ranges():
         resolve_task_stats_window("not-a-time", None)
 
 
+@pytest.mark.parametrize("host", ["UTC", "America/New_York"])
+@pytest.mark.parametrize(
+    ("start", "end", "offset"),
+    [
+        ("2026-03-08T00:00:00-05:00", "2026-03-15", "-04:00"),
+        ("2026-11-01T00:00:00-04:00", "2026-11-08", "-05:00"),
+    ],
+)
+def test_calendar_week_limit_across_dst(monkeypatch, host, start, end, offset):
+    import time
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", host)
+            time.tzset()
+            exact = resolve_task_stats_window(start, f"{end}T00:00:00{offset}")
+            assert exact[0] < exact[1]
+            with pytest.raises(InvalidTimeRange, match="7 days"):
+                resolve_task_stats_window(start, f"{end}T00:01:00{offset}")
+    finally:
+        time.tzset()
+
+
+def test_default_end_does_not_treat_client_offset_as_dst(monkeypatch):
+    import time
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "UTC")
+            time.tzset()
+            now = datetime(2026, 6, 8, 12)
+            # Neither client changed clocks. Only their offsets differ from UTC.
+            assert resolve_task_stats_window("2026-06-01T11:00:00-01:00", None, now=now) == (
+                now - timedelta(days=7),
+                now,
+            )
+            with pytest.raises(InvalidTimeRange, match="7 days"):
+                resolve_task_stats_window("2026-06-01T12:00:00+01:00", None, now=now)
+    finally:
+        time.tzset()
+
+
+def test_window_default_end_uses_host_offset_at_now(monkeypatch):
+    import time
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # A UTC client and a New York host have different wall clocks.
+            # Explicit and default ends still represent the same instant.
+            for start, now, end in [
+                ("2026-10-30T19:00:00Z", datetime(2026, 11, 6, 14), "2026-11-06T19:00:00Z"),
+                (
+                    "2026-10-30T12:00:00-07:00",
+                    datetime(2026, 11, 6, 14),
+                    "2026-11-06T12:00:00-07:00",
+                ),
+                (
+                    "2026-10-30T14:01:00-04:00",
+                    datetime(2026, 11, 6, 14),
+                    "2026-11-06T14:00:00-05:00",
+                ),
+                (
+                    "2026-03-06T14:00:00-05:00",
+                    datetime(2026, 3, 13, 14),
+                    "2026-03-13T14:00:00-04:00",
+                ),
+            ]:
+                assert resolve_task_stats_window(start, None, now=now) == resolve_task_stats_window(
+                    start, end
+                )
+            assert resolve_task_stats_window(None, "2026-03-08T06:00:00-04:00") == (
+                datetime(2026, 3, 7, 23),
+                datetime(2026, 3, 8, 6),
+            )
+            with pytest.raises(InvalidTimeRange, match="7 days"):
+                resolve_task_stats_window(
+                    "2026-03-06T13:59:00-05:00", None, now=datetime(2026, 3, 13, 14)
+                )
+    finally:
+        time.tzset()
+
+
+def test_window_converts_offset_aware_iso_to_server_timezone_and_handles_dst_fallback(monkeypatch):
+    import time
+
+    def set_tz(tz: str) -> None:
+        monkeypatch.setenv("TZ", tz)
+        time.tzset()
+
+    try:
+        set_tz("UTC")
+        start, end = resolve_task_stats_window(
+            "2026-12-15T17:06:38+08:00",
+            "2026-12-15T20:06:38+08:00",
+        )
+        assert start == datetime(2026, 12, 15, 9, 6, 38)
+        assert end == datetime(2026, 12, 15, 12, 6, 38)
+
+        # Valid 20-minute interval across America/New_York repeated DST hour on a UTC host.
+        repeat_start, repeat_end = resolve_task_stats_window(
+            "2026-11-01T01:50:00-04:00",
+            "2026-11-01T01:10:00-05:00",
+        )
+        assert repeat_start == datetime(2026, 11, 1, 5, 50, 0)
+        assert repeat_end == datetime(2026, 11, 1, 6, 10, 0)
+
+        # Seven calendar days in America/New_York across autumn fallback (169 elapsed hours).
+        dst_start, dst_end = resolve_task_stats_window(
+            "2026-11-01T00:00:00-04:00",
+            "2026-11-08T00:00:00-05:00",
+        )
+        assert dst_start == datetime(2026, 11, 1, 4, 0, 0)
+        assert dst_end == datetime(2026, 11, 8, 5, 0, 0)
+
+        # One minute past seven calendar days is still rejected across autumn fallback.
+        with pytest.raises(InvalidTimeRange):
+            resolve_task_stats_window(
+                "2026-11-01T00:00:00-04:00",
+                "2026-11-08T00:01:00-05:00",
+            )
+        # Arbitrary large offset deltas cannot extend the 7-day cap.
+        with pytest.raises(InvalidTimeRange):
+            resolve_task_stats_window(
+                "2026-11-01T00:00:00+14:00",
+                "2026-11-08T00:00:00-12:00",
+            )
+
+        # Non-UTC fixed-offset host converts the same repeated-hour range unambiguously.
+        set_tz("Asia/Shanghai")
+        sh_start, sh_end = resolve_task_stats_window(
+            "2026-11-01T01:50:00-04:00",
+            "2026-11-01T01:10:00-05:00",
+        )
+        assert sh_start == datetime(2026, 11, 1, 13, 50, 0)
+        assert sh_end == datetime(2026, 11, 1, 14, 10, 0)
+
+        # Non-UTC DST host rejects ambiguous repeated-hour boundaries explicitly instead of
+        # misreporting a valid forward interval as inverted.
+        set_tz("America/New_York")
+        with pytest.raises(InvalidTimeRange, match="ambiguous repeated local DST hour"):
+            resolve_task_stats_window(
+                "2026-11-01T01:50:00-04:00",
+                "2026-11-01T01:10:00-05:00",
+            )
+        # A genuinely inverted interval is still rejected as start >= end in UTC.
+        with pytest.raises(InvalidTimeRange, match="start_time must be earlier than end_time"):
+            resolve_task_stats_window(
+                "2026-11-01T01:10:00-05:00",
+                "2026-11-01T01:50:00-04:00",
+            )
+        # Non-ambiguous boundaries spanning the autumn fallback still resolve cleanly.
+        ny_start, ny_end = resolve_task_stats_window(
+            "2026-11-01T00:00:00-04:00",
+            "2026-11-08T00:00:00-05:00",
+        )
+        assert ny_start == datetime(2026, 11, 1, 0, 0, 0)
+        assert ny_end == datetime(2026, 11, 8, 0, 0, 0)
+        # Naive 7-day wall-clock range across host autumn fallback keeps working.
+        naive_start, naive_end = resolve_task_stats_window(
+            "2026-11-01T00:00:00",
+            "2026-11-08T00:00:00",
+        )
+        assert naive_start == datetime(2026, 11, 1, 0, 0, 0)
+        assert naive_end == datetime(2026, 11, 8, 0, 0, 0)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 def test_owner_snapshot_rejects_source_stats():
     store, _ = _store()
     with pytest.raises(ValueError, match="empty source"):

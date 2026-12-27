@@ -142,7 +142,7 @@ async function fixture(path: string) {
   return { host, router, rendered, dispose }
 }
 
-for (const route of ["/labs/memory", "/trace/compare"]) {
+for (const route of ["/labs/memory", "/trace/compare", "/settings/telemetry-import"]) {
   test(`${route}: explicit URL space wins over a different saved selection`, async () => {
     const view = await fixture(`${route}?spaceId=space-b&a=first&b=second`)
     try {
@@ -193,3 +193,21 @@ for (const route of ["/labs/memory", "/trace/compare"]) {
     }
   })
 }
+
+test("telemetry import keeps a deep-linked job only in its original Space", async () => {
+  const view = await fixture(
+    "/settings/telemetry-import?spaceId=space-b&source=langfuse&job=job-b"
+  )
+  try {
+    assert.equal(view.host.querySelector("output")?.textContent, "space-b")
+    assert.equal(new URLSearchParams(view.router.state.location.search).get("job"), "job-b")
+    await act(async () => view.host.querySelector("button")!.click())
+    assert.equal(view.host.querySelector("output")?.textContent, "space-a")
+    const query = new URLSearchParams(view.router.state.location.search)
+    assert.equal(query.get("spaceId"), "space-a")
+    assert.equal(query.get("source"), "langfuse")
+    assert.equal(query.has("job"), false)
+  } finally {
+    await view.dispose()
+  }
+})

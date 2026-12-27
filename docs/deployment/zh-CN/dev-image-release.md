@@ -32,6 +32,10 @@ Daily 发布说明按 PR 标签分类。`enhancement`、`bug`、`documentation` 
 
 手动 Daily／Dev 设置 `publish=true` 后，可在相同源码和制品检查通过后发布。也可以先审阅手动候选，再用推进工作流发布原有的冻结制品。
 
+定时 Daily 和设置了 `publish=true` 的手动 Daily 在写入版本标签前，会比对候选提交与 `develop` 的 `.github/workflows` 目录。两者不同时，[GitHub 会限制创建 Release](https://docs.github.com/en/rest/releases/releases#create-a-release)。如果只有其他文件变化，仍发布已验收的提交。如果工作流有变化且该版本尚未使用，独立作业会用 `actions: write` 权限从最新 `develop` 自动发起一次新运行，保留快照日期和修订号。手动运行时请将 `daily_retry_version` 留空。
+
+原运行摘要会给出新运行的链接。触发成功只表示已排队。新运行会核验排队期间已发布的版本，或重新完成验收后发布。如果工作流再次变化，或者发现变化时已经开始写入版本，发布会停止。重试前请先核对 GHCR 版本镜像、Git 标签和 Release。已有版本标签时，变更内容需要使用新的修订号。
+
 Daily 使用固定的快照日期。按 `YYYYMMDD` 设置 `snapshot_date`，重试或跨午夜时保留它。首个快照使用 `0.6.0-daily.YYYYMMDD`，当天第二个验收快照使用 `0.6.0-daily.YYYYMMDD.2`。重跑保留所选版本，run ID／attempt 用于区分构建身份。已验收的内容改变时，必须使用新的当日修订号。
 
 正式 RC 使用 `0.6.0-rc.1` 作为 VERSION，Git 标签为 `v0.6.0-rc.1`。推送该标签会进入带审批的 RC 流程。验证 CI 时手动运行 Daily 或 Dev 分支试跑，GHCR 暂存标签按运行 ID 和尝试次数生成。
@@ -43,10 +47,10 @@ PR 按改动路径选择 Linux 基础检查，包括版本和 release PR。集�
 ## 候选验收与发布
 
 1. 确定准确的源码 SHA 和已批准的上游 SigNoz 镜像索引 digest。定时和手动滚动 Daily、正式版和 RC 读取[依赖锁文件](../../../deploy/config/release-dependencies.json)中对应基础版本的固定索引。公开候选将同一索引复制到 `ghcr.io/antgroup/ai-vision/data-backend` 并回读校验。
-2. 发起手动候选前，确认所选源码通过基础 CI。工作流构建插件及配套普通 CLI。
+2. 发起手动候选前，确认所选源码通过基础 CI。工作流组装插件包并构建配套普通 CLI。
 3. 在 Linux amd64／arm64 构建器上构建变化的自有镜像，或验证从已发布 Release 复用的两个架构。记录实际构建身份和 digest，使用唯一候选 tag。
 4. 生成带校验和的 CLI／制品、`release-manifest.json` 和两份固定变量文件。manifest 绑定 `source_repository`、`release_tag`、`product_version`、源码 SHA 和原始 build ID。
-5. 验证五个公开候选镜像引用均可匿名读取。Daily 的 SDK 矩阵直接部署本次候选的 data-backend 镜像，并在写入数据前核对运行容器的镜像 ID。浏览器、诊断和原生插件源码测试沿用各自的精度测试镜像。制品验收使用打包后的 Linux amd64 CLI 和准确发布镜像，分别部署 OceanBase CE 和 seekdb，验证健康、认证、OTLP 写入和 API 回读（含原生记忆操作）、重新部署后的数据持久性、镜像身份及清理。
+5. 验证五个公开候选镜像引用均可匿名读取。SDK、浏览器、诊断和原生 Agent 测试使用同一份候选清单，在写入数据前核对运行容器的镜像 ID，验证当前后端源码与候选 data-backend 镜像的兼容性。制品验收使用打包后的 Linux amd64 CLI 和准确发布镜像，分别部署 OceanBase CE 和 seekdb，验证健康、认证、OTLP 写入和 API 回读（含原生记忆操作）、重新部署后的数据持久性、镜像身份及清理。
 6. 将准确的制品大小、哈希及两份脱敏后的成功 smoke 回执冻结到 `candidate-acceptance.json`。包含个人版的运行还会验收双架构制品，并在最终验收记录中加入回执。仅构建候选的运行在验收后结束。
 7. 发布时，校验候选来源及当前远端状态，为五个公开镜像添加版本标签，再发布带版本号的 Release。下载并比较实际附件字节后移动滚动标签。正式版和 RC 另需已审阅的说明和受保护审批。
 
@@ -104,14 +108,28 @@ Nemo Relay 场景）。SDK 到浏览器验收以及 OceanBase 和 seekdb 制品�
 
 正式发布级别默认运行 macOS 源码测试。如果托管 runner 容量不足，维护者可以在手动
 运行 **CI**（release 级别）或 **Release images** 时显式设置
-`skip_macos_source_tests=true`。此选项不跳过 Mac 制品构建、架构和最低系统版本
+`skip_macos_source_tests=true`。此选项不影响制品复用、架构和最低系统版本
 校验，也不影响发布审批。正式标签发布时，先停止同标签仍在运行的自动任务，
 并确认版本尚未发布；然后在同一标签手动运行 **Release images**，设置
 `publish=true` 并显式选择跳过。在工作流摘要中核对跳过项，并在发布说明中披露。
 
-正式发布及其预演使用 `macos-26` 打包 macOS ARM64 CLI 和 Rust hook。上传前，
-工作流核验实际交付二进制的 ARM64 架构，并检查部署目标：Go CLI 不高于 macOS 12.0，Rust hooks 不高于 macOS 11.0。Go CLI 需要 macOS 12 Monterey 或更高版本。正式发布的 macOS ARM64 源码检查
-也在 macOS 26 上运行，其中包括 Native 检查及 Weaver 使用的证据。这些源码作业
+正式发布和预演默认在 `macos-26` 上构建 macOS ARM64 CLI 和需要重新编译的 Rust hook。
+如果打包任务因容量不足无法启动，可手动运行 **Release images** 并设置
+`use_macos_15_arm64=true`，让这些构建改用 `macos-15`。复用已验证的 hook 时，
+只有 CLI 构建需要这台机器。自动标签构建、Daily 和 Dev 保持不变。
+
+- 分支预演时，设置 `release_preview=true` 和 `publish=false`。
+- 如果标签构建阻塞在验收阶段，先停止该任务，确认尚未开始发布，再在同一标签上
+  设置 `publish=true` 手动运行。发布仍需独立审批。若发布中途被打断，
+  请按[正式发布恢复流程](#恢复正式版或-rc-发布)处理。
+
+两种机器都要在上传前校验实际交付的二进制文件。架构必须为 ARM64，声明的最低
+macOS 版本对 Go CLI 不得高于 12.0，对三个 Rust hook 均不得高于 11.0。
+Go CLI 需要 macOS 12 Monterey 或更高版本。复用 ARM64 hook 前，发布流程会按相同标准
+检查架构和最低系统版本。只要有一个 hook 要求更高的 macOS 版本，就会重新构建整套 hook。
+
+构建机选择与 `skip_macos_source_tests` 相互独立。正式发布的 macOS ARM64 源码检查仍在 macOS 26 上运行，
+其中包括 Native 检查及 Weaver 使用的证据。这些源码作业
 共用一个 `queue: max` 队列，每次只申请一台托管 macOS ARM64 runner。数据库制品 smoke 失败时，
 Actions 记录最后观测到的部署阶段和固定错误类别，原始日志留在 runner 内。
 
@@ -125,7 +143,7 @@ Agent 测试由独立手动工作流 [Intel macOS Docker](../../../.github/workf
 待工作流进入默认分支后，从候选源码检出目录执行。将 `SOURCE_REF` 设为指向清单中
 `source_sha` 的分支或标签，将 `MANIFEST` 设为 **Release images** 工作流中已核验的候选
 `release-manifest.json`。传入完整清单后，工作流会核对清单记录的源码 SHA 与实际检出提交，
-并生成与正式 CI 相同的源码测试镜像列表，其中包含按摘要固定的 SigNoz 精度 fixture。
+并使用与正式 CI 相同的固定镜像，包括已核验的 data-backend 镜像。
 
 ```bash
 SOURCE_REF=...
@@ -171,6 +189,13 @@ Claude 内部和进程端到端 p95 均低于 50 ms，以及 Claude PostToolUse 
 两种架构均使用包内数据后端验证原生记忆操作回读。
 最终的 `release-assets` 与 `release-acceptance` 保留分布式附件，加入个人版
 安装器、清单、压缩包和验收凭证。晋级使用最终凭证，安装下载使用固定版本 Release。
+
+当产品版本为 `0.8.1` 时，两个原生 Linux 架构的作业会分别从 v0.7.1 和 v0.8.0
+升级到候选包。每条路径都要验证预检能拦截异常，并验证迁移失败、就绪超时和安装器中断后的恢复。
+每次恢复、升级和重建容器后，都要用原凭据读取历史数据、写入并读回新数据。
+最终验收会用历史发布和候选包核对 `personal-upgrades-<attempt>-<architecture>` 中的四份回执，
+将结果写入 `candidate-acceptance.json` 的 `personal_upgrades` 字段。发布和重试时会重新核验。参阅
+[个人版原地升级和恢复步骤](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance)。
 
 ## 审阅并推进冻结候选
 
@@ -236,7 +261,15 @@ aiv logs --namespace aivision -n 80 backend
 
 默认复用基线是最近发布的带版本号产品 Release，`reuse_release` 可明确指定。CI 校验 manifest、校验和和源码 tag。构建上下文未变时可保留镜像 digest 与真实原始身份；元数据缺失或输入改变时重新构建。`force_rebuild=true` 用于刷新构建／基础镜像。源码测试和部署验收结论始终重新获取。
 
-源码检查独立于发布准备。缺少 SigNoz 配置或镜像仓库权限会阻止制品生产，源码回归仍运行。源码 fixture 的 SigNoz v1 回读不等于候选的原生 Langfuse v1 回读。
+工作流摘要会列出 Rust hook 的原始构建 ID 和提交。受版本控制的构建输入未变，且已发布的基线提交属于候选的祖先时，才可整组复用全部 13 个二进制文件。工作流按发布清单核对压缩包和每个文件的校验和，只取出 hook，合包后再次校验。
+
+如果 `rust_hooks` 记录缺少必填字段，或 Release 的附件列表中没有 `plugin-dist.tar.gz`，工作流会重新构建 hook 和提供下载的后端镜像，其他符合条件的镜像仍可复用。构建身份无效、校验和冲突或已列出的附件下载失败，都会中止验收。
+
+每次构建都会在 Node 插件任务中运行安装器检查，复用 hook 时也会执行。重新构建 hook 时，还会在 Linux x64 上运行开发用回放测试，并在各目标平台上检查原生生产制品。
+
+需要刷新工具链或未固定版本的依赖时，设置 `force_rebuild=true`。复用可省去两个 Mac hook 作业。两种架构的 Mac CLI 构建、Node 插件构建、源码测试选择、部署验收和独立审批保持不变。
+
+发布流程中的源码检查依赖镜像仓库校验任务输出的候选镜像列表。如果准备或校验失败，先修复对应步骤再重新验收。制品部署冒烟测试会在不挂载源码的环境下单独验证 Langfuse v1 回读。
 
 候选验收失败后使用 **Re-run all jobs**，确保 CLI、镜像和检查属于同一 attempt。Daily 保留快照日期及修订号。已接受内容改变时使用下一个修订号。失败后唯一候选镜像 tag 可能保留。
 

@@ -313,6 +313,20 @@ Omitting the target selects default Docker. Existing Docker installations remain
 supported through their original Go workflow and are not converted automatically.
 Do not mix ownership or remove markers/labels to adopt resources.
 
+Docker and CLI-managed Compose operations run under the same OS account share a
+host-local lock for each canonical state directory. It protects cast, redeploy,
+destroy (including purge), Deferred preparation/configuration/recovery, and
+Compose up/down/purge. The lock file is kept under
+the fixed system `/tmp` directory (`/private/tmp` on macOS) and remains there
+after the operation finishes. CLI purge preserves these lock files. An external
+host cleanup job must leave active lock files in place.
+
+Use the same OS account for all mutations of a deployment. If different OS
+accounts operate on the same state directory, they must be able to use the same
+shared lock file and access the deployment state. The CLI has no per-user
+fallback. An inaccessible or invalid lock fails the operation before ownership
+changes or Docker mutations.
+
 Only CLI-managed Compose creates immutable private bundles under
 `<namespace-state>/compose/bundles/<identity>/`. Cast and status display the path.
 New bundles use a keyed identity. Keep the original owner-only key with the full
@@ -663,6 +677,67 @@ rejects changing backend within an existing namespace. Use a new deployment and
 migrate data explicitly; changing backend is not a data migration. The fixed
 Kubernetes path uses the OceanBase Kubernetes Operator and does not support seekdb.
 
+### Install before external OceanBase is available
+
+For Docker image deployments, prepare an installation with an explicit pending
+database state. This prepares application images and persists the deployment
+settings on the host. It starts no database or business service containers.
+
+```bash
+aiv cast --namespace example --workdir /srv/aiv --defer-db
+aiv status --namespace example --workdir /srv/aiv
+# Database configuration required (DB_CONFIG_REQUIRED)
+```
+
+Supply a reachable OceanBase MySQL tenant once it is ready. Set `OB_PW` through
+the execution environment or use `--ob-password-file`. The current connection
+templates require passwords made of letters, digits, underscores or hyphens.
+
+```bash
+aiv cast --namespace example --workdir /srv/aiv --configure-db \
+  --ob-host db.example.internal --ob-port 2881 --ob-tenant aivision \
+  --ob-user root --ob-password-env OB_PW
+```
+
+Initialization creates application databases, runs migrations and bootstraps
+the integration before publishing business HTTP and OTLP endpoints. The
+persisted phases are `DB_CONFIG_REQUIRED`, `DB_INITIALIZING`, `DB_INIT_FAILED`,
+`DB_INITIALIZED`, `SERVICES_STARTING`, and `READY`.
+
+After a failed initialization, correct the permissions or credentials and repeat
+the configuration command. Once database writes may have started, the recorded
+host, port and tenant stay fixed. Existing databases and data are retained.
+A partially applied migration that cannot safely resume requires operator
+inspection. Before removing failed bootstrap containers, the CLI retains a
+sanitized stage, the last reported migration revision when available, and an
+error category in the deployment state. Run `aiv status` to read this diagnostic.
+Existing databases and migration checkpoints are preserved.
+
+The installation records a fingerprint of the product blueprint, required
+components and non-connection settings. Resume with the same blueprint and
+configuration. Independent `OCEANBASE_DSN` overrides are rejected. All consumers
+must use the configured host, tenant account and application database names.
+SQL probe containers have an installation identity and are reconciled on retry
+and teardown, including after an abnormal CLI exit.
+
+After initialization succeeds, a service startup failure or CLI interruption can
+be resumed with `aiv cast --namespace example --workdir /srv/aiv`. The existing
+image entrypoints still perform their ordinary migration-version checks during
+service startup. The database bootstrap phase is skipped.
+
+Use the same namespace and host workdir across invocations. Status combines the
+saved initialization phase with actual service health. The host state directory
+contains a separate `secrets/` directory with mode 0700 and secret files with
+mode 0600. Failed setup credentials are not committed. Database passwords are
+forwarded through container environment variables, so Docker administrators can
+read them through container inspection. Same-instance cast,
+redeploy and destroy operations take a deployment lock released by the OS on
+process exit.
+
+Standalone Compose and Kubernetes support can follow separately. The existing
+bundled and immediately configured external database commands are available as
+documented below.
+
 <a id="existing-oceanbase"></a>
 
 Already running an OceanBase? Skip the bundled container and connect to yours:
@@ -757,7 +832,7 @@ If cleanup is interrupted, rerun the same command with the original selectors.
 | Command | What it does |
 |---|---|
 | `query trace list\|get\|export\|metrics` | List, fetch or export traces; aggregate the full time window with coverage. |
-| `query span list\|get` | List a trace's spans, or fetch one span. |
+| `query span list\|get` | Fetch spans by ID. Use `query trace get` to find span IDs. |
 | `query session list\|get\|io\|usage` | List/inspect agent sessions, their I/O and token usage. |
 | `query log list\|query\|export` | List, query (`--mode fieldsJson\|rawSql`) or export events. |
 | `query metric query` | Run a timeseries query (`--sql`, raw SQL). |
@@ -912,9 +987,27 @@ The kit preserves the input bytes in `original.vars.yaml` (0600). If the flag
 instead describes merging the file, omit it. Use only `upgrade.vars.yaml`
 with the existing installation.
 
-Older CLIs can use the target release's verified CLI and vars assets directly.
-Verify the staged CLI's `--version`, create a private six-key overlay from the
-release and use it with the original saved state and selectors.
+If the staged `--version` check times out or ends with a signal, preparation
+stops without publishing the kit. Check the diagnostic before retrying.
+
+- `release preparation timed out` means the shared 15-minute budget expired.
+  Check how long the release assets took to download.
+- `--version timed out` means the CLI check reached its own 30-second limit.
+  Check the deployment host's load.
+- For a signal, match the child PID and UTC failure time to host logs. On
+  macOS, look in Console for messages around that time containing the PID
+  or `aiv`. Include the target version, elapsed time and signal number when
+  reporting a failure. A signal alone does not identify the cause.
+
+For manual verification or an older CLI, use the same versioned Release for
+the manifest, database vars, checksums and CLI archive matching the deployment
+host's OS and architecture. Verify all three assets against `SHA256SUMS`.
+Check the manifest's repository, release tag and product version. Confirm
+that the five image digests and embedded manifest in the vars file match
+`release-manifest.json`. Extract the CLI in a fresh directory and confirm
+`./aiv --version` prints exactly `aiv <product_version>`. Stop if any check
+fails or the host blocks execution. Only then create the private six-key
+overlay described above and use it with the original saved state and selectors.
 
 After checking the upgraded instance and a retained Trace, finish installing
 the target CLI. Inspect `command -v aiv` and confirm the permanent binary

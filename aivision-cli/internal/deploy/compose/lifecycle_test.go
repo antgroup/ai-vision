@@ -454,3 +454,35 @@ func TestDownPurgeRetainsMetadataIdentityAndSavedRecords(t *testing.T) {
 		t.Fatalf("named-volume purge not requested: %v", calls[len(calls)-1])
 	}
 }
+
+func TestExistingComposeFileRejectsPendingDockerStateBeforeMutations(t *testing.T) {
+	file, config := lifecycleFixture(t)
+	dir := config["x-aivision"].(map[string]any)["state_dir"].(string)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(dir, "deferred.json")
+	original := []byte(`{"version":1,"id":"pending-install","phase":"DB_CONFIG_REQUIRED"}`)
+	if err := os.WriteFile(pending, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	err := runLifecycle(fixtureExecutor(t, config, &calls), file, os.DevNull, "up", false)
+	if err == nil || !strings.Contains(err.Error(), "original Docker CLI") {
+		t.Errorf("pending Docker installation adopted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".compose-state.json")); !os.IsNotExist(err) {
+		t.Error("Compose marker written over pending Docker installation")
+	}
+	for _, args := range calls {
+		for _, arg := range args {
+			if arg == "up" || arg == "stop" || arg == "rm" || arg == "run" || arg == "down" {
+				t.Errorf("Compose mutated containers: %v", args)
+			}
+		}
+	}
+	data, err := os.ReadFile(pending)
+	if err != nil || string(data) != string(original) {
+		t.Fatal("pending installation was modified")
+	}
+}

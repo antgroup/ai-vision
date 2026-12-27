@@ -5,6 +5,10 @@ import { createInstance } from "i18next"
 import { readFileSync } from "node:fs"
 import * as React from "react"
 import * as metricModel from "../src/components/diagnose/diagnoser/metricDefinitionModel.ts"
+import {
+  changedSpecFields,
+  copyDraftSpec,
+} from "../src/components/diagnose/diagnoser/management.ts"
 import { SCENARIO_LABEL_KEYS } from "../src/components/diagnose/types.ts"
 import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
 
@@ -83,8 +87,10 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       },
     },
     "../types": { SCENARIO_LABEL_KEYS },
+    "./PromptSection": { PromptSection: "PromptSection" },
     "./LazyCodeMirrorEditor": { LazyCodeMirrorEditor: "prompt-editor" },
     "./DiagnoserFormSection": { DiagnoserFormSection: "section" },
+    "./ManagementFields": { ManagementFields: "management-fields" },
     "./MetricDefinitionEditor": metricEditor,
     "./metricDefinitionModel": metricModel,
     "./RawTraceVariablePicker": {
@@ -106,7 +112,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       agentUuid: "agent",
       onClose: () => {},
       editing,
-      existingScenarios: ["coding"],
+      categoryOptions: [{ key: "Reviews", label: "Reviews" }],
       modelConnections,
     })
     initializing = false
@@ -163,11 +169,11 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
         value: string
       ) => void
     )(" Updated {{agent_output}} ")
-    const selections = uiElements(tree, "Select")
-    ;(
-      selections.find((node) => node.props.value === "outcome")!.props
-        .onValueChange as (value: string) => void
-    )("process")
+    const fields = uiElements(tree, "management-fields")[0]
+    ;(fields.props.onPath as (value: string[]) => void)([
+      "Review",
+      "Completeness",
+    ])
     ;(
       uiElements(tree, "model-select").find(
         (node) => node.props.value === "old-connection"
@@ -179,7 +185,7 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
       spec: {
         ...original.spec,
         prompt: "Updated {{agent_output}}",
-        category: "process",
+        category_path: ["Review", "Completeness"],
         model_connection_uuid: "new-connection",
       },
     })
@@ -194,8 +200,41 @@ test("new LLM diagnosers retain the default quality metric and unit weight", () 
   assert.deepEqual(spec.metrics, [{ name: "quality", desc: "质量" }])
   assert.equal(spec.weight, 1)
   assert.equal(spec.runtime_type, "codex")
-  assert.equal(spec.scenario, "coding")
+  assert.equal(spec.scenario, "common")
+  assert.equal(spec.status, "调试中")
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
+  assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+  assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+})
+
+test("disabling saved attribution removes both prompts from the update", () => {
+  const original = {
+    prompt: "Review {{trace_id}}",
+    metrics,
+    classification_enabled: true,
+    classification_system_prompt: "Instructions",
+    classification_user_prompt: "Classify {{trace_id}}",
+  }
+  const modal = modalPayload({
+    uuid: "judge",
+    name: "Code quality",
+    description: "",
+    spec: original,
+  })
+  const toggle = uiElements(
+    uiElements(modal.render(), "PromptSection")[1].props.toggle,
+    "input"
+  )[0]
+  assert.ok(toggle)
+  ;(toggle.props.onChange as (event: { target: { checked: boolean } }) => void)(
+    { target: { checked: false } }
+  )
+  modal.render()
+  const { spec } = modal.save()
+  assert.equal(spec.classification_enabled, false)
+  assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+  assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+  assert.equal(original.classification_user_prompt, "Classify {{trace_id}}")
 })
 
 test("removing an LLM model binding leaves the existing scoring definition intact", () => {
@@ -224,6 +263,33 @@ test("removing an LLM model binding leaves the existing scoring definition intac
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
 })
 
+test("a partial edit can clear a binding and send explicit zero, false and model defaults", () => {
+  const source = {
+    model_connection_uuid: "model",
+    enable_thinking: false,
+    logprobs: true,
+    temperature: 1,
+  }
+  const initial = { ...source, system_prompt: "" }
+  const next = {
+    system_prompt: "",
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  }
+  assert.deepEqual(changedSpecFields(initial, next), {
+    model_connection_uuid: null,
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  })
+  assert.deepEqual(copyDraftSpec(source, initial, next), {
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  })
+})
+
 function metricRows(tree: unknown) {
   const editor = uiElements(tree, "MetricDefinitionEditor")[0]
   assert.ok(editor)
@@ -232,12 +298,12 @@ function metricRows(tree: unknown) {
     editor.props
   )
   const fields = uiElements(rendered, "Input")
-  assert.ok(fields.every((field) => field.props.disabled === true))
+  assert.ok(fields.every((field) => !field.props.disabled))
   assert.equal(uiElements(rendered, "Button").length, 0)
   return fields.map((field) => field.props.value)
 }
 
-test("editing a multi-metric LLM diagnoser renders every existing name and description read-only", () => {
+test("editing a multi-metric LLM diagnoser renders every existing name and description for editing", () => {
   const modal = modalPayload({
     uuid: "judge",
     name: "Code quality",
@@ -260,16 +326,45 @@ test("editing a multi-metric LLM diagnoser renders every existing name and descr
   ])
 })
 
-test("creating an LLM diagnoser renders only its default quality metric read-only", () => {
+test("creating an LLM diagnoser renders only its default quality metric", () => {
   const fields = metricRows(modalPayload().render())
   assert.equal(fields.length, 2)
   assert.equal(fields[0], "quality")
 })
 
+for (const field of ["name", "desc"] as const) {
+  test(`LLM metric ${field} accepts 512 Unicode characters and rejects 513`, () => {
+    const metric = metricModel.createDefaultMetricDefinitionDraft()
+    metric[field] = "🧪".repeat(512)
+    assert.equal(metricModel.areMetricDefinitionsValid([metric], "llm"), true)
+    metric[field] += "x"
+    assert.equal(metricModel.areMetricDefinitionsValid([metric], "llm"), false)
+  })
+}
+
 const rawSpanPrompt =
   "Judge only {{spans[0].attributes.answer}} from {{trace_id}}."
 
-test("scenario cards preserve custom names and localize supported scenes without rewriting values", () => {
+test("a copy-only diagnoser card exposes its copy action", () => {
+  const { DiagnoserCard } = nativeUiHarness({
+    "@/lib/utils": { cn: () => "" },
+    "./diagnoserColors": { getDimensionTheme: () => ({}) },
+  }).load<{ DiagnoserCard: (props: Record<string, unknown>) => unknown }>(
+    "components/diagnose/diagnoser/DiagnoserCard.tsx"
+  )
+  const onCopyDraft = () => {}
+  const card = DiagnoserCard({
+    diagnoser: { type: "custom", engine: "rule", name: "Copy me" },
+    onCopyDraft,
+  })
+  assert.equal(uiElements(card, "DropdownMenuTrigger").length, 1)
+  assert.deepEqual(
+    uiElements(card, "DropdownMenuItem").map((item) => item.props.onSelect),
+    [onCopyDraft]
+  )
+})
+
+test("cards localize management status including legacy records", () => {
   for (const language of ["zh-CN", "en-US"]) {
     const i18n = createInstance()
     i18n.init({
@@ -296,20 +391,26 @@ test("scenario cards preserve custom names and localize supported scenes without
     const { DiagnoserCard } = harness.load<{
       DiagnoserCard: (props: Record<string, unknown>) => unknown
     }>("components/diagnose/diagnoser/DiagnoserCard.tsx")
-    for (const [scenario, expected] of [
-      ["legacy-runtime", "legacy-runtime"],
-      ["support-desk", "support-desk"],
-      ["__proto__", "__proto__"],
-      ["common", language === "zh-CN" ? "通用" : "General"],
-      ["coding", language === "zh-CN" ? "编程" : "Coding"],
-      ["openclaw", "OpenClaw"],
-      ["specialist", language === "zh-CN" ? "专项检查" : "Specialist checks"],
-    ]) {
+    for (const managementStatus of [
+      "上线",
+      "调试中",
+      "下线",
+      undefined,
+    ] as const) {
+      const key =
+        managementStatus === "上线"
+          ? "online"
+          : managementStatus === "调试中"
+            ? "debugging"
+            : managementStatus === "下线"
+              ? "offline"
+              : "unknown"
+      const expected = i18n.t(`diagnose.diagnoser.management.${key}`)
       const diagnoser = {
         name: "Historical custom diagnoser",
         type: "custom",
         engine: "rule",
-        scenario,
+        managementStatus,
       }
       const original = structuredClone(diagnoser)
       const text = uiText(DiagnoserCard({ diagnoser }))
@@ -453,6 +554,7 @@ for (const scenario of [
       "../types": { SCENARIO_LABEL_KEYS },
       "./metricDefinitionModel": metricModel,
       "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
+      "./PromptSection": { PromptSection: wrap },
       "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
       "./LazyCodeMirrorEditor": {
         LazyCodeMirrorEditor: ({
@@ -492,6 +594,24 @@ for (const scenario of [
         Textarea: (props: Record<string, unknown>) =>
           React.createElement("textarea", props),
       },
+      "@/components/ui/popover": new Proxy({}, { get: () => wrap }),
+      "@/components/ui/command": {
+        Command: wrap,
+        CommandList: wrap,
+        CommandInput: blank,
+        CommandItem: ({
+          children,
+          onSelect,
+        }: {
+          children: React.ReactNode
+          onSelect: () => void
+        }) =>
+          React.createElement(
+            "button",
+            { type: "button", onClick: onSelect },
+            children
+          ),
+      },
       "@/components/ui/select": new Proxy({}, { get: () => wrap }),
       "@/components/ui/tooltip": new Proxy({}, { get: () => wrap }),
       "@/components/ui/dialog": new Proxy({}, { get: () => wrap }),
@@ -524,7 +644,7 @@ for (const scenario of [
             inline: true,
             spaceId: "space",
             agentUuid: "agent",
-            existingScenarios: ["coding"],
+            categoryOptions: [{ key: "Reviews", label: "Reviews" }],
             onClose: () => {},
             editing,
           })
@@ -543,6 +663,11 @@ for (const scenario of [
             "value"
           )!.set!.call(name, "Raw custom")
           name.dispatchEvent(new dom.window.Event("input", { bubbles: true }))
+          const category = Array.from(
+            dom.window.document.querySelectorAll("button")
+          ).find((button) => button.textContent === "Reviews")
+          assert.ok(category)
+          category.click()
           Object.getOwnPropertyDescriptor(
             dom.window.HTMLTextAreaElement.prototype,
             "value"
@@ -570,20 +695,22 @@ for (const scenario of [
           ? "/spaces/space/diagnose/diagnosers/legacy-custom?agent_uuid=agent"
           : "/spaces/space/diagnose/diagnosers?agent_uuid=agent"
       )
-      assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
-      assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
       if (editing) {
-        assert.deepEqual(calls[0].body.spec, original?.spec)
+        assert.deepEqual(calls[0].body, {})
         assert.deepEqual(editing, original)
         assert.ok(
-          Array.from(dom.window.document.querySelectorAll("input")).some(
-            (input) => input.value === editing.spec.scenario
+          Array.from(dom.window.document.querySelectorAll("button")).some(
+            (button) => button.textContent === editing.spec.category
           )
         )
       } else {
+        assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
+        assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
         assert.equal(calls[0].body.type, "custom")
         assert.equal(calls[0].body.mode, "llm")
-        assert.equal(calls[0].body.spec.scenario, "coding")
+        assert.equal(calls[0].body.spec.scenario, "common")
+        assert.deepEqual(calls[0].body.spec.category_path, ["Reviews"])
+        assert.ok(!("category" in calls[0].body.spec))
         assert.deepEqual(calls[0].body.spec.metrics, [
           { name: "quality", desc: "质量" },
         ])
@@ -737,7 +864,7 @@ async function llmTrialDOM() {
     inline: true,
     spaceId: context.space,
     agentUuid: context.agent,
-    existingScenarios: ["common"],
+    categoryOptions: [{ key: "common", label: "common" }],
     onClose: () => {},
     editing: {
       uuid: "saved-llm",
@@ -828,22 +955,39 @@ async function llmTrialDOM() {
     "../types": { SCENARIO_LABEL_KEYS },
     "./metricDefinitionModel": metricModel,
     "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
-    "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
+    "./PromptSection": {
+      PromptSection: ({
+        toggle,
+        enabled = true,
+        children,
+      }: {
+        toggle?: React.ReactNode
+        enabled?: boolean
+        children?: React.ReactNode
+      }) => React.createElement("section", null, toggle, enabled && children),
+    },
+    "./DiagnoserFormSection": rawHarness.load(
+      "components/diagnose/diagnoser/DiagnoserFormSection.tsx"
+    ),
     "./LazyCodeMirrorEditor": {
       LazyCodeMirrorEditor: ({
         value,
         onChange,
         onBrowseTraceVariables,
+        title,
       }: {
         value: string
         onChange: (value: string) => void
-        onBrowseTraceVariables: () => void
+        title: string
+        onBrowseTraceVariables: (insert: (token: string) => void) => void
       }) =>
         React.createElement(
           React.Fragment,
           null,
           React.createElement("textarea", {
-            "aria-label": "Prompt",
+            "aria-label": title.endsWith(".attributionUser")
+              ? "Attribution"
+              : "Prompt",
             value,
             onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
               onChange(event.target.value),
@@ -851,7 +995,7 @@ async function llmTrialDOM() {
           React.createElement("button", {
             type: "button",
             "aria-label": "Browse Trace",
-            onClick: onBrowseTraceVariables,
+            onClick: () => onBrowseTraceVariables(() => {}),
           })
         ),
     },
@@ -985,6 +1129,111 @@ async function llmTrialDOM() {
     },
   }
 }
+
+test("Trial excludes disabled attribution drafts and restores them on re-enable", async () => {
+  const page = await llmTrialDOM()
+  try {
+    const toggle = page.dom.window.document.querySelector<HTMLInputElement>(
+      'input[role="switch"]'
+    )
+    assert.ok(toggle)
+    await React.act(async () => toggle.click())
+    await page.change(
+      'textarea[aria-label="Attribution"]',
+      "Classify {{invalid_variable}}"
+    )
+    await React.act(async () => toggle.click())
+    await page.run()
+    const { spec } = page.calls[0].payload
+    assert.equal(spec.classification_enabled, undefined)
+    assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+    assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+    await React.act(async () => toggle.click())
+    await page.run()
+    assert.equal(page.calls[1].payload.spec.classification_enabled, true)
+    assert.equal(
+      page.calls[1].payload.spec.classification_user_prompt,
+      "Classify {{invalid_variable}}"
+    )
+  } finally {
+    await page.close()
+  }
+})
+
+test("LLM Trial distinguishes attribution failures from a validated primary result", async () => {
+  const page = await llmTrialDOM()
+  try {
+    const document = page.dom.window.document
+    const toggle = document.querySelector<HTMLInputElement>(
+      'input[role="switch"]'
+    )
+    assert.ok(toggle)
+    await React.act(async () => toggle.click())
+    await page.change(
+      'textarea[aria-label="Attribution"]',
+      "Classify {{ spans[0].answer }}"
+    )
+    for (const status of [
+      "invalid_input",
+      "invalid_response",
+      "judge_unavailable",
+      "budget_exhausted",
+      "succeeded",
+    ]) {
+      await page.run()
+      const success = status === "succeeded"
+      await React.act(async () =>
+        page.calls.at(-1)!.resolve({
+          verdict: "bad",
+          summary: "",
+          metrics: [
+            { name: "quality", verdict: "bad", reason: "Primary finding" },
+          ],
+          execution: {
+            status: "succeeded",
+            evidence: {
+              classification: {
+                metrics: {
+                  quality: {
+                    status,
+                    classification: success ? "Missing topic" : "unknown",
+                    classification_reason: success
+                      ? "Omitted a question"
+                      : null,
+                  },
+                },
+              },
+            },
+          },
+        })
+      )
+      assert.equal(
+        document.querySelector('[role="status"]')?.textContent,
+        success
+          ? "diagnose.diagnoser.form.validated"
+          : "diagnose.diagnoser.llmExecution.attributionFailed"
+      )
+      const text = document.body.textContent!
+      assert.match(text, /Primary finding/)
+      assert.match(text, /diagnose.diagnoser.form.badResult/)
+      assert.ok(
+        text.includes(
+          success
+            ? "Missing topic"
+            : `diagnose.diagnoser.llmExecution.attributionErrors.${status}`
+        )
+      )
+      assert.doesNotMatch(text, /diagnose.diagnoser.llmExecution.unknown/)
+      const save = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === "common.save"
+      )
+      assert.equal(save?.disabled, false)
+    }
+    assert.deepEqual(page.errors, [])
+  } finally {
+    await page.close()
+  }
+})
 
 test("LLM Trial keeps late Trace A results out of Trace B and preserves the newer pending request", async () => {
   const page = await llmTrialDOM()

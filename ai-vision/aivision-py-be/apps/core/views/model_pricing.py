@@ -65,6 +65,8 @@ class ModelPricingRuleCreateView(APIView):
         ctx = _context(request, space_id, MODEL_PRICING_MANAGE)
         try:
             rule = pricing.create_rule(space=ctx.space, user=request.user, data=request.data)
+        except pricing.PricingRuleConflict as exc:
+            return error_response(exc.public_message, data={'error_key': 'PRICING_RULE_CONFLICT'})
         except pricing.PricingValidationError as exc:
             return error_response(exc.public_message)
         except pricing.PricingError as exc:
@@ -107,7 +109,9 @@ class ModelPricingInventoryView(APIView):
                 )
             if exc.code == 3037:
                 response = error_response('Pricing inventory is busy. Retry shortly.', code=exc.code, status=429)
-                response['Retry-After'] = '1'
+                retry_after = exc.public_retry_after()
+                if retry_after is not None:
+                    response['Retry-After'] = retry_after
                 return response
             return error_response(exc.message, code=exc.code, status=422)
         except RequestException as exc:

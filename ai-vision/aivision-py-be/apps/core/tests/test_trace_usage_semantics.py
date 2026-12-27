@@ -319,6 +319,36 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         ):
             self.assertIsNone(normalize_usage(attrs)["cacheReadInput"])
 
+    def test_trace_aggregate_requires_every_call_for_optional_buckets(self):
+        def call(identifier, start, **buckets):
+            return {"traceId": "t", "id": identifier, "type": "GENERATION", "startTime": start,
+                    "attributes": {f"gen_ai.usage.{name}": value for name, value in buckets.items()}}
+
+        first = call("c1", 1, input_tokens=29360, output_tokens=35, **{"cache_creation.input_tokens": 29357})
+        second = call("c2", 2, input_tokens=29415, output_tokens=29,
+                      **{"cache_creation.input_tokens": 55, "cache_read.input_tokens": 29357})
+        usage = aggregate_usage([first, second])
+        self.assertIsNone(usage["cacheReadInput"])
+        self.assertNotIn("cacheReadInput", usage["source"])
+        self.assertEqual(usage["cacheWriteInput"], 29357 + 55)
+        self.assertEqual(usage["source"]["cacheWriteInput"], "aggregate_unique_calls")
+        self.assertEqual(usage["input"], 29360 + 29415)
+        self.assertIsNone(usage["reasoning"])
+
+        zero = call("c2", 2, input_tokens=10, output_tokens=5, **{"cache_read.input_tokens": 0})
+        self.assertEqual(aggregate_usage([first, zero])["cacheReadInput"], None)
+        zero_first = call("c1", 1, input_tokens=10, output_tokens=5, **{"cache_read.input_tokens": 0})
+        self.assertEqual(aggregate_usage([zero_first, zero])["cacheReadInput"], 0)
+        self.assertEqual(aggregate_usage([zero_first, zero])["source"]["cacheReadInput"], "aggregate_unique_calls")
+
+        missing_first = call("c1", 1, input_tokens=10, output_tokens=5)
+        self.assertIsNone(aggregate_usage([missing_first, zero])["cacheReadInput"])
+        third = call("c3", 3, input_tokens=10, **{"cache_read.input_tokens": 5})
+        partial = aggregate_usage([second, third])
+        self.assertEqual(partial["cacheReadInput"], 29357 + 5)
+        self.assertIsNone(partial["output"])
+        self.assertIsNone(partial["source"].get("output"))
+
     def test_incomplete_exclusive_usage_cannot_assert_inclusive_counts_or_cost(self):
         prices = [
             {

@@ -45,7 +45,7 @@ class RuntimeBudgetTests(unittest.TestCase):
         self.assertEqual(images['concurrency'], {'group': 'release-candidate-${{ github.ref }}', 'queue': 'max'})
         self.assertEqual(gate, {'group': 'release-publication', 'queue': 'max'})
         self.assertEqual(jobs['check-scheduled-daily']['concurrency'], {
-            'group': "${{ github.event_name == 'schedule' && 'release-publication' || format('release-inputs-{0}', github.run_id) }}",
+            'group': "${{ (github.event_name == 'schedule' || inputs.daily_retry_version) && 'release-publication' || format('release-inputs-{0}', github.run_id) }}",
             'queue': 'max',
         })
         self.assertNotEqual(promote.get('concurrency', {}).get('group'), gate['group'])
@@ -117,6 +117,15 @@ class RuntimeBudgetTests(unittest.TestCase):
         self.assertIn('pnpm exec playwright test --shard=', commands)
         self.assertNotIn('pnpm test:e2e', commands)
         self.assertNotIn('pnpm build', commands)
+
+    def test_browser_shards_use_documented_suite_and_job_timeouts(self):
+        browser = workflow('framework-e2e.yml')['jobs']['frontend-browser']
+        command = next(step['run'] for step in browser['steps']
+                       if 'pnpm exec playwright test --shard=' in step.get('run', ''))
+        # Match the single Playwright limit and the job budget in scripts/ci/README.md.
+        timeouts = re.findall(r'--global-timeout(?:=|\s+)(\S+)', command)
+        self.assertEqual(timeouts, [str(18 * 60_000)])
+        self.assertEqual(browser['timeout-minutes'], 25)
 
     def test_browser_shards_use_the_pinned_playwright_runtime(self):
         browser = workflow('framework-e2e.yml')['jobs']['frontend-browser']

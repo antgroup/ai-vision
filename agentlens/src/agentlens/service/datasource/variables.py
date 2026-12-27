@@ -26,6 +26,15 @@ def _root(expression: str) -> str | None:
     return value
 
 
+def is_unsupported_trace_subpath(expression: str) -> bool:
+    """These raw Trace fields are resolved only as a whole, unlike spans."""
+    root = _root(expression)
+    return (
+        root in {"trace_id", "runtime_type", "source_type", "source_meta"}
+        and root != expression.strip()
+    )
+
+
 def _resolve_spans(expression: str, spans: list[dict[str, Any]]) -> Any:
     from agentlens.service.datasource.projection.expressions import preprocess, query, serialize
 

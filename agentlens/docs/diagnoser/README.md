@@ -25,6 +25,36 @@ Formal 与 Trial 在完整共享投影后先运行适用性门禁；稳定原因
 诊断器的当前行为文档统一在这里；架构决策记录仍按对象保留在 `docs/adr/diagnoser*` 与
 `docs/adr/executor/` 等 ADR 目录中，由 ADR 索引工具维护，不与行为文档混放。
 
+## Custom LLM configuration
+
+Custom LLM authors can edit system and user templates independently. Both resolve the same
+Trace expressions in Trial and formal runs. The optional attribution stage groups bad metrics
+into one request and records each outcome under `execution.evidence.classification.metrics[metric_name]`.
+Each outcome contains a status, classification and reason. Primary metric evidence is preserved.
+If that stage cannot complete, the primary findings survive with an unknown cause.
+The model settings expose temperature, thinking and verdict-token probability.
+When requested and available for a single metric, the observed probability is returned in
+`execution.evidence.label_probability.value`. The API field definitions are in [the Diagnoser API](../api.md#post-apiv1diagnoser).
+
+## Directory and management
+
+The editor stores each folder name as one element of `spec.category_path`.
+Selecting a parent includes its descendants. Folder counts include all diagnosers
+in the current scope. Search, status, source and execution mode filter the cards.
+If the selected folder disappears, the directory returns to All diagnosers.
+
+Rows without an array use the slash-delimited legacy `spec.category` for display.
+Copies preserve the path, including literal slashes inside individual folder names.
+Missing categories and statuses appear as uncategorized and unknown.
+
+Task snapshots use `spec.category` for scoring. They recognize `outcome`,
+`process`, `safety` and `system`, with `outcome` as the fallback. Moving a
+diagnoser in the editor preserves the scoring category for future tasks.
+
+Custom LLM and Python Rule definitions can be renamed by UUID. Editing submits only
+the changed fields. Copy as draft opens an independent create form in the same space
+and agent with debugging status. Saving allocates the new UUID. The detail drawer shows the configured diagnostic metrics.
+
 ## 架构概览
 
 ```
@@ -329,8 +359,10 @@ Projection；未知 runtime 或投影失败时，只有实际调用 `require_pro
 
 Job 只能绑定与自身 `space_uuid + agent_uuid` 完全一致的 Dataset 和 Diagnoser。Diagnoser 可创建在
 `s-user_shared`、`s-biz_shared`、`s-shard` 作为共享源，但共享源不能被其他 Scope 的 Job 直接绑定；
-当前版本尚未实现挂载 API。诊断器仍被同 Scope Job 引用时，单个删除会返回 `409`；Scope 批量删除中
-任一诊断器仍被引用时整批不删除。
+当前版本尚未实现挂载 API。诊断器仍被同 Scope Job 引用时，单个删除默认返回 `409`。
+删除自定义诊断器时，可通过 `unbind_jobs=true` 和请求体中的 `confirmed_jobs` 在同一事务中
+解除引用并删除诊断器。解绑后没有诊断器的 Job 会被禁用。若要解绑或停用的 Job 超出确认范围，
+整笔操作回滚并返回 `409`。Scope 批量删除中任一诊断器仍被引用时整批不删除。
 
 **输出 `DiagnosisResult`**：Executor 只填写 `metrics` 和 `execution`：
 

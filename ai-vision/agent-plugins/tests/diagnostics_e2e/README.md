@@ -174,7 +174,11 @@ export AIVISION_E2E_PLATFORM_IMAGES_JSON="$(cat "$AIV_DIAGNOSTICS_ROOT/platform-
 扩展入口先校验全部 28 个原生案例，再将当前已轮换的登录会话以新的 `0600` 文件传给回归 runner。
 回归读取这份当前 targets；两份临时 targets 在成功和异常退出时均删除。缺少当前会话导出会直接失败。
 
-`--official-signoz` 是默认选择。入口先检查 pinned digest 的本地缓存，用对应 image ID
+公开发布的镜像清单使用 `ghcr.io/antgroup/ai-vision/data-backend`。入口直接运行该 digest，
+检查实际容器镜像，不构建 alias，也不允许用 `--signoz-source-archive` 替换它。
+
+上例使用旧版 `ghcr.io/ob-labs/signoz-ob` 时，`--official-signoz` 是默认选择。
+入口先检查 pinned digest 的本地缓存，用对应 image ID
 和 classic Docker builder（`DOCKER_BUILDKIT=0`）离线生成带本次 ownership label 的 alias；
 缺缓存时才显式拉取该 digest。Docker daemon 需支持 classic builder。
 此路径返回 `precision_fix_applied=false`，验证诊断语义，不宣称原始纳秒时间戳严格一致。

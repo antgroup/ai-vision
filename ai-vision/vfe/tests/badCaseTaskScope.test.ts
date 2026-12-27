@@ -11,7 +11,10 @@ type Query = {
   }) => Promise<{ items: { uuid: string }[]; total: number }>
 }
 
-function setup(taskUuid?: string) {
+function setup(
+  taskUuid?: string,
+  jobOverrides?: Record<string, unknown>
+) {
   const requests: URL[] = []
   const rows = [
     ...["old-a", "old-b", "old-c"].map((uuid) => ({
@@ -79,7 +82,11 @@ function setup(taskUuid?: string) {
           isSuccess: true,
           data:
             query.queryKey[0] === "diagnose-jobs"
-              ? { items: [{ uuid: "job", dataset_uuid: "dataset" }] }
+              ? {
+                  items: [
+                    { uuid: "job", dataset_uuid: "dataset", ...jobOverrides },
+                  ],
+                }
               : query.queryKey[0] === "diagnose-dataset"
                 ? { spec: {} }
                 : undefined,
@@ -147,4 +154,59 @@ test("ordinary record lists keep the selected source time window", async () => {
   assert.equal(params.has("task_uuid"), false)
   assert.equal(params.get("start_time"), "2026-10-28 10:00:00")
   assert.equal(params.get("end_time"), "2026-10-28 13:00:00")
+})
+
+test("one-shot trace_run job resolves its fixed task_uuid without a URL task lock", async () => {
+  const h = setup(undefined, {
+    trace_run: {
+      check_name: "Response Check",
+      started_at: "2026-10-01T01:02:03+08:00",
+      task_uuid: "fixed-task",
+    },
+  })
+  const result = await h
+    .query(recentWindow)
+    .queryFn({ signal: new AbortController().signal })
+  assert.deepEqual(
+    result.items.map((row) => row.uuid),
+    ["old-a", "old-b", "old-c"]
+  )
+  const params = h.requests[0].searchParams
+  assert.equal(params.get("task_uuid"), "fixed-task")
+  assert.equal(params.has("start_time"), false)
+  assert.equal(params.has("end_time"), false)
+})
+
+test("formatDiagnosisTime preserves the local timezone offset across browser timezones", () => {
+  const originalTz = process.env.TZ
+  const loadFormatter = () =>
+    nativeUiHarness({
+      "@/lib/api": { api: { get: async () => ({}) } },
+    }).load<{ formatDiagnosisTime: (value: string) => string }>(
+      "components/diagnose/qualityApi.ts"
+    ).formatDiagnosisTime
+  try {
+    process.env.TZ = "Asia/Shanghai"
+    assert.equal(
+      loadFormatter()("2026-12-15T12:06:38.000Z"),
+      "2026-12-15T20:06:38+08:00"
+    )
+    process.env.TZ = "UTC"
+    assert.equal(
+      loadFormatter()("2026-12-15T12:06:38.000Z"),
+      "2026-12-15T12:06:38+00:00"
+    )
+    process.env.TZ = "America/New_York"
+    assert.equal(
+      loadFormatter()("2026-11-01T04:00:00.000Z"),
+      "2026-11-01T00:00:00-04:00"
+    )
+    assert.equal(
+      loadFormatter()("2026-11-08T05:00:00.000Z"),
+      "2026-11-08T00:00:00-05:00"
+    )
+  } finally {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+  }
 })

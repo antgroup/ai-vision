@@ -1,3 +1,4 @@
+import { changedSpecFields } from "./diagnoser/management"
 import { api } from "@/lib/api"
 import type { DiagnoserDTO } from "./types"
 
@@ -60,27 +61,27 @@ export async function updateDiagnoser(
     name?: string
     description?: string
     spec?: Record<string, unknown>
+    spec_patch?: Record<string, unknown>
     version?: string
   },
-  agentUuid?: string
+  agentUuid?: string,
+  initial?: { description?: string; spec: Record<string, unknown> }
 ): Promise<DiagnoserDTO> {
   const scope = agentUuid ? `?agent_uuid=${encodeURIComponent(agentUuid)}` : ""
+  let body: Record<string, unknown> = fields
+  if (initial && fields.spec) {
+    const specPatch = changedSpecFields(initial.spec, fields.spec)
+    body = {
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      ...(fields.description !== (initial.description ?? "").trim()
+        ? { description: fields.description }
+        : {}),
+      ...(Object.keys(specPatch).length ? { spec_patch: specPatch } : {}),
+    }
+  }
   const res = await api.patch<Envelope<DiagnoserDTO>>(
     `${base(spaceId)}/diagnosers/${uuid}${scope}`,
-    fields
-  )
-  return res.data
-}
-
-export async function copyBuiltinDiagnoser(
-  spaceId: string,
-  agentUuid: string,
-  uuid: string,
-  name: string
-): Promise<DiagnoserDTO> {
-  const res = await api.post<Envelope<DiagnoserDTO>>(
-    `${base(spaceId)}/diagnosers/${uuid}/copy?agent_uuid=${encodeURIComponent(agentUuid)}`,
-    { name }
+    body
   )
   return res.data
 }
@@ -88,8 +89,18 @@ export async function copyBuiltinDiagnoser(
 export async function deleteDiagnoser(
   spaceId: string,
   uuid: string,
-  agentUuid?: string
+  agentUuid?: string,
+  confirmedJobs: Record<string, "unbind" | "disable"> = {}
 ): Promise<void> {
-  const scope = agentUuid ? `?agent_uuid=${encodeURIComponent(agentUuid)}` : ""
-  await api.delete(`${base(spaceId)}/diagnosers/${uuid}${scope}`)
+  const params = new URLSearchParams()
+  if (agentUuid) params.set("agent_uuid", agentUuid)
+  const unbindJobs = Object.keys(confirmedJobs).length > 0
+  if (unbindJobs) params.set("unbind_jobs", "true")
+  const query = params.toString()
+  await api.delete(
+    `${base(spaceId)}/diagnosers/${uuid}${query ? `?${query}` : ""}`,
+    unbindJobs
+      ? { body: JSON.stringify({ confirmed_jobs: confirmedJobs }) }
+      : undefined
+  )
 }

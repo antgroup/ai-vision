@@ -33,6 +33,7 @@ import {
   useSyncExternalStore,
 } from "react"
 import { matchPath, NavLink, Outlet, useLocation } from "react-router-dom"
+import { isTelemetryImportPath } from "@/features/telemetry-import/navigation"
 import { useIsFetching } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { changeLanguage, getCurrentLocale, languageOptions } from "@/i18n"
@@ -90,6 +91,7 @@ import {
   modelConnectionsPath,
 } from "@/features/model-connections/navigation"
 import { isPluginsPath, pluginsPath } from "@/features/plugins/navigation"
+import { isPowerContextView } from "@/labs/memory/memoryNavigation"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
 import { useTheme } from "./theme-provider"
 import { AppLogo } from "@/components/layout/AppLogo"
@@ -539,7 +541,9 @@ export function AppShell() {
     location.pathname === "/access/langfuse-onboarding" ||
     location.pathname === "/access/relay-onboarding" ||
     location.pathname === "/settings" ||
+    isTelemetryImportPath(location.pathname) ||
     isPricingPage ||
+    isPowerContextView(location) ||
     location.pathname === "/sandbox-connections" ||
     isPluginsPath(location.pathname) ||
     isModelConnectionsPath(location.pathname)

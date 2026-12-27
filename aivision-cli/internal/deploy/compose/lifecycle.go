@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
 type dockerResult struct {
@@ -120,6 +122,22 @@ func runLifecycle(run dockerRun, composeFile, envFile, action string, purge bool
 	variables, err := readCLIConfiguration(file, c.identity, action == "up")
 	if err != nil {
 		return err
+	}
+	// Mutations take the shared driver lock before the Compose-specific
+	// lifecycle lock. Read-only checks retain their no-write behavior.
+	if action != "check" {
+		unlockOwner, err := state.AcquireDriverOwnershipLock(c.identity.StateDir)
+		if err != nil {
+			return err
+		}
+		defer unlockOwner()
+		owner, err := Ownership(c.identity.StateDir)
+		if err != nil {
+			return err
+		}
+		if owner == LegacyOwner {
+			return fmt.Errorf("deployment state belongs to the original Docker CLI; automatic adoption is disabled")
+		}
 	}
 	unlock, err := lockDeployment(c.identity.StateDir, action != "check")
 	if err != nil {

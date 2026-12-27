@@ -16,11 +16,7 @@ import { resolveToolSpanOutcome } from "@/components/traces-otel/spanContent"
 import { cn } from "@/lib/utils"
 
 import { listSkillConfigs } from "./skillApi"
-import {
-  failedSkillReadName,
-  resolveCountedSkillSpans,
-  resolveSkillSpanInfo,
-} from "./skillDisplay"
+import { relatedSkillName, resolveCountedSkillSpans, resolveSpanSkill } from "./skillDisplay"
 
 interface SkillCallDetail {
   spanId: string
@@ -51,20 +47,19 @@ const UNKNOWN_SKILL = "-"
  * duration desc/asc. */
 type DetailSort = "default" | "desc" | "asc"
 
-function summarize(spans: OTelSpan[]): SkillUsage[] {
+function summarize(spans: OTelSpan[]) {
   const { counted, linkedNames, failedReads } = resolveCountedSkillSpans(spans)
   const failed = new Set(failedReads)
   const visible = new Set([...counted, ...failedReads])
+  const relatedOnly = visible.size === 0
   const bySkill = new Map<string, SkillUsage>()
   for (const span of spans) {
-    if (!visible.has(span)) continue
+    if (!relatedOnly && !visible.has(span)) continue
     const failedRead = failed.has(span)
-    const name =
-      linkedNames.get(span) ??
-      (failedRead
-        ? failedSkillReadName(span)
-        : span.attributes && resolveSkillSpanInfo(span.attributes)?.name) ??
-      UNKNOWN_SKILL
+    const name = relatedOnly
+      ? relatedSkillName(span)
+      : linkedNames.get(span) ?? resolveSpanSkill(span)?.name ?? UNKNOWN_SKILL
+    if (!name) continue
     const startKey = span.start_time_unix_nano
       ? (parseTimestampMs(span.start_time_unix_nano) ?? Infinity)
       : Infinity
@@ -120,7 +115,10 @@ function summarize(spans: OTelSpan[]): SkillUsage[] {
   for (const usage of bySkill.values()) {
     usage.callDetails.sort((a, b) => a.startMs - b.startMs)
   }
-  return [...bySkill.values()].sort((a, b) => b.calls - a.calls)
+  return {
+    groups: [...bySkill.values()].sort((a, b) => b.calls - a.calls),
+    relatedOnly,
+  }
 }
 
 interface SkillTraceSummaryProps {
@@ -139,7 +137,7 @@ export function SkillTraceSummary({
   overviewLinks = true,
 }: SkillTraceSummaryProps) {
   const { t } = useTranslation()
-  const skills = useMemo(() => summarize(spans), [spans])
+  const { groups: skills, relatedOnly } = useMemo(() => summarize(spans), [spans])
   const [expandedSkills, setExpandedSkills] = useState<Set<string>>(
     () => new Set()
   )
@@ -199,11 +197,11 @@ export function SkillTraceSummary({
       icon={Blocks}
       feature="skill"
       title={t("labs.skill.trace.title")}
-      description={t("labs.skill.trace.description")}
+      description={t(relatedOnly ? "traceLabels.relatedSkillOnly" : "labs.skill.trace.description")}
       summary={
         <>
           <span>
-            {t("labs.skill.trace.totals", {
+            {t(relatedOnly ? "traceLabels.relatedSkillTotals" : "labs.skill.trace.totals", {
               skills: skills.length,
               calls: totalCalls,
             })}
@@ -261,7 +259,7 @@ export function SkillTraceSummary({
                 {t("labs.skill.trace.descriptionLabel")}
               </th>
               <th className="px-3 py-2 text-right font-normal">
-                {t("labs.skill.trace.calls")}
+                {t(relatedOnly ? "traceLabels.relatedActions" : "labs.skill.trace.calls")}
               </th>
               <th className="px-3 py-2 text-right font-normal">
                 {t("labs.skill.trace.errors")}
@@ -432,7 +430,7 @@ export function SkillTraceSummary({
                           </div>
                           {visibleCalls.map((call) => {
                             const number = item.callDetails.indexOf(call) + 1
-                            const numberLabel = t(
+                            const numberLabel = relatedOnly ? `${t("traceLabels.relatedActions")} #${number}` : t(
                               call.failedRead
                                 ? "labs.skill.provenance.readAttemptNumber"
                                 : "traceRecords.callNumber",

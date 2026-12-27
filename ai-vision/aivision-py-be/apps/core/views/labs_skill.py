@@ -277,7 +277,6 @@ def _scan_skill_window(
     edges: dict[tuple[str, str], dict] = {}
     all_calls: list[dict] = []
     native_seen: set[str | None] = set()
-    scanned = 0
     seen_calls: set[tuple[str, str]] = set()
 
     for trace in traces:
@@ -382,8 +381,6 @@ def _scan_skill_window(
         for span_id, name in linked_names.items():
             recognized[span_id] = ((name, True), False, False)
 
-        if len(span_by_id) > len(lookahead_markers) or not lookahead_markers:
-            scanned += 1
         owned_entries = set()
         for span_id, (info, reported, failed_read) in recognized.items():
             if failed_read or span_id in lookahead_markers:
@@ -512,7 +509,6 @@ def _scan_skill_window(
             "p50Ms": max((skill["p50Ms"] for skill in skills if skill["p50Ms"] is not None), default=None),
             "p95Ms": max((skill["p95Ms"] for skill in skills if skill["p95Ms"] is not None), default=None),
             "measuredCalls": sum(call["durationMs"] is not None for call in all_calls),
-            "scanned": scanned,
         },
         "skills": skills,
     }
@@ -995,5 +991,12 @@ class SkillObservabilityView(APIView):
                 calls.sort(key=lambda call: (call["durationMs"] is None, -(call["durationMs"] or 0), *_call_time_key(call)))
             total = len(calls)
             return success_response({"calls": calls[(page - 1) * limit:page * limit], "page": page, "limit": limit, "total": total, "unfilteredTotal": unfiltered_total, "totalPages": max(1, math.ceil(total / limit)), "complete": True, "spanCount": _span_total(scan), "from": from_ts, "to": to_ts, "agentProduct": agent_product})
-        result["overview"]["availableTraces"] = _span_total(scan)
+        result["overview"]["scanned"] = _span_total(scan)
+        result["overview"]["availableTraces"] = len(
+            {
+                span["trace_id"]
+                for span in [*spans, *linked_reads.values()]
+                if isinstance(span.get("trace_id"), str) and span["trace_id"]
+            }
+        )
         return success_response(result)

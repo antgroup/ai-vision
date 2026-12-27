@@ -53,6 +53,7 @@ def test_sample_returns_scoped_source_spans_for_unknown_runtime(client, signoz_i
 
     assert response.status_code == 200
     sample = response.json()["test_input"]
+    assert sample["source_type"] == "signoz"
     assert sample["runtime_type"] == "antigravity"
     assert sample["spans"] == response.json()["samples"][0]["test_input"]["spans"]
     assert sample["spans"][0]["span_id"] == "span-current-user"
@@ -126,6 +127,91 @@ def test_sample_loads_an_explicit_trace_id_with_the_same_custom_input_contract(
     assert body["samples"][0]["test_input"]["spans"] == rows
 
 
+@pytest.mark.parametrize("attribution", [True, False])
+def test_source_type_matches_formal_execution_in_primary_and_attribution_prompts(
+    monkeypatch, attribution
+):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from agentlens.diagnoser.executors.llm.custom.executor import LlmCustomExecutor
+    from agentlens.domain.enums import DatasetType, ModelConnectionStatus
+    from agentlens.web.deps import get_model_connection_table, get_trace_store
+    from agentlens.web.routes.diagnoser import router
+
+    rows = [{"trace_id": "sample", "span_id": "span", "name": "node"}]
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_trace_store] = lambda: SimpleNamespace(
+        read_trace_rows_by_id=lambda *args: rows
+    )
+    client = TestClient(app)
+    sample = client.post(
+        "/api/v1/diagnoser/trace-sample", json={**_request("other"), "trace_id": "sample"}
+    )
+    assert sample.status_code == 200
+    prompts = []
+
+    class Judge:
+        def judge(self, prompt, *, system_prompt, attribution=False, **kwargs):
+            prompts.append((system_prompt, prompt.splitlines()[0]))
+            if attribution:
+                return {
+                    "classifications": [
+                        {
+                            "name": "quality",
+                            "classification": "missing",
+                            "classification_reason": "test",
+                        }
+                    ]
+                }
+            return {"metrics": [{"name": "quality", "verdict": "bad", "reason": "test"}]}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("agentlens.diagnoser.executors.llm.base.LLMJudge", lambda *a, **k: Judge())
+    app.dependency_overrides[get_model_connection_table] = lambda: SimpleNamespace(
+        get_in_space=lambda *_: SimpleNamespace(
+            endpoint="https://judge.test",
+            api_key="fixture",
+            model_name="test",
+            status=ModelConnectionStatus.AVAILABLE,
+        ),
+    )
+    spec = {
+        "metrics": [{"name": "quality"}],
+        "prompt": "Review {{source_type}}",
+        "system_prompt": "Judge {{source_type}}",
+        "classification_enabled": attribution,
+        "classification_user_prompt": "Classify {{source_type}}",
+        "classification_system_prompt": "Attribute {{source_type}}",
+        "model_connection_uuid": "model",
+    }
+    if not attribution:
+        spec["classification_system_prompt"] = "{{invalid_variable}}"
+        spec["classification_user_prompt"] = "{{invalid_variable}}"
+    formal = LlmCustomExecutor(spec, judge=Judge())
+    try:
+        formal.evaluate(Trace("sample", "other", rows, source_type=DatasetType.SIGNOZ))
+    finally:
+        formal.close()
+    expected = [("Judge signoz", "Review signoz")]
+    if attribution:
+        expected.append(("Attribute signoz", "Classify signoz"))
+    assert prompts == expected
+    prompts.clear()
+    response = client.post(
+        "/api/v1/diagnoser/llm-trial",
+        json={"space_uuid": "s", "spec": spec, "test_input": sample.json()["test_input"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["verdict"] == "bad"
+    assert prompts == expected
+
+
 def test_sample_returns_empty_spans_when_no_trace_exists(client):
     response = client.post("/api/v1/diagnoser/trace-sample", json=_request())
 
@@ -176,37 +262,76 @@ def test_sample_keeps_semantics_and_spans_for_dedicated_runtime(client, signoz_i
 
     assert response.status_code == 200
     sample = response.json()["test_input"]
+    assert sample["source_type"] == "signoz"
     assert sample["user_query"] == "real question"
     assert sample["spans"][0]["source_only"] == {"preserve": True}
 
 
-def test_rule_trial_receives_source_spans(client):
-    response = client.post(
-        "/api/v1/diagnoser/rule-trial",
-        json={
-            "spec": {
-                "metrics": [{"name": "rule_score"}],
-                "code": (
-                    "def evaluate(trace):\n"
-                    "    return {'metrics': [{"
-                    "'name': 'rule_score', "
-                    "'verdict': 'good', "
-                    "'reason': trace['spans'][0]['name'], "
-                    "'evidence': {}}]}\n"
-                ),
-            },
-            "test_input": {
-                "runtime_type": "other",
-                "spans": [{"name": "raw span", "trace_id": "trial"}],
-            },
-        },
-    )
+@pytest.fixture
+def trial_client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
+    from agentlens.web.deps import get_session
+    from agentlens.web.errors import install_error_handlers
+    from agentlens.web.routes.diagnoser import router
+
+    app = FastAPI()
+    app.include_router(router)
+    install_error_handlers(app)
+    app.dependency_overrides[get_session] = lambda: None
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture(
+    params=[
+        pytest.param({}, id="unset"),
+        pytest.param({"status": "draft"}, id="legacy-status"),
+        pytest.param({"status": None}, id="null-status"),
+        pytest.param({"category": "A" * 81}, id="long-category"),
+        pytest.param({"category": "a/b/c/d/e/f/g/h/i"}, id="deep-category"),
+        pytest.param({"category": "A" * 81, "category_path": ["A" * 81]}, id="long-path"),
+        pytest.param(
+            {"category": "a/b/c/d/e/f/g/h/i", "category_path": list("abcdefghi")}, id="deep-path"
+        ),
+    ]
+)
+def directory_fields(request):
+    return request.param
+
+
+def test_rule_trial_receives_source_spans(trial_client, directory_fields):
+    payload = {
+        "spec": {
+            **directory_fields,
+            "metrics": [{"name": "rule_score"}],
+            "code": (
+                "def evaluate(trace):\n"
+                "    return {'metrics': [{"
+                "'name': 'rule_score', "
+                "'verdict': 'good', "
+                "'reason': trace['spans'][0]['name'], "
+                "'evidence': {}}]}\n"
+            ),
+        },
+        "test_input": {
+            "runtime_type": "other",
+            "spans": [{"name": "raw span", "trace_id": "trial"}],
+        },
+    }
+    preview = trial_client.post("/api/v1/diagnoser/rule-input-preview", json=payload)
+    assert preview.status_code == 200
+    assert preview.json()["valid"] is True
+    response = trial_client.post("/api/v1/diagnoser/rule-trial", json=payload)
     assert response.status_code == 200
+    assert response.json()["execution"]["status"] == "succeeded"
     assert response.json()["metrics"][0]["reason"] == "raw span"
 
 
-def test_llm_trial_renders_a_spans_expression_without_persisting(client, monkeypatch):
+def test_llm_trial_renders_a_spans_expression_without_persisting(
+    trial_client, monkeypatch, directory_fields
+):
     from types import SimpleNamespace
 
     from agentlens.domain.enums import ModelConnectionStatus
@@ -251,11 +376,12 @@ def test_llm_trial_renders_a_spans_expression_without_persisting(client, monkeyp
             status=ModelConnectionStatus.AVAILABLE,
         ),
     )
-    response = client.post(
+    response = trial_client.post(
         "/api/v1/diagnoser/llm-trial",
         json={
             "space_uuid": "s",
             "spec": {
+                **directory_fields,
                 "prompt": "Check this: {{spans[0].name}}",
                 "metrics": [
                     {"name": "quality"},

@@ -78,6 +78,7 @@ class PlanTests(unittest.TestCase):
         ):
             self.assertTrue(plan[key], key)
         self.assertFalse(plan["native_platform"])
+        self.assertFalse(plan["collector"])
 
     def test_schema_changes_expand_cross_component_validation(self):
         plan = full_plan(
@@ -93,20 +94,166 @@ class PlanTests(unittest.TestCase):
         ):
             self.assertTrue(plan[key], key)
 
-    def test_agentlens_and_collector_are_not_uncovered_components(self):
-        plan = full_plan(
-            [
-                "agentlens/src/agentlens/kernel/runner.py",
-                "antcollector/processor/spaceauthprocessor/processor.go",
-            ]
-        )
-        for key in (
-            "diagnostics_database",
-            "diagnostics_platform",
-            "collector",
-            "native_source",
-        ):
+    def test_agentlens_keeps_its_diagnostics_coverage(self):
+        plan = full_plan(["agentlens/src/agentlens/kernel/runner.py"])
+        for key in ("diagnostics_database", "diagnostics_platform"):
             self.assertTrue(plan[key], key)
+        self.assertFalse(plan["collector"])
+
+    def test_collector_changes_do_not_trigger_unrelated_matrices(self):
+        for path in (
+            "antcollector/processor/spaceauthprocessor/processor.go",
+            "antcollector/conf/antcollectorsignoz/gateway.yaml",
+        ):
+            with self.subTest(path=path):
+                plan = full_plan([path])
+                self.assertEqual([key for key in CHECKS if plan[key]], ["collector"])
+                for family in FAMILIES:
+                    self.assertEqual(plan[family], family == "collector")
+
+    def test_collector_shared_paths_trigger_the_project_smoke(self):
+        for path in (
+            "scripts/build/build_info.py",
+            "deploy/components.json",
+            "deploy/config/collector-smoke.json",
+            "deploy/scripts/package_assets.py",
+            "deploy/tests/native_memory_canary.py",
+            "deploy/tests/seekdb_deploy_smoke.py",
+            "deploy/bootstrap/seekdb.sh",
+            "deploy/kubernetes/base/gateway.yaml",
+            "ai-vision/.dockerignore",
+            "ai-vision/agent-plugins/agents.json",
+            "ai-vision/agent-plugins/scripts/connect",
+            "ai-vision/agent-plugins/deepseek/scripts/install-profile.mjs",
+            "ai-vision/agent-plugins/langfuse/examples/langchain.yaml",
+            "ai-vision/agent-plugins/nvidia-nemo-relay/relay_tracing.py",
+            "ai-vision/agent-plugins/nvidia-nemo-relay/examples/langgraph.yaml",
+            "ai-vision/agent-plugins/opencode/scripts/register-opencode-plugin.mjs",
+            "ai-vision/agent-plugins/pi/scripts/configure-local-install.mjs",
+            "ai-vision/aivision-py-be/.env.container",
+            "ai-vision/aivision-py-be/Dockerfile",
+            "ai-vision/aivision-py-be/docker-entrypoint.sh",
+            "ai-vision/aivision-py-be/uv.lock",
+            "aivision-cli/main.go",
+            "aivision-cli/blueprint_source.go",
+            "aivision-cli/go.mod",
+            "aivision-cli/go.sum",
+            "aivision-cli/vendor/gopkg.in/yaml.v3/yaml.go",
+            "aivision-cli/deploy/kubernetes/gateway.yaml",
+            "aivision-cli/internal/cli/commands.go",
+            "aivision-cli/internal/cli/deferred.go",
+            "aivision-cli/internal/cli/dispatch.go",
+            "aivision-cli/internal/cli/kubernetes.go",
+            "aivision-cli/internal/deploy/assets/components.json",
+            "aivision-cli/internal/deploy/runtime/app.go",
+            "aivision-cli/internal/distribution/profile_native.go",
+            "aivision-cli/internal/pathenv/pathenv.go",
+            "aivision-cli/internal/pathguard/pathguard.go",
+            "ai-vision/aivision-py-be/aivision_backend/observability.py",
+            "ai-vision/aivision-py-be/aivision_backend/otlp_wsgi.py",
+            "ai-vision/aivision-py-be/aivision_backend/settings.py",
+            "ai-vision/aivision-py-be/aivision_backend/urls.py",
+            "ai-vision/aivision-py-be/aivision_backend/wsgi.py",
+            "ai-vision/aivision-py-be/aivision_backend/logging_context.py",
+            "ai-vision/aivision-py-be/aivision_backend/db_backends/mysql_connector_oceanbase/base.py",
+            "ai-vision/aivision-py-be/apps/core/apps.py",
+            "ai-vision/aivision-py-be/apps/core/authentication.py",
+            "ai-vision/aivision-py-be/apps/core/auth_cookies.py",
+            "ai-vision/aivision-py-be/apps/core/cache.py",
+            "ai-vision/aivision-py-be/apps/core/metrics.py",
+            "ai-vision/aivision-py-be/apps/core/query_logger.py",
+            "ai-vision/aivision-py-be/apps/core/serializers.py",
+            "ai-vision/aivision-py-be/apps/core/serializers_auth.py",
+            "ai-vision/aivision-py-be/apps/core/throttling.py",
+            "ai-vision/aivision-py-be/apps/core/trace_context.py",
+            "ai-vision/aivision-py-be/apps/core/management/commands/bootstrap_signoz_integration.py",
+            "ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py",
+            "ai-vision/aivision-py-be/apps/core/management/commands/project_trace_read_model.py",
+            "ai-vision/aivision-py-be/apps/core/management/commands/serve_with_projector.py",
+            "ai-vision/aivision-py-be/apps/core/management/commands/signoz_integration_status.py",
+            "ai-vision/aivision-py-be/apps/core/management/commands/sync_pilot_catalog.py",
+            "ai-vision/aivision-py-be/apps/core/models/agent.py",
+            "ai-vision/aivision-py-be/apps/core/models/space_keys.py",
+            "ai-vision/aivision-py-be/apps/core/permissions/space.py",
+            "ai-vision/aivision-py-be/apps/core/services/agent_routing.py",
+            "ai-vision/aivision-py-be/apps/core/services/credential_service.py",
+            "ai-vision/aivision-py-be/apps/core/services/diagnosis_authorization.py",
+            "ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_input.py",
+            "ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py",
+            "ai-vision/aivision-py-be/apps/core/services/diagnosis_trace_index.py",
+            "ai-vision/aivision-py-be/apps/core/services/pilot_catalog.py",
+            "ai-vision/aivision-py-be/apps/core/services/pilot_evidence.py",
+            "ai-vision/aivision-py-be/apps/core/services/personal_space_service.py",
+            "ai-vision/aivision-py-be/apps/core/services/sandbox_bootstrap.py",
+            "ai-vision/aivision-py-be/apps/core/services/space_key_policy.py",
+            "ai-vision/aivision-py-be/apps/core/services/space_observation_provisioning.py",
+            "ai-vision/aivision-py-be/apps/core/services/trace_deletion.py",
+            "ai-vision/aivision-py-be/apps/core/services/trace_query_service.py",
+            "ai-vision/aivision-py-be/apps/core/trace_query/semantics/pilot.py",
+            "ai-vision/aivision-py-be/apps/core/trace_query/langfuse/native.py",
+            "ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py",
+            "ai-vision/aivision-py-be/apps/core/telemetry_import/service.py",
+            "ai-vision/aivision-py-be/apps/core/urls/api/biz.py",
+            "ai-vision/aivision-py-be/apps/core/urls/api/v2.py",
+            "ai-vision/aivision-py-be/apps/core/urls/openapi/observability.py",
+            "ai-vision/aivision-py-be/apps/core/services/agent_installation.py",
+            "ai-vision/aivision-py-be/apps/core/services/ingest_token.py",
+            "ai-vision/aivision-py-be/apps/core/services/key_cache.py",
+            "ai-vision/aivision-py-be/apps/core/services/observation_subject_service.py",
+            "ai-vision/aivision-py-be/apps/core/services/signoz_integration.py",
+            "ai-vision/aivision-py-be/apps/core/views/agent.py",
+            "ai-vision/aivision-py-be/apps/core/views/common.py",
+            "ai-vision/aivision-py-be/apps/core/views/download.py",
+            "ai-vision/aivision-py-be/apps/core/views/exception_handler.py",
+            "ai-vision/aivision-py-be/apps/core/views/labs_import_guard.py",
+            "ai-vision/aivision-py-be/apps/core/views/labs_mcp.py",
+            "ai-vision/aivision-py-be/apps/core/views/labs_memory.py",
+            "ai-vision/aivision-py-be/apps/core/views/labs_scan.py",
+            "ai-vision/aivision-py-be/apps/core/views/local_auth.py",
+            "ai-vision/aivision-py-be/apps/core/views/observation.py",
+            "ai-vision/aivision-py-be/apps/core/views/onboarding.py",
+            "ai-vision/aivision-py-be/apps/core/views/openapi_events.py",
+            "ai-vision/aivision-py-be/apps/core/views/openapi_trace.py",
+            "ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py",
+            "ai-vision/aivision-py-be/apps/core/views/langfuse.py",
+            "ai-vision/aivision-py-be/apps/core/views/langfuse_public.py",
+            "ai-vision/aivision-py-be/apps/core/views/query.py",
+            "ai-vision/aivision-py-be/apps/core/views/space_keys.py",
+            "ai-vision/aivision-py-be/apps/core/views/telemetry_import.py",
+            "ai-vision/aivision-py-be/apps/core/views/trace.py",
+            "ai-vision/aivision-py-be/apps/core/views/trace_attachment.py",
+            "ai-vision/aivision-py-be/apps/core/views/trace_unified.py",
+            "ai-vision/aivision-py-be/apps/core/views/v2_space.py",
+            "ai-vision/aivision-py-be/apps/core/views/v2_query.py",
+            "ai-vision/vfe/docker/nginx.conf.template",
+            "ai-vision/agent-plugins/agentic-otel-common/src/lib.rs",
+            "ai-vision/agent-plugins/shared/ingest-auth.mjs",
+            "ai-vision/agent-plugins/shared/collection-mode.mjs",
+            "ai-vision/agent-plugins/shared/media-content.mjs",
+            "ai-vision/agent-plugins/shared/meta-trigger.mjs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(full_plan([path])["collector"], path)
+
+    def test_unrelated_runtime_paths_do_not_trigger_collector_smoke(self):
+        for path in (
+            "ai-vision/aivision-py-be/apps/core/views/model_exchange_rates.py",
+            "ai-vision/aivision-py-be/apps/core/views/dashboard.py",
+            "ai-vision/aivision-py-be/apps/core/views/labs_skill.py",
+            "ai-vision/aivision-py-be/apps/core/services/diagnosis_specialist.py",
+            "aivision-cli/internal/query/render.go",
+            "aivision-cli/internal/cli/commands_test.go",
+            "ai-vision/agent-plugins/langfuse/streaming_lifecycle.py",
+            "ai-vision/agent-plugins/nvidia-nemo-relay/tests/nodejs_smoke.py",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(full_plan([path])["collector"], path)
+
+    def test_collector_prose_does_not_start_runtime_checks(self):
+        for path in ("antcollector/README.md", "deploy/blueprints/README.md"):
+            with self.subTest(path=path):
+                plan = full_plan([path])
+                self.assertFalse(any(plan[key] for key in CHECKS), path)
 
     def test_adr_prose_runs_checker_without_app_stack(self):
         plan = full_plan(["agentlens/docs/adr/trace/example.md"])
@@ -260,6 +407,14 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(self.selected(plan), {"frontend"})
         self.assertEqual(plan["deferred_checks"], ["framework_platform"])
         self.assertTrue(plan["framework"])
+
+    def test_basic_collector_change_only_runs_collector(self):
+        plan = make_plan(["antcollector/processor/spaceauthprocessor/processor.go"])
+        self.assertEqual(self.selected(plan), {"collector"})
+        self.assertEqual(plan["deferred_checks"], [])
+        self.assertTrue(plan["collector"])
+        self.assertFalse(plan["framework"])
+        self.assertFalse(plan["native"])
 
     def test_unknown_ci_config_and_missing_diff_select_all_basic_not_empty_green(self):
         for paths, fallback in ((["new-service/app.py"], False),

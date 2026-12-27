@@ -21,16 +21,23 @@ func (a *App) checkDeploymentDriver() error {
 	return err
 }
 
-// checkedDeploymentVolumes checks the lifecycle owner of all configured Docker
-// resources and returns the named volumes present before teardown begins.
-func (a *App) checkedDeploymentVolumes() ([]string, error) {
+func (a *App) checkDeploymentDriverMarkers() error {
 	for _, name := range []string{".compose-state.json", ".compose-cli.json"} {
 		marker := filepath.Join(a.State.StateDir, name)
 		if _, err := os.Lstat(marker); err == nil {
-			return nil, fmt.Errorf("deployment state is managed by Compose (%s); use the Compose deployment command", marker)
+			return fmt.Errorf("deployment state is managed by Compose (%s); use the Compose deployment command", marker)
 		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("check deployment owner: %w", err)
+			return fmt.Errorf("check deployment owner: %w", err)
 		}
+	}
+	return nil
+}
+
+// checkedDeploymentVolumes checks the lifecycle owner of all configured Docker
+// resources and returns the named volumes present before teardown begins.
+func (a *App) checkedDeploymentVolumes() ([]string, error) {
+	if err := a.checkDeploymentDriverMarkers(); err != nil {
+		return nil, err
 	}
 	containers, volumes := map[string]bool{}, map[string]bool{}
 	for _, component := range a.BP.OrderedComponents() {

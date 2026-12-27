@@ -185,7 +185,14 @@ func NewDocker(l *Logger) *Docker {
 // Run executes a docker CLI invocation. When capture is true the combined
 // output is returned; otherwise it is streamed to the logger's writer.
 func (d *Docker) Run(ctx context.Context, capture bool, args ...string) (string, error) {
+	return d.RunEnv(ctx, capture, nil, args...)
+}
+
+func (d *Docker) RunEnv(ctx context.Context, capture bool, env map[string]string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, d.Bin, args...)
+	if len(env) != 0 {
+		cmd.Env = buildEnv(env)
+	}
 	var out bytes.Buffer
 	if capture {
 		cmd.Stdout = &out

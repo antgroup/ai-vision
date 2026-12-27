@@ -216,19 +216,12 @@ class PublicReleaseTests(unittest.TestCase):
         path.write_text(json.dumps(acceptance))
         events = []
 
-        def api(ref, **_):
-            if ref == f"repos/{PUBLIC_REPOSITORY}":
-                return {"full_name": PUBLIC_REPOSITORY, "visibility": "public"}
-            if ref.endswith("/generate-notes"):
-                return {"body": "Changes"}
-            return None
-
         with (
             patch.object(sys, "argv", ["release_publish.py", "publish", "--directory", str(self.directory),
                                        "--acceptance", str(path)]),
             patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
                        GITHUB_REPOSITORY=PUBLIC_REPOSITORY),
-            patch("release_publish.api", side_effect=api),
+            patch("release_publish.api", side_effect=fixtures.empty_release_api),
             patch("release_publish.inspect_digest", return_value=None),
             patch("release_publish.verify_remote_assets", return_value={}),
             patch("release_publish.run", side_effect=lambda *args, **_: events.append(("write", args))),

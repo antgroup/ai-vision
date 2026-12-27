@@ -1,15 +1,40 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.management.commands.configure_third_party_agents import plugin_config_guide
-from apps.core.services.plugin_artifacts import plugin_catalog, plugins_root
+from apps.core.services.plugin_artifacts import market_display_fields, plugin_catalog, plugins_root, preview_plugin_available
+from apps.core.views.agent import _initial_agent_status, _is_market_origin
 
 
 class FrameworkGuideTests(SimpleTestCase):
+    def test_pilot_only_catalog_entries_are_pending_market_projects_without_native_installers(self):
+        pilots = [plugin for plugin in plugin_catalog() if plugin.get("pilot")]
+        self.assertTrue(pilots)
+        for plugin in pilots:
+            with self.subTest(product=plugin["product"]):
+                guide = plugin_config_guide(plugin)
+                self.assertEqual(guide["pilot"], plugin["pilot"])
+                self.assertTrue(plugin["icon"].startswith("/assets/agents/"))
+                if plugin.get("source") or plugin.get("native_relay_onboarding"):
+                    continue
+                config = SimpleNamespace(
+                    agent_name=plugin["product"], agent_product=plugin["product"],
+                    category="CUSTOM", setup_mode=plugin["setup_mode"], config_guide=guide,
+                )
+                self.assertTrue(plugin["source_install"])
+                self.assertTrue(guide["preview"])
+                self.assertEqual(guide["sections"], [])
+                self.assertNotIn("plugin_key", guide)
+                self.assertTrue(_is_market_origin(config))
+                self.assertEqual(_initial_agent_status(config), 2)
+                self.assertTrue(preview_plugin_available(guide))
+                self.assertEqual(market_display_fields("ALL", guide, None)["display_scope"], "ALL")
+
     @override_settings(AIVISION_PUBLIC_BASE_URL="https://vision.example/")
     def test_hermes_native_relay_guide_uses_application_identity_without_source_install_steps(self):
         plugin = next(p for p in plugin_catalog() if p["key"] == "hermes")

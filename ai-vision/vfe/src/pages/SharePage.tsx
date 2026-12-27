@@ -44,6 +44,7 @@ type ShareDataResponse = {
   agent_product: string
   share_info: ShareInfo
   protocol?: string
+  focus_span_id?: string | null
   simulated_usage?: boolean
 }
 
@@ -92,6 +93,7 @@ function ShareVisit() {
   const [shareReadVersion, setShareReadVersion] = useState(0)
   const [drilldown, setDrilldown] = useState<{
     traceId: string | null
+    focusSpanId?: string | null
     readVersion: number
   }>({ traceId: null, readVersion: 0 })
   const drilldownTraceId = drilldown.traceId
@@ -141,15 +143,20 @@ function ShareVisit() {
     window.close()
   }
 
-  const openDrilldown = (traceId: string) => {
+  const openDrilldown = (traceId: string, focusSpanId?: string) => {
     setDrilldown(({ readVersion }) => ({
       traceId,
+      focusSpanId: focusSpanId ?? null,
       readVersion: readVersion + 1,
     }))
   }
 
   const handleBackToSession = () => {
-    setDrilldown((current) => ({ ...current, traceId: null }))
+    setDrilldown((current) => ({
+      ...current,
+      traceId: null,
+      focusSpanId: null,
+    }))
     if (
       detail?.protocol === "signoz" &&
       isMissingSharedTraceError(drilldownError)
@@ -190,6 +197,7 @@ function ShareVisit() {
     agent_product,
     space_id,
     protocol = "lf",
+    focus_span_id,
   } = detail
   const isNativeProtocol = protocol === "signoz"
   const demoCost = detail.simulated_usage === true
@@ -263,6 +271,7 @@ function ShareVisit() {
           <NativeTraceDetail
             spaceId={space_id}
             traceId={drilldownTraceId}
+            focusSpanId={drilldown.focusSpanId}
             agentProduct={agent_product}
             sourceSystem={nativeSourceSystem}
             onClose={handleBackToSession}
@@ -315,6 +324,7 @@ function ShareVisit() {
             <NativeTraceDetail
               spaceId={space_id}
               traceId={String(traceId)}
+              focusSpanId={focus_span_id ?? null}
               agentProduct={agent_product}
               sourceSystem={nativeSourceSystem}
               onClose={handleClose}
@@ -323,6 +333,7 @@ function ShareVisit() {
               showHeaderActions={false}
               labsApi={false}
               shareBanner={shareBanner}
+              focusSpanUnavailableMessage={t("share.requestedStepUnavailable")}
             />
           ) : (
             <TraceDetailPanel
@@ -350,7 +361,9 @@ function ShareVisit() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
               onClose={handleClose}
-              onNavigateToTrace={openDrilldown}
+              onNavigateToTrace={(traceId, _startMs, _endMs, spanId) =>
+                openDrilldown(traceId, spanId)
+              }
               showHeaderActions={false}
               demoCost={demoCost}
               sessionData={
@@ -366,7 +379,7 @@ function ShareVisit() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
               onClose={handleClose}
-              onNavigateToTrace={openDrilldown}
+              onNavigateToTrace={(traceId) => openDrilldown(traceId)}
               sessionData={detail.session}
               showHeaderActions={false}
             />

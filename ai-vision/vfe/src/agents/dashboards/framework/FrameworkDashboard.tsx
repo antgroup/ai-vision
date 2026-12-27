@@ -515,6 +515,10 @@ export function FrameworkDashboard({
           value(row, "cache_read_tokens") === null
             ? unknown
             : formatTokens(value(row, "cache_read_tokens")!),
+        cacheWriteTokens:
+          value(row, "cache_creation_tokens") === null
+            ? unknown
+            : formatTokens(value(row, "cache_creation_tokens")!),
         outputTokens:
           value(row, "output_tokens") === null
             ? unknown
@@ -540,7 +544,10 @@ export function FrameworkDashboard({
   const eventOptions = [
     { label: t("dashboard.allEvents"), value: "all" },
     ...Array.from(
-      new Set(rows.map((row) => kindOfEvent(String(row.event))).filter(Boolean))
+      new Set([
+        ...rows.map((row) => kindOfEvent(String(row.event))).filter(Boolean),
+        ...(eventType === "all" ? [] : [eventType]),
+      ])
     )
       .sort()
       .map((kind) => ({
@@ -739,6 +746,10 @@ export function FrameworkDashboard({
       key: "cacheReadTokens",
       header: t("dashboard.columns.cache_read_tokens"),
     },
+    {
+      key: "cacheWriteTokens",
+      header: t("metrics.tokensCacheCreation"),
+    },
     { key: "outputTokens", header: t("dashboard.columns.output_tokens") },
   ]
 
@@ -934,6 +945,18 @@ export function FrameworkDashboard({
                 [
                   "dashboard.outputTokens",
                   metrics ? usageText(metrics.summaryUsage.output) : unknown,
+                ],
+                [
+                  "dashboard.columns.cache_read_tokens",
+                  typeof summary?.usage.cacheReadInput === "number"
+                    ? formatTokens(summary.usage.cacheReadInput)
+                    : unknown,
+                ],
+                [
+                  "metrics.tokensCacheCreation",
+                  typeof summary?.usage.cacheWriteInput === "number"
+                    ? formatTokens(summary.usage.cacheWriteInput)
+                    : unknown,
                 ],
                 ["metrics.framework.spanCount", summary?.spanCount ?? unknown],
                 [

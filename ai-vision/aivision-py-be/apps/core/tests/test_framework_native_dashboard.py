@@ -41,11 +41,14 @@ class FrameworkNativeDashboardTests(SimpleTestCase):
     @patch("apps.core.query.framework.SignozTraceProvider.collect_traces")
     def test_stream_uses_canonical_spans_and_preserves_zero_unknown_and_scope(self, window):
         window.return_value = native_window()
+        window.return_value["data"][0]["spans"][0]["attributes"]["gen_ai.usage.cache_creation.input_tokens"] = 0
         result = query_framework(self.context, self.prepared, "langfuse")
         self.assertEqual([r["span_id"] for r in result["rows"]], ["2", "1", "0"])
         self.assertEqual(result["rows"][0]["kind"], "llm")
         self.assertIsNone(result["rows"][0]["input_tokens"])
         self.assertEqual(result["rows"][-1]["input_tokens"], 0)
+        self.assertEqual(result["rows"][-1]["cache_creation_tokens"], 0)
+        self.assertIsNone(result["rows"][0]["cache_creation_tokens"])
         self.assertIn({"key": "time", "type": "string"}, result["columns"])
         query = window.call_args.args[0]
         self.assertIs(query.space, self.context["space"])

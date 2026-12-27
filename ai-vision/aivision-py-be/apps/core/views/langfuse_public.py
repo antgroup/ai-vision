@@ -26,6 +26,7 @@ from apps.core.services.key_cache import key_cache
 from apps.core.services.trace_deletion import TraceDeletionError, submit_native_trace_deletion
 from apps.core.throttling import UnifiedExternalRateThrottle
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
+from apps.core.trace_query.rate_limit import upstream_rate_limit_error
 from apps.core.trace_query.semantics.observations import iso_timestamp, timestamp_ns
 from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.views.langfuse_ingest import _basic_credentials
@@ -64,7 +65,7 @@ class NativeTraceDeletionAuthentication(BaseAuthentication):
         if key is None:
             raise AuthenticationFailed("Invalid or disabled tracing credentials")
         agent = active_ingest_agents(key.space).filter(uuid=agent_uuid).first()
-        if agent is None:
+        if agent is None or not key.permits_ingest_agent(agent):
             raise AuthenticationFailed("Invalid tracing project")
         request.native_space, request.native_agent = key.space, agent
         request.auth_type = "space_key"
@@ -119,7 +120,7 @@ class NativeLangfuseAuthentication(BaseAuthentication):
             agent = (
                 active_ingest_agents(space_key.space).filter(uuid=public_key).first()
             )
-            if agent is None:
+            if agent is None or not space_key.permits_ingest_agent(agent):
                 raise AuthenticationFailed("Invalid tracing project")
             key_cache.mark_space_key_used(space_key.id)
             request.native_space, request.native_agent = space_key.space, agent
@@ -200,11 +201,15 @@ class NativePublicAPIView(APIView):
             )
         if isinstance(exc, TraceQueryServiceError):
             status = {3019: 404, 3027: 400, 3036: 413, 3037: 429}.get(exc.code, 503)
+            retry_after = exc.public_retry_after()
             return Response(
                 {"message": exc.message, "error": "Trace query failed"}, status=status,
-                headers={'Retry-After': '1'} if exc.code == 3037 else None,
+                headers={"Retry-After": retry_after} if retry_after is not None else None,
             )
         if isinstance(exc, requests.RequestException):
+            upstream_busy = upstream_rate_limit_error(getattr(exc, "response", None))
+            if upstream_busy is not None:
+                return self.handle_exception(upstream_busy)
             logger.warning("Native Langfuse query storage unavailable", exc_info=True)
             return Response(
                 {

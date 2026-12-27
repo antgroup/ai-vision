@@ -9,6 +9,7 @@ export interface TraceInputSource {
   name: string
   input?: unknown
   attributes?: Record<string, unknown>
+  resource?: Record<string, unknown>
   startTime?: string | null
   parentId?: string
   isRoot?: boolean
@@ -18,6 +19,7 @@ export interface TraceInputSource {
 export interface UserInputMessage {
   index: number
   content: unknown
+  displayContent?: unknown
   text: string | null
   copyText: string
 }
@@ -31,6 +33,27 @@ export interface UserInputSource {
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function isCodexProducer(
+  attributes?: Record<string, unknown>,
+  resource?: Record<string, unknown>
+): boolean {
+  const trusted =
+    resource?.["aivision.agent.product"] ??
+    attributes?.["aivision.agent.product"]
+  const producer =
+    typeof trusted === "string" && trusted.trim()
+      ? trusted
+      : [
+          resource?.["gen_ai.agent.type"],
+          attributes?.["gen_ai.agent.type"],
+          resource?.["ant.agent.product"],
+          attributes?.["ant.agent.product"],
+        ].find((value) => typeof value === "string" && value.trim().length > 0)
+  return (
+    typeof producer === "string" && producer.trim().toLowerCase() === "codex"
+  )
 }
 
 function decodeEnvelope(value: unknown): unknown {
@@ -302,6 +325,68 @@ function userContent(value: unknown): { content: unknown } | null {
   }
 }
 
+const CODEX_AGENTS_INSTRUCTIONS =
+  /^\s*# AGENTS\.md instructions for [^\n]+\n\s*<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>\s*/
+const CODEX_ENV_CONTEXT =
+  /^\s*<environment_context>([\s\S]*?)<\/environment_context>\s*/
+const CODEX_ENV_CONTEXT_TAG =
+  /<(?:cwd|shell|current_date|timezone|filesystem)(?:\s|>)/
+const CODEX_TRAILING_SKILL =
+  /(?:^|\n)[ \t]*<skill>\s*<name>[^<\n]+<\/name>\s*<path>([^<\n]+)<\/path>[\s\S]*?<\/skill>\s*$/
+
+function isCodexSkillPath(path: string): boolean {
+  return (
+    path.trim().replace(/\\/g, "/").split("/").at(-1)?.toLowerCase() ===
+    "skill.md"
+  )
+}
+
+/** Trim only confirmed Codex wrapper blocks; return null when nothing remains. */
+function stripCodexPromptWrappers(value: string): string | null {
+  let text = value
+  let changed = false
+  while (true) {
+    const agents = CODEX_AGENTS_INSTRUCTIONS.exec(text)
+    if (agents) {
+      text = text.slice(agents[0].length)
+      changed = true
+      continue
+    }
+    const match = CODEX_ENV_CONTEXT.exec(text)
+    if (match?.[1] && CODEX_ENV_CONTEXT_TAG.test(match[1])) {
+      text = text.slice(match[0].length)
+      changed = true
+      continue
+    }
+    break
+  }
+  while (true) {
+    const match = CODEX_TRAILING_SKILL.exec(text)
+    if (!match) break
+    if (!isCodexSkillPath(match[1])) break
+    text = text.slice(0, match.index).replace(/\s+$/, "")
+    changed = true
+  }
+  if (!changed) return value
+  return text || null
+}
+
+export function requestContent(
+  content: unknown,
+  stripCodexWrappers = false
+): unknown {
+  if (!stripCodexWrappers) return content
+  const single =
+    Array.isArray(content) && content.length === 1 ? content[0] : content
+  const value =
+    record(single) && single.type === "text"
+      ? (single.content ?? single.text)
+      : single
+  if (typeof value !== "string") return content
+  const request = stripCodexPromptWrappers(value)
+  return request === value ? content : request
+}
+
 function readableText(content: unknown): string | null {
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return null
@@ -375,20 +460,24 @@ export function collectTraceUserInput(
     : sources
   for (const source of [...scopedSources].sort(compareSources)) {
     if (isOperationInput(source)) continue
+    const codex = isCodexProducer(source.attributes, source.resource)
     const messages = messageSequence(inputValue(source)).flatMap(
       (value, index): UserInputMessage[] => {
         const user = userContent(value)
         if (!user) return []
-        const { content } = user
+        const display = requestContent(user.content, codex)
+        if (display === null && user.content !== null) return []
+        const copyText =
+          typeof user.content === "string"
+            ? user.content
+            : (JSON.stringify(user.content, null, 2) ?? "")
         return [
           {
             index,
-            content,
-            text: readableText(content),
-            copyText:
-              typeof content === "string"
-                ? content
-                : (JSON.stringify(content, null, 2) ?? ""),
+            content: user.content,
+            ...(display !== user.content ? { displayContent: display } : {}),
+            text: readableText(display),
+            copyText,
           },
         ]
       }

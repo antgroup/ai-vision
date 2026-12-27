@@ -1,6 +1,7 @@
 """No DB initialization: targeted service authorization and gateway failure tests."""
 
 import unittest
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -52,6 +53,11 @@ class QuickOfflineTests(unittest.TestCase):
                     return_value=Response({"data": {"space_uuid": owner}}),
                 ),
                 patch.object(proxy, "_audit_log"),
+                patch.object(
+                    proxy,
+                    "transaction",
+                    SimpleNamespace(atomic=nullcontext),
+                ),
                 patch.object(
                     proxy, "_forward_patch", return_value=Response(status=200)
                 ) as write,
@@ -412,14 +418,46 @@ class QuickOfflineTests(unittest.TestCase):
         self.assertEqual(
             [(row["uuid"], row["trace_run"]) for row in payload["items"][1:]],
             [
-                ("saved", {"check_name": "Response Check", "started_at": started_at}),
+                (
+                    "saved",
+                    {
+                        "check_name": "Response Check",
+                        "started_at": started_at,
+                        "task_uuid": "task-saved",
+                    },
+                ),
                 (
                     "specialist",
-                    {"check_name": "Protected Content Check", "started_at": None},
+                    {
+                        "check_name": "Protected Content Check",
+                        "started_at": None,
+                        "task_uuid": "task-specialist",
+                    },
                 ),
-                ("legacy", {"check_name": None, "started_at": started_at}),
-                ("unsupported", {"check_name": None, "started_at": started_at}),
-                ("mismatched", {"check_name": None, "started_at": started_at}),
+                (
+                    "legacy",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-legacy",
+                    },
+                ),
+                (
+                    "unsupported",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-unsupported",
+                    },
+                ),
+                (
+                    "mismatched",
+                    {
+                        "check_name": None,
+                        "started_at": started_at,
+                        "task_uuid": "task-mismatched",
+                    },
+                ),
             ],
         )
         self.assertNotIn("synthetic private field", str(payload))

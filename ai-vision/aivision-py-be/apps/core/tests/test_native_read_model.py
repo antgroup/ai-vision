@@ -503,12 +503,66 @@ class ReadModelTests(SimpleTestCase):
             b'{"prices":[],"semantics":"native-trace-summary-v22-otel-skill-load-tags"}',
             b'{"prices":[],"semantics":"native-trace-summary-v23-model-operation-usage"}',
             b'{"prices":[],"semantics":"native-trace-summary-v24-mixed-reported-cost"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v25-content-visibility"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v26-root-evidence"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v26-primary-agent-io"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v27-primary-agent-io"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v28-codex-preview"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v28-responses-final-output"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v29-pilot-semantics"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v30-responses-custom-tool-call"}',
         ):
             with self.subTest(context=context):
                 self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()
                 with self.assertRaises(TraceQueryServiceError) as error:
                     query_read_model(self.provider, self.query)
                 self.assertEqual(error.exception.code, 3035)
+
+    def test_projection_carries_root_evidence_and_validates_persisted_rows(self):
+        snapshot = self.snapshot()
+        snapshot["spans"][0]["status"] = {"code": "0"}
+        payload = build_projection(snapshot, space_id="space", prices=[])
+        row = payload["row"]
+        self.assertEqual(row["root_status"], "unset")
+        self.assertEqual(row["root_end_time_unix_nano"], "1790989323100000000")
+        self.assertIs(row["root_error_marked"], False)
+
+        legacy = deepcopy(self.payload)
+        for field in ("root_status", "root_end_time_unix_nano", "root_error_marked"):
+            legacy["data"][0].pop(field)
+        self.client.get.return_value = legacy
+        result = query_read_model(self.provider, self.query)
+        self.assertIsNotNone(result[0])
+        self.assertNotIn("root_status", result[0]["data"][0])
+
+        mutations = (
+            lambda item: item.pop("root_status"),
+            lambda item: item.update(root_status="future"),
+            lambda item: item.update(root_status="unset"),
+            lambda item: item.update(root_end_time_unix_nano=1790989323100000000),
+            lambda item: item.update(root_end_time_unix_nano="not-a-time"),
+            lambda item: item.update(root_end_time_unix_nano="١٢٣"),
+            lambda item: item.update(root_end_time_unix_nano="0" * 21),
+            lambda item: item.update(root_end_time_unix_nano=str(2**64)),
+            lambda item: item.update(root_end_time_unix_nano="1790989322900000000"),
+            lambda item: item.update(root_end_time_unix_nano="1790989323200000000"),
+            lambda item: item.update(root_error_marked="false"),
+        )
+        for mutate in mutations:
+            with self.subTest(mutate=mutate):
+                candidate = deepcopy(self.payload)
+                mutate(candidate["data"][0])
+                self.client.get.return_value = candidate
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    query_read_model(self.provider, self.query)
+                self.assertEqual(error.exception.code, 3035)
+
+        candidate = deepcopy(self.payload)
+        candidate["data"][0].update(status_code=2, root_status="error", root_error_marked=False)
+        self.client.get.return_value = candidate
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_read_model(self.provider, self.query)
+        self.assertEqual(error.exception.code, 3035)
 
     def test_previously_billable_native_model_decisions_keep_pricing(self):
         for kind, has_usage, expected_cost in (
@@ -766,6 +820,29 @@ class ReadModelTests(SimpleTestCase):
         self.assertNotEqual(sent["projection_context"], old_context)
         self.assertEqual(sent["projection_context"], projection_context([]))
         self.assertEqual(sent["limit"], 7)
+
+    def test_previous_primary_agent_io_summaries_are_rejected_and_reprojected(self):
+        for semantics in (
+            "native-trace-summary-v27-primary-agent-io",
+            "native-trace-summary-v28-responses-final-output",
+            "native-trace-summary-v29-pilot-semantics",
+            "native-trace-summary-v30-responses-custom-tool-call",
+        ):
+            with self.subTest(semantics=semantics):
+                old_context = hashlib.sha256(
+                    f'{{"prices":[],"semantics":"{semantics}"}}'.encode()
+                ).hexdigest()
+                self.payload["meta"]["projection_context"] = old_context
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    query_read_model(self.provider, self.query)
+                self.assertEqual(error.exception.code, 3035)
+                client = Mock()
+                client.get.return_value = {"supported": True, "data": []}
+                project_batch(client, space_id="space", prices=[], limit=7)
+                sent = client.get.call_args.kwargs["params"]
+                self.assertNotEqual(sent["projection_context"], old_context)
+                self.assertEqual(sent["projection_context"], projection_context([]))
+                self.assertEqual(sent["limit"], 7)
 
     def test_arbitrary_json_part_type_cannot_strand_projection(self):
         import json

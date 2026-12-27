@@ -1,6 +1,6 @@
 import type { OTelSpan, SpanTreeNode } from "./types"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
-import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import { resolveSpanSkill } from "@/labs/skill/skillDisplay"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
 
 export type NativeSpanSearchField = "name" | "spanId" | "scene"
@@ -15,7 +15,7 @@ export function getNativeSpanDisplaySearchText(
   span: OTelSpan,
   translate: (key: string) => string
 ): string {
-  if (span.attributes && resolveSkillSpanInfo(span.attributes)) return ""
+  if (resolveSpanSkill(span)) return ""
   const powerContext = resolvePowerContextSpan(span)
   if (powerContext)
     return `${translate(powerContext.labelKey)} ${translate(powerContext.layerLabelKey)}`
@@ -53,9 +53,7 @@ export function getNativeSpanSearchFields(
 
   const fields: NativeSpanSearchField[] = []
   const model = getModelSpanPresentation(span).model
-  const skillName = span.attributes
-    ? resolveSkillSpanInfo(span.attributes)?.name
-    : null
+  const skillName = resolveSpanSkill(span)?.name
   if (
     [
       span.name,

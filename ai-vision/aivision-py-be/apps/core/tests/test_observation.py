@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import requests as http_requests
 from django.test import override_settings
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient, APIRequestFactory
@@ -169,6 +170,146 @@ class PublicObservationApiTests(SpaceKeyTestCase):
                 "fields": "core,metrics",
             },
         )
+
+    @patch("apps.core.views.observation.http_requests.get")
+    def test_public_passthrough_preserves_retry_after_for_rate_limited_upstream(
+        self, mock_get
+    ):
+        client = APIClient()
+        client.credentials(
+            HTTP_AUTHORIZATION="Basic cGstcmVhZC10ZXN0OnNrLXJlYWQtdGVzdA=="
+        )
+        paths = (
+            "projects",
+            "traces",
+            "traces/external-trace",
+            "sessions",
+            "sessions/external-session",
+            "observations",
+            "observations/external-observation",
+        )
+        retry_after_values = (
+            "7",
+            "Tue, 15 Dec 2026 00:01:05 GMT",
+            None,
+        )
+        for path, retry_after in (
+            (path, value)
+            for path in paths
+            for value in retry_after_values
+        ):
+            with self.subTest(path=path, retry_after=retry_after):
+                upstream = Mock()
+                upstream.status_code = 429
+                upstream.headers = (
+                    {"Retry-After": retry_after}
+                    if retry_after is not None
+                    else {}
+                )
+                upstream.json.return_value = {"error": "upstream-busy"}
+                mock_get.return_value = upstream
+
+                response = client.get("/api/public/" + path)
+
+                self.assertEqual(response.status_code, 429, response.content)
+                self.assertEqual(response.json(), {"error": "upstream-busy"})
+                if retry_after is None:
+                    self.assertNotIn("Retry-After", response)
+                else:
+                    self.assertEqual(response["Retry-After"], retry_after)
+
+    @patch("apps.core.views.observation.http_requests.get")
+    def test_public_passthrough_preserves_errors_for_non_json_upstream_bodies(
+        self, mock_get
+    ):
+        client = APIClient()
+        client.credentials(
+            HTTP_AUTHORIZATION="Basic cGstcmVhZC10ZXN0OnNrLXJlYWQtdGVzdA=="
+        )
+        for status_code, body, retry_after in (
+            (status_code, body, retry_after)
+            for status_code in (429, 413)
+            for body in ("", "busy", '{"error":"busy"}')
+            for retry_after in ("7", None)
+        ):
+            with self.subTest(
+                status_code=status_code,
+                body=body,
+                retry_after=retry_after,
+            ):
+                upstream = Mock()
+                upstream.status_code = status_code
+                upstream.headers = (
+                    {"Retry-After": retry_after} if retry_after is not None else {}
+                )
+                if body == '{"error":"busy"}':
+                    upstream.json.return_value = {"error": "busy"}
+                else:
+                    upstream.json.side_effect = (
+                        http_requests.exceptions.JSONDecodeError(
+                            "Expecting value",
+                            body,
+                            0,
+                        )
+                    )
+                mock_get.return_value = upstream
+
+                response = client.get("/api/public/traces")
+
+                self.assertEqual(response.status_code, status_code, response.content)
+                if retry_after is None:
+                    self.assertNotIn("Retry-After", response)
+                else:
+                    self.assertEqual(response["Retry-After"], retry_after)
+                if body == '{"error":"busy"}':
+                    self.assertEqual(response.json(), {"error": "busy"})
+                else:
+                    self.assertEqual(
+                        response.json(),
+                        {"error": "Upstream service returned an invalid response"},
+                    )
+
+    @patch("apps.core.views.observation.http_requests.get")
+    def test_public_passthrough_rejects_non_json_success_bodies(self, mock_get):
+        client = APIClient()
+        client.credentials(
+            HTTP_AUTHORIZATION="Basic cGstcmVhZC10ZXN0OnNrLXJlYWQtdGVzdA=="
+        )
+        for body in ("", "busy"):
+            with self.subTest(body=body):
+                upstream = Mock()
+                upstream.status_code = 200
+                upstream.headers = {}
+                upstream.json.side_effect = http_requests.exceptions.JSONDecodeError(
+                    "Expecting value",
+                    body,
+                    0,
+                )
+                mock_get.return_value = upstream
+
+                response = client.get("/api/public/traces")
+
+                self.assertEqual(response.status_code, 502, response.content)
+                self.assertEqual(
+                    response.json(),
+                    {"error": "Upstream service returned an invalid response"},
+                )
+                self.assertNotIn("Retry-After", response)
+
+        payload = {
+            "data": [],
+            "meta": {"page": 1, "pageSize": 50, "totalItems": 0, "totalPages": 0},
+        }
+        upstream = Mock()
+        upstream.status_code = 200
+        upstream.headers = {}
+        upstream.json.return_value = payload
+        mock_get.return_value = upstream
+
+        response = client.get("/api/public/traces")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), payload)
 
     @patch("apps.core.views.observation.http_requests.get")
     def test_public_trace_list_passes_trace_id_as_is(self, mock_get):

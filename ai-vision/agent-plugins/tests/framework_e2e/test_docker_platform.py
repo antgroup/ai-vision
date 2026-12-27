@@ -41,21 +41,23 @@ class DockerPlatformContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'official sha256'):
             platform.image_refs(json.dumps({**public, 'gateway': IMAGES['gateway']}))
 
-    def test_daily_sdk_checks_the_running_product_image_before_ingestion(self):
+    def test_sdk_and_platform_suites_check_the_running_product_image_before_ingestion(self):
         digest = '@sha256:' + 'a' * 64
         mirror = 'ghcr.io/antgroup/ai-vision/data-backend' + digest
         images = {**IMAGES, **{key: repo + digest for key, repo in platform.PUBLIC_SERVICE_REPOS.items()},
                   'signoz': mirror}
         with self.assertRaisesRegex(ValueError, 'official sha256 image is required for signoz'):
             platform.image_refs(json.dumps({**images, 'signoz': IMAGES['signoz']}), candidate=True)
-        for wrong_image in (False, True):
-            with self.subTest(wrong_image=wrong_image), tempfile.TemporaryDirectory() as tmp:
+        for explicit, wrong_image in ((True, False), (True, True), (False, False), (False, True)):
+            with self.subTest(explicit=explicit, wrong_image=wrong_image), tempfile.TemporaryDirectory() as tmp:
                 runtime = Path(tmp)
                 image_id = 'sha256:' + 'b' * 64
                 def run(label, command, **kwargs):
                     if label == 'cast':
                         blueprint = yaml.safe_load((runtime/'blueprint.yaml').read_text())
                         self.assertEqual(blueprint['config']['vars']['SIGNOZ_IMAGE'], mirror)
+                        probes = {c['name']: c['health'] for c in blueprint['components']}
+                        self.assertIn('execArgv', probes['signoz-ob'])
                     if label == 'image-signoz':
                         self.assertEqual(command[-1], mirror)
                     if label == 'sql-bootstrap':
@@ -73,9 +75,12 @@ class DockerPlatformContractTests(unittest.TestCase):
                       patch.object(platform, 'remove_candidate') as remove,
                       patch.object(platform, 'private_runtime', return_value=nullcontext(runtime)),
                       patch.object(platform, 'available_ports', return_value=PORTS),
+                      patch.dict(os.environ, {'AIVISION_E2E_PLATFORM_IMAGES_JSON': json.dumps(IMAGES if explicit else images)}),
                       redirect_stdout(io.StringIO())):
-                    code = platform.main(['--repo', str(ROOT), '--out', str(runtime/'out'),
-                                          '--candidate-images', json.dumps(images)])
+                    argv = ['--repo', str(ROOT), '--out', str(runtime/'out')]
+                    if explicit:
+                        argv.extend(['--candidate-images', json.dumps(images)])
+                    code = platform.main(argv)
                 self.assertEqual(code, 1)
                 summary = json.loads((runtime/'out/summary.json').read_text())
                 self.assertEqual(summary['expected_cases'], 110)

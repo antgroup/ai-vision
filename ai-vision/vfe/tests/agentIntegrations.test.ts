@@ -23,6 +23,11 @@ const legacyTypes = [
   },
 ]
 
+import {
+  clientOptions,
+  pilotPlatformChoices,
+} from "../src/pages/onboarding/pilotClients.ts"
+
 const pluginCatalog = JSON.parse(
   readFileSync(
     new URL("../../agent-plugins/agents.json", import.meta.url),
@@ -35,9 +40,187 @@ const pluginCatalog = JSON.parse(
   setup_mode?: string
   source_install?: boolean
   native_relay_onboarding?: { enabled: boolean }
+  pilot?: { agent_id: string }
 }[]
 
-test("native Relay applications remain in the application market without source-install steps", () => {
+test("Pilot identities do not duplicate the platform matrix", () => {
+  for (const { pilot } of pluginCatalog) {
+    if (pilot) assert.ok(!("platforms" in pilot), pilot.agent_id)
+  }
+})
+
+test("Pilot client choices match every published platform combination", () => {
+  const rows = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../aivision-py-be/apps/core/services/agent-platform-support.json",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  ) as Parameters<typeof clientOptions>[0]
+  const variants = pluginCatalog.flatMap(({ product, name, pilot }) =>
+    pilot ? [{ product, label: name, appId: pilot.agent_id }] : []
+  )
+  for (const [platform, key] of [
+    ["macos", "darwin"],
+    ["linux", "linux"],
+    ["windows", "win32"],
+  ] as const) {
+    const expected = rows
+      .filter((row) => row[key] === "supported")
+      .map((row) => row.client)
+    const actual = clientOptions(rows, variants, platform, [platform]).map(
+      (option) => option.label
+    )
+    assert.deepEqual(actual.sort(), expected.sort(), platform)
+  }
+})
+
+test("Pilot platform choices follow each client's effective restrictions", () => {
+  const rows = [
+    {
+      id: "cursor",
+      client: "Cursor IDE",
+      darwin: "supported",
+      linux: "supported",
+      win32: "supported",
+    },
+    {
+      id: "cursor-cli",
+      client: "Cursor CLI",
+      darwin: "unsupported",
+      linux: "supported",
+      win32: "unsupported",
+    },
+    {
+      id: "qoder",
+      client: "Qoder IDE",
+      darwin: "supported",
+      linux: "supported",
+      win32: "supported",
+    },
+    {
+      id: "qoder-jetbrains",
+      client: "Qoder for JetBrains",
+      darwin: "unsupported",
+      linux: "unsupported",
+      win32: "unsupported",
+    },
+  ] as const
+  const variants = [
+    {
+      product: "Cursor",
+      label: "Cursor",
+      appId: "cursor",
+      platforms: ["macos", "linux", "windows"],
+    },
+    {
+      product: "Qoder",
+      label: "Qoder",
+      appId: "qoder",
+      platforms: ["macos", "linux", "windows"],
+    },
+  ]
+  const supported = ["macos", "linux", "windows"]
+  assert.deepEqual(
+    pilotPlatformChoices(
+      rows as unknown as Parameters<typeof clientOptions>[0],
+      variants,
+      supported
+    ),
+    ["macos", "linux", "windows"]
+  )
+  assert.deepEqual(
+    clientOptions(
+      rows as unknown as Parameters<typeof clientOptions>[0],
+      [variants[0]],
+      "macos",
+      supported
+    ).map((option) => option.label),
+    ["Cursor IDE"]
+  )
+  assert.deepEqual(
+    clientOptions(
+      rows as unknown as Parameters<typeof clientOptions>[0],
+      [variants[0]],
+      "linux",
+      supported
+    ).map((option) => option.label),
+    ["Cursor IDE", "Cursor CLI"]
+  )
+  assert.deepEqual(
+    clientOptions(
+      rows as unknown as Parameters<typeof clientOptions>[0],
+      [variants[1]],
+      "macos",
+      supported
+    ).map((option) => option.label),
+    ["Qoder IDE"]
+  )
+  assert.deepEqual(
+    pilotPlatformChoices(
+      rows.filter(
+        (row) => row.id === "qoder-jetbrains"
+      ) as unknown as Parameters<typeof clientOptions>[0],
+      [variants[1]],
+      supported
+    ),
+    []
+  )
+})
+
+test("Codex shared IDs retain Linux when only one client is unverified", () => {
+  const rows = [
+    {
+      id: "codex",
+      client: "Codex CLI",
+      darwin: "supported",
+      linux: "supported",
+      win32: "supported",
+    },
+    {
+      id: "codex",
+      client: "Codex Desktop",
+      darwin: "supported",
+      linux: "unverified",
+      win32: "supported",
+    },
+    {
+      id: "codex",
+      client: "Codex IDE extension",
+      darwin: "supported",
+      linux: "supported",
+      win32: "supported",
+    },
+  ] as const
+  const variant = {
+    product: "Codex",
+    label: "Codex",
+    appId: "codex",
+    platforms: ["macos", "linux", "windows"],
+  }
+  const supported = ["macos", "linux", "windows"]
+  assert.deepEqual(
+    pilotPlatformChoices(
+      rows as unknown as Parameters<typeof clientOptions>[0],
+      [variant],
+      supported
+    ),
+    ["macos", "linux", "windows"]
+  )
+  assert.deepEqual(
+    clientOptions(
+      rows as unknown as Parameters<typeof clientOptions>[0],
+      [variant],
+      "linux",
+      supported
+    ).map((option) => option.label),
+    ["Codex CLI", "Codex IDE extension"]
+  )
+})
+
+test("native Relay and Pilot-only applications appear without an AI Vision installer", () => {
   const sourcePlugins = pluginCatalog.filter((plugin) => plugin.source_install)
   assert.ok(sourcePlugins.some((plugin) => plugin.key === "hermes"))
   const entries = sourcePlugins.map((plugin) => ({
@@ -49,29 +232,31 @@ test("native Relay applications remain in the application market without source-
     config_guide: {
       schema: "v2",
       native_relay_onboarding: plugin.native_relay_onboarding,
-      sections: plugin.native_relay_onboarding?.enabled
-        ? []
-        : [
-            {
-              type: "setup_steps",
-              title: "Install source plugin",
-              platforms: {
-                "macOS/Linux": {
-                  modes: {
-                    source: {
-                      label: "Source",
-                      steps: [
-                        {
-                          title: "Install",
-                          command: `make -C <repo>/ai-vision/agent-plugins/${plugin.key} install`,
-                        },
-                      ],
+      pilot: plugin.pilot,
+      sections:
+        plugin.native_relay_onboarding?.enabled || plugin.pilot
+          ? []
+          : [
+              {
+                type: "setup_steps",
+                title: "Install source plugin",
+                platforms: {
+                  "macOS/Linux": {
+                    modes: {
+                      source: {
+                        label: "Source",
+                        steps: [
+                          {
+                            title: "Install",
+                            command: `make -C <repo>/ai-vision/agent-plugins/${plugin.key} install`,
+                          },
+                        ],
+                      },
                     },
                   },
                 },
               },
-            },
-          ],
+            ],
     },
   }))
   const groups = getAgentMarketGroups(entries)

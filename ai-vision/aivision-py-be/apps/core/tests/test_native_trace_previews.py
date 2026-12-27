@@ -17,6 +17,227 @@ from apps.core.views.trace_unified import UnifiedTraceIOBatchView
 
 
 class NativeTracePreviewTests(SimpleTestCase):
+    def test_user_request_selected_before_truncation(self):
+        from apps.core.trace_query.native_projection import io_preview
+
+        context = '<environment_context><cwd>/test</cwd><shell>sh</shell>' + 'x' * 2048 + '</environment_context>'
+        request = (
+            context
+            + '\nquestion\n<skill><name>demo</name><path>/skills/demo/SKILL.md</path>'
+            + '\n---\nname: demo\n---\ninstructions\n</skill>'
+        )
+        result = io_preview(
+            {
+                'input': request,
+                'output': request,
+                'rootObservationId': 'root',
+                'observations': [
+                    {'id': 'root', 'attributes': {}, 'resourceAttributes': {'ant.agent.product': 'ChatOpenAI'}}
+                ],
+            }
+        )
+        preview = json.loads(result['input'])['content']
+        self.assertTrue(preview.startswith('<environment_context>'))
+        self.assertTrue(result['inputTruncated'])
+        self.assertTrue(result['outputTruncated'])
+        codex = io_preview(
+            {
+                'input': request,
+                'output': request,
+                'rootObservationId': 'root',
+                'observations': [
+                    {'id': 'root', 'attributes': {}, 'resourceAttributes': {'ant.agent.product': 'Codex'}}
+                ],
+            }
+        )
+        self.assertEqual(json.loads(codex['input'])['content'], 'question')
+        self.assertTrue(codex['outputTruncated'])
+
+    def test_codex_wrappers_require_producer_and_wrapper_evidence(self):
+        from apps.core.trace_query.native_projection import io_preview
+
+        request = (
+            '# AGENTS.md instructions for /workspace\n\n'
+            '<INSTRUCTIONS>\nrepository rules\n</INSTRUCTIONS>\n'
+            '<environment_context>\n<cwd>/workspace</cwd>\n'
+            '<shell>zsh</shell>\n<current_date>2026-12-16</current_date>\n'
+            '</environment_context>\nreal question'
+        )
+        codex = io_preview({
+            'input': request,
+            'output': None,
+            'rootObservationId': 'root',
+            'observations': [{
+                'id': 'root',
+                'attributes': {},
+                'resourceAttributes': {'aivision.agent.product': 'Codex'},
+            }],
+        })
+        self.assertEqual(json.loads(codex['input'])['content'], 'real question')
+
+        non_codex = io_preview({
+            'input': request,
+            'output': None,
+            'rootObservationId': 'root',
+            'observations': [{
+                'id': 'root',
+                'attributes': {},
+                'resourceAttributes': {'aivision.agent.product': 'ChatOpenAI'},
+            }],
+        })
+        self.assertTrue(json.loads(non_codex['input'])['content'].startswith('# AGENTS.md'))
+
+        user_xml = (
+            'Explain the following XML:\n'
+            '<skill><name>checkout</name><path>/dev/test</path>Review me.</skill>'
+        )
+        codex_xml = io_preview({
+            'input': user_xml,
+            'output': None,
+            'rootObservationId': 'root',
+            'observations': [{
+                'id': 'root',
+                'attributes': {},
+                'resourceAttributes': {'aivision.agent.product': 'Codex'},
+            }],
+        })
+        self.assertEqual(json.loads(codex_xml['input'])['content'], user_xml)
+
+    def test_preview_only_returns_final_assistant_text(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence
+
+        output = 'gen_ai.output.messages'
+        attrs = {'gen_ai.span.kind': 'ENTRY', 'gen_ai.input.messages': '{'}
+        attrs[output] = [{'role': 'tool', 'content': 'internal'},
+                         {'role': 'assistant', 'parts': [{'type': 'text', 'content': 'done'}]}]
+        result = _preview_evidence({'attributes': attrs})
+        self.assertEqual(result['attributes'][output], [{'role': 'assistant', 'content': 'done'}])
+        attrs[output].append({'role': 'tool', 'content': 'internal'})
+        self.assertNotIn(output, _preview_evidence({'attributes': attrs})['attributes'])
+
+    def test_preview_evidence_keeps_only_producer_identity(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence
+
+        result = _preview_evidence({
+            'span_id': 'root',
+            'resource': {
+                'service.namespace': 'loongsuite-pilot',
+                'aivision.agent.product': 'Codex',
+                'gen_ai.agent.type': 'codex',
+                'aivision.user.id': 'private-user',
+            },
+            'attributes': {
+                'gen_ai.span.kind': 'ENTRY',
+                'gen_ai.output.messages': [
+                    {'role': 'assistant', 'content': 'done'},
+                ],
+            },
+        })
+        self.assertEqual(result['resource'], {
+            'service.namespace': 'loongsuite-pilot',
+            'aivision.agent.product': 'Codex',
+            'gen_ai.agent.type': 'codex',
+        })
+        self.assertNotIn('private-user', json.dumps(result))
+
+    def test_preview_evidence_prioritizes_identity_and_failure_in_large_traces(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence_ids
+
+        entry = {
+            "trace_id": "trace-1", "span_id": "entry", "source_row_revision": "entry",
+            "attributes": {"gen_ai.span.kind": "ENTRY"},
+        }
+        tools = [
+            {
+                "trace_id": "trace-1", "span_id": f"tool-{index}",
+                "source_row_revision": f"rev-{index}",
+                "status": {"code": "OK"},
+                "attributes": {
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.name": "read_file",
+                },
+            }
+            for index in range(30)
+        ]
+        tools[26]["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "agentic.tool.type": "mcp",
+            "agentic.tool.raw_name": "mcp__codex_app__attach_worktree",
+        }
+        tools[27]["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.skill.name": "ai-vision-frontend",
+        }
+        tools[28]["status"] = {"code": "ERROR"}
+        ids = _preview_evidence_ids([entry, *tools])
+        self.assertEqual(ids[0], "entry")
+        self.assertEqual(len(ids), 24)
+        self.assertTrue({"tool-26", "tool-27", "tool-28"}.issubset(ids))
+
+    def test_preview_evidence_selects_unique_direct_agent_reply(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence_ids
+
+        entry = {
+            "trace_id": "trace-1", "span_id": "entry",
+            "source_row_revision": "entry",
+            "attributes": {"gen_ai.span.kind": "ENTRY"},
+        }
+        agent = {
+            "trace_id": "trace-1", "span_id": "agent", "parent_span_id": "entry",
+            "source_row_revision": "agent", "name": "invoke_agent Codex",
+            "attributes": {"gen_ai.span.kind": "AGENT"},
+        }
+        self.assertEqual(_preview_evidence_ids([entry, agent]), ["entry", "agent"])
+        self.assertEqual(
+            _preview_evidence_ids([entry, agent, {**agent, "span_id": "other"}]),
+            ["entry"],
+        )
+        entry["attributes"]["gen_ai.output.messages"] = [
+            {"role": "assistant", "content": "root answer"},
+        ]
+        self.assertEqual(_preview_evidence_ids([entry, agent]), ["entry"])
+
+    def test_preview_skill_accepts_compound_reads_and_exec_failures(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence
+
+        def span(command, result, name="ai-vision-frontend"):
+            return {
+                "span_id": "tool", "trace_id": "trace-1",
+                "source_row_revision": "rev",
+                "status": {"code": "OK"},
+                "attributes": {
+                    "agentic.tool.type": "mcp",
+                    "pilot.tool.outcome": "ok",
+                    "gen_ai.tool.name": "exec_command",
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.skill.name": name,
+                    "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                    "gen_ai.tool.call.result": result,
+                },
+            }
+
+        compound = _preview_evidence(span(
+            "cd ~/.codex/worktree; head -15 ../skills/ai-vision-frontend/SKILL.md; "
+            "sed -n '1,5p' src/app.ts; rg foo src/app.ts",
+            "Chunk ID: 1\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\n# skill",
+        ))
+        self.assertEqual(compound["previewSkill"]["name"], "ai-vision-frontend")
+        self.assertEqual(compound["previewSkill"]["usage"], "counted")
+
+        failed = _preview_evidence(span(
+            "cat /Users/dev/.agents/skills/dws/SKILL.md || "
+            "cat /Users/dev/.codex/skills/dws/SKILL.md",
+            'exec_command failed: CreateProcess { message: "No such file" }',
+            name="dws",
+        ))
+        self.assertEqual(failed["previewSkill"]["usage"], "failedRead")
+
+        listing = _preview_evidence(span(
+            "cd ~/.codex/worktree; ls ../skills/ai-vision-frontend/",
+            "Chunk ID: 2\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\nSKILL.md",
+        ))
+        self.assertNotIn("previewSkill", listing)
+
     def test_preview_preserves_json_empty_and_null(self):
         detail = trace(1)
         detail['spans'][0]['attributes'].update({'langfuse.trace.input': {'question': '你好'}, 'langfuse.trace.output': ''})

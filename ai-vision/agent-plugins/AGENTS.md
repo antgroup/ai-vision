@@ -4,6 +4,8 @@ This document defines the development workflow, quality constraints, and accepta
 
 ## Core Principles
 
+Maintain Agent market branding and LoongSuite Pilot coverage in `agents.json`. For AI Coding Agents covered by Pilot, use the Pilot guide and do not add a parallel AI Vision collector or installer. Keep existing native installations compatible.
+
 1. **Separate runtime sources of truth from replay inputs** — Build live observability from host hook/runtime payloads. Reconstruct offline replay from host-managed transcripts for binary integrations or raw callback envelopes recorded by developer replay plugins for in-process integrations. The two paths share only the main semantic construction pipeline.
 2. **weaver-guard is the acceptance gate** — Replay must pass weaver-guard validation to qualify.
 3. **Semantic conventions are mandatory** — Required attributes defined in `docs/semconv/` must not be omitted or renamed.

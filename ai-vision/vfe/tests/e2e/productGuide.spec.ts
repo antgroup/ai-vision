@@ -1317,20 +1317,7 @@ test("demo consent, MCP config readback, diagnosis evidence and comparison requi
     .click()
   await expect(card).toContainText(text("steps.enhanced"))
   await mcp.getByRole("row").filter({ hasText: "storage_policy" }).click()
-  const processCall = page.locator(
-    '[data-process-entry][data-process-focused="true"][data-process-kind="tool"]'
-  )
-  await expect(processCall).toBeVisible()
-  await expect(
-    processCall.locator('[data-process-source="3333333333333333"]')
-  ).toBeVisible()
-  await expect(card).toContainText(text("steps.mcpProcess"))
-  const viewMcpCall = card.getByRole("button", {
-    name: text("actions.viewMcpCall"),
-    exact: true,
-  })
-  await expect(viewMcpCall).toBeVisible()
-  await viewMcpCall.click()
+  await expect(card).toContainText(text("steps.enhancedCall"))
   await expect(page.getByTestId("native-trace-detail")).toHaveAttribute(
     "data-guide-selected",
     "3333333333333333"
@@ -1647,20 +1634,7 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
     .getByRole("row")
     .filter({ hasText: "storage_policy" })
     .click()
-  const processCall = page.locator(
-    '[data-process-entry][data-process-focused="true"][data-process-kind="tool"]'
-  )
-  await expect(processCall).toBeVisible()
-  await expect(
-    processCall.locator('[data-process-source="3333333333333333"]')
-  ).toBeVisible()
-  await expect(card).toContainText(text("steps.mcpProcess"))
-  const viewMcpCall = card.getByRole("button", {
-    name: text("actions.viewMcpCall"),
-    exact: true,
-  })
-  await expect(viewMcpCall).toBeVisible()
-  await viewMcpCall.click()
+  await expect(card).toContainText(text("steps.enhancedCall"))
   await expect(page.getByTestId("native-trace-detail")).toHaveAttribute(
     "data-guide-selected",
     "3333333333333333"

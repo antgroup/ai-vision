@@ -96,7 +96,10 @@ export function isManualPluginGuide(
     guide?.schema === "v2" &&
     !guide.plugin_key &&
     Array.isArray(guide.sections) &&
-    guide.sections.length > 0
+    (guide.sections.length > 0 ||
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(
+        String(record(guide.pilot)?.agent_id ?? "")
+      ))
   )
 }
 

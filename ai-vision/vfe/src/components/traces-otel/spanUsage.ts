@@ -1,5 +1,7 @@
 /** Token-usage extraction and subtree rollup for native OTel spans. */
 
+import { buildSpanTree } from "../traces/shared/traceExport.ts"
+import { resolveReportedInputKind } from "../traces/shared/traceUserInput.ts"
 import type { OTelSpan, SpanTreeNode } from "./types"
 
 export interface SpanUsage {
@@ -99,6 +101,7 @@ const DIRECT_USAGE_SOURCES: Record<
     standardAliases: [
       "gen_ai.usage.cache_write.input_tokens",
       "gen_ai.usage.cache_creation_input_tokens",
+      "gen_ai.usage.cache_write_input_tokens",
     ],
   },
 }
@@ -159,8 +162,21 @@ export function extractReportedSpanUsage(
       measured(
         "gen_ai.usage.cache_creation_input_tokens",
         "cacheCreationTokens"
-      ),
+      ) ??
+      measured(
+        "gen_ai.usage.cache_write.input_tokens",
+        "cacheCreationTokens"
+      ) ??
+      measured("gen_ai.usage.cache_write_input_tokens", "cacheCreationTokens"),
   }
+}
+
+const usageContainers = new Set(["ENTRY", "AGENT", "CHAIN", "STEP"])
+
+function carriesSubtreeUsage(span: OTelSpan | undefined) {
+  return usageContainers.has(
+    resolveReportedInputKind(span?.attributes ?? {}) ?? ""
+  )
 }
 
 /** Display-only subtree subtotals; absent measurements remain absent. */
@@ -170,16 +186,19 @@ export function computeReportedUsageRollups(
 ): Map<string, ReportedSpanUsage> {
   const rollups = new Map<string, ReportedSpanUsage>()
   function walk(node: SpanTreeNode): ReportedSpanUsage {
-    const usage = extractReportedSpanUsage(
-      spanById.get(node.spanId)?.attributes
-    )
+    const span = spanById.get(node.spanId)
+    const usage = extractReportedSpanUsage(span?.attributes)
+    const fallback = carriesSubtreeUsage(span) ? { ...usage } : null
+    const keys = Object.keys(usage) as (keyof ReportedSpanUsage)[]
+    if (fallback) for (const key of keys) usage[key] = null
     for (const child of node.children) {
       const childUsage = walk(child)
-      for (const key of Object.keys(usage) as (keyof ReportedSpanUsage)[]) {
+      for (const key of keys) {
         const reported = childUsage[key]
         if (reported !== null) usage[key] = (usage[key] ?? 0) + reported
       }
     }
+    if (fallback) for (const key of keys) usage[key] ??= fallback[key]
     rollups.set(node.spanId, usage)
     return usage
   }
@@ -227,42 +246,30 @@ export function extractSpanUsage(
       attrNumber(attrs, "gen_ai.usage.cache_read_input_tokens") ||
       attrNumber(attrs, "agentic.usage.cache_read_tokens"),
     cacheCreationTokens:
-      attrNumber(attrs, "gen_ai.usage.cache_creation.input_tokens") ||
-      attrNumber(attrs, "gen_ai.usage.cache_creation_input_tokens"),
+      reportedNumber(attrs, "gen_ai.usage.cache_creation.input_tokens") ??
+      reportedNumber(attrs, "gen_ai.usage.cache_creation_input_tokens") ??
+      reportedNumber(attrs, "gen_ai.usage.cache_write.input_tokens") ??
+      attrNumber(attrs, "gen_ai.usage.cache_write_input_tokens"),
   }
 }
 
-/**
- * Per-span cumulative usage: own usage plus everything rolled up from
- * descendants, so parent rows (turn / tool spans) show the tokens consumed
- * within their subtree the way LangSmith trace trees do.
- */
 export function computeUsageRollups(
   tree: SpanTreeNode[],
   spanById: Map<string, OTelSpan>
 ): Map<string, SpanUsage> {
   const rollups = new Map<string, SpanUsage>()
-  function walk(node: SpanTreeNode): SpanUsage {
-    const usage = extractSpanUsage(spanById.get(node.spanId)?.attributes)
-    for (const child of node.children) {
-      const childUsage = walk(child)
-      usage.inputTokens += childUsage.inputTokens
-      usage.outputTokens += childUsage.outputTokens
-      usage.totalTokens += childUsage.totalTokens
-      usage.cacheReadTokens += childUsage.cacheReadTokens
-      usage.cacheCreationTokens += childUsage.cacheCreationTokens
-    }
-    rollups.set(node.spanId, usage)
-    return usage
+  for (const [id, usage] of computeReportedUsageRollups(tree, spanById)) {
+    rollups.set(id, {
+      inputTokens: usage.inputTokens ?? 0,
+      outputTokens: usage.outputTokens ?? 0,
+      totalTokens: usage.totalTokens ?? 0,
+      cacheReadTokens: usage.cacheReadTokens ?? 0,
+      cacheCreationTokens: usage.cacheCreationTokens ?? 0,
+    })
   }
-  for (const root of tree) walk(root)
   return rollups
 }
 
-/**
- * Trace-wide totals summed from per-span usage; independent of tree
- * integrity so orphaned spans still count.
- */
 export function computeTraceUsage(spans: OTelSpan[]): SpanUsage {
   const totals: SpanUsage = {
     inputTokens: 0,
@@ -271,8 +278,13 @@ export function computeTraceUsage(spans: OTelSpan[]): SpanUsage {
     cacheReadTokens: 0,
     cacheCreationTokens: 0,
   }
-  for (const span of spans) {
-    const usage = extractSpanUsage(span.attributes)
+  const tree = buildSpanTree(spans)
+  const rollups = computeUsageRollups(
+    tree,
+    new Map(spans.map((span) => [span.span_id, span]))
+  )
+  for (const root of tree) {
+    const usage = rollups.get(root.spanId)!
     totals.inputTokens += usage.inputTokens
     totals.outputTokens += usage.outputTokens
     totals.totalTokens += usage.totalTokens

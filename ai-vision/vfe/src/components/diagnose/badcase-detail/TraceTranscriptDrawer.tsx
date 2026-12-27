@@ -25,6 +25,7 @@ import {
   submitFeedback,
   toDetail,
 } from "../diagnoseApi"
+import { builtinResultLabels } from "../diagnosisResultLabels"
 import type {
   RawTraceProjection,
   SemanticTraceProjection,
@@ -46,6 +47,7 @@ import {
   CopyIconButton,
   DetailSection,
   DiagnosisConclusionSection,
+  DiagnosisVerdictBadge,
   QuestionAnswerSection,
   SnapshotOnlySections,
 } from "./TraceDetailSections"
@@ -312,7 +314,10 @@ function TraceTranscriptDrawerContent({
     }
     return labels
   }, [overviewEvidence?.hitMetrics])
+  const resultLabels = recordDTO ? builtinResultLabels(recordDTO, t) : null
+  const diagnoserName = resultLabels?.name ?? detail?.diagnoserName
   const evidenceOverview =
+    resultLabels?.summary ||
     detail?.summary ||
     (hasCurrentProjection ? overviewEvidence?.summary?.trim() : undefined)
   const diagnosisInput = detail?.evidence.renderedPrompt
@@ -334,6 +339,7 @@ function TraceTranscriptDrawerContent({
             key,
           verdict: metric.verdict,
           reason: metric.reason,
+          attribution: metric.attribution,
         }))
     }
     return (evidenceHitMetrics ?? []).map((metric) => ({
@@ -579,9 +585,12 @@ function TraceTranscriptDrawerContent({
         <div className="shrink-0 border-b p-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <SheetTitle className="truncate text-base font-medium text-foreground">
-                {drawerTitle}
-              </SheetTitle>
+              <div className="flex flex-wrap items-center gap-2">
+                <SheetTitle className="truncate text-base font-medium text-foreground">
+                  {drawerTitle}
+                </SheetTitle>
+                {detail && <DiagnosisVerdictBadge verdict={detail.verdict} />}
+              </div>
               {finalTraceId && (
                 <div className="mt-1 inline-flex max-w-full min-w-0 items-center gap-1 text-xs text-muted-foreground sm:max-w-80">
                   <code className="min-w-0 truncate font-mono">
@@ -609,18 +618,21 @@ function TraceTranscriptDrawerContent({
         <div className="flex shrink-0 items-center border-b bg-muted/20 px-4 py-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             {detail ? (
-              <BadCaseStatusBadge status={detail.reviewStatus} />
+              <BadCaseStatusBadge
+                status={detail.reviewStatus}
+                verdict={detail.verdict}
+              />
             ) : (
               <span className="inline-block h-5 w-14 animate-pulse rounded-full bg-muted" />
             )}
-            {detail?.diagnoserName && (
+            {diagnoserName && (
               <>
                 <span className="h-3 w-px bg-border" />
                 <span
                   className="max-w-48 truncate text-foreground"
-                  title={detail.diagnoserName}
+                  title={diagnoserName}
                 >
-                  {detail.diagnoserName}
+                  {diagnoserName}
                 </span>
               </>
             )}
@@ -683,6 +695,8 @@ function TraceTranscriptDrawerContent({
               {/* 1. 诊断依据 */}
               {(detail || evidenceHitMetrics) && (
                 <DiagnosisConclusionSection
+                  verdict={detail?.verdict}
+                  verdictProbability={detail?.evidence.verdictProbability}
                   summary={evidenceOverview}
                   metrics={diagnosisMetrics}
                   diagnosisInput={diagnosisInput}
@@ -825,6 +839,7 @@ function TraceTranscriptDrawerContent({
         {effectiveRecordUuid &&
           (detail ? (
             <FeedbackBar
+              verdict={detail.verdict}
               status={detail.reviewStatus}
               feedback={recordQuery.data?.feedback}
               onSubmit={handleFeedback}

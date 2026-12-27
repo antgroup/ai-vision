@@ -35,6 +35,7 @@ class SigNozDashboardQueryTests(SimpleTestCase):
     @patch("apps.core.views.v2_query.requests.post")
     def test_execute_calls_signoz_query_key_endpoint(self, post):
         response = Mock()
+        response.status_code = 200
         response.raise_for_status.side_effect = None
         response.json.return_value = {
             "status": "success",

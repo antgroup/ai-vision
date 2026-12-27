@@ -107,6 +107,11 @@ const FOUND_MEMORY_ITEM_RE = /^- \[memory \d+%\] \S+\n\s+(.+)$/gm
 export function memoryResultPayload(result: unknown, depth = 0): unknown {
   if (depth > 4) return null
   if (typeof result === "string") {
+    const wrapped =
+      /^Wall time: [0-9]+(?:\.[0-9]+)? seconds\r?\nOutput:\r?\n([\s\S]*)$/.exec(
+        result.trim()
+      )
+    if (wrapped) return memoryResultPayload(wrapped[1], depth + 1)
     try {
       return memoryResultPayload(JSON.parse(result), depth + 1)
     } catch {
@@ -117,6 +122,8 @@ export function memoryResultPayload(result: unknown, depth = 0): unknown {
     return null
   const record = result as Record<string, unknown>
   if (record.isError === true) return null
+  if (Object.keys(record).length === 1 && Object.hasOwn(record, "result"))
+    return memoryResultPayload(record.result, depth + 1)
   if (
     record.structuredContent &&
     typeof record.structuredContent === "object" &&

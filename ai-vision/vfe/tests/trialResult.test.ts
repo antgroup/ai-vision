@@ -2,10 +2,15 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import test from "node:test"
+import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 import { createInstance } from "i18next"
 import { isValidatedTrial } from "../src/components/diagnose/diagnoser/trialResult.ts"
-import { uiElements, uiText } from "./nativeUiHarness.ts"
+import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
+import {
+  diagnosisEvidence,
+  formatVerdictProbability,
+} from "../src/components/diagnose/diagnosisEvidence.ts"
 import type { TrialResponse } from "../src/components/diagnose/types.ts"
 
 const require = createRequire(import.meta.url)
@@ -31,6 +36,7 @@ function loadRenderer(file: string, name: string, t = (key: string) => key) {
       )
     if (dependency === "./trialResult")
       return require("../src/components/diagnose/diagnoser/trialResult.ts")
+    if (dependency === "../diagnosisEvidence") return { diagnosisEvidence }
     if (dependency === "../executionMessage")
       return require("../src/components/diagnose/executionMessage.ts")
     return {}
@@ -290,4 +296,170 @@ test("sandbox input failure shows measured bytes and action instead of a connect
   )
   assert.match(text, /输入过大.*2200000.*2097152.*减少测试材料/)
   assert.doesNotMatch(text, /raw provider error/)
+})
+
+test("trial attribution reads the named execution outcome and keeps primary evidence separate", () => {
+  const { TrialResultView: render } = nativeUiHarness().load<
+    typeof import("../src/components/diagnose/diagnoser/TrialResultView.tsx")
+  >("components/diagnose/diagnoser/TrialResultView.tsx")
+  const text = renderToStaticMarkup(
+    render({
+      result: {
+        ...baseline,
+        verdict: "bad",
+        metrics: [
+          {
+            name: "quality",
+            verdict: "bad",
+            reason: "original finding",
+            evidence: {
+              classification: "primary field",
+              classification_reason: "primary value",
+            },
+          },
+        ],
+        execution: {
+          ...baseline.execution,
+          evidence: {
+            classification: {
+              metrics: {
+                quality: {
+                  status: "succeeded",
+                  classification: "missing topic",
+                  classification_reason: "unanswered request",
+                },
+                other: { status: "succeeded", classification: "other finding" },
+              },
+            },
+          },
+        },
+      },
+    })
+  )
+  assert.match(text, /original finding/)
+  assert.match(text, /missing topic/)
+  assert.match(text, /unanswered request/)
+  assert.doesNotMatch(text, /primary field|primary value|other finding/)
+})
+
+const finding = {
+  name: "quality",
+  verdict: "bad",
+  reason: "Missing result",
+  evidence: {},
+} as const
+const outcome = {
+  status: "succeeded",
+  classification: " unknown ",
+  classification_reason: " missing tool ",
+}
+function savedVerdict(value: unknown, source = "llm"): TrialResponse {
+  return {
+    ...baseline,
+    verdict: "bad",
+    metrics: [finding],
+    execution: {
+      ...baseline.execution,
+      evidence: {
+        label_probability: { value, source, calibrated_value: 0.3 },
+        classification: { metrics: { quality: outcome } },
+      },
+    },
+  }
+}
+
+test("only one matching, completed verdict can carry its original label probability", () => {
+  for (const verdict of ["good", "bad"] as const) {
+    for (const [value, label] of [
+      [0, "0.0%"],
+      [-0, "0.0%"],
+      [1, "100.0%"],
+      [0.0001, "<0.1%"],
+      [0.9999, ">99.9%"],
+      [0.0005, "0.1%"],
+      [0.9994, "99.9%"],
+      [0.9512294245, "95.1%"],
+    ] as const) {
+      const { probability, attributions } = diagnosisEvidence({
+        ...savedVerdict(value),
+        verdict,
+        metrics: [{ ...finding, verdict }],
+      })
+      assert.equal(probability, value)
+      assert.equal(attributions.size, verdict === "bad" ? 1 : 0)
+      for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+        assert.equal(formatVerdictProbability(probability!, language), label)
+      }
+    }
+  }
+  for (const value of [null, undefined, NaN, Infinity, -1, 1.01, true, "0.9"]) {
+    assert.equal(diagnosisEvidence(savedVerdict(value)).probability, null)
+  }
+  assert.equal(diagnosisEvidence(savedVerdict(1, "default")).probability, null)
+  const result = savedVerdict(0.4)
+  for (const invalid of [
+    { skipped: true },
+    { verdict: "failed" },
+    { execution: { ...result.execution, status: "failed" } },
+    { metrics: [] },
+    { metrics: [{ ...finding, verdict: "good" }] },
+  ] as const) {
+    const { probability, attributions } = diagnosisEvidence({
+      ...result,
+      ...invalid,
+    } as TrialResponse)
+    assert.equal(probability, null)
+    assert.equal(attributions.size, 0)
+  }
+})
+
+test("attribution uses unique metric names and own keys, preserving literal labels", () => {
+  const result = savedVerdict(0.8)
+  const causes = Object.assign(Object.create({ inherited: outcome }), {
+    constructor: { ...outcome, classification: "mixed" },
+    repeated: outcome,
+    blank: { ...outcome, classification_reason: " " },
+    invalid: { ...outcome, classification: 10 },
+    future: { ...outcome, status: "retry" },
+    orphan: outcome,
+    failed: outcome,
+  })
+  Object.defineProperty(causes, "__proto__", { value: outcome })
+  result.execution.evidence.classification = { metrics: causes }
+  result.metrics = [
+    ...[
+      "repeated",
+      "inherited",
+      "__proto__",
+      "constructor",
+      "repeated",
+      "blank",
+      "invalid",
+      "future",
+    ].map((name) => ({ ...finding, name })),
+    { ...finding, name: "failed", verdict: "failed" },
+  ]
+  const { probability, attributions } = diagnosisEvidence(result)
+  assert.equal(probability, null)
+  assert.deepEqual(
+    [...attributions],
+    [
+      [
+        "__proto__",
+        {
+          status: "succeeded",
+          classification: "unknown",
+          reason: "missing tool",
+        },
+      ],
+      [
+        "constructor",
+        {
+          status: "succeeded",
+          classification: "mixed",
+          reason: "missing tool",
+        },
+      ],
+    ]
+  )
 })

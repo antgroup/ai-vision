@@ -14,7 +14,12 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 
-from apps.core.trace_query.semantics.observations import project_trace, timestamp_ns, iso_timestamp
+from apps.core.trace_query.semantics.observations import (
+    iso_timestamp,
+    project_native_trace,
+    project_trace,
+    timestamp_ns,
+)
 from apps.core.trace_query.semantics.usage import ALIASES
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.types import BaseTraceQuery, TraceQueryServiceError
@@ -597,7 +602,7 @@ class NativeLangfuseService:
             result["session_id"] = session_id
         return result
 
-    def _traces(self, trace_id=None, session_id=None):
+    def _trace_details(self, trace_id=None, session_id=None):
         merged = {}
         windows = tuple(self._windows())
 
@@ -620,6 +625,8 @@ class NativeLangfuseService:
                 accumulated = merged.setdefault(
                     identifier, {"traceId": identifier, "spans": {}}
                 )
+                if detail.get("_sourcePrimaryAgentAmbiguous") is True:
+                    accumulated["_sourcePrimaryAgentAmbiguous"] = True
                 for span in detail.get("spans", []):
                     span_id = (
                         span.get("span_id") or span.get("spanId") or span.get("id")
@@ -644,14 +651,27 @@ class NativeLangfuseService:
                 for identifier in candidates:
                     if identifier not in selected[window]:
                         collect(window, identifier)
+        for detail in merged.values():
+            detail["spans"] = list(detail["spans"].values())
+        return merged
+
+    def _traces(self, trace_id=None, session_id=None):
         return [
-            project_trace(
-                {**detail, "spans": list(detail["spans"].values())},
-                project_id=self.project_id,
-                prices=self.prices,
-            )
-            for detail in merged.values()
+            project_trace(detail, project_id=self.project_id, prices=self.prices)
+            for detail in self._trace_details(trace_id, session_id).values()
         ]
+
+    def native_trace(self, trace_id, *, include_unanswered_input=False):
+        """Project the full scoped tree for internal readers, preserving v1 wire semantics."""
+        detail = self._trace_details(trace_id).get(trace_id)
+        if detail is None:
+            raise TraceQueryServiceError("Trace not found", 3019)
+        return project_native_trace(
+            detail,
+            project_id=self.project_id,
+            prices=self.prices,
+            include_unanswered_input=include_unanswered_input,
+        )
 
     def traces(self, params, trace_id=None):
         fields = _fields(params)

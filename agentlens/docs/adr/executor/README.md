@@ -36,6 +36,7 @@ scope: Execution plugin contracts, pre-evaluation, and result parsing
 | Diagnoser → Executor | [diagnoser/builtin-definition-source@20261010-0350](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261010-0350) | 保留通用定义源并建立独立专项定义 |
 | Diagnoser → Executor | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
 | Diagnoser → Executor | [diagnoser/core-material-policy@20261009-1945](../diagnoser/core-material-policy.md#diagnoser-core-material-policy20261009-1945) | 通用 Core 材料与裁决范围：通用 Core 与可信有界执行 |
+| Diagnoser → Executor | [diagnoser/custom-prompt-stages@20261208-1751](../diagnoser/custom-prompt-stages.md#diagnoser-custom-prompt-stages20261208-1751) | Custom LLM prompt stages |
 | Diagnoser → Executor | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |
 | Diagnoser → Executor | [diagnoser/llm-request-limits@20261008-2220](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2220) | 保留字符串预算并支持数值推理强度 |
 | Diagnoser → Executor | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |
@@ -50,6 +51,8 @@ scope: Execution plugin contracts, pre-evaluation, and result parsing
 | Diagnoser → Executor | [diagnoser/trial-execution@20261012-2310](../diagnoser/trial-execution.md#diagnoser-trial-execution20261012-2310) | 专项 Trial 复制一致配置后释放锁再执行外部 IO |
 | Diagnoser → Executor | [diagnoser/type-and-mode@20260823-0234](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20260823-0234) | 以 type、mode 与系统 Executor key 定位执行能力 |
 | Diagnoser → Executor | [diagnoser/type-and-mode@20261117-1056](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261117-1056) | Preserve builtin Rule execution when creating a custom copy |
+| Diagnoser → Executor | [diagnoser/type-and-mode@20261210-1427](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1427) | Limit copying to user-authored diagnosers |
+| Diagnoser → Executor | [diagnoser/type-and-mode@20261210-1457](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1457) | Retain the managed Rule copy API for existing clients |
 | Diagnosis Record → Executor | [diagnosis-record/verdict-derivation@20260823-1933](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | 从 Execution 与 Metric 派生记录结论和摘要 |
 | LLM Judge → Executor | [llm-judge/multimodal-message@20260826-1714](../llm-judge/multimodal-message.md#llm-judge-multimodal-message20260826-1714) | 以 OpenAI 图片附件格式发送 Judge 请求 |
 | LLM Judge → Executor | [llm-judge/request-attempt-hooks@20261009-1945](../llm-judge/request-attempt-hooks.md#llm-judge-request-attempt-hooks20261009-1945) | LLM Judge 请求尝试 hooks：通用 Core 与可信有界执行 |

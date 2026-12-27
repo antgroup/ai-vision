@@ -1,6 +1,51 @@
 import assert from "node:assert/strict"
 
 type Values = Record<string, unknown>
+
+export type TraceListPoll = {
+  path: string
+  query: Values
+  status: number
+  reply: { code?: unknown; data?: Values } | null
+}
+
+function epochMillis(value: unknown) {
+  if (typeof value !== "string") return value
+  return /^\d+$/.test(value) ? Number(value) : Date.parse(value)
+}
+
+/** In response order, even when a later response body finishes first. */
+export function checkTraceListPolls(polls: TraceListPoll[]) {
+  const pending = new Map<string, string>()
+  const errors: string[] = []
+  for (const { path, query, status, reply } of polls) {
+    const { from, to, ...scope } = query
+    // Onboarding omits the end time on its first request, then retries
+    // with the server's frozen millisecond window.
+    const start = epochMillis(from)
+    const end = epochMillis(to) ?? reply?.data?.to
+    const key = JSON.stringify([path, scope, start, end])
+    if (
+      status === 503 &&
+      reply?.code === 3039 &&
+      Number.isSafeInteger(start) &&
+      Number.isSafeInteger(end) &&
+      reply.data?.from === start &&
+      reply.data?.to === end &&
+      (reply.data?.reason === "preparing" ||
+        reply.data?.reason === "preparation_not_found")
+    ) {
+      pending.set(key, path)
+    } else if (status === 200 && reply?.code === 0) {
+      pending.delete(key)
+    } else {
+      errors.push(`${status} ${path}`)
+    }
+  }
+  // Only paths are safe to include in the uploaded failure report.
+  return { pending: [...pending.values()], errors }
+}
+
 type ExpectedSpan = {
   spanId: string
   parentSpanId: string | null

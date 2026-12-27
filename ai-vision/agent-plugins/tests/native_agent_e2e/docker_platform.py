@@ -1,7 +1,7 @@
 """Run native fake-model cases against a fresh six-service local platform.
 
 The shared framework deployment retains image pins, current backend mounts,
-public auth, precision candidate and exact-resource cleanup. No existing
+public auth, image identity checks and exact-resource cleanup. No existing
 endpoint or credentials are read by this entrypoint.
 """
 import argparse

@@ -13,7 +13,7 @@ AGENT_CREDENTIAL_PREFIX = "aiv-agent-"
 
 
 def active_ingest_agents(space):
-    return Agent.objects.select_related("observation_subject_binding").filter(
+    return Agent.objects.select_related("space", "observation_subject_binding").filter(
         space=space,
         space__status=1,
         space__gmt_deleted__isnull=True,

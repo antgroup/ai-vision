@@ -3655,6 +3655,39 @@ test("MCP recent calls compare actual instants and anchor legacy history to the 
         order?: "newest" | "oldest"
       ) => number
     }>("labs/mcp/mcpDisplay.ts")
+    const { resolveMcpSpanInfo } = ui.load<{
+      resolveMcpSpanInfo: (attrs: Record<string, unknown>) => unknown
+    }>("labs/mcp/mcpDisplay.ts")
+    assert.deepEqual(
+      resolveMcpSpanInfo({
+        "mcp.server_id": "aiv219",
+        "mcp.tool_name": "echo",
+        "gen_ai.tool.description": "Echo input",
+      }),
+      { serverId: "aiv219", toolName: "echo", description: "Echo input" }
+    )
+    assert.deepEqual(
+      resolveMcpSpanInfo({
+        "gen_ai.tool.namespace": "mcp__aiv219",
+        "gen_ai.tool.name": "lookup",
+      }),
+      { serverId: "aiv219", toolName: "lookup", description: null }
+    )
+    assert.deepEqual(
+      resolveMcpSpanInfo({
+        "mcp.server.name": "mcp__aiv219",
+        "gen_ai.tool.name": "mcp__aiv219__echo",
+      }),
+      { serverId: "aiv219", toolName: "echo", description: null }
+    )
+    assert.equal(
+      resolveMcpSpanInfo({
+        "mcp.server_id": "aiv219",
+        "mcp.tool_name": "echo",
+        "pilot.tool.outcome": "cancelled",
+      }),
+      null
+    )
     const times = [
       null,
       "2026-01-01T00:00:03Z",

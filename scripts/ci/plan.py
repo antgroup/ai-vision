@@ -68,6 +68,174 @@ PROFILE_CHECKS = {
     "full": frozenset(CHECKS),
 }
 
+COLLECTOR_SHARED_PATHS = frozenset(
+    (
+        "aivision-cli/blueprint_native.go",
+        "aivision-cli/blueprint_source.go",
+        "aivision-cli/blueprint_windows.go",
+        "aivision-cli/deploy/assets-manifest.json",
+        "aivision-cli/go.mod",
+        "aivision-cli/go.sum",
+        "aivision-cli/internal/cli/commands.go",
+        "aivision-cli/internal/cli/dispatch.go",
+        "aivision-cli/internal/deploy/assets/components.json",
+        "aivision-cli/main.go",
+        "ai-vision/.dockerignore",
+        "ai-vision/agent-plugins/agents.json",
+        "ai-vision/agent-plugins/deepseek/scripts/install-profile.mjs",
+        "ai-vision/agent-plugins/nvidia-nemo-relay/relay_tracing.py",
+        "ai-vision/agent-plugins/opencode/scripts/register-opencode-plugin.mjs",
+        "ai-vision/agent-plugins/pi/scripts/configure-local-install.mjs",
+        "ai-vision/aivision-py-be/.env.container",
+        "ai-vision/aivision-py-be/Dockerfile",
+        "ai-vision/aivision-py-be/aivision_backend/observability.py",
+        "ai-vision/aivision-py-be/aivision_backend/otlp_wsgi.py",
+        "ai-vision/aivision-py-be/aivision_backend/settings.py",
+        "ai-vision/aivision-py-be/aivision_backend/urls.py",
+        "ai-vision/aivision-py-be/apps/core/apps.py",
+        "ai-vision/aivision-py-be/apps/core/auth_cookies.py",
+        "ai-vision/aivision-py-be/apps/core/authentication.py",
+        "ai-vision/aivision-py-be/apps/core/cache.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/bootstrap_signoz_integration.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/configure_signoz_datasource.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/ensure_platform_config.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/maintain_trace_read_model.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/project_trace_read_model.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/recover_native_trace_deletions.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/seed_data.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/serve_with_projector.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/signoz_integration_status.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/sync_model_pricing.py",
+        "ai-vision/aivision-py-be/apps/core/management/commands/sync_pilot_catalog.py",
+        "ai-vision/aivision-py-be/apps/core/metrics.py",
+        "ai-vision/aivision-py-be/apps/core/openapi_time.py",
+        "ai-vision/aivision-py-be/apps/core/query_logger.py",
+        "ai-vision/aivision-py-be/apps/core/serializers.py",
+        "ai-vision/aivision-py-be/apps/core/serializers_auth.py",
+        "ai-vision/aivision-py-be/apps/core/services/account_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/agent_installation.py",
+        "ai-vision/aivision-py-be/apps/core/services/agent_routing.py",
+        "ai-vision/aivision-py-be/apps/core/services/auth_audit_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/credential_provider.py",
+        "ai-vision/aivision-py-be/apps/core/services/credential_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/diagnosis_authorization.py",
+        "ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_input.py",
+        "ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py",
+        "ai-vision/aivision-py-be/apps/core/services/diagnosis_trace_index.py",
+        "ai-vision/aivision-py-be/apps/core/services/ingest_token.py",
+        "ai-vision/aivision-py-be/apps/core/services/key_cache.py",
+        "ai-vision/aivision-py-be/apps/core/services/local_session_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/model_exchange_rates.py",
+        "ai-vision/aivision-py-be/apps/core/services/model_pricing.py",
+        "ai-vision/aivision-py-be/apps/core/services/model_pricing_repository.py",
+        "ai-vision/aivision-py-be/apps/core/services/observation_subject_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/official_model_pricing.py",
+        "ai-vision/aivision-py-be/apps/core/services/onboarding_demo.py",
+        "ai-vision/aivision-py-be/apps/core/services/operation_log_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/personal_diagnosis.py",
+        "ai-vision/aivision-py-be/apps/core/services/personal_space_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/pilot_catalog.py",
+        "ai-vision/aivision-py-be/apps/core/services/pilot_evidence.py",
+        "ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py",
+        "ai-vision/aivision-py-be/apps/core/services/publisher_subscription_prices.py",
+        "ai-vision/aivision-py-be/apps/core/services/sandbox_bootstrap.py",
+        "ai-vision/aivision-py-be/apps/core/services/sandbox_installation.py",
+        "ai-vision/aivision-py-be/apps/core/services/session_share_link_service.py",
+        "ai-vision/aivision-py-be/apps/core/services/signoz_integration.py",
+        "ai-vision/aivision-py-be/apps/core/services/space_key_policy.py",
+        "ai-vision/aivision-py-be/apps/core/services/space_observation_provisioning.py",
+        "ai-vision/aivision-py-be/apps/core/services/trace_deletion.py",
+        "ai-vision/aivision-py-be/apps/core/services/trace_query_service.py",
+        "ai-vision/aivision-py-be/apps/core/throttling.py",
+        "ai-vision/aivision-py-be/apps/core/trace_context.py",
+        "ai-vision/aivision-py-be/apps/core/views/__init__.py",
+        "ai-vision/aivision-py-be/apps/core/views/agent.py",
+        "ai-vision/aivision-py-be/apps/core/views/agent_installation.py",
+        "ai-vision/aivision-py-be/apps/core/views/common.py",
+        "ai-vision/aivision-py-be/apps/core/views/credential.py",
+        "ai-vision/aivision-py-be/apps/core/views/download.py",
+        "ai-vision/aivision-py-be/apps/core/views/exception_handler.py",
+        "ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py",
+        "ai-vision/aivision-py-be/apps/core/views/labs_import_guard.py",
+        "ai-vision/aivision-py-be/apps/core/views/labs_mcp.py",
+        "ai-vision/aivision-py-be/apps/core/views/labs_memory.py",
+        "ai-vision/aivision-py-be/apps/core/views/labs_scan.py",
+        "ai-vision/aivision-py-be/apps/core/views/langfuse.py",
+        "ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py",
+        "ai-vision/aivision-py-be/apps/core/views/langfuse_public.py",
+        "ai-vision/aivision-py-be/apps/core/views/local_auth.py",
+        "ai-vision/aivision-py-be/apps/core/views/native_memory.py",
+        "ai-vision/aivision-py-be/apps/core/views/observation.py",
+        "ai-vision/aivision-py-be/apps/core/views/onboarding.py",
+        "ai-vision/aivision-py-be/apps/core/views/onboarding_demo.py",
+        "ai-vision/aivision-py-be/apps/core/views/openapi_base.py",
+        "ai-vision/aivision-py-be/apps/core/views/openapi_events.py",
+        "ai-vision/aivision-py-be/apps/core/views/openapi_trace.py",
+        "ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py",
+        "ai-vision/aivision-py-be/apps/core/views/query.py",
+        "ai-vision/aivision-py-be/apps/core/views/sandbox_installation.py",
+        "ai-vision/aivision-py-be/apps/core/views/space.py",
+        "ai-vision/aivision-py-be/apps/core/views/space_keys.py",
+        "ai-vision/aivision-py-be/apps/core/views/telemetry_import.py",
+        "ai-vision/aivision-py-be/apps/core/views/trace.py",
+        "ai-vision/aivision-py-be/apps/core/views/trace_attachment.py",
+        "ai-vision/aivision-py-be/apps/core/views/trace_handlers.py",
+        "ai-vision/aivision-py-be/apps/core/views/trace_lf.py",
+        "ai-vision/aivision-py-be/apps/core/views/trace_unified.py",
+        "ai-vision/aivision-py-be/apps/core/views/user.py",
+        "ai-vision/aivision-py-be/apps/core/views/v2_space.py",
+        "ai-vision/aivision-py-be/apps/core/views/v2_query.py",
+        "ai-vision/aivision-py-be/docker-entrypoint.sh",
+        "ai-vision/aivision-py-be/manage.py",
+        "ai-vision/aivision-py-be/pyproject.toml",
+        "ai-vision/aivision-py-be/uv.lock",
+        "ai-vision/vfe/docker/nginx.conf.template",
+        "deploy/components.json",
+        "deploy/config/collector-smoke.json",
+        "deploy/scripts/package_assets.py",
+        "deploy/tests/native_memory_canary.py",
+        "deploy/tests/seekdb_deploy_smoke.py",
+        "scripts/build/build_info.py",
+    )
+)
+COLLECTOR_SHARED_PREFIXES = (
+    "aivision-cli/blueprints/",
+    "aivision-cli/deploy/",
+    "aivision-cli/internal/blueprint/",
+    "aivision-cli/internal/cli/",
+    "aivision-cli/internal/config/",
+    "aivision-cli/internal/deploy/",
+    "aivision-cli/internal/distribution/",
+    "aivision-cli/internal/pathenv/",
+    "aivision-cli/internal/pathguard/",
+    "aivision-cli/internal/proc/",
+    "aivision-cli/internal/runner/",
+    "aivision-cli/internal/state/",
+    "aivision-cli/vendor/",
+    "ai-vision/aivision-py-be/aivision_backend/",
+    "ai-vision/aivision-py-be/apps/core/adapters/",
+    "ai-vision/aivision-py-be/apps/core/crypto/",
+    "ai-vision/aivision-py-be/apps/core/event_query/",
+    "ai-vision/aivision-py-be/apps/core/migrations/",
+    "ai-vision/aivision-py-be/apps/core/models/",
+    "ai-vision/aivision-py-be/apps/core/permissions/",
+    "ai-vision/aivision-py-be/apps/core/query/",
+    "ai-vision/aivision-py-be/apps/core/telemetry_import/",
+    "ai-vision/aivision-py-be/apps/core/trace_query/",
+    "ai-vision/aivision-py-be/apps/core/urls/",
+    "ai-vision/aivision-py-be/apps/core/utils/",
+    "deploy/blueprints/",
+    "deploy/bootstrap/",
+    "deploy/docker/",
+    "deploy/kubernetes/base/",
+    "ai-vision/agent-plugins/scripts/",
+    "ai-vision/agent-plugins/agentic-otel-common/",
+    "ai-vision/agent-plugins/shared/",
+    "ai-vision/agent-plugins/langfuse/examples/",
+    "ai-vision/agent-plugins/nvidia-nemo-relay/examples/",
+)
+
 
 def documentation(path):
     # Requirements, executable examples, and configuration are not prose.
@@ -79,6 +247,12 @@ def documentation(path):
             and path.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
         )
     )
+
+
+def collector_shared_path(path):
+    if path.startswith("aivision-cli/") and path.endswith("_test.go"):
+        return False
+    return path in COLLECTOR_SHARED_PATHS or path.startswith(COLLECTOR_SHARED_PREFIXES)
 
 
 def make_plan(
@@ -191,13 +365,7 @@ def make_plan(
                 ):
                     enable("frontend", "diagnostics_platform")
             elif path.startswith("antcollector/"):
-                enable(
-                    "collector",
-                    "framework_contracts",
-                    "native_source",
-                    "frontend",
-                    "framework_platform",
-                )
+                enable("collector")
             elif path.startswith("aivision-cli/"):
                 enable("cli")
                 if any(
@@ -285,6 +453,8 @@ def make_plan(
                 continue
             else:
                 all_checks("Unclassified runtime path")
+            if collector_shared_path(path):
+                enable("collector")
     if plan["native_source"] or plan["native_platform"]:
         enable("native_units")
     permitted = PROFILE_CHECKS[profile]

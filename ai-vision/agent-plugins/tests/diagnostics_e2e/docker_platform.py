@@ -774,8 +774,12 @@ def main(argv=None, *, after_acceptance=None, runtime_base=None, ci_owned=False)
     if not (args.repo / "ai-vision/dist/index.html").is_file():
         parser.error("Build the current frontend into ai-vision/dist first")
     with _PATCH_LOCK:
-        _docker, docker_endpoint = native_local_docker()
         shared = framework_platform()
+        if args.signoz_source_archive is not None:
+            images = shared.image_refs(os.environ.get("AIVISION_E2E_PLATFORM_IMAGES_JSON"))
+            if images["signoz"].startswith(shared.PUBLIC_DATA_BACKEND + "@"):
+                parser.error("--signoz-source-archive cannot override a pinned product data-backend")
+        _docker, docker_endpoint = native_local_docker()
         with container_builds(shared, args.repo, source_archive=args.signoz_source_archive,
                 official_signoz=args.signoz_source_archive is None, cli_image=args.cli_image, docker_endpoint=docker_endpoint):
             from docker_judge import platform_judges

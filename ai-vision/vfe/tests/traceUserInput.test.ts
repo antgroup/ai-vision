@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   collectTraceUserInput,
+  isCodexProducer,
   type TraceInputSource,
 } from "../src/components/traces/shared/traceUserInput.ts"
 
@@ -955,4 +956,72 @@ test("stored copies with the same media hash share one input summary without cha
     ]).length,
     2
   )
+})
+
+test("keeps user-authored XML for non-Codex models and preserves exact copy", () => {
+  const xml =
+    "<skill><name>checkout</name><path>/dev/test</path>Review me.</skill>"
+  for (const latest of [xml, `Explain the following XML:\n${xml}`]) {
+    const [item] = collectTraceUserInput([
+      source([
+        { role: "user", content: "old question" },
+        { role: "assistant", content: "old answer" },
+        { role: "user", content: latest },
+      ]),
+    ])
+    const message = item.messages.at(-1)
+    assert.equal(message?.text, latest)
+    assert.equal(message?.copyText, latest)
+    assert.equal(message?.displayContent, undefined)
+  }
+  assert.equal(
+    isCodexProducer(
+      { "ant.agent.product": "Codex" },
+      { "aivision.agent.product": "ChatOpenAI" }
+    ),
+    false
+  )
+  assert.equal(isCodexProducer({}, { "aivision.agent.product": "Codex" }), true)
+})
+
+test("strips verified Codex context wrappers only for display", () => {
+  const raw =
+    "# AGENTS.md instructions for /workspace\n\n" +
+    "<INSTRUCTIONS>\nrepository rules\n</INSTRUCTIONS>\n" +
+    "<environment_context>\n<cwd>/workspace</cwd>\n" +
+    "<shell>zsh</shell>\n<current_date>2026-12-16</current_date>\n" +
+    "</environment_context>\nreal question\n" +
+    "<skill>\n<name>demo</name>\n" +
+    "<path>/skills/demo/SKILL.md</path>\n" +
+    "---\nname: demo\n---\ninstructions\n</skill>"
+  const parts = [{ type: "text", content: raw }]
+  const [item] = collectTraceUserInput([
+    {
+      id: "root",
+      name: "root",
+      isRoot: true,
+      input: [{ role: "user", parts }],
+      resource: { "aivision.agent.product": "Codex" },
+    },
+  ])
+  const message = item.messages[0]
+  assert.equal(message.text, "real question")
+  assert.equal(message.displayContent, "real question")
+  assert.deepEqual(message.content, parts)
+  assert.equal(message.copyText, JSON.stringify(parts, null, 2))
+
+  const xml =
+    "Explain the following XML:\n" +
+    "<skill><name>checkout</name><path>/dev/test</path>Review me.</skill>"
+  const [withoutWrapper] = collectTraceUserInput([
+    {
+      id: "root",
+      name: "root",
+      isRoot: true,
+      input: [{ role: "user", content: xml }],
+      resource: { "aivision.agent.product": "Codex" },
+    },
+  ])
+  assert.equal(withoutWrapper.messages[0].text, xml)
+  assert.equal(withoutWrapper.messages[0].displayContent, undefined)
 })

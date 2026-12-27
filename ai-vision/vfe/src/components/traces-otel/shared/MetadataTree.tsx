@@ -866,8 +866,7 @@ function ChatMessageBlock({ message }: { message: ChatMessage }) {
     ? (message.tool_calls as ToolCall[])
     : (() => {
         const ak = message.additional_kwargs as
-          | Record<string, unknown>
-          | undefined
+          Record<string, unknown> | undefined
         return Array.isArray(ak?.tool_calls)
           ? (ak!.tool_calls as ToolCall[])
           : null
@@ -1089,7 +1088,13 @@ export function IOSection({
       data-testid={`trace-io-${variant}`}
     >
       <div className="mb-1 flex items-center gap-2">
-        <h4 className="text-sm font-medium text-foreground">{title}</h4>
+        <h4
+          data-output-heading={isOutput || undefined}
+          tabIndex={isOutput ? -1 : undefined}
+          className="text-sm font-medium text-foreground"
+        >
+          {title}
+        </h4>
         {preserveValue &&
           !isExplicitNull &&
           (data === null || data === undefined) && (

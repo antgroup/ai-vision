@@ -25,6 +25,9 @@ class MemoryTable:
     def get_by_uuid(self, uuid):
         return next((row for row in self.rows if row.uuid == uuid), None)
 
+    def get_by_uuid_for_update(self, uuid):
+        return self.get_by_uuid(uuid)
+
     def insert(self, row):
         self.rows.append(row)
 
@@ -349,6 +352,31 @@ def test_db_sync_renamed_rule_preserves_uuid_and_exact_scope(session):
     assert reread.spec["score_role"] == "signal"
     assert len(table.list_exact_scope("space", "agent")) == 1
     assert [table.get_by_uuid(row.uuid) for row in (other_agent, other_space)] == untouched
+
+
+def test_db_sync_preserves_edits_committed_after_identity_lookup(session, engine, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
+
+    table = DiagnoserTable(session)
+    row = persisted(table)
+    list_rows = table.list
+    edits = {"category_path": ["Ops", "Tools"], "status": "下线", "tool_success_min_rate": 0.9}
+
+    def list_then_edit(**kwargs):
+        snapshot = list_rows(**kwargs)
+        with Session(engine) as editor:
+            DiagnoserTable(editor).update_by_uuid(row.uuid, {"spec": {**row.spec, **edits}})
+        return snapshot
+
+    monkeypatch.setattr(table, "list", list_then_edit)
+    definition = BuiltinRuleRegistry.get("tool_success").to_builtin_definition()
+    synced, operation = _sync_builtin(table, "space", "agent", definition)
+    assert operation == "updated"
+    assert synced.version == definition["version"]
+    for key, value in edits.items():
+        assert synced.spec[key] == value
 
 
 def test_db_custom_name_collision_rolls_back_without_overwriting(session):

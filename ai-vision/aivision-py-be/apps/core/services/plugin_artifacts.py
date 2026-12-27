@@ -58,8 +58,17 @@ def artifacts_root() -> Path:
     return Path(override).expanduser().resolve() if override else plugins_root() / "dist"
 
 
-def plugin_catalog() -> list[dict]:
-    return json.loads((plugins_root() / "agents.json").read_text())
+def plugin_catalog(*, support_rows=None) -> list[dict]:
+    from .pilot_catalog import bundled_support, install_platforms
+
+    catalog = json.loads((plugins_root() / "agents.json").read_text())
+    if support_rows is None:
+        support_rows = bundled_support()
+    platforms = install_platforms(support_rows)
+    for plugin in catalog:
+        if pilot := plugin.get("pilot"):
+            pilot["platforms"] = platforms.get(pilot["agent_id"], [])
+    return catalog
 
 
 def public_base_url(request) -> str:
@@ -198,10 +207,21 @@ def _preview_artifact(guide):
     return {}
 
 
+def is_pilot_only_guide(guide) -> bool:
+    if not isinstance(guide, dict) or guide.get("schema") != "v2" or guide.get("plugin_key"):
+        return False
+    pilot = guide.get("pilot")
+    return bool(
+        isinstance(pilot, dict)
+        and isinstance(pilot.get("agent_id"), str)
+        and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", pilot["agent_id"])
+    )
+
+
 def preview_plugin_available(guide) -> bool:
     if not isinstance(guide, dict) or guide.get("preview") is not True:
         return True
-    return bool(_preview_artifact(guide).get("downloads"))
+    return is_pilot_only_guide(guide) or bool(_preview_artifact(guide).get("downloads"))
 
 
 def minimax_windows_cli_available(artifact: dict) -> bool:
@@ -235,7 +255,7 @@ def market_display_fields(display_scope, guide, request):
     if isinstance(guide, dict) and guide.get("plugin_key") == "codex":
         guide = {**guide, "windows_cli_install": codex_windows_cli_available()}
     # Existing Agent bindings survive withdrawal of one or both preview artifacts.
-    if isinstance(guide, dict) and guide.get("preview") is True:
+    if isinstance(guide, dict) and guide.get("preview") is True and not is_pilot_only_guide(guide):
         available = _preview_artifact(guide)
         if not available.get("downloads"):
             display_scope = "HIDDEN"
