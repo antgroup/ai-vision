@@ -10,7 +10,7 @@ decision_record: null
 
 # Single-command upgrades for managed Docker and Compose deployments
 
-This proposal covers **Phase 1** of the upgrade simplification track coordinated in [#292](https://github.com/antgroup/ai-vision/issues/292): introducing `aiv upgrade` for managed Docker and CLI-managed Compose deployments starting from released `v0.7.1`, together with an additive update to Web `/about`. Automatic pre-upgrade backup/restore (Phase 2) and Personal All-in-One OCI / `/data` in-place upgrades (Phase 3) will be proposed in separate RFC documents linked from [#292](https://github.com/antgroup/ai-vision/issues/292).
+This proposal covers **Phase 1** of the upgrade simplification track coordinated in [#292](https://github.com/antgroup/ai-vision/issues/292): introducing `aiv upgrade` for managed Docker and CLI-managed Compose deployments starting from released `v0.7.1`, together with an additive update to Web `/about`. Automatic pre-upgrade backup/restore (**Phase 2**) remains a separate RFC linked from [#292](https://github.com/antgroup/ai-vision/issues/292). Personal All-in-One in-place upgrades are handled separately by `deploy/all-in-one/install-all-in-one.py` (see [deploy/all-in-one/README.md](../../deploy/all-in-one/README.md)) and are outside the scope of this RFC.
 
 Maintainers assign the RFC number and record any acceptance decision separately. Nothing described here is implemented yet. Every check in [Validation and implementation scope](#validation-and-implementation-scope) is planned, not executed.
 
@@ -20,11 +20,13 @@ Maintainers assign the RFC number and record any acceptance decision separately.
 
 Upgrading an existing Docker-based AI Vision deployment (default Go Docker runtime or CLI-managed Compose) preserves persistent data at the storage and container lifecycle layers, but the operator workflow remains fragmented and error-prone:
 
-1. **Multi-step manual orchestration.** `aiv release` currently implements only `aiv release prepare` ([release.go](../../aivision-cli/internal/cli/release.go)), which downloads and verifies a release kit and writes a six-key `upgrade.vars.yaml`. Operators still perform six manual steps: take a recoverable backup, run `aiv release prepare`, open `/about` and run a copied shell/Python preflight + `gauge` + `cast` block while entering `AIV_WORKDIR` and `AIV_NAMESPACE`, run a separate `curl` + `jq` version verification block, run `install-prepared-cli.sh` with the permanent `aiv` path, and re-verify `PATH` in a fresh terminal.
+1. **Multi-step manual orchestration.** `aiv release` currently implements only `aiv release prepare` ([release.go](../../aivision-cli/internal/cli/release.go)), which downloads and verifies a release kit, writes a six-key `upgrade.vars.yaml`, and removes `SHA256SUMS` and the CLI archive before publishing the output directory. Operators still perform six manual steps: take a recoverable backup, run `aiv release prepare`, open `/about` and run a copied shell/Python preflight + `gauge` + `cast` block while entering `AIV_WORKDIR` and `AIV_NAMESPACE`, run a separate `curl` + `jq` version verification block, run `install-prepared-cli.sh` with the permanent `aiv` path, and re-verify `PATH` in a fresh terminal.
 2. **Upgrade safety checks live inside the React frontend.** Over 1,000 lines of Python and Bash preflight, blueprint retention, and verification scripts are maintained as template literals inside [upgradePreflight.ts](../../ai-vision/vfe/src/pages/about/upgradePreflight.ts), [upgradeInputs.ts](../../ai-vision/vfe/src/pages/about/upgradeInputs.ts), and [upgradeVerification.ts](../../ai-vision/vfe/src/pages/about/upgradeVerification.ts). This forces extra host dependencies (`python3`, `jq`, `bash`) on top of the standalone Go `aiv` binary and exposes raw diagnostic scripts directly to operators.
 3. **Existing deployment metadata is not reused for discovery.** `aiv` already persists `state/meta.json`, `state/vars.json`, `.compose-state.json`, `.compose-cli.json`, and container labels (`io.aivision.product=aivision`), yet operators must manually re-enter selectors during upgrades.
-4. **Extended downtime during image pulls.** In [cast.go](../../aivision-cli/internal/deploy/runtime/cast.go), `Deploy()` calls `stopProductConsumers()` before component `preStart` pull hooks run, keeping the platform offline while new images download.
-5. **Asymmetric concurrency protection and fragile mid-upgrade recovery.** CLI-managed Compose acquires a state-directory `Flock` (`lockDeployment`) and marks `.compose-cli.json` as `"pending"` before stopping services ([lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go)), whereas the default Docker runtime has no state-directory deployment lock, and the existing frontend preflight requires `.compose-cli.json` `status == "ready"` ([upgradePreflight.ts](../../ai-vision/vfe/src/pages/about/upgradePreflight.ts)), which blocks a direct retry after a mid-apply interruption.
+4. **Extended downtime and post-shutdown registry dependence during image pulls.** In [cast.go](../../aivision-cli/internal/deploy/runtime/cast.go), `Deploy()` calls `stopProductConsumers()` before component `preStart` pull hooks run. When `IMAGE_PULL=always` is persisted, all six blueprint components — including the managed database (`oceanbase` / `seekdb`) — attempt `docker pull` after consumers are stopped ([aivision.yaml](../../aivision-cli/blueprints/aivision.yaml)), and generated Compose files also embed `pull_policy: ${IMAGE_PULL}` ([product.go](../../aivision-cli/internal/deploy/generate/product.go)).
+5. **Silent persistence failures and fragile mid-upgrade recovery.**
+   - In Docker `Deploy()`, `SaveMeta` and `SaveVars` errors are logged as warnings and ignored ([cast.go](../../aivision-cli/internal/deploy/runtime/cast.go)), which can leave stale source pins in `state/vars.json` even when containers and `/api/v1/version` report the target version.
+   - In CLI-managed Compose, `saveCLIConfiguration` writes `state/vars.json` and `.compose-cli.json` in two separate file renames and marks `.compose-cli.json` as `"pending"` before stopping services ([lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go)), whereas the existing frontend preflight requires `.compose-cli.json` `status == "ready"` ([upgradePreflight.ts](../../ai-vision/vfe/src/pages/about/upgradePreflight.ts)), blocking direct retry after mid-apply interruption.
 
 ### Who is affected
 
@@ -33,35 +35,36 @@ Upgrading an existing Docker-based AI Vision deployment (default Go Docker runti
 
 ### Goals
 
-1. **Single-command upgrade for managed Docker and CLI-managed Compose deployments.** Converge discovery, version admission, release-kit verification, native Go preflight, image pre-pull, guarded deployment, running-image + `/api/v1/version` verification, and atomic host CLI replacement into `aiv upgrade [version]` without weakening any existing safety gate.
+1. **Single-command upgrade for managed Docker and CLI-managed Compose deployments.** Converge discovery, version admission, release-kit verification, native Go preflight, local image preparation, offline-safe guarded apply, persisted-identity + running-image + `/api/v1/version` verification, and atomic host CLI replacement into `aiv upgrade [version]` without weakening any existing safety gate.
 2. **Zero extra host dependencies for supported upgrades.** Move preflight, verification, and CLI self-replacement into Go inside `aiv`, removing `python3` and `jq` requirements for standard upgrades.
-3. **Shorter downtime and explicit interruption recovery.** Pre-pull verified target service images before stopping running containers, serialize concurrent mutations with a shared deployment lock, persist upgrade state and recovery inputs across interruptions, and clearly separate safe retry from restore-from-backup paths.
-4. **Clear, separated outcome reporting.** Report service-upgrade, post-upgrade verification, and permanent host CLI replacement outcomes independently so a CLI path issue never obscures a completed service upgrade.
+3. **Shorter downtime, offline-safe apply, and explicit interruption recovery.** Verify and pre-pull all required images (including the pinned database image) before stopping running containers, finish apply without registry access after shutdown, coordinate with the existing deployment and driver ownership locks, persist upgrade state and recovery inputs across interruptions, and clearly separate safe stage-aware retry from restore-from-backup paths.
+4. **Clear, separated outcome reporting.** Report service-upgrade, post-upgrade verification (including persisted state readback), and permanent host CLI replacement outcomes independently so a CLI path issue never obscures a completed service upgrade.
 
 ### Non-goals (out of scope for Phase 1)
 
 - Direct `aiv upgrade` support for source deployments older than `v0.7.1` (including `v0.6.x`); those deployments remain on the existing documented maintenance procedure ([docs/version-info.md](../version-info.md)).
 - Automatic pre-upgrade backup creation (`aiv backup`) and automated database restore/rollback (separate **Phase 2** RFC linked from [#292](https://github.com/antgroup/ai-vision/issues/292)). Phase 1 still retains the recoverable-backup operational prerequisite.
-- Personal All-in-One OCI image distribution and `/data` in-place upgrades (separate **Phase 3** RFC linked from [#292](https://github.com/antgroup/ai-vision/issues/292)).
+- Personal All-in-One installer upgrades (handled separately by `deploy/all-in-one/install-all-in-one.py`, documented in [deploy/all-in-one/README.md](../../deploy/all-in-one/README.md)).
 - External / unmanaged databases (`DATABASE_MANAGED=false` / `OB_MANAGED=false`), custom Docker blueprints (non-`(built-in)`), standalone Compose files (`--compose-file`), and Kubernetes deployments.
 - Removing the existing legacy script generators in `ai-vision/vfe/src/pages/about/` during Phase 1 (they remain behind a collapsed legacy fallback for excluded topologies and pre-`0.7.1` deployments).
 - Triggering host Docker mutations from the Web backend, converting between drivers (Docker ↔ Compose) or datastores (OceanBase CE ↔ seekdb), or downgrading database schemas in place.
 
 ## Facts the design depends on
 
-Each item below was verified against `upstream/develop` (`4d5814f6`) on 2026-12-15.
+Each item below was verified against `upstream/develop` (`fa71af4c`) and released `v0.7.1` (`dbf37808`) on 2026-12-27.
 
 | Area | Fact | Consequence for the design |
 |---|---|---|
-| Release baseline | `v0.7.1` is the sole `0.7.x` release with published release assets (`v0.7.0` has a tag but no published Release); its five GHCR images resolve anonymously. | Phase 1 starts supported source versions at **`v0.7.1`** (`v0.7.1` → `0.8` candidate as the primary qualification path) and rejects `< 0.7.1` before mutation. |
-| Release kit preparation | `aiv release prepare` downloads `SHA256SUMS`, `release-manifest.json`, `release-images.vars.yaml` or `release-seekdb.vars.yaml`, and the host CLI archive from `antgroup/ai-vision`, validates digests and manifest identity, writes a six-key `upgrade.vars.yaml` including `AIVISION_RELEASE_MANIFEST_BASE64`, checks `./aiv --version`, and emits `install-prepared-cli.sh`. [release.go](../../aivision-cli/internal/cli/release.go) · [release_vars.go](../../aivision-cli/internal/cli/release_vars.go) · [install-prepared-cli.sh](../../aivision-cli/internal/cli/install-prepared-cli.sh) | `aiv upgrade` can reuse this exact verification logic via a shared internal package (`internal/releasekit`), and `v0.7.1` deployments can bootstrap the new CLI once via `aiv release prepare` + `<kit>/aiv upgrade --from-dir <kit>`. |
-| Config precedence & installed identity | `buildApp()` layers `blueprint config.vars < state/vars.json < --vars-file < AIV_VAR_* < --var / --ob-*`, and `Deploy()` persists `state/vars.json` (mode `0600`) including `AIVISION_RELEASE_MANIFEST_BASE64` and `state/meta.json`. [state.go](../../aivision-cli/internal/state/state.go) · [cast.go](../../aivision-cli/internal/deploy/runtime/cast.go) | Source version admission can read the persisted manifest in `state/vars.json` (cross-checked against live container digests) instead of trusting the host CLI version, while `--reset-vars` + verified saved vars prevents ambient `AIV_VAR_*` drift. |
-| Ownership, locking, and Compose `pending` state | `compose.Ownership()` distinguishes `meta.json`/`datastore-backend` (Docker) from `.compose-state.json`/`.compose-cli.json` (Compose) ([project.go](../../aivision-cli/internal/deploy/compose/project.go)). Compose acquires `lockDeployment` via `syscall.Flock` and writes `.compose-cli.json` `status: "pending"` before stopping services, switching to `"ready"` only after `compose up --wait` succeeds ([lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go)). Default Docker has no deployment lock yet. | Phase 1 must share a single state-directory `Flock` across both drivers to block concurrent mutations, and preflight must recognize an active `upgrade-state.json` + Compose `"pending"` state for same-target retries instead of copying `upgradePreflight.ts`'s strict `"ready"`-only gate blindly. |
-| Graceful shutdown & image pull ordering | `stopProductConsumers()` stops components in reverse dependency order (`frontend` `SIGQUIT` 30 s, `diagnosis` `SIGTERM` 300 s, `backend`/`ingest-gateway`/`data-backend` `SIGTERM` 60 s), requires `ExitCode == 0 && !OOMKilled`, and records pending stops under `state/lifecycle-stops/` ([lifecycle.go](../../aivision-cli/internal/deploy/runtime/lifecycle.go)). `Deploy()` runs `stopProductConsumers()` before component `preStart` hooks ([cast.go](../../aivision-cli/internal/deploy/runtime/cast.go)). | Pre-pulling the five verified target digests before `stopProductConsumers()` avoids holding services offline during image downloads and leaves the running stack untouched if any pull fails, while preserving every shutdown gate. |
-| Managed datastore pinning | `datastore.go` resolves default `OB_IMAGE` when unset, and `release-dependencies.json` pins upstream `signoz-ob`. [datastore.go](../../aivision-cli/internal/deploy/runtime/datastore.go) · [release-dependencies.json](../../deploy/config/release-dependencies.json) | Preflight inspects the running managed database container's exact image digest on the active Docker platform and pins `--var OB_IMAGE=<digest>` so upgrades never mutate the database engine image. |
+| Release baseline | `v0.7.1` is the first official `0.7.x` release with published release assets (`v0.7.0` has a tag but no published Release); `v0.8.0` and `v0.8.1` have since been released, and `v0.7.1` GHCR images resolve anonymously. | Phase 1 keeps **`v0.7.1`** as the first supported source version (covering `v0.7.1` and subsequent official releases `>= 0.7.1` → next target candidate) and rejects `< 0.7.1` before mutation. |
+| Release kit preparation & `v0.7.1` output | `aiv release prepare` downloads and verifies `SHA256SUMS`, `release-manifest.json`, vars, and the host CLI archive, extracts and `--version`-checks `./aiv`, writes `upgrade.vars.yaml` and `install-prepared-cli.sh`, and then **deletes both the CLI archive and `SHA256SUMS`** before publishing the output directory ([release.go](../../aivision-cli/internal/cli/release.go), verified identically in `v0.7.1` `dbf37808`). | Because the unmodified `v0.7.1` prepare directory lacks `SHA256SUMS` and the CLI archive, it cannot pass offline `--from-dir` verification. Published-release bootstrap from `v0.7.1` (and pre-`aiv upgrade` `0.8.x`) must invoke `./aiv-release-<ver>/aiv upgrade <ver>` so the verified target CLI fetches and verifies the complete pinned release fresh, while `--from-dir <kit>` remains strictly for complete, unstripped kits (candidate and `-tags native_distribution` deliveries). |
+| Config precedence & silent write warnings | `buildApp()` layers `blueprint config.vars < state/vars.json < --vars-file < AIV_VAR_* < --var / --ob-*` ([commands.go](../../aivision-cli/internal/cli/commands.go), [state.go](../../aivision-cli/internal/state/state.go)). Docker `Deploy()` persists `state/meta.json` and `state/vars.json` (mode `0600`), but logs a warning and still returns `nil` if either write fails ([cast.go](../../aivision-cli/internal/deploy/runtime/cast.go)). | `aiv upgrade` cannot rely solely on container/HTTP checks after `cast`; it must fail on state persistence errors and explicitly read back `state/vars.json` (and Compose pointers) to verify the target manifest, service pins, and unchanged DB pin before marking completion or cleaning up recovery inputs. |
+| Existing locks & mixed-version behavior | On `develop`, CLI mutations (`cast`, `redeploy`, `destroy`) acquire `state.AcquireDeploymentLock()` under `<workdir>/.aivision-deployment-locks/` ([deferred.go](../../aivision-cli/internal/cli/deferred.go), [state/deferred.go](../../aivision-cli/internal/state/deferred.go)); both Docker (`Cast`, `Deploy`, `Destroy`, deferred) and Compose (`action != "check"`) acquire `state.AcquireDriverOwnershipLock(stateDir)` under `/tmp/.aivision-driver-<sha256>.lock` ([deployment_ownership_unix.go](../../aivision-cli/internal/state/deployment_ownership_unix.go)); and Compose also acquires `<stateDir>/.compose.lock` ([lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go)). `lockRecordFile` uses `syscall.Flock` on newly opened descriptors ([lock_unix.go](../../aivision-cli/internal/state/lock_unix.go)), which is non-reentrant within the same process. `v0.7.1` Docker acquires no lock at all; `v0.7.1` Compose acquires only `.compose.lock`. | `aiv upgrade` must coordinate with the existing lock hierarchy (and pass an internal locked entry point into apply to avoid self-blocking) rather than inventing a separate `.deployment.lock`, protect `aiv destroy` alongside `cast`/`redeploy`/`upgrade`, and explicitly define mixed-version client boundaries and the exclusive maintenance-window prerequisite while `v0.7.1` / older CLIs remain on `PATH`. |
+| Compose two-write state & `pending` transition | `compose.Ownership()` distinguishes Docker (`meta.json`/`datastore-backend`) from Compose (`.compose-state.json`/`.compose-cli.json`) ([project.go](../../aivision-cli/internal/deploy/compose/project.go)). In [lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go), `saveCLIConfiguration` writes `state/vars.json` and `.compose-cli.json` in two separate atomic renames, switching status to `"pending"` before stopping services and `"ready"` only after `compose up --wait` succeeds. | A crash between those two writes leaves target variables in `state/vars.json` alongside the prior `ready` bundle in `.compose-cli.json`. Verified recovery-record checks must run before ordinary fresh admission so both `"pending"` and this specific inter-write split state are admitted for same-target retry while unrelated drift is still rejected. |
+| Graceful shutdown & `IMAGE_PULL=always` hooks | `stopProductConsumers()` stops components in reverse dependency order (`frontend` `SIGQUIT` 30 s, `diagnosis` `SIGTERM` 300 s, `backend`/`ingest-gateway`/`data-backend` `SIGTERM` 60 s), requires `ExitCode == 0 && !OOMKilled`, and records pending stops under `state/lifecycle-stops/` ([lifecycle.go](../../aivision-cli/internal/deploy/runtime/lifecycle.go)). Every blueprint container component — including `oceanbase` / `seekdb` — runs `docker pull` in `preStart` when `IMAGE_PULL=always` ([aivision.yaml](../../aivision-cli/blueprints/aivision.yaml)), and generated Compose files set `pull_policy: ${IMAGE_PULL}` ([product.go](../../aivision-cli/internal/deploy/generate/product.go)). | Before stopping consumers, `aiv upgrade` must verify that **all** needed images (all five target service digests **and** the pinned managed DB image) are present and usable locally, and execute apply in a local-images-only mode for the upgrade operation without discarding the operator's persisted `IMAGE_PULL` preference. |
+| Managed datastore pinning | `datastore.go` resolves default `OB_IMAGE` when unset, and `release-dependencies.json` pins upstream `signoz-ob` ([datastore.go](../../aivision-cli/internal/deploy/runtime/datastore.go), [release-dependencies.json](../../deploy/config/release-dependencies.json)). | Preflight inspects the running managed database container's exact image digest on the active Docker platform, pins `--var OB_IMAGE=<digest>`, and verifies that image is locally available before shutdown so upgrades never mutate or re-pull the database engine image after stopping services. |
 | Frontend preflight & verification | [upgradePreflight.ts](../../ai-vision/vfe/src/pages/about/upgradePreflight.ts) checks container identity, networks, ports, writable `/var/lib/signoz` bind mount, named DB volumes, and DB connection strings across `backend`, `diagnosis`, and `data-backend`. [upgradeVerification.ts](../../ai-vision/vfe/src/pages/about/upgradeVerification.ts) validates `/api/v1/version` against `release-manifest.json`. | All checks port deterministically into Go inside `aivision-cli` without `python3` or `jq`, while keeping the existing frontend builders intact behind a collapsed fallback for legacy/excluded topologies. |
-| Native private distribution | `distribution.NativeOnly` (`-tags native_distribution`) disables public GitHub downloads in `cmdRelease` ([release.go](../../aivision-cli/internal/cli/release.go)). | Including `--from-dir <kit>` in Phase 1 satisfies `native_distribution` (sole permitted source) and also unblocks testing pre-release `0.8` candidate kits before a public GitHub Release exists. |
-| Current smoke suite | [release_upgrade_smoke.py](../../deploy/tests/release_upgrade_smoke.py) currently hardcodes `0.6.0 → 0.6.1` Docker/seekdb and runs `gauge`/`cast` or the Web-generated `cast.sh`. | Qualification requires parameterizing and extending this suite to execute `aiv upgrade` end to end against `v0.7.1 → 0.8 candidate` across all four datastore × driver combinations plus failure cases. |
+| Native private distribution | `distribution.NativeOnly` (`-tags native_distribution`) disables public GitHub downloads in `cmdRelease` ([release.go](../../aivision-cli/internal/cli/release.go)). | Including strict offline `--from-dir <kit>` in Phase 1 satisfies `native_distribution` (sole permitted source) and also unblocks testing pre-release candidate kits before a public GitHub Release exists. |
+| Current smoke suite | [release_upgrade_smoke.py](../../deploy/tests/release_upgrade_smoke.py) currently hardcodes `0.6.0 → 0.6.1` Docker/seekdb and runs `gauge`/`cast` or the Web-generated `cast.sh`. | Qualification requires parameterizing and extending this suite to execute `aiv upgrade` end to end against `v0.7.1` → target candidate across all four datastore × driver combinations plus the required negative, recovery, and bootstrap scenarios. |
 
 ## Proposal
 
@@ -72,10 +75,10 @@ Each item below was verified against `upstream/develop` (`4d5814f6`) on 2026-12-
 | **Deployment driver** | Default Docker (`--target docker`) and CLI-managed Compose (`--target compose`) | Standalone Compose (`--compose-file`) and Kubernetes — never silently adopted; reject with pointer to existing docs |
 | **Database ownership & engine** | Managed OceanBase CE (`ce`) and managed seekdb (`seekdb`) — 4 managed driver × datastore combinations | External / unmanaged OceanBase (`DATABASE_MANAGED=false` / `OB_MANAGED=false`) — reject before mutation with pointer to existing maintenance procedure |
 | **Blueprint** | Built-in product blueprint (`(built-in)`) | Custom blueprints — reject before mutation with pointer to existing maintenance procedure |
-| **Source deployment version** | Released `v0.7.1` (and subsequent official releases `>= 0.7.1`) | `< 0.7.1` (including `0.6.x`), missing/corrupt manifest, or drifted/unknown container images — reject before mutation with pointer to [docs/version-info.md](../version-info.md) |
-| **Target release source** | Published GitHub Releases (`antgroup/ai-vision`, standard builds) and verified local/offline kit via `--from-dir <kit>` (sole source under `-tags native_distribution`, also used for candidate qualification) | Unverified directories, `dev` builds, floating tags, or targets older than the installed version — reject before mutation |
+| **Source deployment version** | Released `v0.7.1` and subsequent official releases `>= 0.7.1` (e.g., `v0.7.1`, `v0.8.0`, `v0.8.1`) | `< 0.7.1` (including `0.6.x`), missing/corrupt manifest, or drifted/unknown container images — reject before mutation with pointer to [docs/version-info.md](../version-info.md) |
+| **Target release source** | Published GitHub Releases (`antgroup/ai-vision`, standard builds) and complete, verified local/offline kits via `--from-dir <kit>` (sole source under `-tags native_distribution`, also used for candidate qualification) | Stripped `aiv release prepare` output directories passed to `--from-dir`, unverified directories, `dev` builds, floating tags, or targets older than the installed version — reject before mutation |
 | **Platform qualification** | CLI compiles for existing supported Unix targets; **Phase 1 qualification and support commitment are scoped to Linux `amd64`** | macOS and Linux `arm64` — unverified in Phase 1 unless separately qualified |
-| **Web `/about` UI** | Additive update: primary single-command `aiv upgrade` + `v0.7.1` bootstrap panel, keeping legacy script generator collapsed | Deleting `upgradePreflight.ts` / `upgradeInputs.ts` / `upgradeVerification.ts` (deferred until after Phase 1 qualification and broader topology coverage) |
+| **Web `/about` UI** | Additive update: primary single-command `aiv upgrade` + verified legacy-CLI bootstrap panel, keeping legacy script generator collapsed | Deleting `upgradePreflight.ts` / `upgradeInputs.ts` / `upgradeVerification.ts` (deferred until after Phase 1 qualification and broader topology coverage) |
 
 ### 1. Command-line contract
 
@@ -84,68 +87,83 @@ Each item below was verified against `upstream/develop` (`4d5814f6`) on 2026-12-
 aiv upgrade
 
 # Upgrade to an explicit Stable, RC, or Daily tag strictly newer than the installed deployment
-aiv upgrade v0.8.0
+aiv upgrade v0.9.0
 
-# Upgrade from a pre-verified local, candidate, or private/offline release kit directory
-aiv upgrade --from-dir /path/to/aiv-release-v0.8.0
+# Upgrade from a complete, unstripped local, candidate, or private/offline release kit directory
+# (must contain SHA256SUMS, release-manifest.json, vars YAML, and the host CLI archive)
+aiv upgrade --from-dir /path/to/complete-release-kit-v0.9.0
 
 # Disambiguate when multiple namespaces or custom workdirs exist
-aiv upgrade v0.8.0 --namespace aivision --workdir ~/.aivision/forge
+aiv upgrade v0.9.0 --namespace aivision --workdir ~/.aivision/forge
 
 # Operational controls
-aiv upgrade v0.8.0 --dry-run          # Discovery + admission + kit verification + Go preflight only (no mutation)
-aiv upgrade v0.8.0 --yes              # Non-interactive confirmation (operator asserts recoverable backup exists)
-aiv upgrade v0.8.0 --no-cli-replace   # Keep the existing permanent host aiv binary untouched
-aiv upgrade v0.8.0 --base-url URL     # Override the auto-detected /api/v1/version endpoint
+aiv upgrade v0.9.0 --dry-run          # Discovery + admission + kit verification + Go preflight only (no mutation)
+aiv upgrade v0.9.0 --yes              # Non-interactive confirmation (operator asserts recoverable backup & exclusive maintenance access)
+aiv upgrade v0.9.0 --no-cli-replace   # Keep the existing permanent host aiv binary untouched
+aiv upgrade v0.9.0 --base-url URL     # Override the auto-detected /api/v1/version endpoint
 ```
 
-#### Legacy `v0.7.1` CLI bootstrap path
+#### Legacy CLI bootstrap path (from `v0.7.1` and pre-`aiv upgrade` `0.8.x` hosts)
 
-Because the `v0.7.1` host `aiv` binary predates `aiv upgrade`, operators upgrading from `v0.7.1` bootstrap once using the existing checksum-verified `aiv release prepare` command, then execute the verified target CLI with `--from-dir`:
+Because `v0.7.1` (and `0.8.x` CLIs predating `aiv upgrade`) lack `aiv upgrade`, and because `aiv release prepare` removes `SHA256SUMS` and the CLI archive before publishing its output directory, operators upgrading from those hosts to a **published** GitHub Release use a two-step verified bootstrap that does **not** pass the stripped prepare directory to `--from-dir`:
 
 ```bash
-# Step 1: Download and checksum-verify the target release kit using existing v0.7.1 aiv
-aiv release prepare --version v0.8.0 --database <ce|seekdb> --output ./aiv-release-v0.8.0
+# Step 1: Use existing v0.7.1 (or 0.8.x) aiv to download, checksum-verify, and extract the target CLI
+aiv release prepare --version v0.9.0 --database <ce|seekdb> --output ./aiv-release-v0.9.0
 
-# Step 2: Run the verified target CLI to perform the full upgrade and replace host aiv
-./aiv-release-v0.8.0/aiv upgrade --from-dir ./aiv-release-v0.8.0
+# Step 2: Run the verified target CLI against the pinned public release tag
+# (fetches and verifies the complete official kit fresh into staging, runs upgrade, and replaces host aiv)
+./aiv-release-v0.9.0/aiv upgrade v0.9.0
 ```
 
-For pre-release `0.8` candidate testing (before a public GitHub Release exists) and `-tags native_distribution` private deliveries, operators and testers run Step 2 directly against the verified candidate/private kit directory. Subsequent upgrades from `0.8+` use `aiv upgrade [version]` directly.
+In Step 2, the verified target CLI fetches and checks the full official release assets (`SHA256SUMS`, `release-manifest.json`, vars YAML, and CLI archive) into a staging directory, confirms the running executable matches the verified target CLI digest (skipping redundant re-exec when identical), executes the upgrade, and replaces the permanent host `aiv` binary. Passing the stripped `./aiv-release-v0.9.0` directory to `--from-dir` is rejected with an actionable error pointing to `./aiv-release-v0.9.0/aiv upgrade v0.9.0` for published releases or a complete unstripped kit for offline/candidate runs.
+
+For **pre-release candidate testing** (before a public GitHub Release exists) and **`-tags native_distribution` private deliveries**, operators and testers stage a **complete, unstripped kit** (`SHA256SUMS`, `release-manifest.json`, `release-images.vars.yaml` / `release-seekdb.vars.yaml`, and the host CLI archive plus extracted target `aiv`) and run:
+
+```bash
+./complete-kit-v0.9.0/aiv upgrade --from-dir ./complete-kit-v0.9.0
+```
+
+Once the permanent host `aiv` binary is updated to a Phase 1 release, subsequent upgrades use `aiv upgrade [version]` directly.
 
 ### 2. Source and target version admission (before any mutation)
 
-Admission is always evaluated against the **installed deployment identity**, never the host `aiv --version`:
+Admission is always evaluated against the **installed deployment identity**, never the host `aiv --version`, and runs **after** checking for a verified incomplete recovery record ([Section 4.4](#4-concurrency-locking-durable-state-and-interruption-recovery)):
 
-1. **Installed identity resolution.** Read `AIVISION_RELEASE_MANIFEST_BASE64` from `state/vars.json` (and verify equality with `.cli-vars.json` for Compose). Cross-check the five live service container image digests (`frontend`, `backend`, `diagnosis`, `ingest-gateway`, `data-backend`) against `manifest.images` (except during an explicitly matched interrupted-upgrade retry; see [Section 4](#4-concurrency-locking-durable-state-and-interruption-recovery)).
-   - If the manifest is absent, malformed, or does not match the running container digests (e.g., source/dev build or manual container edits), abort before mutation as an **unknown/drifted deployment** and point the operator to [docs/version-info.md](../version-info.md).
-2. **Source version floor.** Require installed `product_version >= 0.7.1`. If `< 0.7.1` (for example `0.6.0` or `0.6.1`), reject before mutation with a clear message directing the operator to the existing manual upgrade procedure in [docs/version-info.md](../version-info.md).
-3. **Target version resolution and channel boundaries** (following [RFC 0002](0002-versioning-and-releases.md)):
+1. **Recovery-record check before fresh admission.**
+   - Inspect `<workdir>/<namespace>/state/upgrade/upgrade-state.json`. If an incomplete recovery record exists, verify its integrity and match against the requested namespace, driver, target manifest, preserved `original-vars.json`, preserved target kit, and (for Compose) recorded prior `ready` bundle path.
+   - Only when that verification passes may admission accept the controlled interrupted states defined in [Section 4.4](#4-concurrency-locking-durable-state-and-interruption-recovery) (Docker stopped/partial containers, Compose `.compose-cli.json` `"pending"`, Compose inter-write split between `state/vars.json` and `.compose-cli.json`, or `cli_replace` retry). Any conflicting target or unrelated drift aborts before mutation.
+2. **Fresh installed identity resolution (when no incomplete recovery record exists).** Read `AIVISION_RELEASE_MANIFEST_BASE64` from `state/vars.json` (and verify equality with `.cli-vars.json` and `.compose-cli.json` `status == "ready"` for Compose). Cross-check the five live service container image digests (`frontend`, `backend`, `diagnosis`, `ingest-gateway`, `data-backend`) against `manifest.images`.
+   - If the manifest is absent, malformed, or does not match the running container digests or Compose sidecar (e.g., source/dev build or manual container edits), abort before mutation as an **unknown/drifted deployment** and point the operator to [docs/version-info.md](../version-info.md).
+3. **Source version floor.** Require installed `product_version >= 0.7.1`. If `< 0.7.1` (for example `0.6.0` or `0.6.1`), reject before mutation with a clear message directing the operator to the existing manual upgrade procedure in [docs/version-info.md](../version-info.md).
+4. **Target version resolution and channel boundaries** (following [RFC 0002](0002-versioning-and-releases.md)):
    - Version ordering follows SemVer with channel precedence within the same `X.Y.Z` base: `daily < rc < stable`. `dev` tags and unpinned floating tags are rejected.
-   - **No-arg `aiv upgrade`** (without `--from-dir`): resolves the latest published Stable release from `https://api.github.com/repos/antgroup/ai-vision/releases/latest` (rejecting drafts, prereleases, and non-official redirects). If `latest_stable < installed` (for example, the deployment runs a newer `0.8.0-daily.*` while latest Stable is `0.7.1`), abort without mutation and instruct the operator to pass an explicit newer tag or `--from-dir`.
-   - **Explicit `[version]` or `--from-dir`**: accepts Stable, RC, or Daily kits whose verified `release-manifest.json` passes `source_repository == antgroup/ai-vision` and digest checks.
+   - **No-arg `aiv upgrade`** (without `--from-dir`): resolves the latest published Stable release from `https://api.github.com/repos/antgroup/ai-vision/releases/latest` (rejecting drafts, prereleases, and non-official redirects). If `latest_stable < installed` (for example, the deployment runs a newer `0.9.0-daily.*` while latest Stable is `0.8.1`), abort without mutation and instruct the operator to pass an explicit newer tag or `--from-dir`.
+   - **Explicit `[version]` or `--from-dir`**: accepts Stable, RC, or Daily kits whose verified `release-manifest.json` passes `source_repository == antgroup/ai-vision` and `SHA256SUMS` + digest checks.
    - **Downgrade rejection**: if `target < installed`, abort before mutation and explain that forward-only schema migrations cannot be downgraded in place (restore from a pre-upgrade backup instead).
-   - **Exact-version no-op**: if `target == installed`, all five running container digests match `release-manifest.json`, containers are healthy, and no incomplete `upgrade-state.json` exists, report up-to-date and exit `0` without restarting containers.
+   - **Exact-version no-op**: if `target == installed`, all five running container digests match `release-manifest.json`, persisted `state/vars.json` (and Compose pointers) match `release-manifest.json`, containers are healthy, and no incomplete `upgrade-state.json` exists, report up-to-date and exit `0` without restarting containers.
 
 ### 3. End-to-end execution pipeline
 
 ```text
-[Host aiv (or bootstrapped <kit>/aiv --from-dir <kit>)]
+[Host aiv (or bootstrapped target aiv)]
   1. Conservative auto-discovery (Docker labels + state dir) & topology scope check
-  2. Resolve target release & stage/verify kit (SHA256SUMS + release-manifest.json + vars + target aiv)
-  3. Re-exec verified target aiv (skipped if already running <kit>/aiv directly):
+  2. Resolve target release & stage/verify complete kit (SHA256SUMS + release-manifest.json + vars + CLI archive)
+  3. Re-exec verified target aiv (skipped when current executable already matches verified target CLI digest):
        <kit>/aiv upgrade --apply --kit <kit> --host-cli <resolved-path> ...
          │
          ▼
 [Target aiv]
-  4. Acquire shared state-directory deployment lock (Flock)
-  5. Inspect installed identity & run source/target version admission
-  6. Native Go preflight (fresh deployment OR matched interrupted-retry state)
-  7. Print upgrade plan + recoverable-backup prerequisite & confirm (unless --yes / --dry-run)
-  8. Pre-pull all 5 verified target service images by @sha256 digest (stack still running)
+  4. Acquire existing deployment + driver ownership locks (plus .compose.lock for Compose)
+  5. Check for verified incomplete recovery record, then run source/target version admission
+  6. Native Go preflight (fresh deployment OR stage-aware matched interrupted-retry state)
+     └─ If retrying from verified cli_replace stage and live + persisted state still match target:
+        jump directly to Step 12 (no stop/cast, zero second outage)
+  7. Print upgrade plan + recoverable-backup & exclusive-maintenance prerequisites & confirm (unless --yes / --dry-run)
+  8. Pre-pull all 5 verified target service images by @sha256 digest AND verify pinned OB_IMAGE is locally runnable (stack still running)
   9. Persist durable upgrade state & recovery inputs under state/upgrade/
- 10. Run guarded gauge + cast with saved vars + 6 release pins + pinned OB_IMAGE
- 11. Verify actual running image digests, unchanged DB digest, container health, and /api/v1/version
+ 10. Run guarded gauge + cast (holding existing locks via locked internal entry point; local-images-only execution; fatal on state write errors)
+ 11. Verify persisted deployment identity readback (state/vars.json + Compose pointer), actual running image digests, unchanged DB digest, container health, and /api/v1/version
  12. Atomically replace permanent host aiv binary (unless --no-cli-replace or unmanaged)
  13. Mark upgrade completed, clean up temporary staging dir, and print 3-part outcome summary
 ```
@@ -158,23 +176,24 @@ Admission is always evaluated against the **installed deployment identity**, nev
    - Reject excluded topologies (external DB, custom blueprint, standalone Compose) early with actionable messages.
 2. **Kit verification & re-exec handoff (`internal/releasekit/`, `internal/cli/upgrade.go`).**
    - Extract the download, checksum, manifest, binary extraction, and six-key `upgrade.vars.yaml` verification logic from [release.go](../../aivision-cli/internal/cli/release.go) into `internal/releasekit`.
-   - Validate `--from-dir <kit>` offline with the exact same `SHA256SUMS`, `release-manifest.json`, vars, and `./aiv --version` checks. Under `-tags native_distribution`, refuse public GitHub downloads and accept `--from-dir` only.
-   - Re-exec `<kit>/aiv upgrade --apply ...` so target-release preflight, admission, and lifecycle rules always govern the apply phase.
+   - Keep `--from-dir <kit>` strictly offline with the exact same `SHA256SUMS`, `release-manifest.json`, vars YAML, CLI archive extraction, and `./aiv --version` verification. Reject incomplete or stripped directories (including raw `aiv release prepare` outputs). Under `-tags native_distribution`, refuse public GitHub downloads and accept `--from-dir` only.
+   - Re-exec `<kit>/aiv upgrade --apply ...` unless the currently running binary already matches the verified target CLI SHA-256 digest, so target-release preflight, admission, and lifecycle rules always govern the apply phase.
 3. **Native Go preflight (`internal/deploy/upgrade/preflight.go`).**
    - Port all checks from [upgradePreflight.ts](../../ai-vision/vfe/src/pages/about/upgradePreflight.ts) for managed Docker and CLI-managed Compose into Go:
-     - Verify `state/vars.json` (and `.compose-state.json` / `.compose-cli.json` / `.cli-vars.json` for Compose) agrees with live ownership and paths.
+     - Verify `state/vars.json` (and `.compose-state.json` / `.compose-cli.json` / `.cli-vars.json` for Compose) agrees with live ownership and paths (respecting verified recovery-record exceptions in [Section 4.4](#4-concurrency-locking-durable-state-and-interruption-recovery)).
      - Verify container names (Docker), attached networks, published host ports, writable `/var/lib/signoz` bind source, and named DB volumes (`aivforge-ob-data-<ns>`, `aivforge-ob-config-<ns>`, or `aivforge-seekdb-data-<ns>`).
      - Compare effective DB connection settings for `backend`, `diagnosis`, and `data-backend` strictly in memory without printing secrets or DSNs.
      - Inspect the managed DB container's exact image ID and `RepoDigests` on the active platform and pin `--var OB_IMAGE=<digest>`.
      - Ignore ambient `AIV_VAR_*` environment variables when constructing the upgrade override layer (warning if any are present in the shell).
-4. **Pre-pull before stopping consumers.**
-   - Pull all five verified `@sha256` target service images before calling `stopProductConsumers()`, skipping digests already present locally for the target platform.
-   - Any pull error (network failure, registry auth, disk full) aborts cleanly with zero impact on running containers and cleans up any temporary staging directory.
-5. **Guarded apply and dual post-upgrade verification.**
-   - Invoke the existing `gauge` and `cast` lifecycle (preserving reverse-order graceful stops, exit-code/OOM verification, `state/lifecycle-stops/` gates, Django `migrate`, `backend-bootstrap`, `ORG_ID` discovery, and AgentLens Alembic migrations).
-   - After `cast` succeeds, verify **both**:
-     - **Running container identity & health**: inspect all five service containers to confirm actual running image digests match `release-manifest.json`, container health checks report healthy, and the managed DB container's image digest matches the pre-upgrade pinned digest.
-     - **Version endpoint**: query `<base-url>/api/v1/version` via Go `net/http` and validate `expected` (`product_version`, `channel`, `source_sha`, `build_id`, component builds) and observed `backend` identity against `<kit>/release-manifest.json`.
+4. **Local image readiness before stopping consumers & offline-safe apply.**
+   - Before entering `stopping`, pull all five verified `@sha256` target service images (skipping digests already present locally for the active platform) **and** verify that **every image required by apply — including the pinned managed database image (`OB_IMAGE`)** — is present and runnable locally on the active Docker platform.
+   - Any pull error or missing local DB image aborts cleanly before `stopping` with zero impact on running containers and cleans up any temporary staging directory.
+   - **No registry access required after shutdown**: During the upgrade apply operation itself, both drivers MUST use only those verified local images even when the saved deployment configuration specifies `IMAGE_PULL=always` — e.g., by passing an execution-scoped local-only pull mode into Docker `deployLocked()` (skipping `preStart` `docker pull` once local verification passed) and passing `--pull never` (or equivalent execution-scoped local-only policy) to `docker compose up`. Preserve the operator's saved `IMAGE_PULL` variable in `state/vars.json` / `.cli-vars.json` rather than silently overwriting their setting.
+5. **Guarded apply, strict persistence readback, and post-upgrade verification.**
+   - Invoke the existing `gauge` and `cast` lifecycle through internal locked entry points (preserving reverse-order graceful stops, exit-code/OOM verification, `state/lifecycle-stops/` gates, Django `migrate`, `backend-bootstrap`, `ORG_ID` discovery, and AgentLens Alembic migrations).
+   - **Fatal state persistence & readback verification**: During `aiv upgrade`, any failure to write `state/meta.json`, `state/vars.json`, or Compose state files MUST fail the apply step (never warn-and-succeed as in legacy Docker `Deploy()`). Before advancing to `cli_replace`, marking `completed`, or discarding recovery inputs, re-read `state/vars.json` (and `.compose-cli.json` `status == "ready"` plus the active bundle's `.cli-vars.json` for Compose) from disk and assert that they contain the exact target `AIVISION_RELEASE_MANIFEST_BASE64`, all five target service image pins, and the unchanged pinned `OB_IMAGE`.
+   - **Running container identity & health**: Inspect all five service containers to confirm actual running image digests match `release-manifest.json`, container health checks report healthy, and the managed DB container's image digest matches the pre-upgrade pinned digest.
+   - **Version endpoint**: Query `<base-url>/api/v1/version` via Go `net/http` and validate `expected` (`product_version`, `channel`, `source_sha`, `build_id`, component builds) and observed `backend` identity against `<kit>/release-manifest.json`.
 6. **Atomic CLI self-replacement (`internal/deploy/upgrade/selfupdate.go`).**
    - Port the safety checks of [install-prepared-cli.sh](../../aivision-cli/internal/cli/install-prepared-cli.sh) into Go: refuse symlinks or package-manager-owned binaries, check `PATH` shadowing, stage in the target directory, verify SHA-256 + `--version`, and `os.Rename` atomically with revert on failure.
 
@@ -182,39 +201,49 @@ Admission is always evaluated against the **installed deployment identity**, nev
 
 To prevent conflicting mutations and handle mid-apply interruptions safely in Phase 1:
 
-1. **Shared deployment mutex lock.**
-   - Extract Compose's `lockDeployment` (`syscall.Flock` in [lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go)) into a shared deployment lock package used by **both** default Docker and CLI-managed Compose (`<workdir>/<namespace>/state/.deployment.lock`).
-   - Hold the exclusive lock across preflight, pre-pull, apply, and verification so concurrent `aiv upgrade`, `aiv cast`, `aiv redeploy`, or `aiv down` invocations fail immediately without mutating state.
-2. **Recoverable-backup prerequisite.**
-   - Although automated backup creation is deferred to Phase 2, Phase 1 retains the mandatory operator prerequisite: before stopping services, the confirmation prompt explicitly reminds the operator that Django/AgentLens migrations are forward-only ([database-design.md](../../ai-vision/database-design.md)) and asks them to confirm a recoverable backup is in place (with `--yes` recording this prerequisite in CLI output and docs).
+1. **Coordinating with the existing lock hierarchy & defining mixed-version boundaries.**
+   - Instead of introducing a separate `.deployment.lock`, `aiv upgrade` acquires the existing repository locks in a fixed order and holds them across admission, preflight, pre-pull, apply, persistence readback, and verification:
+     1. `state.AcquireDeploymentLock()` (`<workdir>/.aivision-deployment-locks/<ns>.lock`, outside the purgeable namespace directory — shared with `cmdCast`, `cmdRedeploy`, and `cmdDestroy`).
+     2. `state.AcquireDriverOwnershipLock(stateDir)` (`/tmp/.aivision-driver-<sha256>.lock` — shared across Docker `Cast`/`Deploy`/`Destroy`/deferred and Compose mutations).
+     3. For CLI-managed Compose deployments, `<stateDir>/.compose.lock` (exclusive `Flock` — shared with Compose lifecycle mutations, including `v0.7.1` Compose).
+   - Because `lockRecordFile` uses non-reentrant `syscall.Flock` on freshly opened file descriptors ([lock_unix.go](../../aivision-cli/internal/state/lock_unix.go)), `aiv upgrade` invokes apply via explicit already-locked internal entry points (rather than re-acquiring locks inside `Cast()` / `compose.Run()`), ensuring locks are neither dropped mid-upgrade nor self-deadlocked.
+   - **Protected commands**: Concurrent `aiv upgrade`, `aiv cast`, `aiv redeploy`, and **`aiv destroy`** invocations on the same deployment fail immediately without mutating state.
+   - **Participating CLI versions & exclusive maintenance access**:
+     - *Full lock exclusion*: All CLI builds that implement `AcquireDeploymentLock` and `AcquireDriverOwnershipLock` (Phase 1 `aiv` and `develop` builds incorporating #314) strictly exclude each other across both Docker and Compose.
+     - *Mixed-version (`v0.7.1` / older CLI on `PATH`) boundary*: `v0.7.1` Compose honors `<stateDir>/.compose.lock` (so holding `.compose.lock` blocks concurrent `v0.7.1` Compose mutations), whereas **`v0.7.1` Docker (`cast`, `redeploy`, `destroy`) acquires no lock at all**, and external Docker/Compose scripts do not participate in `aiv` locks. Consequently, whenever older CLI binaries remain on `PATH` (including the `v0.7.1` bootstrap window prior to host CLI replacement) or external automation could target the host, operators MUST ensure **exclusive maintenance access**; `aiv upgrade` records this requirement alongside the backup prerequisite before mutating state.
+2. **Recoverable-backup and exclusive-maintenance prerequisites.**
+   - Although automated backup creation is deferred to Phase 2, Phase 1 retains the mandatory operator prerequisites: before stopping services, the confirmation prompt explicitly reminds the operator that Django/AgentLens migrations are forward-only ([database-design.md](../../ai-vision/database-design.md)), asks them to confirm a recoverable backup is in place, and reminds them to ensure exclusive maintenance access if older CLI versions or external automation could run concurrently (with `--yes` recording both prerequisites in CLI output and docs).
 3. **Durable upgrade state & preserved recovery inputs (`<workdir>/<namespace>/state/upgrade/`).**
    - Before entering `stopping`, write mode-`0600` recovery artifacts:
      - `upgrade-state.json`: schema version, namespace, driver, datastore, source manifest/version, exact pre-upgrade running digests for all 5 services + managed DB, target manifest/version/digests, preserved verified kit path, prior ready Compose bundle path (for Compose), timestamps, and current execution stage (`preflight` → `prepull` → `stopping` → `applying` → `verifying` → `cli_replace` → `completed`).
      - `original-vars.json`: immutable snapshot of the verified pre-upgrade `state/vars.json`.
-   - **Staging cleanup rule**: Remove temporary downloaded staging directories **only** when exiting before any mutation (`--dry-run`, admission/preflight/pre-pull failure) or after reaching `completed`. On any failure at or after `stopping`, **preserve** the verified kit directory, `upgrade-state.json`, `original-vars.json`, and prior ready Compose bundle path on disk and print their exact locations.
-4. **Resolving the Compose `"pending"` retry conflict and defining safe retry vs. backup restore.**
-   - Because `compose/lifecycle.go` sets `.compose-cli.json` to `"pending"` before stopping services (and Docker `Deploy()` leaves stopped/partially recreated containers on mid-apply failure), Go preflight checks for an incomplete `state/upgrade/upgrade-state.json`:
-     - **Fresh upgrade (no incomplete `upgrade-state.json`)**: requires Compose `.compose-cli.json` `status == "ready"` and intact live containers matching `state/vars.json` and the installed manifest.
-     - **Safe same-target retry**: when an incomplete `upgrade-state.json` exists for the **same** namespace, driver, and target manifest (even if `.compose-cli.json` is `"pending"` or Docker consumers are already stopped), preflight validates the preserved `original-vars.json`, prior ready Compose bundle, preserved target kit checksums, DB image pin, and any pending `state/lifecycle-stops/` guard, then resumes `cast` and verification for that same target.
-     - **Conflicting target while incomplete**: if the operator invokes `aiv upgrade` for a *different* target version while an incomplete `upgrade-state.json` is present, abort before mutation and direct them either to retry the interrupted target or to restore from backup.
-     - **Restore-from-backup condition**: if failure occurs during or after database schema migrations (`backend` Django `migrate` or `diagnosis` Alembic) in a way that retrying the target cannot resolve, or if the operator decides to revert to the previous version, `aiv upgrade` refuses any downgrade, reports that the database may already contain forward-only schema changes, and prints concrete recovery steps using the operator's pre-upgrade backup together with the preserved `original-vars.json` and prior service digests from `upgrade-state.json`.
+   - **Staging cleanup rule**: Remove temporary downloaded staging directories **only** when exiting before any mutation (`--dry-run`, admission/preflight/pre-pull failure) or after reaching `completed` (which requires persisted-identity readback and post-upgrade verification to have succeeded). On any failure at or after `stopping` — including a `state/vars.json` write failure or a `cli_replace` failure — **preserve** the verified kit directory, `upgrade-state.json`, `original-vars.json`, and prior ready Compose bundle path on disk and print their exact locations.
+4. **Stage-aware same-target retry, Compose split-write recovery, and backup-restore boundary.**
+   - Because `compose/lifecycle.go` marks `.compose-cli.json` as `"pending"` before stopping services, writes `state/vars.json` and `.compose-cli.json` in two separate renames, and Docker `Deploy()` can leave stopped/partial containers or unwritable `state/vars.json`, Go admission evaluates an incomplete `state/upgrade/upgrade-state.json` **before** ordinary fresh admission:
+     - **Fresh upgrade (no incomplete `upgrade-state.json`)**: requires Compose `.compose-cli.json` `status == "ready"`, matching manifests in `state/vars.json` and `.cli-vars.json`, and intact live containers matching the installed source manifest.
+     - **Verified same-target retry (matching namespace, driver, target manifest, `original-vars.json`, preserved kit checksums, DB image pin, and prior ready Compose bundle)**:
+       - *Admitted interrupted states*: Explicitly allows (a) Compose `.compose-cli.json` `status == "pending"`, (b) **Compose inter-write split state** where `state/vars.json` already matches the recorded target manifest/pins while `.compose-cli.json` still points to the recorded prior `ready` bundle (whose `.cli-vars.json` matches the recorded source manifest), (c) Docker stopped/partially recreated containers or pending `state/lifecycle-stops/` guards, and (d) target containers running cleanly while persisted `state/vars.json` / Compose pointer failed to update. Any state that does not match the verified recovery record (unrelated manifest drift, unknown bundle path, tampered `original-vars.json`) is still rejected before mutation.
+       - *Resume during `stopping` / `applying` / `verifying`*: If containers are not yet all healthy on the verified target, resume guarded local-images-only `cast`, persisted-identity write + readback, verification, and host CLI replacement. If all five live containers, unchanged DB digest, health checks, and `/api/v1/version` already match the verified target and only persisted state (`state/vars.json` / Compose pointer) was not written, repair and read back persisted state without restarting healthy target containers, then advance to `cli_replace`.
+       - *Resume during `cli_replace` (after services AND persisted identity were verified)*: Re-verify live container digests, unchanged DB digest, container health, persisted deployment identity, and `/api/v1/version`. If all still match the verified target, **skip `stopping` and `cast` completely to avoid a second outage** and retry **only** permanent host CLI replacement and final completion. If live or persisted state has drifted since verification, abort and report the drift rather than mutating services or replacing the CLI silently.
+     - **Conflicting target while incomplete**: If the operator invokes `aiv upgrade` for a *different* target version while an incomplete `upgrade-state.json` is present, abort before mutation and direct them either to retry the interrupted target or to restore from backup.
+     - **Restore-from-backup condition**: If failure occurs during or after database schema migrations (`backend` Django `migrate` or `diagnosis` Alembic) in a way that retrying the target cannot resolve, or if the operator decides to revert to the previous version, `aiv upgrade` refuses any downgrade, reports that the database may already contain forward-only schema changes, and prints concrete recovery steps using the operator's pre-upgrade backup together with the preserved `original-vars.json` and prior service digests from `upgrade-state.json`.
 
 ### 5. Separated outcome reporting
 
 Every `aiv upgrade` run reports three outcomes independently so partial outcomes are unambiguous:
 
 1. **Service upgrade**: container apply status, verified running image digests for all 5 services, unchanged DB digest, and container health.
-2. **Post-upgrade verification**: `/api/v1/version` match against `release-manifest.json`, plus a reminder to verify retained accounts, SpaceKeys, historical Traces, diagnosis records, and new OTLP readback.
+2. **Post-upgrade verification & persisted identity**: persisted `state/vars.json` (and Compose pointer) readback match, `/api/v1/version` match against `release-manifest.json`, plus a reminder to verify retained accounts, SpaceKeys, historical Traces, diagnosis records, and new OTLP readback.
 3. **Permanent host CLI update**: `updated (<path>)`, `skipped (--no-cli-replace)`, or `not updated (<reason: symlink / package-managed / permission denied / PATH shadowed>)`.
 
-When **(1) and (2) succeed** and **(3) fails**, `aiv upgrade` explicitly states that **the AI Vision services were upgraded and verified cleanly, and only the permanent host `aiv` replacement was not completed**, preserves the verified target `aiv` binary path on disk, and prints the exact follow-up command to install or update `aiv` manually.
+When **(1) and (2) succeed** and **(3) fails**, `aiv upgrade` explicitly states that **the AI Vision services and persisted deployment configuration were upgraded and verified cleanly, and only the permanent host `aiv` replacement was not completed**, keeps `upgrade-state.json` at stage `cli_replace` and preserves the verified target `aiv` binary path on disk, prints the exact manual follow-up command, and notes that re-running the same `aiv upgrade` target after fixing the CLI path will retry only the CLI update without restarting services.
 
 ### 6. Additive Web `/about` update (`ai-vision/vfe/src/pages/about/`)
 
 - Update [UpgradeGuide.tsx](../../ai-vision/vfe/src/pages/about/UpgradeGuide.tsx) so the primary Docker / CLI-managed Compose panel shows:
-  - the single-command upgrade (`aiv upgrade vX.Y.Z`) for `0.8+` hosts;
-  - the two-step `v0.7.1` bootstrap commands (`aiv release prepare` + `<kit>/aiv upgrade --from-dir <kit>`);
-  - a clear recoverable-backup reminder and schema-change notice;
+  - the single-command upgrade (`aiv upgrade vX.Y.Z`) for hosts already running a Phase 1 CLI;
+  - the two-step verified legacy-CLI bootstrap commands for `v0.7.1` and pre-`aiv upgrade` `0.8.x` hosts (`aiv release prepare --version vX.Y.Z --database <ce|seekdb> --output ./aiv-release-vX.Y.Z` followed by `./aiv-release-vX.Y.Z/aiv upgrade vX.Y.Z`);
+  - a clear recoverable-backup reminder, exclusive-maintenance notice during bootstrap, and forward-only schema-change notice;
   - an expandable **Legacy CLI / excluded topologies (0.6.x, external DB, custom blueprint)** section retaining the existing preflight/verification script flow intact.
 - Do **not** delete `upgradePreflight.ts`, `upgradeInputs.ts`, or `upgradeVerification.ts` in Phase 1.
 
@@ -223,24 +252,27 @@ When **(1) and (2) succeed** and **(3) fails**, `aiv upgrade` explicitly states 
 1. **Keep the current `aiv release prepare` + Web-generated script workflow.**
    - *Pros:* Zero engineering effort.
    - *Cons:* High friction across six manual steps, 1,000+ lines of Python/Bash maintained inside TypeScript, extra host dependencies (`python3`, `jq`), and downtime during image pulls.
-2. **Recommend bare `docker compose pull && docker compose up -d` for the six-container stack.**
+2. **Relax `--from-dir` offline checks so it accepts stripped `v0.7.1` `aiv release prepare` directories.**
+   - *Pros:* Avoids a second download during `v0.7.1` bootstrap.
+   - *Cons:* Weakens `--from-dir` offline integrity guarantees because `v0.7.1` deletes `SHA256SUMS` and the CLI archive before publishing its output directory. Having the verified target CLI fetch and verify the pinned public release fresh preserves strict offline verification for candidate and `-tags native_distribution` kits.
+3. **Recommend bare `docker compose pull && docker compose up -d` for the six-container stack.**
    - *Pros:* Familiar one-liner.
    - *Cons:* Violates critical safety invariants of the six-container stack — reverse-order graceful stops with exit-code/OOM verification, `ORG_ID` runtime discovery, isolated `seekdb` initialization, immutable digest verification, and `OB_IMAGE` pinning.
-3. **Always run apply using the old host `aiv` without re-exec.**
+4. **Always run apply using the old host `aiv` without re-exec.**
    - *Pros:* Simpler process model.
    - *Cons:* Older CLIs cannot enforce new preflight invariants, blueprint variables, or lifecycle hooks introduced by the target release. Re-execing the verified target CLI eliminates version-skew edge cases.
-4. **Bundle Phase 2 (`aiv backup`) and Phase 3 (All-in-One) into this RFC.**
-   - *Pros:* One document covering all upgrade tracks.
-   - *Cons:* Couples independent release contracts, codebases, and validation matrices; slows review and qualification for the core `aiv upgrade` workflow. Separate RFCs linked from [#292](https://github.com/antgroup/ai-vision/issues/292) keep each scope auditable.
+5. **Bundle Phase 2 (`aiv backup`) into this RFC.**
+   - *Pros:* One document covering backup and upgrade.
+   - *Cons:* Couples independent release contracts, storage formats, and validation matrices; slows review and qualification for the core `aiv upgrade` workflow. Keeping Phase 2 in a separate RFC linked from [#292](https://github.com/antgroup/ai-vision/issues/292) keeps each scope auditable.
 
 ## Impact and compatibility
 
-- **Backward compatibility of existing CLI commands:** `aiv release prepare`, `aiv gauge`, `aiv cast`, `aiv redeploy`, `aiv status`, and `install-prepared-cli.sh` remain supported so existing automation, `0.6.x` deployments, external-DB deployments, and custom-blueprint workflows keep working.
+- **Backward compatibility of existing CLI commands:** `aiv release prepare`, `aiv gauge`, `aiv cast`, `aiv redeploy`, `aiv destroy`, `aiv status`, and `install-prepared-cli.sh` remain supported so existing automation, `0.6.x` deployments, external-DB deployments, and custom-blueprint workflows keep working.
 - **Data and resource identity:** Container names, Docker networks, named volumes (`aivforge-ob-data-<ns>`, `aivforge-ob-config-<ns>`, `aivforge-seekdb-data-<ns>`), `state/vars.json`, and `state/meta.json` remain fully compatible. No ownership migration between Docker and Compose occurs.
-- **New state files:** Adds `<workdir>/<namespace>/state/.deployment.lock` (shared `Flock` across Docker and Compose) and `<workdir>/<namespace>/state/upgrade/` (`upgrade-state.json`, `original-vars.json`, mode `0600`).
-- **Native private distribution (`-tags native_distribution`):** Rejects public GitHub downloads and operates strictly through `--from-dir <verified-kit>`.
+- **Locking & new state files:** Reuses existing `state.AcquireDeploymentLock()` (`<workdir>/.aivision-deployment-locks/<ns>.lock`), `state.AcquireDriverOwnershipLock(stateDir)` (`/tmp/.aivision-driver-<sha256>.lock`), and Compose `<stateDir>/.compose.lock`. Adds `<workdir>/<namespace>/state/upgrade/` (`upgrade-state.json`, `original-vars.json`, mode `0600`).
+- **Native private distribution (`-tags native_distribution`):** Rejects public GitHub downloads and operates strictly through complete, unstripped kits passed via `--from-dir <verified-kit>`.
 - **Affected components:**
-  - `aivision-cli` (`internal/cli/`, `internal/releasekit/`, `internal/deploy/upgrade/`, `internal/deploy/lock/`, `internal/deploy/runtime/`, `internal/deploy/compose/`)
+  - `aivision-cli` (`internal/cli/`, `internal/releasekit/`, `internal/deploy/upgrade/`, `internal/deploy/runtime/`, `internal/deploy/compose/`, `internal/state/`)
   - `ai-vision/vfe` (`src/pages/about/`)
   - `deploy/tests/release_upgrade_smoke.py`
   - Documentation (`aivision-cli/README.md`, `docs/version-info.md`, `deploy/docker/README.md`)
@@ -253,58 +285,74 @@ All validation items below are **planned** and have not yet been executed.
 
 1. **`aivision-cli` (`go test ./...` and `make native-test`):**
    - Conservative auto-discovery across single-instance, multi-namespace, Docker, CLI-managed Compose, CE, seekdb, and early rejection of external-DB / custom-blueprint / standalone-Compose layouts.
-   - Source/target version admission: `v0.7.1 → 0.8` allowed, `0.6.x` rejected before mutation, missing/drifted manifest rejected, downgrade rejected, channel precedence (`daily < rc < stable`), exact-version no-op only when digests match and no incomplete upgrade exists.
+   - **Bootstrap & kit verification**:
+     - Unmodified `v0.7.1` `aiv release prepare` output (without `SHA256SUMS` and CLI archive) is rejected by `--from-dir`, while invoking `./<prepared>/aiv upgrade <pinned-version>` against a pinned release fixture fetches, verifies, and completes the upgrade cleanly.
+     - Complete, unstripped kit verification under `--from-dir` (including `-tags native_distribution`) validates `SHA256SUMS`, `release-manifest.json`, vars YAML, and CLI archive/binary.
+   - Source/target version admission: `v0.7.1` (and `0.8.x`) → target allowed, `0.6.x` rejected before mutation, missing/drifted manifest rejected, downgrade rejected, channel precedence (`daily < rc < stable`), exact-version no-op only when live containers and persisted state match and no incomplete upgrade exists.
    - Native Go preflight negative tests covering every existing rejection scenario in [release_upgrade_smoke.py](../../deploy/tests/release_upgrade_smoke.py) (changed metastore bind, read-only metastore mount, changed SigNoz/backend/diagnosis DB connection, changed container name/network/port, `OB_IMAGE` drift).
-   - Pre-pull failure test confirming running containers are never stopped or replaced when an image pull fails.
-   - Concurrency lock test blocking parallel `aiv upgrade` / `cast` across both Docker and Compose.
-   - Interruption recovery tests: durable `upgrade-state.json` + `original-vars.json` + preserved kit on mid-apply failure, safe same-target retry through Compose `.compose-cli.json` `"pending"` and Docker stopped-consumer states, rejection of conflicting target during incomplete upgrade, and restore-from-backup guidance on post-migration failure.
-   - Re-exec handoff, `--dry-run`, `--from-dir` under `-tags native_distribution`, running-image digest + `/api/v1/version` verification, and atomic CLI self-replacement + separated reporting on unwritable/symlink/package-managed CLI failure.
+   - **Pre-pull & offline-after-shutdown apply**:
+     - Pre-pull failure (or missing local pinned `OB_IMAGE`) aborts before `stopping` with zero impact on running containers.
+     - For **both Docker and CLI-managed Compose** with saved `IMAGE_PULL=always`, withdrawing registry access after preparation/pre-pull still allows apply to succeed using only local images (including `OB_IMAGE`), while preserving the saved `IMAGE_PULL` preference.
+   - **Persisted identity write failure & recovery**: Readable-but-unwritable `state/vars.json` (and Compose state pointer) fails verification even when live containers and `/api/v1/version` already match the target, preserves recovery inputs, and succeeds on same-target retry after write permissions are restored without unnecessary service restarts.
+   - **Locking & mixed-version coverage**:
+     - Concurrent `aiv upgrade` vs. `aiv upgrade` / `aiv cast` / `aiv redeploy` / `aiv destroy` blocked cleanly via the shared deployment + driver ownership locks (and `.compose.lock` for Compose) with no self-deadlock on non-reentrant `Flock`.
+     - Mixed-version test confirming `.compose.lock` blocks concurrent `v0.7.1` Compose mutations while verifying the exclusive-maintenance warning/guard for legacy `v0.7.1` Docker clients.
+   - **Interruption recovery & stage-aware retries**:
+     - Durable `upgrade-state.json` + `original-vars.json` + preserved kit on mid-apply failure.
+     - Safe same-target retry across Docker stopped-consumer state, Compose `.compose-cli.json` `"pending"`, and **interruption between the two Compose state writes** (`state/vars.json` updated to target while `.compose-cli.json` still points to the prior `ready` bundle), while still rejecting unrelated manifest/bundle drift.
+     - **CLI-replacement retry without second outage**: failure or interruption during `cli_replace` after service and persisted-state verification skips `stopping` and `cast` on same-target retry when live and persisted states still match the verified target, updating only the host CLI binary.
+     - Rejection of conflicting target version during incomplete upgrade, and restore-from-backup guidance on post-migration failure.
+   - Re-exec handoff, `--dry-run`, running-image + DB digest + `/api/v1/version` verification, and atomic CLI self-replacement + separated reporting on unwritable/symlink/package-managed CLI failure.
 2. **Frontend (`ai-vision/vfe/`):**
-   - Update `pnpm test:version-info` and Playwright specs (`tests/e2e/upgradeGuide.spec.ts`) for the additive `aiv upgrade` + `v0.7.1` bootstrap panel and collapsed legacy fallback.
+   - Update `pnpm test:version-info` and Playwright specs (`tests/e2e/upgradeGuide.spec.ts`) for the additive `aiv upgrade` + verified legacy-CLI bootstrap panel and collapsed legacy fallback.
 
-### Planned end-to-end qualification (`v0.7.1` → `0.8` candidate)
+### Planned end-to-end qualification (`v0.7.1` → target candidate)
 
 Existing [release_upgrade_smoke.py](../../deploy/tests/release_upgrade_smoke.py) hardcodes `0.6.0 → 0.6.1` Docker/seekdb and drives `gauge`/`cast` or the Web-generated `cast.sh`; same-image recasts or `0.6.0 → 0.6.1` runs are **not** acceptance evidence for Phase 1.
 
 Qualification extends `release_upgrade_smoke.py` to parameterize source/target versions and kits, execute `aiv upgrade` end to end on Linux `amd64` Docker/Compose hosts, and capture evidence bound to the exact tested CLI version, source SHA, and image digests:
 
-1. **Four core happy-path runs (`v0.7.1` → `0.8` candidate, via `v0.7.1` bootstrap + `--from-dir`):**
+1. **Four core happy-path runs (`v0.7.1` → target candidate, exercising the pre-staged complete candidate kit via `--from-dir`) plus separate unmodified `v0.7.1` `aiv release prepare` bootstrap verification:**
    - Managed OceanBase CE × default Docker
    - Managed OceanBase CE × CLI-managed Compose
    - Managed seekdb × default Docker
    - Managed seekdb × CLI-managed Compose
-   - Each run must assert: actual running container image digests match candidate `release-manifest.json`, container health passes, managed DB image digest is unchanged, `/api/v1/version` matches manifest, host `aiv` is updated, and retained user accounts, SpaceKeys, historical Traces, diagnosis data, and post-upgrade OTLP ingestion/readback all succeed.
-2. **Five required negative / failure-recovery scenarios:**
+   - **Separate `v0.7.1` prepare-handoff check**: Run the unmodified `v0.7.1` `aiv release prepare` output (lacking `SHA256SUMS` and CLI archive) through the documented two-step bootstrap (`./<prepared>/aiv upgrade <pinned-version>` against a pinned release endpoint/server) separately from the pre-staged complete candidate kit path, and verify `--from-dir` rejects the stripped prepare directory cleanly.
+   - Each happy-path run must assert: actual running container image digests match candidate `release-manifest.json`, container health passes, managed DB image digest is unchanged, persisted `state/vars.json` (and Compose pointer) read back the target manifest and pins, `/api/v1/version` matches manifest, host `aiv` is updated, and retained user accounts, SpaceKeys, historical Traces, diagnosis data, and post-upgrade OTLP ingestion/readback all succeed.
+2. **Required negative and failure-recovery scenarios:**
    - **Unsupported source (`0.6.x`)** invoked via the new CLI: rejected before any mutation with a pointer to the existing maintenance procedure.
    - **Downgrade / older target**: rejected before any mutation.
-   - **Concurrent upgrade attempt**: second invocation blocked by the shared deployment lock without corrupting state.
-   - **Mid-apply interruption**: induced failure mid-apply preserves `upgrade-state.json`, `original-vars.json`, and the verified kit; verify safe same-target retry completes cleanly (including Compose `"pending"` recovery) and verify restore-from-backup guidance is emitted when reverting.
-   - **CLI self-replacement failure** (e.g., unwritable/symlink host `aiv`): service upgrade and verification succeed and are reported separately from the CLI replacement outcome, with an actionable manual follow-up command.
+   - **`IMAGE_PULL=always` with registry access withdrawn after preparation** (both Docker and Compose): apply completes offline using only locally verified images (including `OB_IMAGE`) without stranding stopped consumers.
+   - **Persisted state write failure (`state/vars.json` unwritable)**: upgrade fails verification even when live services match target, preserves recovery inputs, and recovers cleanly once permissions are restored.
+   - **Concurrent mutation attempt** (`aiv upgrade` / `cast` / `redeploy` / `destroy`): second invocation blocked by the shared lock hierarchy without corrupting state (plus mixed-version `v0.7.1` Compose `.compose.lock` verification).
+   - **Mid-apply interruption & split-write recovery**: induced failure mid-apply (including Compose `"pending"` and the crash window between `state/vars.json` and `.compose-cli.json` writes) preserves `upgrade-state.json`, `original-vars.json`, and the verified kit; verify safe same-target retry completes cleanly and verify restore-from-backup guidance is emitted when reverting.
+   - **CLI self-replacement failure & no-outage retry** (e.g., unwritable/symlink host `aiv`): service upgrade and verification succeed and are reported separately from the CLI replacement outcome; after fixing the host CLI path, same-target retry updates only the host CLI without restarting running target containers.
 
 ### Candidate artifact delivery, responsibilities, and schedule
 
 - **Responsibilities (coordinated in [#292](https://github.com/antgroup/ai-vision/issues/292)):**
   - `@knqiufan`: Phase 1 RFC, `aivision-cli` + `/about` implementation PRs, unit/contract tests, and candidate defect fixes.
   - `@kic635`: Linux `amd64` Docker/Compose test environment (ready), `v0.7.1` baseline staging, extending `deploy/tests/release_upgrade_smoke.py`, and running the qualification matrix and failure scenarios.
-- **Candidate artifact delivery:** Before a public `v0.8.*` GitHub Release is published, the frozen candidate kit produced by `.github/workflows/release-images.yml` (`release-manifest.json`, `release-images.vars.yaml`, `release-seekdb.vars.yaml`, Linux `amd64` CLI archive, and `SHA256SUMS`, referencing candidate GHCR images with public pull visibility matching `v0.7.1`) is staged locally and exercised through `aiv upgrade --from-dir <candidate-kit>`.
-- **Schedule and checkpoint policy (Asia/Shanghai, 2026):**
-  - The originally proposed `0.8` schedule targeted **December 14** for a complete end-to-end testable candidate, **December 15–18** for real upgrade/failure testing and fixes, **December 21** for final qualification, and **December 22** for the release decision — protecting five working days for validation and fixes.
-  - **Current status (December 15):** The December 14 candidate checkpoint was missed while converging this Phase 1 RFC; implementation is still `not_started`. Rather than consuming the validation window or weakening data-safety gates, target release placement (`0.8` with an explicitly agreed validation window vs. deferring Phase 1 delivery to `0.8.1` / `0.9` while landing the RFC and implementation on `develop`) will be confirmed with maintainers in [#292](https://github.com/antgroup/ai-vision/issues/292) before committing Phase 1 to the `0.8` release cut.
+- **Candidate artifact delivery:** Before a target GitHub Release is published, the frozen complete candidate kit produced by `.github/workflows/release-images.yml` (`release-manifest.json`, `release-images.vars.yaml`, `release-seekdb.vars.yaml`, Linux `amd64` CLI archive, and `SHA256SUMS`, referencing candidate GHCR images with public pull visibility matching `v0.7.1`) is staged locally and exercised through `aiv upgrade --from-dir <candidate-kit>`.
+- **Release placement & validation window policy:**
+  - Phase 1 missed the December 14–22, 2026 `0.8` candidate validation window (`v0.8.0` and `v0.8.1` shipped without `aiv upgrade`, while `v0.7.1` remains the first supported source version).
+  - Phase 1 now targets the next release cycle (`0.9` or as confirmed by maintainers in [#292](https://github.com/antgroup/ai-vision/issues/292)), landing the RFC and implementation PRs on `develop` first and preserving a full **five-working-day validation and fix window** after a complete end-to-end testable candidate is available before committing Phase 1 to any release cut.
 
 ## Open questions and related records
 
-1. **Target release placement (`0.8` vs. `0.8.1` / `0.9`):** Confirm in [#292](https://github.com/antgroup/ai-vision/issues/292) whether maintainers prefer deferring Phase 1 shipping past the December 22 `0.8` cut to preserve the full five-day validation window, or evaluating a narrowed candidate delivered on December 16–17.
+1. **Target release placement (`0.9` milestone confirmation):** Confirm exact candidate milestone dates in [#292](https://github.com/antgroup/ai-vision/issues/292) once this Phase 1 RFC is accepted and implementation sub-issues are opened (keeping the five-working-day validation window intact and keeping `v0.7.1` as the first supported source release).
 2. **Candidate kit handoff mechanics:** Confirm the exact `release-images.yml` workflow run/artifact path and GHCR package visibility for the first testable candidate once the implementation PR lands.
-3. **Follow-up RFCs (tracked in [#292](https://github.com/antgroup/ai-vision/issues/292)):**
+3. **Follow-up RFCs and extensions (tracked in [#292](https://github.com/antgroup/ai-vision/issues/292)):**
    - **Phase 2 RFC (planned):** `aiv backup`, pre-upgrade backup integration, and `aiv restore` / rollback contract.
-   - **Phase 3 RFC (planned):** Multi-arch Personal All-in-One OCI image publication and `/data/version.json` upward in-place upgrades.
    - **Future Phase 1 extensions:** External/unmanaged OceanBase clusters, custom blueprints, standalone Compose (`--compose-file`), macOS / Linux `arm64` qualification, and eventual removal of legacy Web script generators.
 4. **Related records:**
    - Coordination discussion issue: [#292](https://github.com/antgroup/ai-vision/issues/292)
    - Current upgrade guide: [docs/version-info.md](../version-info.md)
+   - Personal All-in-One upgrade docs (separate scope): [deploy/all-in-one/README.md](../../deploy/all-in-one/README.md)
    - Release versioning & cadence RFC: [RFC 0002](0002-versioning-and-releases.md)
    - RFC process: [RFC 0003](0003-rfc-and-adr-process.md)
-   - Current CLI release kit implementation: [aivision-cli/internal/cli/release.go](../../aivision-cli/internal/cli/release.go) · [aivision-cli/internal/cli/release_vars.go](../../aivision-cli/internal/cli/release_vars.go)
-   - Current Compose lifecycle & ownership: [aivision-cli/internal/deploy/compose/lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go) · [aivision-cli/internal/deploy/compose/project.go](../../aivision-cli/internal/deploy/compose/project.go)
+   - Current CLI release kit & command implementation: [aivision-cli/internal/cli/release.go](../../aivision-cli/internal/cli/release.go) · [aivision-cli/internal/cli/release_vars.go](../../aivision-cli/internal/cli/release_vars.go) · [aivision-cli/internal/cli/commands.go](../../aivision-cli/internal/cli/commands.go) · [aivision-cli/internal/cli/deferred.go](../../aivision-cli/internal/cli/deferred.go)
+   - Current deployment & driver locks: [aivision-cli/internal/state/deferred.go](../../aivision-cli/internal/state/deferred.go) · [aivision-cli/internal/state/deployment_ownership_unix.go](../../aivision-cli/internal/state/deployment_ownership_unix.go) · [aivision-cli/internal/state/lock_unix.go](../../aivision-cli/internal/state/lock_unix.go)
+   - Current Docker & Compose lifecycle: [aivision-cli/internal/deploy/runtime/cast.go](../../aivision-cli/internal/deploy/runtime/cast.go) · [aivision-cli/internal/deploy/runtime/destroy.go](../../aivision-cli/internal/deploy/runtime/destroy.go) · [aivision-cli/internal/deploy/compose/lifecycle.go](../../aivision-cli/internal/deploy/compose/lifecycle.go) · [aivision-cli/internal/deploy/compose/project.go](../../aivision-cli/internal/deploy/compose/project.go) · [aivision-cli/internal/deploy/generate/product.go](../../aivision-cli/internal/deploy/generate/product.go)
    - Current frontend upgrade script generator: [ai-vision/vfe/src/pages/about/UpgradeGuide.tsx](../../ai-vision/vfe/src/pages/about/UpgradeGuide.tsx)
    - Current upgrade smoke test: [deploy/tests/release_upgrade_smoke.py](../../deploy/tests/release_upgrade_smoke.py)
