@@ -6,7 +6,12 @@ from dataclasses import dataclass
 
 from apps.core.services.pilot_evidence import correlate_tools
 
-from .tool_outcome import script_result_blocks, shell_header_outcome, tool_span_outcome
+from .tool_outcome import (
+    codex_script_failed,
+    script_result_blocks,
+    shell_header_outcome,
+    tool_span_outcome,
+)
 
 
 @dataclass(frozen=True)
@@ -150,8 +155,12 @@ def _transport_exit(fields):
         return None
     if len(blocks) == 2 and all(block.get("type") == "text" for block in blocks):
         match = re.fullmatch(r"Exit code: (-?\d{1,10})", str(blocks[1].get("content")))
-        # A completed script can print an exit-code line as ordinary output.
-        return int(match[1]) if match and not script_result_blocks(blocks) else None
+        # Scripts can print an exit-code line before finishing or raising an error.
+        if match and not (
+            script_result_blocks(blocks) or codex_script_failed(fields, blocks)
+        ):
+            return int(match[1])
+        return None
     if len(blocks) == 1 and blocks[0].get("role") == "tool":
         parts = blocks[0].get("parts")
         if (

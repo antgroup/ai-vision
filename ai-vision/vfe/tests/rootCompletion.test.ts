@@ -18,6 +18,9 @@ const {
 } = nativeUiHarness().load<
   typeof import("../src/components/traces-otel/rootCompletion.ts")
 >("components/traces-otel/rootCompletion.ts")
+const { createSpanFilters, filterSpans } = nativeUiHarness().load<
+  typeof import("../src/components/traces-otel/spanFilters.ts")
+>("components/traces-otel/spanFilters.ts")
 
 const END = "2026-10-16T00:00:01Z"
 
@@ -422,7 +425,7 @@ test("child tool errors become unavailable when parent membership is uncertain",
   )
 })
 
-test("an UNSET Pilot tool can report an error without failing the root", () => {
+test("Preview and Errors keep the failed Pilot call after a successful retry", () => {
   const root = span("root", {
     status: { code: "UNSET", message: "" },
     end_time_unix_nano: END,
@@ -445,6 +448,11 @@ test("an UNSET Pilot tool can report an error without failing the root", () => {
     count: 1,
     spanIds: ["read"],
   })
+  const errors = filterSpans(value.spans, {
+    ...createSpanFilters(),
+    errorOnly: true,
+  })
+  assert.deepEqual([...errors], ["read"])
   assert.equal(rootCompletionEvidence(root)?.errorMarked, false)
 })
 
