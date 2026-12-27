@@ -103,6 +103,7 @@ for (const spaceType of [1, 2] as const) {
         .getByRole("dialog")
         .getByRole("button", { name: to, exact: true })
         .click()
+      await expect(page.getByRole("dialog")).toBeHidden()
     }
 
     await expect(stream).toContainText("Matches in loaded events: 2")
