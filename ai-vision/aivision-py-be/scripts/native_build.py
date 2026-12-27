@@ -15,6 +15,7 @@ RUNTIME_DATA_FILES = (
     "apps/core/data/models-dev-api.zip",
     "apps/core/data/models-dev-LICENSE",
     "apps/core/data/models-dev-NOTICE.txt",
+    "apps/core/services/agent-platform-support.json",
     "apps/core/trace_query/langfuse/native_v1_contract.json",
     "apps/core/fixtures/onboarding_demo.otlp",
     "docker-entrypoint.sh",

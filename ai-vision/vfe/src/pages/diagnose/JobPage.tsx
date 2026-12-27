@@ -71,7 +71,6 @@ import { SpaceType } from "@/lib/schemas/space"
 import {
   deleteDataset,
   deleteJob,
-  listDiagnosers,
   listJobs,
   listTasks,
   toDiagnoser,
@@ -79,6 +78,7 @@ import {
   triggerJob,
   updateJob,
 } from "@/components/diagnose/diagnoseApi"
+import { diagnoserListQuery } from "@/components/diagnose/diagnoserListQuery"
 import {
   isUserSharedSpace,
   isPlatformManagedJob,
@@ -172,11 +172,9 @@ export function JobPage() {
     enabled: !!spaceId && !!agentUuid,
   })
 
-  const diagnosersQuery = useQuery({
-    queryKey: ["diagnosers", spaceId, agentUuid, refreshTick],
-    queryFn: () => listDiagnosers(spaceId, agentUuid),
-    enabled: !!spaceId && !!agentUuid,
-  })
+  const diagnosersQuery = useQuery(
+    diagnoserListQuery(spaceId, agentUuid, refreshTick)
+  )
 
   const membersQuery = useQuery({
     queryKey: ["space-members", spaceId],

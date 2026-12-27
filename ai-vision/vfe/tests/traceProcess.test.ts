@@ -221,6 +221,110 @@ const result = {
   content: { exit_code: 0, stdout: "data" },
 }
 
+const reasoning = { type: "reasoning", content: "Checking the file." }
+const readCall = {
+  type: "tool_call",
+  id: "call-1",
+  name: "read",
+  arguments: { path: "a" },
+}
+const done = { role: "assistant", content: "done" }
+
+function pilotModel(
+  id: string,
+  input: unknown[],
+  output: unknown[],
+  time: number
+) {
+  const step = model(id, input, output, "root", time)
+  step.attributes["aivision.agent.product"] = "Codex"
+  return step
+}
+
+function pilotReplay(
+  replay: unknown[] = [readCall],
+  output: unknown[] = [reasoning, readCall]
+) {
+  return [
+    pilotModel("m1", [user], [{ role: "assistant", parts: output }], 1),
+    pilotModel(
+      "m2",
+      [user, { role: "assistant", parts: replay }, result],
+      [done],
+      4
+    ),
+  ]
+}
+
+test("Codex history can replay a tool call without its original reasoning", () => {
+  const { entries } = buildTraceProcess(pilotReplay())
+  assert.deepEqual(
+    entries.map((entry) =>
+      entry.kind === "tool" ? entry.toolName : entry.content
+    ),
+    ["inspect", [reasoning], "read", "done"]
+  )
+  assert.deepEqual(
+    entries[0].sources.map((s) => s.spanId),
+    ["m1", "m2"]
+  )
+  assert.deepEqual(
+    entries[1].sources.map((s) => s.spanId),
+    ["m1"]
+  )
+  assert.deepEqual(entries[2].result, result.content)
+  assert.deepEqual(
+    entries[2].sources.map((s) => [s.spanId, s.messageIndex]),
+    [
+      ["m1", 0],
+      ["m2", 1],
+      ["m2", 2],
+    ]
+  )
+})
+
+test("asking the same question in a later Codex turn keeps both requests", () => {
+  const replayedCall = { role: "assistant", parts: [readCall] }
+  const { entries } = buildTraceProcess([
+    ...pilotReplay(),
+    pilotModel(
+      "m3",
+      [user, replayedCall, result, done, user],
+      [{ role: "assistant", content: "again" }],
+      7
+    ),
+  ])
+  const requests = entries.filter((entry) => entry.role === "user")
+  assert.deepEqual(
+    requests.map((entry) => entry.content),
+    ["inspect", "inspect"]
+  )
+  assert.deepEqual(
+    requests.map((entry) => entry.sources.map((s) => s.messageIndex)),
+    [[0, 0, 0], [4]]
+  )
+  assert.equal(requests[1].spanId, "m3")
+})
+
+test("omitting reasoning requires an exact identified Codex tool call", () => {
+  const anonymous = { ...readCall, id: undefined }
+  const blank = { ...readCall, id: " " }
+  const other = pilotReplay()
+  for (const step of other) step.attributes["aivision.agent.product"] = "other"
+  for (const spans of [
+    pilotReplay([{ ...readCall, id: "call-2" }]),
+    pilotReplay([{ ...readCall, name: "write" }]),
+    pilotReplay([{ ...readCall, arguments: { path: "b" } }]),
+    pilotReplay([anonymous], [reasoning, anonymous]),
+    pilotReplay([blank], [reasoning, blank]),
+    pilotReplay([readCall], [{ type: "text", content: "Checking." }, readCall]),
+    other,
+  ]) {
+    const { entries } = buildTraceProcess(spans)
+    assert.equal(entries.filter((entry) => entry.role === "user").length, 2)
+  }
+})
+
 test("cumulative histories and incremental outputs form one ordered process with precise source references", () => {
   const spans = [
     model("m1", [{ role: "system", content: "rules" }, user], [call]),

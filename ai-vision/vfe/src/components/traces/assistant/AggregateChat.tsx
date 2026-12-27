@@ -6,6 +6,7 @@ import { AggregateComposer } from "./AggregateComposer"
 import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import { AssistantPlot } from "./AssistantPlot"
+import { CostComparisonChart } from "./CostComparisonChart"
 import { ExecutionLink } from "./ExecutionLink"
 
 import { appendTurn, type AggregateThread } from "./useAggregateSession"
@@ -136,7 +137,11 @@ export function AggregateChat({
                 >
                   {reply.text}
                 </p>
-                {reply.chart && <AssistantPlot {...reply.chart} />}
+                {reply.comparison ? (
+                  <CostComparisonChart {...reply.comparison} />
+                ) : (
+                  reply.chart && <AssistantPlot {...reply.chart} />
+                )}
                 {turnReceipt && (
                   <div className="min-h-7">
                     <ExecutionLink receipt={turnReceipt} />

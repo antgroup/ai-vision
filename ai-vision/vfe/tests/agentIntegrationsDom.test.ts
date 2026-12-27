@@ -117,12 +117,14 @@ function renderPage(
     )
     assert.ok(fullPath, `Module exists: ${filename}`)
     if (cache.has(fullPath)) return cache.get(fullPath)!
-    const output = ts.transpileModule(readFileSync(fullPath, "utf8"), {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.ReactJSX,
-      },
-    }).outputText.replaceAll("import.meta.env.DEV", "false")
+    const output = ts
+      .transpileModule(readFileSync(fullPath, "utf8"), {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+      })
+      .outputText.replaceAll("import.meta.env", "({})")
     const exports: Record<string, unknown> = {}
     cache.set(fullPath, exports)
     new Function("require", "exports", output)((name: string) => {

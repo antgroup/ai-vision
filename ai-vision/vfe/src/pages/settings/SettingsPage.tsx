@@ -1,5 +1,11 @@
 import { writeClipboardText } from "@/lib/clipboard"
-import { useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
@@ -124,6 +130,13 @@ function isSuccess<T>(response: unknown): response is { code: 0; data: T } {
   )
 }
 
+type PendingSpaceNameSave = {
+  name: string
+  promise: Promise<boolean>
+}
+
+const pendingSpaceNameSaves = new Map<string, PendingSpaceNameSave>()
+
 // ── Page ──
 
 export default function SettingsPage() {
@@ -141,7 +154,7 @@ export default function SettingsPage() {
     )
   }
 
-  return <SpaceSettingsPage />
+  return <SpaceSettingsPage key={currentSpace?.id ?? ""} />
 }
 
 function ArchiveSpaceCard({
@@ -330,26 +343,57 @@ function SpaceSettingsPage() {
     2: t("spaceSettings.roles.developer"),
     3: t("spaceSettings.roles.member"),
   }
-  const { currentSpace, refreshSpaces, loading: spaceLoading } = useSpace()
+  const { currentSpace, updateSpaceName, loading: spaceLoading } = useSpace()
   const { user, loading: userLoading } = useUser()
   const queryClient = useQueryClient()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const spaceId = currentSpace?.id ?? ""
+  const [pendingNameSave] = useState(() => pendingSpaceNameSaves.get(spaceId))
   const [copyState, setCopyState] = useState<string | null>(null)
   const [revealModal, setRevealModal] = useState<RevealModalState | null>(null)
   const revealOpener = useRef<HTMLButtonElement | null>(null)
+  const pendingTabRef = useRef<string | null>(null)
+  const tabListRef = useRef<HTMLDivElement | null>(null)
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const previousActiveTabRef = useRef<string | null>(null)
+  const focusSyncFrameRef = useRef<number | null>(null)
 
   // inline edit state for space name
-  const [editingName, setEditingName] = useState(false)
-  const [nameValue, setNameValue] = useState("")
+  const [editingName, setEditingName] = useState(Boolean(pendingNameSave))
+  const [nameValue, setNameValue] = useState(pendingNameSave?.name ?? "")
   const [nameConfirmOpen, setNameConfirmOpen] = useState(false)
-  const [nameSaving, setNameSaving] = useState(false)
+  const [nameSaving, setNameSaving] = useState(Boolean(pendingNameSave))
+
+  const resetInfoTabState = useCallback(() => {
+    setNameConfirmOpen(false)
+    setRevealModal(null)
+    revealOpener.current = null
+    setEditingName(false)
+    setNameValue("")
+  }, [])
+
+  useEffect(() => {
+    if (!pendingNameSave) return
+    let active = true
+    void pendingNameSave.promise.then((succeeded) => {
+      if (!active) return
+      setNameSaving(false)
+      if (succeeded) {
+        setEditingName(false)
+        setNameValue("")
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [pendingNameSave])
 
   const settingsQuery = useQuery({
     queryKey: ["settings", spaceId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await api.get<{ code: number; data: SpaceSettings }>(
-        `/spaces/${spaceId}/settings`
+        `/spaces/${spaceId}/settings`,
+        { signal }
       )
       if (!isSuccess<SpaceSettings>(response) || !response.data) {
         throw new Error(t("error.pageLoadFailed"))
@@ -362,6 +406,74 @@ function SpaceSettingsPage() {
   const settings = isSuccess<SpaceSettings>(settingsQuery.data)
     ? settingsQuery.data.data
     : null
+  const isBusinessSpace = settings?.type === 2
+  const requestedTab = searchParams.get("tab")
+  const activeTab =
+    isBusinessSpace && (requestedTab === "members" || requestedTab === "logs")
+      ? requestedTab
+      : "info"
+
+  useEffect(() => {
+    pendingTabRef.current = null
+  }, [searchParams])
+
+  useLayoutEffect(() => {
+    if (!settings) return
+    const previousTab = previousActiveTabRef.current
+    previousActiveTabRef.current = activeTab
+    if (focusSyncFrameRef.current !== null) {
+      cancelAnimationFrame(focusSyncFrameRef.current)
+      focusSyncFrameRef.current = null
+    }
+    if (previousTab === null || previousTab === activeTab) return
+    const activeTrigger = tabRefs.current[activeTab]
+    if (!activeTrigger) return
+    const focused = document.activeElement
+    const externalFocus =
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      focused !== activeTrigger &&
+      focused.isConnected &&
+      !tabListRef.current?.contains(focused) &&
+      !focused.closest('[role="dialog"], [role="alertdialog"]')
+        ? focused
+        : null
+    const focusActiveTrigger = (attempt: number) => {
+      focusSyncFrameRef.current = null
+      activeTrigger.focus({ preventScroll: true })
+      if (document.activeElement === activeTrigger) {
+        if (externalFocus?.isConnected) {
+          externalFocus.focus({ preventScroll: true })
+        }
+        return
+      }
+      if (attempt < 60) {
+        focusSyncFrameRef.current = requestAnimationFrame(() =>
+          focusActiveTrigger(attempt + 1)
+        )
+      }
+    }
+    focusActiveTrigger(0)
+  }, [activeTab, settings])
+
+  useEffect(
+    () => () => {
+      if (focusSyncFrameRef.current !== null) {
+        cancelAnimationFrame(focusSyncFrameRef.current)
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    if (!isBusinessSpace) return
+    const handlePopState = () => {
+      const nextTab = new URLSearchParams(window.location.search).get("tab")
+      if (nextTab === "members" || nextTab === "logs") resetInfoTabState()
+    }
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [isBusinessSpace, resetInfoTabState])
 
   const { data: spaceMembersData } = useQuery({
     queryKey: ["space-members", spaceId],
@@ -475,6 +587,7 @@ function SpaceSettingsPage() {
   )
 
   const handleStartEditName = () => {
+    if (nameSaving) return
     setNameValue(settings?.name || "")
     setEditingName(true)
   }
@@ -485,7 +598,8 @@ function SpaceSettingsPage() {
   }
 
   const handleSaveName = () => {
-    if (nameConfirmOpen) return
+    if (nameConfirmOpen || nameSaving || pendingSpaceNameSaves.has(spaceId))
+      return
     const trimmed = nameValue.trim()
     if (!trimmed) {
       toast.error(t("spaceSettings.page.emptyName"))
@@ -503,27 +617,52 @@ function SpaceSettingsPage() {
   }
 
   const executeNameSave = async () => {
+    if (nameSaving || pendingSpaceNameSaves.has(spaceId)) return
+    const targetSpaceId = spaceId
     const trimmed = nameValue.trim()
-    setNameSaving(true)
     setNameConfirmOpen(false)
-    try {
-      const res = await api.patch<{ code: number; message?: string }>(
-        `/spaces/${spaceId}/settings`,
-        { name: trimmed }
-      )
-      if (res.code === 0) {
-        toast.success(t("spaceSettings.page.nameUpdated"))
-        setEditingName(false)
-        queryClient.invalidateQueries({ queryKey: ["settings", spaceId] })
-        refreshSpaces()
-      } else {
+    setNameSaving(true)
+    const savePromise = (async () => {
+      try {
+        const res = await api.patch<{ code: number; message?: string }>(
+          `/spaces/${targetSpaceId}/settings`,
+          { name: trimmed }
+        )
+        if (res.code === 0) {
+          toast.success(t("spaceSettings.page.nameUpdated"))
+          updateSpaceName(targetSpaceId, trimmed)
+          queryClient.setQueryData<unknown>(
+            ["settings", targetSpaceId],
+            (current: unknown) =>
+              isSuccess<SpaceSettings>(current)
+                ? { ...current, data: { ...current.data, name: trimmed } }
+                : current
+          )
+          queryClient.invalidateQueries({
+            queryKey: ["settings", targetSpaceId],
+          })
+          return true
+        }
         toast.error(res.message || t("spaceSettings.page.updateFailed"))
+        return false
+      } catch (err) {
+        const msg = extractServerMessage(err)
+        toast.error(msg || t("spaceSettings.page.networkError"))
+        return false
       }
-    } catch (err) {
-      const msg = extractServerMessage(err)
-      toast.error(msg || t("spaceSettings.page.networkError"))
-    } finally {
-      setNameSaving(false)
+    })()
+    pendingSpaceNameSaves.set(targetSpaceId, {
+      name: trimmed,
+      promise: savePromise,
+    })
+    const succeeded = await savePromise
+    if (pendingSpaceNameSaves.get(targetSpaceId)?.promise === savePromise) {
+      pendingSpaceNameSaves.delete(targetSpaceId)
+    }
+    setNameSaving(false)
+    if (succeeded) {
+      setEditingName(false)
+      setNameValue("")
     }
   }
 
@@ -567,12 +706,14 @@ function SpaceSettingsPage() {
     )
   }
 
-  const isBusinessSpace = settings.type === 2
-  const requestedTab = searchParams.get("tab")
-  const defaultTab =
-    isBusinessSpace && (requestedTab === "members" || requestedTab === "logs")
-      ? requestedTab
-      : "info"
+  const handleTabChange = (value: string) => {
+    if (value === activeTab || pendingTabRef.current === value) return
+    if (value !== "info") resetInfoTabState()
+    pendingTabRef.current = value
+    const next = new URLSearchParams(searchParams)
+    next.set("tab", value)
+    setSearchParams(next)
+  }
 
   const userInfoCard = (
     <Card>
@@ -617,8 +758,7 @@ function SpaceSettingsPage() {
     </Card>
   )
 
-  const historicalImportCard =
-    settings &&
+  const historicalImportCard = settings &&
     canManageTelemetryImport({
       role: myRole,
       permissions: settings.permissions,
@@ -926,18 +1066,33 @@ function SpaceSettingsPage() {
       <div className="flex flex-col gap-6 p-6">
         <h1 className="text-xl font-medium">{t("spaceSettings.page.title")}</h1>
 
-        <Tabs defaultValue={defaultTab}>
-          <TabsList variant="line">
-            <TabsTrigger value="info">
+        <Tabs value={activeTab} onValueChange={handleTabChange}>
+          <TabsList ref={tabListRef} variant="line">
+            <TabsTrigger
+              ref={(node) => {
+                tabRefs.current.info = node
+              }}
+              value="info"
+            >
               {t("spaceSettings.page.basic")}
             </TabsTrigger>
             {isBusinessSpace && (
-              <TabsTrigger value="members">
+              <TabsTrigger
+                ref={(node) => {
+                  tabRefs.current.members = node
+                }}
+                value="members"
+              >
                 {t("spaceSettings.page.members")}
               </TabsTrigger>
             )}
             {isBusinessSpace && (
-              <TabsTrigger value="logs">
+              <TabsTrigger
+                ref={(node) => {
+                  tabRefs.current.logs = node
+                }}
+                value="logs"
+              >
                 {t("spaceSettings.page.logs")}
               </TabsTrigger>
             )}

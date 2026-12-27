@@ -139,6 +139,7 @@ class NativeWorkflowTests(unittest.TestCase):
             "apps/core/data/models-dev-api.zip",
             "apps/core/data/models-dev-LICENSE",
             "apps/core/data/models-dev-NOTICE.txt",
+            "apps/core/services/agent-platform-support.json",
         ):
             with self.subTest(relative=relative):
                 digest = builder.digest(backend / relative)

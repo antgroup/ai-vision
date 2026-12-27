@@ -250,6 +250,21 @@ function signature(message: Message, hermesRelay: boolean): string {
   })
 }
 
+// Pilot records reasoning alongside a Codex call, then replays only the calls
+// in the next model input. Keep the output intact for display and source links.
+function codexReplaySignature(message: Message): string | undefined {
+  if (
+    message.role !== "assistant" ||
+    !message.calls.length ||
+    !message.calls.every((call) => call.id?.trim()) ||
+    !Array.isArray(message.content) ||
+    !message.content.length ||
+    !message.content.every((part) => record(part) && part.type === "reasoning")
+  )
+    return undefined
+  return signature({ ...message, content: undefined }, false)
+}
+
 function declaredTool(span: OTelSpan): boolean {
   const kind = resolveReportedInputKind(span.attributes ?? {})
   return kind === "TOOL" || kind === "MCP"
@@ -295,6 +310,7 @@ function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
 interface Observed {
   message: Message
   signature: string
+  codexReplaySignature?: string
   entries: TraceProcessEntry[]
 }
 
@@ -576,13 +592,11 @@ export function buildTraceProcess(
         })
       }
     }
+    const codex = isCodexProducer(span.attributes, span.resource)
     const conversation = indexed.filter(({ message, index }) => {
       if (toolDefinition(message)) return false
       if (field !== "input" || message.role !== "user") return true
-      const content = requestContent(
-        message.content,
-        isCodexProducer(span.attributes, span.resource)
-      )
+      const content = requestContent(message.content, codex)
       if (content === null && message.content !== null) {
         context.push({ role: message.role, content: message.content, source: sourceFor(index) })
         return false
@@ -598,8 +612,13 @@ export function buildTraceProcess(
     const signatures = incoming.map((message) =>
       signature(message, hermesRelay)
     )
+    const isCodexReplay = (observed: Observed, index: number) =>
+      codex &&
+      field === "input" &&
+      observed.codexReplaySignature === signatures[index]
     const sameEvent = (observed: Observed, index: number) =>
       (observed.signature === signatures[index] ||
+        isCodexReplay(observed, index) ||
         (hermesBranch &&
           signature(observed.message, true) ===
             signature(incoming[index], true))) &&
@@ -659,7 +678,11 @@ export function buildTraceProcess(
               if (entry.kind === "tool") callMessageIds.set(entry, message.id)
             })
         }
-        prior.entries.forEach((entry) => addSource(entry, source))
+        // Only the tool call has a source in a replay that omits reasoning.
+        const callsOnly = isCodexReplay(prior, index)
+        prior.entries.forEach((entry) => {
+          if (!callsOnly || entry.kind === "tool") addSource(entry, source)
+        })
         // Payload overlap does not erase a later explicit protocol failure.
         // Keep the same result content and attach the new source for inspection.
         if (message.role === "tool")
@@ -680,6 +703,10 @@ export function buildTraceProcess(
       const observed: Observed = {
         message,
         signature: signatures[index],
+        codexReplaySignature:
+          codex && field === "output"
+            ? codexReplaySignature(message)
+            : undefined,
         entries: [],
       }
       stream.history.push(observed)

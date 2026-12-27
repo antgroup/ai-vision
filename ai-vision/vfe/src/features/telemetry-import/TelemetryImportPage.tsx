@@ -15,8 +15,10 @@ import {
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link, useSearchParams } from "react-router-dom"
+import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
 import { SpaceGuard } from "@/components/error/SpaceAgentGuard"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -64,6 +66,7 @@ import type {
   ImportJobDetail,
   ImportJobSummary,
   ImportReadiness,
+  ResolveImportTarget,
 } from "./types"
 
 export function TelemetryImportPage() {
@@ -148,7 +151,7 @@ function ImportWorkspace({
   spaceName: string
 }) {
   const { t } = useTranslation()
-  const { agents, disabledAgents } = useAgent()
+  const { agents, disabledAgents, agentTypes } = useAgent()
   const [search, setSearch] = useSearchParams()
   const job = search.get("job")
   const tab = search.get("view") === "history" ? "history" : "new"
@@ -191,11 +194,33 @@ function ImportWorkspace({
       heading.current.scrollIntoView({ block: "nearest" })
     }
   }, [job, confirming])
-  const agentName = (uuid: string) =>
-    info?.eligible_agents?.find((a) => a.uuid === uuid)?.name ||
-    agents.find((a) => a.uuid === uuid)?.name ||
-    agents.find((a) => a.uuid === uuid)?.display_name ||
-    uuid
+  const inventory = [...agents, ...(disabledAgents ?? [])]
+  const resolveTarget: ResolveImportTarget = (uuid, fallbackProduct) => {
+    const active = agents.find((a) => a.uuid === uuid)
+    const disabled = disabledAgents?.find((a) => a.uuid === uuid)
+    const matched = active ?? disabled
+    const eligible = matched
+      ? undefined
+      : info?.eligible_agents?.find((a) => a.uuid === uuid)
+    const displayName =
+      matched && "display_name" in matched ? matched.display_name?.trim() : ""
+    const jobProduct = fallbackProduct?.trim()
+    const inventoryProduct = matched?.agent_product?.trim()
+    return {
+      name:
+        matched?.custom_name?.trim() ||
+        matched?.name?.trim() ||
+        displayName ||
+        eligible?.custom_name?.trim() ||
+        eligible?.name?.trim() ||
+        (jobProduct ? resolveAgentDisplayName(jobProduct, agentTypes) : "") ||
+        (inventoryProduct
+          ? resolveAgentDisplayName(inventoryProduct, agentTypes)
+          : "") ||
+        uuid,
+      disabled: !active && !!disabled,
+    }
+  }
   const onDraftCreated = (draft: ImportJobDetail, replacedJobUuid?: string) => {
     if (replacedJobUuid && replacedJobUuid !== draft.uuid) {
       void queryClient.invalidateQueries({
@@ -328,7 +353,7 @@ function ImportWorkspace({
             spaceId={spaceId}
             jobUuid={job}
             readiness={info}
-            agentName={agentName}
+            resolveTarget={resolveTarget}
             initialError={created?.id === job ? created.error : undefined}
             onEditScope={confirming ? () => navigate("new") : undefined}
             renderResults={(data) => (
@@ -339,9 +364,8 @@ function ImportWorkspace({
                   info?.eligible_agents?.find(
                     (a) => a.uuid === data.target_agent_uuid
                   )?.agent_product ??
-                  [...agents, ...(disabledAgents ?? [])].find(
-                    (a) => a.uuid === data.target_agent_uuid
-                  )?.agent_product
+                  inventory.find((a) => a.uuid === data.target_agent_uuid)
+                    ?.agent_product
                 }
               />
             )}
@@ -391,7 +415,7 @@ function ImportWorkspace({
                   setCreated(undefined)
                   navigate("history", id)
                 }}
-                agentName={agentName}
+                resolveTarget={resolveTarget}
               />
             </TabsContent>
           </Tabs>
@@ -630,13 +654,13 @@ function JobList({
   page,
   setPage,
   open,
-  agentName,
+  resolveTarget,
 }: {
   spaceId: string
   page: number
   setPage: (n: number) => void
   open: (id: string) => void
-  agentName: (id: string) => string
+  resolveTarget: ResolveImportTarget
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -678,10 +702,6 @@ function JobList({
     }).format(new Date(value))
   const project = (j: ImportJobSummary) =>
     j.source_project_name || j.source_project_id
-  const target = (j: ImportJobSummary) => {
-    const name = agentName(j.target_agent_uuid)
-    return name === j.target_agent_uuid ? j.target_agent_product || name : name
-  }
   const number = new Intl.NumberFormat(i18n.language)
   const count = (n?: number) => (n === undefined ? "—" : number.format(n))
   const unknownLabel = t("telemetryImport.results.unknown")
@@ -738,6 +758,10 @@ function JobList({
           <TableBody>
             {jobs.data.items.map((j) => {
               const progress = importJobProgress(j)
+              const target = resolveTarget(
+                j.target_agent_uuid,
+                j.target_agent_product
+              )
               return (
                 <TableRow
                   key={j.uuid}
@@ -761,15 +785,25 @@ function JobList({
                         className="hidden size-6 shrink-0 sm:block"
                         alt=""
                       />
-                      <span className="grid min-w-0 gap-1">
+                      <span className="grid min-w-0 grid-cols-1 gap-1">
                         <span
                           className="truncate font-medium"
                           title={project(j)}
                         >
                           {project(j)}
                         </span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {target(j)}
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          <span className="truncate" title={target.name}>
+                            {target.name}
+                          </span>
+                          {target.disabled && (
+                            <Badge
+                              variant="outline"
+                              className="shrink-0 text-muted-foreground"
+                            >
+                              {t("telemetryImport.target.disabled")}
+                            </Badge>
+                          )}
                         </span>
                         <span className="text-xs whitespace-normal text-muted-foreground lg:hidden">
                           <span className="block">{date(j.window_from)}</span>

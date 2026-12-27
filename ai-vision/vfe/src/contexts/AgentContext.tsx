@@ -63,13 +63,15 @@ export interface AgentType {
   sort_order?: number
 }
 
+type DisabledAgents = NonNullable<V2SpaceAgentsResponse["disabled_agents"]>
+
 type AgentContextState = {
   agents: Agent[]
   agentTypes: AgentType[]
   currentAgent: Agent | null
   loading: boolean
   error: string | null
-  disabledAgents: { uuid: string; agent_product: string }[]
+  disabledAgents: DisabledAgents
   switchAgent: (agent: Agent | null) => void
   refreshAgents: (options?: AgentRefreshOptions) => Promise<Agent[] | undefined>
 }
@@ -200,9 +202,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   const [initialized, setInitialized] = useState(false)
   const [errorKey, setError] = useState<string | null>(null)
   const error = errorKey ? t(errorKey) : null
-  const [disabledAgents, setDisabledAgents] = useState<
-    { uuid: string; agent_product: string }[]
-  >([])
+  const [disabledAgents, setDisabledAgents] = useState<DisabledAgents>([])
   const lastSyncedAgent = useRef<string | null>(null)
   const pendingAgentSelection = useRef<string | null | undefined>(undefined)
   const spaceSwitchRef = useRef(false)

@@ -12,9 +12,15 @@ export interface ReusableDatasource {
 export interface EligibleAgent {
   uuid: string
   name: string
+  custom_name?: string | null
   agent_product: string
   status: number
 }
+
+export type ResolveImportTarget = (
+  uuid: string,
+  fallbackProduct?: string
+) => { name: string; disabled: boolean }
 
 export interface MemoryHeadroom {
   limit_bytes: number | null

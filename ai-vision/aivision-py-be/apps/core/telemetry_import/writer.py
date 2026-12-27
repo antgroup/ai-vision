@@ -59,17 +59,18 @@ class CollectorWriter:
         self.jitter = jitter
         self.next_write = 0.0
 
-    def write(self, job, agent, payload, *, before_send, wait_for_retry):
+    def write(self, job, agent, payload, *, before_send, wait_for_retry, wait=None):
         upstream = _upstream_endpoint()
         if not upstream:
             raise CollectorConfigurationError("collector_endpoint_missing")
         rate = settings.AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS
         if not math.isfinite(rate) or rate <= 0:
             raise CollectorConfigurationError("collector_write_rate_invalid")
+        pace_wait = self.sleep if wait is None else wait
         for attempt in range(MAX_BACKOFF_RETRIES + 1):
             delay = self.next_write - self.clock()
             if delay > 0:
-                self.sleep(delay)
+                pace_wait(delay)
             try:
                 token, _ = build_ingest_token(
                     space_uuid=job.space.uuid,
