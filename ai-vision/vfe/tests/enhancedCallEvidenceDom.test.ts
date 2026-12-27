@@ -1132,6 +1132,56 @@ test("the parent gives explicit span errors precedence over successful output wi
   }
 })
 
+test("ordinary tool results use the reported Pilot outcome without inferring success from text", async () => {
+  const ui = await fixture()
+  const success = {
+    "tool.result.status": "success",
+    "pilot.tool.outcome": "ok",
+  }
+  const text = JSON.stringify([{ type: "text", content: "receipt" }])
+  const dispatched =
+    "Created At: 2026-12-14T12:00:01+08:00\n" +
+    "Tool is running as a background task with task id: group/task-1"
+  try {
+    for (const [attrs, output, code, expected] of [
+      [success, text, "UNSET", "ok"],
+      [{ "pilot.tool.outcome": "ok" }, "plain output", "UNSET", "ok"],
+      [{ "pilot.tool.outcome": "error" }, text, "UNSET", "error"],
+      [success, text, "ERROR", "error"],
+      [success, { isError: true }, "UNSET", "error"],
+      [{ ...success, "code.tool.exit_code": "1" }, text, "UNSET", "error"],
+      [{}, "completed successfully", "UNSET", "unknown"],
+      [{ "tool.result.status": "success" }, dispatched, "UNSET", "unknown"],
+    ] as const) {
+      const span: Span = {
+        trace_id: "trace",
+        span_id: "shell",
+        name: "execute_tool shell",
+        status: { code },
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": "shell",
+          "gen_ai.tool.call.result": output,
+          ...attrs,
+        },
+      }
+      const before = structuredClone(span)
+      await ui.render(span)
+      const result = enhancement(ui.doc).querySelector(
+        "[data-content-result-outcome]"
+      )!
+      assert.equal(
+        result.getAttribute("data-content-result-outcome"),
+        expected,
+        JSON.stringify(span)
+      )
+      assert.deepEqual(span, before)
+    }
+  } finally {
+    await ui.close()
+  }
+})
+
 test("recognized native cards use explicit OK fallback while generic output-only outcomes remain unknown", async () => {
   const ui = await fixture()
   try {
