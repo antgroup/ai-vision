@@ -10,7 +10,7 @@ import math
 from collections import defaultdict
 
 from .content import CONTENT_PARAMS, native_trace_content_types, parse_content_filter
-from .native_projection import canonical_trace, io_preview
+from .native_projection import canonical_trace, io_preview, user_id_text
 from .semantics.observations import io_attribute, timestamp_ns
 from .semantics.usage import (
     aggregate_usage,
@@ -373,7 +373,7 @@ class NativeTraceWindow:
                               observation["attributes"].get("ant.username"))
                 if value not in (None, "")
             ), None)
-            row["userId"] = trace["userId"] if has_sdk_identity else legacy_user_id
+            row["userId"] = user_id_text(trace["userId"] if has_sdk_identity else legacy_user_id)
             if include_previews:
                 row["ioPreview"] = io_preview(trace)
             self.observation_values.append(values_by_field)

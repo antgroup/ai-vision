@@ -25,10 +25,12 @@ does not promise that every physical column is publicly queryable.
   only when the corresponding explicit trace value is absent; explicit empty,
   false, zero and null IO remain intact. This does not change collector resource
   identity, root selection or observation IO. Native detail `semantics.userId`
-  and `semantics.tags` use these trace updates. The detail response carries
-  string user IDs verbatim and encodes numeric and boolean IDs as text.
-  Structured IDs produce null. Tag labels accept strings and string arrays,
-  including their JSON encoding. Outlines retain bounded
+  and `semantics.tags` use these trace updates. Native Trace details, lists,
+  and canonical Sessions preserve string user IDs verbatim and encode numeric
+  and boolean IDs as JSON text. Structured IDs produce null. Filters and facets
+  use the same text, so `42` and `"42"` match the same user. Raw attributes and
+  collector scope retain their original values. Tag labels accept strings and
+  string arrays, including their JSON encoding. Outlines retain bounded
   reported user and tag values. Deriving or removing Skill tags from tool
   arguments and results requires a full detail or preview with those bodies.
 - Native `environment` is a trace-level field resolved only from the selected
@@ -102,9 +104,9 @@ does not promise that every physical column is publicly queryable.
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Trace and Session full I/O responses also leave a source null when its
   corresponding value is null. Stored summaries use projection semantics
-  `native-trace-summary-v32-reported-cost-aliases`; older projection
-  contexts are invalidated and rebuilt. The public Langfuse v1 facade and
-  observation IO remain unchanged.
+  `native-trace-summary-v33-user-id-text`. This invalidates prepared searches
+  that could have excluded a matching user ID. The public Langfuse v1 facade
+  and observation IO remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
   observation/resource fields project the first non-null value, preferring the canonical root then
   stable observation order. Positive filters match any observation per
@@ -332,9 +334,8 @@ evidence, an inspection limit (mask -1), a Trace crossing the time window or
 a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
-redaction; root evidence and primary-agent IO advance the projection context
-to `native-trace-summary-v32-reported-cost-aliases`, so managed
-maintenance rebuilds older summaries before reuse.
+redaction. Managed maintenance rebuilds older summaries before reuse under
+projection context `native-trace-summary-v33-user-id-text`.
 
 Prepared list pages and facets share an identity bound to media visibility.
 Background workers reuse valid, scoped summaries and inspect complete

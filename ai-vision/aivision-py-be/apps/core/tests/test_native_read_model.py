@@ -425,6 +425,27 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(payload['row']['coverage'], NativeTraceWindow([{'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}], project_id='space').rows[0]['coverage'])
         self.assertEqual(payload['source_revision'], 3)
 
+    def test_sdk_user_ids_follow_detail_text_rules_in_raw_and_projected_traces(self):
+        for value, expected in (
+            (9007199254740993, '9007199254740993'), (0, '0'), (False, 'false'),
+            (1.5, '1.5'), ({'unexpected': 1}, None), (['unexpected'], None),
+        ):
+            with self.subTest(value=value):
+                snapshot = self.snapshot()
+                root = snapshot['spans'][0]
+                root['resource_attributes']['ant.username'] = 'collector-subject'
+                root['attributes']['user.id'] = value
+                detail = {'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}
+                raw = NativeTraceWindow([detail], project_id='space')
+                payload = build_projection(snapshot, space_id='space', prices=[])
+                self.assertEqual(payload['user_id'], 'collector-subject')
+                self.assertEqual(payload['username'], expected)
+                self.assertEqual(payload['row']['attributes.user.id'], value)
+                for window in (raw, NativeTraceWindow.from_summary_rows([payload['row']])):
+                    self.assertEqual(window.list({'fields': ['userId']})['data'], [{'userId': expected}])
+                    facets = [] if expected is None else [{'value': expected, 'count': 1}]
+                    self.assertEqual(window.facets({})['username'], facets)
+
     def test_model_operation_usage_is_filterable_in_raw_and_projected_traces(self):
         for operation, kind, has_usage, expected in (
             ('chat', None, True, 150),
@@ -586,7 +607,7 @@ class ReadModelTests(SimpleTestCase):
                 for field, expected in expected_cost.items():
                     self.assertEqual(result["data"][0]["usage"]["cost"][field], expected)
 
-                # Maintenance batch requests the new v32 context, not v31.
+                # Maintenance batches must request the current projection context.
                 batch_client = Mock()
                 batch_client.get.return_value = {"supported": True, "data": []}
                 project_batch(batch_client, space_id="space", prices=[], limit=7)
@@ -608,6 +629,7 @@ class ReadModelTests(SimpleTestCase):
             b'{"prices":[],"semantics":"native-trace-summary-v29-pilot-semantics"}',
             b'{"prices":[],"semantics":"native-trace-summary-v30-responses-custom-tool-call"}',
             b'{"prices":[],"semantics":"native-trace-summary-v31-responses-tool-call-output"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v32-reported-cost-aliases"}',
         ):
             with self.subTest(context=context):
                 self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import io
 import re
 import tempfile
@@ -40,7 +39,7 @@ from apps.core.trace_query.semantics.observations import (
     span_resource,
     trace_output_state,
 )
-from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
+from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview, user_id_text
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
     BaseTraceQuery,
@@ -60,15 +59,6 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
-
-
-def _detail_user_id(value):
-    if isinstance(value, str):
-        return value
-    if isinstance(value, (bool, int)) or isinstance(value, float) and math.isfinite(value):
-        # Encode numbers before the browser parses JSON and rounds large IDs.
-        return json.dumps(value)
-    return None
 
 
 def _epoch_millis(value: Any) -> Any:
@@ -1565,7 +1555,7 @@ class SignozTraceProvider:
             # A complete outline proves span membership, but omits output and
             # error.type. Its status text alone cannot establish cancellation.
             result["semantics"]["outputState"] = "unknown" if is_outline else trace_output_state(canonical["output"], root)
-            result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
+            result["semantics"]["userId"] = user_id_text(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
             from apps.core.trace_query.semantics.usage import observation_cost_coverages

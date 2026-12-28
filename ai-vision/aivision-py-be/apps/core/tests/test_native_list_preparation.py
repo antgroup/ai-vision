@@ -448,6 +448,14 @@ class PreparedWorkerTests(SimpleTestCase):
         self.assertIsNotNone(function, 'background canonical preparation is missing')
         return function(self.snapshot, self.job, prices=[])
 
+    def test_prepared_username_filter_matches_boolean_id_as_shown_in_trace_detail(self):
+        self.job.update(compact_nonmatch=True, query_spec={'username': 'false'})
+        self.detail['spans'][0]['attributes']['user.id'] = False
+        item = self.build()
+        self.assertTrue(item['matches'])
+        self.assertEqual(item['row']['userId'], 'false')
+        self.assertEqual(item['facets']['username'], ['false'])
+
     def test_compact_file_miss_avoids_summary_but_honors_recorded_attribute_precedence(self):
         self.job.update(compact_nonmatch=True, allow_sensitive_media=True, query_spec={'content_types': 'pdf'})
         span = self.detail['spans'][0]
