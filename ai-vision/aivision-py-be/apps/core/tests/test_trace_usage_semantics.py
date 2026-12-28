@@ -22,6 +22,7 @@ class TraceUsageSemanticsTests(unittest.TestCase):
                 self.assertEqual(usage["unknownReason"], "usage_missing")
                 self.assertEqual(usage["raw"], attrs)
 
+    
     def test_native_missing_is_field_specific_and_reported_zero_stays_known(self):
         usage = normalize_usage({
             "gen_ai.usage.input_tokens": 0,
@@ -696,6 +697,91 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         self.assertEqual(result["cost"]["total"], "3.5")
         self.assertEqual(result["cost"]["input"], "1.5")
         self.assertEqual(result["cost"]["details"]["cache_read_input_tokens"], "0.5")
+
+    def test_reported_cost_includes_cached_and_reasoning_aliases_in_breakdown(self):
+        cases = (
+            ("input_cache_read", "0.012", "0.03", "0.042"),
+            ("cached_tokens", "0.012", "0.03", "0.042"),
+            ("input_cached_tokens", "0.012", "0.03", "0.042"),
+            ("output_reasoning", "0.01", "0.032", "0.042"),
+            ("reasoning_tokens", "0.01", "0.032", "0.042"),
+            ("output_reasoning_tokens", "0.01", "0.032", "0.042"),
+        )
+        for alias, expected_input, expected_output, expected_total in cases:
+            with self.subTest(alias=alias):
+                cost = normalize_usage(
+                    {
+                        "langfuse.observation.cost_details": {
+                            "input": "0.01",
+                            "output": "0.03",
+                            alias: "0.002",
+                        }
+                    }
+                )["cost"]
+                self.assertEqual(cost["input"], expected_input)
+                self.assertEqual(cost["output"], expected_output)
+                self.assertEqual(cost["total"], expected_total)
+                self.assertEqual(cost["source"], "reported")
+                self.assertEqual(cost["details"][alias], "0.002")
+
+    def test_reported_cost_breakdown_handles_zeros_precision_and_alias_precedence(self):
+        # Distinct cache buckets still add together with exact decimal precision.
+        combined = normalize_usage(
+            {
+                "langfuse.observation.cost_details": {
+                    "input": "0.000100000001",
+                    "output": "0.0002",
+                    "cached_tokens": "0.000000000002",
+                    "cache_write_input_tokens": "0.000000000003",
+                    "output_reasoning_tokens": "0.000000000004",
+                }
+            }
+        )["cost"]
+        self.assertEqual(combined["input"], "0.000100000006")
+        self.assertEqual(combined["output"], "0.000200000004")
+        self.assertEqual(combined["total"], "0.00030000001")
+
+        # Coexisting aliases for the same bucket do not double-count, and
+        # explicit reported total takes precedence.
+        coexisting = normalize_usage(
+            {
+                "langfuse.observation.cost_details": {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0.002",
+                    "cached_tokens": "0.002",
+                    "input_cached_tokens": "0.005",
+                    "output_reasoning": "0.003",
+                    "output_reasoning_tokens": "0.003",
+                    "total": "0.045",
+                }
+            }
+        )["cost"]
+        self.assertEqual(coexisting["input"], "0.012")
+        self.assertEqual(coexisting["output"], "0.033")
+        self.assertEqual(coexisting["total"], "0.045")
+        self.assertEqual(coexisting["details"]["cached_tokens"], "0.002")
+        self.assertEqual(coexisting["details"]["input_cached_tokens"], "0.005")
+        self.assertEqual(coexisting["details"]["output_reasoning_tokens"], "0.003")
+
+        # Explicit zero takes precedence over later aliases, and invalid earlier
+        # values fall through to valid later aliases.
+        zero_and_fallback = normalize_usage(
+            {
+                "langfuse.observation.cost_details": {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0",
+                    "cached_tokens": "0.002",
+                    "output_reasoning": "invalid",
+                    "output_reasoning_tokens": "0.002",
+                }
+            }
+        )["cost"]
+        self.assertEqual(zero_and_fallback["input"], "0.01")
+        self.assertEqual(zero_and_fallback["output"], "0.032")
+        self.assertEqual(zero_and_fallback["details"]["input_cache_read"], "0")
+        self.assertEqual(zero_and_fallback["details"]["output_reasoning_tokens"], "0.002")
 
     def test_standard_reported_cost_parts_derive_total_without_price_lookup(self):
         result = normalize_usage(

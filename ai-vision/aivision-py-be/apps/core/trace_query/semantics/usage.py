@@ -393,30 +393,25 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             if value is not None and key != "total":
                 standard_costs[key] = value
         result[key] = _text(value)
+    def _first_alias_cost(field):
+        return next(
+            (
+                amount
+                for key in ALIASES[field]
+                if (amount := _decimal(raw.get(key))) is not None
+            ),
+            Decimal(0),
+        )
+
     if _decimal(raw.get("input")) is not None:
         result["input"] = _text(
             _decimal(raw["input"])
-            + sum(
-                (
-                    _decimal(raw.get(key)) or Decimal(0)
-                    for key in (
-                        "input_cache_read",
-                        "input_cache_creation",
-                        "cache_read_input_tokens",
-                        "cache_creation_input_tokens",
-                        "cache_write_input_tokens",
-                    )
-                ),
-                Decimal(0),
-            )
+            + _first_alias_cost("cacheReadInput")
+            + _first_alias_cost("cacheWriteInput")
         )
     if _decimal(raw.get("output")) is not None:
         result["output"] = _text(
-            _decimal(raw["output"])
-            + (
-                _decimal(raw.get("output_reasoning", raw.get("reasoning_tokens")))
-                or Decimal(0)
-            )
+            _decimal(raw["output"]) + _first_alias_cost("reasoning")
         )
     if result["total"] is not None:
         result["source"] = "reported"
