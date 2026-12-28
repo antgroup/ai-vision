@@ -370,16 +370,36 @@ test("linked tool steps use the reported outcome for plain text", () => {
   const ok = { "pilot.tool.outcome": "ok" }
   const success = { role: "tool", status: "success", content: output }
   const failure = { isError: true }
+  const failedMessage = {
+    type: "tool",
+    data: { status: "error", content: output },
+  }
+  const failedContent = { ...success, content: failure }
+  const partial = {
+    type: "tool",
+    status: "error",
+    data: { content: { status: "completed" } },
+  }
   for (const name of ["mcp__docs__lookup", "shell"]) {
     const request = {
       role: "assistant",
       tool_calls: [{ id: "call-1", function: { name } }],
     }
-    for (const [attrs, expected] of [
+    for (const [attrs, expected, projected = output] of [
       [ok, "ok"],
       [{ ...ok, "gen_ai.tool.call.error": "No such file" }, "error"],
       [{ ...ok, "code.tool.exit_code": "1" }, "error"],
-      [{ ...ok, "gen_ai.tool.call.result": failure }, "error"],
+      [{ ...ok, "gen_ai.tool.call.result": failure }, "error", failure],
+      [{ ...ok, "gen_ai.tool.call.result": failedMessage }, "error"],
+      [{ ...ok, "gen_ai.tool.call.result": failedContent }, "error", failure],
+      [
+        {
+          "pilot.tool.outcome": "cancelled",
+          "gen_ai.tool.call.result": partial,
+        },
+        "error",
+        partial.data.content,
+      ],
       [{ "gen_ai.tool.call.error": "No such file" }, "error"],
       [{ "code.tool.exit_code": "1" }, "error"],
       [{ "pilot.tool.outcome": "error" }, "error"],
@@ -399,11 +419,57 @@ test("linked tool steps use the reported outcome for plain text", () => {
       const steps = process.entries.filter((entry) => entry.kind === "tool")
       assert.equal(steps.length, 1)
       assert.equal(steps[0].linkedToolSpanId, "actual")
-      const raw = tool.attributes?.["gen_ai.tool.call.result"]
-      assert.deepEqual(steps[0].result, raw === failure ? failure : output)
+      assert.deepEqual(steps[0].result, projected)
       assert.equal(steps[0].outcome, expected, JSON.stringify({ name, attrs }))
     }
   }
+})
+
+test("a linked tool's outer error survives a partial result in both views", () => {
+  const name = "mcp__docs__lookup"
+  const request = {
+    role: "assistant",
+    tool_calls: [{ id: "call-1", function: { name } }],
+  }
+  const output = JSON.stringify({
+    type: "tool",
+    status: "error",
+    error: "timeout",
+    data: { content: "partial" },
+  })
+  const tool = span("actual", {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": name,
+    "gen_ai.tool.call.id": "call-1",
+    "gen_ai.tool.call.result": output,
+    "pilot.tool.outcome": "ok",
+  })
+  tool.status = { code: "UNSET", message: "" }
+  const process = buildTraceProcess([model("m1", [user], [request]), tool])
+  const step = process.entries.find((entry) => entry.kind === "tool")
+  assert.equal(step?.linkedToolSpanId, "actual")
+  assert.equal(step.result, "partial")
+  assert.equal(tool.attributes?.["gen_ai.tool.call.result"], output)
+  const original = spanIO(tool.attributes ?? {}, "output")?.value
+  assert.equal(resolveToolSpanOutcome(tool, original), "error")
+  assert.equal(step.outcome, "error")
+})
+
+test("a null tool result still allows errors but cannot confirm success", () => {
+  const tool = span("tool", {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": "mcp__docs__lookup",
+    "pilot.tool.outcome": "ok",
+    "gen_ai.tool.call.result": null,
+  })
+  tool.status = { code: "UNSET", message: "" }
+  assert.equal(buildTraceProcess([tool]).entries[0].outcome, "unknown")
+  const failed = {
+    ...tool,
+    attributes: { ...tool.attributes, "gen_ai.tool.call.error": "timeout" },
+  }
+  assert.equal(resolveToolSpanOutcome(failed, null), "error")
+  assert.equal(buildTraceProcess([failed]).entries[0].outcome, "error")
 })
 
 test("plain-text steps follow the call card's OK fallback for MCP tools", () => {

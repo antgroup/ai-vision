@@ -306,12 +306,14 @@ function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
   if (span && error(span)) return "error"
   const protocol = raw ? resolveToolOutcome(raw) : "unknown"
   if (protocol === "error") return "error"
-  if (span && result !== undefined && result !== null) {
+  if (span) {
     const attrs = span.attributes ?? {}
     const reported = resolveToolSpanOutcome(span, result)
     if (reported === "error") return "error"
     // As in the call card, a generic OK span alone cannot prove completion.
     if (
+      result !== undefined &&
+      result !== null &&
       reported === "ok" &&
       (attrs["pilot.tool.outcome"] === "ok" || resolveMcpSpanInfo(attrs))
     )
@@ -974,10 +976,11 @@ export function buildTraceProcess(
         field: "input",
         attributeKey: input.attributeKey,
       })
-    const rawResult =
+    const toolMessage =
       output && record(output.value) && messageRole(output.value) === "tool"
-        ? body(output.value)
+        ? output.value
         : undefined
+    const rawResult = toolMessage && body(toolMessage)
     const result =
       rawResult && Object.hasOwn(rawResult, "content")
         ? rawResult.content
@@ -989,7 +992,11 @@ export function buildTraceProcess(
         field: "output",
         attributeKey: output.attributeKey,
       })
-    const reported = outcome(result, rawResult, span)
+    // The outer message can report an error even when its body has partial content.
+    const reported =
+      toolMessage !== rawResult && resolveToolOutcome(toolMessage) === "error"
+        ? "error"
+        : outcome(result, rawResult, span)
     if (reported === "error" || entry.outcome !== "error")
       entry.outcome = reported
   }
