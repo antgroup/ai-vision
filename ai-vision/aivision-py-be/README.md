@@ -1,5 +1,7 @@
 # AI Vision Django Backend
 
+`GET /api/v1/pilot-support` serves the latest validated LoongSuite Pilot client matrix, the last synced cache, or the bundled snapshot (`updated_at: null`) on an offline first start. With `AIVISION_PILOT_CATALOG_REFRESH_ENABLED` enabled, `serve_with_projector` refreshes the matrix from the upstream `main` branch at startup and every six hours. A download that returns fewer than half of the known clients is rejected, so a partial upstream file never replaces the last good matrix. Run `python manage.py sync_pilot_catalog --support-only` to refresh manually, and `python manage.py sync_pilot_catalog --write-snapshot` to regenerate the bundled snapshot from the validated matrix instead of editing it by hand. The published release catalog still controls installation; a release that declares `platforms: []` removes the client from that platform.
+
 Django REST API 后端，提供邮箱账号、空间管理、Agent 接入、SigNoz 与 Langfuse 查询和诊断代理。
 
 ## 本地运行

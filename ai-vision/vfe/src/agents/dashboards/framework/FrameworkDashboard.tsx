@@ -544,7 +544,10 @@ export function FrameworkDashboard({
   const eventOptions = [
     { label: t("dashboard.allEvents"), value: "all" },
     ...Array.from(
-      new Set(rows.map((row) => kindOfEvent(String(row.event))).filter(Boolean))
+      new Set([
+        ...rows.map((row) => kindOfEvent(String(row.event))).filter(Boolean),
+        ...(eventType === "all" ? [] : [eventType]),
+      ])
     )
       .sort()
       .map((kind) => ({

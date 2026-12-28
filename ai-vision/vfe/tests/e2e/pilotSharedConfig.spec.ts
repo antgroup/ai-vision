@@ -328,19 +328,21 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   })
   await expect(guide.getByText("second.json")).toBeVisible()
   await expect(summary).toContainText(
-    "Codex will stay connected and continue collecting"
+    "Codex will stay connected and stop collecting input and output content."
   )
-  await expect(summary).not.toContainText("Dashboard reporting")
-  await expect(http).toBeChecked()
-  await expect(capture).toBeChecked()
+  await expect(summary).toContainText(text("pilotMerge.reportOff"))
+  await expect(http).not.toBeChecked()
+  await expect(capture).not.toBeChecked()
   await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
   await expect(preview).toBeVisible()
-  expect(JSON.parse(await preview.innerText())).toEqual(result)
-  expect(result.http.headers).toEqual({
+  const reimported = JSON.parse(await preview.innerText())
+  expect(reimported.http.enabled).toBe(false)
+  expect(reimported.agents.codex.captureMessageContent).toBe(false)
+  expect(reimported.otlpTrace.captureMessageContent).toBe(false)
+  expect(reimported.otlpTrace.headers).toEqual({
     ...existing.otlpTrace.headers,
     "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${codexUuid}:${spaceKey}`).toString("base64")}`,
   })
-  expect(result.otlpTrace.headers).toEqual(result.http.headers)
   const copy = guide.getByRole("button", {
     name: text("pilotOnboarding.copyConfig"),
   })
@@ -348,9 +350,10 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   await expect(guide).toContainText(text("common.copied"))
   expect(
     JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
-  ).toEqual(result)
+  ).toEqual(reimported)
   const oldBinding = `Basic ${Buffer.from(`${kimiUuid}:previous`).toString("base64")}`
   const previous = structuredClone(result)
+  previous.http = { enabled: true, headers: result.http.headers }
   previous.http.headers["X-AIVision-Pilot-codex"] = oldBinding
   previous.otlpTrace.headers["X-AIVision-Pilot-codex"] = oldBinding
   const selectPrevious = () =>
@@ -380,7 +383,12 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   await expect(summary).toContainText(
     "New data from Codex will go to this AI Vision project"
   )
-  expect(JSON.parse(await preview.innerText())).toEqual(result)
+  const switched = JSON.parse(await preview.innerText())
+  expect(switched.http.enabled).toBe(false)
+  expect(switched.agents.codex.captureMessageContent).toBe(false)
+  expect(switched.otlpTrace.headers["X-AIVision-Pilot-codex"]).toBe(
+    `Basic ${Buffer.from(`${codexUuid}:${spaceKey}`).toString("base64")}`
+  )
   await guide.locator('input[type="file"]').setInputFiles({
     name: "route-only.json",
     mimeType: "application/json",
@@ -402,7 +410,10 @@ test("a shared Pilot configuration keeps other applications when one app is remo
   expect(routed).toEqual(JSON.parse(await preview.innerText()))
   expect(routed.agents.opencode.captureMessageContent).toBe(false)
   expect(routed.agents.codex.captureMessageContent).toBe(true)
-  expect(routed.http.headers).toEqual(result.http.headers)
+  expect(routed.http.headers).toEqual(routed.otlpTrace.headers)
+  expect(routed.http.headers["X-AIVision-Pilot-codex"]).toBe(
+    `Basic ${Buffer.from(`${codexUuid}:${spaceKey}`).toString("base64")}`
+  )
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: text("agentAccess.fleetTab") }).click()
   await expect(fleetCard("Codex")).toContainText(text("agentAccess.pending"))

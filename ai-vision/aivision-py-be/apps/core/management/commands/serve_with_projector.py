@@ -61,6 +61,7 @@ class Command(BaseCommand):
         wake_path = None
         pilot_sync = None
         pilot_deadline = 0.0
+        next_support_sync = 0.0
         pilot_timezone = ZoneInfo(settings.TIME_ZONE)
         next_pilot_sync = next_pilot_refresh(datetime.now(pilot_timezone)).timestamp()
         shutdown_signal = None
@@ -163,6 +164,17 @@ class Command(BaseCommand):
                         self.stderr.write(
                             "Pilot Agent catalog refresh could not start."
                         )
+                if (
+                    settings.AIVISION_PILOT_CATALOG_REFRESH_ENABLED
+                    and pilot_sync is None
+                    and now >= next_support_sync
+                ):
+                    next_support_sync = now + 6 * 3600
+                    try:
+                        pilot_sync = subprocess.Popen([*manage, "sync_pilot_catalog", "--support-only"])
+                        pilot_deadline = now + PILOT_SYNC_TIMEOUT_SECONDS
+                    except OSError:
+                        self.stderr.write("Pilot platform support refresh could not start.")
                 if wake_path is not None:
                     if importer is not None and (status := importer.poll()) is not None:
                         importer = None

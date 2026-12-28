@@ -116,7 +116,10 @@ def launch(argv):
         time.sleep(0.01)
     return child
 supervisor.subprocess.Popen = launch
-supervisor.SHUTDOWN_TIMEOUT_SECONDS = 0.3
+# Only shorten shutdown for fixtures that force the supervisor to kill a child.
+# Graceful exits are still bounded by the parent test's communicate timeout.
+if "stubborn" in (api_mode, projector_mode):
+    supervisor.SHUTDOWN_TIMEOUT_SECONDS = 0.3
 supervisor.CATALOG_BOOTSTRAP_TIMEOUT_SECONDS = 0.4
 try:
     supervisor.Command().handle(address='127.0.0.1:8123')

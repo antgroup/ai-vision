@@ -70,13 +70,12 @@ def discovery(server):
     )
 
 
+def text_blocks(*parts):
+    return json.dumps([{"type": "text", "content": part} for part in parts])
+
+
 def result_blocks(message):
-    return json.dumps(
-        [
-            {"type": "text", "content": "Wall time: 0.12 seconds\nOutput:"},
-            {"type": "text", "content": message},
-        ]
-    )
+    return text_blocks("Wall time: 0.12 seconds\nOutput:", message)
 
 
 class PilotDeliveryTests(TestCase):
@@ -992,6 +991,75 @@ class PilotSemanticsTests(SimpleTestCase):
             self.assertEqual(fields["gen_ai.usage.cache_read.input_tokens"], expected_cache)
             self.assertEqual(fields["cached_token_count"], expected_cache)
 
+    def test_failed_codex_script_survives_a_successful_retry(self):
+        # A successful retry can print the same error as the failed script.
+        printed_error = "Script error:\nError: sample"
+        completed = text_blocks(
+            "Script completed\nWall time 0.1 seconds\nOutput:\n", printed_error
+        )
+        for name, timing, output in (
+            ("exec", "0.1 seconds", [printed_error]),
+            ("exec", "0.2 seconds", ["partial output", "Script error:\nError: stop"]),
+            ("exec", "0.1 seconds", ["Exit code: 0"]),
+            ("exec", "0.1 seconds", ["Exit code: 7"]),
+            (
+                "wait",
+                "0.105 seconds (code-mode 0.106 seconds; overhead -0.001 seconds)",
+                ["Script error:\nError: late"],
+            ),
+        ):
+            with self.subTest(name=name, output=output):
+                header = f"Script failed\nWall time {timing}\nOutput:\n"
+                result = text_blocks(header, *output)
+                records = [
+                    tool(name, result, **{"gen_ai.tool.call.id": "first"}),
+                    tool(name, completed, **{"gen_ai.tool.call.id": "retry"}),
+                ]
+                first, retry = self.normalize(records, product="Codex")
+                self.assertEqual(first["status"]["code"], 0)
+                self.assertEqual(first["attributes"]["gen_ai.tool.call.result"], result)
+                events = _tool_call_attributes(
+                    [
+                        {
+                            **record,
+                            "event.name": "tool.result",
+                            "event.id": record["gen_ai.tool.call.id"],
+                            "time_unix_nano": str(index * 10_000_000),
+                            "tool.result.status": "success",
+                        }
+                        for index, record in enumerate(records, 1)
+                    ]
+                )
+                for fields in (first["attributes"], events["first"]):
+                    self.assertEqual(fields.get("pilot.tool.outcome"), "error")
+                    self.assertEqual(fields.get("error.type"), "tool.error")
+                    self.assertNotIn("code.tool.exit_code", fields)
+                self.assertEqual(events["retry"].get("pilot.tool.outcome"), "ok")
+                self.assertNotEqual(
+                    retry["attributes"].get("pilot.tool.outcome"), "error"
+                )
+                self.assertNotIn("error.type", retry["attributes"])
+
+    def test_codex_script_failure_is_only_evidence_in_the_status_header(self):
+        header = "Script failed\nWall time 0.1 seconds\nOutput:\n"
+        completed = header.replace("failed", "completed")
+        terminated = header.replace("failed", "terminated")
+        failure = text_blocks(header, "Script error:\nError: sample")
+        records = [
+            tool("exec", text_blocks(completed, header)),
+            tool("exec", text_blocks("Script failed", "not a header")),
+            tool("exec", text_blocks(header + "extra", "not a header")),
+            tool("read_file", failure),
+            tool("wait", text_blocks(terminated, "stopped")),
+            tool("exec", failure, **{"tool.result.status": "cancelled"}),
+            tool("wait", failure, **{"tool.result.status": "blocked"}),
+        ]
+        spans = self.normalize(records, product="Codex")
+        self.assertEqual(
+            [span["attributes"].get("pilot.tool.outcome") for span in spans],
+            [None, None, None, None, None, "cancelled", "blocked"],
+        )
+
     def test_background_dispatch_does_not_confirm_completion(self):
         message = (
             "Created At: 2026-12-14T12:00:01+08:00\n"
@@ -1023,6 +1091,68 @@ class PilotSemanticsTests(SimpleTestCase):
             span = self.normalize([tool("run", text)])[0]
             self.assertEqual(span["status"]["code"], 0)
             self.assertNotIn("pilot.tool.outcome", span["attributes"])
+
+    def test_script_stdout_is_not_a_transport_exit_code(self):
+        header = "Script completed\nWall time 0.1 seconds\nOutput:\n"
+        for line, status, expected in (
+            ("Exit code: 1", "success", "ok"),
+            ("Exit code: 0", None, None),
+            ("Exit code: 1", "failed", "error"),
+        ):
+            with self.subTest(line=line, status=status):
+                blocks = [
+                    {"type": "text", "content": header},
+                    {"type": "text", "content": line},
+                ]
+                record = tool("exec", json.dumps(blocks))
+                if status:
+                    record["tool.result.status"] = status
+                fields = self.normalize([record], product="Codex")[0]["attributes"]
+                self.assertEqual(fields.get("pilot.tool.outcome"), expected)
+                self.assertNotIn("code.tool.exit_code", fields)
+
+    def test_script_examples_in_mcp_output_do_not_fail_the_call(self):
+        failed = text_blocks(
+            "Script failed\nWall time 0.1 seconds\nOutput:\n",
+            "Script error:\nError: sample",
+        )
+        completed = text_blocks(
+            "Script completed\nWall time 0.1 seconds\nOutput:\n",
+            '{"exit_code":7,"output":"example"}',
+        )
+        for name, example in (("exec", failed), ("wait", failed), ("exec", completed)):
+            for result in (
+                result_blocks(example),
+                "Wall time: 0.1 seconds\nOutput:\n" + example,
+            ):
+                record = tool(
+                    name,
+                    result,
+                    **{
+                        "mcp.server_id": "docs",
+                        "gen_ai.tool.call.id": "example",
+                        "tool.result.status": "success",
+                    },
+                )
+                span = self.normalize([record], product="Codex")[0]
+                entry = {
+                    **record,
+                    "event.name": "tool.result",
+                    "event.id": "example",
+                    "time_unix_nano": "1250000000",
+                }
+                events = _tool_call_attributes([entry])
+                self.assertEqual(span["attributes"]["gen_ai.tool.call.result"], result)
+                for source, fields in (
+                    ("otlp", span["attributes"]),
+                    ("http", events["example"]),
+                ):
+                    with self.subTest(tool=name, source=source, result=result):
+                        self.assertEqual(fields.get("pilot.tool.outcome"), "ok")
+                        self.assertNotIn("error.type", fields)
+                        self.assertNotIn("code.tool.exit_code", fields)
+                with self.subTest(tool=name, source="mcp", result=result):
+                    self.assertEqual(_mcp_call(span, "Codex")["status"], "ok")
 
     def test_wrapped_failure_and_cancelled_attempts(self):
         error = '{"error":"controlled"}'

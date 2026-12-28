@@ -74,7 +74,7 @@ Start here from the target GitHub Release if the installed version has an older 
 
 **With an agent**, copy the page's prompt to an agent running on the deployment host, or give it the target tag and this section. Ask it to inspect the installation, follow the matching path and report the manifest, component, CLI and Trace checks individually. Credentials stay on the host.
 
-**Personal All-in-One** supports a separate trial with a new instance name, volume and unused ports. The existing volume is bound to its release. Retaining its data across versions requires a separately validated migration and restore procedure. See the [Personal Edition guide](../deploy/all-in-one/README.md). For standalone Compose, source and private builds, use their original lifecycle and confirm compatibility with the maintainer.
+**Personal All-in-One** uses a separate installer. For v0.7.1 or v0.8.0 with embedded seekdb, see the [v0.8.1 in-place upgrade and recovery procedure](../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance). Check release qualification before upgrading. Ordinary installs keep volumes bound to their release. For a separate trial use a new name, volume and ports. For standalone Compose, source and private builds, use their original lifecycle and confirm compatibility with the maintainer.
 
 ### Kubernetes node runtime access
 

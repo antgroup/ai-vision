@@ -199,7 +199,7 @@ def build_readiness_payload(space=None, user=None):
                 ]
             )
             .order_by("name", "pk")
-            .values("uuid", "name", "agent_product", "status")
+            .values("uuid", "name", "custom_name", "agent_product", "status")
         )
     return payload
 

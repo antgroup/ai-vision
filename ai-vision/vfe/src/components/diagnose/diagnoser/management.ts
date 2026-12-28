@@ -1,3 +1,5 @@
+import type { Diagnoser } from "../types"
+
 export const managementStatuses = ["上线", "调试中", "下线"] as const
 export type ManagementStatus = (typeof managementStatuses)[number]
 
@@ -45,6 +47,17 @@ export function categoryPath(spec: Record<string, unknown>): string[] {
 }
 export function pathStartsWith(path: string[], prefix: string[]) {
   return prefix.every((part, index) => part === path[index])
+}
+
+export function matchesDiagnoserName(
+  { name, originalName }: Pick<Diagnoser, "name" | "originalName">,
+  search: string
+) {
+  const keyword = search.trim().toLowerCase()
+  if (!keyword) return true
+  return [name, originalName].some((value) =>
+    value?.toLowerCase().includes(keyword)
+  )
 }
 
 export function changedSpecFields(

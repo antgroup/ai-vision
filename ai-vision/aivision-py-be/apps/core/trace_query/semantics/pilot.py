@@ -6,7 +6,13 @@ from dataclasses import dataclass
 
 from apps.core.services.pilot_evidence import correlate_tools
 
-from .tool_outcome import shell_header_outcome, tool_span_outcome
+from .tool_outcome import (
+    codex_script_failed,
+    has_script_header,
+    script_result_blocks,
+    shell_header_outcome,
+    tool_span_outcome,
+)
 
 
 @dataclass(frozen=True)
@@ -150,7 +156,12 @@ def _transport_exit(fields):
         return None
     if len(blocks) == 2 and all(block.get("type") == "text" for block in blocks):
         match = re.fullmatch(r"Exit code: (-?\d{1,10})", str(blocks[1].get("content")))
-        return int(match[1]) if match else None
+        # Scripts can print an exit-code line before finishing or raising an error.
+        if match and not (
+            script_result_blocks(blocks) or codex_script_failed(fields, blocks)
+        ):
+            return int(match[1])
+        return None
     if len(blocks) == 1 and blocks[0].get("role") == "tool":
         parts = blocks[0].get("parts")
         if (
@@ -182,7 +193,9 @@ def _outcome(fields, status_code=0):
             r"Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):", message
         ):
             return "error"
-        fields = {**fields, "gen_ai.tool.call.result": message}
+        # Keep the outer result when the tool returns a script example.
+        if not has_script_header(message):
+            fields = {**fields, "gen_ai.tool.call.result": message}
     if (
         fields.get("error.type")
         or status in ("error", "failure", "failed")

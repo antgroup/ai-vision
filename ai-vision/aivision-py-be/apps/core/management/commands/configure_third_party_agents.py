@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.core.models import AgentTypeConfig
-from apps.core.services.pilot_catalog import catalog_state, catalog_with_release
+from apps.core.services.pilot_catalog import catalog_state, catalog_with_release, platform_support
 from apps.core.services.plugin_artifacts import latest_plugin, minimax_windows_cli_available, plugins_root, plugin_catalog
 from apps.core.management.commands.configure_signoz_datasource import _validate_endpoint
 
@@ -197,7 +197,11 @@ class Command(BaseCommand):
     @transaction.atomic
     def handle(self, *args, **options):
         endpoint = _validate_endpoint(options["endpoint"])
-        catalog = catalog_with_release(plugin_catalog(), catalog_state().get("definitions", {}))
+        catalog = catalog_with_release(
+            plugin_catalog(support_rows=platform_support()["rows"]),
+            catalog_state().get("definitions", {}),
+            apply_release_platforms=False,
+        )
         products = set(options.get("agent_product") or [])
         unknown_products = products.difference(plugin["product"] for plugin in catalog)
         if unknown_products:

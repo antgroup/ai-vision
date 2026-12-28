@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import os
 import socket
 import ssl
@@ -18,6 +19,7 @@ from apps.core.telemetry_import.contracts import (
     SourceConnectionError,
 )
 from apps.core.telemetry_import.outbound_guard import (
+    _READ_CHUNK_BYTES,
     GuardedSourceHttpClient,
     ResponseSizeLimitError,
     _default_ssl_context,
@@ -425,3 +427,72 @@ class GuardedSourceHttpClientTests(SimpleTestCase):
                 with self.assertRaises(SourceConnectionError) as ctx:
                     client.request("GET", bad_url, params={"limit": 1})
                 self.assertEqual(ctx.exception.code, SOURCE_ADDRESS_BLOCKED)
+
+    def test_on_progress_fires_per_chunk_for_plain_and_gzip_and_aborts_cleanly(
+        self,
+    ) -> None:
+        plain_body = b"a" * (_READ_CHUNK_BYTES * 3 + 123)
+        gzip_payload = os.urandom(_READ_CHUNK_BYTES * 3 + 123)
+        gzip_body = gzip.compress(gzip_payload)
+        self.assertGreater(len(gzip_body), _READ_CHUNK_BYTES * 2)
+
+        class MultiChunkHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def do_GET(self) -> None:
+                use_gzip = self.path == "/gzip"
+                body = gzip_body if use_gzip else plain_body
+                self.send_response(200)
+                if use_gzip:
+                    self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except BrokenPipeError:
+                    pass
+
+        server, thread = _start_test_server(MultiChunkHandler)
+        self.addCleanup(_stop_test_server, server, thread)
+        port = server.server_address[1]
+
+        for path, expected in (("/plain", plain_body), ("/gzip", gzip_payload)):
+            with self.subTest(path=path):
+                progress_calls = 0
+
+                def on_progress() -> None:
+                    nonlocal progress_calls
+                    progress_calls += 1
+
+                client = GuardedSourceHttpClient(
+                    allowed_hosts=["http://127.0.0.1"],
+                    on_progress=on_progress,
+                )
+                resp = client.request("GET", f"http://127.0.0.1:{port}{path}")
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.body, expected)
+                # At least response headers + multiple 64 KiB chunks.
+                self.assertGreaterEqual(progress_calls, 4)
+
+        class StopReading(Exception):
+            pass
+
+        abort_calls = 0
+
+        def abort_mid_stream() -> None:
+            nonlocal abort_calls
+            abort_calls += 1
+            if abort_calls == 2:
+                raise StopReading("lease lost")
+
+        client = GuardedSourceHttpClient(
+            allowed_hosts=["http://127.0.0.1"],
+            on_progress=abort_mid_stream,
+        )
+        with self.assertRaises(StopReading):
+            client.request("GET", f"http://127.0.0.1:{port}/plain")
+        self.assertEqual(abort_calls, 2)

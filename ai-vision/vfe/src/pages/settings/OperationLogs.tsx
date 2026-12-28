@@ -242,6 +242,13 @@ export default function OperationLogs() {
   }
 
   const getDetailLabel = (item: OperationLogItem) => {
+    if (item.action === "update_space" && item.detail && item.target_display) {
+      return t("spaceSettings.operationLogs.details.renameSpace", {
+        from: item.detail,
+        to: item.target_display,
+      })
+    }
+
     if (item.action === "change_role") {
       const [fromRole, toRole] = item.detail.split("->")
       if (fromRole && toRole) {
@@ -415,6 +422,10 @@ export default function OperationLogs() {
                 {items.map((item) => {
                   const style = getCategoryStyle(item.category)
                   const Icon = style.icon
+                  const nameWhitespace =
+                    item.action === "update_space"
+                      ? "whitespace-pre-wrap"
+                      : "whitespace-normal"
                   const avatarSrc = item.operator_avatar || ""
                   const initial = (item.operator_name || "U")
                     .slice(0, 1)
@@ -454,10 +465,16 @@ export default function OperationLogs() {
                           )}
                         </Badge>
                       </TableCell>
-                      <TableCell className="px-4 text-sm break-words">
-                        {getTargetLabel(item.target_display)}
+                      <TableCell
+                        className={`px-4 text-sm break-words ${nameWhitespace}`}
+                      >
+                        {item.action === "update_space"
+                          ? item.target_display || "-"
+                          : getTargetLabel(item.target_display)}
                       </TableCell>
-                      <TableCell className="px-4 text-sm break-words text-muted-foreground">
+                      <TableCell
+                        className={`px-4 text-sm break-words text-muted-foreground ${nameWhitespace}`}
+                      >
                         {getDetailLabel(item)}
                       </TableCell>
                     </TableRow>

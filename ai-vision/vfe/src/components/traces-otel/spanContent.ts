@@ -3,6 +3,10 @@ import {
   resolveReportedInputKind,
 } from "../traces/shared/traceUserInput.ts"
 import { traceRecordedTextPart } from "../traces/shared/traceCodeTextParts.ts"
+import {
+  isRecognizedErrorStatusCode,
+  normalizedStatusCode,
+} from "./spanStatus.ts"
 import type { OTelSpan } from "./types"
 
 export interface ContentMessage {
@@ -381,19 +385,19 @@ function completedFileRead(attrs: Record<string, unknown>, output: unknown) {
 
 /** A missing error is not evidence of success; preserve explicit failures. */
 export function resolveToolSpanOutcome(
-  span: Pick<OTelSpan, "attributes" | "status">,
+  span: Pick<OTelSpan, "attributes" | "status" | "status_code">,
   output: unknown,
   requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
-  const code = String(span.status?.code ?? "").toUpperCase()
   const reported = span.attributes?.["pilot.tool.outcome"]
   if (
-    ["2", "ERROR", "STATUS_CODE_ERROR"].includes(code) ||
+    isRecognizedErrorStatusCode(normalizedStatusCode(span)) ||
     span.attributes?.["langfuse.observation.level"] === "ERROR" ||
     reported === "error"
   )
     return "error"
   if (reported === "blocked" || reported === "cancelled") return "unknown"
+  if (span.attributes?.["gen_ai.tool.call.error"]) return "error"
   const reportedExit = span.attributes?.["code.tool.exit_code"]
   const exitCode =
     typeof reportedExit === "string" &&
@@ -409,6 +413,7 @@ export function resolveToolSpanOutcome(
   )
     return "error"
   if (reported === "ok") return "ok"
+  const code = String(span.status?.code ?? "").toUpperCase()
   return exitCode === 0 ||
     outcome === "ok" ||
     (!requireExitForSuccess &&

@@ -8,19 +8,24 @@ import { act, createElement, type ComponentType, type ReactNode } from "react"
 import { JSDOM } from "jsdom"
 import ts from "typescript"
 
+import type { V2SpaceAgentsResponse } from "../src/agents/lib/observabilityV2Api.ts"
+import type { AgentType } from "../src/contexts/AgentContext.tsx"
 import {
   dateTimeInputStep,
   localDateTime,
   presetWindowRange,
 } from "../src/features/telemetry-import/windowRange.ts"
 import { deriveMappedSessionId } from "../src/features/telemetry-import/sessionMapping.ts"
-import type {
-  ImportJobDetail,
-  ImportJobState,
-  ImportJobSummary,
-  JobList,
-  VerifiedTraces,
-} from "../src/features/telemetry-import/types"
+import {
+  nonSuccessDeliveryStates,
+  type EligibleAgent,
+  type ImportJobDetail,
+  type ImportJobState,
+  type ImportJobSummary,
+  type ImportReadiness,
+  type JobList,
+  type VerifiedTraces,
+} from "../src/features/telemetry-import/types.ts"
 
 const require = createRequire(import.meta.url)
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url))
@@ -150,6 +155,11 @@ async function fixture({
   traceStatus = "pending_verification",
   reportExpired = false,
   exportExpired = false,
+  disabledTarget,
+  activeAgentName,
+  activeAgentCustomName,
+  agentTypes = [],
+  eligibleAgents,
 }: {
   role?: number
   personal?: boolean
@@ -164,6 +174,11 @@ async function fixture({
   traceStatus?: VerifiedTraces["status"] | "expired" | "bounds_unavailable"
   reportExpired?: boolean
   exportExpired?: boolean
+  disabledTarget?: NonNullable<V2SpaceAgentsResponse["disabled_agents"]>[number]
+  activeAgentName?: string
+  activeAgentCustomName?: string | null
+  agentTypes?: AgentType[]
+  eligibleAgents?: EligibleAgent[]
 } = {}) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: `https://vision.example${path}`,
@@ -232,6 +247,7 @@ async function fixture({
     agent_product: "native",
     status: 1,
   }
+  const agents = disabledTarget ? [] : [agent]
   let preflight: Record<string, unknown> =
     state === "ready"
       ? {
@@ -301,7 +317,7 @@ async function fixture({
                 },
               ]
             : [],
-        eligible_agents: [agent],
+        eligible_agents: eligibleAgents ?? agents,
         memory_headroom: memory,
         job_limits: {
           max_window_days: 30,
@@ -496,7 +512,17 @@ async function fixture({
       }),
     },
     "@/contexts/SpaceContext": { useSpace: () => ({ currentSpace: space }) },
-    "@/contexts/AgentContext": { useAgent: () => ({ agents: [agent] }) },
+    "@/contexts/AgentContext": {
+      useAgent: () => ({
+        agents: agents.map((agent) => ({
+          ...agent,
+          name: activeAgentName ?? agent.name,
+          custom_name: activeAgentCustomName,
+        })),
+        disabledAgents: disabledTarget ? [disabledTarget] : [],
+        agentTypes,
+      }),
+    },
     "@/contexts/UserContext": {
       useUser: () => ({ user: null, loading: false }),
     },
@@ -753,11 +779,380 @@ test("admin mount has zero import and trace requests, then opens existing jobs w
 
 const jobRoute = `/settings/telemetry-import?spaceId=space-a&job=${jobId}`
 
+test("the active Agent's custom name stays visible in history and job detail with cached readiness", async (context) => {
+  const ui = await fixture({
+    state: "ready",
+    activeAgentCustomName: " Checkout Agent ",
+    eligibleAgents: [
+      {
+        uuid: seed.target_agent_uuid,
+        agent_product: seed.target_agent_product,
+        name: "Native Agent",
+        custom_name: "Previous Checkout Name",
+        status: 1,
+      },
+    ],
+  })
+  context.after(ui.close)
+  await ui.click("flow.history")
+  assert.match(
+    document.querySelector("tbody tr")?.textContent ?? "",
+    /Checkout Agent/
+  )
+
+  await ui.click("flow.new")
+  await ui.click("flow.checkEnv")
+  assert.equal(
+    ui.client.getQueryData<ImportReadiness>([
+      "telemetry-import-readiness",
+      "space-a",
+    ])?.eligible_agents?.[0]?.custom_name,
+    "Previous Checkout Name"
+  )
+  await ui.click("flow.history")
+  const row = document.querySelector("tbody tr")
+  assert.match(row?.textContent ?? "", /Checkout Agent/)
+  assert.doesNotMatch(
+    row?.textContent ?? "",
+    /Native Agent|Previous Checkout Name/
+  )
+  assert.equal(row?.querySelector('[data-variant="outline"]'), null)
+
+  await ui.openJob()
+  const heading = document.querySelector("header h2")
+  assert.match(heading?.textContent ?? "", /Checkout Agent/)
+  assert.doesNotMatch(
+    heading?.textContent ?? "",
+    /Native Agent|Previous Checkout Name/
+  )
+  assert.equal(heading?.querySelector('[data-variant="outline"]'), null)
+})
+
+for (const disabled of [false, true]) {
+  test(`fresh ${disabled ? "disabled" : "active"} Agent metadata takes precedence over cached readiness`, async (context) => {
+    const name = "Renamed Checkout Agent"
+    const ui = await fixture({
+      state: "ready",
+      activeAgentName: name,
+      activeAgentCustomName: null,
+      disabledTarget: disabled
+        ? {
+            uuid: seed.target_agent_uuid,
+            agent_product: seed.target_agent_product,
+            name,
+            custom_name: null,
+          }
+        : undefined,
+      eligibleAgents: [
+        {
+          uuid: seed.target_agent_uuid,
+          agent_product: seed.target_agent_product,
+          name: "Old Agent Name",
+          custom_name: "Old Custom Name",
+          status: 1,
+        },
+      ],
+    })
+    context.after(ui.close)
+    await ui.click("flow.checkEnv")
+    assert.equal(
+      ui.client.getQueryData<ImportReadiness>([
+        "telemetry-import-readiness",
+        "space-a",
+      ])?.eligible_agents?.[0]?.custom_name,
+      "Old Custom Name"
+    )
+
+    await ui.click("flow.history")
+    const row = document.querySelector("tbody tr")
+    await ui.openJob()
+    const heading = document.querySelector("header h2")
+    for (const section of [row, heading]) {
+      assert.ok(section)
+      assert.match(section.textContent, /Renamed Checkout Agent/)
+      assert.doesNotMatch(section.textContent, /Old Agent Name|Old Custom Name/)
+      assert.equal(
+        section.querySelector('[data-slot="badge"][data-variant="outline"]')
+          ?.textContent,
+        disabled ? "telemetryImport.target.disabled" : undefined
+      )
+    }
+  })
+}
+
+for (const { fields, expected } of [
+  {
+    fields: {
+      name: " Internal Checkout Agent ",
+      custom_name: " Archived Checkout Agent ",
+    },
+    expected: "Archived Checkout Agent",
+  },
+  {
+    fields: { name: " Internal Checkout Agent ", custom_name: " " },
+    expected: "Internal Checkout Agent",
+  },
+  { fields: {}, expected: seed.target_agent_product },
+]) {
+  test(`history and job detail show ${expected} for the disabled target Agent`, async (context) => {
+    const ui = await fixture({
+      state: "ready",
+      disabledTarget: {
+        uuid: seed.target_agent_uuid,
+        agent_product: "inventory-product",
+        ...fields,
+      },
+    })
+    context.after(ui.close)
+    await ui.click("flow.history")
+    const row = document.querySelector("tbody tr")
+    assert.ok(
+      [...row!.querySelectorAll("span")].some(
+        (span) => span.textContent === expected
+      )
+    )
+    assert.doesNotMatch(row?.textContent ?? "", /inventory-product|agent-a/)
+    assert.equal(
+      row?.querySelector('[data-slot="badge"][data-variant="outline"]')
+        ?.textContent,
+      "telemetryImport.target.disabled"
+    )
+
+    await ui.openJob()
+    const heading = document.querySelector("header h2")
+    assert.ok(
+      [...heading!.querySelectorAll("span")].some(
+        (span) => span.textContent === expected
+      )
+    )
+    assert.doesNotMatch(heading?.textContent ?? "", /inventory-product|agent-a/)
+    assert.equal(
+      heading?.querySelector('[data-slot="badge"][data-variant="outline"]')
+        ?.textContent,
+      "telemetryImport.target.disabled"
+    )
+  })
+}
+
+for (const { scenario, disabled, jobProduct, agentTypes, expected } of [
+  {
+    scenario: "legacy disabled",
+    disabled: true,
+    jobProduct: undefined,
+    agentTypes: [],
+    expected: "Claude Code",
+  },
+  {
+    scenario: "soft-deleted",
+    disabled: false,
+    jobProduct: " ANT_CLAUDE_CODE ",
+    agentTypes: [],
+    expected: "Claude Code",
+  },
+  {
+    scenario: "soft-deleted with a catalog entry",
+    disabled: false,
+    jobProduct: "catalog-product",
+    agentTypes: [
+      {
+        agent_name: "catalog-agent",
+        agent_product: "catalog-product",
+        display_name: "Catalog Agent",
+        category: "CLI",
+        description: "",
+        icon: null,
+        capabilities: null,
+      },
+    ],
+    expected: "Catalog Agent",
+  },
+]) {
+  test(`formats the product name for a ${scenario} target in history and detail`, async (context) => {
+    const uuid = "historical-target"
+    const ui = await fixture({
+      state: "ready",
+      disabledTarget: disabled
+        ? { uuid, agent_product: "ANT_CLAUDE_CODE" }
+        : undefined,
+      agentTypes,
+    })
+    context.after(ui.close)
+    ui.observed.detail = {
+      target_agent_uuid: uuid,
+      target_agent_product: jobProduct,
+    }
+
+    await ui.click("flow.history")
+    const row = document.querySelector("tbody tr")
+    await ui.openJob()
+    const heading = document.querySelector("header h2")
+    for (const section of [row, heading]) {
+      assert.ok(
+        [...(section?.querySelectorAll("span") ?? [])].some(
+          (span) => span.textContent === expected
+        )
+      )
+      assert.equal(
+        section?.querySelector('[data-slot="badge"][data-variant="outline"]')
+          ?.textContent,
+        disabled ? "telemetryImport.target.disabled" : undefined
+      )
+    }
+  })
+}
+
 function metricValue(within: ParentNode, key: string) {
   return [...within.querySelectorAll("dt")].find(
     (element) => element.textContent === `telemetryImport.${key}`
   )?.nextElementSibling?.textContent
 }
+
+function breakdownSection(kind: "delivery" | "completeness") {
+  return [...document.querySelectorAll("h3")]
+    .find(
+      (heading) =>
+        heading.textContent === `telemetryImport.results.${kind}Title`
+    )
+    ?.closest("section")
+}
+
+test("breakdowns keep core and non-zero outcomes visible and disclose only zero exceptions", async (context) => {
+  const ui = await fixture({ path: jobRoute, state: "paused" })
+  context.after(ui.close)
+  ui.observed.detail = {
+    delivery_breakdown: { verified: 1, source_failed: 2, pending_dispatch: 3 },
+    source_completeness_breakdown: { complete: 1, missing_parent: 2 },
+  }
+  await ui.flushUntil(() => !!ui.button("results.runtime"))
+  await ui.click("jobs.refresh")
+  await ui.click("results.runtime")
+
+  const completenessExceptions = [
+    "missing_parent",
+    "missing_parent_outside_window",
+    "possibly_truncated",
+    "trace_without_observations",
+    "bounded_unverified",
+  ]
+  const sections = [
+    {
+      kind: "delivery",
+      shown: {
+        verified: "1",
+        already_present: "0",
+        accepted_unverified: "0",
+        pending: "3",
+        source_failed: "2",
+      },
+      emphasized: "source_failed",
+      tone: "text-destructive",
+      exceptions: nonSuccessDeliveryStates,
+    },
+    {
+      kind: "completeness",
+      shown: { complete: "1", missing_parent: "2" },
+      emphasized: "missing_parent",
+      tone: "font-semibold",
+      exceptions: completenessExceptions,
+    },
+  ] as const
+  for (const { kind, shown, emphasized, tone, exceptions } of sections) {
+    const section = breakdownSection(kind)
+    assert.ok(section)
+    const metrics = section.querySelector(":scope > dl")!
+    const label = (state: string) => `telemetryImport.results.${kind}.${state}`
+    assert.deepEqual(
+      [...metrics.querySelectorAll("dt")].map((element) => element.textContent),
+      Object.keys(shown).map(label)
+    )
+    for (const [state, value] of Object.entries(shown)) {
+      const term = [...metrics.querySelectorAll("dt")].find(
+        (element) => element.textContent === label(state)
+      )
+      const count = term?.nextElementSibling
+      assert.equal(count?.textContent, value)
+      if (value === "0")
+        assert.ok(count?.classList.contains("text-muted-foreground"))
+      if (state === emphasized) {
+        assert.ok(term?.classList.contains("text-foreground"))
+        assert.ok(count?.classList.contains(tone))
+      }
+    }
+
+    const details = section.querySelector("details")
+    assert.ok(details)
+    assert.equal(details.open, false)
+    const summary = details.querySelector("summary")!
+    assert.equal(summary.textContent, "telemetryImport.results.zeroCount")
+    summary.click()
+    assert.equal(details.open, true)
+    assert.deepEqual(
+      [...details.querySelectorAll("dt")].map((element) => element.textContent),
+      exceptions.filter((state) => state !== emphasized).map(label)
+    )
+    for (const count of details.querySelectorAll("dd")) {
+      assert.equal(count.textContent, "0")
+      assert.ok(count.classList.contains("text-muted-foreground"))
+    }
+  }
+
+  ui.observed.detail = {
+    delivery_breakdown: Object.fromEntries(
+      nonSuccessDeliveryStates.map((state) => [state, 1])
+    ),
+    source_completeness_breakdown: Object.fromEntries(
+      completenessExceptions.map((state) => [state, 1])
+    ),
+  }
+  await ui.click("jobs.refresh")
+  const panel = document.querySelector(
+    '[role="tabpanel"][data-state="active"]'
+  )!
+  assert.equal(panel.querySelectorAll("details").length, 0)
+  assert.equal(
+    panel.querySelectorAll("dt").length,
+    5 + nonSuccessDeliveryStates.length + completenessExceptions.length
+  )
+})
+
+test("breakdowns surface unknown positive outcomes without duplicating pending delivery states", async (context) => {
+  const ui = await fixture({ path: jobRoute, state: "paused" })
+  context.after(ui.close)
+  ui.observed.detail = {
+    delivery_breakdown: {
+      pending: 1,
+      discovered: 2,
+      pending_dispatch: 3,
+      future_delivery: 4,
+      unused_delivery: 0,
+    },
+    source_completeness_breakdown: { discovered: 5 },
+  }
+  await ui.flushUntil(() => !!ui.button("results.runtime"))
+  await ui.click("jobs.refresh")
+  await ui.click("results.runtime")
+
+  const delivery = breakdownSection("delivery")!
+  const visible = delivery.querySelector(":scope > dl")!
+  assert.equal(metricValue(visible, "results.delivery.pending"), "6")
+  assert.equal(metricValue(visible, "results.delivery.future_delivery"), "4")
+  for (const key of ["discovered", "pending_dispatch", "unused_delivery"]) {
+    assert.equal(metricValue(delivery, `results.delivery.${key}`), undefined)
+  }
+  const completeness =
+    breakdownSection("completeness")!.querySelector(":scope > dl")!
+  assert.equal(
+    metricValue(completeness, "results.completeness.discovered"),
+    "5"
+  )
+  assert.ok(
+    ui.translations.some(
+      ([key, options]) =>
+        key === "telemetryImport.results.delivery.future_delivery" &&
+        options?.defaultValue === "future_delivery"
+    )
+  )
+})
 
 test("a circuit-breaker pause shows six failures in both summaries and preserves unknown history counts", async (context) => {
   const ui = await fixture({
@@ -1072,8 +1467,8 @@ test("running import enables the trace panel on verification, pages results and 
   assert.match(ui.text(), /results\.writeBackoffs/)
   assert.match(ui.text(), /results\.readbackBackoffs/)
   await ui.click("results.runtime")
-  assert.ok(document.querySelector('section[aria-labelledby$="-delivery"]'))
-  assert.ok(document.querySelector('section[aria-labelledby$="-source"]'))
+  assert.ok(breakdownSection("delivery"))
+  assert.ok(breakdownSection("completeness"))
   ui.observed.traceStatus = "verified_available"
   await ui.flush(4200)
   assert.equal(ui.observed.state, "running")
@@ -1396,6 +1791,75 @@ test("readiness refresh drops a tested source that disappeared and can reuse a n
   assert.equal(document.querySelector("#import-langfuse-host"), null)
   await ui.click("connect.test")
   assert.equal(ui.requests.at(-1)?.body?.source_datasource_id, 73)
+})
+
+test("the target selector prefers custom names and retains the pending suffix", async (context) => {
+  const ui = await fixture({
+    eligibleAgents: [
+      { uuid: "active", name: "Native", custom_name: " Checkout ", status: 1 },
+      { uuid: "pending", name: "Native", custom_name: " Sandbox ", status: 2 },
+      {
+        uuid: "null-name",
+        name: " Default name ",
+        custom_name: null,
+        status: 1,
+      },
+      {
+        uuid: "blank-name",
+        name: " Fallback name ",
+        custom_name: "  ",
+        status: 1,
+      },
+      { uuid: "product-only", name: "  ", status: 1 },
+    ].map((agent) => ({ ...agent, agent_product: "native" })),
+  })
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+
+  for (const label of [
+    "Checkout",
+    "Sandbox · telemetryImport.target.pending",
+    "Default name",
+    "Fallback name",
+    "native",
+  ]) {
+    await ui.select("import-agent", label)
+    assert.equal(document.getElementById("import-agent")?.textContent, label)
+  }
+})
+
+test("the target selector formats product labels when both names are blank", async (context) => {
+  const ui = await fixture({
+    eligibleAgents: ["ANT_CLAUDE_CODE", "catalog-product"].map((product) => ({
+      uuid: product,
+      name: " ",
+      custom_name: " ",
+      agent_product: product,
+      status: 1,
+    })),
+    agentTypes: [
+      {
+        agent_name: "catalog-agent",
+        agent_product: "catalog-product",
+        display_name: "Catalog Agent",
+        category: "CLI",
+        description: "",
+        icon: null,
+        capabilities: null,
+      },
+    ],
+  })
+  context.after(ui.close)
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+
+  for (const label of ["Claude Code", "Catalog Agent"]) {
+    await ui.select("import-agent", label)
+    assert.equal(document.getElementById("import-agent")?.textContent, label)
+  }
 })
 
 test("preset windows preserve local midnight within the UTC duration limit", () => {

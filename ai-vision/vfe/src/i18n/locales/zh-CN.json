@@ -888,6 +888,7 @@
       "viewBadCase": "查看异常案例",
       "configModel": "配置模型",
       "modelUnconfigured": "未配置模型",
+      "modelUnknown": "模型信息不可用",
       "core": {
         "materialHint": "材料充足时才会调用评判模型。缺少所需材料的轨迹会显示「已跳过」。",
         "prompt": "查看预置 Prompt",
@@ -950,7 +951,7 @@
           "invalid_input": "归因所需的输入缺失或无效，请检查归因提示词引用的字段。",
           "invalid_response": "模型返回的归因结果格式无效。",
           "judge_unavailable": "归因模型暂时不可用。",
-          "budget_exhausted": "本次试跑的模型请求次数已达上限。"
+          "budget_exhausted": "模型请求次数已达上限，归因未完成。"
         },
         "advanced": "高级设置",
         "attribution": "开启归因",
@@ -1096,6 +1097,10 @@
       "filterScenario": "业务场景",
       "clearFilter": "清除筛选",
       "emptyNoMatch": "没有匹配的诊断器",
+      "loadFailed": "诊断器列表加载失败",
+      "waitingForNetwork": "正在等待网络连接，联网后将自动继续加载。",
+      "jobsLoadFailed": "诊断任务加载失败，暂时无法删除诊断器。",
+      "modelsLoadFailed": "模型连接加载失败。",
       "noBuiltinDiagnosers": "「{{agent}}」当前暂无可见的平台内置诊断器。",
       "connectAgent": "请先接入 Agent，再新建诊断器。",
       "askAdminToConnectAgent": "请联系空间管理员接入 Agent。",
@@ -1448,6 +1453,10 @@
         "titleView": "诊断任务详情",
         "close": "关闭",
         "loading": "加载中...",
+        "waitingForNetwork": "网络已断开，恢复连接后将自动加载任务详情。",
+        "loadFailed": "诊断任务详情加载失败",
+        "refreshFailed": "刷新失败，当前显示上次加载的任务详情",
+        "datasetLoadFailed": "任务关联的数据集加载失败",
         "missing": "诊断任务不存在或已失效",
         "basic": "基础信息",
         "name": "名称",
@@ -1647,6 +1656,7 @@
       "triggerNow": "立即触发",
       "builtin": "平台内置",
       "defaultReadonly": "平台内置任务不可操作",
+      "latestExecutionLoadFailed": "最近一次执行记录加载失败",
       "pendingStart": "待开始",
       "covered": "已覆盖",
       "uncovered": "未覆盖",
@@ -1661,6 +1671,7 @@
         "every3Hours": "每 3 小时",
         "every6Hours": "每 6 小时",
         "every12Hours": "每 12 小时",
+        "weekdays": "周一至周五",
         "daily": "每天",
         "every1Min": "每 1 分钟",
         "every2Min": "每 2 分钟",
@@ -1896,6 +1907,9 @@
       "metricBad": "异常",
       "metricFailed": "诊断失败",
       "metricReason": "判定原因",
+      "attribution": "问题归因",
+      "attributionReason": "归因理由",
+      "probabilityHelp": "模型生成本次判定标签时的原始概率。它不能说明判定或归因的准确率。",
       "title": "诊断详情",
       "traceTime": "轨迹时间",
       "triggerReasons": "触发依据",
@@ -1997,6 +2011,7 @@
       "executor_exception": "诊断器执行遇到异常。请根据错误代码检查诊断器配置与服务日志，修复后重新运行诊断。"
     },
     "quick": {
+      "toolCallOutcomes": "工具失败 {{failure}} 次，成功 {{success}} 次，状态未知 {{unknown}} 次。",
       "title": "运行诊断",
       "quickTab": "已保存诊断器",
       "specialistTab": "专项测试",
@@ -2429,6 +2444,18 @@
             "name": "受保护内容透出",
             "description": "仅检查配置的完全一致标记，不保证所有秘密或语义改写都已覆盖。"
           }
+        },
+        "structured_output_contract": {
+          "json_object_fields": {
+            "name": "结构化输出契约",
+            "description": "检查完整最终输出是否为 JSON 对象，以及要求的顶层字段是否存在并符合类型。"
+          }
+        },
+        "required_tool_execution": {
+          "observed_tool_completion": {
+            "name": "必需工具执行",
+            "description": "只确认 Framework 轨迹中指定工具的成功终态。缺少可信成功结果时跳过。"
+          }
         }
       },
       "startNew": "重新发起诊断",
@@ -2524,6 +2551,16 @@
     "invite": {
       "copied": "邀请链接已复制",
       "createFailed": "创建邀请失败",
+      "errors": {
+        "alreadyMember": "该邮箱已是该空间成员，无需重复邀请",
+        "alreadyPending": "该邮箱已有待接受的邀请，请重新生成链接或撤销现有邀请",
+        "invalid": "邀请已失效，请刷新列表后重试",
+        "invalidInput": "邀请信息无效，请检查邮箱地址和所选角色后重试",
+        "personalSpaceOnly": "个人空间仅支持所有者，请创建业务空间后再邀请成员",
+        "permissionDenied": "你没有管理该空间成员的权限",
+        "rateLimited": "操作过于频繁，请稍后重试",
+        "sessionExpired": "登录状态已失效，请重新登录后重试"
+      },
       "title": "邀请成员加入「{{space}}」",
       "description": "输入一个或多个邮箱，以逗号、分号或空格分隔。",
       "sending": "发送中…",
@@ -2603,6 +2640,7 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "将空间名称从“{{from}}”改为“{{to}}”",
         "removeMember": "移除成员",
         "memberLeave": "主动退出空间",
         "updateSpace": "更新空间信息",
@@ -4714,6 +4752,7 @@
   },
   "receipt": {
     "generating": "正在生成小票…",
+    "loadFailed": "无法加载所选 Agent 的 Token 用量。",
     "title": "Token 用量小票",
     "customer": "用户",
     "period": "统计期间",
@@ -4723,12 +4762,21 @@
     "value": "数值",
     "inputTokens": "输入 Token（不含缓存）",
     "outputTokens": "输出 Token",
-    "cacheTokens": "缓存 Token",
+    "cacheReadTokens": "缓存读取 Token",
+    "cacheWriteTokens": "缓存写入 Token",
+    "cacheWriteScope": "仅 {{agents}} 上报了缓存写入量",
     "cacheHitRate": "缓存命中率",
     "totalTokens": "Token 总计",
     "agentShare": "各 Agent 用量占比",
     "tokens": "Token 数量",
     "partialFailure": "部分 Agent 数据加载失败，仅显示已加载的数据。",
+    "partialResults": {
+      "knownTokens": "已知用量 {{tokens}} Token",
+      "loadedAgents": "已加载 {{loaded}} / {{total}} 个 Agent",
+      "share": "已知用量占比",
+      "unavailable": "暂不可用",
+      "retry": "重试 {{agent}}"
+    },
     "noAgents": "当前空间没有可用的 Claude / Codex 系列 Agent，无法生成 Token 小票。",
     "agents": "选择 Agent",
     "selectAll": "全选",
@@ -4737,6 +4785,8 @@
     "saved": "已保存小票图片",
     "saveFailed": "保存图片失败",
     "saveFailedWithReason": "保存图片失败：{{message}}",
+    "unavailableAgents": "以下 Agent 不可用：{{agents}}。请选择其他 Agent 生成小票。",
+    "skippedAgents": "已跳过不可用的 Agent：{{agents}}。",
     "selectOne": "请至少选择一个 Agent"
   },
   "charts": {
@@ -4848,6 +4898,26 @@
     "version": "版本"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · 已记录用量",
+      "subtotal": "模型调用已记录小计 · {{value}}",
+      "models": "已上报用量的模型调用 / 已识别的模型调用 · {{reported}}/{{total}}",
+      "missing": "未上报用量的模型调用数 · {{total}}",
+      "records": "有用量数据的记录 / 已加载记录 · {{measured}}/{{total}}",
+      "unclassified": "调用类型未知的记录数 · {{total}}",
+      "actual": "整条 Trace 的实际总消耗未知。",
+      "sources": "用量来源 · {{refs}}",
+      "partialSources": "共 {{total}} 次调用上报用量，仅展示其中 {{shown}} 次 · {{refs}}",
+      "unreported": "已识别的模型调用均未上报 Token 用量。",
+      "overlap": "嵌套调用可能重复上报同一笔用量，暂不合计。",
+      "missing_parent": "父级关联缺失或冲突，无法排除重复统计，暂不合计。",
+      "unknown": "小计超出支持的数值范围。",
+      "call": "调用 [{{ref}}] 已记录 {{value}}。",
+      "noReport": "调用 [{{ref}}] 未记录 Token 用量。",
+      "absent": "本次提交的记录不含调用 [{{ref}}]，无法确定其 Token 用量。",
+      "sample": "本次仅提交了 {{shown}}/{{total}} 条已加载记录，无法从样本确定全部已加载记录的小计或覆盖率。",
+      "modelInsufficient": "模型解释的证据不足"
+    },
     "clarify": {
       "model": "「{{model}}」匹配到多个模型，请选择完整名称。",
       "missing": "{{period}} · 你询问了 {{percentile}}，该时段仅提供 P95。",
@@ -5121,6 +5191,27 @@
       "limited": "只有两段总费用均完整且可比时才计算差额。已知小计和订阅等价值单独展示。",
       "gaps": "当前时段未计价调用最多的模型",
       "models": "当前时段模型费用",
+      "rankBy": "排序方式",
+      "rankModes": {
+        "current": "当前费用",
+        "increase": "费用增量",
+        "decrease": "费用减少",
+        "movement": "绝对变动",
+        "growth": "增长率"
+      },
+      "unit": "单位：{{currency}}",
+      "zeroBaselineBadge": "上期为零",
+      "currencyMismatch": "无法在同一排行或图表中混合比较不同币种（{{currencies}}）。",
+      "incompleteRank": "需要两个时段均有完整且可比的计价数据，才能按费用变动或增长率排序。",
+      "noChangeMatch": {
+        "increase": "没有模型的费用高于上个时段。",
+        "decrease": "没有模型的费用低于上个时段。",
+        "movement": "两个时段之间没有模型的费用发生变化。",
+        "growth": "所有模型在上个时段的基线费用均为零，无法计算增长率。",
+        "growthIncrease": "没有可比模型的费用较上个时段出现百分比增长。",
+        "growthDecrease": "没有可比模型的费用较上个时段出现百分比下降。",
+        "growthAbsolute": "两个时段之间没有可比模型的费用出现百分比变化。"
+      },
       "unsupported": "当前范围没有可用于费用分析的数据。问题未发送给模型。"
     },
     "plots": {
@@ -5219,11 +5310,22 @@
       "askPrevious": "它在上一时段花了多少？",
       "askSavings": "如果它的用量减少 20%，能省多少？",
       "askOverallSavings": "用量减少 20% 能省多少？",
+      "askByGrowth": "按增长率排序呢？",
+      "askByMovement": "按绝对变动排序呢？",
       "payment": "轨迹费用来自上报数据或定价估算，无法核实账户实际扣款。",
       "unsupported": "请询问当前范围的费用或计价覆盖率。",
       "scope": "请在轨迹列表中选择时段，再比较费用或按模型查看。",
       "target": "请指定一个此范围内的完整模型 ID。",
       "absent": "{{scope}} 没有该模型的调用。",
+      "absentIncomplete": "{{scope}}没有 {{model}} 的调用；由于{{scope}}全部模型的计价不完整，无法确认其费用变化。",
+      "usagePremiseUnverified": "仅凭费用汇总无法核实所述的用量变化。",
+      "tiedTarget": "有多个模型在该排序中并列第一（{{models}}）。请选择其中一个模型来估算用量情景。",
+      "ambiguousRank": "请指定要比较的排序方式。",
+      "percentageRankChoices": {
+        "increase": "百分比增长",
+        "decrease": "百分比下降",
+        "absolute": "百分比变化"
+      },
       "total": "{{scope}} · {{name}} {{amount}}",
       "amounts": "总费用",
       "change": "{{name}} · 上一时段 {{before}}，当前 {{after}}，差额 {{delta}}。",
@@ -5233,9 +5335,29 @@
       "rank": "{{scope}} 花费最多的是 {{model}}，费用为 {{amount}}。",
       "models": "{{scope}} · 模型费用排行",
       "rise": "{{model}} 的费用增量最大，增加了 {{amount}}。",
-      "fall": "{{model}} 的费用降幅最大，减少了 {{amount}}。",
+      "fall": "{{model}} 的费用减少最多，减少了 {{amount}}。",
+      "movement": "{{model}} 的费用绝对变动最大，从 {{before}} 变为 {{after}}（{{delta}}）。",
+      "growth": "{{model}} 的费用增长率最高，为 {{percent}}，从 {{before}} 增至 {{after}}（{{delta}}）。",
+      "growthFall": "{{model}} 的费用降幅最大，为 {{percent}}，从 {{before}} 降至 {{after}}（{{delta}}）。",
+      "growthChange": "{{model}} 的费用变化率最大，为 {{percent}}，从 {{before}} 变为 {{after}}（{{delta}}）。",
       "noRise": "没有模型的费用高于上期。",
       "noFall": "没有模型的费用低于上期。",
+      "noMovement": "两个时段之间没有模型的费用发生变化。",
+      "noGrowthIncrease": "没有可比模型的费用较上期出现百分比增长。",
+      "noGrowthDecrease": "没有可比模型的费用较上期出现百分比下降。",
+      "noGrowthAbsolute": "两个时段之间没有可比模型的费用出现百分比变化。",
+      "noGrowthBaseline": "无法计算增长率，因为相关模型在上个时段的基线费用均为零：{{models}}。可改按增量或绝对变动排序。",
+      "zeroBaselineShort": "该模型上期基线为零，无法计算增长率。",
+      "zeroBaselineExcluded": "未计入增长率排行（上期基线为零）：{{models}}。",
+      "currencyMismatch": "无法在未换算的情况下混合比较或排行不同币种（{{currencies}}）。",
+      "comparisonTitle": {
+        "increase": "模型费用 · 增量排行",
+        "decrease": "模型费用 · 减少排行",
+        "movement": "模型费用 · 绝对变动",
+        "growth": "模型费用 · 增长率",
+        "growthDecrease": "模型费用 · 降幅排行",
+        "growthAbsolute": "模型费用 · 变化率排行"
+      },
       "calls": "对应调用次数从 {{before}} 变为 {{after}}。仅凭汇总数据无法确定原因。",
       "incomplete": "没有完整、可比较的费用，无法计算所问金额。",
       "coverage": "{{scope}} · {{name}}，{{known}}/{{total}} 次调用的费用已知（{{percent}}）。",
@@ -5244,9 +5366,16 @@
       "unknown": "总费用未知。",
       "gaps": "费用未知的调用（最多列出 5 个模型）",
       "missing": "{{model}} 有 {{calls}} 次调用的费用未知。",
-      "reduction": "请指定用量减少的比例，例如减少 20%。",
-      "savings": "{{scope}} · {{name}} 按 {{amount}} 估算。若单价和用量结构不变，用量减少 {{percent}} 可节省约 {{saved}}。实际账单可能不同。",
+      "reduction": "请指定明确的用量情景，例如用量减少 20%（0–100%）、降至基线的 20%（0–100%）或增加 20%。",
+      "savings": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，用量减少 {{percent}} 预计费用约为 {{after}}，可节省约 {{saved}}。实际账单可能不同。",
+      "scenarioReduceTo": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，将用量降至基线的 {{percent}} 后，预计费用约为 {{after}}（可节省约 {{saved}}）。实际账单可能不同。",
+      "scenarioIncrease": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，用量增加 {{percent}} 后，预计费用约为 {{after}}（增加约 {{added}}）。实际账单可能不同。",
+      "scenarioNoChange": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，该情景下用量不变，预计费用仍为 {{after}}。实际账单可能不同。",
+      "scenarioZeroUsage": "{{scope}} · {{name}} 观测费用为 {{amount}}。若单价和用量结构不变，用量归零后的预计费用为 {{after}}（可节省约 {{saved}}）。实际账单可能不同。",
+      "zeroBaselineScenario": "{{scope}} · {{name}} 的观测基线费用为 {{amount}}（并非缺失定价）。若单价和用量结构不变，按比例调整用量后的预计费用仍为 {{amount}}。实际账单可能不同。",
       "estimate": "用量减少 {{percent}} 的费用估算",
+      "estimateReduceTo": "用量降至基线 {{percent}} 时的费用估算",
+      "estimateIncrease": "用量增加 {{percent}} 的费用估算",
       "before": "原费用",
       "after": "预计费用"
     },
@@ -6268,6 +6397,7 @@
       "modelPlaceholder": "遥测中的模型 ID",
       "identityHint": "请填写调用上报的供应商和模型 ID，不能使用 unknown。兼容同一种 API 协议不代表价格相同。",
       "effectiveHint": "必须明确指定。可为历史记录设置过去的时间；时间使用当前设备时区。",
+      "conflict": "该提供方和模型在此生效时间已有相同计费方式的规则。请返回修改生效时间，或在价格规则列表中查看已有规则。",
       "saveError": "规则保存失败。请检查提供方、模型、价格和生效时间后重试。",
       "back": "返回修改",
       "saving": "保存中…",
@@ -6974,7 +7104,8 @@
     "working": "正在处理…",
     "testPassed": "已通过插件认证和就绪检查。本次检查不会执行规则，也不会验证工作负载清理。",
     "testFailed": "就绪检查失败，请检查服务、令牌和提供方配置后重试。",
-    "actionError": "操作失败，请刷新后重试。仍被默认绑定或诊断器引用的连接无法删除。",
+    "actionError": "操作失败，请刷新后重试。",
+    "deleteError": "删除失败，请检查默认绑定和诊断器引用后重试。",
     "deleteTitle": "删除“{{name}}”？",
     "deleteHelp": "这会删除已保存的连接。请先移除默认绑定和诊断器引用。插件服务需要单独卸载。",
     "spaceDefault": "空间默认执行环境",
@@ -7168,7 +7299,10 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "通过 HTTP 补充上报看板事件（可能包含文件路径）。此开关影响当前 Pilot 的所有应用，取消勾选会全部关闭 HTTP 上报。",
+    "supplementalHttp": "开启数据看板统计",
+    "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "此设置对当前 Pilot 实例的所有应用生效，上报内容可能包含文件路径。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -7176,18 +7310,16 @@
     "antigravityApp": "Antigravity App / IDE",
     "family": { "doubao": "豆包", "qwen": "Qwen", "trae": "TRAE" },
     "chooseClient": "选择你使用的客户端",
-    "client": { "desktop": "桌面端", "ide": "Qoder IDE", "cli": "CLI", "jetbrains": "JetBrains" },
     "partiallyConnected": "部分已接入",
     "variantAlreadyRegistered": "此方式已接入，请使用现有项目配置。",
     "variantPending": "此方式已有项目，请使用现有配置，等待首条轨迹。",
     "agentCheckHelp": "确认本机已安装 {{name}}，并能发起一个新任务。",
     "appOrCliCheckHelp": "确认本机已安装 {{name}} 应用，或者在终端执行下面的命令确认能输出版本号，并能用 {{name}} 发起一个新任务。",
-    "qoderDesktopCheckHelp": "打开 macOS 上的 Qoder.app，确认能新建任务。",
     "qoderIdeCheckHelp": "打开 Qoder IDE，确认能在 IDE 中新建会话。",
     "jetbrainsCheckHelp": "打开 JetBrains IDE，在 Qoder 插件中确认能新建会话。",
     "installSelection": {
-      "cursorCli": "Cursor CLI 的识别和输出 ID 是 cursor-cli，但复用 Cursor 的采集 Hook。AI Vision 接入配置使用 agents.cursor。",
-      "qoder": "Qoder 桌面端、Qoder IDE 和 Qoder CLI 共用 agents.qoder。请勿用输出中的 qoder-app 或 qoder-cli 替换这个配置键。",
+      "cursorCli": "Cursor IDE 和 CLI 共用一个项目。配置中的 cursor 和 cursor-cli 分别控制两类记录的正文采集。",
+      "qoder": "桌面端、IDE 和 CLI 共用 agents.qoder。同机也使用 IDE 插件时，请选择插件对应的接入方式，以便同时配置两项正文采集策略。",
       "qoderJetBrains": "qoder-jetbrains 是安装器的识别 ID，qoder-idea 是输出 ID。AI Vision 会同时写入 agents.qoder 和 agents.qoder-idea，使正文采集设置同样作用于 JetBrains 记录。",
       "codeBuddy": "国内版和国际版共用一套 Hook，安装 ID 都是 codebuddy-ide；配置请使用本页显示的版本专属键。",
       "wukong": "安装器里不用选 Wukong。Pilot 运行时会自动发现 Wukong，并通过客户端自带的 wukong-cli 采集。"
@@ -7255,11 +7387,6 @@
     "overview": "在运行 {{name}} 的机器上装 Pilot，再配置 AI Vision 项目、启动采集，最后跑一条任务确认能看到轨迹。",
     "where": "{{name}} 运行在哪个系统？",
     "choose": "选择运行环境",
-    "environments": {
-      "macos": "macOS",
-      "linux": "Linux",
-      "windows": "原生 Windows"
-    },
     "freshInstall": "这是全新安装。这个环境没有其他 Pilot 在采集，这个应用原有的采集也已关闭。",
     "leaveExisting": "如果已经装了 Pilot，或者不确定它在上报什么，请保留现有设置。直接增加上报目标可能把其他应用的数据也发过去。请先用原有接入方式。",
     "installTitle": "1. 安装，但先不启动采集",
@@ -7274,6 +7401,8 @@
     "endpointError": "没有读到部署的公开地址。请重试，或联系管理员检查接入配置。",
     "invalidConfig": "请核对 SpaceKey 和部署地址。除了本机回环地址，发送密钥必须使用 HTTPS。",
     "copyConfig": "复制完整配置",
+    "cleartextHttpWarning": "此配置通过 HTTP 明文发送项目凭证和轨迹数据。即使关闭看板上报，OTLP 轨迹仍可能包含输入和输出正文，请仅在受信任的网络中使用。",
+    "noEligibleClient": "当前运行环境没有可接入的 Pilot 客户端。请切换运行环境，或联系管理员更新平台兼容信息。",
     "loopbackHelp": "当前使用本机测试地址。Pilot 必须能从运行应用的环境访问这个地址；如果用的是 SSH 隧道，测试期间不要关掉它。",
     "configHelp": "默认位置为 ~/.loongsuite-pilot/config.json。请仅允许自己读写；如路径不同，请调整下方命令。",
     "startTitle": "3. 启动 Pilot 并检查状态",
@@ -7605,6 +7734,8 @@
     "results": {
       "deliveryTitle": "交付与写入验证",
       "completenessTitle": "源数据完整性",
+      "zeroCount_one": "其余 {{count}} 个计数为 0 的类别",
+      "zeroCount_other": "其余 {{count}} 个计数为 0 的类别",
       "unknown": "未知",
       "journalExpired": "Trace 日志已过期，无法查看导入的 Trace 或导出 ID。",
       "expiredAt": "过期时间",
@@ -7841,6 +7972,7 @@
       "agent": "目标 Agent",
       "selectAgent": "请选择 Agent",
       "pending": "待接入",
+      "disabled": "已停用",
       "findCutover": "查找近期最早的实时 Trace",
       "searching": "正在查找实时 Trace…",
       "lookupScope": "查询此 Agent 最近 {{count}} 天的原生 Trace，找到可确认的实时 Trace 后建议切换时间。",
@@ -7869,7 +8001,7 @@
       "inspectProject": "查看项目 {{project}} 的导入任务",
       "window": "导入时间窗口",
       "progress": "进度",
-      "counts": "已发现 {{found}} · 已验证 {{verified}} · 未变更 {{unchanged}} · 失败 {{failed}}",
+      "counts": "已发现 {{found}} · 已验证 {{verified}} · 原已存在 {{unchanged}} · 失败 {{failed}}",
       "created": "创建于",
       "finished": "结束于",
       "stages": "阶段（{{count}}）",
@@ -7908,7 +8040,7 @@
       },
       "close": {
         "title": "关闭此导入？",
-        "body": "关闭会清除已保存的数据源凭据。Trace 日志在关闭后保留 30 天，简明报告仍可查看。"
+        "body": "关闭会清除已保存的数据源凭据。Trace 日志在关闭后保留 30 天，精简审计报告仍可查看。"
       }
     },
     "status": {

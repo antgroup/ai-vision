@@ -222,7 +222,7 @@ class PrimaryAgentIOTests(SimpleTestCase):
             self.assertEqual(preview["outputSource"]["spanId"], "agent")
             self.assertEqual(preview["outputSource"]["rule"], OUTPUT_RULE)
 
-    def test_direct_responses_output_array_ignores_tool_call_preambles(self):
+    def test_responses_tool_call_preambles_are_not_final_output(self):
         preamble = {
             "type": "message",
             "role": "assistant",
@@ -230,65 +230,269 @@ class PrimaryAgentIOTests(SimpleTestCase):
                 {"type": "output_text", "text": "I'll check the release status first."}
             ],
         }
-        tool_call = {
-            "type": "function_call",
-            "name": "lookup_release",
-            "arguments": '{"version":"0.8.0","marker":"arguments-are-not-answers"}',
-            "status": "completed",
-        }
-        tool_result = {
-            "type": "function_call_output",
-            "call_id": "call_release",
-            "output": "tool-result-is-not-an-answer",
-        }
         final = {
             "type": "message",
             "role": "assistant",
             "content": [{"type": "output_text", "text": "The release is ready."}],
         }
-        pending_items = [preamble, tool_call, tool_result]
-        final_items = [*pending_items, final]
-        for label, items, expected in (
-            ("pending", pending_items, None),
-            ("final", final_items, "The release is ready."),
-        ):
-            for encoded in (False, True):
-                with self.subTest(label=label, encoded=encoded):
-                    output_value = json.dumps(items) if encoded else items
-                    detail = agent_tree(
-                        agent_extra={"langfuse.observation.output": output_value}
-                    )
-                    if expected is None:
-                        self.assert_views_leave_io_unresolved(detail)
-                        trace = project_native_trace(detail, project_id="space")
-                        self.assertNotIn("ioSources", trace)
-                    else:
-                        detail["spans"][0]["attributes"][
-                            "langfuse.session.id"
-                        ] = "session-primary"
-                        trace = project_native_trace(detail, project_id="space")
-                        self.assertEqual(trace["output"], expected)
-                        self.assertEqual(
-                            trace["ioSources"]["output"],
-                            {"spanId": "agent", "rule": OUTPUT_RULE},
+        tool_cases = (
+            (
+                "function_call",
+                {
+                    "type": "function_call",
+                    "name": "lookup_release",
+                    "arguments": '{"version":"0.8.0","marker":"arguments-are-not-answers"}',
+                    "call_id": "call_release",
+                    "status": "completed",
+                },
+                (
+                    {
+                        "type": "function_call_output",
+                        "call_id": "call_release",
+                        "output": "tool-result-is-not-an-answer",
+                    },
+                ),
+            ),
+            (
+                "custom_tool_call",
+                {
+                    "type": "custom_tool_call",
+                    "name": "apply_release_note",
+                    "input": '{"marker":"arguments-are-not-answers"}',
+                    "call_id": "call_custom_release",
+                    "status": "completed",
+                },
+                (
+                    {
+                        "type": "custom_tool_call_output",
+                        "call_id": "call_custom_release",
+                        "output": "tool-result-is-not-an-answer",
+                    },
+                ),
+            ),
+            (
+                "tool_call",
+                {
+                    "type": "tool_call",
+                    "name": "lookup_release",
+                    "arguments": '{"marker":"arguments-are-not-answers"}',
+                },
+                (),
+            ),
+            (
+                "tool_use",
+                {
+                    "type": "tool_use",
+                    "id": "call_tool_use_release",
+                    "name": "lookup_release",
+                    "input": {"marker": "arguments-are-not-answers"},
+                },
+                (),
+            ),
+            (
+                "web_search_call",
+                {
+                    "type": "web_search_call",
+                    "id": "ws_release",
+                    "status": "completed",
+                    "action": {
+                        "type": "search",
+                        "query": "arguments-are-not-answers",
+                    },
+                },
+                (),
+            ),
+        )
+        for tool_name, tool_call, tool_results in tool_cases:
+            pending_items = [preamble, tool_call, *tool_results]
+            final_items = [*pending_items, final]
+            for label, items, expected in (
+                ("pending", pending_items, None),
+                ("final", final_items, "The release is ready."),
+            ):
+                for shape, output_value in (
+                    ("array", items),
+                    ("array-json", json.dumps(items)),
+                    ("response-object", {"object": "response", "output": items}),
+                    (
+                        "response-object-json",
+                        json.dumps({"object": "response", "output": items}),
+                    ),
+                ):
+                    with self.subTest(tool=tool_name, label=label, shape=shape):
+                        detail = agent_tree(
+                            agent_extra={"langfuse.observation.output": output_value}
                         )
-                        trace_preview = NativeTraceWindow(
-                            [detail], project_id="space", include_previews=True
-                        ).list({"fields": ["ioPreview"]})["data"][0]["ioPreview"]
-                        session_preview = CanonicalSessionWindow.from_details(
-                            [detail], project_id="space"
-                        ).list({"session_semantics": "canonical-trace-v1"})[
-                            "data"
-                        ][0]["ioPreview"]
-                        for preview in (trace_preview, session_preview):
-                            rendered = json.loads(preview["output"])["content"]
-                            self.assertEqual(rendered, expected)
-                            self.assertNotIn("I'll check", rendered)
-                            self.assertNotIn("arguments-are-not-answers", rendered)
-                            self.assertNotIn("tool-result-is-not-an-answer", rendered)
+                        if expected is None:
+                            self.assert_views_leave_io_unresolved(detail)
+                            trace = project_native_trace(detail, project_id="space")
+                            self.assertNotIn("ioSources", trace)
+                        else:
+                            detail["spans"][0]["attributes"][
+                                "langfuse.session.id"
+                            ] = "session-primary"
+                            trace = project_native_trace(detail, project_id="space")
+                            self.assertEqual(trace["output"], expected)
                             self.assertEqual(
-                                preview["outputSource"]["rule"], OUTPUT_RULE
+                                trace["ioSources"]["output"],
+                                {"spanId": "agent", "rule": OUTPUT_RULE},
                             )
+                            trace_preview = NativeTraceWindow(
+                                [detail], project_id="space", include_previews=True
+                            ).list({"fields": ["ioPreview"]})["data"][0]["ioPreview"]
+                            session_preview = CanonicalSessionWindow.from_details(
+                                [detail], project_id="space"
+                            ).list({"session_semantics": "canonical-trace-v1"})[
+                                "data"
+                            ][0]["ioPreview"]
+                            for preview in (trace_preview, session_preview):
+                                rendered = json.loads(preview["output"])["content"]
+                                self.assertEqual(rendered, expected)
+                                self.assertNotIn("I'll check", rendered)
+                                self.assertNotIn("arguments-are-not-answers", rendered)
+                                self.assertNotIn("tool-result-is-not-an-answer", rendered)
+                                self.assertEqual(
+                                    preview["outputSource"]["rule"], OUTPUT_RULE
+                                )
+
+    def test_custom_tool_call_message_shapes_and_finish_reasons_are_non_final(self):
+        preamble = "I'll inspect the workspace first."
+        tool_call = {
+            "name": "apply_release_note",
+            "input": '{"marker":"arguments-are-not-answers"}',
+            "call_id": "call_custom_release",
+            "status": "completed",
+        }
+        for shape, output_messages in (
+            ("top-level", [
+                message("assistant", preamble, custom_tool_call=tool_call),
+            ]),
+            ("content-part", [
+                message("assistant", content=[
+                    {"type": "text", "text": preamble},
+                    {"type": "custom_tool_call", **tool_call},
+                ]),
+            ]),
+            ("parts", [
+                message("assistant", parts=[
+                    {"type": "text", "content": preamble},
+                    {"type": "custom_tool_call", **tool_call},
+                ]),
+            ]),
+            ("messages-wrapper", json.dumps({
+                "messages": [
+                    message("assistant", preamble, custom_tool_call=tool_call),
+                ],
+            })),
+            ("langchain", [
+                {"type": "ai", "data": {
+                    "content": preamble,
+                    "custom_tool_call": tool_call,
+                }},
+            ]),
+        ):
+            with self.subTest(shape=shape):
+                self.assert_views_leave_io_unresolved(
+                    agent_tree(output_messages=output_messages)
+                )
+        for finish_reason in (
+            "tool_calls",
+            "function_call",
+            "tool_use",
+            "tool_call",
+            "custom_tool_call",
+            "web_search_call",
+        ):
+            with self.subTest(finish_reason=finish_reason):
+                self.assert_views_leave_io_unresolved(
+                    agent_tree(output_messages=[
+                        message("assistant", preamble, finish_reason=finish_reason),
+                    ])
+                )
+
+        final_trace = project_native_trace(
+            agent_tree(output_messages=[
+                message("assistant", preamble, custom_tool_call=tool_call),
+                message("assistant", "The workspace is ready.", finish_reason="stop"),
+            ]),
+            project_id="space",
+        )
+        self.assertEqual(final_trace["output"], "The workspace is ready.")
+        self.assertEqual(final_trace["ioSources"]["output"]["spanId"], "agent")
+
+    def test_response_wrapper_preserves_non_final_message_markers(self):
+        preamble = "Checking the workspace."
+        tool_call = {
+            "name": "apply_release_note",
+            "input": '{"marker":"arguments-are-not-answers"}',
+            "call_id": "call_custom_release",
+        }
+        markers = (
+            ("custom_tool_call", {"custom_tool_call": tool_call}),
+            (
+                "function_call",
+                {"function_call": {"name": "lookup_release", "arguments": "{}"}},
+            ),
+            ("tool_call", {"tool_call": tool_call}),
+            ("tool_calls", {"tool_calls": [tool_call]}),
+            ("tool_use", {"tool_use": tool_call}),
+            (
+                "web_search_call",
+                {"web_search_call": {"status": "completed", "id": "ws_release"}},
+            ),
+            ("finish_reason", {"finish_reason": "custom_tool_call"}),
+            ("finishReason", {"finishReason": "tool_call"}),
+            ("stop_reason", {"stop_reason": "function_call"}),
+            ("stopReason", {"stopReason": "tool_use"}),
+        )
+        for marker_name, marker in markers:
+            pending_message = message("assistant", preamble, **marker)
+            pending_shapes = (
+                ("direct", [pending_message]),
+                (
+                    "response-object",
+                    {"object": "response", "output": [pending_message]},
+                ),
+                (
+                    "response-object-json",
+                    json.dumps({"object": "response", "output": [pending_message]}),
+                ),
+            )
+            for shape, output_messages in pending_shapes:
+                with self.subTest(
+                    marker=marker_name, shape=shape, state="pending"
+                ):
+                    self.assert_views_leave_io_unresolved(
+                        agent_tree(output_messages=output_messages)
+                    )
+
+            final_message = message("assistant", "The workspace is ready.")
+            for shape, output_value in (
+                ("direct", [pending_message, final_message]),
+                (
+                    "response-object",
+                    {"object": "response", "output": [pending_message, final_message]},
+                ),
+                (
+                    "response-object-json",
+                    json.dumps({
+                        "object": "response",
+                        "output": [pending_message, final_message],
+                    }),
+                ),
+            ):
+                with self.subTest(
+                    marker=marker_name, shape=shape, state="final"
+                ):
+                    trace = project_native_trace(
+                        agent_tree(agent_extra={"output.value": output_value}),
+                        project_id="space",
+                    )
+                    self.assertEqual(trace["output"], "The workspace is ready.")
+                    self.assertEqual(
+                        trace["ioSources"]["output"],
+                        {"spanId": "agent", "rule": OUTPUT_RULE},
+                    )
 
     def assert_views_leave_io_unresolved(self, detail):
         detail["spans"][0]["attributes"]["langfuse.session.id"] = "session-primary"
@@ -305,6 +509,15 @@ class PrimaryAgentIOTests(SimpleTestCase):
         for preview in (trace_preview, session_preview):
             for field in ("input", "output", "inputSource", "outputSource"):
                 self.assertIsNone(preview[field])
+        for item in (
+            SignozTraceProvider._io_item("trace-primary", trace),
+            SignozTraceProvider._io_item(
+                "session-primary", trace, trace, session=True
+            ),
+        ):
+            for field in ("input", "output", "inputSource", "outputSource"):
+                self.assertIsNone(item[field])
+            self.assertEqual(item["outputState"], "unknown")
 
     def test_json_shaped_agent_answer_is_preserved_in_trace_and_session_previews(self):
         answer = '{"content":"Alice","score":95}'
