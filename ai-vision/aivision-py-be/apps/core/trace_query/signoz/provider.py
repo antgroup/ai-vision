@@ -43,11 +43,15 @@ from apps.core.trace_query.semantics.observations import (
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.signoz.outline_cache import (
+    TraceRevisionProof,
     build_cached_outline_snapshot,
     clear_direct_outline_cache,
     direct_outline_cache_key,
     direct_outline_trace_scope,
     get_direct_outline_cache,
+    has_extra_outline_filters,
+    trace_list_metadata_request,
+    validate_trace_list_metadata_proof,
 )
 from apps.core.trace_query.types import (
     BaseTraceQuery,
@@ -67,6 +71,7 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
+_TRACE_PROOF_UNSET = object()
 
 
 def _detail_user_id(value):
@@ -1077,7 +1082,17 @@ class SignozTraceProvider:
             query, client, params, verify_agent=_agent_filter, prices=_prices, view=view
         )
 
-    def _read_trace_detail(self, query, client, params, *, verify_agent=True, prices=None, view=None):
+    def _read_trace_detail(
+        self,
+        query,
+        client,
+        params,
+        *,
+        verify_agent=True,
+        prices=None,
+        view=None,
+        _trace_proof=_TRACE_PROOF_UNSET,
+    ):
         count_params = {key: value for key, value in params.items()
                         if key not in ("fields", "orderBy", "trace_id", "page", "limit", "media_view")}
         path = f"/api/v1/ai-vision/traces/{query.trace_id}"
@@ -1086,6 +1101,16 @@ class SignozTraceProvider:
         if view:
             # The data plane bounds both drawer views, including retries after a flush.
             params = {**params, "view": view}
+        cache = get_direct_outline_cache()
+        trace_proof_before: TraceRevisionProof | None = None
+        if view == "outline" and verify_agent and cache.is_enabled():
+            # Capture the server-side trace revision BEFORE reading the outline so
+            # subsequent direct span lookups can prove no mutation occurred in the
+            # interval [trace_proof_before, trace_proof_after].
+            if _trace_proof is _TRACE_PROOF_UNSET:
+                trace_proof_before = self._read_trace_revision_proof(query, client, params)
+            else:
+                trace_proof_before = _trace_proof
         # Detail and count are separate storage snapshots. A flush between them
         # may add spans; reconcile only a growing, unchanged subset, at most
         # three times. Never retry transport errors, identity/content changes,
@@ -1201,7 +1226,6 @@ class SignozTraceProvider:
                     span["attributes"]["langfuse.trace.tags"] = root["attributes"].get("langfuse.trace.tags", [])
             projected = ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
             if view == "outline" and verify_agent:
-                cache = get_direct_outline_cache()
                 cache_key = direct_outline_cache_key(
                     query, client, params, prices, verify_agent=verify_agent
                 )
@@ -1210,6 +1234,10 @@ class SignozTraceProvider:
                     snapshot_identity_fn=_span_snapshot_identity,
                     source_revision_fn=_span_source_revision,
                     trace_scope=direct_outline_trace_scope(query, client),
+                    trace_proof=trace_proof_before,
+                    exact_span_count=not has_extra_outline_filters(
+                        params, query.agent_uuid
+                    ),
                 )
                 if snapshot is not None:
                     cache.put(cache_key, snapshot)
@@ -1787,6 +1815,46 @@ class SignozTraceProvider:
     clear_outline_cache = staticmethod(clear_direct_outline_cache)
 
     @staticmethod
+    def _read_trace_revision_proof(
+        query: BaseTraceQuery,
+        client: _SigNozClient,
+        params: dict[str, Any],
+    ) -> TraceRevisionProof | None:
+        """Fetch and verify the scoped trace's server-side revision proof.
+
+        Uses ``GET /api/v1/ai-vision/traces/read-model/list-metadata`` which reads
+        the trace's monotonic ``source_revision`` and ``maintenance_generation``
+        without loading span bodies. Returns ``None`` (fail closed) whenever the
+        endpoint or proof is unavailable or fails validation.
+        """
+        request = trace_list_metadata_request(query, params)
+        if request is None:
+            return None
+        try:
+            proof = client.get(
+                "/api/v1/ai-vision/traces/read-model/list-metadata",
+                params=request,
+            )
+        except TraceQueryServiceError as exc:
+            if exc.code == 3019:
+                return None
+            raise
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 400:
+                return None
+            raise
+        return validate_trace_list_metadata_proof(
+            proof,
+            space_id=request["space_id"],
+            trace_id=request["trace_id"],
+            from_ms=request["from"],
+            to_ms=request["to"],
+            user=params.get("user"),
+            agent_product=params.get("agent_product"),
+            agent_uuid=query.agent_uuid,
+        )
+
+    @staticmethod
     def _matches_cached_outline(snapshot, spans, model_spans) -> bool:
         for span in model_spans:
             if span["span_id"] not in snapshot.observation_ids:
@@ -1829,36 +1897,56 @@ class SignozTraceProvider:
         # A single span cannot prove it owns a measurement. Read bounded
         # ancestry and validate its completeness before attaching pricing,
         # reusing a verified cached outline only when scope, pricing, span
-        # identity, and storage revision match exactly.
+        # identity, per-span revision, and the full scoped trace's server-side
+        # (maintenance_generation, source_revision, span_count) all match.
         prices = get_space_model_prices(query.space)
         cache = get_direct_outline_cache()
         cache_key = direct_outline_cache_key(
             query, client, params, prices, verify_agent=True
         )
         cached_outline = cache.get(cache_key)
+        trace_proof_for_refresh: Any = _TRACE_PROOF_UNSET
         if cached_outline is not None:
             if self._matches_cached_outline(cached_outline, spans, model_spans):
-                direct_calls = {
-                    span["span_id"]: project_observation(
-                        span, project_id=project_id, prices=prices
+                current_proof = self._read_trace_revision_proof(query, client, params)
+                trace_proof_for_refresh = current_proof
+                if (
+                    current_proof is not None
+                    and (
+                        current_proof.maintenance_generation,
+                        current_proof.source_revision,
                     )
-                    for span in spans
-                    if span.get("start_time_unix_nano") is not None
-                }
-                context = [
-                    direct_calls.get(item["id"], item)
-                    for item in cached_outline.observations
-                ]
-                coverages = observation_cost_coverages(context)
-                for span in model_spans:
-                    sid = span["span_id"]
-                    span["usage"] = direct_calls[sid]["usage"]
-                    span["costCoverage"] = coverages[sid]
-                return
+                    == cached_outline.trace_revision
+                    and current_proof.span_count == cached_outline.trace_span_count
+                ):
+                    direct_calls = {
+                        span["span_id"]: project_observation(
+                            span, project_id=project_id, prices=prices
+                        )
+                        for span in spans
+                        if span.get("start_time_unix_nano") is not None
+                    }
+                    context = [
+                        direct_calls.get(item["id"], item)
+                        for item in cached_outline.observations
+                    ]
+                    coverages = observation_cost_coverages(context)
+                    for span in model_spans:
+                        sid = span["span_id"]
+                        span["usage"] = direct_calls[sid]["usage"]
+                        span["costCoverage"] = coverages[sid]
+                    return
             cache.invalidate(cache_key)
 
         trace_query = TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id)
-        outline = self._read_trace_detail(trace_query, client, params, prices=prices, view="outline")
+        outline = self._read_trace_detail(
+            trace_query,
+            client,
+            params,
+            prices=prices,
+            view="outline",
+            _trace_proof=trace_proof_for_refresh,
+        )
         outline_spans = {span["span_id"]: span for span in outline["spans"]}
         direct_calls = {}
         matching_revisions = set()

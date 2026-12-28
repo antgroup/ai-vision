@@ -12,9 +12,16 @@ Security & correctness invariants:
   fingerprint, space_id, space_type, physical user/subject, agent_product,
   agent_uuid, verify_agent flag, canonicalized query params (including time
   bounds and filters), trace_id, and pricing context fingerprint.
-- Requires non-empty ``source_row_revision`` on every span in the outline so
-  any revision drift, missing span, or identity change invalidates immediately
-  and falls back to a fresh outline read.
+- Requires a server-side trace-level revision proof
+  ``(maintenance_generation, source_revision, span_count)`` from
+  ``/api/v1/ai-vision/traces/read-model/list-metadata`` captured BEFORE the
+  outline read and re-verified AFTER the direct ``spans/batch`` read, plus
+  non-empty per-span ``source_row_revision``. Because ``source_revision``
+  advances monotonically on any span insert or update in the trace (including
+  late child arrivals and same-count reparenting) and ``maintenance_generation``
+  fences maintenance resets, equality proves no trace mutation occurred across
+  the entire interval. Missing, unavailable, or mismatched proofs fail closed
+  to a fresh outline read.
 - Retains only compact structural/revision/ownership/cost metadata (no raw
   attributes, messages, media, or tags) and is strictly bounded by entry count,
   approximate byte size, and short monotonic TTL.
@@ -27,6 +34,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
+import re
 from threading import Lock
 import time
 from typing import Any, Callable
@@ -43,6 +51,20 @@ _BASE_SNAPSHOT_OVERHEAD_BYTES = 256
 _SPAN_ENTRY_OVERHEAD_BYTES = 256
 _OBSERVATION_ENTRY_OVERHEAD_BYTES = 256
 
+_READ_MODEL_TRACE_ID_RE = re.compile(r"^[0-9a-f]{1,32}$")
+_MAX_LIST_METADATA_RANGE_MS = 31 * 24 * 3600 * 1000
+_MAX_LIST_METADATA_TO_MS = (2**63 - 1) // 1_000_000
+_DIRECT_SCOPE_PARAM_KEYS = frozenset(
+    {"from", "to", "space_id", "user", "agent_product", "filters", "media_view", "view"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TraceRevisionProof:
+    maintenance_generation: int
+    source_revision: int
+    span_count: int
+
 
 @dataclass(frozen=True, slots=True)
 class CachedOutlineSpan:
@@ -58,6 +80,8 @@ class CachedOutlineSnapshot:
     observation_ids: frozenset[str]
     size_bytes: int
     trace_scope: tuple[str, str, str]
+    trace_revision: tuple[int, int]
+    trace_span_count: int
 
 
 @dataclass(slots=True)
@@ -204,14 +228,156 @@ def _estimate_snapshot_bytes(
     return total
 
 
+def _nonempty_bounded_text(value: Any, max_bytes: int = 255) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and len(value.encode("utf-8")) <= max_bytes
+    )
+
+
+def trace_list_metadata_request(
+    query: Any, params: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Return validated ``/list-metadata`` params, or ``None`` if ineligible."""
+    if params.keys() - _DIRECT_SCOPE_PARAM_KEYS:
+        return None
+    space_id = params.get("space_id")
+    if not _nonempty_bounded_text(space_id, 255):
+        return None
+    trace_id = getattr(query, "trace_id", None)
+    if not isinstance(trace_id, str) or not _READ_MODEL_TRACE_ID_RE.fullmatch(trace_id):
+        return None
+    from_ms = params.get("from")
+    to_ms = params.get("to")
+    if (
+        type(from_ms) is not int
+        or type(to_ms) is not int
+        or from_ms < 0
+        or to_ms <= from_ms
+        or to_ms > _MAX_LIST_METADATA_TO_MS
+        or to_ms - from_ms > _MAX_LIST_METADATA_RANGE_MS
+    ):
+        return None
+    return {
+        "space_id": space_id,
+        "trace_id": trace_id,
+        "from": from_ms,
+        "to": to_ms,
+    }
+
+
+def validate_trace_list_metadata_proof(
+    proof: Any,
+    *,
+    space_id: str,
+    trace_id: str,
+    from_ms: int,
+    to_ms: int,
+    user: str | None = None,
+    agent_product: str | None = None,
+    agent_uuid: str | None = None,
+) -> TraceRevisionProof | None:
+    """Validate a ``native-trace-list-metadata-v1`` response; fail closed to ``None``."""
+    if (
+        not isinstance(proof, dict)
+        or proof.get("supported") is not True
+        or proof.get("contract") != "native-trace-list-metadata-v1"
+        or proof.get("scope_valid") is not True
+        or proof.get("space_id") != space_id
+        or proof.get("trace_id") != trace_id
+        or type(proof.get("from")) is not int
+        or proof["from"] != from_ms
+        or type(proof.get("to")) is not int
+        or proof["to"] != to_ms
+    ):
+        return None
+    revision = proof.get("source_revision")
+    generation = proof.get("maintenance_generation")
+    span_count = proof.get("span_count")
+    if (
+        type(revision) is not int
+        or not 1 <= revision < 2**63
+        or type(generation) is not int
+        or not 1 <= generation < 2**63
+        or type(span_count) is not int
+        or span_count < 1
+    ):
+        return None
+    source_user = proof.get("source_user_id")
+    source_product = proof.get("source_agent_product")
+    source_agent = proof.get("agent_uuid")
+    if (
+        not _nonempty_bounded_text(source_user, 255)
+        or not _nonempty_bounded_text(source_product, 255)
+        or not _nonempty_bounded_text(source_agent, 255)
+    ):
+        return None
+    if user and source_user != user:
+        return None
+    if agent_product and source_product != agent_product:
+        return None
+    if agent_uuid and source_agent != agent_uuid:
+        return None
+    return TraceRevisionProof(
+        maintenance_generation=generation,
+        source_revision=revision,
+        span_count=span_count,
+    )
+
+
+def has_extra_outline_filters(params: dict[str, Any], agent_uuid: str | None) -> bool:
+    """Return True if ``params`` carries filters beyond the default agent_uuid filter."""
+    raw = params.get("filters")
+    if raw in (None, "", "[]"):
+        return False
+    filters = raw
+    if isinstance(raw, str):
+        try:
+            filters = json.loads(raw)
+        except (ValueError, TypeError):
+            return True
+    if not isinstance(filters, list):
+        return True
+    if not filters:
+        return False
+    if (
+        agent_uuid
+        and len(filters) == 1
+        and filters[0]
+        == {
+            "field": "resource.attributes.aivision.agent.id",
+            "op": "=",
+            "value": str(agent_uuid),
+        }
+    ):
+        return False
+    return True
+
+
 def build_cached_outline_snapshot(
     outline: Any,
     *,
     snapshot_identity_fn: Callable[[dict[str, Any]], tuple[Any, ...]],
     source_revision_fn: Callable[[dict[str, Any]], str | None],
     trace_scope: tuple[str, str, str],
+    trace_proof: TraceRevisionProof | None,
+    exact_span_count: bool = True,
 ) -> CachedOutlineSnapshot | None:
     if not isinstance(outline, dict) or outline.get("view") != "outline":
+        return None
+    if not isinstance(trace_proof, TraceRevisionProof):
+        # Without a server-side trace-level revision proof, caching an outline
+        # could serve stale cost ownership after a late child or reparenting.
+        return None
+    if (
+        type(trace_proof.maintenance_generation) is not int
+        or not 1 <= trace_proof.maintenance_generation < 2**63
+        or type(trace_proof.source_revision) is not int
+        or not 1 <= trace_proof.source_revision < 2**63
+        or type(trace_proof.span_count) is not int
+        or trace_proof.span_count < 1
+    ):
         return None
     canonical = getattr(outline, "canonical", None)
     raw_spans = outline.get("spans")
@@ -221,6 +387,11 @@ def build_cached_outline_snapshot(
         or not isinstance(canonical, dict)
         or not isinstance(canonical.get("observations"), list)
     ):
+        return None
+    if exact_span_count:
+        if len(raw_spans) != trace_proof.span_count:
+            return None
+    elif len(raw_spans) > trace_proof.span_count:
         return None
 
     cached_spans: dict[str, CachedOutlineSpan] = {}
@@ -269,6 +440,11 @@ def build_cached_outline_snapshot(
         observation_ids=frozenset(observation_ids),
         size_bytes=size_bytes,
         trace_scope=trace_scope,
+        trace_revision=(
+            trace_proof.maintenance_generation,
+            trace_proof.source_revision,
+        ),
+        trace_span_count=trace_proof.span_count,
     )
 
 
@@ -308,6 +484,10 @@ class DirectSpanOutlineCache:
             else _non_negative_float_setting("AIVISION_DIRECT_OUTLINE_CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS)
         )
         return max_entries, max_bytes, ttl_seconds
+
+    def is_enabled(self) -> bool:
+        max_entries, max_bytes, ttl_seconds = self._limits()
+        return max_entries > 0 and max_bytes > 0 and ttl_seconds > 0
 
     def _remove_locked(self, key: str) -> None:
         removed = self._entries.pop(key, None)
