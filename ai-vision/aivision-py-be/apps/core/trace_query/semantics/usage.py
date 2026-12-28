@@ -393,25 +393,31 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             if value is not None and key != "total":
                 standard_costs[key] = value
         result[key] = _text(value)
-    def _first_alias_cost(field):
-        return next(
+    alias_costs = {
+        field: next(
             (
-                amount
+                (key, amount)
                 for key in ALIASES[field]
                 if (amount := _decimal(raw.get(key))) is not None
             ),
-            Decimal(0),
+            None,
         )
+        for field in ("cacheReadInput", "cacheWriteInput", "reasoning")
+    }
+
+    def _alias_amount(field):
+        entry = alias_costs[field]
+        return entry[1] if entry is not None else Decimal(0)
 
     if _decimal(raw.get("input")) is not None:
         result["input"] = _text(
             _decimal(raw["input"])
-            + _first_alias_cost("cacheReadInput")
-            + _first_alias_cost("cacheWriteInput")
+            + _alias_amount("cacheReadInput")
+            + _alias_amount("cacheWriteInput")
         )
     if _decimal(raw.get("output")) is not None:
         result["output"] = _text(
-            _decimal(raw["output"]) + _first_alias_cost("reasoning")
+            _decimal(raw["output"]) + _alias_amount("reasoning")
         )
     if result["total"] is not None:
         result["source"] = "reported"
@@ -423,6 +429,13 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             for key, value in raw.items()
             if key not in {"total", "total_cost"}
         }
+        # Collapse equivalent Langfuse alias groups using the same first-valid
+        # precedence as the directional breakdown before checking completeness.
+        for field, entry in alias_costs.items():
+            if entry is not None:
+                for key in ALIASES[field]:
+                    parts.pop(key, None)
+                parts[entry[0]] = entry[1]
         if parts and all(value is not None for value in parts.values()):
             # An inclusive OTel fallback replaces the corresponding Langfuse
             # sub-buckets in the sum. Their raw amounts remain in cost details.

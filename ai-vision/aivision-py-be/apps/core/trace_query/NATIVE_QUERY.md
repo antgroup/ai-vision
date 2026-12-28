@@ -102,7 +102,7 @@ does not promise that every physical column is publicly queryable.
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Trace and Session full I/O responses also leave a source null when its
   corresponding value is null. Stored summaries use projection semantics
-  `native-trace-summary-v31-responses-tool-call-output`; older projection
+  `native-trace-summary-v32-reported-cost-aliases`; older projection
   contexts are invalidated and rebuilt. The public Langfuse v1 facade and
   observation IO remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
@@ -333,7 +333,7 @@ a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
 redaction; root evidence and primary-agent IO advance the projection context
-to `native-trace-summary-v31-responses-tool-call-output`, so managed
+to `native-trace-summary-v32-reported-cost-aliases`, so managed
 maintenance rebuilds older summaries before reuse.
 
 Prepared list pages and facets share an identity bound to media visibility.

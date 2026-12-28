@@ -22,7 +22,6 @@ class TraceUsageSemanticsTests(unittest.TestCase):
                 self.assertEqual(usage["unknownReason"], "usage_missing")
                 self.assertEqual(usage["raw"], attrs)
 
-    
     def test_native_missing_is_field_specific_and_reported_zero_stays_known(self):
         usage = normalize_usage({
             "gen_ai.usage.input_tokens": 0,
@@ -782,6 +781,214 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         self.assertEqual(zero_and_fallback["output"], "0.032")
         self.assertEqual(zero_and_fallback["details"]["input_cache_read"], "0")
         self.assertEqual(zero_and_fallback["details"]["output_reasoning_tokens"], "0.002")
+
+    def test_derived_reported_cost_total_applies_alias_precedence(self):
+        cases = (
+            (
+                "duplicate_aliases_without_total",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output": "0.03",
+                        "input_cache_read": "0.002",
+                        "cached_tokens": "0.002",
+                        "input_cached_tokens": "0.005",
+                        "output_reasoning": "0.003",
+                        "output_reasoning_tokens": "0.003",
+                    }
+                },
+                "0.012",
+                "0.033",
+                "0.045",
+                {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0.002",
+                    "cached_tokens": "0.002",
+                    "input_cached_tokens": "0.005",
+                    "output_reasoning": "0.003",
+                    "output_reasoning_tokens": "0.003",
+                },
+            ),
+            (
+                "duplicate_aliases_with_explicit_total_cost",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output": "0.03",
+                        "input_cache_read": "0.002",
+                        "cached_tokens": "0.005",
+                        "output_reasoning": "0.003",
+                        "output_reasoning_tokens": "0.007",
+                        "total_cost": "0.099",
+                    }
+                },
+                "0.012",
+                "0.033",
+                "0.099",
+                {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0.002",
+                    "cached_tokens": "0.005",
+                    "output_reasoning": "0.003",
+                    "output_reasoning_tokens": "0.007",
+                    "total_cost": "0.099",
+                },
+            ),
+            (
+                "duplicate_aliases_with_request_fee",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output": "0.03",
+                        "input_cache_read": "0.002",
+                        "cached_tokens": "0.002",
+                        "input_cached_tokens": "0.005",
+                        "output_reasoning": "0.003",
+                        "output_reasoning_tokens": "0.003",
+                        "request_fee": "0.004",
+                    }
+                },
+                "0.012",
+                "0.033",
+                "0.049",
+                {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0.002",
+                    "cached_tokens": "0.002",
+                    "input_cached_tokens": "0.005",
+                    "output_reasoning": "0.003",
+                    "output_reasoning_tokens": "0.003",
+                    "request_fee": "0.004",
+                },
+            ),
+            (
+                "explicit_zero_preferred_over_nonzero_alias",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output": "0.03",
+                        "input_cache_read": "0",
+                        "cached_tokens": "0.002",
+                        "output_reasoning": "0",
+                        "output_reasoning_tokens": "0.003",
+                    }
+                },
+                "0.01",
+                "0.03",
+                "0.04",
+                {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0",
+                    "cached_tokens": "0.002",
+                    "output_reasoning": "0",
+                    "output_reasoning_tokens": "0.003",
+                },
+            ),
+            (
+                "previously_recognized_cache_aliases",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output": "0.03",
+                        "input_cache_read": "0.002",
+                        "cache_read_input_tokens": "0.002",
+                    }
+                },
+                "0.012",
+                "0.03",
+                "0.042",
+                {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "input_cache_read": "0.002",
+                    "cache_read_input_tokens": "0.002",
+                },
+            ),
+            (
+                "invalid_preferred_alias_falls_back_with_fee",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output": "0.03",
+                        "output_reasoning": "invalid",
+                        "output_reasoning_tokens": "0.002",
+                        "request_fee": "0.004",
+                    }
+                },
+                "0.01",
+                "0.032",
+                "0.046",
+                {
+                    "input": "0.01",
+                    "output": "0.03",
+                    "output_reasoning_tokens": "0.002",
+                    "request_fee": "0.004",
+                },
+            ),
+            (
+                "mixed_otel_input_cost_with_duplicate_cache_aliases",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input_cache_read": "0.002",
+                        "cached_tokens": "0.005",
+                        "output": "0.03",
+                    },
+                    "gen_ai.usage.input_cost": "0.01",
+                },
+                "0.01",
+                "0.03",
+                "0.04",
+                {
+                    "input_cache_read": "0.002",
+                    "cached_tokens": "0.005",
+                    "output": "0.03",
+                },
+            ),
+            (
+                "mixed_otel_output_cost_with_duplicate_reasoning_aliases",
+                {
+                    "langfuse.observation.cost_details": {
+                        "input": "0.01",
+                        "output_reasoning": "0.002",
+                        "output_reasoning_tokens": "0.005",
+                    },
+                    "gen_ai.usage.output_cost": "0.03",
+                },
+                "0.01",
+                "0.03",
+                "0.04",
+                {
+                    "input": "0.01",
+                    "output_reasoning": "0.002",
+                    "output_reasoning_tokens": "0.005",
+                },
+            ),
+        )
+        for name, attrs, expected_input, expected_output, expected_total, expected_details in cases:
+            with self.subTest(case=name):
+                before = json.dumps(attrs, sort_keys=True)
+                cost = normalize_usage(attrs)["cost"]
+                agg = aggregate_usage(
+                    [
+                        {
+                            "type": "GENERATION",
+                            "traceId": "trace",
+                            "id": "call",
+                            "attributes": attrs,
+                        }
+                    ]
+                )
+                self.assertEqual(json.dumps(attrs, sort_keys=True), before)
+                self.assertEqual(cost["input"], expected_input)
+                self.assertEqual(cost["output"], expected_output)
+                self.assertEqual(cost["total"], expected_total)
+                self.assertEqual(cost["source"], "reported")
+                self.assertEqual(cost["details"], expected_details)
+                self.assertEqual(agg["costCoverage"]["knownSubtotal"], expected_total)
 
     def test_standard_reported_cost_parts_derive_total_without_price_lookup(self):
         result = normalize_usage(
