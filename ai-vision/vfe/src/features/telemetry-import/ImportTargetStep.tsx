@@ -28,6 +28,8 @@ import {
   dateTimeInputStep,
   localDateTime,
   presetWindowRange,
+  retainDateTimeInputStep,
+  type DateTimeInputStep,
 } from "./windowRange"
 
 import type { TestedSource } from "./LangfuseConnectStep"
@@ -124,7 +126,9 @@ export function ImportTargetStep({
   const [preset, setPreset] = useState<number>()
   const [agentId, setAgentId] = useState("")
   const [from, setFrom] = useState("")
+  const [fromStep, setFromStep] = useState<DateTimeInputStep>()
   const [to, setTo] = useState("")
+  const [toStep, setToStep] = useState<DateTimeInputStep>()
   const [validation, setValidation] = useState<string[]>([])
   const [lookupState, setLookupState] = useState<
     "loading" | "none" | "error" | "found"
@@ -160,8 +164,10 @@ export function ImportTargetStep({
       if (timestamp === null) {
         setLookupState("none")
       } else {
+        const cutover = localDateTime(timestamp)
         setPreset(undefined)
-        setTo(localDateTime(timestamp))
+        setTo(cutover)
+        setToStep(dateTimeInputStep(cutover))
         setLookupState("found")
         setValidation([])
       }
@@ -228,7 +234,9 @@ export function ImportTargetStep({
     )
     setPreset(days)
     setFrom(range.from)
+    setFromStep(dateTimeInputStep(range.from))
     setTo(range.to)
+    setToStep(dateTimeInputStep(range.to))
     setValidation([])
   }
   return (
@@ -263,7 +271,10 @@ export function ImportTargetStep({
                 lookup.current?.abort()
                 setLookupState(undefined)
                 setAgentId(id)
-                if (lookupState === "found") setTo("")
+                if (lookupState === "found") {
+                  setTo("")
+                  setToStep(undefined)
+                }
                 setValidation([])
               }}
             >
@@ -342,12 +353,16 @@ export function ImportTargetStep({
             <Input
               id="import-from"
               type="datetime-local"
-              step={dateTimeInputStep(from)}
+              step={fromStep}
               value={from}
               disabled={creating}
               onChange={(e) => {
+                const value = e.target.value
                 setPreset(undefined)
-                setFrom(e.target.value)
+                setFrom(value)
+                setFromStep((current) =>
+                  retainDateTimeInputStep(current, value)
+                )
                 setValidation([])
               }}
             />
@@ -362,14 +377,16 @@ export function ImportTargetStep({
             <Input
               id="import-to"
               type="datetime-local"
-              step={dateTimeInputStep(to)}
+              step={toStep}
               value={to}
               disabled={creating}
               onChange={(e) => {
+                const value = e.target.value
                 lookup.current?.abort()
                 setLookupState(undefined)
                 setPreset(undefined)
-                setTo(e.target.value)
+                setTo(value)
+                setToStep((current) => retainDateTimeInputStep(current, value))
                 setValidation([])
               }}
             />

@@ -14,6 +14,7 @@ import {
   dateTimeInputStep,
   localDateTime,
   presetWindowRange,
+  retainDateTimeInputStep,
 } from "../src/features/telemetry-import/windowRange.ts"
 import { deriveMappedSessionId } from "../src/features/telemetry-import/sessionMapping.ts"
 import {
@@ -160,6 +161,7 @@ async function fixture({
   activeAgentCustomName,
   agentTypes = [],
   eligibleAgents,
+  cutoverTimestamp,
 }: {
   role?: number
   personal?: boolean
@@ -179,6 +181,7 @@ async function fixture({
   activeAgentCustomName?: string | null
   agentTypes?: AgentType[]
   eligibleAgents?: EligibleAgent[]
+  cutoverTimestamp?: string
 } = {}) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: `https://vision.example${path}`,
@@ -465,7 +468,12 @@ async function fixture({
       return ok(job())
     }
     if (url.endsWith("/signoz/traces/list")) {
-      const timestamp = BigInt(Date.now() - 3 * 60 * 60 * 1000) * 1000000n
+      const timestamp =
+        BigInt(
+          cutoverTimestamp
+            ? Date.parse(cutoverTimestamp)
+            : Date.now() - 3 * 60 * 60 * 1000
+        ) * 1000000n
       return ok({
         meta: { complete: true },
         data: [
@@ -2365,10 +2373,7 @@ test("leaving setup to Import history clears stale Step 3 confirmation before Br
     document.querySelector("h1")?.textContent,
     "telemetryImport.flow.detail"
   )
-  assert.equal(
-    document.querySelectorAll('[aria-current="step"]').length,
-    0
-  )
+  assert.equal(document.querySelectorAll('[aria-current="step"]').length, 0)
   assert.ok(ui.button("flow.new"))
   assert.equal(document.querySelector("#import-langfuse-secret"), null)
 })
@@ -2407,5 +2412,77 @@ test("leaving setup via Browser Back to Import history clears stale Step 3 confi
   assert.equal(
     document.querySelector("h1")?.textContent,
     "telemetryImport.flow.detail"
+  )
+})
+
+test("retainDateTimeInputStep preserves active precision across leading-zero and empty edits and widens when needed", () => {
+  assert.equal(retainDateTimeInputStep("1", "2026-12-11T01:23:00"), "1")
+  assert.equal(retainDateTimeInputStep("1", "2026-12-11T01:23"), "1")
+  assert.equal(retainDateTimeInputStep("1", ""), "1")
+  assert.equal(retainDateTimeInputStep("1", "2026-12-11T01:23:15.345"), "0.001")
+
+  assert.equal(
+    retainDateTimeInputStep("0.001", "2026-12-11T01:23:15.000"),
+    "0.001"
+  )
+  assert.equal(retainDateTimeInputStep("0.001", "2026-12-11T01:23:15"), "0.001")
+  assert.equal(retainDateTimeInputStep("0.001", "2026-12-11T01:23"), "0.001")
+  assert.equal(retainDateTimeInputStep("0.001", ""), "0.001")
+
+  assert.equal(
+    retainDateTimeInputStep(undefined, "2026-12-11T01:23"),
+    undefined
+  )
+  assert.equal(retainDateTimeInputStep(undefined, "2026-12-11T01:23:05"), "1")
+  assert.equal(
+    retainDateTimeInputStep(undefined, "2026-12-11T01:23:15.056"),
+    "0.001"
+  )
+})
+
+test("step 2 retains datetime input precision across leading-zero edits and resets on presets", async (context) => {
+  const previousTZ = process.env.TZ
+  process.env.TZ = "UTC"
+  context.after(() => {
+    if (previousTZ === undefined) delete process.env.TZ
+    else process.env.TZ = previousTZ
+  })
+  const ui = await fixture({ cutoverTimestamp: "2026-12-11T01:23:15.345Z" })
+  context.after(ui.close)
+
+  await ui.click("flow.checkEnv")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.cut")
+
+  const toInput = () => document.querySelector<HTMLInputElement>("#import-to")!
+  assert.equal(toInput().value, "2026-12-11T01:23:15.345")
+  assert.equal(toInput().getAttribute("step"), "0.001")
+
+  // Intermediate zero / incomplete values during editing must not drop step="0.001".
+  await ui.input("import-to", "2026-12-11T01:23:15")
+  assert.equal(toInput().getAttribute("step"), "0.001")
+  await ui.input("import-to", "")
+  assert.equal(toInput().getAttribute("step"), "0.001")
+  await ui.input("import-to", "2026-12-11T01:23:15.056")
+  assert.equal(toInput().getAttribute("step"), "0.001")
+
+  await ui.input("import-from", "2026-12-10T01:23")
+  await ui.click("target.createCheck")
+  const create = ui.requests.find(
+    ({ method, url }) => method === "POST" && url === base
+  )
+  assert.equal(create?.body?.window_to, "2026-12-11T01:23:15.056Z")
+
+  // Returning to Step 2 and choosing a preset resets precision back to minute-level.
+  await ui.click("flow.editScope")
+  await ui.click("flow.days")
+  assert.equal(toInput().getAttribute("step"), null)
+  assert.equal(
+    document
+      .querySelector<HTMLInputElement>("#import-from")
+      ?.getAttribute("step"),
+    null
   )
 })

@@ -496,6 +496,125 @@ test("browser Back after switching from Edit scope to Import history renders ord
   await expect(field("connect.secretKey")).toHaveCount(0)
 })
 
+for (const {
+  label,
+  cutover,
+  expectedInitial,
+  expectedStep,
+  arrowRightCount,
+  digits,
+  expectedWindowTo,
+  viewport,
+} of [
+  {
+    label: "seconds 01:23:15 -> 05 at desktop width",
+    cutover: "2026-12-11T01:23:15.000Z",
+    expectedInitial: "2026-12-11T01:23:15",
+    expectedStep: "1",
+    arrowRightCount: 5,
+    digits: "05",
+    expectedWindowTo: "2026-12-11T01:23:05.000Z",
+    viewport: { width: 1366, height: 900 },
+  },
+  {
+    label: "milliseconds 01:23:15.345 -> 056 at mobile width",
+    cutover: "2026-12-11T01:23:15.345Z",
+    expectedInitial: "2026-12-11T01:23:15.345",
+    expectedStep: "0.001",
+    arrowRightCount: 6,
+    digits: "056",
+    expectedWindowTo: "2026-12-11T01:23:15.056Z",
+    viewport: { width: 390, height: 844 },
+  },
+] as const) {
+  test(`typing a leading zero after Find cutover preserves active segment (${label})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport)
+    const { imports } = await fixture(page, { saved: false })
+    const cutoverId = "1c50e5c0c64f48609bf58d59ebbb4029"
+    await page.route(`**${nativeApi}/traces/list`, (route) =>
+      ok(route, {
+        ...emptyList,
+        data: [
+          {
+            trace_id: cutoverId,
+            start_time_unix_nano: String(
+              BigInt(Date.parse(cutover)) * 1_000_000n
+            ),
+          },
+        ],
+      })
+    )
+    await page.route(`**${nativeApi}/trace/${cutoverId}/detail?*`, (route) =>
+      ok(route, {
+        traceId: cutoverId,
+        meta: { complete: true },
+        spans: [
+          {
+            span_id: "a000000000000001",
+            resource: { "aivision.agent.id": agentUuid },
+          },
+        ],
+      })
+    )
+
+    const field = (key: string) => page.getByLabel(t(key), { exact: true })
+    await page.goto(wizard)
+    await importButton(page, "flow.checkEnv").click()
+    await importButton(page, "connect.test").click()
+    await importButton(page, "flow.next").click()
+    await page
+      .getByRole("combobox", { name: t("target.agent"), exact: true })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+
+    const fromInput = field("target.from")
+    const toInput = field("target.to")
+    await fromInput.fill("2026-12-10T01:23")
+    await importButton(page, "flow.cut").click()
+    await expect(toInput).toHaveValue(expectedInitial)
+    await expect(toInput).toHaveAttribute("step", expectedStep)
+
+    // Focus the datetime input, navigate to the seconds/milliseconds segment, and type one key at a time.
+    await toInput.focus()
+    for (let i = 0; i < arrowRightCount; i++) {
+      await page.keyboard.press("ArrowRight")
+    }
+    for (const digit of digits) {
+      await page.keyboard.press(digit)
+    }
+    await expect(toInput).toHaveAttribute("step", expectedStep)
+
+    await importButton(page, "target.createCheck").click()
+    await expect
+      .poll(() =>
+        imports.find(
+          ({ method, url }) => method === "POST" && url.pathname === importApi
+        )
+      )
+      .toBeDefined()
+    const create = imports.find(
+      ({ method, url }) => method === "POST" && url.pathname === importApi
+    )
+    expect(create?.body).toMatchObject({
+      window_from: "2026-12-10T01:23:00.000Z",
+      window_to: expectedWindowTo,
+    })
+
+    // Preset selection after Find cutover resets inputs back to minute-level precision.
+    await importButton(page, "flow.editScope").click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days").replace("{{count}}", "1"),
+        exact: true,
+      })
+      .click()
+    await expect(fromInput).not.toHaveAttribute("step")
+    await expect(toInput).not.toHaveAttribute("step")
+  })
+}
+
 for (const { locale, dark } of [
   { locale: "en-US", dark: false },
   { locale: "zh-CN", dark: true },
