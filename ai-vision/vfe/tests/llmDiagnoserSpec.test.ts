@@ -1500,3 +1500,185 @@ test("a current LLM Trial failure remains visible and retries only after another
     await page.close()
   }
 })
+
+test("RawTraceVariablePicker detected I/O prioritizes model generation spans over preprocessing and retriever spans", async () => {
+  const dom = new JSDOM("<div id='root'></div>", {
+    url: "https://test.invalid",
+  })
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  })) {
+    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    })
+  }
+  const { createRoot } = await import("react-dom/client")
+  const root = createRoot(dom.window.document.getElementById("root")!)
+  const passthrough = ({ children }: { children?: React.ReactNode }) =>
+    React.createElement(React.Fragment, null, children)
+  const blank = () => null
+  const shells = new Proxy(
+    {},
+    { get: (_target, prop) => (prop === "__esModule" ? true : passthrough) }
+  )
+  const rawHarness = nativeUiHarness({
+    react: React,
+    "react-i18next": { useTranslation: () => ({ t: (key: string) => key }) },
+    "lucide-react": new Proxy({}, { get: () => blank }),
+    sonner: { toast: { success: () => {}, error: () => {} } },
+    "@/lib/clipboard": { writeClipboardText: async () => {} },
+    "@/lib/utils": {
+      cn: (...parts: unknown[]) => parts.filter(Boolean).join(" "),
+    },
+    "@/components/ui/dialog": {
+      Dialog: ({
+        open,
+        children,
+      }: {
+        open?: boolean
+        children?: React.ReactNode
+      }) =>
+        open ? React.createElement("div", { role: "dialog" }, children) : null,
+      DialogDescription: passthrough,
+      DialogHeader: passthrough,
+      DialogTitle: passthrough,
+    },
+    "@/components/dialogs/DialogContent": { DialogContent: passthrough },
+    "@/components/ui/button": {
+      Button: ({ variant, size, ...rest }: Record<string, unknown>) => {
+        void variant
+        void size
+        return React.createElement("button", { type: "button", ...rest })
+      },
+    },
+    "@/components/ui/input": {
+      Input: (p: Record<string, unknown>) => React.createElement("input", p),
+    },
+    "@/components/ui/textarea": {
+      Textarea: (p: Record<string, unknown>) =>
+        React.createElement("textarea", p),
+    },
+    "@/components/ui/select": shells,
+    "@/components/ui/tabs": shells,
+    "@/components/ui/input-group": {
+      InputGroup: passthrough,
+      InputGroupAddon: passthrough,
+      InputGroupInput: (p: Record<string, unknown>) =>
+        React.createElement("input", p),
+      InputGroupButton: (p: Record<string, unknown>) =>
+        React.createElement("button", { type: "button", ...p }),
+    },
+    "@/components/ui/popover": shells,
+    "@/components/ui/command": shells,
+    "@/components/ui/tooltip": shells,
+  })
+  const { RawTraceVariablePicker } = rawHarness.load<{
+    RawTraceVariablePicker: React.ComponentType<Record<string, unknown>>
+  }>("components/diagnose/diagnoser/RawTraceVariablePicker.tsx")
+
+  const makeFixture = (withExplicitGenAi: boolean) => ({
+    trace_id: withExplicitGenAi ? "trace-explicit" : "trace-langfuse-only",
+    spans: [
+      {
+        span_id: "s-pre",
+        name: "preprocess",
+        "attributes.langfuse.observation.type": "span",
+        "attributes.langfuse.observation.input": "draft-input",
+        "attributes.langfuse.observation.output": "draft-response",
+      },
+      {
+        span_id: "s-gen",
+        name: "chat-generation",
+        "attributes.langfuse.observation.type": "generation",
+        "attributes.langfuse.observation.input": "model-prompt",
+        "attributes.langfuse.observation.output": "model-reply",
+        ...(withExplicitGenAi
+          ? {
+              "attributes.gen_ai.input.messages": JSON.stringify([
+                { role: "user", content: "model-prompt" },
+              ]),
+              "attributes.gen_ai.output.messages": JSON.stringify([
+                { role: "assistant", content: "model-reply" },
+              ]),
+            }
+          : {}),
+      },
+      {
+        span_id: "s-ret",
+        name: "retriever",
+        "attributes.langfuse.observation.type": "retriever",
+        "attributes.langfuse.observation.input": "search-query",
+        "attributes.langfuse.observation.output": "retrieved-docs",
+      },
+    ],
+  })
+
+  try {
+    for (const withExplicitGenAi of [true, false]) {
+      const sample = makeFixture(withExplicitGenAi)
+      await React.act(async () =>
+        root.render(
+          React.createElement(RawTraceVariablePicker, {
+            open: true,
+            onOpenChange: () => {},
+            sample,
+            activeTraceId: sample.trace_id,
+          })
+        )
+      )
+
+      const clickChip = async (label: string) => {
+        const button = [
+          ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+        ].find((node) => node.textContent === label)
+        assert.ok(button, `missing quick expression button ${label}`)
+        await React.act(async () => {
+          button.click()
+        })
+      }
+
+      const expressionInput = () =>
+        dom.window.document.querySelector<HTMLTextAreaElement>("textarea")!
+
+      await clickChip("rawTracePicker.detectedOutput")
+      assert.equal(
+        expressionInput().value,
+        withExplicitGenAi
+          ? "spans[1].attributes.gen_ai.output.messages"
+          : "spans[1].attributes.langfuse.observation.output"
+      )
+      assert.match(dom.window.document.body.textContent!, /model-reply/)
+
+      await clickChip("rawTracePicker.detectedInput")
+      assert.equal(
+        expressionInput().value,
+        withExplicitGenAi
+          ? "spans[1].attributes.gen_ai.input.messages"
+          : "spans[1].attributes.langfuse.observation.input"
+      )
+      assert.match(dom.window.document.body.textContent!, /model-prompt/)
+    }
+  } finally {
+    await React.act(async () => root.unmount())
+    dom.window.close()
+    for (const [key, descriptor] of previous) {
+      if (descriptor) {
+        Object.defineProperty(globalThis, key, descriptor)
+      } else {
+        delete (globalThis as Record<string, unknown>)[key]
+      }
+    }
+  }
+})

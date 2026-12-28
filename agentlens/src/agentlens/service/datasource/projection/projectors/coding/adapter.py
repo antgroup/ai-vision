@@ -351,7 +351,9 @@ def _llm_step_io(row: dict[str, Any], direction: Literal["input", "output"]) -> 
         from agentlens.service.datasource.projection.evidence import normalize_langfuse_messages
 
         default_role = "user" if direction == "input" else "assistant"
-        normalized = normalize_langfuse_messages(langfuse_raw, default_role=default_role)
+        normalized = normalize_langfuse_messages(
+            langfuse_raw, default_role=default_role, preserve_sdk_envelopes=True
+        )
         if normalized is not None:
             if isinstance(langfuse_raw, str):
                 return json.dumps(normalized, ensure_ascii=False)

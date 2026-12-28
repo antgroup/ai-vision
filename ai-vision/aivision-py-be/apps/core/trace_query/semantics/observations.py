@@ -486,10 +486,26 @@ def pilot_terminal_finish_reason(messages):
             messages = json.loads(messages)
         except (ValueError, RecursionError):
             return None
+    if isinstance(messages, dict) and isinstance(messages.get("messages"), list):
+        messages = messages["messages"]
     if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
         finish = messages[-1].get("finish_reason")
         if isinstance(finish, str) and finish.strip():
             return finish.strip().casefold()
+    return None
+
+
+def _observation_output_finish_reason(observation):
+    attrs = observation["attributes"]
+    sources = _json(attrs.get("aivision.normalization.sources"))
+    sources = sources if isinstance(sources, dict) else {}
+    standard = "gen_ai.output.messages"
+    if standard in attrs and standard not in sources:
+        return pilot_terminal_finish_reason(attrs.get(standard))
+    for key in (standard, "langfuse.observation.output"):
+        finish_reason = pilot_terminal_finish_reason(attrs.get(key))
+        if finish_reason is not None:
+            return finish_reason
     return None
 
 
@@ -501,9 +517,7 @@ def trace_output_state(value, observation):
     if observation is None:
         return _value_state(value)
 
-    finish_reason = pilot_terminal_finish_reason(
-        observation["attributes"].get("gen_ai.output.messages")
-    )
+    finish_reason = _observation_output_finish_reason(observation)
     if finish_reason in PILOT_CANCELLED_FINISH_REASONS:
         return "cancelled"
     if finish_reason in PILOT_NON_FINAL_FINISH_REASONS:

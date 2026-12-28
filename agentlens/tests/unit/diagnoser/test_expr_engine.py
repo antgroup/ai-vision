@@ -831,3 +831,134 @@ class TestLangfuseExpressionFallback:
         assert query("spans[name:tool].attributes.gen_ai.output.messages", data) == []
         assert query("spans[name:embed].attributes.gen_ai.input.messages", data) == []
         assert query("spans[name:dict-only].attributes.gen_ai.input.messages", data) == []
+
+    @pytest.mark.parametrize(
+        "with_explicit_genai", [True, False], ids=["explicit", "langfuse_only"]
+    )
+    def test_non_model_observations_excluded_from_assistant_message_fallback(
+        self, with_explicit_genai
+    ):
+        from agentlens.diagnoser.executors.llm.base import prepare_llm_input
+        from agentlens.domain.metric_definition import MetricDefinition
+        from agentlens.service.datasource.trace import Trace
+
+        generation_span = {
+            "span_id": "s-gen",
+            "name": "chat-generation",
+            "attributes.langfuse.observation.type": "generation",
+            "attributes.langfuse.observation.input": "user question",
+            "attributes.langfuse.observation.output": "model-reply",
+        }
+        if with_explicit_genai:
+            generation_span["attributes.gen_ai.output.messages"] = json.dumps(
+                [{"role": "assistant", "content": "model-reply"}]
+            )
+
+        spans = [
+            {
+                "span_id": "s-pre",
+                "name": "preprocess",
+                "attributes.langfuse.observation.type": "span",
+                "attributes.langfuse.observation.input": "raw-draft-input",
+                "attributes.langfuse.observation.output": "draft-response",
+            },
+            generation_span,
+            {
+                "span_id": "s-ret",
+                "name": "retriever",
+                "attributes.langfuse.observation.type": "retriever",
+                "attributes.langfuse.observation.input": "search query",
+                "attributes.langfuse.observation.output": "retrieved-docs",
+            },
+        ]
+
+        data = preprocess({"spans": spans})
+        assert query(
+            "spans[*].attributes.gen_ai.output.messages[role:assistant].content", data
+        ) == ["model-reply"]
+        assert query("spans[*].attributes.gen_ai.input.messages[role:user].content", data) == [
+            "user question"
+        ]
+
+        prepared = prepare_llm_input(
+            Trace(trace_id="t-3obs", runtime_type="other", spans=spans),
+            {
+                "prompt": (
+                    "Answer: {{spans[*].attributes.gen_ai.output.messages[role:assistant].content}}"
+                )
+            },
+            [MetricDefinition(name="quality")],
+        )
+        first_line = prepared.rendered_prompt.splitlines()[0]
+        assert first_line == "Answer: model-reply"
+        assert "draft-response" not in prepared.rendered_prompt
+        assert "retrieved-docs" not in prepared.rendered_prompt
+
+    def test_openinference_llm_eligible_and_explicit_genai_preserved_on_non_model(self):
+        spans = [
+            {
+                "span_id": "s-oi-llm",
+                "name": "oi-llm",
+                "attributes.openinference.span.kind": "LLM",
+                "attributes.langfuse.observation.output": "oi-model-reply",
+            },
+            {
+                "span_id": "s-explicit-span",
+                "name": "explicit-span",
+                "attributes.langfuse.observation.type": "span",
+                "attributes.gen_ai.output.messages": json.dumps(
+                    [{"role": "assistant", "content": "explicit-span-reply"}]
+                ),
+                "attributes.langfuse.observation.output": "ignored-langfuse-output",
+            },
+            {
+                "span_id": "s-untyped",
+                "name": "untyped",
+                "attributes.langfuse.observation.output": "untyped-output",
+            },
+        ]
+        data = preprocess({"spans": spans})
+        assert query(
+            "spans[*].attributes.gen_ai.output.messages[role:assistant].content", data
+        ) == ["oi-model-reply", "explicit-span-reply"]
+
+    @pytest.mark.parametrize(
+        ("structured_input", "expected_snippet"),
+        [
+            ([{"data": {"temperature": 15}, "text": "report"}], '"temperature": 15'),
+            ([{"type": ["string", "null"], "description": "phone"}], '"description": "phone"'),
+        ],
+        ids=["nested_data_object", "list_typed_schema"],
+    )
+    def test_structured_generation_inputs_preserved_without_genai_messages(
+        self, structured_input, expected_snippet
+    ):
+        from agentlens.diagnoser.executors.llm.base import prepare_llm_input
+        from agentlens.domain.metric_definition import MetricDefinition
+        from agentlens.service.datasource.projection.evidence import INPUT_KEYS, field_messages
+        from agentlens.service.datasource.trace import Trace
+
+        spans = [
+            {
+                "span_id": "s-gen",
+                "name": "generation",
+                "attributes.langfuse.observation.type": "generation",
+                "attributes.langfuse.observation.input": json.dumps(structured_input),
+            }
+        ]
+        data = preprocess({"spans": spans})
+        resolved = query("spans[*].attributes.gen_ai.input.messages[role:user].content", data)
+        assert resolved == structured_input
+
+        prepared = prepare_llm_input(
+            Trace(trace_id="t-struct", runtime_type="other", spans=spans),
+            {
+                "prompt": (
+                    "Question: {{spans[*].attributes.gen_ai.input.messages[role:user].content}}"
+                )
+            },
+            [MetricDefinition(name="quality")],
+        )
+        assert expected_snippet in prepared.rendered_prompt
+        # Semantic evidence parser must also tolerate non-string `type` values without raising.
+        assert field_messages(spans[0], "t-struct", INPUT_KEYS) == []

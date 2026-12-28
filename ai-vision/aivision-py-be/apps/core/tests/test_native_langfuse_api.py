@@ -1,7 +1,8 @@
 import base64
 import gzip
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient
@@ -736,3 +737,183 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
         )
         self.assertIn("on-demand", projected["input_text"])
         self.assertIn("directly", projected["output_text"])
+
+    def test_langfuse_root_generation_output_state_preserved_through_normalization_io_and_preview(self):
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+
+        from apps.core.trace_query.signoz.provider import SignozTraceProvider
+        from apps.core.trace_query.types import TraceDetailQuery, TraceIOBatchQuery
+        from apps.core.views.langfuse_ingest import _normalize_langfuse_span
+
+        provider = SignozTraceProvider()
+        space = SimpleNamespace(uuid="space-1")
+        user = SimpleNamespace(user_uuid="user-1")
+        config = {"endpoint": "http://signoz.invalid", "agent_product_filter": "langfuse"}
+        params = {"from": 1000, "to": 2000, "agent_uuid": "agent-1"}
+
+        cases = (
+            ("cancelled", "cancelled", "partial cancelled reply"),
+            ("tool_calls", "unknown", "calling tool"),
+            ("function_call", "unknown", "calling function"),
+            ("stop", "available", "completed reply"),
+        )
+        for finish_reason, expected_state, content in cases:
+            for strip_genai in (True, False):
+                with self.subTest(finish_reason=finish_reason, strip_genai=strip_genai):
+                    request = ExportTraceServiceRequest()
+                    pb_span = request.resource_spans.add().scope_spans.add().spans.add()
+                    pb_span.trace_id = b"0123456789abcdef"
+                    pb_span.span_id = b"01234567"
+                    pb_span.name = "Chat"
+                    for key, value in {
+                        "langfuse.observation.type": "generation",
+                        "langfuse.observation.model.name": "gpt-4o",
+                        "langfuse.observation.input": json.dumps(
+                            [{"role": "user", "content": "Hello"}]
+                        ),
+                        "langfuse.observation.output": json.dumps(
+                            [
+                                {
+                                    "role": "assistant",
+                                    "content": content,
+                                    "finish_reason": finish_reason,
+                                }
+                            ]
+                        ),
+                    }.items():
+                        item = pb_span.attributes.add()
+                        item.key = key
+                        item.value.string_value = value
+                    _normalize_langfuse_span(pb_span)
+                    attrs = {}
+                    for item in pb_span.attributes:
+                        which = item.value.WhichOneof("value")
+                        attrs[item.key] = getattr(item.value, which)
+                    if strip_genai:
+                        attrs.pop("gen_ai.input.messages", None)
+                        attrs.pop("gen_ai.output.messages", None)
+
+                    trace_id = f"lf-state-{finish_reason}-{int(strip_genai)}"
+                    span = {
+                        "trace_id": trace_id,
+                        "span_id": "span-root",
+                        "parent_span_id": "",
+                        "name": "Chat",
+                        "start_time_unix_nano": "1788930000000000000",
+                        "end_time_unix_nano": "1788930001000000000",
+                        "resource": {
+                            "aivision.space.id": "space-1",
+                            "aivision.agent.id": "agent-1",
+                        },
+                        "attributes": attrs,
+                    }
+                    count = {"view": "count", "traceId": trace_id, "spanCount": 1}
+                    listing = {"data": [{"trace_id": trace_id, "span_count": 1}]}
+
+                    client = Mock()
+                    client.get.side_effect = [
+                        {"view": "preview", "traceId": trace_id, "spans": [span]},
+                        count,
+                        {"traceId": trace_id, "spans": [span]},
+                        listing,
+                    ]
+                    with (
+                        patch(
+                            "apps.core.trace_query.signoz.provider.get_space_model_prices",
+                            return_value=[],
+                        ),
+                        patch(
+                            "apps.core.trace_query.signoz.provider.require_default_subject",
+                            return_value="subject-1",
+                        ),
+                        patch.object(
+                            SignozTraceProvider, "_context", return_value=(client, config)
+                        ),
+                    ):
+                        preview = provider.get_trace_detail(
+                            TraceDetailQuery(
+                                space, user, {**params, "small_preview": "1"}, trace_id
+                            )
+                        )
+                        io_item = provider.get_trace_io_batch(
+                            TraceIOBatchQuery(space, user, params, [trace_id])
+                        )["data"][0]
+
+                    self.assertEqual(preview["semantics"]["outputState"], expected_state)
+                    self.assertEqual(io_item["outputState"], expected_state)
+                    self.assertEqual(preview["semantics"]["output"][0]["content"], content)
+                    self.assertEqual(io_item["outputValue"][0]["content"], content)
+
+    def test_langfuse_messages_container_finish_reason_and_explicit_genai_precedence(self):
+        from apps.core.trace_query.semantics.observations import (
+            project_native_trace,
+            trace_output_state,
+        )
+
+        container_detail = {
+            "traceId": "lf-container-cancel",
+            "spans": [
+                {
+                    "trace_id": "lf-container-cancel",
+                    "span_id": "root",
+                    "parent_span_id": "",
+                    "name": "Chat",
+                    "start_time_unix_nano": "1000000000",
+                    "end_time_unix_nano": "2000000000",
+                    "attributes": {
+                        "langfuse.observation.type": "generation",
+                        "langfuse.observation.output": json.dumps(
+                            {
+                                "messages": [
+                                    {
+                                        "role": "assistant",
+                                        "content": "partial",
+                                        "finish_reason": "cancelled",
+                                    }
+                                ]
+                            }
+                        ),
+                    },
+                }
+            ],
+        }
+        canonical = project_native_trace(container_detail, project_id="space-1")
+        root = canonical["observations"][0]
+        self.assertEqual(trace_output_state(canonical["output"], root), "cancelled")
+
+        # Explicit non-derived gen_ai.output.messages takes precedence over stale Langfuse output.
+        explicit_detail = {
+            "traceId": "lf-explicit-stop",
+            "spans": [
+                {
+                    "trace_id": "lf-explicit-stop",
+                    "span_id": "root",
+                    "parent_span_id": "",
+                    "name": "Chat",
+                    "start_time_unix_nano": "1000000000",
+                    "end_time_unix_nano": "2000000000",
+                    "attributes": {
+                        "langfuse.observation.type": "generation",
+                        "gen_ai.output.messages": json.dumps(
+                            [{"role": "assistant", "content": "done", "finish_reason": "stop"}]
+                        ),
+                        "langfuse.observation.output": json.dumps(
+                            [
+                                {
+                                    "role": "assistant",
+                                    "content": "stale",
+                                    "finish_reason": "cancelled",
+                                }
+                            ]
+                        ),
+                    },
+                }
+            ],
+        }
+        explicit_canonical = project_native_trace(explicit_detail, project_id="space-1")
+        explicit_root = explicit_canonical["observations"][0]
+        self.assertEqual(
+            trace_output_state(explicit_canonical["output"], explicit_root), "available"
+        )

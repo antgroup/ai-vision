@@ -127,9 +127,6 @@ def _is_array_op(seg: dict) -> bool:
     return any(k in seg for k in ("index", "slice", "range", "wildcard"))
 
 
-_LANGFUSE_SKIP_MESSAGE_TYPES = frozenset({"tool", "embedding"})
-
-
 def _langfuse_message_fallback(data: dict[str, Any], parts: list[str]) -> tuple[int, Any] | None:
     """Resolve gen_ai.{input|output}.messages on demand from langfuse.observation.{input|output}."""
     if len(parts) >= 4 and parts[:2] == ["attributes", "gen_ai"] and parts[3] == "messages":
@@ -142,14 +139,16 @@ def _langfuse_message_fallback(data: dict[str, Any], parts: list[str]) -> tuple[
         return None
     if direction not in ("input", "output"):
         return None
-    obs_type = data.get(f"{prefix}langfuse.observation.type")
-    if isinstance(obs_type, str) and obs_type.strip().lower() in _LANGFUSE_SKIP_MESSAGE_TYPES:
+    from agentlens.service.datasource.projection.evidence import (
+        is_langfuse_generation_observation,
+        normalize_langfuse_messages,
+    )
+
+    if not is_langfuse_generation_observation(data, prefix=prefix):
         return None
     fallback_key = f"{prefix}langfuse.observation.{direction}"
     if fallback_key not in data or data[fallback_key] in (None, ""):
         return None
-    from agentlens.service.datasource.projection.evidence import normalize_langfuse_messages
-
     default_role = "user" if direction == "input" else "assistant"
     normalized = normalize_langfuse_messages(data[fallback_key], default_role=default_role)
     if normalized is None:
@@ -162,6 +161,10 @@ def _match_longest_key(data: dict[str, Any], parts: list[str]) -> tuple[int, Any
     for consumed in range(len(parts), 0, -1):
         key = ".".join(parts[:consumed])
         if key in data:
+            if data[key] is None:
+                fallback = _langfuse_message_fallback(data, parts)
+                if fallback is not None:
+                    return fallback
             return consumed, data[key]
     return _langfuse_message_fallback(data, parts)
 
