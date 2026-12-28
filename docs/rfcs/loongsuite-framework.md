@@ -26,21 +26,23 @@ Do not grant new write permissions, migrate historical traces or install instrum
 
 Add **Connect with LoongSuite** alongside the Langfuse SDK and NeMo Relay cards. Let the developer choose a language and framework, select or create a project, configure the exporter, run a task and open its trace. Show the target space and project before copying configuration. If detection times out, distinguish an export failure from an empty project where possible.
 
-Register LoongSuite as a distinct project type (`agent_product=loongsuite`). The guide should list and create only LoongSuite projects. Show the LoongSuite name and logo on the project card and open its guide with the selected project UUID when editing. A shared framework dashboard must preserve the product and UUID in every query.
+Register LoongSuite as a distinct project type (`agent_product=loongsuite`) using the existing `observability_sdk` integration kind. The guide should list and create only LoongSuite projects. Show the LoongSuite name and logo on the project card and open its guide with the selected project UUID when editing. Route these projects to the shared `FrameworkDashboard` in the UI and `FrameworkProjector` in AgentLens. Dashboard queries must preserve the product and UUID.
 
 Keep Langfuse and NeMo Relay projects, UUIDs and historical traces unchanged, including projects previously used with a different exporter. Never infer a project type from its name. To switch, create a LoongSuite project, stop the previous exporter, then start the replacement with the new UUID. Verify the first trace in the new project. To roll back, stop the replacement before restoring the original configuration.
 
 ### Export and routing contract
 
-Use the [public ingestion handler](../../ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py) ([reference revision](https://github.com/antgroup/ai-vision/blob/a266b12f50397d57ab603de8f854eaa81a45d653/ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py#L992-L1005)). Share the OTLP transport and routing tests with Pilot, not its app-specific headers or event endpoint.
+Use the [public ingestion handler](https://github.com/antgroup/ai-vision/blob/8c24e69ba64c74393bedf48d95d6b4f0a7511a13/ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py#L1174-L1296). Share the OTLP transport and routing tests with Pilot, not its app-specific headers or event endpoint.
 
 | Concern | Proposed contract |
 | --- | --- |
 | Transport | POST binary protobuf (`application/x-protobuf`) over HTTPS with identity or gzip encoding. No OTLP JSON or gRPC. Set `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` or the equivalent trace-specific setting. |
 | Target | Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://<host>/api/public/otel/v1/traces`. If an SDK appends `/v1/traces`, supply only the base `https://<host>/api/public/otel`. Verify the final path exactly once. |
-| Authentication | Send `Authorization: Basic <base64(AgentUUID:SpaceKey)>`. The active SpaceKey authorizes access to a space, **not** just one project. The UUID selects an active project within that space. A service name cannot override the destination. |
+| Request size | The handler requires a decimal `Content-Length` within `AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES` (default 64 MiB), otherwise it returns 413. For `Transfer-Encoding: chunked`, verify that the bounded WSGI adapter handles the exact `chunked` encoding and supplies the length before the handler runs. |
+| Authentication | Send `Authorization: Basic <base64(AgentUUID:SpaceKey)>`. The active SpaceKey identifies the space. The UUID must select an active project in that space that the key permits for ingestion, otherwise the handler returns 404. A service name cannot override the destination. |
+| Pilot separation | Do not mix `Authorization` with `X-AIVision-Pilot-*` routing headers (400). Reserve `service.namespace=loongsuite-pilot` for Pilot: invalid Pilot batches or project mismatches can return 400 or 403. |
 | Header encoding | Use a literal space and preserve Base64 padding on the wire. For exporters that URL-decode header values, encode the space as `%20` and padding as `%3D`; use literal values for exporters that do not decode. Test each SDK with dummy credentials. Never log the header. |
-| Product | Provision a separate SigNoz DataSource with `agent_product_filter=loongsuite`. Derive `ant.agent.product` from the selected project's configured filter, not a UI alias or client override. Reject unresolved mappings rather than falling back to another product. |
+| Product | Provision a separate SigNoz DataSource with `agent_product_filter=loongsuite`. Derive `ant.agent.product` from the selected project's configured filter, not a UI alias or client override. An unresolved filter returns HTTP 503 rather than falling back to another product. Exercise this retryable response in the capacity gate and bound exporter retries. |
 
 The public endpoint forwards authorized traffic to `antcollector`. Internal Bearer tokens and collector ports are not client configuration. A project-only write grant would require a separate authorization decision.
 
@@ -70,7 +72,7 @@ Classify each combination as `not_verified` by default, `requires_adapter` if a 
 
 With content off, the trace view and AgentLens should retain timing, hierarchy, status and reported usage. They cannot reconstruct conversations, inspect tool payloads or reliably diagnose answer quality. Do not infer billing mode, decision spans, skills, memory or attachments from generic calls. Direct users who require those capabilities or cancellation-safe streaming to a native integration with documented support, or to explicit application instrumentation.
 
-**Attribute ownership.** Prefer upstream `gen_ai.*` conventions. Keep authentication and routing in ingestion. If released exporters disagree on field names, map documented aliases once in the shared trace reader used by consumers, with versioned fixtures. Preserve raw attributes and unknown values. Do not use framework-specific guesses in Django or count two siblings as duplicates merely because their token counts match.
+**Attribute ownership.** Prefer upstream `gen_ai.*` conventions. Keep authentication and routing in ingestion. Django and AgentLens read SigNoz independently. Use shared, versioned fixtures to check documented aliases, operation and span-kind precedence, and token accounting (including cache and reasoning tokens) across Django trace semantics, AgentLens mapping and projection, and the trace UI. Document intentional differences in display labels. Preserve raw attributes and unknown values. Do not use framework-specific guesses in Django or count two siblings as duplicates merely because their token counts match.
 
 ## Validation and implementation scope
 
@@ -81,7 +83,7 @@ First, coordinate one shared OTLP contract and end-to-end test with Pilot. Prior
 1. **Routing.** Follow the guide from a clean environment. Find the task by trace ID in the selected project and not in a second project. A disabled key or a key from another space must fail without writing data. Check the wire format, product filter and actual destination. Verify that the standalone Go example sends traces only.
 2. **Trace fidelity.** Run a real model and tool task, a failing tool and a cancelled stream. Check parentage, status, duration and partial usage. Test a custom model that reports usage explicitly if its SDK does not emit a generation span. Record limitations; mock responses alone cannot establish model coverage.
 3. **Accounting.** Compare source usage with trace detail, list and dashboard. Count model calls once, not parent summaries or repeated deliveries of the same span. Test native tracing alongside plugins, repeated identical calls with distinct IDs, multiple turns and cache hits. Do not add cached tokens again when included in input. Keep zero distinct from unknown and label partial totals.
-4. **Privacy and continuity.** Inspect outbound payloads with synthetic content before and after opt-in and after disabling it. Check the trace view and AgentLens with content off. Verify that the card works without a Langfuse catalog entry. With all three integrations enabled, check each picker, edit link and dashboard. Switching and rollback must not change the original project's type or history.
+4. **Privacy and continuity.** Inspect outbound payloads with synthetic content before and after opt-in and after disabling it. Check the trace view and AgentLens with content off. Verify that the card works without a Langfuse catalog entry. With all three integrations enabled, check each picker, edit link and dashboard. Switching and rollback must not change the original project's type or history. Verify [native trace deletion](0004-trace-deletion.md) in a LoongSuite project without affecting traces in another project.
 
 ### Capacity gate for wider rollout
 
