@@ -365,6 +365,87 @@ test("cumulative histories and incremental outputs form one ordered process with
   assert.deepEqual(spans, before)
 })
 
+test("linked tool steps use the reported outcome for plain text", () => {
+  const output = "The library closes at 6 pm."
+  const ok = { "pilot.tool.outcome": "ok" }
+  const success = { role: "tool", status: "success", content: output }
+  const failure = { isError: true }
+  for (const name of ["mcp__docs__lookup", "shell"]) {
+    const request = {
+      role: "assistant",
+      tool_calls: [{ id: "call-1", function: { name } }],
+    }
+    for (const [attrs, expected] of [
+      [ok, "ok"],
+      [{ ...ok, "gen_ai.tool.call.error": "No such file" }, "error"],
+      [{ ...ok, "code.tool.exit_code": "1" }, "error"],
+      [{ ...ok, "gen_ai.tool.call.result": failure }, "error"],
+      [{ "gen_ai.tool.call.error": "No such file" }, "error"],
+      [{ "code.tool.exit_code": "1" }, "error"],
+      [{ "pilot.tool.outcome": "error" }, "error"],
+      [{ "gen_ai.tool.call.result": success }, "ok"],
+      [{ "pilot.tool.outcome": "cancelled" }, "unknown"],
+      [{}, "unknown"],
+    ] as const) {
+      const tool = span("actual", {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": name,
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.result": output,
+        ...attrs,
+      })
+      tool.status = { code: "UNSET", message: "" }
+      const process = buildTraceProcess([model("m1", [user], [request]), tool])
+      const steps = process.entries.filter((entry) => entry.kind === "tool")
+      assert.equal(steps.length, 1)
+      assert.equal(steps[0].linkedToolSpanId, "actual")
+      const raw = tool.attributes?.["gen_ai.tool.call.result"]
+      assert.deepEqual(steps[0].result, raw === failure ? failure : output)
+      assert.equal(steps[0].outcome, expected, JSON.stringify({ name, attrs }))
+    }
+  }
+})
+
+test("plain-text steps follow the call card's OK fallback for MCP tools", () => {
+  for (const [name, expected] of [
+    ["mcp__docs__lookup", "ok"],
+    ["shell", "unknown"],
+  ] as const) {
+    const tool = span("tool", {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": name,
+      "gen_ai.tool.call.result": "plain text",
+    })
+    tool.status = { code: "OK", message: "" }
+    assert.equal(buildTraceProcess([tool]).entries[0].outcome, expected)
+  }
+})
+
+test("Pilot success cannot erase a failed response or supply a missing result", () => {
+  const tool = span("actual", {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": "read",
+    "gen_ai.tool.call.id": "call-1",
+    "pilot.tool.outcome": "ok",
+  })
+  assert.equal(buildTraceProcess([tool]).entries[0].outcome, "unknown")
+  const response = { ...result, status: "error", content: "file not found" }
+  const process = buildTraceProcess([
+    model("m1", [user], [call]),
+    model("m2", [user, call, response], [done], "root", 4),
+    {
+      ...tool,
+      attributes: {
+        ...tool.attributes,
+        "gen_ai.tool.call.result": response.content,
+      },
+    },
+  ])
+  const step = process.entries.find((entry) => entry.kind === "tool")
+  assert.equal(step?.linkedToolSpanId, "actual")
+  assert.equal(step?.outcome, "error")
+})
+
 test("only exact call IDs link actual tool spans, including JSON-encoded SDK metadata", () => {
   const actual = span(
     "tool",

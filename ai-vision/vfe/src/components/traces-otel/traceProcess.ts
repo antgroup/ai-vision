@@ -1,6 +1,12 @@
 import type { OTelSpan } from "./types"
 import { getModelSpanPresentation } from "../traces/shared/modelSpanPresentation.ts"
-import { messageRole, messageText, resolveToolOutcome } from "./spanContent.ts"
+import {
+  messageRole,
+  messageText,
+  resolveToolOutcome,
+  resolveToolSpanOutcome,
+} from "./spanContent.ts"
+import { resolveMcpSpanInfo } from "../../labs/mcp/mcpSpanInfo.ts"
 import { nanoDurationMs } from "./format.ts"
 import { spanIO, type SpanIOValue } from "./spanIO.ts"
 import {
@@ -299,12 +305,21 @@ function reportedModelOutcome(span: OTelSpan): Outcome {
 function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
   if (span && error(span)) return "error"
   const protocol = raw ? resolveToolOutcome(raw) : "unknown"
+  if (protocol === "error") return "error"
+  if (span && result !== undefined && result !== null) {
+    const attrs = span.attributes ?? {}
+    const reported = resolveToolSpanOutcome(span, result)
+    if (reported === "error") return "error"
+    // As in the call card, a generic OK span alone cannot prove completion.
+    if (
+      reported === "ok" &&
+      (attrs["pilot.tool.outcome"] === "ok" || resolveMcpSpanInfo(attrs))
+    )
+      return "ok"
+  }
   const value = resolveToolOutcome(result)
-  return protocol === "error" || value === "error"
-    ? "error"
-    : value === "ok" || protocol === "ok"
-      ? "ok"
-      : "unknown"
+  if (value === "error") return "error"
+  return value === "ok" || protocol === "ok" ? "ok" : "unknown"
 }
 
 interface Observed {
