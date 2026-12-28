@@ -7,7 +7,10 @@ import {
   type StatTone,
 } from "@/components/labs/shared/labsFormat"
 import { nanoDurationMs } from "@/components/traces-otel/format"
-import { hasPilotToolError } from "@/components/traces-otel/spanStatus"
+import {
+  hasLangfuseErrorLevel,
+  hasPilotToolError,
+} from "@/components/traces-otel/spanStatus"
 import type { OTelSpan } from "@/components/traces-otel/types"
 
 import type { McpDrawerTab, McpHealth, McpServerConfig } from "./types"
@@ -119,7 +122,7 @@ export function isErrorSpan(span: OTelSpan): boolean {
     code === "2" ||
     code.endsWith("ERROR") ||
     hasPilotToolError(span) ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR"
+    hasLangfuseErrorLevel(span)
   )
 }
 
