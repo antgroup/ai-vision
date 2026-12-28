@@ -197,6 +197,40 @@ test("error filters match trimmed Langfuse ERROR levels regardless of case", () 
   )
 })
 
+test("error filters fall back to flat OTel codes and ignore unknown ERROR suffixes", () => {
+  const root = span("root", {}, { status: { code: "OK", message: "" } })
+  const tool = (id: string, fields: Partial<OTelSpan>) =>
+    span(
+      id,
+      {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "shell",
+        "gen_ai.tool.call.result": "plain output",
+        "pilot.tool.outcome": "ok",
+      },
+      fields
+    )
+  const children = [
+    tool("flat", { status_code: 2 }),
+    tool("enum", { status_code: "STATUS_CODE_ERROR" }),
+    tool("blank", { status: { code: " ", message: "" }, status_code: 2 }),
+    tool("nested-ok", { status: { code: "OK", message: "" }, status_code: 2 }),
+    tool("unknown", { status: { code: "NOT_ERROR", message: "" } }),
+    tool("flat-unknown", { status_code: "NOT_ERROR" }),
+  ]
+  const tree = [
+    { spanId: "root", children: children.map((s) => leaf(s.span_id)) },
+  ]
+  const spans = [root, ...children]
+  const expected = ["flat", "enum", "blank"]
+  const filters = { ...createSpanFilters(), errorOnly: true }
+  assert.deepEqual(ids(filterSpans(spans, filters)), expected)
+  assert.deepEqual(
+    ids(getCompletedTurnToolErrorIds(spans, "root", tree)),
+    expected
+  )
+})
+
 test("focus filters hide only declared tool errors in the completed trace branch", () => {
   const error = { code: "STATUS_CODE_ERROR", message: "failed" }
   const root = span("root", {}, { status: { code: "OK", message: "" } })
