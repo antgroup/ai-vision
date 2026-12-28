@@ -10,10 +10,11 @@ from io import BytesIO
 
 import requests
 from django.conf import settings
-from django.db import DatabaseError
+from django.db import DatabaseError, InterfaceError, connection
 from django.http import HttpResponse
 from django.utils import timezone
 from google.protobuf.message import DecodeError
+from mysql.connector import Error as ConnectorError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
@@ -1176,6 +1177,17 @@ class LangfuseOtelTraceView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        try:
+            return self._ingest(request)
+        except (DatabaseError, InterfaceError, ConnectorError):
+            # Connector/Python socket timeouts may bypass Django's DB-API
+            # wrappers. Never reuse a connection with an unread response.
+            connection.close()
+            response = _json_response("ingest database unavailable", 503)
+            response["Retry-After"] = "1"
+            return response
+
+    def _ingest(self, request):
         has_pilot_routes = any(
             name.lower().startswith(_PILOT_HEADER_PREFIX) for name in request.headers
         )
@@ -1278,7 +1290,8 @@ class LangfuseOtelTraceView(APIView):
                 ).update(status=1, gmt_modified=timezone.now())
                 if updated:
                     sync_personal_diagnosis_after_commit(agent)
-            except DatabaseError:
+            except (DatabaseError, InterfaceError, ConnectorError):
+                connection.close()
                 # The collector has accepted the batch. Preserve its response to avoid a resend.
                 logger.exception("Could not mark Agent %s connected after Trace ingestion", agent.uuid)
 
