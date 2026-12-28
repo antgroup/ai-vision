@@ -115,6 +115,10 @@ test("classifyCapacityError differentiates 429 busy and structured 413 limits wi
       capacityErrorMessageKey(info!, "traceList"),
       "queryCapacity.singleTraceLimit"
     )
+    assert.equal(
+      capacityErrorMessageKey(info!, "detail"),
+      "queryCapacity.singleTraceLimitDetail"
+    )
   }
 
   for (const reason of ["single_span_limit", "span_payload_limit"]) {
@@ -159,6 +163,57 @@ test("classifyCapacityError differentiates 429 busy and structured 413 limits wi
     })
   )
   assert.equal(preparedTraceLimit?.category, "single_trace_limit")
+  assert.equal(preparedTraceLimit?.retryable, false)
+
+  for (const reason of [
+    "preparation_candidate_limit",
+    "preparation_cache_limit",
+  ]) {
+    const preparedWindowLimit = classifyCapacityError(
+      mkError({
+        code: 3040,
+        statusCode: 409,
+        data: { reason },
+      })
+    )
+    assert.deepEqual(preparedWindowLimit, {
+      category: "window_source_limit",
+      reason,
+      retryable: false,
+    })
+    assert.equal(
+      capacityErrorMessageKey(preparedWindowLimit!, "traceList"),
+      "queryCapacity.windowSourceLimit"
+    )
+  }
+
+  const preparedPageLimit = classifyCapacityError(
+    mkError({
+      code: 3040,
+      statusCode: 409,
+      data: { reason: "preparation_page_payload_limit" },
+    })
+  )
+  assert.deepEqual(preparedPageLimit, {
+    category: "page_encoded_limit",
+    reason: "preparation_page_payload_limit",
+    retryable: false,
+  })
+  assert.equal(
+    capacityErrorMessageKey(preparedPageLimit!, "traceList"),
+    "queryCapacity.pageEncodedLimit"
+  )
+
+  const preparedBusy = classifyCapacityError(
+    mkError({
+      code: 3037,
+      statusCode: 429,
+      data: { reason: "preparation_busy" },
+    })
+  )
+  assert.equal(preparedBusy?.category, "busy")
+  assert.equal(preparedBusy?.retryable, true)
+
   assert.equal(
     classifyCapacityError(
       mkError({
@@ -280,6 +335,7 @@ test("all capacity error i18n keys exist across en-US, zh-CN, and ja-JP locales"
     "queryCapacity.windowSourceLimit",
     "queryCapacity.windowSourceLimitNoPage",
     "queryCapacity.singleTraceLimit",
+    "queryCapacity.singleTraceLimitDetail",
     "queryCapacity.singleSpanLimit",
     "queryCapacity.genericWindow",
     "queryCapacity.genericDetail",

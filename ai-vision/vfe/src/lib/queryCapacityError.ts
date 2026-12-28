@@ -28,10 +28,13 @@ const CAPACITY_REASON_MAP: Record<string, CapacityErrorCategory> = {
   page_byte_limit: "page_encoded_limit",
   page_size_limit: "page_encoded_limit",
   page_budget_exceeded: "page_encoded_limit",
+  preparation_page_payload_limit: "page_encoded_limit",
   window_source_limit: "window_source_limit",
   window_budget_exceeded: "window_source_limit",
   recovery_window_limit: "window_source_limit",
   window_resource_limit: "window_source_limit",
+  preparation_candidate_limit: "window_source_limit",
+  preparation_cache_limit: "window_source_limit",
   single_trace_limit: "single_trace_limit",
   source_trace_payload_limit: "single_trace_limit",
   trace_payload_limit: "single_trace_limit",
@@ -163,7 +166,9 @@ export function capacityErrorMessageKey(
         ? "queryCapacity.windowSourceLimit"
         : "queryCapacity.windowSourceLimitNoPage"
     case "single_trace_limit":
-      return "queryCapacity.singleTraceLimit"
+      return surface === "detail"
+        ? "queryCapacity.singleTraceLimitDetail"
+        : "queryCapacity.singleTraceLimit"
     case "single_span_limit":
       return "queryCapacity.singleSpanLimit"
     case "content_inspection_limit":

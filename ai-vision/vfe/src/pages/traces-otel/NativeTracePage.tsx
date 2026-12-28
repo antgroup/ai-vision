@@ -324,6 +324,7 @@ function nativeListNotice(
         kind: "error",
         label: capacityErrorMessageKey(capacity, "traceList"),
         retryable: false,
+        reducePageSize: capacity.category === "page_encoded_limit",
       }
     }
     return { kind: "error", label: "traceLabels.listPreparationFailed" }
@@ -2202,6 +2203,19 @@ export default function NativeTracePage({
                     }}
                   >
                     {t("traceContentFilter.clear")}
+                  </Button>
+                ) : notice.reducePageSize && smallerPageSize !== undefined ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setLimit(smallerPageSize)
+                      setPage(1)
+                    }}
+                  >
+                    {t("queryCapacity.reducePageSize", {
+                      count: smallerPageSize,
+                    })}
                   </Button>
                 ) : notice.retryable !== false ? (
                   <Button
