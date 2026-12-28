@@ -1133,6 +1133,51 @@ test("the parent gives explicit span errors precedence over successful output wi
   }
 })
 
+test("Langfuse errors override Pilot success in tool, MCP and Skill results", async () => {
+  const ui = await fixture()
+  try {
+    const tool = call("mcp", { "gen_ai.tool.name": "shell" })
+    delete tool.attributes["agentic.tool.type"]
+    delete tool.attributes["agentic.tool.raw_name"]
+    const skill = call("skill", {
+      "gen_ai.tool.name": "skill",
+      "agentic.tool.raw_name": "skill",
+    })
+    for (const span of [tool, call("mcp"), skill]) {
+      for (const [level, pilot, expected] of [
+        ["ERROR", "ok", "error"],
+        ["error", "ok", "error"],
+        [" ErRoR ", "ok", "error"],
+        ["WARNING", "ok", "ok"],
+        ["DEFAULT", undefined, "unknown"],
+      ] as const) {
+        const input = {
+          ...span,
+          status: { code: "UNSET" },
+          attributes: {
+            ...span.attributes,
+            "langfuse.observation.level": level,
+            "pilot.tool.outcome": pilot,
+          },
+        }
+        const before = structuredClone(input)
+        await ui.render(input)
+        const result = enhancement(ui.doc).querySelector(
+          "[data-content-result-outcome]"
+        )!
+        assert.equal(
+          result.getAttribute("data-content-result-outcome"),
+          expected
+        )
+        assert.match(result.textContent!, /unique call output/)
+        assert.deepEqual(input, before)
+      }
+    }
+  } finally {
+    await ui.close()
+  }
+})
+
 test("ordinary tool results use the reported Pilot outcome without inferring success from text", async () => {
   const ui = await fixture()
   const unset = { status: { code: "UNSET" } }

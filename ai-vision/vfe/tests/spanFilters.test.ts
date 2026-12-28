@@ -167,6 +167,36 @@ test("error filters recognize explicit Pilot failures only on reported tool call
   ])
 })
 
+test("error filters match trimmed Langfuse ERROR levels regardless of case", () => {
+  const root = span("root", {}, { status: { code: "OK", message: "" } })
+  const tool = (id: string, level: string) =>
+    span(id, {
+      "gen_ai.operation.name": "execute_tool",
+      "pilot.tool.outcome": "ok",
+      "langfuse.observation.level": level,
+    })
+  const children = [
+    tool("canonical", "ERROR"),
+    tool("lower", "error"),
+    tool("padded", " ERROR "),
+    tool("mixed", "\tErRoR\n"),
+    tool("warning", "WARNING"),
+    tool("suffix", "NO_ERROR"),
+    tool("prefix", "ERROR_MESSAGE"),
+  ]
+  const tree = [
+    { spanId: "root", children: children.map((s) => leaf(s.span_id)) },
+  ]
+  const spans = [root, ...children]
+  const expected = ["canonical", "lower", "padded", "mixed"]
+  const filters = { ...createSpanFilters(), errorOnly: true }
+  assert.deepEqual(ids(filterSpans(spans, filters)), expected)
+  assert.deepEqual(
+    ids(getCompletedTurnToolErrorIds(spans, "root", tree)),
+    expected
+  )
+})
+
 test("focus filters hide only declared tool errors in the completed trace branch", () => {
   const error = { code: "STATUS_CODE_ERROR", message: "failed" }
   const root = span("root", {}, { status: { code: "OK", message: "" } })
