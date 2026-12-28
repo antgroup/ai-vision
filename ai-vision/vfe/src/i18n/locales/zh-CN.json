@@ -1656,6 +1656,7 @@
       "triggerNow": "立即触发",
       "builtin": "平台内置",
       "defaultReadonly": "平台内置任务不可操作",
+      "latestExecutionLoadFailed": "最近一次执行记录加载失败",
       "pendingStart": "待开始",
       "covered": "已覆盖",
       "uncovered": "未覆盖",
@@ -1670,6 +1671,7 @@
         "every3Hours": "每 3 小时",
         "every6Hours": "每 6 小时",
         "every12Hours": "每 12 小时",
+        "weekdays": "周一至周五",
         "daily": "每天",
         "every1Min": "每 1 分钟",
         "every2Min": "每 2 分钟",
@@ -2638,6 +2640,7 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "将空间名称从“{{from}}”改为“{{to}}”",
         "removeMember": "移除成员",
         "memberLeave": "主动退出空间",
         "updateSpace": "更新空间信息",
@@ -4759,12 +4762,21 @@
     "value": "数值",
     "inputTokens": "输入 Token（不含缓存）",
     "outputTokens": "输出 Token",
-    "cacheTokens": "缓存 Token",
+    "cacheReadTokens": "缓存读取 Token",
+    "cacheWriteTokens": "缓存写入 Token",
+    "cacheWriteScope": "仅 {{agents}} 上报了缓存写入量",
     "cacheHitRate": "缓存命中率",
     "totalTokens": "Token 总计",
     "agentShare": "各 Agent 用量占比",
     "tokens": "Token 数量",
     "partialFailure": "部分 Agent 数据加载失败，仅显示已加载的数据。",
+    "partialResults": {
+      "knownTokens": "已知用量 {{tokens}} Token",
+      "loadedAgents": "已加载 {{loaded}} / {{total}} 个 Agent",
+      "share": "已知用量占比",
+      "unavailable": "暂不可用",
+      "retry": "重试 {{agent}}"
+    },
     "noAgents": "当前空间没有可用的 Claude / Codex 系列 Agent，无法生成 Token 小票。",
     "agents": "选择 Agent",
     "selectAll": "全选",
@@ -4773,6 +4785,8 @@
     "saved": "已保存小票图片",
     "saveFailed": "保存图片失败",
     "saveFailedWithReason": "保存图片失败：{{message}}",
+    "unavailableAgents": "以下 Agent 不可用：{{agents}}。请选择其他 Agent 生成小票。",
+    "skippedAgents": "已跳过不可用的 Agent：{{agents}}。",
     "selectOne": "请至少选择一个 Agent"
   },
   "charts": {
@@ -4884,6 +4898,26 @@
     "version": "版本"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · 已记录用量",
+      "subtotal": "模型调用已记录小计 · {{value}}",
+      "models": "已上报用量的模型调用 / 已识别的模型调用 · {{reported}}/{{total}}",
+      "missing": "未上报用量的模型调用数 · {{total}}",
+      "records": "有用量数据的记录 / 已加载记录 · {{measured}}/{{total}}",
+      "unclassified": "调用类型未知的记录数 · {{total}}",
+      "actual": "整条 Trace 的实际总消耗未知。",
+      "sources": "用量来源 · {{refs}}",
+      "partialSources": "共 {{total}} 次调用上报用量，仅展示其中 {{shown}} 次 · {{refs}}",
+      "unreported": "已识别的模型调用均未上报 Token 用量。",
+      "overlap": "嵌套调用可能重复上报同一笔用量，暂不合计。",
+      "missing_parent": "父级关联缺失或冲突，无法排除重复统计，暂不合计。",
+      "unknown": "小计超出支持的数值范围。",
+      "call": "调用 [{{ref}}] 已记录 {{value}}。",
+      "noReport": "调用 [{{ref}}] 未记录 Token 用量。",
+      "absent": "本次提交的记录不含调用 [{{ref}}]，无法确定其 Token 用量。",
+      "sample": "本次仅提交了 {{shown}}/{{total}} 条已加载记录，无法从样本确定全部已加载记录的小计或覆盖率。",
+      "modelInsufficient": "模型解释的证据不足"
+    },
     "clarify": {
       "model": "「{{model}}」匹配到多个模型，请选择完整名称。",
       "missing": "{{period}} · 你询问了 {{percentile}}，该时段仅提供 P95。",
@@ -6363,6 +6397,7 @@
       "modelPlaceholder": "遥测中的模型 ID",
       "identityHint": "请填写调用上报的供应商和模型 ID，不能使用 unknown。兼容同一种 API 协议不代表价格相同。",
       "effectiveHint": "必须明确指定。可为历史记录设置过去的时间；时间使用当前设备时区。",
+      "conflict": "该提供方和模型在此生效时间已有相同计费方式的规则。请返回修改生效时间，或在价格规则列表中查看已有规则。",
       "saveError": "规则保存失败。请检查提供方、模型、价格和生效时间后重试。",
       "back": "返回修改",
       "saving": "保存中…",
@@ -7069,7 +7104,8 @@
     "working": "正在处理…",
     "testPassed": "已通过插件认证和就绪检查。本次检查不会执行规则，也不会验证工作负载清理。",
     "testFailed": "就绪检查失败，请检查服务、令牌和提供方配置后重试。",
-    "actionError": "操作失败，请刷新后重试。仍被默认绑定或诊断器引用的连接无法删除。",
+    "actionError": "操作失败，请刷新后重试。",
+    "deleteError": "删除失败，请检查默认绑定和诊断器引用后重试。",
     "deleteTitle": "删除“{{name}}”？",
     "deleteHelp": "这会删除已保存的连接。请先移除默认绑定和诊断器引用。插件服务需要单独卸载。",
     "spaceDefault": "空间默认执行环境",
@@ -7263,8 +7299,10 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "通过 HTTP 补充上报看板事件",
-    "supplementalHttpHelp": "事件可能包含文件路径。取消勾选会关闭当前 Pilot 实例中所有应用的 HTTP 上报。",
+    "supplementalHttp": "开启数据看板统计",
+    "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "此设置对当前 Pilot 实例的所有应用生效，上报内容可能包含文件路径。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -8102,5 +8140,18 @@
       "verify_mismatch_circuit_breaker": "写入验证连续不匹配，导入已自动暂停。",
       "consecutiveVerificationMismatches": "写入验证连续 {{value}} 次不匹配，导入已自动暂停。"
     }
+  },
+  "queryCapacity": {
+    "busy": "当前查询并发已满，请稍后重试。",
+    "pageEncodedLimit": "当前分页结果超出响应大小上限。请调小每页条数或缩小时间范围。",
+    "pageEncodedLimitNoPage": "当前查询响应超出编码大小上限。请选择更短的时间范围。",
+    "windowSourceLimit": "当前时间范围的数据量超出查询窗口上限。请缩小时间范围（仅调小分页大小可能无法解决）。",
+    "windowSourceLimitNoPage": "当前时间范围的数据量超出查询窗口上限。请选择更短的时间范围。",
+    "singleTraceLimit": "当前范围内存在单条轨迹超出单轨迹负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败；请尝试筛选排除或单独排查该轨迹。",
+    "singleTraceLimitDetail": "当前轨迹超出单条轨迹的负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败。",
+    "singleSpanLimit": "当前范围内存在单个 Span 超出单 Span 负载上限。仅缩小时间范围无法减小该 Span 体积；请查看元数据或筛选其他轨迹。",
+    "genericWindow": "查询数据超出容量上限。请选择更短的时间范围。",
+    "genericDetail": "该轨迹超出查询大小上限。",
+    "reducePageSize": "切换为每页 {{count}} 条"
   }
 }

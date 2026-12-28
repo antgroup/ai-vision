@@ -1664,6 +1664,7 @@
       "triggerNow": "Trigger Now",
       "builtin": "Platform built-in",
       "defaultReadonly": "Platform built-in jobs cannot be operated",
+      "latestExecutionLoadFailed": "Could not load latest execution",
       "pendingStart": "Pending",
       "covered": "covered",
       "uncovered": "not covered",
@@ -1678,6 +1679,7 @@
         "every3Hours": "Every 3 hours",
         "every6Hours": "Every 6 hours",
         "every12Hours": "Every 12 hours",
+        "weekdays": "Monday to Friday",
         "daily": "Daily",
         "every1Min": "Every minute",
         "every2Min": "Every 2 minutes",
@@ -2646,6 +2648,7 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "Renamed space from “{{from}}” to “{{to}}”",
         "removeMember": "Removed member",
         "memberLeave": "Left the space",
         "updateSpace": "Updated space information",
@@ -4772,12 +4775,22 @@
     "value": "Value",
     "inputTokens": "Input tokens (excluding cache)",
     "outputTokens": "Output tokens",
-    "cacheTokens": "Cached tokens",
+    "cacheReadTokens": "Cache read tokens",
+    "cacheWriteTokens": "Cache write tokens",
+    "cacheWriteScope": "Cache writes reported by {{agents}}",
     "cacheHitRate": "Cache hit rate",
     "totalTokens": "Total tokens",
     "agentShare": "Usage share by Agent",
     "tokens": "Tokens",
     "partialFailure": "Some Agent data could not be loaded. Only available data is shown.",
+    "partialResults": {
+      "knownTokens_one": "{{tokens}} known token",
+      "knownTokens_other": "{{tokens}} known tokens",
+      "loadedAgents": "{{loaded}} of {{total}} Agents loaded",
+      "share": "Share of known usage",
+      "unavailable": "Unavailable",
+      "retry": "Retry {{agent}}"
+    },
     "noAgents": "This space has no available Claude or Codex Agents to generate a token receipt.",
     "agents": "Select Agents",
     "selectAll": "Select all",
@@ -4786,6 +4799,8 @@
     "saved": "Receipt image saved",
     "saveFailed": "Failed to save receipt image",
     "saveFailedWithReason": "Failed to save receipt image: {{message}}",
+    "unavailableAgents": "Unavailable Agents: {{agents}}. Select another Agent to generate a receipt.",
+    "skippedAgents": "Skipped unavailable Agents: {{agents}}.",
     "selectOne": "Select at least one Agent"
   },
   "charts": {
@@ -4897,6 +4912,26 @@
     "version": "Version"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · Recorded usage",
+      "subtotal": "Recorded model subtotal · {{value}}",
+      "models": "Identified model calls reporting usage · {{reported}}/{{total}}",
+      "missing": "Identified model calls without usage data · {{total}}",
+      "records": "Loaded records with usage · {{measured}}/{{total}}",
+      "unclassified": "Records with unknown call type · {{total}}",
+      "actual": "Actual consumption for the full trace is unknown.",
+      "sources": "Usage sources · {{refs}}",
+      "partialSources": "Showing {{shown}} of {{total}} reporting calls · {{refs}}",
+      "unreported": "No identified model call reported token usage.",
+      "overlap": "No subtotal. Nested calls may report the same tokens.",
+      "missing_parent": "No subtotal. Incomplete or conflicting parent links make double counting possible.",
+      "unknown": "The subtotal is outside the supported numeric range.",
+      "call": "Call [{{ref}}] recorded {{value}}.",
+      "noReport": "Call [{{ref}}] has no recorded token count.",
+      "absent": "Call [{{ref}}] is outside the submitted records. Its token count is unknown.",
+      "sample": "Only {{shown}}/{{total}} loaded records were submitted. This sample cannot establish the subtotal or coverage for all loaded records.",
+      "modelInsufficient": "Insufficient evidence for the model explanation"
+    },
     "clarify": {
       "model": "Which model did you mean by “{{model}}”?",
       "missing": "{{period}} · {{percentile}} was requested. Only P95 is available for this range.",
@@ -6376,6 +6411,7 @@
       "modelPlaceholder": "Model ID from telemetry",
       "identityHint": "Use the provider and model ID reported by the call. Do not use unknown. Sharing an API protocol does not mean the prices are the same.",
       "effectiveHint": "Required. Choose a past time deliberately for historical usage. Times use your device’s time zone.",
+      "conflict": "A rule with the same billing method already exists for this provider, model, and effective time. Go back to change the effective time or check the existing rule in the list.",
       "saveError": "Could not save the rule. Check the provider, model, rates, and effective time, then retry.",
       "back": "Back to edit",
       "saving": "Saving…",
@@ -7082,7 +7118,8 @@
     "working": "Processing…",
     "testPassed": "Authenticated plugin readiness verified. This check does not execute a rule or validate workload cleanup.",
     "testFailed": "Readiness check failed. Check the service, token and provider configuration before retrying.",
-    "actionError": "The action failed. Refresh and try again. A connection referenced by a default binding or diagnoser cannot be deleted.",
+    "actionError": "The action failed. Refresh and try again.",
+    "deleteError": "Could not delete this connection. Check its default binding and diagnoser references, then try again.",
     "deleteTitle": "Delete “{{name}}”?",
     "deleteHelp": "This removes the saved connection. Remove its default binding and diagnoser references first. It does not uninstall the plugin service.",
     "spaceDefault": "Space execution default",
@@ -7276,8 +7313,10 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Send dashboard events over HTTP",
-    "supplementalHttpHelp": "Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
+    "supplementalHttp": "Enable dashboard statistics",
+    "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
+    "httpNoteLabel": "Note:",
+    "httpNote": "This setting applies to all apps in this Pilot instance. Events may include file paths.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
@@ -8115,5 +8154,18 @@
       "verify_mismatch_circuit_breaker": "Consecutive write verification mismatches automatically paused this import.",
       "consecutiveVerificationMismatches": "This import paused automatically after {{value}} consecutive write verification mismatches."
     }
+  },
+  "queryCapacity": {
+    "busy": "Query capacity is temporarily busy. Retry shortly.",
+    "pageEncodedLimit": "This page exceeds the response size limit. Reduce the page size or narrow the time range.",
+    "pageEncodedLimitNoPage": "This response exceeds the encoded size limit. Choose a shorter time range.",
+    "windowSourceLimit": "Data in this time range exceeds the query window budget. Narrow the time range (reducing page size alone may not help).",
+    "windowSourceLimitNoPage": "Data in this time range exceeds the query window budget. Choose a shorter time range.",
+    "singleTraceLimit": "A single Trace in this range exceeds the Trace payload limit. Narrowing the time range will still fail while that Trace is included; filter it out or inspect it individually.",
+    "singleTraceLimitDetail": "This Trace exceeds the single-Trace payload limit. Narrowing the time range will still fail while this Trace is included.",
+    "singleSpanLimit": "A single Span in this range exceeds the per-Span payload limit. Narrowing the time range will not reduce that Span’s size; inspect its metadata or filter to other Traces.",
+    "genericWindow": "Query data exceeds the capacity limit. Choose a shorter time range.",
+    "genericDetail": "This Trace exceeds the query size limit.",
+    "reducePageSize": "Switch to {{count}} per page"
   }
 }

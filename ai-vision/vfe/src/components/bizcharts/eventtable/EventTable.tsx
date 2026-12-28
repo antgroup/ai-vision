@@ -272,6 +272,13 @@ export function EventTable({
       eventColorMap,
       rows.some((row) => row.cacheWriteTokens !== undefined)
     )
+  // The active filter belongs to the user, not to this window's rows.
+  const visibleEventTypes =
+    eventType &&
+    eventTypeOptions.length > 0 &&
+    !eventTypeOptions.some((option) => option.value === eventType)
+      ? [...eventTypeOptions, { label: eventType, value: eventType }]
+      : eventTypeOptions
   const bodyState = loading || Boolean(error) || rows.length === 0
   const bodyStateContent = loading
     ? t("common.loading")
@@ -313,7 +320,7 @@ export function EventTable({
           )}
           <ToolbarSelect
             ariaLabel={t("dashboard.selectEventType")}
-            options={eventTypeOptions}
+            options={visibleEventTypes}
             value={eventType}
             onValueChange={onEventTypeChange}
           />

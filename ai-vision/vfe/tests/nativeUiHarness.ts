@@ -384,6 +384,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/traces/traceListThresholds":
       "agents/traces/traceListThresholds.ts",
     "@/agents/traces/tracePreparation": "agents/traces/tracePreparation.ts",
+    "@/agents/traces/traceRetryAfter": "agents/traces/traceRetryAfter.ts",
+    "@/lib/queryCapacityError": "lib/queryCapacityError.ts",
     "./traceListThresholds": "agents/traces/traceListThresholds.ts",
     "./traceToolbarStyles": "agents/traces/traceToolbarStyles.ts",
     "@/components/traces/shared/traceMediaOutput":

@@ -40,7 +40,14 @@ import { getReceiptMonth } from "./utils/timeRange"
 
 const URL_PARAM_AGENTS = "agents"
 
-function parseUrlAgents(value: string | null): string[] {
+// Legacy links use a comma-separated list. Repeated parameters preserve IDs
+// containing literal commas or surrounding whitespace without double decoding.
+const URL_PARAM_PRODUCT = "receiptAgent"
+
+function parseUrlAgents(params: URLSearchParams): string[] {
+  const ids = params.getAll(URL_PARAM_PRODUCT).filter(Boolean)
+  if (ids.length) return [...new Set(ids)]
+  const value = params.get(URL_PARAM_AGENTS)
   if (!value) return []
   const products = value
     .split(",")
@@ -49,15 +56,9 @@ function parseUrlAgents(value: string | null): string[] {
   return [...new Set(products)]
 }
 
-function selectionsEqual(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false
-  const setB = new Set(b)
-  return a.every((item) => setB.has(item))
-}
-
 export default function ReceiptPage() {
   const { t } = useTranslation()
-  const { agents, agentTypes } = useAgent()
+  const { agents, agentTypes, loading: agentsLoading } = useAgent()
   const { user } = useUser()
   const { setCustomTime } = useTimeFilter()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -91,66 +92,83 @@ export default function ReceiptPage() {
     [user]
   )
 
-  const availableAgents: ReceiptAgentDescriptor[] = useMemo(
-    () => buildReceiptAgents(agents, agentTypes),
-    [agents, agentTypes]
-  )
-
-  // null = not yet initialized from URL/availableAgents
-  const [selectedProducts, setSelectedProducts] = useState<string[] | null>(
+  // null awaits initialization. An empty array means the user cleared the selection.
+  const [requestedProducts, setRequestedProducts] = useState<string[] | null>(
     null
   )
 
-  // Initialize selection once agents load. Prefer URL filter; otherwise select first 4.
+  const availableAgents: ReceiptAgentDescriptor[] = useMemo(
+    () => buildReceiptAgents(agents, agentTypes, requestedProducts ?? []),
+    [agents, agentTypes, requestedProducts]
+  )
+
+  const agentsByProduct = useMemo(
+    () => new Map(availableAgents.map((agent) => [agent.agentProduct, agent])),
+    [availableAgents]
+  )
+
   useEffect(() => {
-    if (selectedProducts !== null) return
-    if (availableAgents.length === 0) return
+    if (requestedProducts !== null || agentsLoading) return
+    const products = parseUrlAgents(searchParams)
+    if (products.length) {
+      startTransition(() => setRequestedProducts(products))
+    } else if (availableAgents.length) {
+      const defaults = availableAgents
+        .slice(0, 4)
+        .map((agent) => agent.agentProduct)
+      startTransition(() => setRequestedProducts(defaults))
+    }
+  }, [requestedProducts, agentsLoading, searchParams, availableAgents])
 
-    const urlAgents = parseUrlAgents(searchParams.get(URL_PARAM_AGENTS))
-    const validUrlAgents = urlAgents.filter((p) =>
-      availableAgents.some((a) => a.agentProduct === p)
-    )
-    const initial =
-      validUrlAgents.length > 0
-        ? validUrlAgents
-        : availableAgents.slice(0, 4).map((a) => a.agentProduct)
-    startTransition(() => setSelectedProducts(initial))
-  }, [availableAgents, searchParams, selectedProducts])
+  const { selectedDescriptors, unavailableProducts } = useMemo(() => {
+    const selectedDescriptors: ReceiptAgentDescriptor[] = []
+    const unavailableProducts: string[] = []
+    for (const product of requestedProducts ?? []) {
+      const agent = agentsByProduct.get(product)
+      if (agent) selectedDescriptors.push(agent)
+      else if (!agentsLoading) unavailableProducts.push(product)
+    }
+    return { selectedDescriptors, unavailableProducts }
+  }, [requestedProducts, agentsByProduct, agentsLoading])
 
-  // Mirror selection back into the URL — replace, not push, to keep history clean.
   useEffect(() => {
-    if (selectedProducts === null) return
-    const currentParam = searchParams.get(URL_PARAM_AGENTS) ?? ""
-    const nextValue = selectedProducts.join(",")
-    if (currentParam === nextValue) return
-
+    if (!requestedProducts || agentsLoading || unavailableProducts.length)
+      return
     const next = new URLSearchParams(searchParams)
-    if (nextValue) {
-      next.set(URL_PARAM_AGENTS, nextValue)
+    next.delete(URL_PARAM_PRODUCT)
+    if (requestedProducts.some((id) => id.includes(",") || id.trim() !== id)) {
+      next.delete(URL_PARAM_AGENTS)
+      for (const id of requestedProducts) next.append(URL_PARAM_PRODUCT, id)
+    } else if (requestedProducts.length) {
+      next.set(URL_PARAM_AGENTS, requestedProducts.join(","))
     } else {
       next.delete(URL_PARAM_AGENTS)
     }
-    setSearchParams(next, { replace: true })
-  }, [selectedProducts, searchParams, setSearchParams])
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true })
+    }
+  }, [
+    requestedProducts,
+    agentsLoading,
+    unavailableProducts,
+    searchParams,
+    setSearchParams,
+  ])
 
-  const selectedDescriptors = useMemo(() => {
-    if (selectedProducts === null) return []
-    const lookup = new Map(availableAgents.map((a) => [a.agentProduct, a]))
-    return selectedProducts
-      .map((p) => lookup.get(p))
-      .filter((a): a is ReceiptAgentDescriptor => Boolean(a))
-  }, [selectedProducts, availableAgents])
+  const selectedProducts =
+    requestedProducts === null
+      ? null
+      : selectedDescriptors.map((agent) => agent.agentProduct)
 
-  const { shares, totals, loading, errors, timeRange } = useReceiptData({
+  const receipt = useReceiptData({
     selectedAgents: selectedDescriptors,
     retryTick,
   })
 
+  const { shares, totals, loading, errors, timeRange } = receipt
+
   const handleSelectionChange = (next: string[]) => {
-    setSelectedProducts((prev) => {
-      if (prev !== null && selectionsEqual(prev, next)) return prev
-      return next
-    })
+    setRequestedProducts(next)
   }
 
   const rangeStart = useMemo(
@@ -185,6 +203,7 @@ export default function ReceiptPage() {
     try {
       const { toPng } = await import("html-to-image")
       const dataUrl = await toPng(node, {
+        filter: (element) => !(element instanceof HTMLButtonElement),
         pixelRatio: 2,
         cacheBust: true,
         backgroundColor: "transparent",
@@ -210,6 +229,7 @@ export default function ReceiptPage() {
         <ReceiptToolbar
           availableAgents={availableAgents}
           selectedProducts={effectiveSelected}
+          unavailableProducts={unavailableProducts}
           onChange={handleSelectionChange}
           loading={loading}
           onSave={handleSave}
@@ -217,7 +237,7 @@ export default function ReceiptPage() {
           canSave={hasData && !loading}
         />
 
-        <div className="min-w-0 flex-1 lg:flex lg:justify-center">
+        <div className="max-w-full min-w-0 flex-1 lg:flex lg:justify-center">
           {availableAgents.length > 0 && effectiveSelected.length === 0 ? (
             <div className="flex w-full max-w-[420px] items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-20 text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400">
               {t("receipt.selectOne")}
@@ -243,6 +263,10 @@ export default function ReceiptPage() {
                 user={receiptUser}
                 loading={loading}
                 hasError={errorCount > 0}
+                unavailableProducts={unavailableProducts}
+                unreportedAgents={receipt.unreportedAgents}
+                failedAgents={receipt.failedAgents}
+                onRetry={receipt.retryAgent}
               />
             </div>
           )}

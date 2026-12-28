@@ -429,6 +429,367 @@ def _preview_output_semantics(spans):
     }
 
 
+_ERROR_BODY_MAX_BYTES = 8192
+_DEFAULT_CAPACITY_ERROR_MESSAGE = (
+    "Trace query exceeds capacity; narrow the time range/page size or retry shortly"
+)
+_CAPACITY_ERROR_MESSAGES = {
+    "page_encoded_limit": (
+        "Trace query page exceeds the encoded size budget; "
+        "reduce the page size or narrow the time range"
+    ),
+    "window_source_limit": (
+        "Trace query window exceeds the source data budget; narrow the time range"
+    ),
+    "single_trace_limit": (
+        "A Trace in this query exceeds the single-Trace payload budget"
+    ),
+    "single_span_limit": (
+        "A Span in this query exceeds the single-Span payload budget"
+    ),
+}
+_CAPACITY_REASON_ALIASES = {
+    "page_encoded_limit": "page_encoded_limit",
+    "page_byte_limit": "page_encoded_limit",
+    "page_size_limit": "page_encoded_limit",
+    "page_budget_exceeded": "page_encoded_limit",
+    "window_source_limit": "window_source_limit",
+    "window_budget_exceeded": "window_source_limit",
+    "recovery_window_limit": "window_source_limit",
+    "window_resource_limit": "window_source_limit",
+    "single_trace_limit": "single_trace_limit",
+    "source_trace_payload_limit": "single_trace_limit",
+    "trace_payload_limit": "single_trace_limit",
+    "trace_size_limit": "single_trace_limit",
+    "single_span_limit": "single_span_limit",
+    "span_payload_limit": "single_span_limit",
+    "span_size_limit": "single_span_limit",
+}
+_BUSY_REASON_ALIASES = {
+    "query_capacity_busy": "query_capacity_busy",
+    "concurrency_limit": "query_capacity_busy",
+    "query_concurrency_limit": "query_capacity_busy",
+    "rate_limited": "query_capacity_busy",
+    "upstream_busy": "query_capacity_busy",
+}
+_SAFE_BUDGET_DETAIL_KEYS = (
+    "limit_bytes",
+    "max_bytes",
+    "limit_traces",
+    "limit_spans",
+    "limit_span_bytes",
+    "source_bytes",
+    "encoded_bytes",
+)
+_BYTE_UNITS = {
+    "b": 1,
+    "byte": 1,
+    "bytes": 1,
+    "kb": 1000,
+    "kib": 1024,
+    "mb": 1000 * 1000,
+    "mib": 1024 * 1024,
+    "gb": 1000 * 1000 * 1000,
+    "gib": 1024 * 1024 * 1024,
+}
+_NON_TRACE_DETAIL_SEGMENTS = frozenset(
+    {
+        "page",
+        "window",
+        "metrics-window",
+        "read-model",
+        "session-recovery",
+        "batch",
+        "io",
+        "usage",
+        "facets",
+        "metrics",
+    }
+)
+_WINDOW_SOURCE_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:complete\s+)?(?:recovery\s+|metrics\s+|source\s+|metadata\s+)?window\b.{0,80}\b(?:exceeds?|over)\b.{0,80}\b(?:resource\s+bound|source|metadata|spans?|traces?|budget|limit|capacity|envelope)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bwindow[_\s]+source[_\s]+(?:limit|budget|bound)\b", re.IGNORECASE),
+    re.compile(r"\bwhole[- ]window\b.{0,60}\b(?:budget|limit|bound)\b", re.IGNORECASE),
+)
+_PAGE_ENCODED_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:decoded\s+)?page(?:\s+and\s+facets)?\b.{0,40}\b(?:exceeds?|over)\b.{0,40}\b(?:encoded|byte|size)\s*(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bencoded\s+(?:page|response)\b.{0,60}\b(?:exceeds?|budget|limit)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bpage[_\s]+encoded[_\s]+(?:limit|budget)\b", re.IGNORECASE),
+    re.compile(
+        r"\btrace\s+page\s+exceeds\s+(?:the\s+)?(?:encoded|byte|size|resource)\s+(?:budget|limit|bound)(?:\s*;|\s*$)",
+        re.IGNORECASE,
+    ),
+)
+_SINGLE_SPAN_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:single\s+)?span(?:\s+(?:payload|body|row|size))?\b.{0,60}\b(?:exceeds?|over)\b.{0,60}\b(?:payload|byte|size|resource)?\s*(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bper[- ]span\b.{0,40}\b(?:budget|limit|bound)\b.{0,30}\bexceeded\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:single_span_limit|span_payload_limit)\b", re.IGNORECASE),
+)
+_SINGLE_TRACE_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:single\s+|source\s+)?trace(?:\s+(?:payload|body|source|size))?\b.{0,60}\b(?:exceeds?|over)\b.{0,60}\b(?:payload|byte|size|span|resource)?\s*(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bper[- ]trace\b.{0,40}\b(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:single_trace_limit|source_trace_payload_limit|trace_payload_limit)\b",
+        re.IGNORECASE,
+    ),
+)
+_BUSY_MESSAGE_PATTERN = re.compile(
+    r"\b(?:concurrency\s+limit|capacity\s+is\s+busy|too\s+many\s+concurrent)\b",
+    re.IGNORECASE,
+)
+
+
+def _positive_int(value: Any) -> int | None:
+    if type(value) is int and 0 < value < 2**63:
+        return value
+    return None
+
+
+def _parse_byte_bound(amount: str, unit: str) -> int | None:
+    factor = _BYTE_UNITS.get(unit.lower())
+    if factor is None or not amount.isdigit():
+        return None
+    value = int(amount) * factor
+    return value if 0 < value < 2**63 else None
+
+
+def _is_single_trace_detail_request(
+    path: str | None, view: str | None
+) -> bool:
+    if isinstance(view, str) and view.strip().lower() in ("outline", "preview", "count"):
+        return True
+    if not isinstance(path, str):
+        return False
+    clean_path = path.split("?", 1)[0].rstrip("/")
+    prefix = "/api/v1/ai-vision/traces/"
+    if not clean_path.startswith(prefix):
+        return False
+    suffix = clean_path[len(prefix):]
+    return bool(suffix) and "/" not in suffix and suffix not in _NON_TRACE_DETAIL_SEGMENTS
+
+
+def _read_bounded_error_json(
+    response: requests.Response, *, max_bytes: int = _ERROR_BODY_MAX_BYTES
+) -> dict[str, Any]:
+    """Read at most ``max_bytes`` of an upstream error JSON object without buffering large bodies."""
+    if max_bytes <= 0:
+        return {}
+    headers = getattr(response, "headers", None)
+    if headers and not headers.get("Content-Encoding"):
+        try:
+            declared = int(headers.get("Content-Length", "0"))
+        except (ValueError, TypeError):
+            declared = 0
+        if declared > max_bytes:
+            return {}
+    if getattr(response, "_content_consumed", False):
+        content = getattr(response, "_content", b"")
+        if not isinstance(content, (bytes, bytearray)) or not content or len(content) > max_bytes:
+            return {}
+        error_body = bytes(content)
+    else:
+        error_body = bytearray()
+        chunk_size = min(1024, max_bytes)
+        try:
+            for chunk in response.iter_content(chunk_size=chunk_size):
+                if len(error_body) + len(chunk) > max_bytes:
+                    return {}
+                error_body.extend(chunk)
+                if len(error_body) >= max_bytes:
+                    break
+        except (requests.RequestException, OSError):
+            return {}
+        if not error_body:
+            return {}
+    try:
+        parsed = json.loads(error_body)
+    except (ValueError, AttributeError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _iter_error_containers(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    containers: list[dict[str, Any]] = []
+    if not isinstance(payload, dict):
+        return containers
+    error = payload.get("error")
+    if isinstance(error, dict):
+        containers.append(error)
+        if isinstance(error.get("details"), dict):
+            containers.append(error["details"])
+    data = payload.get("data")
+    if isinstance(data, dict):
+        containers.append(data)
+    details = payload.get("details")
+    if isinstance(details, dict):
+        containers.append(details)
+    containers.append(payload)
+    return containers
+
+
+def _extract_safe_budget_details(
+    containers: list[dict[str, Any]], *, reason: str, message: str | None
+) -> dict[str, int]:
+    details: dict[str, int] = {}
+    for container in containers:
+        for key in _SAFE_BUDGET_DETAIL_KEYS:
+            if key not in details:
+                parsed = _positive_int(container.get(key))
+                if parsed is not None:
+                    details[key] = parsed
+    if not message:
+        return details
+    if reason == "page_encoded_limit" and "limit_bytes" not in details:
+        match = re.search(
+            r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB|bytes?)\s+encoded\s+(?:budget|limit)\b",
+            message,
+            re.IGNORECASE,
+        )
+        if match:
+            bound = _parse_byte_bound(match.group(1), match.group(2))
+            if bound is not None:
+                details["limit_bytes"] = bound
+    elif reason == "window_source_limit":
+        if "limit_bytes" not in details:
+            match = re.search(
+                r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB)\s+(?:source|metadata)\b",
+                message,
+                re.IGNORECASE,
+            )
+            if match:
+                bound = _parse_byte_bound(match.group(1), match.group(2))
+                if bound is not None:
+                    details["limit_bytes"] = bound
+        if "limit_traces" not in details:
+            match = re.search(r"\b(\d+)\s+traces?\b", message, re.IGNORECASE)
+            if match:
+                bound = _positive_int(int(match.group(1)))
+                if bound is not None:
+                    details["limit_traces"] = bound
+        if "limit_spans" not in details:
+            match = re.search(r"\b(\d+)\s+spans?\b", message, re.IGNORECASE)
+            if match:
+                bound = _positive_int(int(match.group(1)))
+                if bound is not None:
+                    details["limit_spans"] = bound
+        if "limit_span_bytes" not in details:
+            match = re.search(
+                r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB)\s+per\s+span\b",
+                message,
+                re.IGNORECASE,
+            )
+            if match:
+                bound = _parse_byte_bound(match.group(1), match.group(2))
+                if bound is not None:
+                    details["limit_span_bytes"] = bound
+    elif reason in ("single_trace_limit", "single_span_limit") and "limit_bytes" not in details:
+        match = re.search(r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB)\b", message, re.IGNORECASE)
+        if match:
+            bound = _parse_byte_bound(match.group(1), match.group(2))
+            if bound is not None:
+                details["limit_bytes"] = bound
+    return details
+
+
+def _classify_capacity_error(
+    payload: dict[str, Any],
+    *,
+    path: str | None = None,
+    view: str | None = None,
+) -> tuple[str | None, dict[str, int]]:
+    """Map a bounded upstream 413 JSON body to a closed allowlist of safe reasons."""
+    containers = _iter_error_containers(payload)
+    messages: list[str] = []
+    for container in containers:
+        for key in ("reason", "code", "errorType", "type"):
+            raw = container.get(key)
+            if isinstance(raw, str):
+                mapped = _CAPACITY_REASON_ALIASES.get(raw.strip().lower())
+                if mapped is not None:
+                    msg = next(
+                        (
+                            c[k][:1024]
+                            for c in containers
+                            for k in ("message", "error")
+                            if isinstance(c.get(k), str) and c[k].strip()
+                        ),
+                        None,
+                    )
+                    return mapped, _extract_safe_budget_details(
+                        containers, reason=mapped, message=msg
+                    )
+        for key in ("message", "error"):
+            raw = container.get(key)
+            if isinstance(raw, str) and raw.strip():
+                messages.append(raw[:1024])
+    # Single-trace detail endpoints (including view=outline/preview) reuse
+    # SigNoz's recovery-window payload budget error when one trace exceeds its
+    # outline/preview/response budget. Attribute that to the single trace
+    # unless a more specific per-span limit is reported.
+    if _is_single_trace_detail_request(path, view):
+        pattern_groups = (
+            ("single_span_limit", _SINGLE_SPAN_LIMIT_PATTERNS),
+            ("single_trace_limit", _SINGLE_TRACE_LIMIT_PATTERNS),
+            ("single_trace_limit", _WINDOW_SOURCE_LIMIT_PATTERNS),
+            ("page_encoded_limit", _PAGE_ENCODED_LIMIT_PATTERNS),
+        )
+    else:
+        # Check window limits (including compatibility trace-page metadata
+        # windows) before page and per-trace/per-span patterns because window
+        # bound messages can include a page prefix or per-span figures.
+        pattern_groups = (
+            ("window_source_limit", _WINDOW_SOURCE_LIMIT_PATTERNS),
+            ("page_encoded_limit", _PAGE_ENCODED_LIMIT_PATTERNS),
+            ("single_span_limit", _SINGLE_SPAN_LIMIT_PATTERNS),
+            ("single_trace_limit", _SINGLE_TRACE_LIMIT_PATTERNS),
+        )
+    for message in messages:
+        for reason, patterns in pattern_groups:
+            if any(pattern.search(message) for pattern in patterns):
+                return reason, _extract_safe_budget_details(
+                    containers, reason=reason, message=message
+                )
+    return None, {}
+
+
+def _classify_busy_error(payload: dict[str, Any]) -> str | None:
+    containers = _iter_error_containers(payload)
+    for container in containers:
+        for key in ("reason", "code", "errorType", "type"):
+            raw = container.get(key)
+            if isinstance(raw, str):
+                mapped = _BUSY_REASON_ALIASES.get(raw.strip().lower())
+                if mapped is not None:
+                    return mapped
+    for container in containers:
+        for key in ("message", "error"):
+            raw = container.get(key)
+            if isinstance(raw, str) and _BUSY_MESSAGE_PATTERN.search(raw[:1024]):
+                return "query_capacity_busy"
+    return None
+
+
 class _SigNozClient:
     def __init__(self, config: dict[str, Any]) -> None:
         endpoint = config.get("endpoint") or config.get("signoz_endpoint")
@@ -450,29 +811,41 @@ class _SigNozClient:
         return headers
 
     @staticmethod
-    def _decode(response: requests.Response, *, bounded_content=False) -> dict[str, Any]:
+    def _decode(
+        response: requests.Response,
+        *,
+        bounded_content=False,
+        path: str | None = None,
+        view: str | None = None,
+    ) -> dict[str, Any]:
         limit = positive_setting("AIVISION_TRACE_RESPONSE_MAX_BYTES", 32 * 1024 * 1024)
         try:
             if response.status_code == 404:
                 raise TraceQueryServiceError("Telemetry record not found", 3019)
             if response.status_code == 413:
-                raise TraceQueryServiceError("Trace query exceeds capacity; narrow the time range/page size or retry shortly", 3036)
+                error_payload = _read_bounded_error_json(response)
+                reason, details = _classify_capacity_error(
+                    error_payload, path=path, view=view
+                )
+                raise TraceQueryServiceError(
+                    _CAPACITY_ERROR_MESSAGES.get(reason, _DEFAULT_CAPACITY_ERROR_MESSAGE),
+                    3036,
+                    reason=reason,
+                    details=details or None,
+                )
             busy = upstream_rate_limit_error(response)
             if busy is not None:
+                error_payload = _read_bounded_error_json(response)
+                busy_reason = _classify_busy_error(error_payload)
+                if busy_reason is not None:
+                    busy.reason = busy_reason
                 raise busy
             if response.status_code == 400:
                 # Older SigNoz uses invalid_input/400 for bounded recovery.
                 # Inspect only a small error body; never turn arbitrary 400s
                 # (or authorization/transport errors) into capacity failures.
-                error_body = bytearray()
-                for chunk in response.iter_content(chunk_size=1024):
-                    error_body.extend(chunk)
-                    if len(error_body) > 8192:
-                        break
-                try:
-                    error = json.loads(error_body).get("error", {}) if len(error_body) <= 8192 else {}
-                except (ValueError, AttributeError, RecursionError):
-                    error = {}
+                error_payload = _read_bounded_error_json(response)
+                error = error_payload.get("error", {}) if isinstance(error_payload, dict) else {}
                 # Older stores ignore bounded_content and fail in the generic
                 # row reader. Only a list's exact body read may recover this way.
                 if (bounded_content and isinstance(error, dict) and error.get("code") == "invalid_input"
@@ -483,9 +856,28 @@ class _SigNozClient:
                 if (isinstance(error, dict) and error.get("code") == "invalid_input"
                         and isinstance(error.get("message"), str)
                         and error["message"].startswith("complete recovery window exceeds ")):
+                    reason = (
+                        "single_trace_limit"
+                        if _is_single_trace_detail_request(path, view)
+                        else "window_source_limit"
+                    )
+                    details = _extract_safe_budget_details(
+                        _iter_error_containers(error_payload),
+                        reason=reason,
+                        message=error["message"][:1024],
+                    )
+                    message = (
+                        _CAPACITY_ERROR_MESSAGES["single_trace_limit"]
+                        if reason == "single_trace_limit"
+                        else (
+                            "Trace recovery exceeds the data-size budget; narrow the time range. "
+                            "Reducing page size may not reduce whole-window recovery."
+                        )
+                    )
                     raise TraceQueryServiceError(
-                        "Trace recovery exceeds the data-size budget; narrow the time range. "
-                        "Reducing page size may not reduce whole-window recovery.", 3036,
+                        message, 3036,
+                        reason=reason,
+                        details=details or None,
                     )
             response.raise_for_status()
             try:
@@ -540,7 +932,12 @@ class _SigNozClient:
                 timeout=30,
                 stream=True,
             )
-            return self._decode(response, bounded_content=(params or {}).get("bounded_content") == "1")
+            return self._decode(
+                response,
+                bounded_content=(params or {}).get("bounded_content") == "1",
+                path=path,
+                view=(params or {}).get("view"),
+            )
 
     def session_recovery(self, *, params):
         from .session_recovery import (
@@ -559,7 +956,7 @@ class _SigNozClient:
                 raise SessionRecoveryUnavailable
             media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             if response.status_code != 200 or media_type != CONTENT_TYPE:
-                result = self._decode(response)
+                result = self._decode(response, path=RECOVERY_PATH)
                 if result.get("supported") is False and isinstance(result.get("reason"), str) and result["reason"]:
                     raise SessionRecoveryUnavailable
                 invalid("unexpected response media type")
@@ -591,7 +988,7 @@ class _SigNozClient:
                 stream=True,
                 **body,
             )
-            return self._decode(response)
+            return self._decode(response, path=path)
 
 
 class SignozTraceProvider:

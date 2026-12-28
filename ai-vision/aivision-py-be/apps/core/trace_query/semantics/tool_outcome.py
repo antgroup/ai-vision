@@ -17,6 +17,11 @@ _SCRIPT_OUTPUT_HEADER = re.compile(
     r"Script completed\r?\nWall time:?[ \t]+[0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\n"
     r"Output:[ \t]*(?:\r?\n)?"
 )
+_SECONDS = r"[0-9]+(?:\.[0-9]+)? seconds"
+_SCRIPT_FAILED_HEADER = re.compile(
+    rf"Script failed\r?\nWall time {_SECONDS}"
+    rf"(?: \(code-mode {_SECONDS}; overhead -?{_SECONDS}\))?\r?\nOutput:(?:\r?\n)?"
+)
 _WALL_TIME_OUTPUT_HEADER = re.compile(
     r"Wall time: [0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?"
 )
@@ -128,6 +133,34 @@ def transport_wrapper_outcome(result: object) -> str:
     if isinstance(result, list) and _MCP_TOOL_ERROR.match(text):
         return "error"
     return "unknown"
+
+
+def _script_header(blocks: object) -> str:
+    if not isinstance(blocks, list) or not 2 <= len(blocks) <= 257:
+        return ""
+    header = blocks[0]
+    if not isinstance(header, dict) or header.get("type") != "text":
+        return ""
+    content = header.get("content")
+    return content if isinstance(content, str) else ""
+
+
+def has_script_header(output: str) -> bool:
+    if not output.lstrip().startswith(("[", '"')):
+        return False
+    header = _script_header(_decode_result(output))
+    return bool(
+        _SCRIPT_FAILED_HEADER.fullmatch(header)
+        or _SCRIPT_OUTPUT_HEADER.fullmatch(header)
+    )
+
+
+def codex_script_failed(attributes: dict, blocks: object) -> bool:
+    """Only the first block of an exec or wait result carries the script status."""
+    return (
+        attributes.get("gen_ai.tool.name") in ("exec", "wait")
+        and _SCRIPT_FAILED_HEADER.fullmatch(_script_header(blocks)) is not None
+    )
 
 
 def script_result_blocks(output: object) -> tuple[object, ...]:
@@ -277,6 +310,8 @@ def tool_span_outcome(
     if output is None:
         output = attributes.get("agentic.skill.output")
     result = _decode_result(output)
+    if codex_script_failed(attributes, result):
+        return "error"
     outcomes = _sdk_tool_message_outcomes(attributes, require_exit_for_success)
     if explicit == "ok":
         outcomes.append("ok")

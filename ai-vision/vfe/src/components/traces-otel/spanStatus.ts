@@ -1,7 +1,9 @@
 import type { OTelSpan } from "./types"
 
 /** Prefer the reported status object, then fall back to the flat status field. */
-export function normalizedStatusCode(span: OTelSpan): string | null {
+export function normalizedStatusCode(
+  span: Pick<OTelSpan, "status" | "status_code">
+): string | null {
   const statusCode = span.status?.code
   const value =
     statusCode === undefined ||
@@ -46,12 +48,17 @@ export function hasPilotToolError(span: OTelSpan): boolean {
   )
 }
 
-export function hasExplicitErrorMarker(span: OTelSpan): boolean {
-  if (isRecognizedErrorStatusCode(normalizedStatusCode(span))) return true
+export function hasLangfuseErrorLevel(
+  span: Pick<OTelSpan, "attributes">
+): boolean {
   return (
-    hasPilotToolError(span) ||
     String(span.attributes?.["langfuse.observation.level"] ?? "")
       .trim()
       .toUpperCase() === "ERROR"
   )
+}
+
+export function hasExplicitErrorMarker(span: OTelSpan): boolean {
+  if (isRecognizedErrorStatusCode(normalizedStatusCode(span))) return true
+  return hasPilotToolError(span) || hasLangfuseErrorLevel(span)
 }

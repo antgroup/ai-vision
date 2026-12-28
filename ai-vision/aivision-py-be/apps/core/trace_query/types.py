@@ -37,6 +37,12 @@ class TraceQueryServiceError(Exception):
             return None
         return value
 
+    def public_data(self) -> dict[str, Any] | None:
+        data = dict(self.details) if self.details else {}
+        if self.reason:
+            data["reason"] = self.reason
+        return data or None
+
 
 class TraceProviderNotConfiguredError(TraceQueryServiceError):
     """Raised when no trace backend is available for the target space."""
