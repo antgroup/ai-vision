@@ -4,6 +4,7 @@ import {
 } from "../traces/shared/traceUserInput.ts"
 import { traceRecordedTextPart } from "../traces/shared/traceCodeTextParts.ts"
 import {
+  hasLangfuseErrorLevel,
   isRecognizedErrorStatusCode,
   normalizedStatusCode,
 } from "./spanStatus.ts"
@@ -392,7 +393,7 @@ export function resolveToolSpanOutcome(
   const reported = span.attributes?.["pilot.tool.outcome"]
   if (
     isRecognizedErrorStatusCode(normalizedStatusCode(span)) ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR" ||
+    hasLangfuseErrorLevel(span) ||
     reported === "error"
   )
     return "error"
