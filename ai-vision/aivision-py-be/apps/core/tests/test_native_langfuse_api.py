@@ -917,3 +917,292 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
         self.assertEqual(
             trace_output_state(explicit_canonical["output"], explicit_root), "available"
         )
+
+        # Explicit gen_ai.output.messages without finish_reason stays authoritative
+        # and never falls through to a stale Langfuse cancelled finish_reason.
+        explicit_no_finish_detail = {
+            "traceId": "lf-explicit-no-finish",
+            "spans": [
+                {
+                    "trace_id": "lf-explicit-no-finish",
+                    "span_id": "root",
+                    "parent_span_id": "",
+                    "name": "Chat",
+                    "start_time_unix_nano": "1000000000",
+                    "end_time_unix_nano": "2000000000",
+                    "attributes": {
+                        "langfuse.observation.type": "generation",
+                        "gen_ai.output.messages": json.dumps(
+                            [{"role": "assistant", "content": "done"}]
+                        ),
+                        "langfuse.observation.output": json.dumps(
+                            [
+                                {
+                                    "role": "assistant",
+                                    "content": "stale",
+                                    "finish_reason": "cancelled",
+                                }
+                            ]
+                        ),
+                    },
+                }
+            ],
+        }
+        explicit_no_finish = project_native_trace(
+            explicit_no_finish_detail, project_id="space-1"
+        )
+        self.assertEqual(
+            trace_output_state(
+                explicit_no_finish["output"], explicit_no_finish["observations"][0]
+            ),
+            "available",
+        )
+
+    def _run_provider_preview_and_io(self, trace_id, span):
+        from apps.core.trace_query.signoz.provider import SignozTraceProvider
+        from apps.core.trace_query.types import TraceDetailQuery, TraceIOBatchQuery
+
+        provider = SignozTraceProvider()
+        space = SimpleNamespace(uuid="space-1")
+        user = SimpleNamespace(user_uuid="user-1")
+        config = {"endpoint": "http://signoz.invalid", "agent_product_filter": "langfuse"}
+        params = {"from": 1000, "to": 2000, "agent_uuid": "agent-1"}
+        count = {"view": "count", "traceId": trace_id, "spanCount": 1}
+        listing = {"data": [{"trace_id": trace_id, "span_count": 1}]}
+
+        client = Mock()
+        client.get.side_effect = [
+            {"view": "preview", "traceId": trace_id, "spans": [span]},
+            count,
+            {"traceId": trace_id, "spans": [span]},
+            listing,
+        ]
+        with (
+            patch(
+                "apps.core.trace_query.signoz.provider.get_space_model_prices",
+                return_value=[],
+            ),
+            patch(
+                "apps.core.trace_query.signoz.provider.require_default_subject",
+                return_value="subject-1",
+            ),
+            patch.object(SignozTraceProvider, "_context", return_value=(client, config)),
+        ):
+            preview = provider.get_trace_detail(
+                TraceDetailQuery(
+                    space, user, {**params, "small_preview": "1"}, trace_id
+                )
+            )
+            io_item = provider.get_trace_io_batch(
+                TraceIOBatchQuery(space, user, params, [trace_id])
+            )["data"][0]
+        return preview, io_item
+
+    def _normalized_langfuse_attrs(self, raw_attrs, *, strip_genai):
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+
+        from apps.core.views.langfuse_ingest import _normalize_langfuse_span
+
+        request = ExportTraceServiceRequest()
+        pb_span = request.resource_spans.add().scope_spans.add().spans.add()
+        pb_span.trace_id = b"0123456789abcdef"
+        pb_span.span_id = b"01234567"
+        pb_span.name = "Chat"
+        for key, value in raw_attrs.items():
+            item = pb_span.attributes.add()
+            item.key = key
+            item.value.string_value = value
+        _normalize_langfuse_span(pb_span)
+        attrs = {}
+        for item in pb_span.attributes:
+            which = item.value.WhichOneof("value")
+            attrs[item.key] = getattr(item.value, which)
+        if strip_genai:
+            attrs.pop("gen_ai.input.messages", None)
+            attrs.pop("gen_ai.output.messages", None)
+        return attrs
+
+    def test_langfuse_business_array_finish_reason_does_not_mark_trace_cancelled(self):
+        job_records = [{"job": "old", "finish_reason": "cancelled"}]
+        payloads = (
+            ("direct_array", job_records),
+            ("messages_container", {"messages": job_records}),
+        )
+        for shape, output_payload in payloads:
+            for strip_genai in (False, True):
+                with self.subTest(shape=shape, strip_genai=strip_genai):
+                    attrs = self._normalized_langfuse_attrs(
+                        {
+                            "langfuse.observation.type": "generation",
+                            "langfuse.observation.model.name": "gpt-4o",
+                            "langfuse.observation.input": json.dumps(
+                                [{"role": "user", "content": "Check job status"}]
+                            ),
+                            "langfuse.observation.output": json.dumps(output_payload),
+                        },
+                        strip_genai=strip_genai,
+                    )
+                    trace_id = f"lf-job-{shape}-{int(strip_genai)}"
+                    span = {
+                        "trace_id": trace_id,
+                        "span_id": "span-root",
+                        "parent_span_id": "",
+                        "name": "Chat",
+                        "start_time_unix_nano": "1788930000000000000",
+                        "end_time_unix_nano": "1788930001000000000",
+                        "status": {"code": "STATUS_CODE_OK"},
+                        "resource": {
+                            "aivision.space.id": "space-1",
+                            "aivision.agent.id": "agent-1",
+                        },
+                        "attributes": attrs,
+                    }
+                    preview, io_item = self._run_provider_preview_and_io(trace_id, span)
+                    self.assertEqual(preview["semantics"]["outputState"], "available")
+                    self.assertEqual(io_item["outputState"], "available")
+                    self.assertEqual(preview["semantics"]["output"], output_payload)
+                    self.assertEqual(io_item["outputValue"], output_payload)
+                    self.assertIsNotNone(io_item["outputSource"])
+                    self.assertEqual(io_item["outputSource"]["spanId"], "span-root")
+
+    def test_langfuse_non_generation_and_non_string_role_do_not_misclassify_output_state(
+        self,
+    ):
+        from apps.core.trace_query.semantics.observations import (
+            project_native_trace,
+            trace_output_state,
+        )
+
+        # Tool spans must never classify langfuse.observation.output as cancelled,
+        # whether returning business records or role-bearing message arrays.
+        tool_cases = (
+            ("tool_business_array", [{"job": "old", "finish_reason": "cancelled"}]),
+            (
+                "tool_role_messages",
+                [{"role": "assistant", "content": "x", "finish_reason": "cancelled"}],
+            ),
+        )
+        for label, output_payload in tool_cases:
+            with self.subTest(case=label):
+                attrs = self._normalized_langfuse_attrs(
+                    {
+                        "langfuse.observation.type": "tool",
+                        "gen_ai.span.kind": "LLM",
+                        "langfuse.observation.output": json.dumps(output_payload),
+                    },
+                    strip_genai=True,
+                )
+                trace_id = f"lf-{label}"
+                span = {
+                    "trace_id": trace_id,
+                    "span_id": "span-tool",
+                    "parent_span_id": "",
+                    "name": "lookup_jobs",
+                    "start_time_unix_nano": "1788930000000000000",
+                    "end_time_unix_nano": "1788930001000000000",
+                    "status": {"code": "STATUS_CODE_OK"},
+                    "resource": {
+                        "aivision.space.id": "space-1",
+                        "aivision.agent.id": "agent-1",
+                    },
+                    "attributes": attrs,
+                }
+                preview, io_item = self._run_provider_preview_and_io(trace_id, span)
+                self.assertEqual(preview["semantics"]["outputState"], "available")
+                self.assertEqual(io_item["outputState"], "available")
+                self.assertEqual(io_item["outputValue"], output_payload)
+                self.assertIsNotNone(io_item["outputSource"])
+
+        # Non-string or blank role values in generation outputs must not trigger cancellation
+        # under either dual-write (#589 alone) or Langfuse-only (#589 + #591).
+        invalid_role_cases = (
+            ("non_string_role", [{"role": ["admin"], "finish_reason": "cancelled"}]),
+            ("blank_role", [{"role": "   ", "finish_reason": "cancelled"}]),
+        )
+        for label, output_payload in invalid_role_cases:
+            for strip_genai in (False, True):
+                with self.subTest(case=label, strip_genai=strip_genai):
+                    attrs = self._normalized_langfuse_attrs(
+                        {
+                            "langfuse.observation.type": "generation",
+                            "langfuse.observation.model.name": "gpt-4o",
+                            "langfuse.observation.output": json.dumps(output_payload),
+                        },
+                        strip_genai=strip_genai,
+                    )
+                    trace_id = f"lf-{label}-{int(strip_genai)}"
+                    span = {
+                        "trace_id": trace_id,
+                        "span_id": "span-gen",
+                        "parent_span_id": "",
+                        "name": "Chat",
+                        "start_time_unix_nano": "1788930000000000000",
+                        "end_time_unix_nano": "1788930001000000000",
+                        "status": {"code": "STATUS_CODE_OK"},
+                        "resource": {
+                            "aivision.space.id": "space-1",
+                            "aivision.agent.id": "agent-1",
+                        },
+                        "attributes": attrs,
+                    }
+                    preview, io_item = self._run_provider_preview_and_io(trace_id, span)
+                    self.assertEqual(preview["semantics"]["outputState"], "available")
+                    self.assertEqual(io_item["outputState"], "available")
+                    self.assertIsNotNone(io_item["outputSource"])
+
+        # Embedding spans are excluded even when openinference.span.kind is LLM,
+        # while eligible openinference/gen_ai LLM spans still detect genuine cancellation.
+        role_cancelled = json.dumps(
+            [{"role": "assistant", "content": "partial", "finish_reason": "cancelled"}]
+        )
+        eligibility_cases = (
+            (
+                "embedding_excluded",
+                {
+                    "langfuse.observation.type": "embedding",
+                    "openinference.span.kind": "LLM",
+                    "langfuse.observation.output": role_cancelled,
+                },
+                "available",
+            ),
+            (
+                "openinference_llm_eligible",
+                {
+                    "openinference.span.kind": "LLM",
+                    "langfuse.observation.output": role_cancelled,
+                },
+                "cancelled",
+            ),
+            (
+                "genai_span_kind_llm_fallback_eligible",
+                {
+                    "gen_ai.span.kind": "LLM",
+                    "langfuse.observation.output": role_cancelled,
+                },
+                "cancelled",
+            ),
+        )
+        for label, attrs, expected in eligibility_cases:
+            with self.subTest(case=label):
+                detail = {
+                    "traceId": f"lf-{label}",
+                    "spans": [
+                        {
+                            "trace_id": f"lf-{label}",
+                            "span_id": "root",
+                            "parent_span_id": "",
+                            "name": "Chat",
+                            "start_time_unix_nano": "1000000000",
+                            "end_time_unix_nano": "2000000000",
+                            "status": {"code": "STATUS_CODE_OK"},
+                            "attributes": attrs,
+                        }
+                    ],
+                }
+                canonical = project_native_trace(detail, project_id="space-1")
+                self.assertEqual(
+                    trace_output_state(canonical["output"], canonical["observations"][0]),
+                    expected,
+                )

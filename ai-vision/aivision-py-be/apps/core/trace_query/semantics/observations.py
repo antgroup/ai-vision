@@ -486,12 +486,54 @@ def pilot_terminal_finish_reason(messages):
             messages = json.loads(messages)
         except (ValueError, RecursionError):
             return None
-    if isinstance(messages, dict) and isinstance(messages.get("messages"), list):
-        messages = messages["messages"]
     if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
         finish = messages[-1].get("finish_reason")
         if isinstance(finish, str) and finish.strip():
             return finish.strip().casefold()
+    return None
+
+
+def _normalized_kind(value):
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _is_langfuse_generation_observation(attrs):
+    """Match generation/LLM eligibility used by Langfuse message normalization."""
+    obs_type = _normalized_kind(attrs.get("langfuse.observation.type"))
+    oi_type = _normalized_kind(attrs.get("openinference.span.kind"))
+    normalized_type = obs_type or oi_type
+    if normalized_type == "embedding":
+        return False
+    if normalized_type == "generation" or oi_type == "llm":
+        return True
+    if not normalized_type:
+        return _normalized_kind(attrs.get("gen_ai.span.kind")) == "llm"
+    return False
+
+
+def _langfuse_output_finish_reason(attrs):
+    if not _is_langfuse_generation_observation(attrs):
+        return None
+    raw = attrs.get("langfuse.observation.output")
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, RecursionError):
+            return None
+    else:
+        parsed = raw
+    messages = parsed.get("messages") if isinstance(parsed, dict) else parsed
+    if (
+        isinstance(messages, list)
+        and messages
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("role"), str)
+            and bool(item["role"].strip())
+            for item in messages
+        )
+    ):
+        return pilot_terminal_finish_reason(messages)
     return None
 
 
@@ -502,11 +544,14 @@ def _observation_output_finish_reason(observation):
     standard = "gen_ai.output.messages"
     if standard in attrs and standard not in sources:
         return pilot_terminal_finish_reason(attrs.get(standard))
-    for key in (standard, "langfuse.observation.output"):
-        finish_reason = pilot_terminal_finish_reason(attrs.get(key))
+    if standard in attrs and not (
+        sources.get(standard) == "langfuse.observation.output"
+        and "langfuse.observation.output" in attrs
+    ):
+        finish_reason = pilot_terminal_finish_reason(attrs.get(standard))
         if finish_reason is not None:
             return finish_reason
-    return None
+    return _langfuse_output_finish_reason(attrs)
 
 
 def _value_state(value):
