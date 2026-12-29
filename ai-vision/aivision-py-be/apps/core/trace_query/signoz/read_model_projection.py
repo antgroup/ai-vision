@@ -1,6 +1,7 @@
 """Bounded canonical projector for the versioned SigNoz Trace read model."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from contextlib import closing
 from heapq import nlargest
@@ -319,6 +320,15 @@ def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False):
         yield identifiers, [{'supported': False, 'reason': 'source_memory_budget', 'trace_id': identifiers[0]}]
 
 
+def _strip_operation_previews(payload):
+    row = payload.get('row')
+    if not isinstance(row, dict) or '_operation_previews' not in row:
+        return payload
+    cleaned = dict(row)
+    cleaned.pop('_operation_previews', None)
+    return {**payload, 'row': cleaned}
+
+
 def _publish_chunk(client, payloads, payload_sizes=None):
     if not payloads:
         return []
@@ -344,10 +354,14 @@ def _publish_chunk(client, payloads, payload_sizes=None):
     try:
         response = client.post(PATH + "/batch-publish", payload={"projections": payloads})
     except TraceQueryServiceError as exc:
-        if exc.code != 3019:
+        if exc.code == 3019:
+            client._projection_batch_publish = False
+            return _publish_chunk(client, payloads, payload_sizes)
+        if any(isinstance(p.get('row'), dict) and '_operation_previews' in p['row'] for p in payloads):
+            stripped = [_strip_operation_previews(p) for p in payloads]
+            response = client.post(PATH + "/batch-publish", payload={"projections": stripped})
+        else:
             raise
-        client._projection_batch_publish = False
-        return _publish_chunk(client, payloads, payload_sizes)
     data = response.get("data")
     if (response.get("supported") is not True or response.get("contract") != "native-trace-publish-batch-v1"
             or not isinstance(data, list) or len(data) != len(payloads)):
@@ -357,9 +371,10 @@ def _publish_chunk(client, payloads, payload_sizes=None):
     return data
 
 
-def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False):
+def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False, workers=1):
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500")
+    workers = max(1, min(int(workers or 1), 8))
     counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0}
     if backfill:
         enrolled = client.post(PATH + "/backfill", payload={"space_id": str(space_id), "limit": limit})
@@ -394,23 +409,21 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
             raise TraceQueryServiceError("Duplicate or unordered dirty Trace page", 3035)
         previous = identifier
         identifiers.append(identifier)
-    def publish(payloads, payload_sizes):
-        receipts = _publish_chunk(client, payloads, payload_sizes)
-        for payload, published in zip(payloads, receipts):
-            if published.get("supported") is False and published.get("reason") in {"source_revision_changed", "maintenance_generation_changed"}:
-                counts["conflicts"] += 1
-            elif published.get("supported") is not True:
-                raise ProjectionDeferred(published.get("reason", "publication_unavailable"))
-            elif published.get("published") is not True or published.get("source_revision") != payload["source_revision"]:
-                raise TraceQueryServiceError("Invalid projection publication receipt", 3035)
-            else:
-                counts["published"] += 1
+    def _process_slice(slice_ids):
+        local_counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0}
+        def local_publish(payloads, payload_sizes):
+            receipts = _publish_chunk(client, payloads, payload_sizes)
+            for payload, published in zip(payloads, receipts):
+                if published.get("supported") is False and published.get("reason") in {"source_revision_changed", "maintenance_generation_changed"}:
+                    local_counts["conflicts"] += 1
+                elif published.get("supported") is not True:
+                    raise ProjectionDeferred(published.get("reason", "publication_unavailable"))
+                elif published.get("published") is not True or published.get("source_revision") != payload["source_revision"]:
+                    raise TraceQueryServiceError("Invalid projection publication receipt", 3035)
+                else:
+                    local_counts["published"] += 1
 
-    for offset in range(0, len(identifiers), 100):
-        chunk = identifiers[offset:offset+100]
-        # A consumer exception/cancellation must close the suspended generator
-        # immediately, even while its traceback retains the caller's frame.
-        with closing(_bounded_snapshot_chunks(client, space_id, chunk)) as batches:
+        with closing(_bounded_snapshot_chunks(client, space_id, slice_ids)) as batches:
             for chunk, snapshots in batches:
                 payloads = []
                 payload_sizes = []
@@ -418,7 +431,7 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                 payload = snapshot = None
                 try:
                     for index, (identifier, snapshot) in enumerate(zip(chunk, snapshots)):
-                        counts["seen"] += 1
+                        local_counts["seen"] += 1
                         if snapshot.get("trace_id", identifier) != identifier:
                             raise TraceQueryServiceError("Projection snapshot belongs to another Trace", 3035)
                         try:
@@ -430,22 +443,35 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                                     raise ProjectionDeferred('content_capability_unavailable')
                             size = _payload_size(payload)
                             if payloads and payload_bytes + size > _PUBLISH_TARGET_BYTES - 4096:
-                                publish(payloads, payload_sizes)
+                                local_publish(payloads, payload_sizes)
                                 payloads, payload_sizes, payload_bytes = [], [], 0
                             payloads.append(payload)
                             payload_sizes.append(size)
                             payload_bytes += size
                         except ProjectionDeferred:
-                            counts["deferred"] += 1
+                            local_counts["deferred"] += 1
                         finally:
-                            # The source is no longer needed once its projection
-                            # has been built (or explicitly deferred).
                             snapshots[index] = None
                             snapshot = payload = None
-                    publish(payloads, payload_sizes)
+                    local_publish(payloads, payload_sizes)
                 finally:
                     snapshots.clear()
                     payloads.clear()
                     snapshot = payload = snapshots = payloads = None
+        return local_counts
+
+    slices = [identifiers[offset:offset+100] for offset in range(0, len(identifiers), 100)]
+    if workers > 1 and len(identifiers) > 1:
+        stride = max(1, (len(identifiers) + workers - 1) // workers)
+        slices = [identifiers[i:i+stride] for i in range(0, len(identifiers), stride)]
+        with ThreadPoolExecutor(max_workers=min(workers, len(slices))) as pool:
+            for local_counts in pool.map(_process_slice, slices):
+                for k in ("published", "deferred", "conflicts", "errors", "seen"):
+                    counts[k] += local_counts[k]
+    else:
+        for sl in slices:
+            local_counts = _process_slice(sl)
+            for k in ("published", "deferred", "conflicts", "errors", "seen"):
+                counts[k] += local_counts[k]
     counts["afterTraceId"] = previous if len(rows) == limit else ""
     return counts

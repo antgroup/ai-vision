@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+import os
 from time import monotonic
 import uuid
 
@@ -68,9 +69,22 @@ def discover_targets():
     return list(targets.values())
 
 
+def _env_int(name, default, *, minimum=1, maximum=8):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(value, maximum))
+
+
 class ManagedProjector:
-    def __init__(self, *, limit=500):
+    def __init__(self, *, limit=500, min_workers=None, max_workers=None, scale_up_threshold=None):
         self.limit = limit
+        self.min_workers = min_workers if min_workers is not None else _env_int('AIVISION_PROJECTION_MIN_WORKERS', 1, minimum=1, maximum=8)
+        self.max_workers = max(self.min_workers, max_workers if max_workers is not None else _env_int('AIVISION_PROJECTION_MAX_WORKERS', 4, minimum=1, maximum=8))
+        self.scale_up_threshold = scale_up_threshold if scale_up_threshold is not None else _env_int('AIVISION_PROJECTION_SCALE_UP_THRESHOLD', 25, minimum=1, maximum=500)
+        self.current_workers = self.min_workers
+        self._has_backlog = False
         self.cursors = {}
         self.worker_id = uuid.uuid4().hex
         self._pending = deque()
@@ -124,23 +138,33 @@ class ManagedProjector:
             if remaining:
                 pending.append((target, remaining))
         results = []
+        backlog_detected = False
         for target in targets:
             try:
                 result = project_batch(target.client, space_id=target.space_id,
                                        prices=target.prices, limit=self.limit,
-                                       after_trace_id=self.cursors.get(target.key, ''), backfill=True)
+                                       after_trace_id=self.cursors.get(target.key, ''), backfill=True,
+                                       workers=self.current_workers)
                 self.cursors[target.key] = result['afterTraceId']
-                results.append({'space_id': target.space_id, 'state': 'ready', **result})
+                if result.get('afterTraceId') or result.get('seen', 0) >= self.scale_up_threshold:
+                    backlog_detected = True
+                results.append({'space_id': target.space_id, 'state': 'ready', 'workers': self.current_workers, **result})
             except (ProjectionDeferred, TraceQueryServiceError, requests.RequestException, ValueError) as exc:
                 results.append({'space_id': target.space_id, 'state': 'retry', 'error': type(exc).__name__})
                 logger.warning('Projection maintenance will retry: space=%s error=%s',
                                target.space_id, type(exc).__name__)
+        self._has_backlog = backlog_detected
+        if backlog_detected:
+            self.current_workers = min(self.max_workers, self.current_workers + 1)
+        elif self.current_workers > self.min_workers:
+            self.current_workers = max(self.min_workers, self.current_workers - 1)
         self._pending = pending
         return results
 
     def wait_for_next_iteration(self, stopped, interval):
         """Use the existing discovery interval for bounded, round-robin list work."""
-        deadline = monotonic() + interval
+        effective_interval = min(interval, 0.1) if self._has_backlog else interval
+        deadline = monotonic() + effective_interval
         pending, self._pending = self._pending, deque()
         # Even if only one extra batch fits, rotate the first route next time.
         for index, (target, _) in enumerate(pending):
