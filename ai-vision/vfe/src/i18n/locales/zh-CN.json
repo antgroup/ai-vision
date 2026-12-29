@@ -2642,6 +2642,7 @@
         "changeRole": "{{from}} -> {{to}}",
         "renameSpace": "将空间名称从“{{from}}”改为“{{to}}”",
         "removeMember": "移除成员",
+        "memberJoin": "受 {{inviter}} 邀请加入空间，初始角色：{{role}}",
         "memberLeave": "主动退出空间",
         "updateSpace": "更新空间信息",
         "copyKey": "复制密钥",
@@ -7575,7 +7576,19 @@
       "scenarios": {
         "guided": {
           "title": "完整引导",
-          "description": "从看板查看 Token 趋势，再做规则诊断和 Trace 对比。"
+          "description": "从看板查看趋势，体验 MCP、规则诊断、Trace 对比与质量看板。"
+        },
+        "assistant": {
+          "title": "本地轨迹助手与费用",
+          "description": "免模型密钥对比两个 24 小时窗口的费用、增长率与 20% 节省估算。"
+        },
+        "subagent": {
+          "title": "子 Agent、审批与预览",
+          "description": "查看嵌套子 Agent、SKILL.md 读取、工具审批、第二个 MCP 服务及 Markdown/HTML 预览。"
+        },
+        "unknownUsage": {
+          "title": "未上报用量与未知费用",
+          "description": "在 7 天范围内打开旧网关轨迹，确认未上报用量保持未知而非归零。"
         },
         "session": {
           "title": "多轮会话与费用",
@@ -7583,11 +7596,11 @@
         },
         "mcp": {
           "title": "MCP 调用与重试",
-          "description": "直接打开失败的 MCP 调用，查看参数、错误和重试记录。"
+          "description": "查看参数、错误和重试结果。"
         },
         "skill": {
-          "title": "Skill 调用与结果",
-          "description": "查看 Skill 的调用参数和执行结果。"
+          "title": "Skill 调用与容量检查",
+          "description": "Skill 执行完成，但输出提示 18 GiB 缺口（需 168，已预留 150）。"
         },
         "decision": {
           "title": "模型路由与执行",
@@ -7667,7 +7680,26 @@
       "compare": "A 是正常运行，B 经历了一次失败后重试。上方可比较耗时和 Token 用量，下方可对照两次运行的 MCP 调用。",
       "compareCalls": "勾选 MCP，让两次运行的工具调用出现在同一时间轴和明细中。",
       "compareSelectCall": "B 多了一次失败调用。点击高亮行，展开这次调用的参数与耗时。",
-      "compareEvidence": "这里展开 B 中失败调用的参数和耗时。时间轴和明细定位到同一次调用。可从帮助菜单再次开始。",
+      "compareEvidence": "这里展开 B 中失败调用的参数和耗时。接下来可前往质量看板查看已保存的规则结论，或直接结束引导。",
+      "qualityBoard": "质量看板汇总了内置规则检查与轨迹结论。你可以从这里继续查看 Orion 发布评审，或直接结束引导。",
+      "qualityLoading": "正在加载所选质量看板批次结果…",
+      "qualityError": "所选质量看板批次加载失败，请点击重试或检查访问权限。",
+      "assistantOpen": "打开轨迹助手，在本地对比两个 24 小时演示窗口的费用与用量。",
+      "assistantCostTab": "切回「时段费用」标签页，继续本地费用引导。",
+      "assistantTotals": "当前按活跃批次隔离了两个 24 小时窗口（计价调用 25 → 77，模拟总费用下降）。总量与分模型拆解分开展示——拆解可定位变化来源，但不能直接断定原因。",
+      "assistantDrivers": "点击「{{driversAction}}」，查看增量花费最多的模型（gpt-4o-mini）。",
+      "assistantGrowth": "接着点击「{{growthAction}}」，按增长率重新排序（gpt-4.1-mini）。",
+      "assistantSavings": "此时在 gpt-4.1-mini 上点击「{{savingsAction}}」估算节省额（绝对变化最大的 gpt-4.1 当期调用为 0，因此不适用该追问）。",
+      "assistantCurrentPeriod": "当前已切换到上一时段。请先点击「{{currentAction}}」回到当前时段，再重新按模型排序继续引导。",
+      "assistantDone": "你已免模型密钥完成本地费用追问链路。下一步可单独打开旧网关轨迹，查看活跃计价场景按设计排除的未上报用量。",
+      "skillShortfall": "retention-audit Skill 本身执行成功，但请看下方输出：容量检查未通过，存在 18 GiB 缺口（需要 168 GiB，已预留 150 GiB）。",
+      "demoSelectSkillSpan": "选择 retention-audit 节点，查看其 18 GiB 容量缺口输出。",
+      "subagentBranch": "Orion 发布评审委派给了嵌套的 policy-verifier 子 Agent，它会读取 capacity-checklist/SKILL.md，而轨迹预览仍锚定在主 Agent（Release reviewer）。",
+      "subagentApproval": "沿调用树查看「工具授权判断」（自动审批 tool_approval，置信度 94%），它关联到第二个 MCP 服务 capacity_registry.reserve_quota。",
+      "subagentExpandCallList": "先展开上方调用列表，再在 Orion 调用树中打开 Draft the release readiness report 或 publish_status_page 预览报告。",
+      "subagentPreviews": "打开 Draft the release readiness report 可预览精简 Markdown 交接摘要，打开 publish_status_page 可预览离线静态 HTML 状态报告。接下来可体验本地轨迹助手。",
+      "unknownUsage": "这条旧网关轨迹在 7 天时间范围内单独打开，且未套用活跃计价 scene。因未上报用量，Token 与费用保持未知而非显示为 0。",
+      "demoSelectUnknownSpan": "选择 Legacy gateway completion 节点，确认未上报用量保持未知而非归零。",
       "mcpSearch": "搜索 MCP 仓库，例如 fetch。官方仓库支持选择服务并生成配置；目录结果可以打开原项目了解接入方式。",
       "mcpRegistrySelect": "从官方仓库的结果中选择一个服务，点击「配置」。",
       "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
@@ -7690,7 +7722,11 @@
       "continueToDiagnosis": "直接查看规则诊断",
       "backToCall": "返回调用",
       "viewComparison": "对比两次运行",
-      "compareCalls": "查看调用差异"
+      "compareCalls": "查看调用差异",
+      "viewQualityBoard": "查看质量看板",
+      "openReleaseReview": "查看 Orion 发布评审",
+      "openTraceAssistant": "打开轨迹助手",
+      "openUnknownUsage": "查看未上报用量"
     },
     "continue": "继续引导",
     "browse": "直接看数据",
@@ -7698,7 +7734,12 @@
       "dashboard": "浏览看板",
       "mcp": "理解 MCP 调用",
       "diagnosis": "规则诊断",
-      "compare": "Trace 对比"
+      "compare": "Trace 对比",
+      "quality": "质量看板",
+      "assistant": "本地轨迹助手",
+      "subagent": "Orion 发布评审",
+      "skill": "Skill 容量检查",
+      "unknownUsage": "未上报用量"
     }
   },
   "telemetryImport": {
@@ -8140,5 +8181,18 @@
       "verify_mismatch_circuit_breaker": "写入验证连续不匹配，导入已自动暂停。",
       "consecutiveVerificationMismatches": "写入验证连续 {{value}} 次不匹配，导入已自动暂停。"
     }
+  },
+  "queryCapacity": {
+    "busy": "当前查询并发已满，请稍后重试。",
+    "pageEncodedLimit": "当前分页结果超出响应大小上限。请调小每页条数或缩小时间范围。",
+    "pageEncodedLimitNoPage": "当前查询响应超出编码大小上限。请选择更短的时间范围。",
+    "windowSourceLimit": "当前时间范围的数据量超出查询窗口上限。请缩小时间范围（仅调小分页大小可能无法解决）。",
+    "windowSourceLimitNoPage": "当前时间范围的数据量超出查询窗口上限。请选择更短的时间范围。",
+    "singleTraceLimit": "当前范围内存在单条轨迹超出单轨迹负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败；请尝试筛选排除或单独排查该轨迹。",
+    "singleTraceLimitDetail": "当前轨迹超出单条轨迹的负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败。",
+    "singleSpanLimit": "当前范围内存在单个 Span 超出单 Span 负载上限。仅缩小时间范围无法减小该 Span 体积；请查看元数据或筛选其他轨迹。",
+    "genericWindow": "查询数据超出容量上限。请选择更短的时间范围。",
+    "genericDetail": "该轨迹超出查询大小上限。",
+    "reducePageSize": "切换为每页 {{count}} 条"
   }
 }

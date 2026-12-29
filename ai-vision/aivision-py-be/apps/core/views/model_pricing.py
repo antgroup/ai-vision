@@ -89,6 +89,31 @@ class ModelPricingRuleDetailView(APIView):
         return success_response({'uuid': rule.uuid, 'deleted': True})
 
 
+_PRICING_CAPACITY_MESSAGES = {
+    "window_source_limit": (
+        "Pricing inventory exceeds the query window budget. Narrow the time range."
+    ),
+    "page_encoded_limit": (
+        "Pricing inventory exceeds the encoded response budget. Narrow the time range."
+    ),
+    "single_trace_limit": (
+        "Pricing inventory includes a Trace that exceeds the single-Trace payload budget."
+    ),
+    "source_trace_payload_limit": (
+        "Pricing inventory includes a Trace that exceeds the single-Trace payload budget."
+    ),
+    "single_span_limit": (
+        "Pricing inventory includes a Span that exceeds the single-Span payload budget."
+    ),
+    "span_payload_limit": (
+        "Pricing inventory includes a Span that exceeds the single-Span payload budget."
+    ),
+}
+_DEFAULT_PRICING_CAPACITY_MESSAGE = (
+    "Pricing inventory exceeds the query budget. Narrow the time range."
+)
+
+
 class ModelPricingInventoryView(APIView):
     def get(self, request, space_id):
         ctx = _context(request, space_id)
@@ -104,11 +129,20 @@ class ModelPricingInventoryView(APIView):
         except TraceQueryServiceError as exc:
             if exc.code == 3036:
                 return error_response(
-                    'Pricing inventory exceeds the query budget. Narrow the time range.',
-                    code=exc.code, status=413,
+                    _PRICING_CAPACITY_MESSAGES.get(
+                        exc.reason, _DEFAULT_PRICING_CAPACITY_MESSAGE
+                    ),
+                    code=exc.code,
+                    status=413,
+                    data=exc.public_data(),
                 )
             if exc.code == 3037:
-                response = error_response('Pricing inventory is busy. Retry shortly.', code=exc.code, status=429)
+                response = error_response(
+                    'Pricing inventory is busy. Retry shortly.',
+                    code=exc.code,
+                    status=429,
+                    data=exc.public_data(),
+                )
                 retry_after = exc.public_retry_after()
                 if retry_after is not None:
                     response['Retry-After'] = retry_after

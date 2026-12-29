@@ -98,6 +98,10 @@ import {
 } from "@/agents/traces/useTraceListRefresh"
 import { TraceListRetryNotice } from "@/agents/traces/TraceListRetryNotice"
 import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
+import {
   isTraceBusyError,
   isTraceCapacityError,
   traceListRetryPolicy,
@@ -1606,10 +1610,15 @@ export default function TracePage({
             ) : (
               <div className="flex flex-col items-center gap-2 py-16 text-center">
                 <OctagonAlert className="size-5 text-destructive" />
-                <p className="text-sm text-muted-foreground">
+                <p className="max-w-xl text-sm text-muted-foreground">
                   {t(
                     contentQueryCapacityExceeded
-                      ? "traceFilters.queryCapacity"
+                      ? (() => {
+                          const info = classifyCapacityError(activeQueryError)
+                          return info
+                            ? capacityErrorMessageKey(info, "traceList")
+                            : "traceFilters.queryCapacity"
+                        })()
                       : "traceLabels.dataLoadFailed"
                   )}
                 </p>

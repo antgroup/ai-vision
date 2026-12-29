@@ -211,87 +211,93 @@ function Results({
       <h3 className="text-sm font-semibold">
         {t("traceAssistant.cost." + source.kind)}
       </h3>
-      {periods.map(({ coverage: c, total, percent }, i) => {
-        const boundary = range && range.from + (range.to - range.from) / 2
-        return (
-          <div
-            key={i}
-            className="space-y-1.5 rounded-xl border bg-muted/15 px-4 py-3"
-          >
-            {range && boundary !== undefined && (
-              <p className="text-muted-foreground">
-                <span className="font-medium text-foreground">{names[i]}</span>
-                {" · "}
-                {date.format(i ? boundary : range.from)} –{" "}
-                {date.format(i ? range.to : boundary)}
-              </p>
-            )}
-            {!c.billableCalls ? (
-              <p>{t("traceAssistant.cost.empty")}</p>
-            ) : (
-              <>
-                <CostSummary
-                  total={total}
-                  coverage={c}
-                  simulated={simulated}
-                  prominent={!range}
-                />
-                {!range && percent !== null ? (
-                  <div className="space-y-2 pt-2 text-muted-foreground">
-                    <p className="flex items-baseline justify-between gap-2">
-                      <span>{coverage(c.knownCostCalls, c.billableCalls)}</span>
-                      <span className="font-medium text-foreground tabular-nums">
-                        {percent.toLocaleString(i18n.language, {
-                          maximumFractionDigits: 2,
-                        })}
-                        %
-                      </span>
-                    </p>
-                    <div
-                      aria-hidden="true"
-                      className="h-1 overflow-hidden rounded-full bg-muted"
-                    >
+      <div data-product-guide="assistant-cost-totals" className="space-y-3">
+        {periods.map(({ coverage: c, total, percent }, i) => {
+          const boundary = range && range.from + (range.to - range.from) / 2
+          return (
+            <div
+              key={i}
+              className="space-y-1.5 rounded-xl border bg-muted/15 px-4 py-3"
+            >
+              {range && boundary !== undefined && (
+                <p className="text-muted-foreground">
+                  <span className="font-medium text-foreground">
+                    {names[i]}
+                  </span>
+                  {" · "}
+                  {date.format(i ? boundary : range.from)} –{" "}
+                  {date.format(i ? range.to : boundary)}
+                </p>
+              )}
+              {!c.billableCalls ? (
+                <p>{t("traceAssistant.cost.empty")}</p>
+              ) : (
+                <>
+                  <CostSummary
+                    total={total}
+                    coverage={c}
+                    simulated={simulated}
+                    prominent={!range}
+                  />
+                  {!range && percent !== null ? (
+                    <div className="space-y-2 pt-2 text-muted-foreground">
+                      <p className="flex items-baseline justify-between gap-2">
+                        <span>
+                          {coverage(c.knownCostCalls, c.billableCalls)}
+                        </span>
+                        <span className="font-medium text-foreground tabular-nums">
+                          {percent.toLocaleString(i18n.language, {
+                            maximumFractionDigits: 2,
+                          })}
+                          %
+                        </span>
+                      </p>
                       <div
-                        className="h-full rounded-full bg-chart-1"
-                        style={{ width: percent + "%" }}
-                      />
+                        aria-hidden="true"
+                        className="h-1 overflow-hidden rounded-full bg-muted"
+                      >
+                        <div
+                          className="h-full rounded-full bg-chart-1"
+                          style={{ width: percent + "%" }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  (!c.additive ||
-                    !c.knownCostCalls ||
-                    c.knownCostCalls === c.billableCalls) && (
-                    <p className="text-muted-foreground">
-                      {coverage(c.knownCostCalls, c.billableCalls)}
-                    </p>
-                  )
-                )}
-              </>
-            )}
-          </div>
-        )
-      })}
-      {!additive ? (
-        <p>{t("traceAssistant.cost.overlap")}</p>
-      ) : currencyMismatch ? (
-        <p className="text-muted-foreground">
-          {t("traceAssistant.cost.currencyMismatch", {
-            currencies: currencyMismatch.join(", "),
-          })}
-        </p>
-      ) : delta && formatted && formatted.amount !== null ? (
-        <p className="font-medium">
-          {t("traceAssistant.cost.delta", {
-            value: formatted.currency + " " + delta.sign + formatted.amount,
-          })}
-        </p>
-      ) : (
-        range && (
+                  ) : (
+                    (!c.additive ||
+                      !c.knownCostCalls ||
+                      c.knownCostCalls === c.billableCalls) && (
+                      <p className="text-muted-foreground">
+                        {coverage(c.knownCostCalls, c.billableCalls)}
+                      </p>
+                    )
+                  )}
+                </>
+              )}
+            </div>
+          )
+        })}
+        {!additive ? (
+          <p>{t("traceAssistant.cost.overlap")}</p>
+        ) : currencyMismatch ? (
           <p className="text-muted-foreground">
-            {t("traceAssistant.cost.limited")}
+            {t("traceAssistant.cost.currencyMismatch", {
+              currencies: currencyMismatch.join(", "),
+            })}
           </p>
-        )
-      )}
+        ) : delta && formatted && formatted.amount !== null ? (
+          <p className="font-medium">
+            {t("traceAssistant.cost.delta", {
+              value: formatted.currency + " " + delta.sign + formatted.amount,
+            })}
+          </p>
+        ) : (
+          range && (
+            <p className="text-muted-foreground">
+              {t("traceAssistant.cost.limited")}
+            </p>
+          )
+        )}
+      </div>
       {range && delta && !currencyMismatch && additive ? (
         <WindowChart
           title={t("traceAssistant.cost.amounts")}
@@ -525,9 +531,19 @@ export default function CostInsights(props: Props) {
       : data.unpriced
         ? ["askGaps", "askCoverage"]
         : ["askChange", "askDrivers"]
+    const lastTurn = session.turns.at(-1)
     return (
       <AggregateChat
         scope="cost"
+        guideAttributes={{
+          "data-product-guide": "assistant-cost",
+          "data-guide-state": "ready",
+          "data-guide-turns": String(session.turns.length),
+          "data-guide-topic": lastTurn?.reply.topic ?? "",
+          "data-guide-rank-mode": lastTurn?.reply.rankMode ?? "",
+          "data-guide-model": lastTurn?.reply.model ?? "",
+          "data-guide-period": lastTurn?.reply.period ?? "",
+        }}
         route={props.route}
         total={data.totalRows}
         receipt={session.receipt}

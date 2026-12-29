@@ -192,6 +192,7 @@ type Actions = {
   period?: PeriodRequest
   costEvidence?: CostEvidence
   demoCost?: boolean
+  initialView?: "page" | "window" | "cost"
   hidden?: boolean
   preview?: { input: unknown; output: unknown }
   spaceId: string
@@ -382,6 +383,7 @@ function Conversation({
   period,
   costEvidence,
   demoCost,
+  initialView,
   spaceId,
   hidden,
   preview,
@@ -427,7 +429,7 @@ function Conversation({
   // On a new snapshot keep only the unsent text and its destination. Do
   // not query the new range or record a turn just for opening an inspection.
   const [view, setView] = useState<"page" | "window" | "cost">(
-    resume?.tab ?? aggregateDraft?.scope ?? "page"
+    resume?.tab ?? aggregateDraft?.scope ?? initialView ?? "page"
   )
   const [restored, setRestored] = useState(!!aggregateDraft && !resume)
   const [aggregateQuestion, setAggregateQuestion] = useState<
