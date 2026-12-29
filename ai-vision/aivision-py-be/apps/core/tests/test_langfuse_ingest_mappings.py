@@ -112,23 +112,185 @@ class LangfuseNormalizeSpanMappingsTests(TestCase):
             attrs["langfuse.observation.input"].string_value, "What is Langfuse?"
         )
 
-        explicit_messages = json.dumps([{"role": "user", "content": "Explicit OTel"}])
+        explicit_input = json.dumps([{"role": "user", "content": "Explicit OTel"}])
+        explicit_output = json.dumps(
+            [{"role": "assistant", "content": "Explicit Reply"}]
+        )
         explicit_span = _make_span(
             "ChatExplicit",
             {
                 "langfuse.observation.type": "generation",
-                "gen_ai.input.messages": explicit_messages,
+                "gen_ai.input.messages": explicit_input,
+                "gen_ai.output.messages": explicit_output,
                 "langfuse.observation.input": "Langfuse raw",
+                "langfuse.observation.output": "Langfuse reply",
             },
         )
         _normalize_langfuse_span(explicit_span)
         explicit_attrs = _attr_dict(explicit_span)
         self.assertEqual(
-            explicit_attrs["gen_ai.input.messages"].string_value, explicit_messages
+            explicit_attrs["gen_ai.input.messages"].string_value, explicit_input
+        )
+        self.assertEqual(
+            explicit_attrs["gen_ai.output.messages"].string_value, explicit_output
         )
         self.assertEqual(
             explicit_attrs["langfuse.observation.input"].string_value, "Langfuse raw"
         )
+        self.assertEqual(
+            explicit_attrs["langfuse.observation.output"].string_value, "Langfuse reply"
+        )
+
+    def test_langfuse_generation_with_otel_events_does_not_overshadow_langfuse_io(self):
+        raw_input = json.dumps(
+            [
+                {"role": "system", "content": "System instructions"},
+                {"role": "user", "content": "Authoritative user prompt"},
+            ]
+        )
+        raw_output = json.dumps(
+            [{"role": "assistant", "content": "Authoritative assistant reply"}]
+        )
+        request = ExportTraceServiceRequest()
+        scope = request.resource_spans.add().scope_spans.add()
+
+        # 1. Langfuse generation span carrying OTel GenAI events must keep
+        # langfuse.observation.input/output authoritative without lifting events.
+        gen_span = scope.spans.add(
+            name="ChatWithEvents",
+            trace_id=b"0123456789abcdef",
+            span_id=b"01234567",
+            start_time_unix_nano=1780000000000000001,
+            end_time_unix_nano=1780000000000000009,
+        )
+        for key, value in (
+            ("langfuse.observation.type", "generation"),
+            ("langfuse.observation.model.name", "gpt-4o"),
+            ("langfuse.observation.input", raw_input),
+            ("langfuse.observation.output", raw_output),
+        ):
+            gen_span.attributes.add(key=key).value.string_value = value
+        for event_name, content in (
+            ("gen_ai.system.message", "System instructions"),
+            ("gen_ai.user.message", "Event user prompt"),
+            ("gen_ai.choice", "Event choice text"),
+        ):
+            event = gen_span.events.add(name=event_name)
+            event.attributes.add(key="content").value.string_value = content
+
+        # 2. guardrails.* span carrying langfuse.observation.input must not
+        # synthesize gen_ai.input.messages over it.
+        gr_lf_span = scope.spans.add(
+            name="guardrails.request",
+            trace_id=b"0123456789abcdef",
+            span_id=b"11234567",
+        )
+        gr_lf_span.attributes.add(key="langfuse.observation.input").value.string_value = (
+            "Authoritative guardrails input"
+        )
+        gr_lf_event = gr_lf_span.events.add(name="guardrails.user_message")
+        gr_lf_event.attributes.add(key="content").value.string_value = "Event input"
+
+        # 3. Pure NeMo Guardrails spans (no langfuse.observation.input/output)
+        # still lift events into gen_ai.input/output.messages.
+        gr_pure_span = scope.spans.add(
+            name="guardrails.request",
+            trace_id=b"0123456789abcdef",
+            span_id=b"21234567",
+        )
+        gr_pure_event = gr_pure_span.events.add(name="guardrails.user_message")
+        gr_pure_event.attributes.add(key="content").value.string_value = "Guardrails Q"
+
+        gr_llm_span = scope.spans.add(
+            name="chat gpt-4o",
+            trace_id=b"0123456789abcdef",
+            span_id=b"31234567",
+        )
+        gr_llm_span.attributes.add(key="gen_ai.request.model").value.string_value = "gpt-4o"
+        gr_llm_span.events.add(name="gen_ai.content.prompt").attributes.add(
+            key="content"
+        ).value.string_value = "Guardrails prompt"
+        gr_llm_span.events.add(name="gen_ai.content.completion").attributes.add(
+            key="content"
+        ).value.string_value = "Guardrails completion"
+
+        # 4. Explicit empty gen_ai.input/output.messages must not be overwritten.
+        empty_explicit_span = scope.spans.add(
+            name="chat empty",
+            trace_id=b"0123456789abcdef",
+            span_id=b"41234567",
+        )
+        for key, value in (
+            ("gen_ai.request.model", "gpt-4o"),
+            ("gen_ai.input.messages", ""),
+            ("gen_ai.output.messages", ""),
+        ):
+            empty_explicit_span.attributes.add(key=key).value.string_value = value
+        empty_explicit_span.events.add(name="gen_ai.content.prompt").attributes.add(
+            key="content"
+        ).value.string_value = "Should not overwrite input"
+        empty_explicit_span.events.add(name="gen_ai.content.completion").attributes.add(
+            key="content"
+        ).value.string_value = "Should not overwrite output"
+
+        normalized = normalize_langfuse_otlp_payload(
+            request.SerializeToString(), None, agent_product="langfuse"
+        )
+        spans = ExportTraceServiceRequest.FromString(normalized).resource_spans[0].scope_spans[0].spans
+
+        gen_attrs = _attr_dict(spans[0])
+        self.assertNotIn("gen_ai.input.messages", gen_attrs)
+        self.assertNotIn("gen_ai.output.messages", gen_attrs)
+        self.assertEqual(gen_attrs["langfuse.observation.input"].string_value, raw_input)
+        self.assertEqual(gen_attrs["langfuse.observation.output"].string_value, raw_output)
+
+        from apps.core.trace_query.semantics.observations import project_observation
+
+        projected = project_observation(
+            {
+                "trace_id": spans[0].trace_id.hex(),
+                "span_id": spans[0].span_id.hex(),
+                "name": spans[0].name,
+                "start_time_unix_nano": spans[0].start_time_unix_nano,
+                "end_time_unix_nano": spans[0].end_time_unix_nano,
+                "attributes": {k: v.string_value for k, v in gen_attrs.items()},
+            },
+            project_id="space-1",
+        )
+        self.assertEqual(projected["input"], json.loads(raw_input))
+        self.assertEqual(projected["output"], json.loads(raw_output))
+
+        gr_lf_attrs = _attr_dict(spans[1])
+        self.assertNotIn("gen_ai.input.messages", gr_lf_attrs)
+        self.assertEqual(
+            gr_lf_attrs["langfuse.observation.input"].string_value,
+            "Authoritative guardrails input",
+        )
+
+        gr_pure_attrs = _attr_dict(spans[2])
+        self.assertEqual(
+            gr_pure_attrs["gen_ai.input.messages"].string_value,
+            json.dumps([{"role": "user", "content": "Guardrails Q"}], ensure_ascii=False),
+        )
+
+        gr_llm_attrs = _attr_dict(spans[3])
+        self.assertEqual(
+            gr_llm_attrs["gen_ai.input.messages"].string_value,
+            json.dumps(
+                [{"role": "user", "content": "Guardrails prompt"}], ensure_ascii=False
+            ),
+        )
+        self.assertEqual(
+            gr_llm_attrs["gen_ai.output.messages"].string_value,
+            json.dumps(
+                [{"role": "user", "content": "Guardrails completion"}],
+                ensure_ascii=False,
+            ),
+        )
+
+        empty_explicit_attrs = _attr_dict(spans[4])
+        self.assertEqual(empty_explicit_attrs["gen_ai.input.messages"].string_value, "")
+        self.assertEqual(empty_explicit_attrs["gen_ai.output.messages"].string_value, "")
 
     def test_large_langfuse_generation_payload_is_not_doubled_on_ingest(self):
         large_input = json.dumps([{"role": "user", "content": "x" * 65536}])
@@ -571,6 +733,64 @@ class OpenInferenceIOMappingTests(TestCase):
         self.assertNotIn("gen_ai.output.messages", attrs)
         self.assertEqual(
             attrs["langfuse.observation.output"].string_value, authoritative
+        )
+
+    def test_empty_or_non_string_langfuse_io_still_blocks_openinference_fallback(self):
+        """显式空字符串或非字符串 Langfuse I/O 仍视为已存在，不被 OpenInference 回退覆盖。"""
+        empty_span = _make_span(
+            "ChatEmpty",
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.input": "",
+                "langfuse.observation.output": "",
+                "input.value": "fallback input",
+                "output.value": "fallback output",
+            },
+        )
+        _normalize_langfuse_span(empty_span)
+        empty_attrs = _attr_dict(empty_span)
+        self.assertNotIn("gen_ai.input.messages", empty_attrs)
+        self.assertNotIn("gen_ai.output.messages", empty_attrs)
+        self.assertEqual(empty_attrs["langfuse.observation.input"].string_value, "")
+        self.assertEqual(empty_attrs["langfuse.observation.output"].string_value, "")
+
+        non_string_span = _make_span(
+            "ChatScalar",
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.input": 0,
+                "langfuse.observation.output": False,
+                "input.value": "fallback input",
+                "output.value": "fallback output",
+            },
+        )
+        _normalize_langfuse_span(non_string_span)
+        non_string_attrs = _attr_dict(non_string_span)
+        self.assertNotIn("gen_ai.input.messages", non_string_attrs)
+        self.assertNotIn("gen_ai.output.messages", non_string_attrs)
+
+        # Unset OTLP AnyValue (null) does not block OpenInference fallback.
+        unset_span = _make_span(
+            "ChatUnset",
+            {
+                "input.value": "fallback input",
+                "output.value": "fallback output",
+            },
+        )
+        unset_span.attributes.add(key="langfuse.observation.input")
+        unset_span.attributes.add(key="langfuse.observation.output")
+        _normalize_langfuse_span(unset_span)
+        unset_attrs = _attr_dict(unset_span)
+        self.assertEqual(
+            unset_attrs["gen_ai.input.messages"].string_value,
+            json.dumps([{"role": "user", "content": "fallback input"}], ensure_ascii=False),
+        )
+        self.assertEqual(
+            unset_attrs["gen_ai.output.messages"].string_value,
+            json.dumps(
+                [{"role": "assistant", "content": "fallback output"}],
+                ensure_ascii=False,
+            ),
         )
 
 
