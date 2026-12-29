@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import io
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -19,7 +21,11 @@ from apps.core.trace_query.signoz.outline_cache import (
     clear_direct_outline_cache,
     get_direct_outline_cache,
 )
-from apps.core.trace_query.signoz.provider import SignozTraceProvider
+from apps.core.trace_query.signoz.provider import (
+    TRACE_REVISION_PROOF_TIMEOUT_SECONDS,
+    SignozTraceProvider,
+    _SigNozClient,
+)
 from apps.core.trace_query.types import (
     ObservationDetailQuery,
     SpanBatchQuery,
@@ -1054,3 +1060,387 @@ class DirectSpanOutlineCacheTests(SimpleTestCase):
         self.assertLessEqual(stats["entries"], 8)
         self.assertLessEqual(stats["totalBytes"], 2000)
         self.assertEqual(stats["totalBytes"], stats["entries"] * 250)
+
+    @staticmethod
+    def _http_response(
+        status_code: int,
+        body: bytes | dict[str, Any] | list[Any],
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> requests.Response:
+        response = requests.Response()
+        response.status_code = status_code
+        response.url = "http://signoz-query:8080"
+        raw = (
+            body
+            if isinstance(body, bytes)
+            else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        )
+        response.raw = io.BytesIO(raw)
+        response.headers.update({"Content-Type": "application/json", **(headers or {})})
+        return response
+
+    def _real_client_transport(
+        self,
+        outline_spans: list[dict[str, Any]],
+        *,
+        direct_spans: list[dict[str, Any]] | None = None,
+        metadata_handler: Any = None,
+        outline_handler: Any = None,
+        count_handler: Any = None,
+        batch_handler: Any = None,
+        source_revision: int = 10,
+        maintenance_generation: int = 1,
+    ):
+        trace_id = outline_spans[0]["trace_id"]
+        calls: list[dict[str, Any]] = []
+
+        def fake_requests_get(url, *, params=None, headers=None, timeout=None, stream=None):
+            params = params or {}
+            calls.append({"method": "GET", "url": url, "params": dict(params), "timeout": timeout})
+            if url.endswith(LIST_METADATA_PATH):
+                if metadata_handler is not None:
+                    result = metadata_handler(params, timeout)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+                return self._http_response(
+                    200,
+                    {
+                        "supported": True,
+                        "contract": "native-trace-list-metadata-v1",
+                        "space_id": params["space_id"],
+                        "trace_id": params["trace_id"],
+                        "from": params["from"],
+                        "to": params["to"],
+                        "source_revision": source_revision,
+                        "maintenance_generation": maintenance_generation,
+                        "source_user_id": "sub-1",
+                        "source_agent_product": "Codex",
+                        "scope_valid": True,
+                        "span_count": len(outline_spans),
+                        "agent_uuid": "agent-1",
+                    },
+                )
+            view = params.get("view")
+            if view == "outline":
+                if outline_handler is not None:
+                    result = outline_handler(params, timeout)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+                return self._http_response(
+                    200,
+                    {"traceId": trace_id, "view": "outline", "spans": deepcopy(outline_spans)},
+                )
+            if view == "count":
+                if count_handler is not None:
+                    result = count_handler(params, timeout)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+                return self._http_response(
+                    200,
+                    {"traceId": trace_id, "view": "count", "spanCount": len(outline_spans)},
+                )
+            raise AssertionError(f"Unexpected requests.get {url} params={params}")
+
+        def fake_requests_post(url, *, headers=None, timeout=None, stream=None, **kwargs):
+            calls.append({"method": "POST", "url": url, "params": {}, "timeout": timeout})
+            if batch_handler is not None:
+                result = batch_handler(kwargs, timeout)
+                if isinstance(result, Exception):
+                    raise result
+                return result
+            return self._http_response(200, {"spans": deepcopy(direct_spans or [])})
+
+        return fake_requests_get, fake_requests_post, calls
+
+    def test_malformed_or_unavailable_list_metadata_falls_back_on_first_open_and_warm_click_without_stale_cost(self):
+        """Regression test for PR #588 P2: metadata decode/5xx/timeout must not block healthy trace reads or serve stale cost."""
+        root = _root_span(revision="101")
+        parent_p = _model_span("span-p", revision="102", input_tokens=100, output_tokens=20)
+        sibling_c = _model_span("span-c", parent_span_id="root", revision="103", input_tokens=50, output_tokens=10)
+        reparented_c = _model_span("span-c", parent_span_id="span-p", revision="104", input_tokens=50, output_tokens=10)
+        initial_spans = [root, parent_p, sibling_c]
+        mutated_spans = [root, parent_p, reparented_c]
+        prices = [price(input="1", output="2")]
+
+        self.assertGreater(TRACE_REVISION_PROOF_TIMEOUT_SECONDS, 0)
+        self.assertLessEqual(TRACE_REVISION_PROOF_TIMEOUT_SECONDS, 3)
+
+        failure_cases = [
+            ("http_200_empty_list", lambda _p, _t: self._http_response(200, b"[]")),
+            ("http_200_truncated_json", lambda _p, _t: self._http_response(200, b'{"supported": true, "contract":')),
+            ("http_500", lambda _p, _t: self._http_response(500, b"internal server error")),
+            ("http_502", lambda _p, _t: self._http_response(502, b"bad gateway")),
+            ("read_timeout", lambda _p, _t: requests.ReadTimeout("metadata read timed out")),
+        ]
+
+        for label, metadata_handler in failure_cases:
+            with self.subTest(case=label):
+                clear_direct_outline_cache()
+
+                # 1. First open (allow_outline=1) with unhealthy list-metadata falls back
+                # to normal scoped outline + count and succeeds without caching.
+                get_fn, post_fn, open_calls = self._real_client_transport(
+                    initial_spans,
+                    metadata_handler=metadata_handler,
+                )
+                with (
+                    patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+                    patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+                    patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=get_fn),
+                    patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=post_fn),
+                ):
+                    detail = self.provider.get_trace_detail(
+                        TraceDetailQuery(
+                            self.space,
+                            self.user,
+                            {**self.base_params, "allow_outline": "1"},
+                            TRACE_ID_1,
+                        )
+                    )
+                self.assertEqual(len(detail["spans"]), 3)
+                self.assertTrue(detail["spans"][1]["costCoverage"]["additive"])
+                self.assertEqual(detail["spans"][1]["costCoverage"]["knownSubtotal"], "0.00014")
+                self.assertEqual(get_direct_outline_cache().stats()["entries"], 0)
+                metadata_calls = [c for c in open_calls if c["url"].endswith(LIST_METADATA_PATH)]
+                outline_calls = [c for c in open_calls if c["params"].get("view") == "outline"]
+                count_calls = [c for c in open_calls if c["params"].get("view") == "count"]
+                self.assertEqual(len(metadata_calls), 1)
+                self.assertEqual(metadata_calls[0]["timeout"], TRACE_REVISION_PROOF_TIMEOUT_SECONDS)
+                self.assertEqual(len(outline_calls), 1)
+                self.assertEqual(outline_calls[0]["timeout"], 30)
+                self.assertEqual(len(count_calls), 1)
+                self.assertEqual(count_calls[0]["timeout"], 30)
+
+                # 2. Warm the cache cleanly via allow_outline=1 with [root, P, C-as-sibling].
+                warm_get, warm_post, _ = self._real_client_transport(initial_spans, source_revision=10)
+                with (
+                    patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+                    patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+                    patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=warm_get),
+                    patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=warm_post),
+                ):
+                    warmed = self.provider.get_trace_detail(
+                        TraceDetailQuery(
+                            self.space,
+                            self.user,
+                            {**self.base_params, "allow_outline": "1"},
+                            TRACE_ID_1,
+                        )
+                    )
+                self.assertTrue(warmed["spans"][1]["costCoverage"]["additive"])
+                self.assertEqual(get_direct_outline_cache().stats()["entries"], 1)
+
+                # 3. Sibling C moves under P (same span_count=3, P rev stays "102"),
+                # while list-metadata fails. Warm-cache lookup=direct MUST invalidate
+                # the cached outline, fetch a fresh outline + count, succeed, and
+                # never serve stale additive=True / knownSubtotal="0.00014".
+                click_get, click_post, click_calls = self._real_client_transport(
+                    mutated_spans,
+                    direct_spans=[parent_p],
+                    metadata_handler=metadata_handler,
+                )
+                with (
+                    patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+                    patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+                    patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=click_get),
+                    patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=click_post),
+                ):
+                    direct_span = self.provider.get_observation_detail(
+                        ObservationDetailQuery(
+                            self.space,
+                            self.user,
+                            {**self.base_params, "lookup": "direct"},
+                            "span-p",
+                            TRACE_ID_1,
+                        )
+                    )
+                self.assertFalse(direct_span["costCoverage"]["additive"])
+                self.assertIsNone(direct_span["costCoverage"]["knownSubtotal"])
+                self.assertEqual(get_direct_outline_cache().stats()["entries"], 0)
+                click_metadata_calls = [c for c in click_calls if c["url"].endswith(LIST_METADATA_PATH)]
+                click_outline_calls = [c for c in click_calls if c["params"].get("view") == "outline"]
+                click_count_calls = [c for c in click_calls if c["params"].get("view") == "count"]
+                self.assertEqual(len(click_metadata_calls), 1)
+                self.assertEqual(click_metadata_calls[0]["timeout"], TRACE_REVISION_PROOF_TIMEOUT_SECONDS)
+                self.assertEqual(len(click_outline_calls), 1)
+                self.assertEqual(click_outline_calls[0]["timeout"], 30)
+                self.assertEqual(len(click_count_calls), 1)
+
+    def test_list_metadata_auth_rate_limit_and_capacity_errors_still_surface(self):
+        root = _root_span(revision="101")
+        parent_p = _model_span("span-p", revision="102")
+        spans = [root, parent_p]
+        prices = [price(input="1", output="2")]
+
+        http_error_cases = [
+            ("http_401", lambda _p, _t: self._http_response(401, b"unauthorized"), requests.HTTPError, 401, None),
+            ("http_403", lambda _p, _t: self._http_response(403, b"forbidden"), requests.HTTPError, 403, None),
+            (
+                "http_429",
+                lambda _p, _t: self._http_response(429, b"rate limited", headers={"Retry-After": "7"}),
+                TraceQueryServiceError,
+                None,
+                3037,
+            ),
+            ("http_413", lambda _p, _t: self._http_response(413, b"payload too large"), TraceQueryServiceError, None, 3036),
+            (
+                "byte_budget_exceeded",
+                lambda _p, _t: self._http_response(200, b"{}", headers={"Content-Length": str(64 * 1024 * 1024)}),
+                TraceQueryServiceError,
+                None,
+                3036,
+            ),
+            (
+                "capacity_3040",
+                lambda _p, _t: TraceQueryServiceError("capability unavailable", 3040),
+                TraceQueryServiceError,
+                None,
+                3040,
+            ),
+        ]
+
+        for label, metadata_handler, exc_type, expected_status, expected_code in http_error_cases:
+            for path_label in ("first_open", "warm_click"):
+                with self.subTest(case=label, path=path_label):
+                    clear_direct_outline_cache()
+                    if path_label == "warm_click":
+                        warm_get, warm_post, _ = self._real_client_transport(spans, source_revision=10)
+                        with (
+                            patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+                            patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+                            patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=warm_get),
+                            patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=warm_post),
+                        ):
+                            self.provider.get_trace_detail(
+                                TraceDetailQuery(
+                                    self.space,
+                                    self.user,
+                                    {**self.base_params, "allow_outline": "1"},
+                                    TRACE_ID_1,
+                                )
+                            )
+                        self.assertEqual(get_direct_outline_cache().stats()["entries"], 1)
+
+                    get_fn, post_fn, calls = self._real_client_transport(
+                        spans,
+                        direct_spans=[parent_p],
+                        metadata_handler=metadata_handler,
+                    )
+                    with (
+                        patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+                        patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+                        patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=get_fn),
+                        patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=post_fn),
+                    ):
+                        with self.assertRaises(exc_type) as raised:
+                            if path_label == "first_open":
+                                self.provider.get_trace_detail(
+                                    TraceDetailQuery(
+                                        self.space,
+                                        self.user,
+                                        {**self.base_params, "allow_outline": "1"},
+                                        TRACE_ID_1,
+                                    )
+                                )
+                            else:
+                                self.provider.get_observation_detail(
+                                    ObservationDetailQuery(
+                                        self.space,
+                                        self.user,
+                                        {**self.base_params, "lookup": "direct"},
+                                        "span-p",
+                                        TRACE_ID_1,
+                                    )
+                                )
+                    if expected_status is not None:
+                        self.assertEqual(raised.exception.response.status_code, expected_status)
+                    if expected_code is not None:
+                        self.assertEqual(raised.exception.code, expected_code)
+                        if label == "http_429":
+                            self.assertEqual(raised.exception.public_retry_after(), "7")
+                    # Must not swallow and silently fall through to outline.
+                    self.assertEqual(
+                        sum(1 for c in calls if c["params"].get("view") == "outline"),
+                        0,
+                    )
+
+    def test_actual_outline_count_and_batch_errors_remain_visible(self):
+        root = _root_span(revision="101")
+        parent_p = _model_span("span-p", revision="102")
+        spans = [root, parent_p]
+        prices = [price(input="1", output="2")]
+
+        # 1. Outline returns malformed JSON -> 3035 surfaces.
+        get_fn, post_fn, _ = self._real_client_transport(
+            spans,
+            outline_handler=lambda _p, _t: self._http_response(200, b"[]"),
+        )
+        with (
+            patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+            patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+            patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=get_fn),
+            patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=post_fn),
+        ):
+            with self.assertRaises(TraceQueryServiceError) as raised:
+                self.provider.get_trace_detail(
+                    TraceDetailQuery(self.space, self.user, {**self.base_params, "allow_outline": "1"}, TRACE_ID_1)
+                )
+        self.assertEqual(raised.exception.code, 3035)
+
+        # 2. Count returns 502 -> HTTPError surfaces.
+        get_fn, post_fn, _ = self._real_client_transport(
+            spans,
+            count_handler=lambda _p, _t: self._http_response(502, b"bad gateway"),
+        )
+        with (
+            patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+            patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+            patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=get_fn),
+            patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=post_fn),
+        ):
+            with self.assertRaises(requests.HTTPError) as raised:
+                self.provider.get_trace_detail(
+                    TraceDetailQuery(self.space, self.user, {**self.base_params, "allow_outline": "1"}, TRACE_ID_1)
+                )
+        self.assertEqual(raised.exception.response.status_code, 502)
+
+        # 3. Direct spans/batch returns 500 -> HTTPError surfaces.
+        get_fn, post_fn, _ = self._real_client_transport(
+            spans,
+            batch_handler=lambda _k, _t: self._http_response(500, b"batch error"),
+        )
+        with (
+            patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config", return_value=self.config),
+            patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=prices),
+            patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=get_fn),
+            patch("apps.core.trace_query.signoz.provider.requests.post", side_effect=post_fn),
+        ):
+            with self.assertRaises(requests.HTTPError) as raised:
+                self.provider.get_observation_detail(
+                    ObservationDetailQuery(
+                        self.space,
+                        self.user,
+                        {**self.base_params, "lookup": "direct"},
+                        "span-p",
+                        TRACE_ID_1,
+                    )
+                )
+        self.assertEqual(raised.exception.response.status_code, 500)
+
+        # 4. _SigNozClient.get forwards explicit timeout and keeps default 30s.
+        client = _SigNozClient(self.config)
+        with patch(
+            "apps.core.trace_query.signoz.provider.requests.get",
+            side_effect=[
+                self._http_response(200, {"ok": True}),
+                self._http_response(200, {"ok": True}),
+            ],
+        ) as mock_get:
+            client.get("/api/v1/ai-vision/traces/read-model/list-metadata", timeout=TRACE_REVISION_PROOF_TIMEOUT_SECONDS)
+            client.get("/api/v1/ai-vision/traces")
+        self.assertEqual(mock_get.call_args_list[0].kwargs["timeout"], TRACE_REVISION_PROOF_TIMEOUT_SECONDS)
+        self.assertEqual(mock_get.call_args_list[1].kwargs["timeout"], 30)

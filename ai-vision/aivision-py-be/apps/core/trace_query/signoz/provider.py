@@ -72,6 +72,7 @@ from apps.core.trace_query.types import (
 
 logger = logging.getLogger(__name__)
 _TRACE_PROOF_UNSET = object()
+TRACE_REVISION_PROOF_TIMEOUT_SECONDS = 3
 
 
 def _detail_user_id(value):
@@ -534,7 +535,14 @@ class _SigNozClient:
             raise TraceQueryServiceError("Invalid SigNoz response", 3035)
         return payload
 
-    def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False) -> dict[str, Any]:
+    def get(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        pricing_inventory=False,
+        timeout: int | float = 30,
+    ) -> dict[str, Any]:
         admit_query()
         headers = self.headers
         if pricing_inventory:
@@ -549,7 +557,7 @@ class _SigNozClient:
                 f"{self.endpoint}{path}",
                 params=params,
                 headers=headers,
-                timeout=30,
+                timeout=timeout,
                 stream=True,
             )
             return self._decode(response, bounded_content=(params or {}).get("bounded_content") == "1")
@@ -1825,7 +1833,8 @@ class SignozTraceProvider:
         Uses ``GET /api/v1/ai-vision/traces/read-model/list-metadata`` which reads
         the trace's monotonic ``source_revision`` and ``maintenance_generation``
         without loading span bodies. Returns ``None`` (fail closed) whenever the
-        endpoint or proof is unavailable or fails validation.
+        optional proof is unavailable, timed out, malformed, or fails validation.
+        Auth/permission, rate-limit, and capacity errors still propagate.
         """
         request = trace_list_metadata_request(query, params)
         if request is None:
@@ -1834,15 +1843,35 @@ class SignozTraceProvider:
             proof = client.get(
                 "/api/v1/ai-vision/traces/read-model/list-metadata",
                 params=request,
+                timeout=TRACE_REVISION_PROOF_TIMEOUT_SECONDS,
             )
         except TraceQueryServiceError as exc:
             if exc.code == 3019:
                 return None
-            raise
-        except requests.HTTPError as exc:
-            if exc.response is not None and exc.response.status_code == 400:
+            if exc.code == 3035:
+                logger.warning(
+                    "Optional trace revision proof could not be decoded (code=%s); falling back to fresh outline",
+                    exc.code,
+                )
                 return None
             raise
+        except requests.HTTPError as exc:
+            status = getattr(exc.response, "status_code", None)
+            if status in (400, 404, 405, 408):
+                return None
+            if type(status) is int and 500 <= status < 600:
+                logger.warning(
+                    "Optional trace revision proof failed with HTTP %s; falling back to fresh outline",
+                    status,
+                )
+                return None
+            raise
+        except requests.RequestException as exc:
+            logger.warning(
+                "Optional trace revision proof request failed (%s); falling back to fresh outline",
+                type(exc).__name__,
+            )
+            return None
         return validate_trace_list_metadata_proof(
             proof,
             space_id=request["space_id"],
