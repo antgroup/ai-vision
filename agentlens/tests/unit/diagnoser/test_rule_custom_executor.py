@@ -372,3 +372,142 @@ def evaluate(trace):
         assert result.verdict is Verdict.GOOD
         assert result.metrics[0].reason == "explicit-reply|nested-reply"
         assert "gen_ai.output.messages" not in spans[1]["attributes"]
+
+    @pytest.mark.parametrize("trial", [False, True], ids=["formal", "trial"])
+    @pytest.mark.parametrize("mode", ["langfuse_only", "dual_present"])
+    @pytest.mark.parametrize(
+        ("encoded_raw", "expected_content"),
+        [('""', ""), ('"   "', "   ")],
+        ids=["json_empty_string", "json_whitespace_string"],
+    )
+    def test_saved_python_rules_preserve_wrapper_for_json_encoded_empty_langfuse_io(
+        self, trial, mode, encoded_raw, expected_content
+    ):
+        from unittest.mock import MagicMock
+
+        from agentlens.diagnoser.base import execute_with_applicability
+        from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
+        from agentlens.infra.signoz.ob_client import SignozObClient
+        from agentlens.service.datasource.signoz import TraceStore
+
+        attrs: dict[str, object] = {
+            "langfuse.observation.type": "generation",
+            "langfuse.observation.input": encoded_raw,
+            "langfuse.observation.output": encoded_raw,
+        }
+        if mode == "dual_present":
+            attrs["gen_ai.input.messages"] = json.dumps(
+                [{"role": "user", "content": expected_content}], ensure_ascii=False
+            )
+            attrs["gen_ai.output.messages"] = json.dumps(
+                [{"role": "assistant", "content": expected_content}], ensure_ascii=False
+            )
+
+        physical_rows = [
+            {
+                "trace_id": "trace-lf-empty",
+                "span_id": "span-gen",
+                "parent_span_id": "",
+                "span_name": "Chat",
+                "attributes": json.dumps(attrs),
+            }
+        ]
+        engine = MagicMock()
+        connection = engine.connect.return_value.__enter__.return_value
+        connection.execute.return_value.mappings.return_value.all.return_value = physical_rows
+        store = TraceStore(SignozObClient("unused", engine=engine))
+        rows = store.read_explicit_trace_rows(
+            {
+                "query": {"table": "signoz_traces"},
+                "space_column": "space_id",
+                "space_filter": "space-1",
+                "agent_product_column": "agent_product",
+                "agent_product_filter": "langfuse",
+            },
+            ["trace-lf-empty"],
+        )
+        if trial:
+            sample = json.loads(json.dumps({"runtime_type": "other", "spans": rows}))
+            trace = project_trial_input(sample)
+        else:
+            trace = Trace(trace_id="trace-lf-empty", runtime_type="other", spans=rows)
+
+        direct_index_rule = """
+def evaluate(trace):
+    output_msgs = json.loads(trace["spans"][0]["attributes.gen_ai.output.messages"])
+    input_msgs = json.loads(trace["spans"][0]["attributes.gen_ai.input.messages"])
+    answer = output_msgs[0]["content"]
+    return {"metrics": [{
+        "name": "quality",
+        "verdict": "bad" if len(answer.strip()) <= 10 else "good",
+        "reason": "answer length checked",
+        "evidence": {
+            "length": len(answer.strip()),
+            "output_role": output_msgs[0]["role"],
+            "input_role": input_msgs[0]["role"],
+            "input_content": input_msgs[0]["content"],
+        },
+    }]}
+"""
+        presence_rule = """
+def evaluate(trace):
+    span = (trace.get("spans") or [{}])[0]
+    has_output = span.get("attributes.gen_ai.output.messages") is not None
+    has_input = span.get("attributes.gen_ai.input.messages") is not None
+    return {"metrics": [{
+        "name": "quality",
+        "verdict": "good" if (has_output and has_input) else "bad",
+        "reason": "field presence checked",
+        "evidence": {"has_output": has_output, "has_input": has_input},
+    }]}
+"""
+        direct_result = execute_with_applicability(
+            RuleCustomExecutor({"code": direct_index_rule, "metrics": [{"name": "quality"}]}),
+            trace,
+        )
+        assert direct_result.execution.status is ExecutionStatus.SUCCEEDED
+        assert direct_result.verdict is Verdict.BAD
+        assert direct_result.metrics[0].evidence == {
+            "length": 0,
+            "output_role": "assistant",
+            "input_role": "user",
+            "input_content": expected_content,
+        }
+
+        presence_result = execute_with_applicability(
+            RuleCustomExecutor({"code": presence_rule, "metrics": [{"name": "quality"}]}),
+            trace,
+        )
+        assert presence_result.execution.status is ExecutionStatus.SUCCEEDED
+        assert presence_result.verdict is Verdict.GOOD
+        assert presence_result.metrics[0].evidence == {"has_output": True, "has_input": True}
+
+    @pytest.mark.parametrize(
+        "raw_value",
+        [None, "", "null", "0", "false", "[]", "{}", '{"messages": []}'],
+        ids=[
+            "none",
+            "raw_empty",
+            "json_null",
+            "zero",
+            "false",
+            "empty_list",
+            "empty_dict",
+            "empty_messages",
+        ],
+    )
+    def test_saved_python_rules_do_not_synthesize_aliases_for_raw_empty_or_non_string_scalars(
+        self, raw_value
+    ):
+        from agentlens.diagnoser.executors.rule.custom.executor import rule_trace_input
+
+        span: dict[str, object] = {
+            "span_id": "s-gen",
+            "name": "Chat",
+            "attributes.langfuse.observation.type": "generation",
+            "attributes.langfuse.observation.output": raw_value,
+            "attributes.langfuse.observation.input": raw_value,
+        }
+        trace_dict = rule_trace_input(Trace(trace_id="t-empty", runtime_type="other", spans=[span]))
+        assert "attributes.gen_ai.output.messages" not in trace_dict["spans"][0]
+        assert "attributes.gen_ai.input.messages" not in trace_dict["spans"][0]

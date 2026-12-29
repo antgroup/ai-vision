@@ -962,3 +962,60 @@ class TestLangfuseExpressionFallback:
         assert expected_snippet in prepared.rendered_prompt
         # Semantic evidence parser must also tolerate non-string `type` values without raising.
         assert field_messages(spans[0], "t-struct", INPUT_KEYS) == []
+
+    @pytest.mark.parametrize(
+        ("raw_value", "expected_content"),
+        [('""', ""), ('"   "', "   "), ("   ", "   ")],
+        ids=["json_empty_string", "json_whitespace_string", "raw_whitespace_string"],
+    )
+    def test_json_encoded_empty_and_whitespace_strings_preserve_message_wrapper(
+        self, raw_value, expected_content
+    ):
+        spans = [
+            {
+                "span_id": "s-gen",
+                "name": "generation",
+                "attributes.langfuse.observation.type": "generation",
+                "attributes.langfuse.observation.input": raw_value,
+                "attributes.langfuse.observation.output": raw_value,
+            }
+        ]
+        data = preprocess({"spans": spans})
+        assert query("spans[0].attributes.gen_ai.input.messages", data) == [
+            {"role": "user", "content": expected_content}
+        ]
+        assert query("spans[0].attributes.gen_ai.output.messages", data) == [
+            {"role": "assistant", "content": expected_content}
+        ]
+        assert query(
+            "spans[0].attributes.gen_ai.output.messages[role:assistant].content", data
+        ) == [expected_content]
+
+    @pytest.mark.parametrize(
+        "raw_value",
+        [None, "", "null", "0", "false", "[]", "{}", '{"messages": []}'],
+        ids=[
+            "none",
+            "raw_empty",
+            "json_null",
+            "zero",
+            "false",
+            "empty_list",
+            "empty_dict",
+            "empty_messages",
+        ],
+    )
+    def test_raw_empty_and_non_string_scalars_return_none(self, raw_value):
+        from agentlens.service.datasource.projection.evidence import normalize_langfuse_messages
+
+        assert normalize_langfuse_messages(raw_value, default_role="assistant") is None
+        spans = [
+            {
+                "span_id": "s-gen",
+                "name": "generation",
+                "attributes.langfuse.observation.type": "generation",
+                "attributes.langfuse.observation.output": raw_value,
+            }
+        ]
+        data = preprocess({"spans": spans})
+        assert query("spans[0].attributes.gen_ai.output.messages", data) is None

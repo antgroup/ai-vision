@@ -79,9 +79,10 @@ def normalize_langfuse_messages(
     Matches the message shapes previously materialized at ingest time:
       - JSON or Python list of message dicts containing ``role``
       - Dict containing a non-empty ``messages`` list of role dicts
-      - Plain or JSON-encoded non-empty string wrapped as a single ``default_role`` message
+      - Plain or JSON-encoded string (including JSON-encoded empty ``""``) wrapped as
+        a single ``default_role`` message, while raw ``None`` / ``""`` returns None
       - Non-empty list of non-message items wrapped as a single ``default_role`` message
-    Arbitrary dicts (e.g. tool argument objects or state blobs) return None.
+    Arbitrary dicts (e.g. tool argument objects or state blobs) and JSON scalars return None.
     """
     if value in (None, ""):
         return None
@@ -112,7 +113,7 @@ def normalize_langfuse_messages(
         return None
 
     if isinstance(parsed, str):
-        return [{"role": default_role, "content": parsed}] if parsed else None
+        return [{"role": default_role, "content": parsed}]
     return None
 
 

@@ -1058,12 +1058,13 @@ function firstObservedSpanExpression(
   const { fromEnd = false } = options
   const indexes = spans.map((_, index) => index)
   if (fromEnd) indexes.reverse()
-  for (const candidate of candidates) {
-    const path = typeof candidate === "string" ? candidate : candidate.path
-    const match = typeof candidate === "string" ? undefined : candidate.match
-    for (const index of indexes) {
-      const span = spans[index]
-      if (!span || (match && !match(span))) continue
+  for (const index of indexes) {
+    const span = spans[index]
+    if (!span) continue
+    for (const candidate of candidates) {
+      const path = typeof candidate === "string" ? candidate : candidate.path
+      const match = typeof candidate === "string" ? undefined : candidate.match
+      if (match && !match(span)) continue
       if (hasResolvedValue(readNested(span, path))) {
         return spanExpressionAt(index, path)
       }
@@ -1135,11 +1136,11 @@ function buildQuickExpressions(
     t("rawTracePicker.detectedInput"),
     firstObservedSpanExpression(spans, [
       "attributes.gen_ai.input.messages",
+      "attributes.gen_ai.input",
       {
         path: "attributes.langfuse.observation.input",
         match: isLangfuseGenerationSpan,
       },
-      "attributes.gen_ai.input",
       "input",
     ]),
     "var(--color-success)"
@@ -1150,11 +1151,11 @@ function buildQuickExpressions(
       spans,
       [
         "attributes.gen_ai.output.messages",
+        "attributes.gen_ai.output",
         {
           path: "attributes.langfuse.observation.output",
           match: isLangfuseGenerationSpan,
         },
-        "attributes.gen_ai.output",
         "output",
       ],
       { fromEnd: true }
