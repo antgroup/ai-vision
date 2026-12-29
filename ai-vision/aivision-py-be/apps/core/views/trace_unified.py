@@ -86,7 +86,7 @@ class UnifiedTraceListView(APIView):
 
 
 class UnifiedTraceMetricsView(APIView):
-    """Complete-window metrics using the same native query and usage contract."""
+    """Complete metrics by default, with optional coverage for numeric dashboards."""
     source_system = "signoz"
 
     def get(self, request, space_id):

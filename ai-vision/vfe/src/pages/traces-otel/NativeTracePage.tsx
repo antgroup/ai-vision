@@ -5,6 +5,7 @@ import {
 } from "@/components/traces/assistant/TraceAssistant"
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
 import { TraceDisplaySwitch } from "@/components/traces/shared/TraceDisplaySwitch"
+import { TraceCopyButton } from "@/components/traces/shared/TraceTextContent"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
 import { useState, useMemo, useEffect, useRef, useCallback, useId } from "react"
@@ -15,6 +16,7 @@ import {
   useQuery,
   useQueryClient,
   type FetchStatus,
+  type QueryState,
 } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -22,6 +24,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
   ExternalLink,
   GitCompareArrows,
   Info,
@@ -46,7 +49,11 @@ import {
 } from "@/components/ui/tooltip"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
-import { ApiBusinessError } from "@/lib/api"
+import {
+  ApiAuthRedirectError,
+  ApiBusinessError,
+  isSpaceAccessDenied,
+} from "@/lib/api"
 import { SessionStatusLabel } from "@/components/traces-otel/SessionStatusLabel"
 import { cn } from "@/lib/utils"
 
@@ -287,6 +294,60 @@ const SORTABLE_COLUMNS: Record<string, SortField | undefined> = {
 
 const traceHeaderCellClassName =
   "border-b border-border bg-[var(--color-bg-subtle)] px-3 py-2 text-left text-sm font-medium text-[var(--color-text-secondary)] whitespace-nowrap"
+
+type TraceListPage = Awaited<ReturnType<typeof fetchNativeTraceList>> & {
+  listWindow: TraceListWindow
+  summaryRefreshUntil?: number
+}
+
+// Each exact list key owns its own budget, including transient 3039 replies.
+// A slow request must not start a fresh polling period on completion.
+const SUMMARY_REFRESH_DELAYS = [750, 1_500, 3_000, 5_000, 8_000, 10_000]
+// Cover discovery and publication of the first batch before backing off.
+const EMPTY_SUMMARY_REFRESH_DELAYS = [500, 500, 1_000, 1_000, 3_000, 8_000]
+const SUMMARY_REFRESH_BUDGET_MS = 45_000
+
+function summaryRefreshDeadline(previous?: TraceListPage) {
+  return previous?.summaryRefreshUntil ?? Date.now() + SUMMARY_REFRESH_BUDGET_MS
+}
+
+function summaryRefreshDelay(state?: QueryState<TraceListPage>) {
+  const until = state?.data?.summaryRefreshUntil
+  if (
+    !state ||
+    !until ||
+    (state.error &&
+      (!isTracePreparationError(state.error) || state.error.statusCode !== 503))
+  )
+    return false
+  const attempt = state.dataUpdateCount + state.errorUpdateCount - 1
+  // Only a successful response with zero matches across the whole query
+  // warrants faster checks. An empty page or a 3039 keeps normal pacing.
+  const delays =
+    !state.error && state.data?.data.meta.totalItems === 0
+      ? EMPTY_SUMMARY_REFRESH_DELAYS
+      : SUMMARY_REFRESH_DELAYS
+  const delay = delays[attempt]
+  const settledAt = Math.max(state.dataUpdatedAt, state.errorUpdatedAt)
+  return delay && settledAt + delay <= until ? delay : false
+}
+
+function getPreparationProgress(error: unknown) {
+  if (!(error instanceof ApiBusinessError)) return null
+  // A scan can include candidates outside the Agent. Never derive progress
+  // from physical row counts. Only accept server-provided deciles.
+  const data = error.data as { progress?: { percent?: unknown } } | null
+  const percent = data?.progress?.percent
+  if (
+    typeof percent !== "number" ||
+    !Number.isInteger(percent) ||
+    percent < 0 ||
+    percent > 90 ||
+    percent % 10 !== 0
+  )
+    return null
+  return { percent }
+}
 
 function nativeListNotice(
   error: Error | null,
@@ -822,12 +883,23 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minTraceCount,
       listFilters.minTotalTokens,
+      user?.user_uuid,
       readId,
       view,
       listWindow,
     ] as const
 
   const effectiveTraceSearch = traceSearch
+  const hasActiveContentSearch =
+    (traceSearch.type === "input" || traceSearch.type === "output") &&
+    traceSearch.keyword.trim().length > 0
+  // Content-type and direction filters require exhaustive inspection.
+  const allowPartialSummaries =
+    sourceSystem === "signoz" &&
+    !!agentUuid &&
+    !!agentProduct &&
+    !listFilters.content
+  const allowPartialContent = allowPartialSummaries && hasActiveContentSearch
   const traceQueryKey = buildTraceQueryKey(effectiveTraceSearch, page)
   const sessionQueryKey = buildSessionQueryKey(traceSearch, page)
   const listEnabled = !!spaceId && !thresholdErrors.length
@@ -852,6 +924,14 @@ export default function NativeTracePage({
     to: toTimestamp,
   }
 
+  const allowDirectoryRows =
+    allowPartialSummaries &&
+    sortField === "timestamp" &&
+    tracePredicates.searchType === "traceId" &&
+    !tracePredicates.keyword &&
+    !tracePredicates.filters?.length &&
+    !tracePredicates.tags?.length
+
   function loadTracePage(
     range: { from: string; to: string },
     signal: AbortSignal
@@ -861,6 +941,13 @@ export default function NativeTracePage({
       spaceId,
       {
         fields: TRACE_LIST_FIELDS,
+        ...(allowPartialSummaries
+          ? { allow_partial_summaries: true, allow_pending_summaries: true }
+          : {}),
+        ...(allowDirectoryRows ? { allow_directory_rows: true as const } : {}),
+        ...(allowPartialContent
+          ? { allow_partial_content: true as const }
+          : {}),
         page,
         limit,
         orderBy: serverOrderBy,
@@ -938,22 +1025,19 @@ export default function NativeTracePage({
     ...traceListRetryPolicy(queryClient, sessionQueryKey),
   })
 
+  const traceRetry = traceListRetryPolicy(queryClient, traceQueryKey)
   const {
     data,
     isLoading: traceQueryLoading,
     isPlaceholderData: tracePagePlaceholder,
-    isError: tracesError,
+    isError: traceQueryFailed,
     error: tracesQueryError,
     failureReason: tracesFailureReason,
     failureCount: traceFailureCount,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
     dataUpdatedAt: traceReadAt,
-  } = useQuery<
-    Awaited<ReturnType<typeof fetchNativeTraceList>> & {
-      listWindow: TraceListWindow
-    }
-  >({
+  } = useQuery<TraceListPage>({
     queryKey: traceQueryKey,
     placeholderData: (previousData, previousQuery) => {
       const page = keepTraceListPage(
@@ -967,7 +1051,20 @@ export default function NativeTracePage({
     },
     queryFn: async ({ signal }) => {
       const response = await loadTracePage(traceQueryScope, signal)
-      return { ...response, listWindow }
+      const meta = response?.data?.meta
+      const pending =
+        allowPartialSummaries &&
+        meta?.summaryCoverageComplete === false &&
+        meta.summaryRefreshPending === true
+      return {
+        ...response,
+        listWindow,
+        summaryRefreshUntil: pending
+          ? summaryRefreshDeadline(
+              queryClient.getQueryState<TraceListPage>(traceQueryKey)?.data
+            )
+          : undefined,
+      }
     },
     enabled: listEnabled && view === "trace",
     staleTime: 0,
@@ -975,8 +1072,52 @@ export default function NativeTracePage({
     refetchOnWindowFocus: false,
     refetchOnReconnect: ({ state }) =>
       !nativeListNotice(state.error) && !isTraceCapacityError(state.error),
-    ...traceListRetryPolicy(queryClient, traceQueryKey),
+    refetchInterval: (query) =>
+      query.state.fetchStatus === "idle" && summaryRefreshDelay(query.state),
+    retry: (failureCount, error) => {
+      // With usable rows, only the bounded interval handles a pending read.
+      if (
+        queryClient.getQueryState<TraceListPage>(traceQueryKey)?.data
+          ?.summaryRefreshUntil
+      )
+        return false
+      if (
+        error instanceof ApiBusinessError &&
+        !isTraceBusyError(error) &&
+        !(isTracePreparationError(error) && error.statusCode === 503)
+      )
+        return false
+      return traceRetry.retry(failureCount, error)
+    },
+    retryDelay: traceRetry.retryDelay,
   })
+  // Only retain a snapshot owned by this exact observer. A changed reader,
+  // page, predicate, or admitted time window must never inherit its rows.
+  const pendingSummaries =
+    view === "trace" &&
+    listEnabled &&
+    !tracePagePlaceholder &&
+    !!data?.summaryRefreshUntil &&
+    !(
+      tracesQueryError &&
+      (tracesQueryError instanceof ApiAuthRedirectError ||
+        isSpaceAccessDenied(tracesQueryError) ||
+        ("statusCode" in tracesQueryError &&
+          tracesQueryError.statusCode === 401))
+    )
+  const tracesError = traceQueryFailed && !pendingSummaries
+  const summaryRefreshStopped =
+    pendingSummaries &&
+    traceFetchStatus === "idle" &&
+    !summaryRefreshDelay(
+      queryClient.getQueryState<TraceListPage>(traceQueryKey)
+    )
+  const summaryMessage = !summaryRefreshStopped
+    ? "traceSearch.pendingSummaries"
+    : traceQueryFailed && !isTracePreparationError(tracesQueryError)
+      ? "traceSearch.summaryRefreshFailed"
+      : "traceSearch.summaryRefreshPaused"
+
   const traceListRetention = useTraceListRetention({
     queryKey: traceQueryKey,
     data,
@@ -1000,6 +1141,7 @@ export default function NativeTracePage({
       sessionFetchStatus === "fetching" ||
       sessionFetchStatus === "paused")
   const isLoading =
+    !pendingSummaries &&
     !traceListRetention.isStale &&
     !traceListRetention.busyError &&
     (traceQueryLoading ||
@@ -1030,7 +1172,11 @@ export default function NativeTracePage({
           sessionsFailureReason ?? sessionsQueryError,
           sessionFetchStatus
         )
-  const notice = activeRetention.isStale ? null : rawNotice
+  const notice = activeRetention.isStale || pendingSummaries ? null : rawNotice
+  const preparationProgress =
+    notice?.kind === "waiting" && isTracePreparationError(activeFailureReason)
+      ? getPreparationProgress(activeFailureReason)
+      : null
 
   useTraceListRefresh({
     refresh: listRefresh,
@@ -1207,7 +1353,10 @@ export default function NativeTracePage({
     traceFetchStatus !== "idle" &&
     !isTracePreparationError(tracesFailureReason)
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
-  const meta = traceDisplayData?.data?.meta
+  const meta =
+    tracePagePlaceholder && traceDisplayData?.summaryRefreshUntil
+      ? undefined
+      : traceDisplayData?.data?.meta
   const partialItems = view === "trace" ? (meta?.partialItems ?? 0) : 0
   const incompleteItems = view === "trace" ? (meta?.incompleteItems ?? 0) : 0
   const unavailableFacets = tracesResp?.meta.unavailableFacets
@@ -1284,7 +1433,8 @@ export default function NativeTracePage({
   const previewMap = useMemo(() => {
     const map = new Map<string, NativeListIO>()
     for (const trace of rawTraces) {
-      if (trace.summaryPartial) continue
+      if (trace.summaryPartial || trace.summaryState === "directory_only")
+        continue
       const preview = getNativeTraceIOPreview(trace.ioPreview)
       if (preview) map.set(trace.trace_id, traceListIO(trace.trace_id, preview))
     }
@@ -1296,7 +1446,7 @@ export default function NativeTracePage({
   const traceIds = useMemo(
     () =>
       rawTraces
-        .filter((trace) => !trace.summaryPartial)
+        .filter((trace) => !trace.summaryPartial && !trace.summaryState)
         .map((trace) => trace.trace_id)
         .filter((id) => !!id && !previewMap.has(id)),
     [rawTraces, previewMap]
@@ -1334,6 +1484,7 @@ export default function NativeTracePage({
         !thresholdErrors.length &&
         view === "trace" &&
         !desensitized &&
+        !pendingSummaries &&
         traceIds.length > 0,
     }
   )
@@ -1353,11 +1504,11 @@ export default function NativeTracePage({
     () =>
       rawTraces.map((t) => {
         const io = ioMap.get(t.trace_id)
-        if (!io) return t
+        if (!io && t.summaryState !== "capacity_limited") return t
         return {
           ...t,
-          "attributes.gen_ai.input.messages": io.input ?? undefined,
-          "attributes.gen_ai.output.messages": io.output ?? undefined,
+          "attributes.gen_ai.input.messages": io?.input ?? undefined,
+          "attributes.gen_ai.output.messages": io?.output ?? undefined,
         }
       }),
     [rawTraces, ioMap]
@@ -1653,9 +1804,23 @@ export default function NativeTracePage({
     (activeListLoading || (page > 1 && activeRowCount === 0)
       ? hasPaginationMeta
       : activeRowCount > 0)
-  const hasActiveContentSearch =
-    (traceSearch.type === "input" || traceSearch.type === "output") &&
-    traceSearch.keyword.trim().length > 0
+  const unsearchedContentItems = meta?.unsearchedContentItems ?? 0
+  const currentTraceResult = view === "trace" && !isLoading && !tracesError
+  const partialSummaries =
+    currentTraceResult &&
+    allowPartialSummaries &&
+    meta?.summaryCoverageComplete === false
+  const partialContentSearch =
+    currentTraceResult &&
+    allowPartialContent &&
+    meta?.contentSearchComplete === false &&
+    Number.isSafeInteger(unsearchedContentItems) &&
+    unsearchedContentItems > 0
+  const partialResults = partialSummaries || partialContentSearch
+  const directoryItems = partialSummaries ? (meta?.directoryItems ?? 0) : 0
+  const confirmedMatchesLabel = partialResults
+    ? t("traceSearch.confirmedMatches", { count: meta?.totalItems ?? 0 })
+    : undefined
   const showSessionMatches =
     hasActiveContentSearch ||
     !!listFilters.username ||
@@ -1760,7 +1925,15 @@ export default function NativeTracePage({
   const diagnosisEnabled =
     sourceSystem === "signoz" && !!agentUuid && !!user?.user_uuid
   const checkedIds =
-    checkedTraces.scope === diagnosisScope ? checkedTraces.ids : []
+    checkedTraces.scope === diagnosisScope
+      ? checkedTraces.ids.filter(
+          (id) =>
+            !traces.some(
+              (trace) =>
+                trace.trace_id === id && trace.summaryState === "directory_only"
+            )
+        )
+      : []
   const openDiagnosis = (ids: string[]) => {
     if (diagnosisEnabled && ids.length > 0 && ids.length <= 10) {
       setDiagnosisSource(null)
@@ -1921,12 +2094,13 @@ export default function NativeTracePage({
               {typeof activeMeta?.totalItems === "number" &&
                 (!incompleteItems || activeMeta.totalItems > 0) && (
                   <span>
-                    {t(
-                      incompleteItems
-                        ? "traceSearch.incompleteTotal"
-                        : "common.total",
-                      { count: activeMeta.totalItems }
-                    )}
+                    {confirmedMatchesLabel ??
+                      t(
+                        incompleteItems
+                          ? "traceSearch.incompleteTotal"
+                          : "common.total",
+                        { count: activeMeta.totalItems }
+                      )}
                   </span>
                 )}
               {partialItems > 0 && (!incompleteItems || traces.length > 0) && (
@@ -2147,6 +2321,39 @@ export default function NativeTracePage({
         </CardHeader>
 
         <CardContent>
+          {partialResults && (
+            <p
+              role="status"
+              className="mb-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+            >
+              <span className="sr-only">{confirmedMatchesLabel} </span>
+              {pendingSummaries && t(summaryMessage)}{" "}
+              {partialSummaries &&
+                !pendingSummaries &&
+                !directoryItems &&
+                t("traceSearch.partialSummaries")}{" "}
+              {pendingSummaries &&
+                meta?.summaryCapacityLimited === true &&
+                !directoryItems &&
+                t("traceSearch.summaryLimitDuringRefresh")}{" "}
+              {directoryItems > 0 &&
+                t("traceSearch.directoryRows", { count: directoryItems })}{" "}
+              {partialContentSearch &&
+                t("traceSearch.unsearchedContent", {
+                  count: unsearchedContentItems,
+                })}
+              {summaryRefreshStopped && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="ml-1 h-auto p-0"
+                  onClick={() => void refetchTraces({ cancelRefetch: false })}
+                >
+                  {t("traceSearch.refreshSummaries")}
+                </Button>
+              )}
+            </p>
+          )}
           {!thresholdErrors.length && activeRetention.isStale ? (
             <TraceListRetryNotice
               stale
@@ -2201,6 +2408,25 @@ export default function NativeTracePage({
                 >
                   {t(notice.label)}
                 </p>
+                {preparationProgress && (
+                  <div className="w-64 max-w-full space-y-2">
+                    <div
+                      className="h-1.5 overflow-hidden rounded-full bg-muted"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className="h-full rounded-full bg-primary"
+                        style={{ width: `${preparationProgress.percent}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {t(
+                        "traceLabels.listPreparationProgress",
+                        preparationProgress
+                      )}
+                    </p>
+                  </div>
+                )}
                 {notice.kind === "waiting" ? (
                   <Button
                     variant="outline"
@@ -2365,6 +2591,21 @@ export default function NativeTracePage({
                 ))}
               </div>
             ) : traces.length === 0 &&
+              pendingSummaries &&
+              !traceQueryFailed &&
+              !summaryRefreshStopped &&
+              meta?.totalItems === 0 ? (
+              <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
+                <LoaderCircle
+                  className="size-6 animate-spin text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <p className="text-sm">{t("traceSearch.noConfirmedMatches")}</p>
+                <p className="max-w-xl text-sm text-muted-foreground">
+                  {t("traceSearch.awaitingSummaries")}
+                </p>
+              </div>
+            ) : traces.length === 0 &&
               meta?.totalItems === 0 &&
               incompleteItems > 0 ? (
               <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
@@ -2387,13 +2628,15 @@ export default function NativeTracePage({
             ) : traces.length === 0 ? (
               hasActiveContentSearch ? (
                 <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
-                  <p className="sr-only" role="status" aria-live="polite">
-                    {t("traceSearch.completed", {
-                      type: activeContentSearchType,
-                      keyword: traceSearch.keyword,
-                      count: meta?.totalItems ?? traces.length,
-                    })}
-                  </p>
+                  {!partialResults && (
+                    <p className="sr-only" role="status" aria-live="polite">
+                      {t("traceSearch.completed", {
+                        type: activeContentSearchType,
+                        keyword: traceSearch.keyword,
+                        count: meta?.totalItems ?? traces.length,
+                      })}
+                    </p>
+                  )}
                   <div className="flex size-12 items-center justify-center rounded-full bg-muted">
                     <SearchX
                       className="size-6 text-muted-foreground"
@@ -2402,12 +2645,14 @@ export default function NativeTracePage({
                   </div>
                   <div>
                     <p className="font-normal text-foreground">
-                      {hasActiveMetadataFilters
-                        ? t("traceSearch.combinedNoResultsTitle")
-                        : t("traceSearch.noResultsTitle", {
-                            type: activeContentSearchType,
-                            keyword: traceSearch.keyword,
-                          })}
+                      {partialResults
+                        ? t("traceSearch.noConfirmedMatches")
+                        : hasActiveMetadataFilters
+                          ? t("traceSearch.combinedNoResultsTitle")
+                          : t("traceSearch.noResultsTitle", {
+                              type: activeContentSearchType,
+                              keyword: traceSearch.keyword,
+                            })}
                     </p>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {t(
@@ -2461,9 +2706,11 @@ export default function NativeTracePage({
                   />
                   <p className="text-sm">
                     {t(
-                      listFilters.content
-                        ? "traceContentFilter.empty"
-                        : "traceSearch.emptyRangeTitle"
+                      partialResults
+                        ? "traceSearch.noConfirmedMatches"
+                        : listFilters.content
+                          ? "traceContentFilter.empty"
+                          : "traceSearch.emptyRangeTitle"
                     )}
                   </p>
                   <p className="max-w-xl text-sm text-muted-foreground">
@@ -2557,6 +2804,16 @@ export default function NativeTracePage({
                     <tbody>
                       {traces.map((trace) => {
                         const traceId = trace.trace_id
+                        if (trace.summaryState === "directory_only")
+                          return (
+                            <DirectoryTraceRow
+                              key={traceId}
+                              trace={trace}
+                              cellPadding={densityConfig.cellPaddingClassName}
+                              diagnosisEnabled={diagnosisEnabled}
+                              showSessionColumn={showSessionColumn}
+                            />
+                          )
                         const io = ioMap.get(traceId)
                         return (
                           <TraceRow
@@ -2768,6 +3025,7 @@ export default function NativeTracePage({
               totalPages={activeMeta?.totalPages ?? 1}
               totalItems={activeMeta?.totalItems ?? 0}
               totalIncomplete={incompleteItems > 0}
+              totalLabel={confirmedMatchesLabel}
               limit={limit}
               setPage={setPage}
               setLimit={(v) => {
@@ -3030,6 +3288,104 @@ export default function NativeTracePage({
   )
 }
 
+/** This row has no detail, diagnosis or preview fetch. All evidence is local. */
+function DirectoryTraceRow({
+  trace,
+  cellPadding,
+  diagnosisEnabled,
+  showSessionColumn,
+}: {
+  trace: NativeTraceListItem
+  cellPadding: string
+  diagnosisEnabled: boolean
+  showSessionColumn: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const panelId = useId()
+  const bytes = trace.normalizedBytes
+  const locale = i18n.resolvedLanguage
+  const size =
+    bytes && bytes >= 1024 ** 2
+      ? (bytes / 1024 ** 2).toLocaleString(locale, {
+          maximumFractionDigits: 2,
+        }) + " MiB"
+      : bytes && bytes.toLocaleString(locale) + " B"
+  const cell = cn("px-3 align-top", cellPadding)
+  return (
+    <tr
+      data-trace-directory={trace.trace_id}
+      className="cursor-pointer border-b border-border text-muted-foreground transition-colors hover:bg-accent"
+      onClick={() => setExpanded((value) => !value)}
+    >
+      {diagnosisEnabled && <td />}
+      <td className={cn(cell, "whitespace-nowrap")}>
+        {formatNanoTimestamp(trace.start_time_unix_nano, locale)}
+      </td>
+      <td
+        className={cn(
+          cell,
+          "max-w-[200px] truncate font-mono text-xs text-foreground"
+        )}
+        title={trace.trace_id}
+      >
+        {trace.trace_id}
+      </td>
+      {showSessionColumn && <td className={cell}>-</td>}
+      <td className={cell} colSpan={3}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="secondary">{t("traceLabels.summaryLimited")}</Badge>
+          <span className="tabular-nums">{size}</span>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto gap-1 p-0"
+            aria-expanded={expanded}
+            aria-controls={panelId}
+          >
+            {t("traceLabels.directoryDetails")}
+            <ChevronDown
+              className={cn("size-3.5", expanded && "rotate-180")}
+              aria-hidden="true"
+            />
+          </Button>
+        </div>
+        <div
+          id={panelId}
+          hidden={!expanded}
+          className="mt-2 max-w-lg cursor-auto space-y-1 text-xs"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <p>{t("traceLabels.directoryReason")}</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {t("traceSearch.types.traceId")}
+            <code className="break-all text-foreground select-all">
+              {trace.trace_id}
+            </code>
+            <TraceCopyButton
+              value={trace.trace_id}
+              label={t("spanContent.copyContent")}
+              className="size-6"
+            />
+          </div>
+          {bytes && (
+            <p>
+              {t("traceLabels.directorySize")} {bytes.toLocaleString(locale)} B
+            </p>
+          )}
+        </div>
+      </td>
+      <td className={cn(cell, "text-center text-foreground")}>
+        {trace.span_count?.toLocaleString(locale)}
+      </td>
+      <td className={cell}>-</td>
+      <td className={cell}>-</td>
+      <td className={cell}>-</td>
+    </tr>
+  )
+}
+
 function IOSourceLink({
   source,
   field,
@@ -3112,6 +3468,7 @@ function TraceRow({
   const outputSource = desensitized ? null : (io?.outputSource ?? null)
   const usage = getTraceListUsageSummary(trace)
   const missingValue = trace.summaryPartial ? t("traceLabels.unknown") : "-"
+  const summaryLimited = trace.summaryState === "capacity_limited"
   const emptyUsageText = trace.usage ? missingValue : t("traceLabels.unknown")
   const timestampDisplay = formatNanoTimestamp(
     trace.start_time_unix_nano,
@@ -3257,6 +3614,9 @@ function TraceRow({
               "***"
             ) : trace.summaryPartial ? (
               missingValue
+            ) : summaryLimited &&
+              (inputMessages === undefined || inputMessages === null) ? (
+              t("traceLabels.summaryLimited")
             ) : ioLoading && !inputMessages ? (
               <Skeleton className="h-4 w-[140px]" />
             ) : (
@@ -3288,6 +3648,9 @@ function TraceRow({
               "***"
             ) : trace.summaryPartial ? (
               missingValue
+            ) : summaryLimited &&
+              (outputMessages === undefined || outputMessages === null) ? (
+              t("traceLabels.summaryLimited")
             ) : ioLoading && !outputMessages ? (
               <Skeleton className="h-4 w-[140px]" />
             ) : (

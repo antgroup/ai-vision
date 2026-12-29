@@ -37,7 +37,7 @@ func (p *spaceauthProcessor) claims(ctx context.Context) *ingestidentity.Claims 
 
 func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces) (ptrace.Traces, error) {
 	claims := p.claims(ctx)
-	if err := p.gate.check(ctx, claims); err != nil {
+	if err := p.gate.check(ctx, claims, spanTraceIDs(td)); err != nil {
 		return td, err
 	}
 	if err := p.spaceGate.check(ctx, claims); err != nil {
@@ -64,7 +64,7 @@ func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces
 
 func (p *spaceauthProcessor) processLogs(ctx context.Context, ld plog.Logs) (plog.Logs, error) {
 	claims := p.claims(ctx)
-	if err := p.gate.check(ctx, claims); err != nil {
+	if err := p.gate.check(ctx, claims, logTraceIDs(ld)); err != nil {
 		return ld, err
 	}
 	if err := p.spaceGate.check(ctx, claims); err != nil {

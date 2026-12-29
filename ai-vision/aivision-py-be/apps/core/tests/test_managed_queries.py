@@ -1,6 +1,7 @@
 import json
 """Standard default queries, complete snapshots, and managed projection lifecycle."""
 from copy import deepcopy
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -359,6 +360,204 @@ class ManagedProjectorTests(SimpleTestCase):
                 worker.wait_for_next_iteration(stopped, 2)
         self.assertEqual([call.kwargs['space_id'] for call in prepare.call_args_list], ['old', 'new'])
         self.assertEqual(stopped.wait.call_count, 2)
+
+    def run_worker(self, targets, prepare, *, args=(), project=None, wait=None):
+        from apps.core.management.commands import maintain_trace_read_model as command
+        from apps.core.trace_query.signoz import managed_projection
+
+        task = command.Command(stdout=StringIO())
+        options = vars(task.create_parser('manage.py', 'maintain_trace_read_model').parse_args(args))
+        clock = SimpleNamespace(now=0.0, done=False)
+        stopped = Mock()
+        stopped.is_set.side_effect = lambda: clock.done
+        stopped.wait.side_effect = lambda seconds: wait(clock, seconds) if wait else setattr(clock, 'done', True)
+        threads = SimpleNamespace(Event=lambda: stopped, current_thread=lambda: 'test', main_thread=lambda: 'main')
+        with (patch.object(command, 'threading', threads),
+              patch.object(managed_projection, 'monotonic', side_effect=lambda: clock.now),
+              patch.object(managed_projection, 'discover_targets', return_value=targets),
+              patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch',
+                    side_effect=lambda client, **kw: prepare(clock, **kw)),
+              patch.object(managed_projection, 'project_batch', side_effect=lambda client, **kw:
+                           project(clock, **kw) if project else {'afterTraceId': 'next'}) as regular):
+            task.handle(**options)
+        return stopped, regular
+
+    def run_active_routes(self, spaces, project, *, duration=2.0, args=()):
+        discoveries = []
+
+        def prepare(clock, *, space_id, **kwargs):
+            discoveries.append((clock.now, space_id))
+            self.assertLess(len(discoveries), 100)
+            return {'claimed': 0}
+
+        def wait(clock, seconds):
+            clock.now += seconds
+            clock.done = clock.now >= duration - 1e-6
+            return clock.done
+
+        stopped, regular = self.run_worker([self.target(space) for space in spaces], prepare,
+                                           args=args, project=project, wait=wait)
+        return discoveries, stopped, regular
+
+    def test_half_second_writes_republish_between_discoveries_even_across_idle_boundary(self):
+        # The first empty check lands before the next Span. The second
+        # discovery also sees no work just before the write at 2 seconds.
+        writes = [0, 0.501, 1.001, 1.501, 2.001, 2.501]
+        delays = []
+
+        def project(clock, *, backfill, **kwargs):
+            count = int(bool(writes and writes[0] <= clock.now))
+            if count:
+                delays.append(clock.now - writes.pop(0))
+            return {'published': count, 'seen': count, 'afterTraceId': '', 'backfillComplete': backfill}
+
+        polls, _, regular = self.run_active_routes(['one'], project, duration=4, args=['--limit', '7'])
+        self.assertEqual(polls, [(0, 'one'), (2, 'one')])
+        self.assertFalse(writes)
+        self.assertLess(max(delays), 0.36)
+        self.assertEqual(sum(call.kwargs['backfill'] for call in regular.call_args_list), 2)
+        self.assertTrue(all(call.kwargs['limit'] == 7 for call in regular.call_args_list))
+
+    def test_followups_bound_busy_routes_and_drop_idle_failed_and_conflicted_routes(self):
+        probes = []
+
+        def project(clock, *, space_id, backfill, limit, **kwargs):
+            if not backfill:
+                self.assertEqual(limit, 25)
+                probes.append(space_id)
+                if space_id == 'error':
+                    raise TraceQueryServiceError('fixture', 3035)
+                if space_id == 'conflict':
+                    return {'seen': 2, 'published': 1, 'conflicts': 1, 'afterTraceId': ''}
+            count = int(space_id not in ('idle', 'quiet') or backfill and space_id == 'quiet')
+            return {'seen': count, 'published': count, 'afterTraceId': '', 'backfillComplete': backfill,
+                    'deferred': int(space_id == 'deferred')}
+
+        spaces = ['busy', 'error', 'conflict', 'quiet', 'idle', 'deferred']
+        polls, _, _ = self.run_active_routes(spaces, project)
+        self.assertEqual(polls, [(0, space) for space in spaces])
+        self.assertEqual(probes, ['busy', 'error', 'conflict', 'quiet', 'busy', 'quiet'] + ['busy'] * 4)
+
+    def test_followups_share_one_budget_rotate_and_honor_shutdown_and_once(self):
+        def project(clock, **kwargs):
+            return {'seen': 1, 'published': 1, 'afterTraceId': '', 'backfillComplete': True}
+
+        spaces = [str(i) for i in range(13)]
+        _, _, regular = self.run_active_routes(spaces, project, duration=4)
+        probes = [call.kwargs['space_id'] for call in regular.call_args_list if not call.kwargs['backfill']]
+        self.assertEqual(probes, spaces[:12] + spaces[1:])
+        for args in (['--once'], [], ['--interval', '0.1']):
+            with self.subTest(args=args):
+                _, stopped, regular = self.run_active_routes(['one'], project, duration=0.1, args=args)
+                regular.assert_called_once()
+                if args == ['--once']:
+                    stopped.wait.assert_not_called()
+
+    def test_full_followup_batch_yields_to_list_work_before_continuing_cursor(self):
+        def project(clock, *, after_trace_id, backfill, **kwargs):
+            if after_trace_id:
+                self.assertEqual(after_trace_id, 'next')
+                self.assertTrue(backfill)
+                return {'seen': 0, 'published': 0, 'afterTraceId': '', 'backfillComplete': True}
+            return {'seen': 1, 'published': 1, 'afterTraceId': '' if backfill else 'next',
+                    'backfillComplete': backfill}
+
+        polls, _, regular = self.run_active_routes(['one'], project)
+        self.assertEqual(polls, [(0, 'one'), (0.2, 'one')])
+        self.assertEqual(regular.call_count, 3)
+
+    def test_default_worker_prepares_2143_candidates_without_interbatch_sleeps(self):
+        remaining, calls, workers = 2143, [], set()
+
+        def prepare(clock, *, limit, worker_id, **kwargs):
+            nonlocal remaining
+            clock.now += 0.125
+            workers.add(worker_id)
+            count = min(limit, remaining)
+            remaining -= count
+            calls.append(count)
+            return {'claimed': count, 'published': count, 'failed': 0, 'conflicts': 0}
+
+        stopped, regular = self.run_worker([self.target('space')], prepare)
+        # The first wait ends the fake worker, so any interbatch sleep leaves
+        # candidates unfinished. Only an empty poll should return to idle.
+        self.assertEqual(calls, [100] * 21 + [43, 0])
+        self.assertEqual(len(workers), 1)
+        stopped.wait.assert_called_once_with(2.0)
+        self.assertGreater(regular.call_count, 1)
+        self.assertEqual(regular.call_args_list[0].kwargs['limit'], 25)
+        self.assertEqual(regular.call_args.kwargs['limit'], 100)
+        self.assertEqual(regular.call_args.kwargs['after_trace_id'], 'next')
+
+    def test_backfill_yields_between_native_chunks_and_only_continues_on_progress(self):
+        from apps.core.trace_query.signoz import managed_projection
+        worker = managed_projection.ManagedProjector(limit=500)
+        pages = [{'afterTraceId': 'next', 'published': 100},
+                 {'afterTraceId': 'deferred', 'published': 0},
+                 {'afterTraceId': 'conflict', 'published': 2, 'conflicts': 1},
+                 {'afterTraceId': '', 'published': 9}]
+        with (patch.object(managed_projection, 'discover_targets', return_value=[self.target('space')]),
+              patch.object(managed_projection, 'project_batch', side_effect=pages) as regular):
+            for budget, expected, limit in ((2, True, 100), (2, False, 100), (2, False, 100), (0, False, 500)):
+                worker.iteration(list_budget=budget)
+                self.assertIs(worker.has_projection_backlog, expected)
+                self.assertEqual(regular.call_args.kwargs['limit'], limit)
+
+    def test_busy_spaces_alternate_and_conflict_or_failed_lease_waits_for_next_poll(self):
+        calls = []
+
+        def prepare(clock, *, space_id, limit, **kwargs):
+            calls.append(space_id)
+            self.assertLessEqual(len(calls), 8)
+            if space_id in ('conflict', 'failed'):
+                return {'claimed': limit, 'published': limit - 1,
+                        'conflicts': int(space_id == 'conflict'), 'failed': int(space_id == 'failed')}
+            count = limit if calls.count(space_id) <= 2 else 0
+            return {'claimed': count, 'published': count, 'failed': 0, 'conflicts': 0}
+
+        spaces = ['one', 'conflict', 'failed', 'two']
+        stopped, regular = self.run_worker([self.target(space) for space in spaces], prepare)
+        self.assertEqual(calls, spaces + ['one', 'two'] * 2)
+        self.assertEqual([call.kwargs['space_id'] for call in regular.call_args_list], spaces)
+        stopped.wait.assert_called_once_with(2.0)
+
+    def test_once_stays_bounded_and_stop_does_not_claim_another_lease(self):
+        for once in (True, False):
+            calls = []
+
+            def prepare(clock, *, space_id, limit, **kwargs):
+                calls.append((space_id, limit))
+                self.assertLessEqual(len(calls), 2)
+                clock.done = not once
+                return {'claimed': limit, 'published': limit, 'failed': 0, 'conflicts': 0}
+
+            with self.subTest(once=once):
+                stopped, regular = self.run_worker([self.target('one'), self.target('two')], prepare,
+                                                   args=['--limit', '7'] + (['--once'] if once else []))
+                self.assertEqual(calls, [('one', 7), ('two', 7)] if once else [('one', 7)])
+                self.assertEqual(regular.call_count, 2 if once else 0)
+                if once:
+                    stopped.wait.assert_not_called()
+
+    def test_maintenance_pause_after_claim_does_not_skip_other_spaces_or_publish_failure(self):
+        from apps.core.trace_query.signoz import list_preparation, managed_projection
+        from apps.core.trace_query.signoz.read_model import projection_context
+
+        paused, available = self.target('paused'), self.target('available')
+        paused.client.get.side_effect = [
+            {'supported': True, 'contract': list_preparation.CONTRACT, 'job': {
+                'space_id': paused.space_id, 'projection_context': projection_context([]),
+                'query_id': 'a' * 64, 'query_spec': {}, 'lease_token': 'lease', 'maintenance_generation': 1,
+                'candidates': [{'trace_id': 'trace', 'source_revision': 1}]}},
+            {'supported': False, 'reason': 'projection_maintenance_unavailable'}]
+        with (patch.object(managed_projection, 'discover_targets', return_value=[paused, available]),
+              patch.object(managed_projection, 'project_batch',
+                           side_effect=[managed_projection.ProjectionDeferred('paused'), {'afterTraceId': ''}])):
+            result = managed_projection.ManagedProjector().iteration(list_budget=2)
+        self.assertTrue(paused.client.get.call_args.args[0].endswith('/batch-snapshot'))
+        paused.client.post.assert_not_called()
+        available.client.get.assert_called_once()
+        self.assertEqual([item['state'] for item in result], ['retry', 'ready'])
 
     def test_new_routes_and_context_changes_are_discovered_each_iteration(self):
         from apps.core.trace_query.signoz.managed_projection import ManagedProjector

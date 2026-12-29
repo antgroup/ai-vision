@@ -19,25 +19,67 @@ import (
 
 const maxTraceRequestBytes = 60 * 1024 * 1024
 
-// NewFactory keeps the standard OTLP HTTP configuration, lifecycle and queues.
+// NewFactory keeps the standard OTLP HTTP configuration and lifecycle.
 // Splitting after processors and before queue admission prevents count-based
 // batching from exceeding SigNoz's 64 MiB request admission limit.
 func NewFactory() exporter.Factory {
 	base := otlphttpexporter.NewFactory()
 	return exporter.NewFactory(base.Type(), base.CreateDefaultConfig,
 		exporter.WithTraces(func(ctx context.Context, set exporter.CreateSettings, cfg component.Config) (exporter.Traces, error) {
-			next, err := base.CreateTracesExporter(ctx, set, cfg)
+			isolated, err := TraceWriteIsolationEnabled()
 			if err != nil {
 				return nil, err
 			}
-			return &tracesExporter{Traces: next, encoding: cfg.(*otlphttpexporter.Config).Encoding, maxBytes: maxTraceRequestBytes, logger: set.Logger}, nil
+			config := cfg.(*otlphttpexporter.Config)
+			limit := maxTraceRequestBytes
+			if isolated {
+				if config.Encoding != otlphttpexporter.EncodingProto || config.Compression.IsCompressed() {
+					return nil, errors.New("Trace write isolation requires uncompressed protobuf export")
+				}
+				limit = w1MaxBytes
+			}
+			split, schedule, err := exporterRetryPolicy(set, config)
+			if err != nil {
+				return nil, err
+			}
+			var window bool
+			if set.ID.Name() == "signoz" {
+				window, err = windowEnabled(isolated, schedule)
+				if err != nil {
+					return nil, err
+				}
+			}
+			settings, configForSend := set, cfg
+			if schedule {
+				settings, configForSend = singleAttempt(set, config)
+			}
+			next, err := base.CreateTracesExporter(ctx, settings, configForSend)
+			if err != nil {
+				return nil, err
+			}
+			if schedule {
+				next = scheduledTraces(set, config, next, isolated, window)
+			}
+			return &tracesExporter{Traces: next, encoding: config.Encoding, maxBytes: limit, logger: set.Logger, retryByTrace: split, isolated: isolated}, nil
 		}, base.TracesExporterStability()),
 		exporter.WithLogs(func(ctx context.Context, set exporter.CreateSettings, cfg component.Config) (exporter.Logs, error) {
-			next, err := base.CreateLogsExporter(ctx, set, cfg)
+			config := cfg.(*otlphttpexporter.Config)
+			split, schedule, err := exporterRetryPolicy(set, config)
 			if err != nil {
 				return nil, err
 			}
-			return &logsExporter{Logs: next, logger: set.Logger}, nil
+			settings, configForSend := set, cfg
+			if schedule {
+				settings, configForSend = singleAttempt(set, config)
+			}
+			next, err := base.CreateLogsExporter(ctx, settings, configForSend)
+			if err != nil {
+				return nil, err
+			}
+			if schedule {
+				next = scheduledLogs(set, config, next)
+			}
+			return &logsExporter{Logs: next, logger: set.Logger, retryByTrace: split}, nil
 		}, base.LogsExporterStability()),
 		exporter.WithMetrics(base.CreateMetricsExporter, base.MetricsExporterStability()),
 	)
@@ -45,9 +87,11 @@ func NewFactory() exporter.Factory {
 
 type tracesExporter struct {
 	exporter.Traces
-	encoding otlphttpexporter.EncodingType
-	maxBytes int
-	logger   *zap.Logger
+	retryByTrace bool
+	encoding     otlphttpexporter.EncodingType
+	maxBytes     int
+	logger       *zap.Logger
+	isolated     bool
 }
 
 func requestSize(td ptrace.Traces, encoding otlphttpexporter.EncodingType) (int, error) {
@@ -61,24 +105,38 @@ func requestSize(td ptrace.Traces, encoding otlphttpexporter.EncodingType) (int,
 func (e *tracesExporter) ConsumeTraces(ctx context.Context, td ptrace.Traces) error {
 	retryable, rejected := ptrace.NewTraces(), ptrace.NewTraces()
 	var retryErrors, permanentErrors []error
+	localRejects := 0
 	var send func(ptrace.Traces)
 	send = func(part ptrace.Traces) {
-		size, err := requestSize(part, e.encoding)
-		if err == nil && size > e.maxBytes && part.SpanCount() > 1 {
-			middle := part.SpanCount() / 2
-			send(spanRange(part, 0, middle))
-			send(spanRange(part, middle, part.SpanCount()))
-			return
-		}
-		if err != nil || size > e.maxBytes {
-			if err == nil {
-				err = fmt.Errorf("trace span exceeds the %d byte request limit", e.maxBytes)
+		if e.isolated && !fitsW1(part, e.maxBytes) {
+			left, right, dropped := splitW1(part, e.maxBytes)
+			localRejects += dropped
+			if left.SpanCount() > 0 {
+				send(left)
 			}
-			appendTraces(rejected, part)
-			permanentErrors = append(permanentErrors, err)
+			if right.SpanCount() > 0 {
+				send(right)
+			}
 			return
 		}
-		err = e.Traces.ConsumeTraces(ctx, part)
+		if !e.isolated {
+			size, err := requestSize(part, e.encoding)
+			if err == nil && size > e.maxBytes && part.SpanCount() > 1 {
+				middle := part.SpanCount() / 2
+				send(spanRange(part, 0, middle))
+				send(spanRange(part, middle, part.SpanCount()))
+				return
+			}
+			if err != nil || size > e.maxBytes {
+				if err == nil {
+					err = fmt.Errorf("trace span exceeds the %d byte request limit", e.maxBytes)
+				}
+				appendTraces(rejected, part)
+				permanentErrors = append(permanentErrors, err)
+				return
+			}
+		}
+		err := e.Traces.ConsumeTraces(ctx, part)
 		if err == nil {
 			return
 		}
@@ -92,11 +150,30 @@ func (e *tracesExporter) ConsumeTraces(ctx context.Context, td ptrace.Traces) er
 			permanentErrors = append(permanentErrors, err)
 		} else {
 			appendTraces(retryable, failed)
-			retryErrors = append(retryErrors, err)
+			retryErrors = appendRetryError(retryErrors, err)
 		}
 	}
+	remaining := retryHeaderBudget
 	for _, part := range tracesByScope(td) {
+		if e.retryByTrace {
+			if groups := traceRetryGroups(part, &remaining, e.logger); len(groups) > 1 {
+				for _, group := range groups {
+					send(traceRetryPart(part, group))
+				}
+				continue
+			}
+		}
 		send(part)
+	}
+	if localRejects > 0 {
+		// The asynchronous receiver can only report a request-wide error. Do
+		// not ask a sender to replay healthy spans already accepted by the queue.
+		if e.logger != nil {
+			e.logger.Warn("Unpackable Trace spans rejected before queue admission", zap.Int("rejected_spans", localRejects))
+		}
+		if localRejects == td.SpanCount() {
+			return consumererror.NewPermanent(consumererror.NewTraces(errors.New("no Trace spans fit the native export envelope"), td))
+		}
 	}
 	if rejected.SpanCount() > 0 && e.logger != nil {
 		e.logger.Warn("Trace spans permanently rejected during bounded export", zap.Int("rejected_spans", rejected.SpanCount()))
@@ -113,20 +190,21 @@ func (e *tracesExporter) ConsumeTraces(ctx context.Context, td ptrace.Traces) er
 
 type logsExporter struct {
 	exporter.Logs
-	logger *zap.Logger
+	retryByTrace bool
+	logger       *zap.Logger
 }
 
 func (e *logsExporter) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	parts := logsByScope(ld)
-	if len(parts) == 1 {
+	if len(parts) == 1 && !e.retryByTrace {
 		return e.Logs.ConsumeLogs(ctx, ld)
 	}
 	retryable, rejected := plog.NewLogs(), plog.NewLogs()
 	var retryErrors, permanentErrors []error
-	for _, part := range parts {
+	send := func(part plog.Logs) {
 		err := e.Logs.ConsumeLogs(ctx, part)
 		if err == nil {
-			continue
+			return
 		}
 		failed := part
 		var partial consumererror.Logs
@@ -138,8 +216,20 @@ func (e *logsExporter) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 			permanentErrors = append(permanentErrors, err)
 		} else {
 			appendLogs(retryable, failed)
-			retryErrors = append(retryErrors, err)
+			retryErrors = appendRetryError(retryErrors, err)
 		}
+	}
+	remaining := retryHeaderBudget
+	for _, part := range parts {
+		if e.retryByTrace {
+			if groups := logRetryGroups(part, &remaining, e.logger); len(groups) > 1 {
+				for _, group := range groups {
+					send(logRetryPart(part, group))
+				}
+				continue
+			}
+		}
+		send(part)
 	}
 	if rejected.LogRecordCount() > 0 && e.logger != nil {
 		e.logger.Warn("Log records permanently rejected during scoped export", zap.Int("rejected_records", rejected.LogRecordCount()))
@@ -151,6 +241,15 @@ func (e *logsExporter) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 		return consumererror.NewPermanent(consumererror.NewLogs(errors.Join(permanentErrors...), rejected))
 	}
 	return nil
+}
+
+// A single saturated input can reject thousands of split Traces. Keep the
+// complete retryable subset, but report the same admission reason just once.
+func appendRetryError(errs []error, err error) []error {
+	if (err == errQueueFull || err == errQueueClosed || err == errFirstAttempt) && len(errs) > 0 && errs[len(errs)-1] == err {
+		return errs
+	}
+	return append(errs, err)
 }
 
 func appendLogs(destination, source plog.Logs) {
@@ -170,6 +269,10 @@ func appendTraces(destination, source ptrace.Traces) {
 // spanRange retains resource/scope grouping and every span field without
 // mutating the original pdata, which may be shared with another consumer.
 func spanRange(source ptrace.Traces, start, end int) ptrace.Traces {
+	return selectSpans(source, func(index int) bool { return index >= start && index < end })
+}
+
+func selectSpans(source ptrace.Traces, include func(int) bool) ptrace.Traces {
 	result := ptrace.NewTraces()
 	index := 0
 	resources := source.ResourceSpans()
@@ -184,7 +287,7 @@ func spanRange(source ptrace.Traces, start, end int) ptrace.Traces {
 			var copiedScope ptrace.ScopeSpans
 			hasScope := false
 			for k := 0; k < spans.Len(); k++ {
-				selected := index >= start && index < end
+				selected := include(index)
 				index++
 				if !selected {
 					continue

@@ -15,8 +15,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--once', action='store_true', help='Run one bounded discovery iteration.')
-        parser.add_argument('--limit', type=int, default=500, help='Traces per route per iteration (1..500).')
-        parser.add_argument('--interval', type=float, default=2.0, help='Seconds between discovery iterations.')
+        parser.add_argument('--limit', type=int, default=500, help='Traces per projection batch (1..500).')
+        parser.add_argument('--interval', type=float, default=2.0, help='Seconds between idle discovery iterations.')
         parser.add_argument('--resume-maintenance', action='store_true',
                             help='Explicitly clear a persisted maintenance stop after every SigNoz writer is enabled.')
 
@@ -37,9 +37,18 @@ class Command(BaseCommand):
                 self.stdout.write(json.dumps({'resumedDataplanes': resumed}))
             while not stopped.is_set():
                 try:
-                    result = worker.iteration()
+                    result = worker.iteration(
+                        list_budget=0 if options['once'] else min(options['interval'], 2.0),
+                        stopped=stopped)
                     if result:
                         self.stdout.write(json.dumps(result, sort_keys=True))
+                    if options['once']:
+                        return
+                    if worker.has_list_backlog or worker.has_projection_backlog:
+                        continue
+                    updates = worker.wait_for_discovery(options['interval'], stopped)
+                    if updates:
+                        self.stdout.write(json.dumps(updates, sort_keys=True))
                 except DatabaseError as exc:
                     # Control-plane startup/connection interruptions retry, and
                     # keep the supervisor alive so query service remains usable.
@@ -47,9 +56,7 @@ class Command(BaseCommand):
                     self.stderr.write('Projection discovery will retry: ' + type(exc).__name__)
                     if options['once']:
                         raise CommandError('Projection discovery unavailable') from exc
-                if options['once']:
-                    return
-                worker.wait_for_next_iteration(stopped, options['interval'])
+                    stopped.wait(options['interval'])
         finally:
             close_old_connections()
             for signum, handler in previous.items():

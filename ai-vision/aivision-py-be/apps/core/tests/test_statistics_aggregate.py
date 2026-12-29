@@ -241,6 +241,20 @@ class StatisticsAggregateTests(SimpleTestCase):
         self.assertEqual({key: value for key, value in result.items() if key != 'meta'}, expected)
         window.assert_called_once()
 
+        # A capacity-limited dashboard cannot use the full window as a tie breaker.
+        self.client._native_performance_capabilities = {'partial_statistics': True}
+        payload.update(complete=False)
+        payload['meta'].update(complete=False, maintenance_generation=1,
+                               coverage={'reason': 'summary_limit', 'includedTraceCount': 1,
+                                         'excludedTraceCount': 1})
+        with patch.object(self.provider, '_window', side_effect=AssertionError('must not hydrate source')):
+            for _ in range(2):
+                payload['groups'].reverse()
+                limited = self.provider.query_metrics(self.metric_query(include_cost=False, allow_partial=True))
+                self.assertEqual([(row['value'], row['callCount']) for row in limited['groups']],
+                                 [('', 1), (None, 1)])
+                self.assertIs(limited['meta']['complete'], False)
+
     @override_settings(AIVISION_QUERY_MODE='auto')
     def test_explicit_physical_subject_is_bound_and_rechecked_independently(self):
         from apps.core.trace_query.signoz.statistics_aggregate import query_metrics_aggregate
@@ -321,3 +335,68 @@ class StatisticsAggregateTests(SimpleTestCase):
         from apps.core.trace_query.semantics.observations import iso_timestamp
         self.assertEqual(result['rows'], [{'time': iso_timestamp(start // 300000000000 * 300000000000),
                                           'kind': 'llm', 'count': 1}])
+
+    def partial_payload(self):
+        payload = self.aggregate_payload()
+        payload['complete'] = False
+        payload['meta'].update(complete=False, maintenance_generation=1,
+                               coverage={'reason': 'summary_limit', 'includedTraceCount': 1,
+                                         'excludedTraceCount': 2})
+        return payload
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_dashboard_partial_statistics_distinguish_scope_coverage_from_usage(self):
+        self.client._native_performance_capabilities = {'partial_statistics': True}
+        payload = self.partial_payload()
+        self.client.get.return_value = payload
+        with patch.object(self.provider, '_window', side_effect=AssertionError('must not read source')):
+            result = self.provider.query_metrics(self.metric_query(include_cost='false', allow_partial='true'))
+        self.assertEqual(self.client.get.call_args.kwargs['params']['allow_partial'], 'true')
+        self.assertEqual(result['traceCount'], 1)
+        self.assertEqual(result['usage']['total'], 12)
+        self.assertFalse(result['costsIncluded'])
+        self.assertIs(result['meta']['complete'], False)
+        self.assertEqual(result['meta']['coverage'], payload['meta']['coverage'])
+        self.assertEqual(result['coverage']['billableCalls'], 1)
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_partial_statistics_never_trust_unsolicited_or_unproven_gaps(self):
+        self.client._native_performance_capabilities = {'partial_statistics': True}
+        self.client.get.return_value = self.partial_payload()
+        for params in ({'include_cost': False}, {'include_cost': False, 'allow_partial': False},
+                       {'include_cost': True, 'allow_partial': True}):
+            with self.subTest(params=params), self.assertRaises(TraceQueryServiceError):
+                self.provider.query_metrics(self.metric_query(**params))
+            self.assertNotIn('allow_partial', self.client.get.call_args.kwargs['params'])
+        for mutate in (lambda p: p.update(complete=True), lambda p: p['meta'].update(complete=True),
+                       lambda p: p['meta'].pop('coverage'), lambda p: p['meta'].update(maintenance_generation=0),
+                       lambda p: p['meta'].update(agent_uuid='other'), lambda p: p['meta'].update(user='other'),
+                       lambda p: p['meta']['coverage'].update(reason='pending'),
+                       lambda p: p['meta']['coverage'].update(excludedTraceCount=True),
+                       lambda p: p['meta']['coverage'].update(excludedTraceCount=0),
+                       lambda p: p['meta']['coverage'].update(excludedTraceCount=65),
+                       lambda p: p['meta']['coverage'].update(includedTraceCount=2),
+                       lambda p: p['meta']['coverage'].update(ids=['secret'])):
+            payload = self.partial_payload()
+            mutate(payload)
+            self.client.get.return_value = payload
+            with self.subTest(mutate=mutate), self.assertRaises(TraceQueryServiceError):
+                self.provider.query_metrics(self.metric_query(include_cost=False, allow_partial=True))
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_dashboard_opt_in_is_not_a_predicate_or_permission_for_older_storage(self):
+        self.client._native_performance_capabilities = {}
+        self.client.get.return_value = self.aggregate_payload()
+        result = self.provider.query_metrics(self.metric_query(include_cost=False, allow_partial=True))
+        self.assertNotIn('allow_partial', self.client.get.call_args.kwargs['params'])
+        self.assertIs(result['meta']['complete'], True)
+        self.assertNotIn('coverage', result['meta'])
+        self.client.get.return_value = {'supported': False, 'reason': 'statistics_window_incomplete'}
+        with patch.object(self.provider, '_window', return_value=(
+                NativeTraceWindow([self.detail], project_id='space'), {'complete': True})) as window:
+            result = self.provider.query_metrics(self.metric_query(include_cost=False, allow_partial=True))
+        self.assertNotIn('allow_partial', window.call_args.args[0].query_params)
+        self.assertIs(result['meta']['complete'], True)
+        for value in (None, 1, [], 'yes'):
+            with self.subTest(value=value), self.assertRaises(TraceQueryServiceError):
+                self.provider.query_metrics(self.metric_query(include_cost=False, allow_partial=value))

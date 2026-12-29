@@ -22,12 +22,15 @@ from agentlens.domain.trace_source import (
     NativeTraceSource,
     decode_source_refs,
     encode_source_refs,
+    exact_trace_ids,
 )
+from agentlens.infra.ob import trace_deletion_range as ranges
 from agentlens.infra.ob.models import (
     DatasetModel,
     JobModel,
     TaskModel,
     TraceDeletionActivityModel,
+    TraceDeletionRangeModel,
     TraceDeletionScopeModel,
 )
 from agentlens.infra.ob.trace_write_authority import (
@@ -84,27 +87,35 @@ class TraceDeletionGate:
             yield session
 
     @contextmanager
-    def writer(self, space: str, agent: str) -> Iterator[None]:
-        """An empty Agent admits a writer whose potential source spans the Space."""
+    def writer(
+        self, space: str, agent: str, *, verified: list[NativeTraceSource] | None = None
+    ) -> Iterator[None]:
+        """Caller rechecks source incarnations before starting diagnostic work."""
         writer = "writer-" + uuid4().hex
-        with self._locked(space) as session:
-            active = select(TraceDeletionActivityModel.uuid).where(
-                TraceDeletionActivityModel.space_uuid == space,
-                TraceDeletionActivityModel.phase.in_(_OPEN_DELETION),
-            )
-            if agent:
-                active = active.where(TraceDeletionActivityModel.agent_uuid == agent)
-            if session.scalar(active.limit(1)):
+        ids = sorted({source.trace_id for source in verified or []})
+        digest = ""
+        if verified:
+            owner_space, owner_agent, digest = self._manifest(verified)
+            # Legacy command handlers compare only the owner and digest.
+            # Distinguish a writer from a command over the same sources.
+            digest = sha256(b"writer:" + digest.encode()).hexdigest()
+            if (owner_space, owner_agent) != (space, agent):
                 raise Conflict("source_busy")
-            session.add(
-                TraceDeletionActivityModel(
-                    space_uuid=space,
-                    uuid=writer,
-                    agent_uuid=agent,
-                    phase="writer",
-                    lease_until=database_now(session) + _WRITE_LEASE,
-                )
+        with self._locked(space) as session:
+            scoped = ids if exact_trace_ids(ids) and ranges.supported(session) else None
+            if ranges.conflicts(session, space, agent, _OPEN_DELETION, scoped):
+                raise Conflict("source_busy")
+            entry = TraceDeletionActivityModel(
+                space_uuid=space,
+                uuid=writer,
+                agent_uuid=agent,
+                phase="writer",
+                lease_until=database_now(session) + _WRITE_LEASE,
+                manifest_digest=digest,
             )
+            session.add(entry)
+            if scoped:
+                ranges.store(session, entry, scoped)
         stop = Event()
         heartbeat = Thread(target=self._keep_writer, args=(space, writer, stop), daemon=True)
         heartbeat.start()
@@ -116,6 +127,8 @@ class TraceDeletionGate:
             with self._locked(space) as session:
                 entry = session.get(TraceDeletionActivityModel, (space, writer))
                 if entry is not None:
+                    if scoped and ranges.supported(session):
+                        ranges.remove(session, entry)
                     session.delete(entry)
 
     def _keep_writer(self, space: str, writer: str, stop: Event) -> None:
@@ -171,10 +184,26 @@ class TraceDeletionGate:
             yield session, entry, space, agent, digest
 
     def prepare(
-        self, command: str, sources: list[NativeTraceSource], *, revoke_stale: bool = False
+        self,
+        command: str,
+        sources: list[NativeTraceSource],
+        *,
+        revoke_stale: bool = False,
+        requested_ids: list[str] | None = None,
     ) -> bool:
+        if requested_ids is not None and (
+            not exact_trace_ids(requested_ids)
+            or not {source.trace_id for source in sources}.issubset(requested_ids)
+        ):
+            raise Conflict("trace_not_deletable")
         with self._command(command, sources) as (session, entry, space, agent, digest):
+            supported = ranges.supported(session)
+            scoped = requested_ids if supported else None
             if entry is not None:
+                if scoped and entry.phase in _OPEN_DELETION:
+                    stored = session.get(TraceDeletionRangeModel, (space, command))
+                    if stored is not None and ranges.read(entry, stored) != scoped:
+                        raise Conflict("trace_not_deletable")
                 return entry.phase in _OPEN_DELETION
             if revoke_stale:
                 stale = session.scalars(
@@ -188,28 +217,22 @@ class TraceDeletionGate:
                     .with_for_update()
                 )
                 for row in stale:
+                    if supported:
+                        ranges.remove(session, row)
                     row.phase = "revoked"
                 session.flush()
-            busy = session.scalar(
-                select(TraceDeletionActivityModel.uuid)
-                .where(
-                    TraceDeletionActivityModel.space_uuid == space,
-                    TraceDeletionActivityModel.agent_uuid.in_(("", agent)),
-                    TraceDeletionActivityModel.phase.in_((*_OPEN_DELETION, "writer")),
-                )
-                .limit(1)
-            )
-            if busy:
+            if ranges.conflicts(session, space, agent, (*_OPEN_DELETION, "writer"), scoped):
                 raise Conflict("source_busy")
-            session.add(
-                TraceDeletionActivityModel(
-                    space_uuid=space,
-                    uuid=command,
-                    agent_uuid=agent,
-                    phase="prepared",
-                    manifest_digest=digest,
-                )
+            activity = TraceDeletionActivityModel(
+                space_uuid=space,
+                uuid=command,
+                agent_uuid=agent,
+                phase="prepared",
+                manifest_digest=digest,
             )
+            session.add(activity)
+            if scoped:
+                ranges.store(session, activity, scoped)
             return True
 
     def release(self, command: str, sources: list[NativeTraceSource]) -> None:
@@ -225,6 +248,8 @@ class TraceDeletionGate:
                     )
                 )
             else:
+                if ranges.supported(session):
+                    ranges.remove(session, entry)
                 entry.phase = "released"
                 entry.affected_task_ids = None
 
@@ -470,12 +495,20 @@ class NativeTraceDeletion:
         return True
 
     @contextmanager
-    def writers(self, space: str, verified: list[NativeTraceSource]) -> Iterator[None]:
-        """Bind exact selections at admission; unknown Dataset scope uses a Space writer."""
+    def writers(
+        self, space: str, verified: list[NativeTraceSource], *, expected_agent: str | None = None
+    ) -> Iterator[None]:
+        """Use a Space writer when a selection cannot prove the declared Agent."""
+        # Cross-Agent selections still require fresh source identities. Only
+        # the admission range changes, never the references rechecked below.
+        admitted = verified
+        if expected_agent is not None and any(ref.agent_id != expected_agent for ref in verified):
+            admitted = []
         with ExitStack() as stack:
-            agents = sorted({source.agent_id for source in verified}) or [""]
+            agents = sorted({source.agent_id for source in admitted}) or [""]
             for agent in agents:
-                stack.enter_context(self.gate.writer(space, agent))
+                scoped = [source for source in admitted if source.agent_id == agent]
+                stack.enter_context(self.gate.writer(space, agent, verified=scoped))
             if verified:
                 checked = self.sources.resolve(space, [source.trace_id for source in verified])
                 if any(checked.get(source.trace_id) != source for source in verified):
@@ -489,8 +522,8 @@ class NativeTraceDeletion:
         reader: SignozClient,
         dialect: ColumnDialect,
     ) -> None:
-        self.sources.verify_command(command, sources, {"prepared"})
-        if not self.gate.prepare(command, sources, revoke_stale=True):
+        requested_ids = self.sources.verify_command(command, sources, {"prepared"})
+        if not self.gate.prepare(command, sources, revoke_stale=True, requested_ids=requested_ids):
             raise Conflict("trace_not_deletable")
         if self.gate.is_captured(command, sources):
             return
@@ -621,8 +654,33 @@ def comparison_sources(snapshot: dict | None) -> list[NativeTraceSource]:
     return [NativeTraceSource(**ref) for ref in snapshot.get("native_trace_comparison_sources", [])]
 
 
+def complete_selection(ids: list[str], refs: list[NativeTraceSource]) -> bool:
+    """A frozen list is proof only for the exact IDs in its own selection."""
+    if (
+        not isinstance(ids, list)
+        or not 0 < len(ids) <= 1000
+        or not all(isinstance(i, str) for i in ids)
+    ):
+        return False
+    return len(set(ids)) == len(ids) == len(refs) and set(ids) == {ref.trace_id for ref in refs}
+
+
 def frozen_admission(snapshot: dict | None) -> list[NativeTraceSource]:
-    if not snapshot:
+    if not snapshot or snapshot.get("source_data_deleted"):
         return []
-    refs = frozen_sources(snapshot) + comparison_sources(snapshot)
-    return refs if {ref.trace_id for ref in refs} == _frozen_trace_ids(snapshot) else []
+    selection = (snapshot.get("dataset") or {}).get("spec", {}).get("trace_selection") or {}
+    ids = selection.get("trace_ids")
+    if selection.get("mode") != "explicit" or not ids:
+        return []
+    policy = snapshot.get("execution_policy") or {}
+    if "fixed_trace_ids" in policy and policy["fixed_trace_ids"] != ids:
+        return []
+    current = frozen_sources(snapshot)
+    if not complete_selection(ids, current):
+        return []
+    previous = comparison_sources(snapshot)
+    comparison = snapshot.get("comparison")
+    if comparison or previous:
+        if not comparison or not complete_selection(comparison.get("before_trace_ids"), previous):
+            return []
+    return current + previous

@@ -542,10 +542,19 @@ test("legacy environment facets load only on open and retain the current frozen 
   environmentOptions(ui.page).onOpenChange(true)
   ui = ui.render()
   assert.equal(ui.facetRequests.length, 1)
+  const list = ui.requests.at(-1)!
+  assert.equal(list.allow_partial_summaries, true)
+  assert.equal(list.allow_pending_summaries, true)
+  const listOnly = new Set([
+    "fields",
+    "page",
+    "limit",
+    "orderBy",
+    "allow_partial_summaries",
+    "allow_pending_summaries",
+  ])
   const scope = Object.fromEntries(
-    Object.entries(ui.requests.at(-1)!).filter(
-      ([key]) => !["fields", "page", "limit", "orderBy"].includes(key)
-    )
+    Object.entries(list).filter(([key]) => !listOnly.has(key))
   )
   assert.deepEqual(ui.facetRequests[0], scope)
   assert.deepEqual(

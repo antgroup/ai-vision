@@ -196,6 +196,52 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(result['conflicts'], 1)
         self.assertEqual(result['published'], 0)
 
+    def test_projector_requests_a_fenced_compact_snapshot_only_after_negotiation(self):
+        refused = {'supported': False, 'reason': 'source_metadata_payload_limit'}
+        for version in ('v1', None, 'v2'):
+            with self.subTest(version=version):
+                client = Mock()
+                client._projection_batch_sources = False
+                dirty = {'supported': True, 'data': [{'trace_id': 'giant'}]}
+                if version:
+                    dirty['summary_limit_version'] = version
+                client.get.side_effect = [dirty, {'supported': False, 'reason': 'source_empty_or_too_large'}, refused]
+                client.post.return_value = refused
+                result = project_batch(client, space_id='space', prices=[])
+                self.assertEqual(result['deferred'], 1)
+                self.assertEqual(result['published'], 0)
+                self.assertEqual(client.get.call_args_list[0].kwargs['params']['required_summary_limit'], 'v1')
+                if version == 'v1':
+                    self.assertEqual(client.get.call_count, 2)
+                    client.post.assert_called_once()
+                    self.assertTrue(client.post.call_args.args[0].endswith('/snapshot'))
+                    self.assertEqual(client.post.call_args.kwargs['payload'],
+                                     {'space_id': 'space', 'trace_id': 'giant', 'metadata_only': True})
+                else:
+                    self.assertEqual(client.get.call_args.kwargs['params']['metadata_only'], 'true')
+                    client.post.assert_not_called()
+
+    def test_rolling_upgrade_retries_compact_get_only_for_absent_post_route(self):
+        from requests import HTTPError
+        from apps.core.trace_query.signoz.read_model_projection import _metadata_snapshot
+        refusal = {'supported': False, 'reason': 'source_metadata_payload_limit'}
+        for failure in (TraceQueryServiceError('missing', 3019), HTTPError(response=Mock(status_code=405))):
+            client = Mock()
+            client.post.side_effect = failure
+            client.get.return_value = refusal
+            compact = _metadata_snapshot(client, 'space', 'giant', True)
+            self.assertEqual(compact['reason'], refusal['reason'])
+            client.get.assert_called_once()
+            self.assertEqual(client.get.call_args.kwargs['params'],
+                             {'space_id': 'space', 'trace_id': 'giant', 'metadata_only': 'true'})
+        for failure in (TraceQueryServiceError('invalid', 3035), HTTPError(response=Mock(status_code=403)),
+                        HTTPError(response=Mock(status_code=500)), HTTPError()):
+            client = Mock()
+            client.post.side_effect = failure
+            with self.assertRaises(type(failure)):
+                _metadata_snapshot(client, 'space', 'giant', True)
+            client.get.assert_not_called()
+
     @override_settings(AIVISION_QUERY_MODE='raw')
     def test_legacy_kill_switch_never_calls_new_api(self):
         with patch.object(self.provider, '_query_traces_legacy', return_value={'marker': True}) as legacy:
@@ -292,6 +338,314 @@ class ReadModelTests(SimpleTestCase):
         result = self.provider.query_traces(self.query)
         self.assertTrue(result['data'][0]['ioPreview']['complete'])
         self.assertTrue(result['meta']['ioPreviewComplete'])
+
+    def test_summary_limit_is_explicit_and_only_applies_to_bounded_pages(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'allow_partial_summaries': True})
+        self.payload['meta'].update(summaryCoverageComplete=False, windowTotalItems=1)
+        result, _ = query_read_model(self.provider, query, bounded_summary=True)
+        self.assertEqual(self.client.get.call_args.kwargs['params']['allow_partial_summaries'], 'true')
+        self.assertIs(result['meta']['summaryCoverageComplete'], False)
+        for request, bounded in ((self.query, True), (query, False)):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                query_read_model(self.provider, request, bounded_summary=bounded)
+            self.assertEqual(error.exception.code, 3035)
+            self.assertNotIn('allow_partial_summaries', self.client.get.call_args.kwargs['params'])
+        for malformed in (0, 1, None, 'false'):
+            self.payload['meta']['summaryCoverageComplete'] = malformed
+            with self.assertRaises(TraceQueryServiceError):
+                query_read_model(self.provider, query, bounded_summary=True)
+        self.payload['meta']['summaryCoverageComplete'] = False
+        self.payload['data'][0]['_summaryUnavailable'] = True
+        with self.assertRaises(TraceQueryServiceError):
+            query_read_model(self.provider, query, bounded_summary=True)
+
+    def pending_query(self, **params):
+        return TraceListQuery(self.space, None, {**self.query.query_params, 'allow_partial_summaries': True,
+                              'allow_pending_summaries': True, **params})
+
+    def directory_query(self, **params):
+        return self.pending_query(**{'allow_directory_rows': True,
+            'fields': ['trace_id', 'span_count', 'start_time_unix_nano', 'usage'], **params})
+
+    def with_directory_row(self):
+        payload = deepcopy(self.payload)
+        payload['meta'].update(totalItems=2, windowTotalItems=2, summaryCoverageComplete=False, directoryItems=1)
+        payload['data'].insert(0, {
+            'trace_id': 'trace-0002', 'summaryState': 'directory_only', 'sourceRevision': 8,
+            'resource.attributes.aivision.agent.id': 'agent-a', 'resource.attributes.aivision.space.id': 'space',
+            'start_time_unix_nano': '1790989323000000000', 'span_count': 440, 'normalizedBytes': 141000000})
+        return payload
+
+    def test_directory_page_keeps_time_order_without_projecting_or_reading_giant(self):
+        self.client.get.return_value = self.with_directory_row()
+        result = self.provider.query_traces(self.directory_query())
+        self.assertEqual(self.client.get.call_args.kwargs['params']['allow_directory_rows'], 'true')
+        self.assertEqual(self.client.get.call_count, 1)
+        self.client.post.assert_not_called()
+        self.assertEqual(result['data'][0], {'trace_id': 'trace-0002', 'summaryState': 'directory_only',
+            'start_time_unix_nano': '1790989323000000000', 'span_count': 440, 'normalizedBytes': 141000000})
+        self.assertEqual(result['data'][1]['usage']['total'], 12)
+        self.assertTrue(result['data'][1]['ioPreview']['complete'])
+        self.assertFalse(result['meta']['ioPreviewComplete'])
+        self.assertEqual(result['meta']['directoryItems'], 1)
+        self.assertEqual(result['meta']['totalItems'], 2)
+        self.client.get.return_value['data'].reverse()
+        ascending = self.provider.query_traces(self.directory_query(orderBy='start_time_unix_nano.asc'))
+        self.assertEqual(ascending['data'][1], result['data'][0])
+
+    def test_directory_contract_rejects_unscoped_unsupported_and_malformed_rows(self):
+        for change in ({'sourceRevision': False}, {'span_count': 0}, {'normalizedBytes': True},
+                       {'normalizedBytes': 2**53}, {'start_time_unix_nano': '1'},
+                       {'resource.attributes.aivision.agent.id': 'other'},
+                       {'resource.attributes.aivision.space.id': 'other'}, {'status_code': 1},
+                       {'trace_id': 'trace-0001'}, {'trace_id': 'earlier'}, {'ioPreview': {}}):
+            with self.subTest(change=change), self.assertRaises(TraceQueryServiceError) as error:
+                self.client.get.return_value = self.with_directory_row()
+                self.client.get.return_value['data'][0].update(change)
+                self.provider.query_traces(self.directory_query())
+            self.assertEqual(error.exception.code, 3035)
+        for change in ({'directoryItems': 0}, {'directoryItems': True}, {'directoryItems': 2},
+                       {'summaryCoverageComplete': True}):
+            with self.subTest(change=change), self.assertRaises(TraceQueryServiceError) as error:
+                self.client.get.return_value = self.with_directory_row()
+                self.client.get.return_value['meta'].update(change)
+                self.provider.query_traces(self.directory_query())
+            self.assertEqual(error.exception.code, 3035)
+        self.client.get.return_value = self.with_directory_row()
+        for query in (self.query, self.pending_query()):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(query)
+            self.assertEqual(error.exception.code, 3035)
+        self.client.post.assert_not_called()
+
+    def test_directory_never_changes_strict_queries_filters_search_or_other_sorts(self):
+        for change in ({'keyword': 'needle'}, {'session_id': 's'}, {'traceId': 'id'}, {'tags': ['prod']},
+                       {'env': 'prod'}, {'username': 'me'}, {'orderBy': 'duration_ms.desc'},
+                       {'filters': [{'field': 'name', 'op': '=', 'value': 'call'}]},
+                       {'content_types': 'mcp'}, {'content_types': 'pdf', 'content_direction': 'input'},
+                       {'allow_directory_rows': 1}, {'fields': ['usage']}, {'allow_partial_summaries': False},
+                       {'agent_uuid': ''}, {'agent_product': ''}, {'purpose': 'diagnosis_input'},
+                       {'allow_pending_summaries': False, 'agent_product': 9}):
+            with self.subTest(change=change), self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(self.directory_query(**change))
+            self.assertEqual(error.exception.code, 3027)
+        self.client.get.assert_not_called()
+        self.client.post.assert_not_called()
+
+    def test_directory_legacy_retry_preserves_pending_and_partial_summary_scope(self):
+        declined = {'supported': False, 'reason': 'unsupported_parameter:allow_directory_rows'}
+        self.client.get.side_effect = [declined, self.payload]
+        result = self.provider.query_traces(self.directory_query())
+        self.assertEqual(result['data'][0]['usage']['total'], 12)
+        initial, retry = [c.kwargs['params'] for c in self.client.get.call_args_list]
+        self.assertEqual(initial, {**retry, 'allow_directory_rows': 'true'})
+        self.assertEqual(retry['allow_pending_summaries'], 'true')
+        self.assertEqual(retry['allow_partial_summaries'], 'true')
+        self.client.get.side_effect = [declined, self.with_directory_row()]
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.query_traces(self.directory_query())
+        self.assertEqual(error.exception.code, 3035)
+
+    def test_pending_page_preserves_a_frozen_window_and_confirmed_rows(self):
+        from apps.core.views.trace_handlers import merge_trace_list_params
+        query = self.pending_query()
+        params = merge_trace_list_params(query.query_params, {})
+        params.pop('from')
+        params.pop('to')
+        for limited in (True, False):
+            def storage(path, *, params):
+                self.assertTrue(path.endswith('/page'))
+                self.assertEqual(params['allow_pending_summaries'], 'true')
+                self.assertEqual(params['allow_partial_summaries'], 'true')
+                self.assertEqual(params['metadata_only'], 'true')
+                payload = deepcopy(self.payload)
+                payload['meta'].update({'from': params['from'], 'to': params['to']},
+                    windowTotalItems=1, summaryCoverageComplete=False, summaryRefreshPending=True,
+                    summaryCapacityLimited=limited)
+                return payload
+            self.client.get.side_effect = storage
+            result = self.provider.query_traces(TraceListQuery(self.space, None, params))
+            self.assertEqual(result['data'][0]['trace_id'], self.detail['traceId'])
+            meta = result['meta']
+            self.assertIs(meta['summaryCoverageComplete'], False)
+            self.assertIs(meta['summaryRefreshPending'], True)
+            self.assertIs(meta['summaryCapacityLimited'], limited)
+            self.assertEqual(meta['totalItems'], 1)
+            self.assertNotIn('windowTotalItems', meta)
+            for key in ('from', 'to'):
+                self.assertIs(type(meta[key]), int)
+                self.assertEqual(meta[key], self.client.get.call_args.kwargs['params'][key])
+        self.client.post.assert_not_called()
+
+    def test_refresh_can_replace_an_empty_pending_page_with_a_complete_result(self):
+        from apps.core.trace_query.signoz.read_model import facet_result
+        pending = deepcopy(self.payload)
+        pending['meta'].update(summaryRefreshPending=True, summaryCapacityLimited=False,
+                               summaryCoverageComplete=False, totalItems=0, totalPages=0, windowTotalItems=0)
+        pending['data'] = []
+        pending['facets'] = {key: [] for key in pending['facets']}
+        self.client.get.side_effect = [pending, self.payload]
+        first = self.provider.query_traces(self.pending_query())
+        self.assertEqual(first['data'], [])
+        self.assertIs(first['meta']['summaryCoverageComplete'], False)
+        self.assertIsNone(facet_result(pending))
+        refreshed = self.provider.query_traces(self.pending_query())
+        self.assertEqual(refreshed['meta']['totalItems'], 1)
+        self.assertNotIn('summaryRefreshPending', refreshed['meta'])
+        self.assertNotIn('summaryCapacityLimited', refreshed['meta'])
+        self.assertEqual(self.client.get.call_args_list[0], self.client.get.call_args_list[1])
+
+    def test_pending_receipts_require_the_exact_opt_in_and_both_flags(self):
+        receipt = {'windowTotalItems': 1, 'summaryCoverageComplete': False, 'summaryRefreshPending': True,
+                   'summaryCapacityLimited': False}
+        for override in ({'summaryRefreshPending': False}, {'summaryRefreshPending': 1},
+                         {'summaryCapacityLimited': 'true'}, {'summaryCapacityLimited': None},
+                         {'summaryCoverageComplete': True}, {'from': 0}, {'agent_uuid': 'other'}):
+            with self.subTest(override=override):
+                self.payload['meta'].update(receipt, **override)
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.query_traces(self.pending_query())
+                self.assertEqual(error.exception.code, 3035)
+                self.payload['meta'].update({'from': self.query.get_param('from'), 'agent_uuid': 'agent-a'})
+        for missing in receipt:
+            self.payload['meta'].update(receipt)
+            del self.payload['meta'][missing]
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(self.pending_query())
+            self.assertEqual(error.exception.code, 3035)
+        self.payload['meta'].update(receipt)
+        for query in (self.query, self.pending_query(allow_pending_summaries=False)):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(query)
+            self.assertEqual(error.exception.code, 3035)
+            self.assertNotIn('allow_pending_summaries', self.client.get.call_args.kwargs['params'])
+
+    def test_pending_input_search_requires_explicit_incomplete_coverage(self):
+        query = self.pending_query(allow_partial_content=True, keyword='Needle', searchType='input')
+        self.payload['data'][0]['_contentComplete'] = True
+        self.payload['meta'].update(summaryCoverageComplete=False, summaryRefreshPending=True,
+            summaryCapacityLimited=False, windowTotalItems=1, contentSearchComplete=False,
+            unsearchedContentItems=0, keyword='needle', input_keyword='', searchType='input')
+        result = self.provider.query_traces(query)
+        self.assertIs(result['meta']['contentSearchComplete'], False)
+        self.assertEqual(result['meta']['unsearchedContentItems'], 0)
+        self.payload['meta']['contentSearchComplete'] = True
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.query_traces(query)
+        self.assertEqual(error.exception.code, 3035)
+
+    def test_pending_requires_a_scoped_ordinary_list_and_explicit_booleans(self):
+        for override in ({'agent_uuid': ''}, {'agent_product': None}, {'allow_partial_summaries': False},
+                         {'allow_pending_summaries': 'true'}, {'allow_pending_summaries': 1},
+                         {'entry_only': True}, {'purpose': 'session_members'}, {'purpose': 'diagnosis_input'}):
+            with self.subTest(override=override), self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(self.pending_query(**override))
+            self.assertEqual(error.exception.code, 3027)
+        for method in (self.provider.list_facets, self.provider.query_metrics):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                method(self.pending_query())
+            self.assertEqual(error.exception.code, 3027)
+        self.client.get.assert_not_called()
+        self.client.post.assert_not_called()
+
+    def test_old_stores_decline_pending_then_summary_without_widening_scope(self):
+        pending = {'supported': False, 'reason': 'unsupported_parameter:allow_pending_summaries'}
+        partial = {'supported': False, 'reason': 'unsupported_parameter:allow_partial_summaries'}
+        for declines in ([pending], [pending, partial], [partial]):
+            with self.subTest(declines=declines):
+                self.client.get.reset_mock()
+                self.client.get.side_effect = [*declines, self.payload]
+                result = self.provider.query_traces(self.pending_query())
+                self.assertNotIn('summaryRefreshPending', result['meta'])
+                calls = [call.kwargs['params'] for call in self.client.get.call_args_list]
+                self.assertEqual(len(calls), len(declines) + 1)
+                expected = dict(calls[0])
+                self.assertEqual(expected.pop('allow_pending_summaries'), 'true')
+                for decline, actual in zip(declines, calls[1:]):
+                    if decline == partial:
+                        self.assertEqual(expected.pop('allow_partial_summaries'), 'true')
+                    self.assertEqual(actual, expected)
+        self.payload['meta'].update(summaryRefreshPending=True, summaryCapacityLimited=False,
+                                    summaryCoverageComplete=False, windowTotalItems=1)
+        self.client.get.side_effect = [pending, self.payload]
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.query_traces(self.pending_query())
+        self.assertEqual(error.exception.code, 3035)
+        self.client.post.assert_not_called()
+
+    def test_legacy_page_rejecting_new_flag_is_retried_without_relaxing_coverage(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'allow_partial_summaries': True})
+        legacy = {'supported': False, 'reason': 'unsupported_parameter:allow_partial_summaries'}
+        self.client.get.side_effect = [legacy, self.payload]
+        result, _ = query_read_model(self.provider, query, bounded_summary=True)
+        self.assertEqual(result['meta']['totalItems'], 1)
+        initial, retry = [call.kwargs['params'] for call in self.client.get.call_args_list]
+        self.assertEqual(initial, {**retry, 'allow_partial_summaries': 'true'})
+        self.assertNotIn('allow_partial_summaries', retry)
+        self.payload['meta']['summaryCoverageComplete'] = False
+        self.client.get.side_effect = [legacy, self.payload]
+        with self.assertRaises(TraceQueryServiceError):
+            query_read_model(self.provider, query, bounded_summary=True)
+
+    def test_skipped_summary_precludes_complete_search_even_with_no_known_missing_bodies(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'allow_partial_summaries': True,
+                               'allow_partial_content': True, 'keyword': 'needle', 'searchType': 'input'})
+        self.payload['data'][0]['_contentComplete'] = True
+        self.payload['meta'].update(summaryCoverageComplete=False, windowTotalItems=1,
+            contentSearchComplete=False, unsearchedContentItems=0, keyword='needle', input_keyword='', searchType='input')
+        result, _ = query_read_model(self.provider, query, bounded_summary=True)
+        self.assertIs(result['meta']['contentSearchComplete'], False)
+        self.payload['meta']['contentSearchComplete'] = True
+        with self.assertRaises(TraceQueryServiceError):
+            query_read_model(self.provider, query, bounded_summary=True)
+
+    def test_literal_search_validates_coverage_and_scope_without_replaying_truncated_io(self):
+        for predicate in ({'keyword': 'İ_%', 'searchType': 'input'},
+                          {'keyword': 'NEEDLE', 'search_type': 'output'},
+                          {'input_keyword': 'NOT IN PREVIEW'}):
+            with self.subTest(predicate=predicate):
+                query = TraceListQuery(self.space, None, {**self.query.query_params,
+                    'allow_partial_content': True, **predicate})
+                payload = deepcopy(self.payload)
+                row = payload['data'][0]
+                for direction in ('input', 'output'):
+                    row.pop(f'attributes.gen_ai.{direction}.messages', None)
+                row['_contentComplete'] = True
+                meta = payload['meta']
+                meta.update(windowTotalItems=2, contentSearchComplete=False, unsearchedContentItems=1,
+                    keyword=predicate.get('keyword', '').lower(), input_keyword=predicate.get('input_keyword', '').lower(),
+                    searchType=predicate.get('searchType', predicate.get('search_type', '')))
+                self.client.get.return_value = payload
+                result = self.provider.query_traces(query)
+                self.assertEqual(result['data'][0]['trace_id'], self.detail['traceId'])
+                self.assertEqual(result['meta']['unsearchedContentItems'], 1)
+                wire = self.client.get.call_args.kwargs['params']
+                self.assertEqual(wire['allow_partial_content'], 'true')
+                self.assertEqual(wire['metadata_only'], 'true')
+                for wrong in ({'keyword': 'wrong'}, {'input_keyword': 'wrong'}, {'searchType': 'name'},
+                              {'unsearchedContentItems': True}, {'contentSearchComplete': True},
+                              {'windowTotalItems': 1}, {'agent_uuid': 'other-agent'}):
+                    self.client.get.return_value = {**payload, 'meta': {**meta, **wrong}}
+                    with self.assertRaises(TraceQueryServiceError) as error:
+                        self.provider.query_traces(query)
+                    self.assertEqual(error.exception.code, 3035)
+                row['_contentComplete'] = False
+                self.client.get.return_value = payload
+                with self.assertRaises(TraceQueryServiceError):
+                    self.provider.query_traces(query)
+        self.client.post.assert_not_called()
+
+    def test_only_measured_metadata_can_mark_permanent_body_unavailability(self):
+        for proof, expected in ((True, True), (False, False), (None, False), (1, False)):
+            snapshot = {**self.snapshot(), 'contract': 'native-trace-source-metadata-v2', 'body_unavailable': proof}
+            row = build_projection(snapshot, space_id='space', prices=[])['row']
+            self.assertIs(row['_contentComplete'], False)
+            self.assertIs(row['_bodyUnavailable'], expected)
+        snapshot = {**self.snapshot(), 'body_unavailable': True}
+        snapshot['spans'][0]['attributes']['gen_ai.input.messages'] = 'x' * ((2 << 20) + 1)
+        row = build_projection(snapshot, space_id='space', prices=[])['row']
+        self.assertIs(row['_contentComplete'], False)
+        self.assertIs(row['_bodyUnavailable'], False)
 
     def test_keyword_normalization_is_python_literal_not_sql_wildcards(self):
         query = TraceListQuery(self.space, None, {**self.query.query_params, 'searchType': 'input', 'keyword': 'İ_%\\'})

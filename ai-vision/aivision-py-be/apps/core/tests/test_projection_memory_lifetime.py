@@ -62,6 +62,23 @@ class Client:
 
 @override_settings(AIVISION_TRACE_QUERY_CONCURRENCY=1)
 class ProjectionMemoryLifetimeTests(SimpleTestCase):
+    def test_metadata_budget_split_drops_parent_batch_before_retry(self):
+        parents = []
+        def read_batch(client, space, ids, *, recover=True):
+            gc.collect()
+            self.assertFalse(any(ref() is not None for ref in parents))
+            if len(ids) == 1:
+                return [source(ids[0])]
+            items = [Snapshot(supported=False, reason='source_trace_payload_limit') for _ in ids]
+            parents.extend(weakref.ref(item) for item in items)
+            return items
+        def compact(*args):
+            raise TraceQueryServiceError('metadata exceeds remaining budget', 3036)
+        with (patch.object(projection, '_snapshot_chunk', read_batch),
+              patch.object(projection, '_metadata_snapshot', compact)):
+            chunks = projection._bounded_snapshot_chunks(self, 'space', ['a', 'b', 'c', 'd'])
+            self.assertEqual([ids for ids, _ in chunks], [['a'], ['b'], ['c'], ['d']])
+
     def assert_slot_busy(self):
         other = QueryMemoryBudget()
         try:

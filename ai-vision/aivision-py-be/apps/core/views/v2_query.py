@@ -716,6 +716,7 @@ class AgentDashboardQueryView(APIView):
             "columns": result.get("columns", []),
             "rows": result.get("rows", []),
             "meta": {
+                **(result.get("meta", {}) if prepared["query_key"] == "framework.overview.event_stream" else {}),
                 "encrypted": is_encrypted,
                 "query_time_ms": exec_ms,
             },

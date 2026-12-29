@@ -642,6 +642,39 @@ test("empty Native content search clears only metadata and preserves the search 
   assert.equal(h.requests[0].filters, undefined)
 })
 
+test("partial results are opt-in only on the routed Trace list, never facets or Session", async () => {
+  const h = setup({
+    url: "query_search_type=input&query_search_keyword=Round2&env=local",
+  })
+  h.render()
+  await h.query().queryFn({})
+  h.render({ agentUuid: "instance-a" })
+  await h.query().queryFn({})
+  await h.facetQuery().queryFn({})
+  h.navigate("")
+  h.render({ agentUuid: "instance-a" })
+  await h.query().queryFn({})
+  h.navigate("view=session&query_search_type=input&query_search_keyword=Round2")
+  h.render({ agentUuid: "instance-a" })
+  await h.sessionQuery().queryFn({})
+  assert.deepEqual(
+    h.requests.map((request) => [
+      request.keyword,
+      request.allow_partial_content,
+      request.allow_partial_summaries,
+      request.allow_pending_summaries,
+      request.allow_directory_rows,
+    ]),
+    [
+      ["Round2", undefined, undefined, undefined, undefined],
+      ["Round2", true, true, true, undefined],
+      ["Round2", undefined, undefined, undefined, undefined],
+      [undefined, undefined, true, true, true],
+      ["Round2", undefined, undefined, undefined, undefined],
+    ]
+  )
+})
+
 test("metadata-free empty Native content search does not offer clearing other filters", () => {
   const h = setup({
     empty: true,

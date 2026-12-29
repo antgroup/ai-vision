@@ -1,4 +1,8 @@
 import { stableQueryIdentity } from "./queryIdentity.ts"
+import {
+  readTraceCoverage,
+  type TraceCoverage,
+} from "@/components/traces-otel/traceCoverage"
 /**
  * Agent Dashboard V2 -- Dashboard query adapter.
  *
@@ -56,6 +60,7 @@ export interface SectionQueryResult {
   queryTimeMs: number
   computedAt: number
   retainsAggregate: boolean
+  traceCoverage?: TraceCoverage
 }
 
 const QUERY_RESULT_CACHE_TTL_MS = 30_000
@@ -185,10 +190,22 @@ function buildPayload(
 }
 
 function transformQueryResult(
-  queryKey: string,
+  spec: SectionQuerySpec,
   result: AgentQueryResult
 ): SectionQueryResult {
+  const { queryKey, params } = spec
+  const traceCoverage =
+    queryKey === "framework.overview.event_stream"
+      ? readTraceCoverage(
+          result.meta,
+          params?.allow_partial === true &&
+            Boolean(params.agent_uuid) &&
+            result.queryKey === queryKey,
+          "operations"
+        )
+      : undefined
   return {
+    ...(traceCoverage && { traceCoverage }),
     queryKey: result.queryKey,
     columns: result.columns,
     rows: result.rows,
@@ -276,7 +293,7 @@ async function executeSectionQueryUncached(input: {
     signal
   )
 
-  return transformQueryResult(spec.queryKey, result)
+  return transformQueryResult(spec, result)
 }
 
 // Called by useSectionQuery on manual refresh to drop stale cache entries.

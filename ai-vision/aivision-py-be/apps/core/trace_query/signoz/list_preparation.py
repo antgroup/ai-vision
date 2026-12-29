@@ -18,8 +18,10 @@ from ..semantics.observations import observation_source, timestamp_ns
 from ..semantics.primary_agent_io import has_competing_primary_agents
 from ..types import TraceListQuery, TraceQueryServiceError
 from .partial_summary import CAPACITY_REASONS, partial_candidate, validate_partial
-from .read_model import MODEL_FIELD, PATH, fold_scene_equality, projection_context, _validate_summary, valid_preview
+from .read_model import MODEL_FIELD, PATH, fold_scene_equality, projection_context, _validate_summary, valid_preview, validate_search_coverage
 from .snapshot_window import matches_agent_scope
+from .read_model_projection import METADATA_SOURCE_CONTRACT
+from .directory_rows import validated_directory_rows
 
 CONTRACT = 'native-trace-list-prepared-v1'
 MAX_PREPARATION_RANGE_MS = 31 * 24 * 60 * 60 * 1000
@@ -88,6 +90,23 @@ def summary_params(params):
     return params
 
 
+def _single_trace_filter(filters):
+    """Lift only unambiguous string equalities, with no coercion of IDs."""
+    target = None
+    for item in filters:
+        if item['field'] != 'trace_id':
+            continue
+        value = item['value']
+        if item['op'] == 'in' and isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        elif item['op'] != '=':
+            return None
+        if not isinstance(value, str) or not value or (target is not None and value != target):
+            return None
+        target = value
+    return target
+
+
 def _normalized_params(params):
     params = summary_params(params)
     filters = _decode(params.get('filters') or [])
@@ -99,6 +118,11 @@ def _normalized_params(params):
     params['filters'] = [{'field': item['field'],
         'op': aliases.get(item.get('op', item.get('operator', '=')), item.get('op', item.get('operator', '='))),
         'value': item.get('value')} for item in fold_scene_equality(params, filters)]
+    if 'trace_id' not in params and 'traceId' not in params:
+        target = _single_trace_filter(params['filters'])
+        if target is not None:
+            # Preserve every predicate for canonical worker revalidation.
+            params['trace_id'] = target
     order = params.pop('order_by', params.get('orderBy', 'start_time_unix_nano.desc'))
     order = params.get('orderBy', order)
     descending = order.startswith('-') or order.endswith('.desc')
@@ -148,6 +172,11 @@ def _state(payload, body):
         if payload.get('failureCode') == 3037:
             raise TraceQueryServiceError('Trace summary preparation is busy; retry shortly', 3037,
                                          reason='preparation_busy', details=retry)
+        progress = payload.get('progress')
+        if (isinstance(progress, dict) and type(progress.get('prepared')) is int
+                and type(progress.get('total')) is int and 0 <= progress['prepared'] < progress['total']):
+            # Physical candidates can include other Agents. Never expose their count.
+            retry['progress'] = {'percent': 10 * (10 * progress['prepared'] // progress['total'])}
         raise TraceQueryServiceError('Trace summaries are being prepared', 3039, reason='preparing', details=retry)
     if state == 'failed':
         reason = payload.get('reason')
@@ -158,7 +187,7 @@ def _state(payload, body):
         invalid('unknown preparation state')
 
 
-def query_prepared_list(provider, query):
+def query_prepared_list(provider, query, *, allow_directory_rows=False):
     params = _normalized_params(query.query_params)
     frozen = replace(query, query_params=params)
     client, config = provider._context(frozen)
@@ -187,17 +216,23 @@ def query_prepared_list(provider, query):
         body['query_spec']['_allow_sensitive_media'] = query.allow_sensitive_media
     if storage_json_size(body['query_spec']) > 64 * 1024:
         raise TraceQueryServiceError('Trace query specification exceeds preparation capacity', 3036)
+    prepare_path = PATH + '/list-prepare'
+    if ('trace_id' in params or 'traceId' in params
+            or any(item['field'] == 'trace_id' for item in params['filters'])):
+        prepare_path += '?target_window=v1'
+    elif allow_directory_rows:
+        prepare_path += '?allow_directory_rows=true'
     try:
         # Request the page as part of the ready response. Older stores ignore
         # the headers and return the original envelope followed by a page GET.
-        prepared = client.post(PATH + '/list-prepare', payload=body, headers={
+        prepared = client.post(prepare_path, payload=body, headers={
             'X-AIVision-Partial-Summaries': '1',
             'X-AIVision-Prepared-Page': str(params['page']),
             'X-AIVision-Prepared-Limit': str(params['limit']),
         })
         _state(prepared, body)
         if 'data' in prepared:
-            return validate_prepared_page(prepared, query, params, body)
+            return validate_prepared_page(prepared, query, params, body, allow_directory_rows=allow_directory_rows)
         page = client.get(PATH + '/list-page', params={'space_id': body['space_id'],
             'query_id': prepared['query_id'], 'page': params['page'], 'limit': params['limit']})
     except TraceQueryServiceError as exc:
@@ -208,8 +243,27 @@ def query_prepared_list(provider, query):
     _state(page, body)
     if page['query_id'] != prepared['query_id']:
         invalid('query identity changed')
-    return validate_prepared_page(page, query, params, body)
+    return validate_prepared_page(page, query, params, body, allow_directory_rows=allow_directory_rows)
 
+
+def _manifest_targets(meta, spec):
+    if 'windowTraceIds' in meta:
+        ids = meta['windowTraceIds']
+        if ('windowTraceId' in meta or 'trace_id' in spec or 'traceId' in spec
+                or not isinstance(ids, list) or not 2 <= len(ids) <= 200
+                or not all(isinstance(value, str) and value for value in ids)
+                or len(set(ids)) != len(ids) or not any(
+                    item['field'] == 'trace_id' and item['op'] == 'in' and item['value'] == ids
+                    for item in spec.get('filters', []))):
+            invalid('invalid Trace set window')
+        return set(ids)
+    if 'windowTraceId' in meta:
+        target = meta['windowTraceId']
+        aliases = [spec[key] for key in ('trace_id', 'traceId') if spec.get(key) not in (None, '')]
+        if not isinstance(target, str) or not target or not aliases or any(value != target for value in aliases):
+            invalid('invalid exact Trace window')
+        return {target}
+    return None
 
 def _content_sources(row, content, allow_media):
     sources = row.get('_matchedContentSources')
@@ -243,7 +297,7 @@ def _content_sources(row, content, allow_media):
     return topics, sources
 
 
-def validate_prepared_page(payload, query, params, body):
+def validate_prepared_page(payload, query, params, body, *, allow_directory_rows=False):
     meta, rows, facets = payload.get('meta'), payload.get('data'), payload.get('facets')
     if (not isinstance(meta, dict) or meta.get('complete') is not True
             or meta.get('singleSnapshot') is not True or meta.get('queryContract') != CONTRACT
@@ -266,14 +320,36 @@ def validate_prepared_page(payload, query, params, body):
             or total + unknown > meta['windowTotalItems']):
         invalid('invalid partial counts')
     visible_partial = 0
+    targets = _manifest_targets(meta, body['query_spec'])
+    if targets is not None and meta['windowTotalItems'] > len(targets):
+        invalid('Trace window exceeds target count')
+    summaries_complete = meta.get('summaryCoverageComplete', True)
+    if {'summaryRefreshPending', 'summaryCapacityLimited'}.intersection(meta):
+        invalid('pending summaries require a direct page')
+    if type(summaries_complete) is not bool or (not summaries_complete and (
+            params.get('allow_partial_summaries') is not True or not _can_isolate(body['query_spec']))):
+        invalid('unexpected summary coverage')
+    if params.get('allow_partial_content') is True:
+        validate_search_coverage(meta, total, summaries_complete=summaries_complete)
+    elif {'unsearchedContentItems', 'contentSearchComplete'}.intersection(meta):
+        invalid('unexpected partial content coverage')
+    directory = validated_directory_rows(rows, meta, enabled=allow_directory_rows,
+                                         descending=params['orderBy'].endswith('.desc'))
     ids = set()
-    for row in rows:
+    for index, row in enumerate(rows):
         if not isinstance(row, dict) or storage_json_size(row) > ROW_BYTES:
             invalid('summary exceeds row bound')
         identifier = row.get('trace_id')
         if not isinstance(identifier, str) or not identifier or identifier in ids:
             invalid('duplicate or missing Trace')
+        if targets is not None and identifier not in targets:
+            invalid('summary outside exact Trace window')
         ids.add(identifier)
+        if index in directory:
+            continue
+        if ('_contentUnsearched' in row or ('summaryState' in row and (
+                row['summaryState'] != 'capacity_limited' or params.get('allow_partial_content')))):
+            invalid('unexpected content state on matching summary')
         if (query.agent_uuid and row.get('resource.attributes.aivision.agent.id') != query.agent_uuid
                 or row.get('resource.attributes.aivision.space.id') != str(query.space.uuid)
                 or type(row.get('sourceRevision')) is not int or row['sourceRevision'] < 1
@@ -310,14 +386,19 @@ def validate_prepared_page(payload, query, params, body):
     # Predicates and ordering were evaluated on complete canonical source by
     # the worker. Replaying them on display previews would change semantics.
     output = []
-    for row in rows:
+    for index, row in enumerate(rows):
+        if index in directory:
+            output.append(directory[index])
+            continue
         public = {field: row.get(field) for field in params['fields'] if field != 'ioPreview'}
         if row.get('summaryPartial'):
             public.update(summaryPartial=True, summaryReason=row['summaryReason'])
         else:
             public['ioPreview'] = row['ioPreview']
+            if 'summaryState' in row:
+                public['summaryState'] = row['summaryState']
         output.append(public)
-    meta = {**meta, 'queryMode': 'prepared_summary', 'complete': not unknown, 'ioPreviewComplete': not partial,
+    meta = {**meta, 'queryMode': 'prepared_summary', 'complete': not unknown, 'ioPreviewComplete': not partial and not directory,
             'environmentFacetsComplete': not partial and 'env' not in unavailable,
             'userIdentityFacetsComplete': not partial and 'username' not in unavailable,
             'agent_product': query.agent_product, 'agent_uuid': query.agent_uuid,
@@ -332,6 +413,12 @@ def validate_prepared_page(payload, query, params, body):
             public['matchedContentTypes'] = topics
             sources[row['trace_id']] = matches
         meta['matchedContentSources'] = sources
+    if targets is not None:
+        # The narrowed count validates this manifest only. The public
+        # windowTotalItems field is reserved for the full authorized window.
+        meta.pop('windowTraceId', None)
+        meta.pop('windowTraceIds', None)
+        del meta['windowTotalItems']
     return {'data': output, 'meta': meta, 'facets': facets}
 
 
@@ -382,7 +469,8 @@ def build_prepared_row(snapshot, job, *, prices):
     """Read a complete source, select its frozen span window, then summarize."""
     from .provider import SignozTraceProvider
     if (not isinstance(snapshot, dict) or snapshot.get('supported') is not True
-            or snapshot.get('contract') != 'native-trace-source-v1' or snapshot.get('complete') is not True
+            or snapshot.get('contract') not in ('native-trace-source-v1', METADATA_SOURCE_CONTRACT)
+            or snapshot.get('complete') is not True
             or snapshot.get('scope_valid') is not True):
         raise TraceQueryServiceError('Trace preparation source is incomplete', 3035, reason='source_unavailable')
     trace_id, revision, spans = snapshot.get('trace_id'), snapshot.get('source_revision'), snapshot.get('spans')
@@ -418,7 +506,8 @@ def build_prepared_row(snapshot, job, *, prices):
     # Without a projection, a file-only miss needs no pricing, skill tags,
     # preview or sort keys. Leave hits and inspection limits to the full path
     # so ordinary predicates can still exclude a row before media inspection.
-    if job.get('compact_nonmatch') is True and 'allow_sensitive_media' in job:
+    if (snapshot['contract'] != METADATA_SOURCE_CONTRACT and job.get('compact_nonmatch') is True
+            and 'allow_sensitive_media' in job):
         content = parse_content_filter(job['query_spec'])
         if content.active and FILE_TYPES.issuperset(content.types):
             if not job['allow_sensitive_media']:
@@ -439,7 +528,22 @@ def build_prepared_row(snapshot, job, *, prices):
         detail['_sourcePrimaryAgentAmbiguous'] = True
     window = NativeTraceWindow([detail], project_id=job['space_id'],
                                prices=prices, include_previews=True)
-    return _prepared_window_row(window, job, revision)
+    limited = snapshot['contract'] == METADATA_SOURCE_CONTRACT
+    if limited:
+        window.rows[0]['ioPreview'].update(input=None, output=None, inputTruncated=True, outputTruncated=True)
+    return _prepared_window_row(window, job, revision, limited=limited)
+
+
+def _metadata_predicates(params):
+    """Drop only the unknown IO predicates. Keep Agent, tags and other AND conditions."""
+    result = dict(params)
+    result.pop('allow_partial_content', None)
+    result.pop('input_keyword', None)
+    if result.get('searchType', result.get('search_type')) in ('input', 'output'):
+        result.pop('keyword', None)
+    # Prepared specs are normalized before they are stored.
+    result['filters'] = [f for f in params.get('filters', []) if f['field'] not in CONTENT_FIELDS | {'ioPreview'}]
+    return result
 
 
 class _ConfirmedRowOverflow(TraceQueryServiceError):
@@ -451,7 +555,7 @@ class _ConfirmedRowOverflow(TraceQueryServiceError):
         self.sources = sources
 
 
-def _prepared_window_row(window, job, revision, *, keyword_match=True, projected_sources=None):
+def _prepared_window_row(window, job, revision, *, keyword_match=True, projected_sources=None, limited=False):
     trace_id = window.rows[0]['trace_id']
     item = {'trace_id': trace_id, 'source_revision': revision}
     params = {**job['query_spec'], 'agent_uuid': job['agent_uuid']}
@@ -462,15 +566,35 @@ def _prepared_window_row(window, job, revision, *, keyword_match=True, projected
         # Complete, direction-specific witnesses replace only content matching.
         # All other predicates and sort keys still use the canonical window.
         predicates = {key: value for key, value in params.items() if key not in CONTENT_PARAMS}
-    matches = keyword_match and projected_sources != [] and bool(window._filtered(predicates, allow_media=allow_media))
+    from .snapshot_window import metrics_need_content
+    unknown = limited and (metrics_need_content(params) or any(
+        f['field'] in CONTENT_FIELDS for f in params.get('filters', [])))
+    unsearched = False
+    if unknown:
+        metadata = _metadata_predicates(params)
+        if window._filtered(metadata):
+            if (params.get('allow_partial_content') is not True
+                    or len(metadata['filters']) != len(params.get('filters', []))):
+                raise TraceQueryServiceError('Exact content is unavailable', 3036, reason='source_trace_payload_limit')
+            unsearched = True
+        matches = False
+    elif limited and content.active:
+        # A stripped snapshot has no proof of a content match or miss.
+        raise TraceQueryServiceError('Exact content is unavailable', 3036, reason='source_trace_payload_limit')
+    else:
+        matches = keyword_match and projected_sources != [] and bool(window._filtered(predicates, allow_media=allow_media))
     # Older storage requires a display row even for a proven miss.
-    if not matches and job.get('compact_nonmatch') is True:
+    if not matches and not unsearched and job.get('compact_nonmatch') is True:
         return {**item, 'eligible': True, 'matches': False}
     canonical = window.rows[0]
     row = {key: value for key, value in canonical.items() if key in PREPARED_FIELDS}
     scenes = sorted({str(value) for value in window.observation_values[0].get('resource.attributes.ant.agent.scene', [])
                      if value not in (None, '')})
     row.update(sourceRevision=revision, _traceTags=window.traces[0]['tags'], _sceneValues=scenes)
+    if limited:
+        row['summaryState'] = 'capacity_limited'
+    if unsearched:
+        row['_contentUnsearched'] = True
     _validate_summary(row, include_content=False)
     # Each window contains one Trace. Avoid searching its full IO a second time.
     item.update(eligible=True, matches=matches, row=row)
@@ -480,10 +604,18 @@ def _prepared_window_row(window, job, revision, *, keyword_match=True, projected
                                               else window.matched_sources(0, content, allow_media=allow_media))
             _content_sources(row, content, allow_media)
         sort_key = encode_sort_key(window, 0, params, bounded=job.get('partial_summaries') is True)
-        facets = {name: [value['value'] for value in values] for name, values in window.facets({}).items()}
-        if any(len(values) > 1000 or any(len(v.encode()) > 1024 for v in values) for values in facets.values()):
-            raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
+        facets = {name: [value['value'] for value in values if value['value'] != '']
+                  for name, values in window.facets({}).items()}
+        partial = job.get('partial_summaries') is True
+        if any(len(values) >= (1001 if partial else 500) or any(
+                len(v.encode()) > 1024 for v in values) for values in facets.values()):
+            if partial:
+                raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
+            raise TraceQueryServiceError('Trace facet exceeds preparation capacity', 3036,
+                                         reason='summary_facet_capacity')
         item.update(facets=facets, sort_key=sort_key)
+    elif unsearched:
+        item['facets'] = {}
     if storage_json_size(item) > ROW_BYTES:
         if matches:
             raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
@@ -566,7 +698,7 @@ def _projected_candidate(candidate, job):
     if models is not None:
         window.observation_values[0][MODEL_FIELD] = models
     return _prepared_window_row(window, job, candidate['source_revision'], keyword_match=keyword_match,
-                                projected_sources=sources)
+                                projected_sources=sources, limited=row.get('_contentComplete') is False)
 
 
 def _small_content_rows(client, candidates, job, *, prices):
@@ -605,7 +737,7 @@ def _small_content_rows(client, candidates, job, *, prices):
     return {}
 
 
-def _prepare_candidate(client, candidate, job, prices):
+def _prepare_partial_candidate(client, candidate, job, prices):
     """Release raw data and its admission slot before recovering one item."""
     from .read_model_projection import _bounded_snapshot_chunks
     confirmed_key = sources = None
@@ -613,7 +745,8 @@ def _prepare_candidate(client, candidate, job, prices):
         item = _projected_candidate(candidate, job)
         if item is not None:
             return item
-        with closing(_bounded_snapshot_chunks(client, job['space_id'], [candidate['trace_id']])) as batches:
+        with closing(_bounded_snapshot_chunks(client, job['space_id'], [candidate['trace_id']],
+                                             allow_compact=False)) as batches:
             _, snapshots = next(batches)
             snapshot = snapshots[0]
             if snapshot.get('trace_id', candidate['trace_id']) != candidate['trace_id']:
@@ -641,10 +774,43 @@ def _prepare_candidate(client, candidate, job, prices):
                              confirmed_key=confirmed_key, sources=sources)
 
 
+def _can_isolate(spec):
+    from .snapshot_window import metrics_need_content
+    if (spec.get('allow_partial_summaries') is not True or not ordinary_list(spec)
+            or parse_content_filter(spec).active):
+        return False
+    if any(f['field'] in CONTENT_FIELDS | {'ioPreview'} for f in spec.get('filters', [])):
+        return False
+    return not metrics_need_content(spec) or spec.get('allow_partial_content') is True
+
+
+def _isolated_row(candidate):
+    # Storage checks revision, lease and generation before counting this
+    # internal sentinel. No identity, facet or count reaches an unproven scope.
+    return {'trace_id': candidate['trace_id'], 'source_revision': candidate['source_revision'],
+            'eligible': False, 'matches': False, 'row': {'_summaryUnavailable': True}}
+
+
+def _prepare_candidate(candidate, job, isolate, *, snapshot=None, prices=None):
+    try:
+        if snapshot is None:
+            return _projected_candidate(candidate, job)
+        return build_prepared_row(snapshot, job, prices=prices)
+    except TraceQueryServiceError as exc:
+        if not isolate or exc.code != 3036 or exc.reason not in {
+                'summary_row_capacity', 'summary_facet_capacity', 'sort_key_capacity', 'source_span_capacity'}:
+            raise
+        return _isolated_row(candidate)
+
+
 def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id=None):
     """Claim one bounded background batch; raw sources never reach web workers."""
-    if type(limit) is not int or not 1 <= limit <= 25:
-        raise ValueError('Preparation limit must be between 1 and 25')
+    from .read_model_projection import _bounded_snapshot_chunks
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError('Preparation limit must be between 1 and 100')
+    # Negotiate per client. A legacy server rejects larger leases before claim.
+    if getattr(client, '_list_max_items', None) != 100:
+        limit = min(limit, 25)
     counts = {'claimed': 0, 'published': 0, 'conflicts': 0, 'failed': 0}
     context = projection_context(prices)
     last_publish = time.monotonic()
@@ -659,6 +825,8 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
         return counts
     if not isinstance(response, dict) or response.get('supported') is not True or response.get('contract') != CONTRACT:
         invalid('invalid work response')
+    if response.get('max_items') == 100:
+        client._list_max_items = 100
     job = response.get('job')
     if job is None:
         return counts
@@ -672,37 +840,120 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
         invalid('invalid work lease or scope')
     envelope = {key: job[key] for key in ('space_id', 'query_id', 'lease_token', 'maintenance_generation')}
     counts['claimed'] = len(job['candidates'])
-    seen = set()
+    spec = dict(job['query_spec'])
+    content_active = parse_content_filter(spec).active
+    if content_active:
+        allow_media = spec.pop('_allow_sensitive_media', None)
+        job = {**job, 'query_spec': spec, 'allow_sensitive_media': allow_media}
+    summary_params(spec)
+    filters = spec.get('filters')
+    batch_sources = content_active or (isinstance(filters, list) and any(
+        f.get('field') == MODEL_FIELD for f in filters))
+    isolate = job.get('summary_isolation') is True and _can_isolate(spec)
+    limit_supported = job.get('summary_limit_version') == 'v1'
+    candidates = {}
     for candidate in job['candidates']:
         if (not isinstance(candidate, dict) or not isinstance(candidate.get('trace_id'), str)
-                or not candidate['trace_id'] or candidate['trace_id'] in seen
+                or not candidate['trace_id'] or candidate['trace_id'] in candidates
                 or type(candidate.get('source_revision')) is not int or candidate['source_revision'] < 1):
             invalid('invalid work candidate')
-        seen.add(candidate['trace_id'])
+        candidates[candidate['trace_id']] = candidate
+    # Content and model predicates require complete sources or verified witnesses.
+    # Older stores also issue the partial-summary lease with per-row metadata recovery.
+    projected = all(candidate.get('projection') is not None for candidate in candidates.values())
+    if batch_sources or (not isolate and (projected or job.get('partial_summaries') is True)):
+        return _publish_partial_batch(client, job, prices, counts, envelope, batch_sources, last_publish)
+    rows = {}
+    missing = []
+    try:
+        for identifier, candidate in candidates.items():
+            if isolate and limit_supported and candidate.get('summary_unavailable') is True:
+                if candidate.get('projection') is not None:
+                    invalid('conflicting projection and summary limit')
+                rows[identifier] = _isolated_row(candidate)
+                continue
+            item = _prepare_candidate(candidate, job, isolate)
+            if item is None:
+                missing.append(identifier)
+            else:
+                rows[identifier] = item
+        if missing:
+            candidate = None
+            with closing(_bounded_snapshot_chunks(client, str(space_id), missing,
+                    record_limit=limit_supported)) as batches:
+                for identifiers, snapshots in batches:
+                    for index, identifier in enumerate(identifiers):
+                        candidate = candidates[identifier]
+                        snapshot = snapshots[index]
+                        if snapshot.get('supported') is False:
+                            reason = snapshot.get('reason', 'source_unavailable')
+                            if (isolate and snapshot.get('trace_id') == identifier and
+                                    reason in ('source_metadata_payload_limit', 'source_memory_budget')):
+                                rows[identifier] = _isolated_row(candidate)
+                                continue
+                            if reason in ('source_revision_changed', 'maintenance_generation_changed'):
+                                counts['conflicts'] += 1
+                                return counts
+                            code = 3036 if any(part in reason for part in ('limit', 'budget', 'bounds')) else 3035
+                            raise TraceQueryServiceError('Trace preparation source unavailable', code, reason=reason)
+                        if snapshot.get('trace_id') != identifier:
+                            invalid('source belongs to another Trace')
+                        if (snapshot.get('source_revision') != candidate['source_revision']
+                                or snapshot.get('maintenance_generation') != job['maintenance_generation']):
+                            counts['conflicts'] += 1
+                            return counts
+                        rows[identifier] = _prepare_candidate(candidate, job, isolate, snapshot=snapshot, prices=prices)
+                        snapshots[index] = snapshot = None
+                    candidate = None
+    except (TraceQueryServiceError, ValueError, TypeError, KeyError) as exc:
+        # Receipt failures are checked against a specific source revision.
+        # A transport or envelope error cannot be attributed to the last row.
+        if candidate is None:
+            if isinstance(exc, TraceQueryServiceError):
+                raise
+            invalid('invalid source batch')
+        code, reason = 3035, 'invalid_canonical_source'
+        if isinstance(exc, TraceQueryServiceError):
+            if exc.code not in (3027, 3035, 3036, 3019):
+                raise
+            if exc.code == 3036:
+                code = 3036
+            reason = exc.reason or reason
+        receipt = client.post(PATH + '/list-publish', payload={**envelope, 'rows': [],
+            'failure': {'code': code, 'reason': reason,
+                        'trace_id': candidate['trace_id'], 'source_revision': candidate['source_revision']}})
+        counts[_failure_publication_outcome(receipt)] += 1
+        return counts
+    receipt = client.post(PATH + '/list-publish', payload={
+        **envelope, 'rows': [rows[identifier] for identifier in candidates]})
+    if not isinstance(receipt, dict):
+        invalid('invalid publication receipt')
+    if receipt.get('supported') is False:
+        counts['conflicts'] += 1
+    elif receipt.get('supported') is not True or receipt.get('published') is not True:
+        invalid('incomplete publication receipt')
+    elif receipt.get('state') == 'failed':
+        counts['failed'] += 1
+    else:
+        counts['published'] = len(rows)
+    return counts
+
+
+def _publish_partial_batch(client, job, prices, counts, envelope, batch_sources, last_publish):
     pending = []
     prefetched = {}
     for index, candidate in enumerate(job['candidates']):
         item = None
         try:
-            if index == 0:
-                spec = dict(job['query_spec'])
-                content_active = parse_content_filter(spec).active
-                if content_active:
-                    allow_media = spec.pop('_allow_sensitive_media', None)
-                    if type(allow_media) is not bool:
-                        invalid('missing content visibility')
-                    job = {**job, 'query_spec': spec, 'allow_sensitive_media': allow_media}
-                summary_params(spec)
-                filters = spec.get('filters')
-                batch_sources = content_active or (isinstance(filters, list) and any(
-                    f.get('field') == MODEL_FIELD for f in filters))
+            if 'allow_sensitive_media' in job and type(job['allow_sensitive_media']) is not bool:
+                invalid('missing content visibility')
             if batch_sources and index % CONTENT_BATCH_SIZE == 0:
                 missing = [item for item in job['candidates'][index:index + CONTENT_BATCH_SIZE]
                            if item.get('projection') is None]
                 prefetched = _small_content_rows(client, missing, job, prices=prices)
             item = prefetched.pop(candidate['trace_id'], None)
             if item is None:
-                item = _prepare_candidate(client, candidate, job, prices)
+                item = _prepare_partial_candidate(client, candidate, job, prices)
             if item is None:
                 counts['conflicts'] += 1
                 return counts
@@ -724,7 +975,7 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
             return counts
         finally:
             item = None
-        # Keep at most 25 bounded summaries. Renew the 120 s lease early when
+        # Keep bounded summaries. Renew the 120 s lease early when
         # large raw sources take time. Never attribute a transport error to a row.
         if index + 1 < counts['claimed'] and time.monotonic() - last_publish < 40:
             continue

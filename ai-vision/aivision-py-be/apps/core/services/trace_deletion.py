@@ -1,6 +1,7 @@
 """Coordinate one durable native Trace deletion across its owning services."""
 
 import logging
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timedelta
@@ -127,8 +128,73 @@ def _storage(command, action, **payload):
     )
 
 
+def writer_trace_ids(*selections):
+    """Never shrink an ambiguous selection to its valid subset."""
+    ids = set()
+    for selected in selections:
+        if not isinstance(selected, list) or not 1 <= len(selected) <= 1000:
+            return None
+        for item in selected:
+            if (
+                not isinstance(item, str)
+                or not re.fullmatch("[0-9a-f]{32}", item)
+                or item == "0" * 32
+            ):
+                return None
+            ids.add(item)
+            if len(ids) > 1000:
+                return None
+    return sorted(ids) or None
+
+
+def retryable_writer_ids(*, space_uuid, agent_uuid, trace_ids):
+    """A scheduling hint only. Each retry must obtain its own admission."""
+    base = settings.SIGNOZ_INTERNAL_URL.rstrip("/")
+    secret = settings.SIGNOZ_TRACE_DELETION_KEY
+    if not base or not secret:
+        return set()
+    headers = {"X-AIVision-Trace-Deletion-Key": secret}
+    scope = {
+        "org_id": current_ingest_org_id(),
+        "space_id": space_uuid,
+        "agent_id": agent_uuid,
+    }
+    state = _post(f"{base}/v1/trace-deletions/state", headers, scope)
+    if state.get("phase") not in {"prepared", "committed"} or not state.get(
+        "request_id"
+    ):
+        return set()
+    blocked = writer_trace_ids(state.get("trace_ids"))
+    if not blocked:
+        return set()
+    # Resolve only disjoint candidates. A legacy/absent Trace cannot provide
+    # ownership proof, and must not block another receipt on retry.
+    candidates = trace_ids.difference(blocked)
+    if not candidates or len(candidates) > 1000:
+        return set()
+    result = _post(
+        f"{base}/v1/trace-deletions/resolve",
+        headers,
+        {**scope, "trace_ids": sorted(candidates)},
+    )
+    _require_phase(result, "open")
+    sources = result.get("sources")
+    if not isinstance(sources, list):
+        return set()
+    return {
+        ref["trace_id"]
+        for ref in sources
+        if isinstance(ref, dict)
+        and all(ref.get(k) == v for k, v in scope.items())
+        and isinstance(ref.get("source_id"), str)
+        and ref["source_id"]
+        and isinstance(ref.get("trace_id"), str)
+        and ref["trace_id"] in candidates
+    }
+
+
 @contextmanager
-def native_trace_writer(*, space_uuid, agent_uuid):
+def native_trace_writer(*, space_uuid, agent_uuid, trace_ids=None):
     """Keep the source open until a native derived writer finishes publication."""
     if not trace_deletion_visibility_required():
         yield
@@ -145,10 +211,13 @@ def native_trace_writer(*, space_uuid, agent_uuid):
         active_until=timezone.now() + WRITER_TTL,
     )
     try:
-        _require_phase(_writer_request(writer, "admit"), "open")
+        # SigNoz verifies ownership of every declared Trace under its gate lock.
+        # Missing IDs and older clients retain the original Agent-wide reservation.
+        scope = writer_trace_ids(trace_ids)
+        _require_phase(_writer_request(writer, "admit", trace_ids=scope), "open")
         token = active_writers.set((*active_writers.get(), writer.pk))
         try:
-            yield
+            yield scope
         finally:
             active_writers.reset(token)
     finally:
@@ -177,7 +246,7 @@ def fence_native_trace_writes():
     )
 
 
-def _writer_request(writer, action):
+def _writer_request(writer, action, *, trace_ids=None):
     secret = settings.SIGNOZ_TRACE_DELETION_KEY
     if not secret:
         raise TraceDeletionError("deletion_unavailable")
@@ -189,6 +258,7 @@ def _writer_request(writer, action):
             "space_id": writer.space_uuid,
             "agent_id": writer.agent_uuid,
             "writer_id": writer.pk.hex,
+            **({"trace_ids": trace_ids} if trace_ids else {}),
         },
     )
 

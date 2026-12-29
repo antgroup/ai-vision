@@ -17,6 +17,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | [execution-snapshot](execution-snapshot.md) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) |
 | [judge-request-budget](judge-request-budget.md) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) |
 | [lifecycle](lifecycle.md) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) |
+| [native-trace-admission](native-trace-admission.md) | [task/native-trace-admission@20261228-0106](native-trace-admission.md#task-native-trace-admission20261228-0106) | [task/native-trace-admission@20261228-0106](native-trace-admission.md#task-native-trace-admission20261228-0106) |
 | [retention](retention.md) | [task/retention@20260823-0234](retention.md#task-retention20260823-0234) | [task/retention@20260823-0234](retention.md#task-retention20260823-0234) |
 <!-- adr-index:end -->
 

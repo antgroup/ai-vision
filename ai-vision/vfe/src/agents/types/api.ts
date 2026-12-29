@@ -97,6 +97,14 @@ export type AgentQueryColumn = z.infer<typeof AgentQueryColumnSchema>
 export const AgentQueryMetaSchema = z.object({
   encrypted: z.boolean(),
   query_time_ms: z.number(),
+  complete: z.boolean().optional(),
+  coverage: z
+    .object({
+      reason: z.literal("summary_limit"),
+      includedTraceCount: z.number().int().positive(),
+      excludedTraceCount: z.number().int().positive(),
+    })
+    .optional(),
 })
 export type AgentQueryMeta = z.infer<typeof AgentQueryMetaSchema>
 

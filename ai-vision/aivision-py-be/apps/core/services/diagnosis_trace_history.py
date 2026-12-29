@@ -47,10 +47,12 @@ def trace_history(user, space_id, params):
         rows = rows.filter(
             Q(scheduled_at__lt=before) | Q(scheduled_at=before, receipt_id__lt=pk)
         )
-    pending = index.pending_receipts(space=ctx.space, user=user, agent=agent)
+    scope = {"space": ctx.space, "user": user, "agent": agent}
+    pending = index.pending_history_receipts(trace_id, **scope)
     checked, _ = index.repair_batch(pending, quick.remote)
-    if checked and pending.exists():
-        # A pending Task may sort before this page, even when following a cursor.
+    if checked and index.pending_history_receipts(trace_id, **scope).exists():
+        # Recheck beyond the repaired IDs, including arrivals during the RPC.
+        # A matching Task may sort before this page even when following a cursor.
         raise QuickRunError("QUICK_HISTORY_INDEXING", 503, True)
     page = list(
         rows.annotate(dataset_spec=F("receipt__resolved_plan__dataset_spec"))

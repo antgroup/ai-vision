@@ -1,4 +1,4 @@
-"""Framework span views over the same complete native window as trace metrics."""
+"""Framework operations use the same window coverage rules as numeric metrics."""
 from collections import Counter
 from heapq import nlargest
 import json
@@ -175,7 +175,11 @@ def _hydrate_operations(provider, query, window, selected, *, physical_user, pri
 
 def query_framework(context, prepared, agent_product):
     params = prepared["params"]
-    if set(params) - {"agent_uuid", "limit", "time_step"}:
+    partial = params.get("allow_partial", False)
+    if type(partial) is not bool or (partial and (
+            prepared["query_key"] != "framework.overview.event_stream" or not params.get("agent_uuid"))):
+        raise AgentQueryInvalidPayloadError(message="Partial events require an explicit Agent and a boolean option")
+    if set(params) - {"agent_uuid", "limit", "time_step", "allow_partial"}:
         raise AgentQueryInvalidPayloadError(message="Unknown framework query parameter")
     limit = params.get("limit", 200)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
@@ -189,7 +193,7 @@ def query_framework(context, prepared, agent_product):
         raise AgentQueryInvalidPayloadError(message="agent_uuid must be a string")
     start, end = prepared["from_ms"], prepared["to_ms"]
     # The provider resolves and rechecks the selected Agent in this Space,
-    # enforces every span's trusted scope and refuses incomplete/over-limit scans.
+    # enforcing the same trusted scope even for opted-in limited windows.
     query_params = {"from": start, "to": end, "agent_product": agent_product, "agent_uuid": agent_uuid}
     physical_user = None
     if prepared.get("scope") == "personal":
@@ -225,7 +229,8 @@ def query_framework(context, prepared, agent_product):
     page = None
     if not timeseries:
         from apps.core.trace_query.signoz.operation_page import query_operation_page
-        page = query_operation_page(provider, query, limit=limit, physical_user=physical_user, _prices=prices)
+        page = query_operation_page(provider, query, limit=limit, physical_user=physical_user,
+                                    allow_partial=partial, _prices=prices)
     window = (page[0] if page is not None else
               _complete_window(provider, query, physical_user=physical_user, raw=query_mode() == "raw", prices=prices))
     rows = []
@@ -258,6 +263,10 @@ def query_framework(context, prepared, agent_product):
         rows = [{"time": iso_timestamp(at), "kind": kind, "count": count}
                 for (at, kind), count in sorted(counts.items())]
     fields = rows[0].keys() if rows else []
-    return {"columns": [{"key": key, "type": "number" if key in {
+    result = {"columns": [{"key": key, "type": "number" if key in {
         "cost_ms", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "total_tokens", "count",
     } else "string"} for key in fields], "rows": rows}
+    coverage = getattr(window, "statistics_coverage", None)
+    if coverage:
+        result["meta"] = {"complete": False, "coverage": coverage}
+    return result

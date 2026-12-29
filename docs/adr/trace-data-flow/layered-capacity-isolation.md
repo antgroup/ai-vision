@@ -6,19 +6,19 @@ title: Layered Trace Capacity and Failure Isolation
 
 # Layered Trace Capacity and Failure Isolation
 
-## trace-data-flow-layered-capacity-isolation@20261107-2203
+## trace-data-flow-layered-capacity-isolation@20261220-1921
 
 **Keep accepted Trace data independent of online read/render capacity and isolate deterministic item failures.**
 
 ```yaml
-record_id: trace-data-flow/layered-capacity-isolation@20261107-2203
+record_id: trace-data-flow/layered-capacity-isolation@20261220-1921
 decision_status: proposed
 implementation_status: not_started
-proposed_at: 2026-11-07T22:03+08:00
+proposed_at: 2026-12-20T19:21+08:00
 decided_at: null
 implemented_at: null
 supersedes:
-  - trace-data-flow/layered-capacity-isolation@20261107-2148
+  - trace-data-flow/layered-capacity-isolation@20261212-1929
 related_records: []
 affected_objects:
   - collection-gateway
@@ -30,15 +30,15 @@ affected_objects:
 canonical_doc: ai-vision/docs/traces/query-performance-contract.md
 ```
 
-`affected_objects` names the implementation boundaries of this root contract, not new entries in the AgentLens registry. The canonical document describes implemented behavior; this proposed ADR must not be copied there as an already available capability. The user selected layered reads and requested an overall design review before local implementation, regression tests and Linux screenshots. The precise defaults and tradeoffs below are reviewable engineering decisions, not previously accepted product limits or measured capacity guarantees.
+`affected_objects` names the boundaries of this proposal. It does not add entries to the AgentLens registry. The defaults below are candidates for review. The [Trace delivery discussion](https://github.com/antgroup/ai-vision/issues/615) and [draft RFC](https://github.com/antgroup/ai-vision/pull/616) track open questions and validation criteria.
 
-This revision selects an OceanBase-aware execution design in response to the user's instruction, retaining the layered-read and independently deliverable contracts. The [previous complete proposal](layered-capacity-isolation-20261107-2148.md) and its [fixed-hash review](reviews/layered-capacity-isolation-research-20261107.md) remain historical evidence; their review outcome does not approve this revision. The instruction approves incorporating database capabilities into the design, not an unqualified feature claim, policy default, acknowledgment cutover or implementation.
+This revision defines how to revoke, erase and replay derived data. It preserves the [previous proposal](layered-capacity-isolation-20261212-1929.md)'s admission limits, read contracts, optional OceanSeek profile and independent A1 decision. The [previous review](reviews/layered-capacity-isolation-oceanbase-20261107.md) covers its recorded revision only. The baseline observations below describe the original proposal.
 
 ### Background
 
 Current limits protect different representations: native ingest has a request bound, database columns and packets have their own constraints, public upstream reads are bounded, a background worker has a larger transfer budget, and the UI limits rows or visible content. None is an end-to-end maximum Trace size. A Trace is a growing set of Span rows, often received over multiple requests.
 
-Main `historical-source-revision-redacted` includes the targeted #155 worker-budget and #152 page-first compatibility fixes. The separate reviewed local capacity candidate isolates a known large-body Trace in the tested list/detail path; it is not all present in main. Remaining design defects are request-wide ingest transactions and early asynchronous ACK, whole-window core admission before Trace classification, aggregate page overflow without byte continuation, whole-Trace detail/Span reads, and browser-wide decode/layout/cache work. A few large Spans, many small Spans, deep/wide values and many normal Traces need separate boundaries. Passing one Linux synthetic fixture is not proof of all four.
+The historical baseline included worker budget and page-first compatibility fixes. An earlier experiment isolated a large Trace in list and detail queries. The original design review identified several risks, including request-wide ingest transactions and early asynchronous ACK, whole-window core admission before Trace classification, aggregate page overflow without byte continuation, whole-Trace detail/Span reads, and browser-wide decode/layout/cache work. A few large Spans, many small Spans, deep/wide values and many normal Traces need separate boundaries. Passing one Linux synthetic fixture is not proof of all four.
 
 Raw means accepted normalized telemetry, not the original incoming HTTP byte stream. Existing SDK truncation or historical mapper normalization cannot be reversed. No migration in this decision edits accepted historical raw values to satisfy a new display policy.
 
@@ -95,6 +95,40 @@ This transaction does not include Django control-plane state, another OB tenant 
 Placement/partitioning is an optional scale profile, not an initial historical raw-table rewrite. Favor scoped Trace locality where useful, preserve stable-ID uniqueness and late/corrected writes, and measure cross-partition transactions plus catalog-index fan-out. Application Space is not automatically a separate OB database tenant. Resource isolation must not silently break the same-tenant write fence or introduce stale authorization.
 
 Record product/edition/exact version+BP, compatibility mode, schema/index fingerprint, relevant settings and serving profile. Protocol capability, engine eligibility and actual per-Space schema/readiness remain separate checks; do not enable features from branding or `SELECT VERSION` alone, and never run DDL in a request handler. Standard and private deployment images differ, so no new universal CE/seekdb minimum version is invented here. The supporting profile specifies source anchors and required engine measurements.
+
+#### 1c. Optional OceanSeek storage and retention profile
+
+Keep existing seekdb and OceanBase deployments supported. [OceanSeek](https://github.com/oceanbase/oceanseek) uses object storage for persistence and local SSDs for caching. The engine manages its own objects. Application export files and external catalogs remain outside the section 1b transaction. Check the [edition matrix](https://www.oceanbase.com/docs/common-oceanbase-database-ai-1000000007371726) and verify access controls, encryption, key rotation and audit coverage on the exact deployment before moving sensitive data.
+
+- **Online data.** Keep the directory, topology, revision, lengths and deletion state narrow. Address accepted content by authorized scope, Trace, Span, component and version. Measure duplicate bytes across normalized columns and payloads before changing layout. Verify value, length and hash parity on shadow reads before switching references. Preserve bounded R1 refusal when the engine still materializes the whole value. Isolate cold reads and backfills from interactive work.
+- **Placement.** Evaluate a hot directory and colder historical content independently of retention. [Partition tiers](https://www.oceanbase.com/docs/common-oceanseek-1000000007254349) select partitions by current cache policy. Combining `HOT` and `COLD` can omit `AUTO`. Use authorized scope, stable IDs and business time for lists, billing and deletion. Keep late and corrected Spans addressable across date boundaries.
+- **Derived data.** Keep analytical facts separate from searchable text. Carry source revision, freshness, price version and unknown usage into aggregates. Exact filters and counts require complete coverage and literal verification, including matches across chunks. Use scoped, transactional change metadata when consumers need replay beyond the latest revision. Track each consumer's progress independently and fence stale writes.
+- **External analytics.** Require a named cross-engine consumer. Export only approved, redacted fields asynchronously. [Catalog sync](https://www.oceanbase.com/docs/common-oceanbase-database-ai-1000000007088334) transfers metadata. Verify staged files by reading back scope, counts, checksums, revisions and tombstones before publishing an idempotent snapshot. The documented [Iceberg access path](https://www.oceanbase.com/docs/common-oceanbase-database-ai-1000000007089004) lacks direct updates and deletes. Qualify a writer and cleanup path for corrections, revocation and snapshot expiry before enabling export. Online commits and reads must succeed independently of export.
+- **Deletion.** Set retention independently for content, directory, analytics and exports. Revoke access on every serving path first, then track physical cleanup of originals, media, derived data, caches and external versions. Retain deletion evidence through replay and backup recovery. Reapply it before serving a restore. Neither cache eviction nor a tombstone proves erasure.
+
+#### 1d. Derived data lifecycle
+
+An authorized reader losing access and an owner deleting a Trace are distinct events. A revoked reader loses access to all new reads, continuations, downloads, exports and cached results. Keep the data available to other current readers. On source deletion, deny all readers access to that source and its derivatives before physical cleanup. Bytes already delivered to a client cannot be recalled. Apply these rules to every supported backend.
+
+| Operation | Contract | Failure handling |
+|---|---|---|
+| Register | Record the organization, Space, Agent, source incarnation, Trace, Span or business key, source revision, derivation version and storage locator. Index the inverse mapping by source independently of current business time, cache tier and content digest. | A legacy object without proven lineage stays isolated. Rebuild from authorized originals into a clean layout, account for and retire the old copy separately. Never assume that current hashes cover historical objects. |
+| Publish | For local SQL, serialize with the deletion and ingest locks in the same order. Validate current ownership, generation, revision and deletion state under that fence. Commit the complete object and its references together. | Fail closed on a conflict or partial reference. An old job cannot adopt a new source incarnation. Retry from a fresh authorized selection. A duplicate must have no additional visible effect. |
+| Read | Authenticate the current reader on each request and bind pagination to that reader. Validate the source, scope, current reference and integrity for this revision. Cache IDs and cursors cannot grant access. | Only confirmed absence of an optional projection permits bounded original access. Revocation, ambiguity, a tombstone or corrupt lineage forbids fallback. Retain independent results for unrelated Traces. |
+| Revoke | Block publication and serving under the existing deletion gate, revalidate ownership, then durably record the deletion marker and invalidate every reference including derived evidence. Preserve the existing command phases and retry semantics. | Cancel only before commit. A cleanup failure leaves work retryable and access closed. Releasing a gate cannot clear a committed marker. Do not use an Agent maintenance gate as a per-reader access list. |
+| Erase | Cover all revisions, both plain and date-partitioned objects, changed or overwritten evidence, and shared references. Remove a shared object only after its last allowed use. Check affected rows and read back the scoped remainder. | Local relational deletion proves row removal. Storage reclamation, backups, external files and branch expiry require separate evidence. A missing layout half, incomplete ownership or failed cleanup cannot produce a successful receipt. |
+| Recover | Retain markers and generation history through the maximum retry and restore horizon. Reapply withdrawals before enabling readers, publishers or exports after restore. | Replaying delayed writes, reusing a revision number or restoring a stale index cannot recreate access. Reconcile unreclaimed objects before resuming the affected extension. |
+
+For objects outside a local transaction, register a pending locator before writing. Recheck source validity when making it visible. Fence stale publishers, revoke serving first, then retry cleanup with an idempotent receipt per destination. If a branch cannot erase one source, isolate it and destroy or rebuild it. Scope the receipt to the actual destination and keep content out of logs.
+
+#### 1e. Optional OceanSeek consumers and decision gates
+
+Keep exact list, count, export and literal search semantics. These independent trials require the lifecycle above. They do not change synchronous admission, enable a rollout or raise any capacity limit.
+
+- **Call analytics.** Keep one operation per business invocation, retain repeated calls and link its Span evidence. Compare indexed relational facts with raw truth above the candidate cap. Qualify columnar or materialized summaries only for closed intervals with correction watermarks. Keep raw usage separate from versioned prices.
+- **Workload isolation.** Test [resource plans](https://docs.oceanbase.com/oceanseek/V4.6.3-configure-resource-isolation-within-tenant) on the connections actually executing each workload. Hold node and tenant budgets fixed and account for completed work and queue age. Neither data namespaces nor branches reserve CPU.
+- **Reproducible diagnosis.** Prefer immutable authorized samples for small comparisons. Evaluate [Fork Database](https://docs.oceanbase.com/oceanseek/V4.6.3-data-branching-fork-db) only on an approved, redacted, sealed evaluation database. Verify identical inputs across separate snapshots, independently grant access, rebuild unsupported indexes and record model, tool and pricing versions. Track every branch until destruction.
+- **Similarity and media.** Compare [namespaces](https://docs.oceanbase.com/oceanseek/V4.6.3-agent-hybrid-search-collection-namespace) with ordinary vector tables under the same access filters. Treat candidate IDs as hints. Verify current media references before retrieval. Index only approved text or images asynchronously. Model, SDK, full-text and native file support each require target-version tests. The original attachment and exact lookup must remain usable when these extensions fail.
 
 #### 2. Units and policy version
 
@@ -313,6 +347,14 @@ All writers must maintain source/catalog fences, including rich-worker OFF. Roll
 
 Qualify the selected execution profile on exact CE/seekdb packages, not a common brand label. Transaction tests prove raw/catalog/index/revision/counters move together under concurrency, rejection, retry and ambiguous outcome. Query tests combine EXPLAIN with actual index ranges, scanned/returned rows, lookups, partition fan-out, memory/I/O and deadline cleanup. Compare selected LOB ranges with chunks, native history with a compact journal, and row/column/hybrid analytical facts under concurrent ingestion. Resource-plan configuration is not enforcement evidence. The [OceanBase execution profile](research/oceanbase-execution-profile-20261107.md) defines these experiments and compatibility boundaries; no measured advantage is claimed before they pass.
 
+For the optional OceanSeek profile, keep the existing source authoritative during isolated trials. Pin builds, scope, data distribution, concurrency, network, availability and backup targets. Repeat runs with data larger than the cache.
+
+1. On the current engine, compare the existing layout with a narrow directory and separate content. Verify a ready unfiltered list reads no body columns. Measure write amplification, first usable page, projection lag and query latency.
+2. With the same separated model, compare OceanSeek `AUTO` against explicit placement with cold and warm caches. Measure object traffic, cache hits, log volume and recovery under throttling and storage outage. Verify bounded failure and post-recovery integrity without assuming cached reads survive an outage.
+3. Only for an approved external consumer, compare the same reports over internal facts and exported Parquet. Interrupt export, replay a correction, race deletion with publication and restore a backup. Verify totals, revocation and cleanup, including old snapshots.
+
+Any unauthorized read, reappearance of deleted data, duplicate charge or rejection of a healthy sibling due to an oversized item disqualifies the candidate. Proposed trial criteria limit online p95 latency regression to 10% against the separated baseline. Adoption also requires at least 20% lower monthly total cost or a documented retention requirement the baseline cannot meet economically. Include compute, logs, cache, object requests and transfer, versions, backups and operations.
+
 ### Validation
 
 The following gates are planned and MUST run against exact fixed sources before the respective implementation is claimed. Current earlier30 API/309 regression results do not cover this proposed contract. Every result names its delivery package and consistency/representation profile. R1 Linux acceptance does not qualify A1 durability, J1 stable history, C1 complete-range access, B1 shared ownership or X1 consumers.
@@ -321,10 +363,12 @@ The following gates are planned and MUST run against exact fixed sources before 
 |---|---|
 | Ingress preflight | Each HTTP/gRPC/compatibility protocol: exact/cap+1 wire+expanded bounds, compressed expansion, many tiny/empty protobuf objects, every total-wrapper/node/step boundary, deep JSON/AnyValue, malformed/truncated payload, huge shared resource, controls/multibyte and absent IDs. Verify checks precede expensive mapping. |
 | Mixed permanent rejection | Good Trace A +over-limit Span/Trace G +good B, with G first/middle/last and both protocols/encodings. Verify actual rejected count/reasons, A/B durable rows, no rollback/drop, rejected update preserves old raw, no silent truncation. |
+| Cumulative admission (W1) | Grow G in multiple valid requests. Race two writes that fit individually but together exceed 128 MiB or 100,000 Span IDs. Verify the committed count and bytes against stored rows, including replacements and rejected growth. Retry after a lost response. Verify A and B remain durable and their usage is counted once. |
 | Retry/unknown outcome | Failure before/after individual commits, lost responses, cancellation, deadlock/outage. Identical replay of the accepted/current-matching set preserves Span count, source revision and content identity without intervening mutations; include conflicting duplicate IDs across a256-item packing boundary. Exercise rejected growth followed by a shrinking write in later chunks: a new attempt may now accept that growth and produce a different receipt/revision; verify this explicit quota-reevaluation policy. With an intervening changed upsert, assert documented last-successful-arrival semantics rather than an unsupported causal-order guarantee. Partial success never hides unresolved transient outcome. |
 | Catalog correctness | Duplicate/corrected upsert, late parent, explicit/null updates, cycle/multiple roots, mixed ownership then correction, tenant/Agent isolation, maintenance OFF, unsupported writer. Compare canonical gold; pending is never fake matched/nonmatched/zero. |
 | Many-Span isolation | One Trace beyond old whole-window core/node budgets beside healthy siblings. Catalog pages/header/errors stay bounded, healthy rows/details available; no full-window Span-core/body SELECT in list query evidence. |
 | Byte-packed pages | Many individually valid rows/bodies exceed one page. J1 stable continuation has no gaps/duplicates; R1 live tests expose concurrent-update semantics rather than promising a fixed snapshot. Include empty/short pages with an advancing continuation, repeated-cursor rejection and a final no-cursor page. In either mode, error items advance once, deferred healthy item returns later. No reset of4/64 MiB within an HTTP request; explicit next-page requests acquire fresh per-request budgets while resident/prefetch bounds persist; exact escaped envelope bounds. |
+| Derived lifecycle | Use two authorized readers, a denied reader and identical IDs in separate Spaces. Revoke one reader, replace a source, race a writer, abort and retry cleanup, replay old evidence and writes after finish, verify no old body rows and unchanged healthy siblings. Check both layouts and delayed restore separately. |
 | Snapshot stability (J1) | Test each selected native/journal backend: same-point cross-table/page reads under hot writes, minimally privileged native point acquisition, late updates/deletes, native GC/compaction/retention/DDL boundaries or journal validTo cleanup. No backend switch or expiry renewal. Trace-body conflict stays local; current access revocation prevents leakage. |
 | Body/index correctness (R1/C1) | R1 selected content is size-proved before materialization or fails locally while siblings stay usable; C1 adds exact chunk/hash/reassembly, UTF-8 boundaries, legacy invalid bytes, huge event/attribute counts, body-index pending, JSON fragments not parsed as documents, no repeated giant-LOB JSON_EXTRACT for descriptor pages. |
 | Projection | Oversized/deferred Trace does not starve healthy worker/catalog jobs. Revision/context CAS, incomplete IO, unknown stats and fixed scratch/transport scopes. Original raw vectors unchanged. |

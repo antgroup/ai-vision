@@ -1,7 +1,9 @@
 import base64
 from contextlib import contextmanager
 from io import StringIO
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from django.core.management import call_command
 from django.db import InterfaceError, OperationalError, transaction
@@ -20,7 +22,12 @@ from apps.core.models import (
     TraceDeletionCommand,
 )
 from apps.core.models.observation import DeletedPilotTrace, PilotToolEvidence
-from apps.core.services import diagnosis_trace_index
+from apps.core.permissions.constants import DIAGNOSIS_READ
+from apps.core.services import (
+    diagnosis_quick_run,
+    diagnosis_trace_history,
+    diagnosis_trace_index,
+)
 from apps.core.services.diagnosis_quick_input import QuickRunError
 from apps.core.services.pilot_evidence import _trace_key
 from apps.core.services.trace_deletion import (
@@ -138,8 +145,9 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
         ]
 
         @contextmanager
-        def admit(*, space_uuid, agent_uuid):
+        def admit(*, space_uuid, agent_uuid, trace_ids):
             self.assertEqual(space_uuid, self.space.uuid)
+            self.assertIsNone(trace_ids)
             if agent_uuid == self.agent.uuid:
                 raise TraceDeletionError("source_busy", 409)
             self.assertEqual(agent_uuid, other.uuid)
@@ -169,6 +177,355 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
             receipt.refresh_from_db()
             self.assertIsNone(receipt.trace_indexed_at)
         self.assertIn("Skipped busy Agents: 1.", output.getvalue())
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+    )
+    def test_writer_never_discards_unknown_members_or_scopes_release(self):
+        requests = []
+
+        def post(url, headers, payload):
+            requests.append((url.rsplit("/", 1)[-1], payload))
+            return {"phase": "open"}
+
+        other = "b" * 32
+        for selected, expected in (
+            ([other, self.trace_id, other], [self.trace_id, other]),
+            (None, None),
+            ([], None),
+            ([other, "legacy-id"], None),
+            ([other, "0" * 32], None),
+            ([other] * 1001, None),
+        ):
+            with (
+                patch("apps.core.services.trace_deletion._post", side_effect=post),
+                native_trace_writer(
+                    space_uuid=self.space.uuid,
+                    agent_uuid=self.agent.uuid,
+                    trace_ids=selected,
+                ),
+            ):
+                self.assertTrue(NativeTraceWriter.objects.exists())
+            (admit, claim), (release, done) = requests[-2:]
+            self.assertEqual((admit, release), ("admit", "release"))
+            self.assertEqual(claim.get("trace_ids"), expected)
+            self.assertNotIn("trace_ids", done)
+            self.assertEqual(claim["writer_id"], done["writer_id"])
+        self.assertFalse(NativeTraceWriter.objects.exists())
+
+    def pending_run(self, trace_id, *, before=None):
+        intent = {"trace_ids": [trace_id]}
+        plan = {
+            "trace_ids": [trace_id],
+            "dataset_spec": {
+                "trace_selection": {"mode": "explicit", "trace_ids": [trace_id]},
+                "space_filter": str(self.space.uuid),
+                "username": self.agent.observation_subject_binding.subject_id,
+            },
+        }
+        if before:
+            intent["before_task_uuid"] = "prior"
+            plan["comparison"] = {
+                "before_task_uuid": "prior",
+                "before_trace_ids": [before],
+            }
+        return DiagnosisQuickRunRequest.objects.create(
+            space=self.space,
+            user=self.space.creator,
+            agent=self.agent,
+            request_id=str(uuid4()),
+            provisioning_step="accepted",
+            canonical_input=intent,
+            resolved_plan=plan,
+        )
+
+    def blocked_page(self):
+        self.enterContext(
+            override_settings(
+                SIGNOZ_INTERNAL_URL="http://storage.test",
+                SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+            )
+        )
+        for _ in range(100):
+            self.pending_run(self.trace_id)
+        sibling = self.pending_run("b" * 32)
+        claims = []
+
+        def post(url, headers, payload):
+            if url.endswith("/admit"):
+                claims.append(payload.get("trace_ids"))
+                if payload.get("trace_ids") != ["b" * 32]:
+                    raise TraceDeletionError("source_busy", 409)
+            if url.endswith("/state"):
+                return {
+                    "phase": "prepared",
+                    "request_id": "delete",
+                    "trace_ids": [self.trace_id],
+                }
+            return {"phase": "open"}
+
+        self.enterContext(
+            patch("apps.core.services.trace_deletion._post", side_effect=post)
+        )
+        return sibling, claims
+
+    def test_history_reaches_receipt_101_behind_a_full_blocked_page(self):
+        sibling, claims = self.blocked_page()
+        ctx = SimpleNamespace(space=self.space, permissions={DIAGNOSIS_READ})
+
+        def remote(method, path, *, json):
+            if path == "runs/task-schedules":
+                self.assertEqual(json["task_uuids"], [sibling.task_uuid])
+                return {sibling.task_uuid: timezone.now().isoformat()}
+            self.assertEqual(path, "runs/trace-history")
+            self.assertEqual(
+                [item["task_uuid"] for item in json["receipts"]], [sibling.task_uuid]
+            )
+            return {sibling.task_uuid: {"status": "succeeded", "checks": []}}
+
+        with (
+            patch.object(
+                diagnosis_quick_run, "authorize", return_value=(ctx, self.agent)
+            ),
+            patch.object(diagnosis_quick_run, "remote", side_effect=remote),
+        ):
+            result = diagnosis_trace_history.trace_history(
+                self.space.creator,
+                self.space.uuid,
+                {"agent_uuid": self.agent.uuid, "trace_id": "b" * 32},
+            )
+        self.assertEqual(
+            [row["task_uuid"] for row in result["items"]], [sibling.task_uuid]
+        )
+        self.assertEqual(claims, [["b" * 32]])
+        self.assertEqual(diagnosis_trace_index.pending_receipts().count(), 100)
+
+    def test_backfill_reaches_receipt_101_without_releasing_blocked_page(self):
+        sibling, claims = self.blocked_page()
+        output = StringIO()
+        with patch.object(
+            diagnosis_quick_run,
+            "remote",
+            return_value={sibling.task_uuid: timezone.now().isoformat()},
+        ) as rpc:
+            call_command("backfill_diagnosis_run_schedules", stdout=output)
+        self.assertEqual(claims, [[self.trace_id], ["b" * 32]])
+        rpc.assert_called_once_with(
+            "POST", "runs/task-schedules", json={"task_uuids": [sibling.task_uuid]}
+        )
+        self.assertEqual(diagnosis_trace_index.pending_receipts().count(), 100)
+        self.assertTrue(DiagnosisRunTrace.objects.filter(receipt=sibling).exists())
+        self.assertIn("Checked 1 accepted runs.", output.getvalue())
+        self.assertIn("Skipped busy Agents: 1.", output.getvalue())
+
+    def test_history_rechecks_arrivals_and_keeps_unknown_selections_pending(self):
+        sibling, _ = self.blocked_page()
+        ctx = SimpleNamespace(space=self.space, permissions={DIAGNOSIS_READ})
+
+        def rolling_write(method, path, *, json):
+            self.assertEqual(path, "runs/task-schedules")
+            self.pending_run("legacy-unknown")
+            return {sibling.task_uuid: timezone.now().isoformat()}
+
+        with (
+            patch.object(
+                diagnosis_quick_run, "authorize", return_value=(ctx, self.agent)
+            ),
+            patch.object(diagnosis_quick_run, "remote", side_effect=rolling_write),
+            self.assertRaises(QuickRunError) as error,
+        ):
+            diagnosis_trace_history.trace_history(
+                self.space.creator,
+                self.space.uuid,
+                {"agent_uuid": self.agent.uuid, "trace_id": "b" * 32},
+            )
+        self.assertEqual(error.exception.key, "QUICK_HISTORY_INDEXING")
+        self.assertEqual(diagnosis_trace_index.pending_receipts().count(), 101)
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+    )
+    def test_repair_retries_only_disjoint_receipts_in_same_agent(self):
+        target, sibling, third = self.trace_id, "b" * 32, "c" * 32
+        blocked, ready = self.pending_run(target), self.pending_run(sibling)
+        comparison = self.pending_run(third, before=target)
+        unknown = self.pending_run("d" * 32)
+        claims = []
+
+        def post(url, headers, payload):
+            if url.endswith("/admit"):
+                claims.append(payload["trace_ids"])
+                if target in payload["trace_ids"]:
+                    raise TraceDeletionError("source_busy", 409)
+            if url.endswith("/state"):
+                return {
+                    "phase": "prepared",
+                    "request_id": "delete",
+                    "trace_ids": [target],
+                    "sources": [],
+                }
+            if url.endswith("/resolve"):
+                self.assertEqual(payload.pop("trace_ids"), [sibling, third, "d" * 32])
+                return {
+                    "phase": "open",
+                    "sources": [
+                        {**payload, "trace_id": tid, "source_id": "verified"}
+                        for tid in (sibling, third)
+                    ],
+                }
+            return {"phase": "open"}
+
+        scope = {"space": self.space, "user": self.space.creator, "agent": self.agent}
+        pending = diagnosis_trace_index.pending_receipts(**scope)
+        get_history = diagnosis_trace_index.pending_history_receipts
+        self.assertEqual(list(get_history(sibling, **scope)), [ready])
+        remote = Mock(return_value={ready.task_uuid: timezone.now().isoformat()})
+        with patch("apps.core.services.trace_deletion._post", side_effect=post):
+            result = diagnosis_trace_index.repair_batch(pending, remote, skip_busy=True)
+        self.assertEqual(result, (1, 0))
+        self.assertEqual(claims, [[target, sibling, third, "d" * 32], [sibling]])
+        remote.assert_called_once_with(
+            "POST", "runs/task-schedules", json={"task_uuids": [ready.task_uuid]}
+        )
+        self.assertEqual(set(pending), {blocked, comparison, unknown})
+        self.assertFalse(get_history(sibling, **scope).exists())
+        self.assertTrue(DiagnosisRunTrace.objects.filter(receipt=ready).exists())
+        self.assertFalse(NativeTraceWriter.objects.exists())
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+    )
+    def test_repair_rechecks_frozen_scope_under_receipt_lock(self):
+        receipt = self.pending_run("b" * 32)
+
+        def change_selection(*args, **kwargs):
+            DiagnosisQuickRunRequest.objects.filter(pk=receipt.pk).update(
+                canonical_input={"trace_ids": [self.trace_id]}
+            )
+            return {receipt.task_uuid: timezone.now().isoformat()}
+
+        with (
+            patch(
+                "apps.core.services.trace_deletion._post",
+                return_value={"phase": "open"},
+            ),
+            self.assertRaises(QuickRunError),
+        ):
+            diagnosis_trace_index.repair_batch(
+                diagnosis_trace_index.pending_receipts(), change_selection
+            )
+        self.assertFalse(DiagnosisRunTrace.objects.exists())
+        self.assertFalse(NativeTraceWriter.objects.exists())
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+    )
+    def test_retest_claims_both_selections_before_preflight(self):
+        original = self.pending_run(self.trace_id)
+        ctx = SimpleNamespace(space=self.space)
+        sibling = "b" * 32
+        claims = []
+
+        def post(url, headers, payload):
+            if url.endswith("/admit"):
+                claims.append(payload["trace_ids"])
+                raise TraceDeletionError("source_busy", 409)
+            return {"phase": "open"}
+
+        with (
+            patch.object(
+                diagnosis_quick_run, "authorize", return_value=(ctx, self.agent)
+            ),
+            patch.object(
+                diagnosis_quick_run,
+                "receipt_context",
+                return_value=(ctx, {"trace_ids": [self.trace_id], "can_retest": True}),
+            ),
+            patch("apps.core.services.trace_deletion._post", side_effect=post),
+            patch.object(diagnosis_quick_run, "remote") as remote,
+            self.assertRaises(QuickRunError) as error,
+        ):
+            diagnosis_quick_run.submit(
+                self.space.creator,
+                self.space.uuid,
+                self.agent.uuid,
+                {
+                    "trace_ids": [sibling],
+                    "before_task_uuid": original.task_uuid,
+                    "request_id": str(uuid4()),
+                },
+            )
+        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(claims, [[self.trace_id, sibling]])
+        remote.assert_not_called()
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+    )
+    def test_submission_only_publishes_the_explicit_admitted_selection(self):
+        sibling = "b" * 32
+        plan = {
+            "trace_ids": [sibling],
+            "dataset_spec": {
+                "trace_selection": {"mode": "explicit", "trace_ids": [sibling]},
+            },
+        }
+        calls = []
+
+        def gateway(method, path, *, json):
+            calls.append(path)
+            if path == "quick-runs/preflight":
+                return {"plan": plan, "plan_digest": "frozen"}
+            return {
+                **{key: json[key] for key in ("dataset_uuid", "job_uuid", "task_uuid")},
+                "scheduled_at": timezone.now().isoformat(),
+            }
+
+        def post(url, headers, payload):
+            calls.append(url.rsplit("/", 1)[-1])
+            if calls[-1] == "admit":
+                self.assertEqual(payload["trace_ids"], [sibling])
+            return {"phase": "open"}
+
+        def submit():
+            return diagnosis_quick_run.submit(
+                self.space.creator,
+                self.space.uuid,
+                self.agent.uuid,
+                {
+                    "request_id": str(uuid4()),
+                    "trace_ids": [sibling],
+                    "builtin_keys": ["tool_success"],
+                },
+            )
+
+        with (
+            patch.object(
+                diagnosis_quick_run,
+                "authorize",
+                return_value=(SimpleNamespace(space=self.space), self.agent),
+            ),
+            patch.object(diagnosis_quick_run, "dataset_for", return_value={}),
+            patch.object(diagnosis_quick_run, "remote", side_effect=gateway),
+            patch("apps.core.services.trace_deletion._post", side_effect=post),
+        ):
+            self.assertEqual(submit()["state"], "accepted")
+            self.assertEqual(
+                calls, ["admit", "quick-runs/preflight", "quick-runs", "release"]
+            )
+            calls.clear()
+            plan["dataset_spec"]["trace_selection"]["trace_ids"] = [self.trace_id]
+            with self.assertRaises(QuickRunError) as error:
+                submit()
+            self.assertEqual(error.exception.key, "QUICK_PLAN_CHANGED")
+            self.assertEqual(calls, ["admit", "quick-runs/preflight", "release"])
+        self.assertEqual(DiagnosisQuickRunRequest.objects.count(), 1)
+        self.assertEqual(DiagnosisRunTrace.objects.count(), 1)
 
     def test_administrator_can_grant_and_revoke_on_an_existing_key(self):
         manager = self.space.creator

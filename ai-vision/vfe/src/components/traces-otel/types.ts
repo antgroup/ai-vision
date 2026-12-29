@@ -89,6 +89,9 @@ export interface NativeTraceListItem extends NativeTraceUsageEvidence {
   summaryPartial?: boolean
   summaryReason?: string
   matchedContentTypes?: TraceContentType[]
+  summaryState?: "capacity_limited" | "directory_only"
+  /** Size of normalized source data, not the response or disk usage. */
+  normalizedBytes?: number
   io?: NativeIOItem
   ioPreview?: NativeTraceIOPreview | null
   environment?: string | null
@@ -191,6 +194,16 @@ export interface NativeTraceListResponse {
     ioPreviewComplete?: boolean
     /** One authorized list-match source per topic for each returned Trace. */
     matchedContentSources?: Record<string, NativeTraceContentMatch[]>
+    /** When false, totalItems counts confirmed matches only. */
+    summaryCoverageComplete?: boolean
+    /** Confirmed matches in the window with only bounded directory evidence. */
+    directoryItems?: number
+    /** A background projection can still add matches for this exact query. */
+    summaryRefreshPending?: boolean
+    /** Independent of pending projections. Older providers omit both flags. */
+    summaryCapacityLimited?: boolean
+    contentSearchComplete?: boolean
+    unsearchedContentItems?: number
   }
   facets?: TraceFacets | null
 }

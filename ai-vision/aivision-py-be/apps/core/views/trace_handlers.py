@@ -359,7 +359,7 @@ def _result_data_list(result):
 def _enrichment_trace_id(item):
     # Both enrichment batches read full detail. Retrying a known oversized
     # Trace here would fail an otherwise usable summary page.
-    if not isinstance(item, dict) or item.get("summaryPartial") is True:
+    if not isinstance(item, dict) or item.get("summaryPartial") is True or item.get("summaryState") == "directory_only":
         return None
     for key in ("trace_id", "traceId", "id"):
         value = item.get(key)

@@ -30,30 +30,34 @@ async function setup(source: "signoz" | "langfuse", search: string) {
   }
   const notices: string[] = []
   let agentUuid = "agent"
+  let spaceId = "space"
   let pageMounts = 0
-  let lazyIndex = 0
+  function pageModule(sourceName: "langfuse" | "signoz") {
+    return {
+      default: function TracePageProbe({
+        sourceToggle,
+        spaceId,
+      }: {
+        sourceToggle?: ReactNode
+        spaceId: string
+      }) {
+        React.useEffect(() => {
+          pageMounts++
+        }, [])
+        return createElement(
+          "section",
+          { "data-source": sourceName, "data-space": spaceId },
+          sourceToggle
+        )
+      },
+    }
+  }
   const pass = ({ children }: { children?: ReactNode }) => children
   const h = nativeUiHarness({
-    react: {
-      ...React,
-      lazy: () => {
-        const sourceName = lazyIndex++ === 0 ? "langfuse" : "signoz"
-        return function TracePageProbe({
-          sourceToggle,
-        }: {
-          sourceToggle?: ReactNode
-        }) {
-          React.useEffect(() => {
-            pageMounts++
-          }, [])
-          return createElement(
-            "section",
-            { "data-source": sourceName },
-            sourceToggle
-          )
-        }
-      },
-    },
+    react: React,
+    "lucide-react": { Loader2: () => null },
+    "@/pages/traces-lf/TracePage": pageModule("langfuse"),
+    "@/pages/traces-otel/NativeTracePage": pageModule("signoz"),
     "react-router-dom": router,
     sonner: { toast: { info: (message: string) => notices.push(message) } },
     "@/components/diagnose/OriginalTraceDestination": {
@@ -71,7 +75,7 @@ async function setup(source: "signoz" | "langfuse", search: string) {
       }),
     },
     "@/contexts/SpaceContext": {
-      useSpace: () => ({ currentSpace: { id: "space" } }),
+      useSpace: () => ({ currentSpace: { id: spaceId } }),
     },
     "@/contexts/TimeFilterContext": {
       useTimeFilter: () => ({
@@ -112,21 +116,25 @@ async function setup(source: "signoz" | "langfuse", search: string) {
     "agents/traces/TraceEntry.tsx"
   )
   const root = createRoot(dom.window.document.getElementById("root")!)
-  await act(async () =>
-    root.render(
-      createElement(router.BrowserRouter, null, createElement(TraceEntry))
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement(router.BrowserRouter, null, createElement(TraceEntry))
+      )
     )
-  )
+  await render()
   return {
     notices,
     pageMounts: () => pageMounts,
     changeAgent: async (next: string) => {
       agentUuid = next
-      await act(async () =>
-        root.render(
-          createElement(router.BrowserRouter, null, createElement(TraceEntry))
-        )
-      )
+      await render()
+    },
+    space: () =>
+      dom.window.document.querySelector("section")?.getAttribute("data-space"),
+    changeSpace: async (next: string) => {
+      spaceId = next
+      await render()
     },
     params: () => new URLSearchParams(dom.window.location.search),
     source: () =>
@@ -230,6 +238,18 @@ test("changing instances of the same Agent product remounts page-owned session a
     assert.equal(h.pageMounts(), 1)
     await h.changeAgent("other-instance")
     assert.equal(h.source(), "signoz")
+    assert.equal(h.pageMounts(), 2)
+  } finally {
+    await h.close()
+  }
+})
+
+test("changing Spaces remounts the selected source even with the same Agent identity", async () => {
+  const h = await setup("signoz", "range=3d&view=trace")
+  try {
+    assert.equal(h.space(), "space")
+    await h.changeSpace("other-space")
+    assert.equal(h.space(), "other-space")
     assert.equal(h.pageMounts(), 2)
   } finally {
     await h.close()

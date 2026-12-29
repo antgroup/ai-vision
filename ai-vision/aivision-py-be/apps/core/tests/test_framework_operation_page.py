@@ -255,3 +255,64 @@ class FrameworkOperationPageTests(SimpleTestCase):
         import json
         self.assertEqual([len(json.loads(params['trace_ids'])) for path, params in self.calls
                           if path.endswith('/batch-snapshot')], [100, 50])
+
+    @staticmethod
+    def limited(payload):
+        payload['complete'] = False
+        payload['meta'].update(complete=False, coverage={
+            'reason': 'summary_limit', 'includedTraceCount': 3, 'excludedTraceCount': 1})
+
+    def test_v2_dashboard_partial_stream_preserves_coverage_and_bounded_preview(self):
+        from apps.core.views.v2_query import AgentDashboardQueryView
+        self.page_facts = True
+        self.page_mutation = self.limited
+        with patch('apps.core.trace_query.signoz.performance_capabilities.performance_capabilities',
+                   return_value={'operation_facts': True, 'partial_statistics': True}), \
+                patch('apps.core.query.framework._complete_window', side_effect=AssertionError('unsafe fallback')):
+            result = AgentDashboardQueryView._run_query_payload(
+                payload={'queryKey': self.prepared['query_key'], 'scope': 'space',
+                         'timeRange': {'type': 'absolute', 'from': 1000, 'to': 5000},
+                         'params': {**self.prepared['params'], 'allow_partial': True}},
+                context={**self.context, 'ds_config': {}, 'agent_type': None},
+                agent_product='langfuse', space_id='space', is_encrypted=True)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1]['allow_partial'], 'true')
+        self.assertEqual(result['rows'][0]['content_mode'], 'preview')
+        self.assertIs(result['meta']['complete'], False)
+        self.assertEqual(result['meta']['coverage'], {
+            'reason': 'summary_limit', 'includedTraceCount': 3, 'excludedTraceCount': 1})
+        self.assertIs(result['meta']['encrypted'], True)
+        self.assertIn('query_time_ms', result['meta'])
+
+    def test_partial_stream_requires_opt_in_capability_and_matching_counts(self):
+        self.page_facts = True
+        self.page_mutation = self.limited
+        params = {'agent_uuid': 'agent', 'limit': 3, 'allow_partial': True}
+        with self.assertRaises(TraceQueryServiceError):
+            self.stream(params=params)
+        self.assertNotIn('allow_partial', self.calls[0][1])
+        with patch('apps.core.trace_query.signoz.performance_capabilities.performance_capabilities',
+                   return_value={'operation_facts': True, 'partial_statistics': True}):
+            with self.assertRaises(TraceQueryServiceError):
+                self.stream()
+            self.page_facts = False
+            with self.assertRaises(TraceQueryServiceError):
+                self.stream(params=params)
+            self.page_facts = True
+            def inconsistent(payload):
+                self.limited(payload)
+                payload['meta']['coverage']['includedTraceCount'] = 1
+            self.page_mutation = inconsistent
+            with self.assertRaises(TraceQueryServiceError):
+                self.stream(params=params)
+        self.assertTrue(all(path.endswith('/operation-page') for path, _ in self.calls))
+
+    def test_partial_stream_requires_boolean_explicit_agent_and_event_query(self):
+        from apps.core.query.errors import AgentQueryInvalidPayloadError
+        for options in ({'params': {'agent_uuid': 'agent', 'allow_partial': 'true'}},
+                        {'params': {'allow_partial': True}},
+                        {'query_key': 'framework.events.timeseries',
+                         'params': {'allow_partial': True, 'agent_uuid': 'agent'}}):
+            with self.subTest(options=options), self.assertRaises(AgentQueryInvalidPayloadError):
+                self.stream(**options)
+        self.assertFalse(self.calls)

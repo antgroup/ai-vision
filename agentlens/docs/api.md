@@ -1382,8 +1382,23 @@ requests require the internal service token and the same
 contains a canonical `trace_id` and the verified, non-reusable `source_id` returned
 by SigNoz for the command.
 
-`prepare` admits the deletion and records the affected task metadata. A competing
-writer returns `409 source_busy`. Unverifiable legacy evidence or a mismatched
+`prepare` admits the deletion and records the affected task metadata. For
+scoped admission, AgentLens verifies the matching active SigNoz `/state`
+response, including its `request_id` and all requested `trace_ids`, even IDs
+absent from `sources`. Only explicit selections with verified current and
+comparison sources can run concurrently with a disjoint deletion in the same
+Agent. This works in either admission order. The writer rechecks every source
+incarnation before using it. Overlap returns `409 source_busy`.
+
+Missing scope evidence, legacy activities and deployments without migration
+015 retain Agent-wide exclusion. Unknown Dataset scope or a mismatch between
+the requested Agent and any source owner retains Space-wide exclusion. This
+also applies to the comparison selection. Retests inherit the previous Task's
+execution conditions. Only the new selection and its immediate predecessor
+supply the source references, without carrying an earlier comparison into the
+new plan. Two deletion commands for the same Agent still serialize. An
+invalid command binding returns `409 trace_not_deletable`.
+Unverifiable legacy evidence or a mismatched
 receipt association returns `409 trace_not_deletable`. Before committing the
 source deletion, the platform calls `validate-receipts` to check stored Job and
 Dataset links under the prepared gate. After SigNoz confirms the commit, the

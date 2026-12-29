@@ -1,3 +1,4 @@
+import { readTraceCoverage } from "../../../components/traces-otel/traceCoverage.ts"
 import type { QueryTimeRange } from "@/agents/types"
 import type {
   NativeTraceMetricsResponse,
@@ -56,12 +57,11 @@ export function frameworkWindow(timeRange: QueryTimeRange, now = Date.now()) {
 
 export function frameworkMetricsView(
   metrics: NativeTraceMetricsResponse | null | undefined,
-  unknownModel = "Unknown model"
+  unknownModel = "Unknown model",
+  allowPartial = false
 ) {
   if (!metrics) return null
-  if (metrics.meta?.complete !== true) {
-    throw new Error("Trace metrics require a complete time window")
-  }
+  const traceCoverage = readTraceCoverage(metrics.meta, allowPartial, metrics)
   const models = metrics.groups.map((group) => ({
     name: group.value ?? unknownModel,
     amount: group.usage.total,
@@ -72,6 +72,7 @@ export function frameworkMetricsView(
   ).length
   return {
     summary: metrics,
+    traceCoverage,
     summaryUsage: {
       input: usageCell(metrics.usage, metrics.reportedUsage, "input"),
       output: usageCell(metrics.usage, metrics.reportedUsage, "output"),

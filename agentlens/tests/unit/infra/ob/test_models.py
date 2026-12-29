@@ -23,6 +23,7 @@ def test_create_all_produces_expected_tables():
         "agentlens_space_admission_cancel",
         "agentlens_trace_deletion_scope",
         "agentlens_trace_deletion_activity",
+        "agentlens_trace_deletion_range",
     }
 
 

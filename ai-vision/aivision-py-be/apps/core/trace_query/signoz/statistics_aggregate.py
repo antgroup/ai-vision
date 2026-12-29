@@ -1,5 +1,6 @@
 """Verified SQL aggregates over revision-bound typed canonical contributions.
 
+Only opted-in numeric dashboards may use verified partial coverage.
 Unsupported capabilities keep the complete-window path. A malformed success or
 authorization/transport error is never converted into apparently valid totals.
 """
@@ -12,7 +13,9 @@ from ..native_query import NativeTraceWindow, _decode, costs_requested, without_
 from ..semantics.observations import iso_timestamp
 from ..semantics.usage import FIELDS, _text
 from ..types import BaseTraceQuery, TraceQueryServiceError
+from .performance_capabilities import performance_capabilities
 from .query_control import query_mode
+from .statistics_coverage import decode_window_coverage
 from .read_model import PATH, projection_context
 
 CONTRACT = 'native-trace-metrics-aggregate-v1'
@@ -111,25 +114,29 @@ def _reconcile(rows, total):
 
 
 def decode_aggregate(payload, wire):
-    if not isinstance(payload, dict) or payload.get('supported') is not True or payload.get('complete') is not True:
+    if not isinstance(payload, dict) or payload.get('supported') is not True:
         invalid('incomplete capability success')
     meta = payload.get('meta')
-    if payload.get('contract') != CONTRACT or not isinstance(meta, dict) or meta.get('complete') is not True:
+    if payload.get('contract') != CONTRACT or not isinstance(meta, dict):
         invalid('missing version or completeness')
     if meta.get('representation') != 'statistics-v1':
         invalid('unexpected representation')
     for key in ('space_id', 'user', 'agent_product', 'agent_uuid', 'projection_context', 'bucket', 'group_by'):
-        if (meta.get(key) or '') != (wire.get(key) or ''):
+        value = meta.get(key)
+        if (value is not None and not isinstance(value, str)) or (value or '') != (wire.get(key) or ''):
             invalid('scope or query differs: ' + key)
     for key in ('from', 'to'):
         if type(meta.get(key)) is not int or meta[key] != wire[key]:
             invalid('time window differs: ' + key)
+    window_coverage = decode_window_coverage(payload, wire)
     summary = payload.get('summary')
     if not isinstance(summary, dict):
         invalid('missing Trace summary')
     counts = {key: _count(summary.get(key), key) for key in
               ('traceCount', 'spanCount', 'generationCount', 'toolCount', 'errorCount', 'latencyCount')}
     traces, spans, calls = counts['traceCount'], counts['spanCount'], payload.get('usage')
+    if window_coverage and window_coverage['includedTraceCount'] != traces:
+        invalid('included Trace count differs from summary')
     usage, reported, coverage = decode_usage(calls)
     billable = coverage['billableCalls']
     if (traces > 50000 or traces > spans or counts['errorCount'] > traces or counts['latencyCount'] > traces
@@ -223,6 +230,8 @@ def decode_aggregate(payload, wire):
                         'queryMode': 'statistics_aggregate', 'queryContract': CONTRACT,
                         'projectedTraceCount': traces, 'rawTraceCount': 0,
                         'timeBoundary': 'fromInclusiveToExclusive'})
+    if window_coverage:
+        result['meta'].update(complete=False, coverage=window_coverage)
     return {'metrics': result, 'operations': operations}
 
 
@@ -235,7 +244,8 @@ def _bucket(value, wire, width):
     return start
 
 
-def query_metrics_aggregate(provider, query, *, physical_user=None, operations_only=False, _prices=None):
+def query_metrics_aggregate(provider, query, *, physical_user=None, operations_only=False,
+                            allow_partial=False, _prices=None):
     if query_mode() == 'raw':
         return None
     params = normalized_agent_params(query.query_params)
@@ -267,6 +277,9 @@ def query_metrics_aggregate(provider, query, *, physical_user=None, operations_o
     prices = get_space_model_prices(query.space) if _prices is None else _prices
     wire.update(agent_uuid=query.agent_uuid or '', projection_context=projection_context(prices),
                 bucket=params.get('bucket', 'hour'), group_by=params.get('groupBy', 'model'))
+    if (allow_partial and not include_cost and not operations_only and query.agent_uuid
+            and performance_capabilities(client).get('partial_statistics') is True):
+        wire['allow_partial'] = 'true'
     try:
         payload = client.get(PATH + '/metrics-aggregate', params=wire)
     except TraceQueryServiceError as exc:
@@ -280,10 +293,12 @@ def query_metrics_aggregate(provider, query, *, physical_user=None, operations_o
     decoded = decode_aggregate(payload, wire)
     dimensions = {row['value'] for row in decoded['metrics']['groups']}
     if None in dimensions and '' in dimensions:
-        # These distinct canonical keys share the same stable-sort key. The
-        # existing window retains their observation insertion order, which an
-        # aggregate cannot reconstruct. Keep that complete-window behavior.
-        return None
+        # The complete window preserves first-observation order for these ties.
+        # A partial dashboard has no full window to restore that order. Keep
+        # the distinct buckets and use a deterministic tie-breaker there.
+        if decoded['metrics']['meta']['complete']:
+            return None
+        decoded['metrics']['groups'].sort(key=lambda row: (row['value'] or '', row['value'] is None))
     # statistics-v1 has no pricing sources, subscription equivalents or
     # unknown reasons. Its operations are complete, but its usage cannot serve
     # the expanded canonical costCoverage contract. Keep the compact window

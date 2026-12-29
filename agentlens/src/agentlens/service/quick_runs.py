@@ -49,7 +49,12 @@ from agentlens.service.execution_snapshot import (
     validate_retest_sandbox_policy,
 )
 from agentlens.service.space_admission import lock_space_write
-from agentlens.service.trace_deletion import NativeTraceDeletion, comparison_sources, frozen_sources
+from agentlens.service.trace_deletion import (
+    NativeTraceDeletion,
+    comparison_sources,
+    complete_selection,
+    frozen_sources,
+)
 
 MANAGED_BY = "aivision.quick_diagnosis"
 
@@ -249,7 +254,33 @@ def preflight(session, traces, payload, deletion: NativeTraceDeletion | None = N
         return _preflight(session, traces, payload)
     ids, space = payload["trace_ids"], payload["space_uuid"]
     refs = deletion.sources.resolve(space, ids)
-    with deletion.writers(space, list(refs.values()) if len(refs) == len(ids) else []):
+    verified = list(refs.values())
+    complete = complete_selection(ids, verified)
+    before_uuid = payload.get("before_task_uuid")
+    prior = []
+    previous_ids = None
+    if before_uuid:
+        before = TaskTable(session).get_by_uuid(before_uuid)
+        if before is None:
+            raise NotFound("QUICK_RESOURCE_EXPIRED")
+        snapshot = before.execution_snapshot or {}
+        if snapshot.get("source_data_deleted"):
+            raise Conflict("source_data_deleted")
+        job = snapshot.get("job") or {}
+        if (job.get("space_uuid"), job.get("agent_uuid")) != (space, payload["agent_uuid"]):
+            raise Validation("QUICK_BEFORE_UNSUPPORTED")
+        prior = frozen_sources(snapshot)
+        previous_ids = (snapshot.get("execution_policy") or {}).get("fixed_trace_ids")
+        selection = (snapshot.get("dataset") or {}).get("spec", {}).get("trace_selection") or {}
+        complete &= (
+            selection.get("mode") == "explicit"
+            and selection.get("trace_ids") == previous_ids
+            and complete_selection(previous_ids, prior)
+        )
+        verified += prior
+    with deletion.writers(
+        space, verified if complete else [], expected_agent=payload.get("agent_uuid") or ""
+    ):
         if deletion.sources.resolve(space, ids) != refs:
             raise Conflict("QUICK_PLAN_CHANGED")
         prepared = _preflight(session, traces, payload)
@@ -259,7 +290,10 @@ def preflight(session, traces, payload, deletion: NativeTraceDeletion | None = N
             before = TaskTable(session).get_by_uuid(payload["before_task_uuid"])
             if before is None:
                 raise NotFound("QUICK_RESOURCE_EXPIRED")
-            prior = frozen_sources(before.execution_snapshot)
+            if frozen_sources(before.execution_snapshot) != prior or (
+                complete and plan["comparison"]["before_trace_ids"] != previous_ids
+            ):
+                raise Conflict("QUICK_PLAN_CHANGED")
             plan["native_trace_comparison_sources"] = [asdict(ref) for ref in prior]
             _check_native_plan(plan, deletion)
         return {"plan": plan, "plan_digest": digest(plan)}
@@ -494,12 +528,19 @@ def run_quick(session, traces, payload, deletion: NativeTraceDeletion | None = N
         return _run_quick(session, traces, payload)
     plan = payload["plan"]
     refs = frozen_sources(plan)
-    complete = len(refs) == len(plan["trace_ids"])
+    selection = plan["dataset_spec"].get("trace_selection") or {}
+    complete = (
+        selection.get("mode") == "explicit"
+        and selection.get("trace_ids") == plan["trace_ids"]
+        and complete_selection(plan["trace_ids"], refs)
+    )
     if plan.get("comparison"):
         before = comparison_sources(plan)
-        complete &= len(before) == len(plan["comparison"]["before_trace_ids"])
+        complete &= complete_selection(plan["comparison"]["before_trace_ids"], before)
         refs += before
-    with deletion.writers(plan["space_uuid"], refs if complete else []):
+    with deletion.writers(
+        plan["space_uuid"], refs if complete else [], expected_agent=plan.get("agent_uuid") or ""
+    ):
         _check_native_plan(plan, deletion)
         return _run_quick(session, traces, payload)
 
@@ -650,6 +691,9 @@ def _run_quick(session, traces, payload):
     for key in ("native_trace_sources", "native_trace_comparison_sources"):
         if key in plan:
             snapshot[key] = deepcopy(plan[key])
+        else:
+            # A replayed plan from an older service may contain inherited refs.
+            snapshot.pop(key, None)
     try:
         # No table helper here may commit: all owned resources and durable receipt
         # become visible together. A competing UUID insert is recovered by identity.

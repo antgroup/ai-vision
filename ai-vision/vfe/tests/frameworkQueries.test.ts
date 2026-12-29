@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import test from "node:test"
 import ts from "typescript"
+import * as traceCoverage from "../src/components/traces-otel/traceCoverage.ts"
 import * as metricsModel from "../src/agents/dashboards/framework/frameworkMetrics.ts"
 import {
   resolveDashboardAgent,
@@ -25,6 +26,7 @@ function dashboardTransport(
   const key = Buffer.alloc(32)
   const config = { kid: "fixture-key", keyB64: key.toString("base64url") }
   const dependencies: Record<string, unknown> = {
+    "@/components/traces-otel/traceCoverage": traceCoverage,
     "./queryIdentity.ts": { stableQueryIdentity },
     "@/components/traces-otel/nativeQueryScheduler": {
       scheduleNativeQuery: (operation: () => Promise<unknown>) => operation(),
@@ -90,8 +92,10 @@ function dashboardTransport(
     sourceSystem: "signoz" as const,
   }
   return {
-    execute: (queryKey = input.spec.queryKey) =>
-      executeSectionQuery({ ...input, spec: { queryKey } }),
+    execute: (
+      queryKey = input.spec.queryKey,
+      params?: Record<string, unknown>
+    ) => executeSectionQuery({ ...input, spec: { queryKey, params } }),
     calls,
     input,
     key,
@@ -499,6 +503,14 @@ test("dashboard loads only scoped metrics and recent events without automaticall
       ["framework.overview.event_stream", "framework.events.timeseries"]
     )
     assert.equal(h.sectionQueries()[1].enabled, false)
+    assert.equal(
+      (h.sectionQueries()[0].params as Record<string, unknown>).allow_partial,
+      true
+    )
+    assert.equal(
+      (h.sectionQueries()[1].params as Record<string, unknown>).allow_partial,
+      undefined
+    )
     assert.equal(h.query("frameworkDashboardSessions").enabled, false)
     for (const query of h.sectionQueries()) {
       assert.equal(query.agentProduct, "Eino")
@@ -536,6 +548,7 @@ test("dashboard loads only scoped metrics and recent events without automaticall
     )
   }
   assert.equal(h.requests[0].body.include_cost, "false")
+  assert.equal(h.requests[0].body.allow_partial, "true")
   assert.equal(h.query("frameworkDashboardMetrics").refetchOnWindowFocus, false)
   assert.equal(
     h.query("frameworkDashboardSessions").refetchOnWindowFocus,
@@ -811,4 +824,36 @@ test("dashboard entry passes the selected registry semantics and exact Agent to 
     assert.equal(drawer.props.agentUuid, "exact-agent")
     assert.equal(drawer.props.sessionId, "session-a")
   }
+})
+
+test("operation coverage survives the adapter only for the scoped opt-in", async () => {
+  const coverage = {
+    reason: "summary_limit",
+    includedTraceCount: 24,
+    excludedTraceCount: 1,
+  }
+  const queryKey = "framework.overview.event_stream"
+  const transport = dashboardTransport(
+    false,
+    undefined,
+    undefined,
+    async () => ({
+      queryKey,
+      rows: [{ kind: "tool" }],
+      columns: [],
+      meta: { encrypted: false, query_time_ms: 1, complete: false, coverage },
+    })
+  )
+  await assert.rejects(transport.execute(), /complete/)
+  await assert.rejects(
+    transport.execute(queryKey, { allow_partial: true }),
+    /complete/
+  )
+  const page = await transport.execute(queryKey, {
+    allow_partial: true,
+    agent_uuid: "app",
+  })
+  assert.deepEqual(page.traceCoverage, coverage)
+  assert.equal(page.retainsAggregate, false)
+  assert.deepEqual(page.rows, [{ kind: "tool" }])
 })

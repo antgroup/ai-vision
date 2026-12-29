@@ -523,6 +523,7 @@ def test_anonymous_snapshot_withdraws_by_exact_source_without_bad_case(gate, sou
         )
         deletion = object.__new__(NativeTraceDeletion)
         deletion.native_table, deletion.gate, deletion.sources = store.table, gate, Mock()
+        deletion.sources.verify_command.return_value = None
         deletion.prepare_copies("cmd", [source], reader, FlatColumnDialect())
         deletion.withdraw_copies("cmd", [source])
 
@@ -620,6 +621,7 @@ def test_prepare_rejects_unbound_legacy_stats_examples(gate, source, nested):
     ]
     deletion = object.__new__(NativeTraceDeletion)
     deletion.native_table, deletion.gate, deletion.sources = "signoz_traces", gate, Mock()
+    deletion.sources.verify_command.return_value = None
     with pytest.raises(Conflict, match="trace_not_deletable"):
         deletion.prepare_copies("cmd", [source], evidence, SignozObDialect(org_id=source.org_id))
 
@@ -743,6 +745,7 @@ def test_withdrawal_prevents_retired_stats_fallback(gate, source, owner_id, olde
     deletion = object.__new__(NativeTraceDeletion)
     deletion.native_table, deletion.gate = "signoz_traces", gate
     deletion.sources = Mock()
+    deletion.sources.verify_command.return_value = None
 
     def read(task_uuid=None):
         with gate.sessions() as session:

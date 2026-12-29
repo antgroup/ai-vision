@@ -43,6 +43,7 @@ class PreparedListTests(SimpleTestCase):
                 self.assertRaises(TraceQueryServiceError) as error):
             self.provider.query_traces(self.query)
         self.assertEqual(error.exception.code, 3039)
+        self.assertEqual(error.exception.details['progress'], {'percent': 0})
         request = self.client.post.call_args.kwargs['payload']
         self.assertEqual(request['agent_product'], 'stored-product')
         self.assertNotIn('page', request['query_spec'])
@@ -305,6 +306,51 @@ class PreparedListTests(SimpleTestCase):
         self.assertEqual(result['meta']['totalItems'], 1)
         self.assertEqual(set(result['data'][0]), {'trace_id', 'usage', 'ioPreview'})
         self.assertEqual(result['data'][0]['usage']['total'], 12)
+        self.assertTrue(self.client.post.call_args.args[0].endswith('/list-prepare'))
+
+    def test_prepared_directory_row_stays_in_page_without_hydration(self):
+        from apps.core.views.trace_handlers import enrich_list_with_io, enrich_list_with_usage
+        query = TraceListQuery(self.space, None, {**self.query.query_params,
+            'fields': ['trace_id', 'start_time_unix_nano', 'span_count', 'usage'],
+            'allow_directory_rows': True, 'allow_partial_summaries': True})
+        def mixed(payload):
+            payload['meta'].update(summaryCoverageComplete=False, directoryItems=1,
+                                   totalItems=2, windowTotalItems=2)
+            payload['data'].insert(0, {
+                'trace_id': 'trace-0002', 'summaryState': 'directory_only', 'sourceRevision': 8,
+                'resource.attributes.aivision.agent.id': 'agent-a', 'resource.attributes.aivision.space.id': 'space',
+                'start_time_unix_nano': '1790989323000000000', 'span_count': 440, 'normalizedBytes': 141000000})
+        self.ready_storage(mixed)
+        result = self.provider.query_traces(query)
+        self.assertTrue(self.client.post.call_args.args[0].endswith('/list-prepare?allow_directory_rows=true'))
+        self.assertNotIn('allow_directory_rows', self.client.post.call_args.kwargs['payload']['query_spec'])
+        self.assertFalse(result['meta']['ioPreviewComplete'])
+        self.assertEqual(result['meta']['directoryItems'], 1)
+        self.assertEqual(result['data'][1]['usage']['total'], 12)
+        with patch('apps.core.views.trace_handlers.query_trace_io_batch') as io, \
+                patch('apps.core.views.trace_handlers.query_trace_usage_batch') as usage:
+            enrich_list_with_io(result, self.space, None, {}, 'signoz')
+            enrich_list_with_usage(result, self.space, None, {}, 'signoz')
+            for request in (io, usage):
+                self.assertEqual(request.call_args.args[2], ['trace-0001'])
+        self.assertEqual(result['data'][0], {'trace_id': 'trace-0002', 'summaryState': 'directory_only',
+            'start_time_unix_nano': '1790989323000000000', 'span_count': 440, 'normalizedBytes': 141000000})
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.query_traces(TraceListQuery(self.space, None,
+                {**query.query_params, 'allow_directory_rows': False}))
+        self.assertEqual(error.exception.code, 3035)
+
+    def test_prepared_directory_count_applies_to_the_window_not_each_page(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'page': 2, 'limit': 1,
+            'fields': ['trace_id', 'start_time_unix_nano', 'span_count', 'usage'],
+            'allow_directory_rows': True, 'allow_partial_summaries': True})
+        self.ready_storage(lambda result: result['meta'].update(
+            summaryCoverageComplete=False, directoryItems=1, totalItems=2, totalPages=2, windowTotalItems=2))
+        result = self.provider.query_traces(query)
+        self.assertEqual(result['meta']['directoryItems'], 1)
+        self.assertEqual(result['meta']['page'], 2)
+        self.assertTrue(result['meta']['ioPreviewComplete'])
+        self.assertEqual(result['data'][0]['trace_id'], 'trace-0001')
 
     def test_prepared_facets_preserve_complete_canonical_contract(self):
         self.ready_storage()
@@ -327,6 +373,176 @@ class PreparedListTests(SimpleTestCase):
         result = self.provider.query_traces(query)
         self.assertEqual(result['meta']['totalItems'], 1)
         self.assertEqual(result['data'][0]['trace_id'], 'trace-0001')
+
+    def test_exact_trace_manifest_keeps_matches_without_advertising_window_counts(self):
+        for aliases in ({'trace_id': 'trace-0001'}, {'traceId': 'trace-0001'},
+                        {'trace_id': 'trace-0001', 'traceId': 'trace-0001'}):
+            with self.subTest(aliases=aliases):
+                query = TraceListQuery(self.space, None, {**self.query.query_params, **aliases,
+                                       'searchType': 'input', 'keyword': 'needle'})
+                self.ready_storage(lambda p: p['meta'].update(windowTraceId='trace-0001', windowTotalItems=1))
+                page = self.provider.query_traces(query)
+                self.assertEqual([row['trace_id'] for row in page['data']], ['trace-0001'])
+                self.assertTrue(self.client.post.call_args.args[0].endswith('/list-prepare?target_window=v1'))
+                facets = self.provider.list_facets(query)
+                self.assertEqual(facets['data'], page['facets'])
+                for result in (page, facets):
+                    self.assertEqual(result['meta']['totalItems'], 1)
+                    self.assertNotIn('windowTotalItems', result['meta'])
+                    self.assertNotIn('windowTraceId', result['meta'])
+        # A previous store prepares all candidates, even for an exact ID.
+        self.ready_storage()
+        self.assertEqual(self.provider.query_traces(query)['meta']['windowTotalItems'], 40)
+        self.assertEqual(self.provider.list_facets(query)['meta']['totalItems'], 40)
+
+    def test_exact_filter_preparation_preserves_the_original_predicate(self):
+        for filters, op in (([{'field': 'trace_id', 'op': '=', 'value': 'trace-0001'}], '='),
+                            ({'field': 'trace_id', 'operator': 'eq', 'value': 'trace-0001'}, '='),
+                            ({'trace_id': 'trace-0001'}, '='),
+                            ([{'field': 'trace_id', 'op': 'IN', 'value': ['trace-0001']}], 'in')):
+            with self.subTest(filters=filters):
+                self.ready_storage(lambda p: p['meta'].update(windowTraceId='trace-0001', windowTotalItems=1))
+                query = TraceListQuery(self.space, None, {**self.query.query_params, 'filters': filters,
+                                       'searchType': 'input', 'keyword': 'needle'})
+                page = self.provider.query_traces(query)
+                spec = self.client.post.call_args.kwargs['payload']['query_spec']
+                self.assertEqual(spec['trace_id'], 'trace-0001')
+                self.assertEqual(spec['filters'], [{'field': 'trace_id', 'op': op,
+                    'value': 'trace-0001' if op == '=' else ['trace-0001']}])
+                self.assertNotIn('windowTotalItems', page['meta'])
+
+    def test_no_single_target_for_ambiguous_invalid_or_broad_filters(self):
+        def predicate(op, value):
+            return {'field': 'trace_id', 'op': op, 'value': value}
+        for filters in ([predicate('LIKE', 'trace%')], [predicate('=', 123)], [predicate('in', [''])],
+                        [predicate('in', ['trace-0001', 'trace-0002'])],
+                        [predicate('=', 'trace-0001'), predicate('=', 'other')],
+                        [predicate('=', 'trace-0001'), predicate('!=', 'trace-0001')]):
+            with self.subTest(filters=filters):
+                normalized = list_preparation._normalized_params({**self.query.query_params, 'filters': filters})
+                self.assertNotIn('trace_id', normalized)
+
+    def test_id_set_receipt_checks_exact_filter_order_cardinality_and_rows(self):
+        def query(ids, **params):
+            return TraceListQuery(self.space, None, {**self.query.query_params, 'searchType': 'input',
+                'keyword': 'needle', 'filters': [{'field': 'trace_id', 'op': 'IN', 'value': ids}], **params})
+        ids = ['trace-0001', 'trace-0002']
+        self.ready_storage(lambda p: p['meta'].update(windowTraceIds=ids, windowTotalItems=2))
+        for result in (self.provider.query_traces(query(ids)), self.provider.list_facets(query(ids))):
+            self.assertTrue(self.client.post.call_args.args[0].endswith('/list-prepare?target_window=v1'))
+            self.assertEqual(result['meta']['totalItems'], 1)
+            self.assertNotIn('windowTraceIds', result['meta'])
+            self.assertNotIn('windowTotalItems', result['meta'])
+        for requested, marker, count, params, extra in (
+                (ids, ids[::-1], 2, {}, {}), (ids, ids, 3, {}, {}), (ids, ids, 1, {'traceId': ids[0]}, {}),
+                (ids, ids, 1, {}, {'windowTraceId': ids[0]}), (ids, None, 2, {}, {}),
+                (ids, ids[0], 1, {}, {}), (ids, ['other', ids[0]], 1, {}, {})):
+            with self.subTest(marker=marker, count=count, params=params, extra=extra):
+                self.ready_storage(lambda p: p['meta'].update(windowTraceIds=marker, windowTotalItems=count, **extra))
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.query_traces(query(requested, **params))
+                self.assertEqual(error.exception.code, 3035)
+        for invalid in (['other', 'another'], [ids[0], ids[0]], [ids[0]], [ids[0], ''], [ids[0], 1],
+                        [ids[0]] + [str(n) for n in range(200)]):
+            self.ready_storage(lambda p: p['meta'].update(windowTraceIds=invalid, windowTotalItems=1))
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(query(invalid))
+            self.assertEqual(error.exception.code, 3035)
+
+    def test_exact_trace_facet_count_excludes_a_nonmatching_candidate(self):
+        def no_match(page):
+            page['meta'].update(windowTraceId='trace-0001', windowTotalItems=1, totalItems=0, totalPages=0)
+            page['data'] = []
+            page['facets'] = {key: [] for key in page['facets']}
+        self.ready_storage(no_match)
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'trace_id': 'trace-0001',
+                               'searchType': 'input', 'keyword': 'missing'})
+        facets = self.provider.list_facets(query)
+        self.assertEqual(facets['meta']['totalItems'], 0)
+        self.assertFalse(any(facets['data'].values()))
+        self.assertNotIn('windowTotalItems', facets['meta'])
+
+    def test_exact_trace_receipt_requires_matching_scope_count_and_rows(self):
+        exact = {'trace_id': 'trace-0001'}
+        for params, marker, count in (
+                ({}, 'trace-0001', 1), ({'keyword': 'trace-0001', 'searchType': 'traceId'}, 'trace-0001', 1),
+                ({**exact, 'traceId': 'other'}, 'trace-0001', 1), (exact, 'TRACE-0001', 1),
+                (exact, '', 1), (exact, None, 1), (exact, 1, 1), (exact, 'trace-0001', 2),
+                ({'trace_id': 'other'}, 'other', 1)):
+            with self.subTest(params=params, marker=marker, count=count):
+                self.ready_storage(lambda p: p['meta'].update(windowTraceId=marker, windowTotalItems=count))
+                query = TraceListQuery(self.space, None, {**self.query.query_params, **params})
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.query_traces(query)
+                self.assertEqual(error.exception.code, 3035)
+
+    def test_partial_literal_requires_consistent_snapshot_counts(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params,
+            'searchType': 'input', 'keyword': 'needle', 'allow_partial_content': True})
+        for count, complete in ((0, True), (1, False)):
+            self.ready_storage(lambda p: p['meta'].update(
+                contentSearchComplete=complete, unsearchedContentItems=count))
+            page = self.provider.query_traces(query)
+            self.assertEqual(page['meta']['unsearchedContentItems'], count)
+            self.assertIs(page['meta']['contentSearchComplete'], complete)
+        for count, complete in ((1, True), (40, False), (False, True), (-1, False), (None, None)):
+            self.ready_storage(lambda p: p['meta'].update(
+                contentSearchComplete=complete, unsearchedContentItems=count))
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(query)
+            self.assertEqual(error.exception.code, 3035)
+        with self.assertRaises(TraceQueryServiceError):
+            self.provider.query_traces(self.query)
+
+    def test_partial_search_is_explicit_and_limited_to_ordinary_literals(self):
+        for extra in ({}, {'keyword': 'needle', 'searchType': 'name'},
+                      {'input_keyword': 'needle', 'purpose': 'diagnosis_input'},
+                      {'input_keyword': 'needle', 'fields': ['inputEvidence']},
+                      {'input_keyword': 'needle', 'allow_partial_content': 'true'}):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.query_traces(TraceListQuery(self.space, None, {
+                    **self.query.query_params, 'allow_partial_content': True, **extra}))
+            self.assertEqual(error.exception.code, 3027)
+        self.client.get.assert_not_called()
+        self.client.post.assert_not_called()
+
+    def test_summary_exclusions_require_explicit_ordinary_list_and_valid_proof(self):
+        for option in ('true', 1, None):
+            with self.assertRaises(TraceQueryServiceError):
+                self.provider.query_traces(TraceListQuery(self.space, None, {
+                    **self.query.query_params, 'allow_partial_summaries': option}))
+        self.ready_storage(lambda p: p['meta'].update(summaryCoverageComplete=False))
+        with self.assertRaises(TraceQueryServiceError):
+            self.provider.query_traces(self.query)
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'allow_partial_summaries': True})
+        result = self.provider.query_traces(query)
+        self.assertIs(result['meta']['summaryCoverageComplete'], False)
+        self.assertEqual(result['meta']['totalItems'], 1)
+
+    def test_pending_is_a_page_option_only_and_never_part_of_preparation_identity(self):
+        for extra in ({}, {'keyword': 'strict', 'searchType': 'input'}):
+            self.ready_storage()
+            bodies = []
+            for pending in (True, False):
+                params = {**self.query.query_params, 'allow_partial_summaries': True, **extra}
+                if pending:
+                    params['allow_pending_summaries'] = True
+                self.provider.query_traces(TraceListQuery(self.space, None, params))
+                bodies.append(self.client.post.call_args.kwargs['payload'])
+            self.assertEqual(bodies[0], bodies[1])
+            self.assertNotIn('allow_pending_summaries', bodies[0]['query_spec'])
+        self.ready_storage(lambda p: p['meta'].update(summaryCoverageComplete=False,
+                           summaryRefreshPending=True, summaryCapacityLimited=False))
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.query_traces(TraceListQuery(self.space, None, {**self.query.query_params,
+                'allow_partial_summaries': True, 'allow_pending_summaries': True}))
+        self.assertEqual(error.exception.code, 3035)
+
+    def test_limited_row_survives_field_selection_without_private_evidence(self):
+        self.ready_storage(lambda p: p['data'][0].update(summaryState='capacity_limited'))
+        row = self.provider.query_traces(self.query)['data'][0]
+        self.assertEqual(row['summaryState'], 'capacity_limited')
+        self.assertEqual(set(row), {'trace_id', 'summaryState', 'usage', 'ioPreview'})
 
     def test_malformed_or_cross_scope_prepared_success_is_never_complete(self):
         mutations = [lambda p: p['meta'].update(complete=False), lambda p: p['meta'].update(windowTotalItems=0),
@@ -839,6 +1055,235 @@ class PreparedWorkerTests(SimpleTestCase):
         self.assertEqual(result['conflicts'], 1)
         client.post.assert_not_called()
 
+    def mixed_sources(self, position, *, mutate=None, initial_reason='source_snapshot_payload_limit'):
+        client = self.storage_client()
+        client._projection_batch_sources = True
+        job = client.get.side_effect('/list-work', params={})['job']
+        ids = ['healthy-a', 'healthy-b']
+        ids.insert(position, 'giant')
+        job['candidates'] = [{'trace_id': key, 'source_revision': 3} for key in ids]
+        def source(key):
+            snapshot = deepcopy(self.snapshot)
+            snapshot['trace_id'] = key
+            span = snapshot['spans'][0]
+            span['trace_id'] = key
+            span['attributes']['gen_ai.input.messages'] = 'needle'
+            if key == 'giant':
+                snapshot['contract'] = 'native-trace-source-metadata-v2'
+                span['attributes'].pop('gen_ai.input.messages')
+                if mutate:
+                    mutate(snapshot)
+            return snapshot
+        def get(path, *, params):
+            if path.endswith('/list-work'):
+                return {'supported': True, 'contract': list_preparation.CONTRACT, 'job': job}
+            if path.endswith('/batch-snapshot'):
+                return {'supported': True, 'contract': 'native-trace-source-batch-v1',
+                        'data': [source(key) if key != 'giant' else {'trace_id': key, 'supported': False,
+                                  'reason': initial_reason} for key in ids]}
+            self.assertEqual(params['trace_id'], 'giant')
+            if path.endswith('/source-page'):
+                return {'supported': False, 'reason': 'source_trace_payload_limit'}
+            self.assertTrue(path.endswith('/snapshot'))
+            self.assertEqual(params['metadata_only'], 'true')
+            return source('giant')
+        client.get.side_effect = get
+        counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        client.post.assert_called_once()
+        return counts, client.post.call_args.kwargs['payload']
+
+    def test_known_limit_skips_only_the_unavailable_candidate_in_a_mixed_lease(self):
+        self.job.update(summary_limit_version='v1', summary_isolation=True)
+        self.job['query_spec'].update(allow_partial_summaries=True, allow_partial_content=True)
+        client = self.storage_client()
+        job = client.get.side_effect('/list-work', params={})['job']
+        job['candidates'].insert(0, {'trace_id': 'giant', 'source_revision': 8, 'summary_unavailable': True})
+        counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(counts['published'], 2)
+        self.assertEqual(client.get.call_count, 2)
+        self.assertEqual(client.get.call_args.kwargs['params']['trace_id'], self.detail['traceId'])
+        client.post.assert_called_once()
+        excluded, present = client.post.call_args.kwargs['payload']['rows']
+        self.assertEqual(excluded, {'trace_id': 'giant', 'source_revision': 8, 'eligible': False,
+                                     'matches': False, 'row': {'_summaryUnavailable': True}})
+        self.assertTrue(present['eligible'])
+
+    def test_known_limit_requires_negotiation_and_both_search_opt_ins(self):
+        self.job.update(summary_limit_version='v1', summary_isolation=True)
+        self.job['query_spec'].update(allow_partial_summaries=True, allow_partial_content=True)
+        for key, value in (('summary_limit_version', 'v2'), ('summary_isolation', False),
+                           ('allow_partial_summaries', False), ('allow_partial_content', False),
+                           ('summary_unavailable', 1)):
+            with self.subTest(key=key):
+                client = self.storage_client()
+                job = client.get.side_effect('/list-work', params={})['job']
+                job['query_spec'] = deepcopy(self.job['query_spec'])
+                job['candidates'][0]['summary_unavailable'] = True
+                target = job if key in job else job['query_spec'] if key in job['query_spec'] else job['candidates'][0]
+                target[key] = value
+                counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+                self.assertEqual(counts['published'], 1)
+                self.assertTrue(client.get.call_args.args[0].endswith('/snapshot'))
+                self.assertTrue(client.post.call_args.kwargs['payload']['rows'][0]['eligible'])
+
+    def test_new_limit_uses_fenced_compact_read_and_publishes_only_the_sentinel(self):
+        self.job.update(summary_limit_version='v1', summary_isolation=True,
+                        query_spec={'fields': ['trace_id'], 'allow_partial_summaries': True})
+        client = self.storage_client()
+        work = client.get.side_effect('/list-work', params={})
+        client.get.side_effect = [work, {'supported': False, 'reason': 'source_empty_or_too_large'}]
+        client.post.side_effect = [{'supported': False, 'reason': 'source_metadata_payload_limit'},
+                                   {'supported': True, 'published': True}]
+        counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(counts['published'], 1)
+        compact, published = client.post.call_args_list
+        self.assertTrue(compact.args[0].endswith('/snapshot'))
+        self.assertIs(compact.kwargs['payload']['metadata_only'], True)
+        self.assertEqual(published.kwargs['payload']['rows'][0]['row'], {'_summaryUnavailable': True})
+
+    def test_compact_overflow_without_scope_proof_never_exposes_identity_or_counts(self):
+        self.job['summary_isolation'] = True
+        self.job['query_spec'].update(allow_partial_summaries=True)
+        def refuse(item):
+            item.update(supported=False, reason='source_metadata_payload_limit')
+        counts, payload = self.mixed_sources(1, mutate=refuse)
+        self.assertEqual(counts['failed'], 1)  # A strict literal still needs every source.
+        self.job['query_spec'].update(allow_partial_content=True)
+        for position in range(3):
+            counts, payload = self.mixed_sources(position, mutate=refuse)
+            self.assertEqual(counts['published'], 3)
+            excluded = payload['rows'].pop(position)
+            self.assertEqual(excluded, {'trace_id': 'giant', 'source_revision': 3,
+                'eligible': False, 'matches': False, 'row': {'_summaryUnavailable': True}})
+            self.assertEqual([r['trace_id'] for r in payload['rows'] if r['matches']], ['healthy-a', 'healthy-b'])
+        counts, payload = self.mixed_sources(1, mutate=lambda item: item.update(scope_valid=False))
+        self.assertEqual(counts['failed'], 1)
+        self.assertEqual(payload['rows'], [])
+
+    def test_ambiguous_span_count_is_rechecked_before_isolating_a_source(self):
+        self.job.update(summary_isolation=True, query_spec={'fields': ['trace_id'], 'allow_partial_summaries': True})
+        for compact_reason in ('source_empty_or_too_large', 'source_metadata_payload_limit'):
+            counts, payload = self.mixed_sources(1, initial_reason='source_empty_or_too_large',
+                mutate=lambda item: item.update(supported=False, reason=compact_reason))
+            if compact_reason == 'source_empty_or_too_large':
+                self.assertEqual(counts['failed'], 1)
+                self.assertEqual(payload['rows'], [])
+            else:
+                self.assertEqual(counts['published'], 3)
+                self.assertEqual(payload['rows'][1]['row'], {'_summaryUnavailable': True})
+                self.assertEqual([r['trace_id'] for r in payload['rows'] if r['matches']], ['healthy-a', 'healthy-b'])
+
+    def test_larger_work_leases_require_capability_and_stay_bounded(self):
+        client = Mock()
+        client.get.return_value = {'supported': True, 'contract': list_preparation.CONTRACT, 'job': None}
+        for maximum, expected in ((None, 25), (100, 25), (100, 100)):
+            client.get.return_value['max_items'] = maximum
+            list_preparation.process_prepared_list_batch(client, space_id='space', prices=[], limit=100)
+            self.assertEqual(client.get.call_args.kwargs['params']['limit'], expected)
+        with self.assertRaises(ValueError):
+            list_preparation.process_prepared_list_batch(client, space_id='space', prices=[], limit=101)
+
+    def test_giant_first_middle_last_never_aborts_healthy_siblings(self):
+        for position in range(3):
+            for search in (False, True):
+                self.job['query_spec'] = {'fields': ['trace_id']}
+                if search:
+                    self.job['query_spec'].update(keyword='needle', searchType='input', allow_partial_content=True)
+                counts, payload = self.mixed_sources(position)
+                self.assertEqual(counts, dict(claimed=3, published=3, failed=0, conflicts=0))
+                rows = payload['rows']
+                giant = rows.pop(position)
+                self.assertEqual([r['trace_id'] for r in rows if r['matches']], ['healthy-a', 'healthy-b'])
+                self.assertEqual(giant['trace_id'], 'giant')
+                self.assertTrue(giant['eligible'])
+                self.assertEqual(giant['matches'], not search)
+                self.assertEqual(giant['row']['summaryState'], 'capacity_limited')
+                self.assertEqual(giant['row'].get('_contentUnsearched', False), search)
+                self.assertIsNone(giant['row']['ioPreview']['input'])
+                if search:
+                    self.assertFalse(giant['facets'])
+
+    def test_metadata_filter_precedes_partial_count_and_exact_content_never_degrades(self):
+        counts, payload = self.mixed_sources(0)
+        self.assertEqual(counts['failed'], 1)
+        self.assertEqual(payload['failure']['reason'], 'source_trace_payload_limit')
+        self.job['query_spec'].update(env='different', allow_partial_content=True)
+        counts, payload = self.mixed_sources(1)
+        self.assertEqual(counts['published'], 3)
+        self.assertFalse(any(row['matches'] or row['row'].get('_contentUnsearched') for row in payload['rows']))
+
+    def test_metadata_outside_publisher_bounds_is_attributed_before_atomic_publish(self):
+        self.job['query_spec'] = {'fields': ['trace_id']}
+        for tags, reason in ((['界' * 342], 'summary_facet_capacity'),
+                             (['标' * 44 + str(i) for i in range(275)], 'summary_row_capacity')):
+            def oversized(snapshot):
+                snapshot['spans'][0]['attributes']['langfuse.trace.tags'] = tags
+            counts, payload = self.mixed_sources(1, mutate=oversized)
+            self.assertEqual(counts['failed'], 1)
+            self.assertEqual(payload['failure']['trace_id'], 'giant')
+            self.assertEqual(payload['failure']['reason'], reason)
+
+    def test_single_row_facet_saturation_does_not_fail_the_opted_in_page(self):
+        self.job.update(summary_isolation=True, query_spec={'fields': ['trace_id'], 'allow_partial_summaries': True})
+        for n in (499, 500):
+            def many_tags(snapshot):
+                snapshot['spans'][0]['attributes']['langfuse.trace.tags'] = [''] + [f't{i}' for i in range(n)]
+            counts, payload = self.mixed_sources(1, mutate=many_tags)
+            self.assertEqual(counts['published'], 3)
+            self.assertIs(payload['rows'][1]['matches'], n == 499)
+            if n == 499:
+                self.assertEqual(len(payload['rows'][1]['facets']['tags']), 499)
+                self.assertNotIn('', payload['rows'][1]['facets']['tags'])
+            if n == 500:
+                self.assertEqual(payload['rows'][1]['row'], {'_summaryUnavailable': True})
+                self.assertEqual([r['trace_id'] for r in payload['rows'] if r['matches']], ['healthy-a', 'healthy-b'])
+
+    def test_wrong_compact_identity_or_scope_never_publishes_success(self):
+        self.job['query_spec'] = {'fields': ['trace_id']}
+        for changes in ({'trace_id': 'other'}, {'scope_valid': False}, {'complete': False},
+                        {'source_agent_product': 'other'}, {'contract': 'native-trace-source-metadata-v1'}):
+            counts, payload = self.mixed_sources(0, mutate=lambda s: s.update(changes))
+            self.assertEqual(counts['failed'], 1)
+            self.assertEqual(payload['rows'], [])
+            self.assertEqual(payload['failure']['trace_id'], 'giant')
+
+    def test_unattributed_batch_error_does_not_fail_last_healthy_source(self):
+        client = self.storage_client()
+        client._projection_batch_sources = True
+        job = client.get.side_effect('/list-work', params={})['job']
+        job['candidates'].append({'trace_id': 'unrelated', 'source_revision': 3})
+        client.get.side_effect = [{'supported': True, 'contract': list_preparation.CONTRACT, 'job': job},
+                                  {'supported': True, 'contract': 'wrong', 'data': []}]
+        with self.assertRaises(TraceQueryServiceError):
+            list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        client.post.assert_not_called()
+
+    def test_exact_session_members_never_use_compact_sources(self):
+        from apps.core.trace_query.signoz.selected_sources import read_selected_sources
+        client, provider = Mock(), Mock()
+        client._projection_batch_sources = False
+        client.get.side_effect = [{'supported': False, 'reason': reason} for reason in
+                                  ('source_snapshot_payload_limit', 'source_trace_payload_limit')]
+        provider._context.return_value = (client, {})
+        window = SimpleNamespace(rows=[{'trace_id': 'giant', 'sourceRevision': 3}], maintenance_generation=7)
+        query = TraceListQuery(SimpleNamespace(uuid='space'), None, {})
+        self.assertIsNone(read_selected_sources(provider, query, window, ['giant']))
+        self.assertEqual([c.args[0].split('/')[-1] for c in client.get.call_args_list], ['snapshot', 'source-page'])
+
+    def test_projection_proves_literal_reuse_or_explicitly_omits_content(self):
+        from apps.core.trace_query.signoz.read_model_projection import build_projection
+        self.detail['spans'][0]['attributes']['gen_ai.input.messages'] = 'needle'
+        for limited in (False, True):
+            snapshot = deepcopy(self.snapshot)
+            if limited:
+                snapshot['contract'] = 'native-trace-source-metadata-v2'
+            projection = build_projection(snapshot, space_id='space', prices=[])
+            self.assertIs(projection['row']['_contentComplete'], not limited)
+            self.assertEqual(projection['input_text'], '' if limited else 'needle')
+            if limited:
+                self.assertIsNone(projection['preview']['input'])
+                self.assertTrue(projection['preview']['inputTruncated'])
+
     def test_worker_publishes_exact_match_without_retaining_source_in_payload(self):
         self.detail['spans'][0]['attributes']['gen_ai.input.messages'] = 'needle'
         client = self.storage_client()
@@ -1271,7 +1716,59 @@ class PreparedWorkerTests(SimpleTestCase):
         self.assertEqual(result['failed'], 1)
         self.assertFalse(any(call.args[0].endswith('/list-metadata') for call in client.get.call_args_list))
 
-    def test_legacy_source_capacity_persists_terminal_reason_without_partial_rows(self):
+    def test_single_source_memory_refusal_recovers_under_fresh_bounded_admission(self):
+        from apps.core.trace_query.memory_budget import consume_bytes
+        self.job.update(summary_limit_version='v1', summary_isolation=True,
+                        query_spec={'fields': ['trace_id'], 'allow_partial_summaries': True})
+        client = self.storage_client()
+        original = client.get.side_effect
+        def read(path, *, params):
+            if path.endswith('/list-work'):
+                return original(path, params=params)
+            if params.get('metadata_only') == 'true':
+                consume_bytes(4096)
+                return {**self.snapshot, 'contract': 'native-trace-source-metadata-v2'}
+            consume_bytes(193 * 1024 * 1024)
+            self.fail('full source should exceed the worker budget')
+        client.get.side_effect = read
+        with override_settings(AIVISION_TRACE_PROJECTION_MAX_BYTES=192 * 1024 * 1024):
+            result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['published'], 1)
+        self.assertEqual(client.get.call_count, 3)
+        item = client.post.call_args.kwargs['payload']['rows'][0]
+        self.assertTrue(item['matches'])
+        self.assertEqual(item['row']['summaryState'], 'capacity_limited')
+
+    @override_settings(AIVISION_TRACE_PROJECTION_MAX_BYTES=1024)
+    def test_compact_read_after_partial_source_consumption_gets_one_fresh_budget(self):
+        from apps.core.trace_query.memory_budget import consume_bytes
+        self.job.update(summary_limit_version='v1', summary_isolation=True,
+                        query_spec={'fields': ['trace_id'], 'allow_partial_summaries': True})
+        for compact_size, expected in ((100, True), (1025, False)):
+            with self.subTest(compact_size=compact_size):
+                client = self.storage_client()
+                work = client.get.side_effect('/list-work', params={})
+                def read(path, *, params):
+                    if path.endswith('/list-work'):
+                        return work
+                    if params.get('metadata_only') == 'true':
+                        consume_bytes(compact_size)
+                        return {**self.snapshot, 'contract': 'native-trace-source-metadata-v2'}
+                    consume_bytes(1000)
+                    return {'supported': False, 'reason': 'source_memory_budget'}
+                client.get.side_effect = read
+                result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+                self.assertEqual(result['published'], 1)
+                self.assertEqual(client.get.call_count, 4)
+                client.post.assert_called_once()
+                self.assertTrue(client.post.call_args.args[0].endswith('/list-publish'))
+                item = client.post.call_args.kwargs['payload']['rows'][0]
+                self.assertIs(item['eligible'], expected)
+                self.assertIs(item['matches'], expected)
+                if not expected:
+                    self.assertEqual(item['row'], {'_summaryUnavailable': True})
+
+    def test_source_capacity_persists_terminal_reason_without_partial_rows(self):
         client = self.storage_client()
         self.snapshot = {'supported': False, 'reason': 'source_memory_budget', 'trace_id': self.detail['traceId']}
         result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])

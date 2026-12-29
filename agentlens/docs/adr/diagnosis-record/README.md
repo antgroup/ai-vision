@@ -56,6 +56,7 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Task → Diagnosis Record | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
 | Task → Diagnosis Record | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task → Diagnosis Record | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
+| Task → Diagnosis Record | [task/native-trace-admission@20261228-0106](../task/native-trace-admission.md#task-native-trace-admission20261228-0106) | Serialize overlapping diagnosis writes and deletion without blocking independent selections. |
 | Trace Retrieval → Diagnosis Record | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
 | Executor ↔ Diagnosis Record | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
 | Executor ↔ Diagnosis Record | [executor/result-parsing@20260823-1933](../executor/result-parsing.md#executor-result-parsing20260823-1933) | 直接解析 Metric verdict 并统一 Trial 合同 |

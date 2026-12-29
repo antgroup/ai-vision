@@ -38,6 +38,7 @@ from apps.core.views.openapi_trace import (
     OpenAPISpanListView,
     OpenAPITraceDetailView,
     OpenAPITraceListView,
+    OpenAPITraceMetricsView,
     _log_access,
 )
 from apps.core.views.trace_handlers import (
@@ -193,6 +194,16 @@ class OpenAPITraceViewTests(SpaceKeySimpleTestCase):
         self.factory = APIRequestFactory()
         self.user = SimpleNamespace(observation_subject_id="100001")
         self.space = SimpleNamespace(uuid="space-1", type=2, creator=self.user)
+
+    @patch("apps.core.views.openapi_trace.get_default_trace_query_service")
+    @patch("apps.core.views.openapi_trace.check_space_key_access")
+    def test_openapi_metrics_never_opt_in_to_dashboard_coverage(self, access, service):
+        access.return_value = (self.space, None)
+        for body, params in (({"allow_partial": True}, {}), ({}, {"allow_partial": "true"})):
+            request = SimpleNamespace(data=body, query_params=params)
+            response = OpenAPITraceMetricsView().post(request, "space-1", "LangChain")
+            self.assertEqual(response.data["code"], 3027)
+        service.assert_not_called()
 
     @patch("apps.core.views.openapi_trace._log_access")
     @patch("apps.core.views.trace_handlers.query_trace_io_batch")

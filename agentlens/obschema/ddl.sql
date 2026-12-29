@@ -244,6 +244,14 @@ CREATE TABLE `agentlens_space_admission_cancel` (
   PRIMARY KEY (`space_uuid`, `operation_id`)
 ) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Fresh schema includes migrations through the Space admission gate.
+CREATE TABLE `agentlens_trace_deletion_range` (
+  `space_uuid` varchar(64) NOT NULL,
+  `activity_uuid` varchar(128) NOT NULL,
+  `trace_ids` text NOT NULL,
+  `binding_digest` varchar(64) NOT NULL,
+  PRIMARY KEY (`space_uuid`, `activity_uuid`)
+) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Fresh schema includes migrations through native Trace activity ranges.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('015');

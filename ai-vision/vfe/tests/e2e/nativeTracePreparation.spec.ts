@@ -57,6 +57,7 @@ async function preparationPage(
     filteredReady: false,
     retryAfter: "2",
     indexed: false,
+    progress: undefined as unknown,
   }
   await page.route("**/signoz/traces/list", (route) => {
     const params = route.request().postDataJSON()
@@ -87,7 +88,9 @@ async function preparationPage(
         json: {
           code,
           message: "Injected preparation state",
-          data: state.failureReason ? { reason: state.failureReason } : null,
+          data: state.failureReason
+            ? { reason: state.failureReason }
+            : { progress: state.progress },
         },
       })
     }
@@ -138,6 +141,105 @@ async function preparationPage(
   if (options.navigate !== false) await page.goto(url)
   return { state, requests, ioRequests, detailRequests, rows, label, url }
 }
+
+test("the authorized list starts without waiting for a fallback timer", async ({
+  page,
+}) => {
+  const { state, url, requests, rows } = await preparationPage(page, "en-US", {
+    navigate: false,
+    query: { source_system: "signoz" },
+  })
+  state.code = 0
+  await page.clock.pauseAt(new Date(Date.now() + 60_000))
+  const config = page.waitForRequest("**/datasource-config")
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/datasource-config", async (route) => {
+    await gate
+    await route.fallback()
+  })
+  await page.goto(url)
+  await config
+  expect(requests).toEqual([])
+  release()
+  // Flush zero-delay query notifications without advancing the fallback
+  // timer. The allowance is virtual time and independent of CI performance.
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1)
+      return requests.length
+    })
+    .toBe(1)
+  await page.clock.resume()
+  await expect(rows).toHaveCount(20)
+  expect(requests).toHaveLength(1)
+})
+
+const nativeTraceModule = /\/NativeTracePage[^/]*\.(js|tsx)(\?|$)/
+
+test("a late module cannot query after switching to an unavailable source", async ({
+  page,
+}) => {
+  const { state, url, requests, rows, label } = await preparationPage(
+    page,
+    "en-US",
+    { navigate: false }
+  )
+  state.code = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(nativeTraceModule, async (route) => {
+    await gate
+    await route.continue()
+  })
+  const loading = page.waitForRequest(nativeTraceModule)
+  await page.goto(url)
+  await loading
+  await page.evaluate(() => {
+    const next = new URL(window.location.href)
+    next.searchParams.set("source_system", "langfuse")
+    history.replaceState(history.state, "", next)
+    window.dispatchEvent(new PopStateEvent("popstate"))
+  })
+  const fallback = page.getByRole("button", {
+    name: label("hint.useConfiguredSource"),
+  })
+  await expect(fallback).toBeVisible()
+  const loaded = page.waitForEvent("requestfinished", (request) =>
+    nativeTraceModule.test(request.url())
+  )
+  release()
+  await loaded
+  await expect(fallback).toBeVisible()
+  expect(requests).toEqual([])
+  await fallback.click()
+  await expect(rows).toHaveCount(20)
+  expect(requests).toHaveLength(1)
+})
+
+test("a failed Trace module can be reloaded without issuing a premature query", async ({
+  page,
+}) => {
+  const { state, url, requests, rows, label } = await preparationPage(
+    page,
+    "en-US",
+    { navigate: false }
+  )
+  state.code = 0
+  await page.route(nativeTraceModule, (route) => route.abort(), {
+    times: 1,
+  })
+  await page.goto(url)
+  await expect(page.getByText(label("error.pageLoadFailed"))).toBeVisible()
+  expect(requests).toEqual([])
+  await page.getByRole("button", { name: label("error.reload") }).click()
+  await expect(rows).toHaveCount(20)
+  expect(requests).toHaveLength(1)
+})
 
 async function partialListPage(page: Page, language: string) {
   const fixture = await preparationPage(page, language, { navigate: false })
@@ -678,6 +780,84 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
   })
 }
 
+test("a slow first page finishes automatically beyond 30 seconds without widening the selection", async ({
+  page,
+}, testInfo) => {
+  const { state, requests, rows, label, ioRequests, detailRequests, url } =
+    await preparationPage(page, "zh-CN", {
+      query: { env: "prod" },
+      navigate: false,
+    })
+  state.progress = { prepared: 1734, total: 4293 }
+  await page.goto(url)
+  await expect(page.getByText(label("traceLabels.listPreparing"))).toBeVisible()
+  const progress = page.getByText(/准备进度约 .*%/)
+  await expect(progress).toHaveCount(0)
+  await expect(page.getByRole("status")).not.toContainText(/1734|4293/)
+  state.progress = { percent: 40 }
+  for (const [index, delay] of pollSeconds.slice(0, 6).entries()) {
+    await advancePreparation(page, delay, pollSeconds[index + 1])
+  }
+  await expect(
+    page.getByText(label("traceLabels.listPreparingLong"))
+  ).toBeVisible()
+  await expect(progress).toHaveText("准备进度约 40%")
+  await page.screenshot({
+    path: testInfo.outputPath("summary-progress-zh-CN.png"),
+    animations: "disabled",
+  })
+  await page.clock.fastForward(7_000)
+  expect(requests).toHaveLength(7)
+  state.code = 0
+  await page.clock.fastForward(3_000)
+  await expect(rows).toHaveCount(20)
+  await expect(progress).toHaveCount(0)
+  expect(requests).toHaveLength(8)
+  expect(requests[7]).toEqual(requests[0])
+  expect(ioRequests).toEqual([])
+  expect(detailRequests).toEqual([])
+})
+
+test("preparation displays only coarse progress from 0 to 90 percent", async ({
+  page,
+}) => {
+  const { state, requests, url } = await preparationPage(page, "zh-CN", {
+    navigate: false,
+  })
+  state.progress = { percent: 0 }
+  await page.goto(url)
+  const progress = page.getByText(/准备进度约 .*%/)
+  await expect(progress).toHaveText("准备进度约 0%")
+  for (const [index, percent] of [100, -10, 35, "40"].entries()) {
+    state.progress = { percent }
+    const before = requests.length
+    await advancePreparation(page, pollSeconds[index], pollSeconds[index + 1])
+    await expect.poll(() => requests.length).toBe(before + 1)
+    await expect(progress).toHaveCount(0)
+  }
+  state.progress = { percent: 90 }
+  await advancePreparation(page, pollSeconds[4], pollSeconds[5])
+  await expect(progress).toHaveText("准备进度约 90%")
+})
+
+test("invalid prepared query identity does not start a retry loop", async ({
+  page,
+}) => {
+  const { state, requests, rows, label, url } = await preparationPage(
+    page,
+    "en-US",
+    { navigate: false }
+  )
+  state.code = 3035
+  await page.goto(url)
+  await expect(
+    page.getByText(label("traceLabels.dataLoadFailed"))
+  ).toBeVisible()
+  await page.clock.fastForward(10_000)
+  expect(requests).toHaveLength(1)
+  await expect(rows).toHaveCount(0)
+})
+
 test("a content search releases the dialog and recovers on the same rolling window after a minute", async ({
   page,
 }, testInfo) => {
@@ -938,7 +1118,22 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
       delete kept[key]
       expect(new URL(page.url()).searchParams.has(key)).toBe(false)
     }
-    expect(requests[2]).toEqual(kept)
+    // Content-type inspection cannot skip rows. Only the remaining
+    // literal keyword search can opt in to confirmed partial matches.
+    for (const key of [
+      "allow_partial_summaries",
+      "allow_pending_summaries",
+      "allow_partial_content",
+      "allow_directory_rows",
+    ]) {
+      expect(requests[0]).not.toHaveProperty(key)
+    }
+    expect(requests[2]).toEqual({
+      ...kept,
+      allow_partial_summaries: true,
+      allow_pending_summaries: true,
+      allow_partial_content: true,
+    })
     expect(kept).toMatchObject({
       filters: [{ field: "environment", op: "=", value: "prod" }],
       keyword: "fixture",
@@ -993,7 +1188,13 @@ test("an exact Trace ID can recover from a direction-only inspection limit", asy
   expect(requests).toHaveLength(3)
   const kept = { ...requests[1] }
   delete kept.content_direction
-  expect(requests[2]).toEqual(kept)
+  expect(kept).not.toHaveProperty("allow_partial_summaries")
+  expect(kept).not.toHaveProperty("allow_pending_summaries")
+  expect(requests[2]).toEqual({
+    ...kept,
+    allow_partial_summaries: true,
+    allow_pending_summaries: true,
+  })
   const params = new URL(page.url()).searchParams
   expect(params.has("content_direction")).toBe(false)
   expect(params.get("query_traceid")).toBe(id)
@@ -1366,6 +1567,704 @@ for (const view of ["trace", "session"] as const) {
     }
   })
 }
+
+test("limited summaries keep trusted fields and never force IO for another row", async ({
+  page,
+}) => {
+  const { url, rows, ioRequests, detailRequests, label } =
+    await preparationPage(page, "en-US", { navigate: false })
+  const result = structuredClone(sample)
+  const [, partial, limited] = result.data
+  partial.summaryState = "capacity_limited"
+  partial.ioPreview.input = "verified question"
+  partial.ioPreview.output = null
+  limited.summaryState = "capacity_limited"
+  limited.ioPreview.complete = false
+  limited["attributes.gen_ai.input.messages"] = "unverified input"
+  result.meta.ioPreviewComplete = false
+  await page.route("**/signoz/traces/list", (route) =>
+    route.fulfill({ json: { code: 0, data: result } })
+  )
+  await page.goto(url)
+  await expect(rows).toHaveCount(20)
+  const unavailable = label("traceLabels.summaryLimited")
+  await expect(rows.nth(1)).toContainText("verified question")
+  await expect(rows.nth(1).getByText(unavailable, { exact: true })).toHaveCount(
+    1
+  )
+  await expect(rows.nth(2).getByText(unavailable, { exact: true })).toHaveCount(
+    2
+  )
+  await expect(rows.nth(2)).not.toContainText("unverified input")
+  await expect(rows.nth(2)).not.toContainText(label("traceLabels.error"))
+  await expect(rows.first()).toContainText("done")
+  expect(detailRequests).toEqual([])
+  await rows.first().click()
+  await expect.poll(() => detailRequests.length).toBe(1)
+  expect(ioRequests).toEqual([])
+})
+
+for (const language of ["en-US", "zh-CN", "ja-JP"]) {
+  test(`directory-only Trace stays inspectable without hydration in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const { url, rows, label, requests, ioRequests, detailRequests } =
+      await preparationPage(page, language, { navigate: false })
+    const result = structuredClone(sample)
+    const id = "1234567890abcdef1234567890abcdef"
+    result.data[1] = {
+      trace_id: id,
+      start_time_unix_nano: result.data[1].start_time_unix_nano,
+      summaryState: "directory_only",
+      normalizedBytes: 145 * 1024 ** 2,
+      span_count: 464,
+    }
+    Object.assign(result.meta, {
+      summaryCoverageComplete: false,
+      ioPreviewComplete: false,
+      directoryItems: 1,
+    })
+    await page.route("**/signoz/traces/list", (route) => {
+      requests.push(route.request().postDataJSON())
+      return route.fulfill({ json: { code: 0, data: result } })
+    })
+    await page.goto(url)
+    await expect(rows).toHaveCount(19)
+    expect(requests[0]).toMatchObject({
+      allow_partial_summaries: true,
+      allow_directory_rows: true,
+    })
+    const directory = page.locator(`tr[data-trace-directory="${id}"]`)
+    await expect(directory).toContainText(label("traceLabels.summaryLimited"))
+    await expect(directory).toContainText("145 MiB")
+    await expect(directory).toContainText("464")
+    await expect(directory.getByRole("checkbox")).toHaveCount(0)
+    await expect(directory).not.toContainText(label("traceLabels.error"))
+    const status = label("traceSearch.directoryRows").replace("{{count}}", "1")
+    await expect(
+      page.getByRole("status").filter({ hasText: status })
+    ).toBeVisible()
+    const disclosure = directory.getByRole("button", {
+      name: label("traceLabels.directoryDetails"),
+    })
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+    await disclosure.press("Enter")
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+    await expect(directory.locator("code")).toHaveText(id)
+    await expect(directory).toContainText(label("traceLabels.directoryReason"))
+    await expect(directory).toContainText("152,043,520 B")
+    await page.screenshot({ path: testInfo.outputPath("directory.png") })
+    await disclosure.click()
+    await expect(directory.locator("code")).toBeHidden()
+    expect(requests).toHaveLength(1)
+    expect(ioRequests).toEqual([])
+    expect(detailRequests).toEqual([])
+    await rows.first().click()
+    await expect.poll(() => detailRequests.length).toBe(1)
+    expect(detailRequests[0]).toContain(sample.data[0].trace_id)
+    expect(ioRequests).toEqual([])
+  })
+}
+
+test("directory option downgrade preserves the authorized query", async ({
+  page,
+}) => {
+  const { url, rows, requests } = await preparationPage(page, "en-US", {
+    navigate: false,
+  })
+  await page.route("**/signoz/traces/list", (route) => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 1)
+      return route.fulfill({
+        status: 400,
+        json: {
+          code: 3027,
+          message: "Unknown trace query parameter: allow_directory_rows",
+        },
+      })
+    return route.fulfill({ json: { code: 0, data: sample } })
+  })
+  await page.goto(url)
+  await expect(rows).toHaveCount(20)
+  expect(requests).toHaveLength(2)
+  expect(requests[0]).toEqual({ ...requests[1], allow_directory_rows: true })
+  expect(requests[1]).not.toHaveProperty("allow_directory_rows")
+  expect(requests[1].allow_pending_summaries).toBe(true)
+})
+
+for (const [language, count] of [
+  ["en-US", 2],
+  ["zh-CN", 0],
+  ["ja-JP", 2],
+] as const) {
+  test(`incomplete summaries show only confirmed results in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const { url, rows, label } = await preparationPage(page, language, {
+      navigate: false,
+    })
+    const result = structuredClone(sample)
+    result.data = result.data.slice(0, count)
+    Object.assign(result.meta, {
+      totalItems: count,
+      totalPages: count ? 1 : 0,
+      summaryCoverageComplete: false,
+    })
+    await page.route("**/signoz/traces/list", (route) => {
+      const body = route.request().postDataJSON()
+      expect(body.allow_partial_summaries).toBe(true)
+      expect(body).not.toHaveProperty("allow_partial_content")
+      return route.fulfill({ json: { code: 0, data: result } })
+    })
+    await page.goto(url)
+    const confirmed = label("traceSearch.confirmedMatches").replace(
+      "{{count}}",
+      String(count)
+    )
+    const status = page.getByRole("status").filter({
+      hasText: label("traceSearch.partialSummaries"),
+    })
+    await expect(status).toHaveText(
+      `${confirmed} ${label("traceSearch.partialSummaries")}`
+    )
+    await expect(rows).toHaveCount(count)
+    await expect(
+      page.getByText(label("traceSearch.noConfirmedMatches"))
+    ).toHaveCount(count ? 0 : 1)
+    await expect(
+      page.getByText(label("traceSearch.emptyRangeTitle"))
+    ).toHaveCount(0)
+    await expect(
+      page.getByText(
+        label("common.total").replace("{{count}}", String(count)),
+        {
+          exact: true,
+        }
+      )
+    ).toHaveCount(0)
+    await page.screenshot({
+      path: testInfo.outputPath(`summary-partial-${language}.png`),
+      animations: "disabled",
+    })
+  })
+}
+
+for (const [type, count] of [
+  ["input", 2],
+  ["output", 0],
+] as const) {
+  test(`partial ${type} search shows ${count} confirmed matches and reports unsearched bodies`, async ({
+    page,
+  }) => {
+    const { url, rows, ioRequests, detailRequests, label } =
+      await preparationPage(page, "zh-CN", {
+        query: { query_search_type: type, query_search_keyword: "literal" },
+        navigate: false,
+      })
+    const result = structuredClone(sample)
+    result.data = result.data.slice(0, count)
+    Object.assign(result.meta, {
+      totalItems: count,
+      totalPages: count ? 1 : 0,
+      contentSearchComplete: false,
+      unsearchedContentItems: 3,
+    })
+    const requests: Record<string, unknown>[] = []
+    await page.route("**/signoz/traces/list", (route) => {
+      requests.push(route.request().postDataJSON())
+      return route.fulfill({ json: { code: 0, data: result } })
+    })
+    await page.goto(url)
+    const warning = page.getByRole("status").filter({
+      hasText: label("traceSearch.unsearchedContent").replace("{{count}}", "3"),
+    })
+    await expect(warning).toBeVisible()
+    await expect(warning).toContainText(
+      label("traceSearch.confirmedMatches").replace("{{count}}", String(count))
+    )
+    await expect(rows).toHaveCount(count)
+    await expect(
+      page.getByText(label("traceSearch.noConfirmedMatches"))
+    ).toHaveCount(count ? 0 : 1)
+    await expect(
+      page.getByText(
+        label("common.total").replace("{{count}}", String(count)),
+        { exact: true }
+      )
+    ).toHaveCount(0)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({
+      searchType: type,
+      keyword: "literal",
+      allow_partial_content: true,
+      allow_partial_summaries: true,
+    })
+    expect(ioRequests).toEqual([])
+    expect(detailRequests).toEqual([])
+  })
+}
+
+async function pendingList(
+  page: Page,
+  {
+    language = "en-US",
+    search = false,
+    capacity = false,
+    empty = false as boolean | "page",
+    blockSecond = false,
+    pauseClock = false,
+    replies = [] as number[],
+  } = {}
+) {
+  const fixture = await preparationPage(page, language, {
+    navigate: false,
+    query: {
+      env: "prod",
+      ...(search && {
+        query_search_type: "input",
+        query_search_keyword: "literal",
+      }),
+    },
+  })
+  const { requests } = fixture
+  const hold = Promise.withResolvers<void>()
+  await page.route("**/signoz/traces/list", async (route) => {
+    const params = route.request().postDataJSON()
+    requests.push(params)
+    const attempt = requests.length
+    if (blockSecond && attempt === 2) await hold.promise
+    const code = replies[attempt - 1] ?? 0
+    if (code)
+      return route.fulfill({
+        status: code === 3002 ? 403 : 503,
+        json: { code, message: "Injected refresh failure" },
+      })
+    const result = structuredClone(sample)
+    const pending = attempt <= replies.length || !replies.length
+    if (pending && empty) {
+      result.data = []
+      if (empty === true) {
+        result.meta.totalItems = 0
+        result.meta.totalPages = 0
+      }
+    }
+    for (const row of result.data) row.name = `fixture batch ${attempt}`
+    Object.assign(result.meta, {
+      page: params.page,
+      summaryCoverageComplete: !pending && !capacity,
+      summaryRefreshPending: pending,
+      summaryCapacityLimited: capacity,
+      ...(search && {
+        contentSearchComplete: !pending && !capacity,
+        unsearchedContentItems: capacity ? 1 : 0,
+      }),
+    })
+    return route.fulfill({ json: { code: 0, data: result } })
+  })
+  if (pauseClock) await page.clock.pauseAt(new Date(Date.now() + 60_000))
+  await page.goto(fixture.url)
+  const updating = page.getByRole("status").filter({
+    hasText: fixture.label("traceSearch.pendingSummaries"),
+  })
+  if (pauseClock) {
+    // Flush query notifications without counting CI render time as polling time.
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(1)
+        return updating.isVisible()
+      })
+      .toBe(true)
+  } else {
+    await expect(updating).toBeVisible()
+  }
+  return { ...fixture, hold, updating }
+}
+
+for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`pending summaries preserve distinct capacity warnings in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const {
+      requests,
+      label,
+      rows,
+      hold,
+      updating,
+      ioRequests,
+      detailRequests,
+    } = await pendingList(page, {
+      language,
+      search: true,
+      capacity: true,
+      empty: true,
+      blockSecond: true,
+      replies: [0],
+    })
+    await expect(updating).toContainText(
+      label("traceSearch.summaryLimitDuringRefresh")
+    )
+    await expect(updating).toContainText(
+      label("traceSearch.unsearchedContent").replace("{{count}}", "1")
+    )
+    await expect(
+      page.getByText(label("traceSearch.noConfirmedMatches"))
+    ).toBeVisible()
+    await expect(
+      page.getByText(label("traceSearch.awaitingSummaries"))
+    ).toBeVisible()
+    await expect(page.getByText(label("traceSearch.editKeyword"))).toHaveCount(
+      0
+    )
+    await expect(
+      page.getByText(label("traceSearch.combinedFiltersHint"))
+    ).toHaveCount(0)
+    await expect(rows).toHaveCount(0)
+    await page.screenshot({
+      path: testInfo.outputPath(`summary-pending-${language}.png`),
+      animations: "disabled",
+    })
+    await page.clock.fastForward(500)
+    await expect.poll(() => requests.length).toBe(2)
+    hold.resolve()
+    await expect(rows).toHaveCount(20)
+    await expect(updating).toHaveCount(0)
+    await expect(
+      page.getByText(label("traceSearch.partialSummaries"), { exact: false })
+    ).toBeVisible()
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual(requests[0])
+    expect(requests[0]).toMatchObject({
+      allow_pending_summaries: true,
+      allow_partial_summaries: true,
+      allow_partial_content: true,
+    })
+    expect(ioRequests).toEqual([])
+    expect(detailRequests).toEqual([])
+  })
+}
+
+test("a pending list with zero confirmed matches checks through batch publication before backing off", async ({
+  page,
+}) => {
+  const { hold, label, rows, requests, updating } = await pendingList(page, {
+    empty: true,
+    blockSecond: true,
+    replies: [0, 0, 0, 0, 0, 0],
+  })
+  await expect(
+    page.getByText(label("traceSearch.awaitingSummaries"))
+  ).toBeVisible()
+  await expect(
+    page.getByText(label("traceSearch.emptyRangeDescription"))
+  ).toHaveCount(0)
+  await page.clock.fastForward(500)
+  await expect.poll(() => requests.length).toBe(2)
+  const second = page.waitForResponse("**/signoz/traces/list")
+  hold.resolve()
+  await (await second).finished()
+  for (const ms of [500, 1_000, 1_000, 3_000, 8_000]) {
+    const before = requests.length
+    const response = page.waitForResponse("**/signoz/traces/list")
+    await page.clock.fastForward(ms / 2)
+    await expect(updating).toBeVisible()
+    expect(requests).toHaveLength(before)
+    await page.clock.fastForward(ms / 2)
+    await (await response).finished()
+    expect(requests).toHaveLength(before + 1)
+  }
+  await expect(rows.first()).toContainText("fixture batch 7")
+  await page.clock.fastForward(60_000)
+  expect(requests).toHaveLength(7)
+  for (const request of requests) expect(request).toEqual(requests[0])
+})
+
+test("a 3039 after a zero-match snapshot resumes ordinary retry pacing", async ({
+  page,
+}) => {
+  const { hold, rows, requests, label } = await pendingList(page, {
+    empty: true,
+    blockSecond: true,
+    replies: [0, 3039],
+  })
+  await page.clock.fastForward(500)
+  await expect.poll(() => requests.length).toBe(2)
+  hold.resolve()
+  await expect(
+    page.getByText(label("traceSearch.awaitingSummaries"))
+  ).toHaveCount(0)
+  await page.clock.fastForward(750)
+  expect(requests).toHaveLength(2)
+  await page.clock.fastForward(750)
+  await expect(rows.first()).toContainText("fixture batch 3")
+  expect(requests).toEqual([requests[0], requests[0], requests[0]])
+})
+
+test("an empty page with confirmed matches elsewhere retains its normal search actions", async ({
+  page,
+}) => {
+  const { label, rows, requests, hold } = await pendingList(page, {
+    empty: "page",
+    search: true,
+    blockSecond: true,
+    pauseClock: true,
+    replies: [0],
+  })
+  await expect(
+    page.getByText(label("traceSearch.awaitingSummaries"))
+  ).toHaveCount(0)
+  await expect(page.getByText(label("traceSearch.editKeyword"))).toBeVisible()
+  // The route callback can arrive after the next clock advance. Capture the
+  // first poll at dispatch so a 500 ms poll cannot look like a 750 ms poll.
+  const poll = await page.evaluateHandle(() => {
+    const start = performance.now()
+    const original = window.fetch
+    const timing = { elapsed: 0 }
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith("/signoz/traces/list")) {
+        timing.elapsed = performance.now() - start
+        window.fetch = original
+      }
+      return original(input, init)
+    }
+    return timing
+  })
+  await page.clock.fastForward(500)
+  expect(requests).toHaveLength(1)
+  await page.clock.fastForward(250)
+  await expect.poll(() => requests.length).toBe(2)
+  hold.resolve()
+  expect(await poll.jsonValue()).toEqual({ elapsed: 750 })
+  await page.clock.resume()
+  await expect(rows.first()).toContainText("fixture batch 2")
+})
+
+test("an empty pending search restores keyword editing after a terminal refresh failure", async ({
+  page,
+}) => {
+  const { label, requests, hold } = await pendingList(page, {
+    empty: true,
+    search: true,
+    blockSecond: true,
+    replies: [0, 3040],
+  })
+  await expect(
+    page.getByText(label("traceSearch.awaitingSummaries"))
+  ).toBeVisible()
+  await page.clock.fastForward(500)
+  hold.resolve()
+  await expect(
+    page.getByRole("button", { name: label("traceSearch.refreshSummaries") })
+  ).toBeVisible()
+  await expect(
+    page.getByText(label("traceSearch.awaitingSummaries"))
+  ).toHaveCount(0)
+  await expect(page.getByText(label("traceSearch.editKeyword"))).toBeVisible()
+  expect(requests).toHaveLength(2)
+})
+
+test("pending summaries keep rows through 3039 and failed refresh until manual recovery", async ({
+  page,
+}, testInfo) => {
+  const { requests, label, rows, hold, updating, ioRequests, detailRequests } =
+    await pendingList(page, {
+      language: "zh-CN",
+      blockSecond: true,
+      replies: [0, 3039, 3040],
+    })
+  await page.clock.fastForward(750)
+  await expect.poll(() => requests.length).toBe(2)
+  await expect(rows.first()).toContainText("fixture batch 1")
+  await expect(updating).not.toContainText(
+    label("traceSearch.partialSummaries")
+  )
+  hold.resolve()
+  await expect(page.getByText(label("traceLabels.listPreparing"))).toHaveCount(
+    0
+  )
+  await page.clock.fastForward(1_500)
+  const refresh = page.getByRole("button", {
+    name: label("traceSearch.refreshSummaries"),
+  })
+  await expect(refresh).toBeVisible()
+  await expect(updating).toHaveCount(0)
+  await expect(
+    page.getByRole("status").filter({
+      hasText: label("traceSearch.summaryRefreshFailed"),
+    })
+  ).toBeVisible()
+  await expect(rows.first()).toContainText("fixture batch 1")
+  await page.screenshot({
+    path: testInfo.outputPath("summary-refresh-failed.png"),
+  })
+  await page.clock.fastForward(60_000)
+  expect(requests).toHaveLength(3)
+  await refresh.click()
+  await expect(rows.first()).toContainText("fixture batch 4")
+  await expect(updating).toHaveCount(0)
+  for (const params of requests) expect(params).toEqual(requests[0])
+  expect(ioRequests).toEqual([])
+  expect(detailRequests).toEqual([])
+})
+
+test("ongoing writes exhaust the summary polling budget, then only refresh on demand", async ({
+  page,
+}) => {
+  const { requests, label, rows, updating } = await pendingList(page, {
+    search: true,
+    capacity: true,
+  })
+  let batch = 1
+  for (const ms of [750, 1_500, 3_000, 5_000, 8_000, 10_000]) {
+    await page.clock.fastForward(ms)
+    await expect(rows.first()).toContainText(`fixture batch ${++batch}`)
+  }
+  await expect(updating).toHaveCount(0)
+  const paused = page.getByRole("status").filter({
+    hasText: label("traceSearch.summaryRefreshPaused"),
+  })
+  await expect(paused).toContainText(
+    label("traceSearch.summaryLimitDuringRefresh")
+  )
+  await expect(paused).toContainText(
+    label("traceSearch.unsearchedContent").replace("{{count}}", "1")
+  )
+  await page.clock.fastForward(120_000)
+  expect(requests).toHaveLength(7)
+  await page
+    .getByRole("button", { name: label("traceSearch.refreshSummaries") })
+    .click()
+  await expect(rows.first()).toContainText("fixture batch 8")
+  expect(requests[7]).toEqual(requests[0])
+})
+
+test("an in-flight summary poll cannot replace a new page", async ({
+  page,
+}) => {
+  const { hold, rows, requests, label } = await pendingList(page, {
+    blockSecond: true,
+    replies: [0, 0],
+  })
+  await page.clock.fastForward(750)
+  await expect.poll(() => requests.length).toBe(2)
+  await page
+    .getByRole("link", { name: label("common.next"), exact: true })
+    .click()
+  await expect(rows.first()).toContainText("fixture batch 3")
+  hold.resolve()
+  await page.clock.fastForward(40_000)
+  await expect(rows.first()).toContainText("fixture batch 3")
+  expect(requests.map((request) => request.page)).toEqual([1, 1, 2])
+})
+
+test("a slow summary poll exhausts the time budget even before the attempt limit", async ({
+  page,
+}) => {
+  const { hold, rows, requests, label, updating } = await pendingList(page, {
+    blockSecond: true,
+  })
+  await page.clock.fastForward(750)
+  await expect.poll(() => requests.length).toBe(2)
+  await page.clock.fastForward(46_000)
+  await expect(rows.first()).toContainText("fixture batch 1")
+  hold.resolve()
+  await expect(rows.first()).toContainText("fixture batch 2")
+  await expect(updating).toHaveCount(0)
+  await expect(
+    page.getByRole("status").filter({
+      hasText: label("traceSearch.summaryRefreshPaused"),
+    })
+  ).toBeVisible()
+  await page.clock.fastForward(60_000)
+  expect(requests).toHaveLength(2)
+})
+
+test("a timer tick and a manual refresh during a poll admit only one subsequent read", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("autoRefreshInterval", "30000")
+  )
+  const { hold, rows, requests, label } = await pendingList(page, {
+    blockSecond: true,
+    replies: [0, 0],
+  })
+  await page.clock.fastForward(750)
+  await expect.poll(() => requests.length).toBe(2)
+  await page.clock.fastForward(30_000)
+  await page
+    .getByRole("button", { name: label("common.refresh"), exact: true })
+    .click()
+  await expect(rows.first()).toContainText("fixture batch 1")
+  expect(requests).toHaveLength(2)
+  hold.resolve()
+  await expect(rows.first()).toContainText("fixture batch 3")
+  await page.clock.fastForward(10_000)
+  expect(requests).toEqual([requests[0], requests[0], requests[0]])
+})
+
+test("revoked access hides pending rows", async ({ page }) => {
+  const { rows, requests, label } = await pendingList(page, {
+    replies: [0, 3002],
+  })
+  await page.clock.fastForward(750)
+  await expect(
+    page.getByText(label("traceLabels.dataLoadFailed"))
+  ).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await expect(
+    page.getByText(
+      label("common.total").replace(
+        "{{count}}",
+        String(sample.meta.totalItems)
+      ),
+      { exact: true }
+    )
+  ).toHaveCount(0)
+  await page.clock.fastForward(60_000)
+  expect(requests).toHaveLength(2)
+})
+
+test("only an explicit legacy pending-option rejection replays the same filtered request", async ({
+  page,
+}) => {
+  const { url, rows, label, requests } = await preparationPage(page, "en-US", {
+    navigate: false,
+    query: {
+      env: "prod",
+      query_search_type: "input",
+      query_search_keyword: "literal",
+    },
+  })
+  await page.route("**/signoz/traces/list", (route) => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 2)
+      return route.fulfill({ json: { code: 0, data: sample } })
+    return route.fulfill({
+      status: 400,
+      json: {
+        code: 3027,
+        message:
+          requests.length === 1
+            ? "Unknown trace query parameter: allow_pending_summaries"
+            : "Invalid filter",
+      },
+    })
+  })
+  await page.goto(url)
+  await expect(rows).toHaveCount(20)
+  expect(requests).toHaveLength(2)
+  expect(requests[0]).toEqual({ ...requests[1], allow_pending_summaries: true })
+  expect(requests[1]).not.toHaveProperty("allow_pending_summaries")
+  await page
+    .getByRole("button", { name: label("common.refresh"), exact: true })
+    .click()
+  await expect(rows).toHaveCount(0)
+  await expect(
+    page.getByText(label("traceSearch.requestErrorTitle")).first()
+  ).toBeVisible()
+  expect(requests).toHaveLength(3)
+})
 
 test("prepared pagination and filter changes retain scope and discard an in-flight older list", async ({
   page,

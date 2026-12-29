@@ -160,10 +160,19 @@ func TestImageGateway(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/trace-deletions/gate":
-			var scope map[string]string
-			if err := json.Unmarshal(body, &scope); err != nil || scope["org_id"] != "smoke-org" ||
-				scope["space_id"] != "smoke-space" || scope["agent_id"] != "smoke-agent" {
+			var scope struct {
+				OrgID    string   `json:"org_id"`
+				SpaceID  string   `json:"space_id"`
+				AgentID  string   `json:"agent_id"`
+				TraceIDs []string `json:"trace_ids"`
+			}
+			if err := json.Unmarshal(body, &scope); err != nil || scope.OrgID != "smoke-org" ||
+				scope.SpaceID != "smoke-space" || scope.AgentID != "smoke-agent" {
 				t.Errorf("invalid storage gate lookup: %v (%v)", scope, err)
+			}
+			// Logs have no associated Trace. All spans use the same native ID.
+			if len(scope.TraceIDs) != 0 && (len(scope.TraceIDs) != 1 || scope.TraceIDs[0] != "01000000000000000000000000000000") {
+				t.Errorf("unexpected native Trace IDs: %v", scope.TraceIDs)
 			}
 			if gateClosed.Load() {
 				w.Header().Set("Content-Type", "application/json")

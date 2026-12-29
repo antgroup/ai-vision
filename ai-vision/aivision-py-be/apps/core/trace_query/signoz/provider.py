@@ -1303,6 +1303,15 @@ class SignozTraceProvider:
             validate_params,
         )
         from .query_control import query_mode
+        # Display options never become canonical predicates, metrics or Session parameters.
+        params = dict(query.query_params.items())
+        allow_pending_summaries = params.pop('allow_pending_summaries', False)
+        allow_directory_rows = params.pop('allow_directory_rows', False)
+        if type(allow_pending_summaries) is not bool or (allow_pending_summaries and (
+                params.get('allow_partial_summaries') is not True
+                or not (query.agent_uuid or '').strip() or not (query.agent_product or '').strip())):
+            raise TraceQueryServiceError('Pending summaries require an Agent-scoped partial list', 3027)
+        query = replace(query, query_params=params)
         from .read_model import query_read_model
 
         mode = query_mode()
@@ -1312,6 +1321,11 @@ class SignozTraceProvider:
         bounded = ordinary_list(frozen.query_params)
         if mode != "raw" and bounded:
             frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        if type(allow_directory_rows) is not bool or (allow_directory_rows and not bounded):
+            raise TraceQueryServiceError('Directory rows require an ordinary list and a boolean option', 3027)
+        if allow_directory_rows and mode != 'raw':
+            from .directory_rows import check_directory_request
+            check_directory_request(frozen.query_params)
         if parse_content_filter(frozen.query_params).active:
             exact = self._exact_content_result(frozen, facets_only=False, allow_preparation=mode != "raw" and bounded)
             if exact is not None:
@@ -1319,7 +1333,9 @@ class SignozTraceProvider:
         if mode == "raw":
             return self._query_traces_legacy(frozen)
         try:
-            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
+            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded,
+                                                     allow_pending_summaries=allow_pending_summaries,
+                                                     allow_directory_rows=allow_directory_rows)
         except TraceQueryServiceError as exc:
             if (
                 exc.code != 3036
@@ -1332,7 +1348,8 @@ class SignozTraceProvider:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
         if bounded:
-            result = query_prepared_list(self, frozen)
+            options = {'allow_directory_rows': True} if allow_directory_rows else {}
+            result = query_prepared_list(self, frozen, **options)
             result['meta']['readModel'] = {'mode': mode, **diagnostic}
             return result
         result = self._query_traces_legacy(frozen)
@@ -1395,7 +1412,15 @@ class SignozTraceProvider:
         from .statistics_aggregate import query_metrics_aggregate
         if parse_content_filter(query.query_params).active:
             raise TraceQueryServiceError("Trace content filters apply to trace lists and facets", 3027)
-        aggregate = query_metrics_aggregate(self, query)
+        # This dashboard option is not a predicate. Keep fallback and raw
+        # windows strict and free of any storage-only parameters.
+        partial = query.get_param('allow_partial', False)
+        if type(partial) is not bool and not (isinstance(partial, str) and partial in ('true', 'false')):
+            raise TraceQueryServiceError('allow_partial must be true or false', 3027)
+        if 'allow_partial' in query.query_params:
+            query = replace(query, query_params={key: value for key, value in query.query_params.items()
+                                                 if key != 'allow_partial'})
+        aggregate = query_metrics_aggregate(self, query, allow_partial=partial is True or partial == 'true')
         if aggregate is not None:
             result = aggregate['metrics']
             result['meta'].update(filters=query.get_param('filters', []),

@@ -17,6 +17,7 @@ from ..native_query import (
     NativeTraceWindow, _decode, requests_input_evidence, validate_params, normalized_agent_params,
 )
 from ..types import TraceListQuery, TraceQueryServiceError
+from .directory_rows import validated_directory_rows
 
 PATH = "/api/v1/ai-vision/traces/read-model"
 CONTRACT = "native-trace-read-model-v1"
@@ -61,6 +62,8 @@ def valid_preview(value, root_id):
 
 
 def _validate_summary(row, *, include_content=True):
+    if '_summaryUnavailable' in row:
+        invalid("private capacity marker in a public result")
     required = {"trace_id", "name", "userId", "session_id", "environment", "environmentSource",
                 "start_time_unix_nano", "end_time_unix_nano", "duration_ms", "status_code", "span_count",
                 "usage", "coverage", "reportedUsage", "rootObservationId", "rootSelectionReason", "missingParentIds",
@@ -206,14 +209,13 @@ def _prepared_params(query):
     return params
 
 
-def query_read_model(provider, query, *, bounded_summary=False):
+def query_read_model(provider, query, *, bounded_summary=False, allow_pending_summaries=False,
+                     allow_directory_rows=False):
     started = time.perf_counter()
     params = _prepared_params(query)
     if params is None or not query.agent_uuid:
         return None, {"state": "fallback", "reason": "unsupported_query"}
     from .snapshot_window import metrics_need_content
-    if bounded_summary and metrics_need_content(params):
-        return None, {'state': 'fallback', 'reason': 'content_predicate_preparation'}
     params = provider._freeze_window_params(TraceListQuery(query.space, query.user, params))
     frozen = TraceListQuery(query.space, query.user, params)
     client, config = provider._context(frozen)
@@ -244,9 +246,23 @@ def query_read_model(provider, query, *, bounded_summary=False):
         fields = [field.strip() for field in fields.split(',')]
     content_fields = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                       'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
+    if bounded_summary and metrics_need_content(params):
+        from .list_preparation import CONTENT_FIELDS
+        if (params.get('allow_partial_content') is not True or any(
+                f['field'] in CONTENT_FIELDS | {'ioPreview'} for f in params['filters'])):
+            return None, {'state': 'fallback', 'reason': 'content_predicate_preparation'}
+        wire['allow_partial_content'] = 'true'
     if bounded_summary or (isinstance(fields, list) and fields and not content_fields.intersection(fields)
             and not metrics_need_content(params)):
         wire['metadata_only'] = 'true'
+    if bounded_summary:
+        from .list_preparation import _can_isolate
+        if _can_isolate(params):
+            wire['allow_partial_summaries'] = 'true'
+            if allow_pending_summaries is True and query.agent_product:
+                wire['allow_pending_summaries'] = 'true'
+            if allow_directory_rows and query.agent_product:
+                wire['allow_directory_rows'] = 'true'
     content = parse_content_filter(params)
     if content.active or models:
         from .list_preparation import MAX_PREPARATION_RANGE_MS
@@ -268,6 +284,17 @@ def query_read_model(provider, query, *, bounded_summary=False):
     wire["projection_context"] = projection_context(get_space_model_prices(query.space))
     try:
         payload = client.get(PATH + "/page", params=wire)
+        # A legacy store may reject these in any order. Both display options
+        # depend on partial summaries. Never change the frozen query itself.
+        options = {'allow_pending_summaries', 'allow_directory_rows', 'allow_partial_summaries'}
+        while payload.get('supported') is False:
+            option = next((k for k in options if k in wire and
+                           payload.get('reason') == 'unsupported_parameter:' + k), None)
+            if not option:
+                break
+            drop = options if option == 'allow_partial_summaries' else {option}
+            wire = {key: value for key, value in wire.items() if key not in drop}
+            payload = client.get(PATH + "/page", params=wire)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
             return None, {"state": "fallback", "reason": "capability_unavailable"}
@@ -282,6 +309,13 @@ def query_read_model(provider, query, *, bounded_summary=False):
         if any(storage_json_size(row) > ROW_BYTES for row in result['data']):
             raise TraceQueryServiceError('Trace summary exceeds row capacity', 3036)
     return result, {"state": "ready", "elapsedMs": round((time.perf_counter() - started) * 1000, 3)}
+
+
+def validate_search_coverage(meta, total, *, summaries_complete=True):
+    unsearched, window = meta.get('unsearchedContentItems'), meta.get('windowTotalItems')
+    if (type(window) is not int or type(unsearched) is not int or not 0 <= unsearched <= window - total
+            or meta.get('contentSearchComplete') is not (unsearched == 0 and summaries_complete)):
+        invalid('missing or inconsistent content coverage')
 
 
 def validate_page(payload, query, params, wire):
@@ -309,6 +343,23 @@ def validate_page(payload, query, params, wire):
         invalid("inconsistent pagination")
     if "windowTotalItems" in meta and (type(meta["windowTotalItems"]) is not int or meta["windowTotalItems"] < total):
         invalid("invalid unfiltered window count")
+    summaries_complete = meta.get('summaryCoverageComplete', True)
+    if type(summaries_complete) is not bool or (not summaries_complete and (
+            wire.get('allow_partial_summaries') != 'true' or wire.get('metadata_only') != 'true')):
+        invalid('unexpected partial summary coverage')
+    pending = 'summaryRefreshPending' in meta or 'summaryCapacityLimited' in meta
+    if pending and (wire.get('allow_pending_summaries') != 'true' or summaries_complete
+                    or meta.get('summaryRefreshPending') is not True
+                    or type(meta.get('summaryCapacityLimited')) is not bool or 'windowTotalItems' not in meta):
+        invalid('invalid pending summary coverage')
+    literal = wire.get('allow_partial_content') == 'true'
+    if literal:
+        for key in ('searchType', 'keyword', 'input_keyword'):
+            if meta.get(key) != wire.get(key, ''):
+                invalid('content predicate differs from request')
+        validate_search_coverage(meta, total, summaries_complete=summaries_complete)
+    elif {'unsearchedContentItems', 'contentSearchComplete'}.intersection(meta):
+        invalid('unexpected partial content coverage')
     expected_rows = max(0, min(limit, total - (page - 1) * limit))
     if not isinstance(rows, list) or len(rows) != expected_rows:
         invalid("incomplete page")
@@ -322,15 +373,21 @@ def validate_page(payload, query, params, wire):
         meta = {k: v for k, v in meta.items() if k != "modelFilterV1"}
     if "matchedContentSources" in meta:
         invalid("unexpected unverified source metadata")
+    directory = validated_directory_rows(rows, meta, enabled=wire.get('allow_directory_rows') == 'true',
+        descending=wire.get('orderBy', 'start_time_unix_nano.desc').endswith('.desc'))
     seen = set()
-    for row in rows:
-        if not isinstance(row, dict):
-            invalid("row is not an object")
-        _validate_summary(row, include_content=wire.get('metadata_only') != 'true')
+    canonical = []
+    for index, row in enumerate(rows):
         identifier = row.get("trace_id")
         if not isinstance(identifier, str) or not identifier or identifier in seen:
             invalid("duplicate/missing Trace ID")
         seen.add(identifier)
+        if index in directory:
+            continue
+        canonical.append(row)
+        _validate_summary(row, include_content=wire.get('metadata_only') != 'true')
+        if literal and (row.get('_contentComplete') is not True or 'summaryState' in row):
+            invalid('incomplete content cannot prove a literal match')
         if (row.get("resource.attributes.aivision.agent.id") != query.agent_uuid
                 or row.get("resource.attributes.aivision.space.id") != str(query.space.uuid)):
             invalid("row scope mismatch")
@@ -355,10 +412,10 @@ def validate_page(payload, query, params, wire):
                 invalid("invalid facet count")
             found.add(item["value"])
     include_previews = True
-    window = NativeTraceWindow.from_summary_rows(rows, include_previews=include_previews)
+    window = NativeTraceWindow.from_summary_rows(canonical, include_previews=include_previews)
     if "model_filter_v1" in wire:
         from .topic_index import valid_models
-        for values, row in zip(window.observation_values, rows, strict=True):
+        for values, row in zip(window.observation_values, canonical, strict=True):
             models = row.get("_observationModelsV1")
             if not models or not valid_models(models):
                 invalid("missing or invalid observation models")
@@ -367,23 +424,43 @@ def validate_page(payload, query, params, wire):
     # predicates locally and validate the locator proof separately below.
     local = {key: value for key, value in params.items() if key not in CONTENT_PARAMS}
     local.update(page=1, limit=200)
+    if literal:
+        # The transaction evaluated the full normalized text. Recheck scope,
+        # metadata predicates and order locally, never match against a preview.
+        from .list_preparation import _metadata_predicates
+        local = _metadata_predicates(local)
     try:
         checked = window.list({**local, "fields": ["trace_id"]})
-        if [item["trace_id"] for item in checked["data"]] != [item["trace_id"] for item in rows]:
+        if [item["trace_id"] for item in checked["data"]] != [item["trace_id"] for item in canonical]:
             invalid("row predicate/order differs from canonical semantics")
         result = window.list(local)
+        if wire.get("metadata_only") == "true":
+            for display, source in zip(result["data"], canonical):
+                if source.get("_contentComplete") is False:
+                    display["summaryState"] = "capacity_limited"
     except (TypeError, ValueError, KeyError, TraceQueryServiceError) as exc:
         invalid(str(exc))
-    if "topic_filter_v1" in wire and rows:
+    if "topic_filter_v1" in wire and canonical:
         from .list_preparation import _content_sources
         sources = {}
         content = parse_content_filter(params)
-        for row, public in zip(rows, result["data"], strict=True):
+        for row, public in zip(canonical, result["data"], strict=True):
             topics, matches = _content_sources(row, content, query.allow_sensitive_media)
             public["matchedContentTypes"] = topics
             sources[row["trace_id"]] = matches
         result["meta"]["matchedContentSources"] = sources
     result["meta"].update(meta)
+    if directory:
+        summaries = iter(result['data'])
+        result['data'] = [directory[i] if i in directory else next(summaries) for i in range(len(rows))]
+        result['meta']['ioPreviewComplete'] = False
+    if pending:
+        # Keep the verified from/to for refresh. The count is provisional
+        # and cannot stand in for a complete unfiltered window.
+        result["meta"].pop("windowTotalItems", None)
+    if literal:
+        for key in ('keyword', 'input_keyword', 'searchType'):
+            result["meta"].pop(key, None)
     result["meta"].update(queryMode="read_model", queryContract=CONTRACT,
                           environmentFacetsComplete=True, userIdentityFacetsComplete=True,
                           agent_product=query.agent_product, agent_uuid=query.agent_uuid,
@@ -395,10 +472,16 @@ def validate_page(payload, query, params, wire):
 
 
 def facet_result(page):
-    """Keep the independent facet endpoint's existing window-count semantics."""
-    if "windowTotalItems" not in page["meta"]:
+    """Use the full window count when available, or exact manifest matches."""
+    meta = {**page["meta"], "supported": True}
+    if meta.get("summaryRefreshPending") is True:
         return None
-    meta = {**page["meta"], "totalItems": page["meta"]["windowTotalItems"], "supported": True}
+    if "windowTotalItems" in meta:
+        meta["totalItems"] = meta["windowTotalItems"]
+    elif meta.get("queryMode") != "prepared_summary":
+        return None
+    # Only a verified ID-scoped manifest omits the full window count
+    # from a prepared page. Its filtered total is still authoritative.
     for key in ("page", "limit", "totalPages", "ioPreviewComplete", "matchedContentSources"):
         meta.pop(key, None)
     return {"data": page["facets"], "meta": meta}

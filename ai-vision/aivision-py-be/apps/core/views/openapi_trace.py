@@ -216,6 +216,8 @@ class OpenAPITraceMetricsView(OpenAPIBaseView):
         payload = dict(request.data) if isinstance(request.data, dict) else {}
         params = {**dict(request.query_params.items()), **payload, "agent_product": agent_product}
         try:
+            if "allow_partial" in params:
+                raise TraceQueryServiceError("OpenAPI metrics require a complete window", 3027)
             query_user = _get_space_key_query_user(request, space, agent_product)
             result = get_default_trace_query_service().query_metrics(
                 space=space, user=query_user, query_params=params,

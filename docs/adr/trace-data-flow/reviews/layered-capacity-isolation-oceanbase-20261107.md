@@ -1,6 +1,6 @@
 # Layered Trace Capacity: OceanBase Integration Review, 2026-11-07
 
-- Record: [trace-data-flow/layered-capacity-isolation@20261107-2203](../layered-capacity-isolation.md#trace-data-flow-layered-capacity-isolation20261107-2203).
+- Record: [trace-data-flow/layered-capacity-isolation@20261107-2203](../layered-capacity-isolation-20261107-2203.md#trace-data-flow-layered-capacity-isolation20261107-2203).
 - Exact reviewed ADR SHA-256: `133bc191335d75d530bc6ab763816530807cd133d7861f8886acd832e0c29022`.
 - Previous complete revision: [20261107-2148](../layered-capacity-isolation-20261107-2148.md), preserved byte-for-byte with SHA-256 `e1f301bbf3886c39557a3290947284213f739076a3704973639b1369651fc343`; its [review](layered-capacity-isolation-research-20261107.md) remains historical.
 - Decision status: **proposed**. Implementation status: **not_started**.

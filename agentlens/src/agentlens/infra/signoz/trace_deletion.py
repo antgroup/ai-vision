@@ -5,7 +5,7 @@ import re
 import httpx
 
 from agentlens.domain.errors import Conflict, ExternalUnavailable
-from agentlens.domain.trace_source import NativeTraceSource
+from agentlens.domain.trace_source import NativeTraceSource, exact_trace_ids
 
 _TRACE_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -59,7 +59,7 @@ class NativeTraceDeletionClient:
 
     def verify_command(
         self, request_id: str, sources: list[NativeTraceSource], phases: set[str]
-    ) -> None:
+    ) -> list[str] | None:
         scope = sources[0]
         try:
             response = self.http.post(
@@ -77,8 +77,22 @@ class NativeTraceDeletionClient:
             response.raise_for_status()
             state = response.json()
             recorded = {NativeTraceSource(**item) for item in state["sources"]}
-            if state["phase"] not in phases or recorded != set(sources):
+            if (
+                state["phase"] not in phases
+                or recorded != set(sources)
+                or len(recorded) != len(state["sources"])
+            ):
                 raise Conflict("trace_not_deletable")
+            if "trace_ids" not in state and "request_id" not in state:
+                return None
+            ids = state.get("trace_ids")
+            if (
+                state.get("request_id") != request_id
+                or not exact_trace_ids(ids)
+                or not {item.trace_id for item in recorded}.issubset(ids)
+            ):
+                raise Conflict("trace_not_deletable")
+            return ids
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise ExternalUnavailable(
                 "native Trace deletion command could not be verified"

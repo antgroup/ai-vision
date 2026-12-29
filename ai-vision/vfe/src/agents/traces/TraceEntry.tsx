@@ -11,7 +11,7 @@
 
 import {
   Suspense,
-  lazy,
+  type ComponentType,
   useState,
   useEffect,
   useMemo,
@@ -59,8 +59,54 @@ import {
 
 import { resolveTraceSource, type TraceSource } from "./sourceSelection"
 
-const LfTracePage = lazy(() => import("@/pages/traces-lf/TracePage"))
-const NativeTracePage = lazy(
+// A Suspense retry can hold the first list request for ~300 ms after the
+// module arrives. Keep code splitting, but mount the authorized page as
+// soon as its import resolves. Each keyed instance owns its own completion.
+function loadableTracePage<P extends object>(
+  load: () => Promise<{ default: ComponentType<P> }>
+) {
+  return function TraceQueryPage(props: P) {
+    const { t } = useTranslation()
+    const [module, setModule] = useState<Awaited<
+      ReturnType<typeof load>
+    > | null>()
+    useEffect(() => {
+      let active = true
+      void load().then(
+        (result) => {
+          if (active) setModule(result)
+        },
+        () => {
+          if (active) setModule(null)
+        }
+      )
+      return () => {
+        active = false
+      }
+    }, [])
+    if (module === undefined) return <TraceLoadingFallback />
+    if (module === null) {
+      return (
+        <Hint
+          icon={<GitBranch />}
+          title={t("error.pageLoadFailed")}
+          action={
+            <Button variant="outline" onClick={() => window.location.reload()}>
+              {t("error.reload")}
+            </Button>
+          }
+        />
+      )
+    }
+    const Page = module.default
+    return <Page {...props} />
+  }
+}
+
+const LfTracePage = loadableTracePage(
+  () => import("@/pages/traces-lf/TracePage")
+)
+const NativeTracePage = loadableTracePage(
   () => import("@/pages/traces-otel/NativeTracePage")
 )
 

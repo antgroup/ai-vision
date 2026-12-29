@@ -53,3 +53,19 @@ unsupported Python types are not automatically stringified.
 Engine execution_options 的 isolation 优先于初始 isolation，之后才是 connect_args/URL 模式。
 后续 `Connection.execution_options` 和连接归还 reset 仍遵守 SQLAlchemy 合同。原子发布与 ledger
 必须使用默认事务连接；显式 AUTOCOMMIT 仅适用于调用方明确需要逐语句提交的操作。
+
+
+## Native Trace deletion admission
+
+Migration 015 adds `agentlens_trace_deletion_range`. The original activity
+and its optional range share the same Space membership lock and transaction.
+The range contains at most 1,000 canonical Trace IDs and a digest binding them
+to the Space, Agent, activity, role and source manifest. Missing or damaged
+bindings keep the wider lock. A membership check considers at most 128
+competing activities before falling back to a busy response.
+
+Upgrade the database before deploying scoped admission. Existing activities
+remain unscoped. No backfill is required. Older binaries ignore the new table
+and retain wider exclusion. To roll back, drain active commands and writers,
+roll back the binaries, then downgrade the schema. Apply schema changes
+outside active diagnostic workloads.

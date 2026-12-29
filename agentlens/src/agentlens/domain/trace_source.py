@@ -40,3 +40,13 @@ def decode_source_refs(value: str) -> list[NativeTraceSource]:
     if not isinstance(refs, list):
         raise ValueError("invalid native Trace source references")
     return [NativeTraceSource(**ref) for ref in refs]
+
+
+def exact_trace_ids(value: object) -> bool:
+    """Only a bounded canonical ID set can narrow a deletion or writer fence."""
+    return (
+        isinstance(value, list)
+        and 0 < len(value) <= 1000
+        and all(isinstance(v, str) and _TRACE_ID.fullmatch(v) and v != "0" * 32 for v in value)
+        and value == sorted(set(value))
+    )

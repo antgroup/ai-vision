@@ -23,6 +23,7 @@ export function TracePagination({
   page,
   totalPages,
   totalItems,
+  totalLabel,
   totalIncomplete = false,
   canGoNext = page < totalPages,
   limit,
@@ -33,6 +34,7 @@ export function TracePagination({
   page: number
   totalPages: number
   totalItems: number
+  totalLabel?: string
   totalIncomplete?: boolean
   canGoNext?: boolean
   limit: number
@@ -62,9 +64,10 @@ export function TracePagination({
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
       <span className="mr-2 hidden text-sm whitespace-nowrap text-muted-foreground sm:inline">
-        {t(totalIncomplete ? "traceSearch.incompleteTotal" : "common.total", {
-          count: totalItems,
-        })}
+        {totalLabel ??
+          t(totalIncomplete ? "traceSearch.incompleteTotal" : "common.total", {
+            count: totalItems,
+          })}
       </span>
       <Pagination
         className="mx-0 w-auto max-w-full shrink-0"

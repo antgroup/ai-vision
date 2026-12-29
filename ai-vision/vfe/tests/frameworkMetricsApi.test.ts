@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import ts from "typescript"
+import * as traceCoverage from "../src/components/traces-otel/traceCoverage.ts"
 
 // Compile the actual API module; replace only its shared HTTP boundary.
 function loadApi(get: (path: string, options: unknown) => Promise<unknown>) {
@@ -37,15 +38,20 @@ function loadApi(get: (path: string, options: unknown) => Promise<unknown>) {
   )(scheduler)
   new Function("require", "exports", outputText)(
     (name: string) =>
-      name === "./nativeQueryScheduler"
-        ? scheduler
-        : {
-            api: { get },
-            throwOnApiError: (response: { code: number; message?: string }) => {
-              if (response.code !== 0) throw new Error(response.message)
-              return response
+      name === "./traceCoverage"
+        ? traceCoverage
+        : name === "./nativeQueryScheduler"
+          ? scheduler
+          : {
+              api: { get },
+              throwOnApiError: (response: {
+                code: number
+                message?: string
+              }) => {
+                if (response.code !== 0) throw new Error(response.message)
+                return response
+              },
             },
-          },
     exports
   )
   return exports.fetchNativeTraceMetrics
@@ -130,5 +136,50 @@ test("transport, scan limit and incomplete-window errors propagate instead of re
       data: { traceCount: 200, meta },
     }))
     await assert.rejects(partial("s", params), /complete/)
+  }
+})
+
+test("only scoped, unfiltered dashboard reads accept verified partial coverage", async () => {
+  const params = {
+    from: 1,
+    to: 2,
+    agent_product: "LangChain",
+    agent_uuid: "agent",
+    include_cost: false,
+    allow_partial: true,
+  }
+  const coverage = {
+    reason: "summary_limit",
+    includedTraceCount: 24,
+    excludedTraceCount: 1,
+  }
+  const meta = { complete: false, coverage }
+  const data = { traceCount: 24, meta }
+  const get = loadApi(async () => ({ code: 0, data }))
+  assert.deepEqual(await get("s", params), { code: 0, data })
+  for (const invalid of [
+    { allow_partial: undefined },
+    { agent_uuid: undefined },
+    { include_cost: true },
+    { filters: [{ field: "name", op: "=", value: "m" }] },
+  ]) {
+    await assert.rejects(get("s", { ...params, ...invalid }), /complete/)
+  }
+  for (const invalid of [
+    { reason: "pending" },
+    { excludedTraceCount: 0 },
+    { excludedTraceCount: "1" },
+    { includedTraceCount: 23 },
+    { includedTraceCount: 0 },
+    { excludedTraceCount: -2 },
+  ]) {
+    const reject = loadApi(async () => ({
+      code: 0,
+      data: {
+        traceCount: 24,
+        meta: { complete: false, coverage: { ...coverage, ...invalid } },
+      },
+    }))
+    await assert.rejects(reject("s", params), /complete/)
   }
 })

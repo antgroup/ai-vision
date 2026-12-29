@@ -1,6 +1,7 @@
 import type { CostCoverage } from "@/features/model-pricing/types"
-import { api as coreApi, throwOnApiError } from "@/lib/api"
+import { api as coreApi, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { scheduleNativeQuery } from "./nativeQueryScheduler"
+import { readTraceCoverage, type TraceCoverage } from "./traceCoverage"
 import type { TraceFacets } from "@/agents/types/langfuse"
 import type { TraceSearchType } from "@/agents/types/trace"
 import type { TraceContentQuery } from "@/agents/traces/traceContentFilter"
@@ -66,6 +67,10 @@ function traceRoutePrefix(sourceSystem?: NativeTraceSourceSystem): string {
 
 export interface NativeTraceListParams extends TraceContentQuery {
   fields: string[]
+  allow_partial_content?: true
+  allow_partial_summaries?: true
+  allow_pending_summaries?: true
+  allow_directory_rows?: true
   purpose?: "diagnosis_input" | "session_members"
   page?: number
   limit?: number
@@ -82,18 +87,58 @@ export interface NativeTraceListParams extends TraceContentQuery {
   sourceSystem?: NativeTraceSourceSystem
 }
 
-export function fetchNativeTraceList(
+export async function fetchNativeTraceList(
   spaceId: string,
   params: NativeTraceListParams,
   signal?: AbortSignal
 ) {
-  const { sourceSystem, ...payload } = params
+  const {
+    sourceSystem,
+    allow_pending_summaries,
+    allow_directory_rows,
+    ...payload
+  } = params
   const prefix = traceRoutePrefix(sourceSystem)
-  return api
-    .post<
-      ApiResponse<NativeTraceListResponse>
-    >(`/spaces/${spaceId}/${prefix}/traces/list`, payload, { signal })
-    .then(throwOnApiError)
+  const request = (body: NativeTraceListParams) =>
+    api
+      .post<
+        ApiResponse<NativeTraceListResponse>
+      >(`/spaces/${spaceId}/${prefix}/traces/list`, body, { signal })
+      .then(throwOnApiError)
+  const pending = allow_pending_summaries
+    ? { ...payload, allow_pending_summaries }
+    : payload
+  if (!allow_pending_summaries && !allow_directory_rows) return request(payload)
+  try {
+    return await request(
+      allow_directory_rows ? { ...pending, allow_directory_rows } : pending
+    )
+  } catch (error) {
+    // A rolling upgrade can still route this read to a pre-option gateway.
+    // Never relax filters, a scope check, or any other validation failure.
+    if (
+      !signal?.aborted &&
+      error instanceof ApiBusinessError &&
+      Number(error.code) === 3027
+    ) {
+      const unknown = "Unknown trace query parameter: "
+      if (
+        allow_directory_rows &&
+        error.message === unknown + "allow_directory_rows"
+      )
+        return request(pending)
+      if (
+        allow_pending_summaries &&
+        error.message ===
+          unknown +
+            (allow_directory_rows
+              ? "allow_directory_rows, allow_pending_summaries"
+              : "allow_pending_summaries")
+      )
+        return request(payload)
+    }
+    throw error
+  }
 }
 
 /** Requested on demand when storage list facets do not use canonical environments. */
@@ -414,6 +459,7 @@ export interface NativeTraceMetricsParams {
   agent_product: string
   agent_uuid?: string | null
   include_cost?: boolean
+  allow_partial?: true
   bucket?: "minute" | "hour" | "day"
   groupBy?: "model" | "provider"
   filters?: { field: string; op: string; value: unknown }[]
@@ -456,6 +502,7 @@ export interface NativeTraceMetricsResponse {
   }[]
   meta: {
     complete: boolean
+    coverage?: TraceCoverage
     from: number
     to: number
     filters: unknown[] | string
@@ -481,6 +528,12 @@ export async function fetchNativeTraceMetrics(
   if (params.agent_uuid) search.set("agent_uuid", params.agent_uuid)
   if (params.include_cost !== undefined)
     search.set("include_cost", String(params.include_cost))
+  const allowPartial =
+    params.allow_partial === true &&
+    Boolean(params.agent_uuid) &&
+    params.include_cost === false &&
+    !params.filters?.length
+  if (allowPartial) search.set("allow_partial", "true")
   if (params.filters) search.set("filters", JSON.stringify(params.filters))
   const response = throwOnApiError(
     await api.get<ApiResponse<NativeTraceMetricsResponse>>(
@@ -488,8 +541,8 @@ export async function fetchNativeTraceMetrics(
       { signal }
     )
   )
-  if (response.data?.meta?.complete !== true) {
-    throw new Error("Trace metrics require a complete time window")
-  }
+  readTraceCoverage(response.data?.meta, allowPartial, {
+    traceCount: response.data?.traceCount,
+  })
   return response
 }

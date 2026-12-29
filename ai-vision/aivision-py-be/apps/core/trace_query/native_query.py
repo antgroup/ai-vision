@@ -49,7 +49,7 @@ TRACE_FIELDS = {key for key in FIELDS if not key.startswith(("attributes.", "res
 PARAMS = {"fields", "filters", "orderBy", "order_by", "page", "limit", "from", "to", "fromTimestamp", "toTimestamp",
           "agent_product", "agent_uuid", "searchType", "search_type", "keyword", "input_keyword", "trace_id", "traceId",
           "session_id", "sessionId", "tag", "tags", "env", "scene", "username", "entry_only", "source_system", "sourceSystem",
-          "bucket", "groupBy", "purpose", "include_cost"}
+          "bucket", "groupBy", "purpose", "include_cost", "allow_partial_content", "allow_partial_summaries"}
 SESSION_MEMBERS_PURPOSE = "session_members"
 VALID_PURPOSES = {"diagnosis_input", SESSION_MEMBERS_PURPOSE}
 
@@ -98,6 +98,20 @@ def validate_params(params):
         not isinstance(params["purpose"], str) or params["purpose"] not in VALID_PURPOSES
     ):
         error("Unknown trace query purpose")
+    if "allow_partial_summaries" in params:
+        partial = params["allow_partial_summaries"]
+        if type(partial) is not bool or (partial and (
+                params.get("purpose") or params.get("entry_only") or requests_input_evidence(params))):
+            error("Partial summaries require an ordinary list and a boolean option")
+    if "allow_partial_content" in params:
+        partial = params["allow_partial_content"]
+        if type(partial) is not bool:
+            error("allow_partial_content must be a boolean")
+        search = params.get("searchType", params.get("search_type"))
+        if partial and (params.get("purpose") or params.get("entry_only") or requests_input_evidence(params)
+                        or not (params.get("input_keyword") or
+                                (params.get("keyword") and search in ("input", "output")))):
+            error("Partial coverage requires an ordinary literal input or output search")
     unknown = set(params) - PARAMS - CONTENT_PARAMS
     if unknown:
         error("Unknown trace query parameter: " + ", ".join(sorted(unknown)))

@@ -170,6 +170,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/dialogs/AlertDialogContent.tsx",
     "./useDialogFocus": "components/dialogs/useDialogFocus.ts",
     "./dialogLayout": "components/dialogs/dialogLayout.ts",
+    "./traceCoverage": "components/traces-otel/traceCoverage.ts",
     "./nativeQueryScheduler": "components/traces-otel/nativeQueryScheduler.ts",
     "@/components/traces-otel/nativeQueryScheduler":
       "components/traces-otel/nativeQueryScheduler.ts",

@@ -781,6 +781,10 @@ def rebind_bounded_snapshot_selection(
     if original is None:
         raise Validation("retest requires a bounded source Task snapshot")
     result = copy.deepcopy(snapshot)
+    # A retest inherits execution conditions, never source authority. The caller
+    # binds its own current selection and the immediate predecessor separately.
+    result.pop("native_trace_sources", None)
+    result.pop("native_trace_comparison_sources", None)
     updated = copy.deepcopy(original)
     updated["fixed_trace_ids"] = list(trace_ids)
     try:

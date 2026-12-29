@@ -212,8 +212,9 @@ function dashboardTree(
   error?: Error,
   events: unknown[] = [],
   agentProduct = "LangChain",
-  locale?: "zh-CN" | "en-US",
-  activeEventType = "all"
+  locale?: "zh-CN" | "en-US" | "ja-JP",
+  activeEventType = "all",
+  operationCoverage?: unknown
 ) {
   const translations = locale
     ? JSON.parse(
@@ -290,7 +291,10 @@ function dashboardTree(
       }
     if (name.endsWith("useSectionQuery"))
       return {
-        useSectionQuery: () => ({ data: { rows: events }, loading: false }),
+        useSectionQuery: () => ({
+          data: { rows: events, traceCoverage: operationCoverage },
+          loading: false,
+        }),
       }
     if (name.endsWith("chartHelpers")) return { pivotTimeseries: () => null }
     if (name.endsWith("timeStep")) return { resolveDefaultStep: () => "P1D" }
@@ -965,3 +969,53 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     )
   })
 }
+
+test("partial metrics and recent calls display independent coverage without claiming a complete window", () => {
+  const coverage = {
+    reason: "summary_limit",
+    includedTraceCount: 24,
+    excludedTraceCount: 1,
+  }
+  const partial = {
+    ...response,
+    traceCount: 24,
+    meta: { complete: false, coverage },
+  }
+  const tree = dashboardTree(
+    partial,
+    undefined,
+    [],
+    "LangChain",
+    "zh-CN",
+    "all",
+    {
+      ...coverage,
+      includedTraceCount: 22,
+      excludedTraceCount: 3,
+    }
+  )
+  const copy = elements(tree, "p")
+    .map((p) => p.children)
+    .flat()
+    .join(" ")
+  assert.match(copy, /统计仅覆盖 24 条轨迹，另有 1 条/)
+  assert.match(copy, /最近调用仅来自 22 条轨迹，另有 3 条/)
+  assert.doesNotMatch(copy, /完整时间窗统计|统计覆盖所选时间范围/)
+  assert.equal(
+    elements(tree, "stats-card").find((card) => card.title === "轨迹数")?.value,
+    24
+  )
+  assert.equal(
+    elements(tree, "chart-panel").some(
+      (chart) => chart.subtitle === "完整时间窗统计"
+    ),
+    false
+  )
+  const recovered = dashboardTree(response, undefined, [], "LangChain", "zh-CN")
+  const fullCopy = elements(recovered, "p")
+    .map((p) => p.children)
+    .flat()
+    .join(" ")
+  assert.match(fullCopy, /完整时间窗统计/)
+  assert.doesNotMatch(fullCopy, /摘要超限/)
+})

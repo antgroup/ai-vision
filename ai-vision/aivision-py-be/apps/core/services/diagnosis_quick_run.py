@@ -28,11 +28,16 @@ from .diagnosis_quick_input import (
     normalize_input,
     normalize_run_input,
 )
-from .diagnosis_trace_index import index_locked_receipts, parse_task_schedule
+from .diagnosis_trace_index import (
+    index_locked_receipts,
+    parse_task_schedule,
+    receipt_writer_trace_ids,
+)
 from .trace_deletion import (
     TraceDeletionError,
     fence_native_trace_writes,
     native_trace_writer,
+    writer_trace_ids,
 )
 
 
@@ -232,26 +237,23 @@ def receipt_context(user, space_id, receipt):
     return ctx, context
 
 
+def _plan_scope(intent, plan):
+    if not isinstance(plan, dict) or not isinstance(plan.get("dataset_spec"), dict):
+        return None
+    return receipt_writer_trace_ids(
+        intent,
+        plan.get("trace_ids"),
+        plan.get("comparison"),
+        plan["dataset_spec"].get("trace_selection"),
+    )
+
+
 def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
     intent = (normalize_run_input if saved_diagnoser else normalize_input)(
         body, agent_uuid
     )
     ctx, agent = authorize(user, space_id, agent_uuid)
-    try:
-        with native_trace_writer(
-            space_uuid=ctx.space.uuid, agent_uuid=agent.uuid,
-        ):
-            return _submit_admitted(
-                user, space_id, agent_uuid, intent, ctx, agent,
-                saved_diagnoser=saved_diagnoser,
-            )
-    except TraceDeletionError as exc:
-        raise QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", exc.status, True) from exc
-
-
-def _submit_admitted(user, space_id, agent_uuid, intent, ctx, agent, *, saved_diagnoser):
-    remote_prefix = "runs" if saved_diagnoser else "quick-runs"
-    spec = dataset_for(ctx, agent)
+    selected = [intent["trace_ids"]]
     existing = (
         DiagnosisQuickRunRequest.objects.select_related("space", "agent")
         .filter(space=ctx.space, user=user, request_id=intent["request_id"])
@@ -270,6 +272,52 @@ def _submit_admitted(user, space_id, agent_uuid, intent, ctx, agent, *, saved_di
         _, old_context = receipt_context(user, space_id, original)
         if original.agent_id != agent.pk or not old_context["can_retest"]:
             raise QuickRunError("QUICK_BEFORE_UNSUPPORTED")
+        selected.append(old_context["trace_ids"])
+    scope = writer_trace_ids(*selected)
+    if (
+        scope
+        and existing
+        and _plan_scope(existing.canonical_input, existing.resolved_plan) != scope
+    ):
+        # A legacy receipt without an exact frozen selection must stay broad.
+        scope = None
+    try:
+        with native_trace_writer(
+            space_uuid=ctx.space.uuid,
+            agent_uuid=agent.uuid,
+            trace_ids=scope,
+        ) as admitted:
+            return _submit_admitted(
+                user,
+                space_id,
+                agent_uuid,
+                intent,
+                ctx,
+                agent,
+                existing=existing,
+                fingerprint=fingerprint,
+                admitted=admitted,
+                saved_diagnoser=saved_diagnoser,
+            )
+    except TraceDeletionError as exc:
+        raise QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", exc.status, True) from exc
+
+
+def _submit_admitted(
+    user,
+    space_id,
+    agent_uuid,
+    intent,
+    ctx,
+    agent,
+    *,
+    existing,
+    fingerprint,
+    admitted,
+    saved_diagnoser,
+):
+    remote_prefix = "runs" if saved_diagnoser else "quick-runs"
+    spec = dataset_for(ctx, agent)
     if existing:
         receipt_authorized(user, space_id, existing)
         # Validate frozen source/model policy before any receipt lease update.
@@ -296,6 +344,8 @@ def _submit_admitted(user, space_id, agent_uuid, intent, ctx, agent, *, saved_di
         payload = {k: v for k, v in intent.items() if k not in {"request_id"}}
         payload.update(space_uuid=str(ctx.space.uuid), dataset_spec=spec)
         prepared = remote("POST", f"{remote_prefix}/preflight", json=payload)
+    if admitted and _plan_scope(intent, prepared["plan"]) != admitted:
+        raise QuickRunError("QUICK_PLAN_CHANGED", 409)
     now = timezone.now()
     with transaction.atomic():
         fence_native_trace_writes()
@@ -340,6 +390,11 @@ def _submit_admitted(user, space_id, agent_uuid, intent, ctx, agent, *, saved_di
             raise QuickRunError("QUICK_REQUEST_CONFLICT", 409)
         if receipt.provisioning_step == "source_deleted":
             raise QuickRunError("QUICK_SOURCE_DELETED", 409)
+        if (
+            admitted
+            and _plan_scope(receipt.canonical_input, receipt.resolved_plan) != admitted
+        ):
+            raise QuickRunError("QUICK_PLAN_CHANGED", 409)
         if receipt.lease_until and receipt.lease_until > now:
             return {
                 "state": "provisioning",

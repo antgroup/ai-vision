@@ -227,6 +227,17 @@ class TraceDeletionActivityModel(Base):
     __table_args__ = (Index("idx_trace_deletion_activity", "space_uuid", "phase", "agent_uuid"),)
 
 
+class TraceDeletionRangeModel(Base):
+    """An optional proof. A missing proof never narrows an activity."""
+
+    __tablename__ = "agentlens_trace_deletion_range"
+
+    space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    activity_uuid: Mapped[str] = mapped_column(String(128), primary_key=True)
+    trace_ids: Mapped[str] = mapped_column(Text, nullable=False)
+    binding_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class SpaceAdmissionModel(Base):
     __tablename__ = "agentlens_space_admission"
     space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)

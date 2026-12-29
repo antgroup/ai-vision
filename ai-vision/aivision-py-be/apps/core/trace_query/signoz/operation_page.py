@@ -7,6 +7,7 @@ from ..types import BaseTraceQuery, TraceQueryServiceError
 from ..semantics.observations import iso_timestamp
 from .query_control import query_mode
 from .read_model import PATH, projection_context
+from .statistics_coverage import decode_window_coverage
 
 CONTRACT = 'native-trace-operation-page-v1'
 KINDS = {'GENERATION': 'llm', 'EMBEDDING': 'llm', 'TOOL': 'tool'}
@@ -47,7 +48,7 @@ def _observation(row, identifier, kind, at):
             'input_truncated': preview['input_truncated'], 'output_truncated': preview['output_truncated']}
 
 
-def query_operation_page(provider, query, *, limit, physical_user=None, _prices=None):
+def query_operation_page(provider, query, *, limit, physical_user=None, allow_partial=False, _prices=None):
     if query_mode() == 'raw':
         return None
     frozen = {key: value for key, value in provider._freeze_window_params(query).items() if key != 'username'}
@@ -59,8 +60,11 @@ def query_operation_page(provider, query, *, limit, physical_user=None, _prices=
     prices = get_space_model_prices(query.space) if _prices is None else _prices
     wire.update(agent_uuid=query.agent_uuid or '', projection_context=projection_context(prices), limit=limit)
     from .performance_capabilities import performance_capabilities
-    if performance_capabilities(client).get('operation_facts') is True:
+    capabilities = performance_capabilities(client)
+    if capabilities.get('operation_facts') is True:
         wire['include_facts'] = 'true'
+        if allow_partial and query.agent_uuid and capabilities.get('partial_statistics') is True:
+            wire['allow_partial'] = 'true'
     try:
         payload = client.get(PATH + '/operation-page', params=wire)
     except TraceQueryServiceError as exc:
@@ -71,11 +75,11 @@ def query_operation_page(provider, query, *, limit, physical_user=None, _prices=
         if not isinstance(payload.get('reason'), str) or not payload['reason']:
             invalid('unsupported response needs a reason')
         return None
-    if (not isinstance(payload, dict) or payload.get('supported') is not True or payload.get('complete') is not True
+    if (not isinstance(payload, dict) or payload.get('supported') is not True
             or payload.get('contract') != CONTRACT):
         invalid('missing complete versioned contract')
     meta = payload.get('meta')
-    if not isinstance(meta, dict) or meta.get('complete') is not True or meta.get('representation') != 'operations-v1':
+    if not isinstance(meta, dict) or meta.get('representation') != 'operations-v1':
         invalid('missing complete operation representation')
     generation = meta.get('maintenance_generation')
     if type(generation) is not int or not 1 <= generation < 2**63:
@@ -87,6 +91,7 @@ def query_operation_page(provider, query, *, limit, physical_user=None, _prices=
     for key in ('from', 'to', 'limit'):
         if type(meta.get(key)) is not int or meta[key] != wire[key]:
             invalid('query bounds differ: ' + key)
+    coverage = decode_window_coverage(payload, wire)
     rows, more = payload.get('data'), payload.get('has_more')
     if (not isinstance(rows, list) or len(rows) > limit or type(more) is not bool
             or more and len(rows) != limit):
@@ -119,6 +124,11 @@ def query_operation_page(provider, query, *, limit, physical_user=None, _prices=
         selected.append(({'id': trace}, _observation(row, observation, kind, at), KINDS[kind], at))
     if selected and any(item[1].get('_eventPreview') for item in selected) and not all(item[1].get('_eventPreview') for item in selected):
         invalid('partial operation preview page')
+    if coverage:
+        if (len(summaries) > coverage['includedTraceCount']
+                or any(not item[1].get('_eventPreview') for item in selected)):
+            invalid('partial operation page requires covered Trace previews')
+        window.statistics_coverage = coverage
     window.rows = list(summaries.values())
     window.maintenance_generation = generation
     return window, selected

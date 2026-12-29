@@ -5,12 +5,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	_ "time/tzdata"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/pprofextension"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/extension"
 	"go.opentelemetry.io/collector/otelcol"
@@ -55,9 +57,17 @@ func components() (otelcol.Factories, error) {
 	if err != nil {
 		return otelcol.Factories{}, err
 	}
+	split, err := boundedotlphttpexporter.TraceRetryIsolationEnabled()
+	if err != nil {
+		return otelcol.Factories{}, err
+	}
+	isolated, err := boundedotlphttpexporter.TraceWriteIsolationEnabled()
+	if err != nil {
+		return otelcol.Factories{}, err
+	}
 	factories.Processors, err = processor.MakeFactoryMap(
 		memorylimiterprocessor.NewFactory(), spaceauthprocessor.NewFactory(),
-		modelbillingprocessor.NewFactory(), batchprocessor.NewFactory(),
+		modelbillingprocessor.NewFactory(), gatewayBatchFactory(isolated, split),
 	)
 	if err != nil {
 		return otelcol.Factories{}, err
@@ -67,4 +77,40 @@ func components() (otelcol.Factories, error) {
 		return otelcol.Factories{}, err
 	}
 	return factories, nil
+}
+
+// W1 keeps input boundaries up to conflict-aware packing. With scheduled
+// retries a queue full error must reach the receiver before it replies. Only
+// bypass an asynchronous batch directly feeding that single native exporter.
+func gatewayBatchFactory(isolated, split bool) processor.Factory {
+	base := batchprocessor.NewFactory()
+	if !isolated && !split {
+		return base
+	}
+	return processor.NewFactory(base.Type(), base.CreateDefaultConfig,
+		processor.WithTraces(func(ctx context.Context, set processor.CreateSettings, cfg component.Config, next consumer.Traces) (processor.Traces, error) {
+			if isolated || boundedotlphttpexporter.HasRetryQueue(next) {
+				return requestTraces{Traces: next}, nil
+			}
+			return base.CreateTracesProcessor(ctx, set, cfg, next)
+		}, base.TracesProcessorStability()),
+		processor.WithLogs(func(ctx context.Context, set processor.CreateSettings, cfg component.Config, next consumer.Logs) (processor.Logs, error) {
+			if boundedotlphttpexporter.HasRetryQueue(next) {
+				return requestLogs{Logs: next}, nil
+			}
+			return base.CreateLogsProcessor(ctx, set, cfg, next)
+		}, base.LogsProcessorStability()),
+		processor.WithMetrics(base.CreateMetricsProcessor, base.MetricsProcessorStability()))
+}
+
+type requestTraces struct {
+	component.StartFunc
+	component.ShutdownFunc
+	consumer.Traces
+}
+
+type requestLogs struct {
+	component.StartFunc
+	component.ShutdownFunc
+	consumer.Logs
 }

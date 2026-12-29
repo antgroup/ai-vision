@@ -135,6 +135,7 @@ export function FrameworkDashboard({
   const queryClient = useQueryClient()
   const sourceSystem = useSourceSystem()
   const dashboardReadId = useId()
+  const allowPartial = Boolean(agentUuid) && sourceSystem === "signoz"
   const [trend, setTrend] = useState<"usage" | "activity">("usage")
   const [collapsed, setCollapsed] = useState(false)
   const [eventType, setEventType] = useState("all")
@@ -157,7 +158,7 @@ export function FrameworkDashboard({
   const unknown = t("metrics.framework.unknown")
   const fullListHref = (view: "trace" | "session" = "trace") =>
     frameworkTraceHref({ spaceId, agentProduct, agentUuid, from, to, view })
-  const listAction = (view: "trace" | "session" = "trace") => (
+  const listAction = (view: "trace" | "session", partial = false) => (
     <a
       className="inline-flex rounded px-2 py-1 text-xs underline underline-offset-4 focus-visible:outline-2"
       href={fullListHref(view)}
@@ -165,7 +166,9 @@ export function FrameworkDashboard({
       {t(
         view === "session"
           ? "metrics.framework.openSessionList"
-          : "metrics.framework.openTraceList"
+          : partial
+            ? "metrics.framework.viewTraceList"
+            : "metrics.framework.openTraceList"
       )}
     </a>
   )
@@ -255,6 +258,7 @@ export function FrameworkDashboard({
           bucket: "hour",
           groupBy: "model",
           include_cost: false,
+          allow_partial: allowPartial || undefined,
         },
         signal
       )
@@ -289,12 +293,17 @@ export function FrameworkDashboard({
       ? previousMetrics
       : (metricsQuery.data ?? previousMetrics)
   const metrics = useMemo(
-    () => frameworkMetricsView(metricsRead?.data, unknown),
-    [metricsRead, unknown]
+    () => frameworkMetricsView(metricsRead?.data, unknown, allowPartial),
+    [metricsRead, unknown, allowPartial]
   )
   const metricsWindow = metricsRead?.window ?? queryWindow
   const metricsLoading = metricsQuery.isLoading && !metrics
   const summary = metrics?.summary
+  const metricsLabel = t(
+    metrics?.traceCoverage
+      ? "metrics.framework.partialWindow"
+      : "metrics.framework.window"
+  )
   const usageDescription = (field: "input" | "output" | "total") => {
     const cell = metrics?.summaryUsage[field]
     if (cell?.status === "subtotal") {
@@ -512,8 +521,12 @@ export function FrameworkDashboard({
   // on it, so a fresh object literal each render would retrigger the query in a
   // loop and leave the panel spinning forever.
   const eventStreamParams = useMemo(
-    () => ({ agent_uuid: agentUuid || undefined, limit: 200 }),
-    [agentUuid]
+    () => ({
+      agent_uuid: agentUuid || undefined,
+      limit: 200,
+      ...(allowPartial && { allow_partial: true }),
+    }),
+    [agentUuid, allowPartial]
   )
   const eventsTimeseriesParams = useMemo(
     () => ({ agent_uuid: agentUuid || undefined }),
@@ -530,6 +543,7 @@ export function FrameworkDashboard({
     params: eventStreamParams,
     enabled: Boolean(spaceId && agentProduct),
   })
+  const operationsCoverage = eventStreamQuery.data?.traceCoverage
   // Events trend is likewise aggregated server-side (time bucket × kind).
   const eventsTimeseriesQuery = useSectionQuery({
     queryKey: "framework.events.timeseries",
@@ -911,10 +925,18 @@ export function FrameworkDashboard({
           role={metricsError ? "alert" : "status"}
         >
           <p>
-            {t("metrics.framework.window")} ·{" "}
+            {metricsLabel} ·{" "}
             {new Date(metricsWindow.from).toLocaleString(i18n.language)} —{" "}
             {new Date(metricsWindow.to).toLocaleString(i18n.language)}
           </p>
+          {metrics?.traceCoverage && (
+            <p className="font-medium text-amber-800 dark:text-amber-300">
+              {t("metrics.framework.partialMetrics", {
+                included: metrics.traceCoverage.includedTraceCount,
+                excluded: metrics.traceCoverage.excludedTraceCount,
+              })}
+            </p>
+          )}
           {metrics && metricsRead?.computedAt ? (
             <p>
               <time dateTime={new Date(metricsRead.computedAt).toISOString()}>
@@ -988,7 +1010,13 @@ export function FrameworkDashboard({
             <summary className="w-fit cursor-pointer rounded focus-visible:outline-2">
               {t("metrics.framework.measurementDetails")}
             </summary>
-            <p className="mt-1">{t("metrics.framework.limit")}</p>
+            <p className="mt-1">
+              {t(
+                metrics?.traceCoverage
+                  ? "metrics.framework.partialLimit"
+                  : "metrics.framework.limit"
+              )}
+            </p>
           </details>
         </div>
         <div className={cn("mt-4 space-y-4", collapsed && "hidden")}>
@@ -1037,7 +1065,9 @@ export function FrameworkDashboard({
                   : (metrics?.summaryUsage.total.value ?? unknown)
               }
               headerMeta={
-                metrics?.summaryUsage.total.status === "subtotal"
+                metrics?.summaryUsage.total.status === "subtotal" ||
+                (metrics?.traceCoverage &&
+                  metrics.summaryUsage.total.status === "complete")
                   ? t("metrics.framework.knownSubtotalLabel")
                   : undefined
               }
@@ -1198,6 +1228,17 @@ export function FrameworkDashboard({
                     : "empty"
             }
           >
+            {operationsCoverage && (
+              <p
+                role="status"
+                className="mb-2 text-sm font-medium text-amber-800 dark:text-amber-300"
+              >
+                {t("metrics.framework.partialOperations", {
+                  included: operationsCoverage.includedTraceCount,
+                  excluded: operationsCoverage.excludedTraceCount,
+                })}
+              </p>
+            )}
             <EventTable
               className="w-full"
               columns={operationColumns}
@@ -1221,7 +1262,7 @@ export function FrameworkDashboard({
               eventTypeOptions={eventOptions}
               eventColorMap={eventColorMap}
               showAllLabel={t("metrics.framework.showLoaded")}
-              toolbarActions={listAction()}
+              toolbarActions={listAction("trace", Boolean(operationsCoverage))}
               rowActions={(row) => rowActions(row.source ?? {}, eventWindow)}
               showAll={showAll}
               onPageChange={setPage}
@@ -1304,7 +1345,7 @@ export function FrameworkDashboard({
                   ? t("metrics.framework.unknownGroups", {
                       count: metrics.unknownModelCount,
                     })
-                  : t("metrics.framework.window")
+                  : metricsLabel
               }
               bar={modelChart.bar}
               pie={modelChart.pie}

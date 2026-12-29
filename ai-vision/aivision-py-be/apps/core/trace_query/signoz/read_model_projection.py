@@ -6,6 +6,8 @@ from contextlib import closing
 from heapq import nlargest
 from types import SimpleNamespace
 
+from requests import HTTPError
+
 from ..native_query import NativeTraceWindow, FIELDS
 from ..native_projection import _display_preview
 from ..metrics_projection import VERSION as METRICS_VERSION, project_metrics
@@ -16,6 +18,9 @@ from ..semantics.usage import ambiguous_call_ids
 from ..types import TraceDetailQuery, TraceQueryServiceError
 from ..memory_budget import query_memory_scope, positive_setting
 from .read_model import MODEL_FIELD, PATH, SEMANTICS_VERSION, projection_context
+
+
+METADATA_SOURCE_CONTRACT = "native-trace-source-metadata-v2"
 
 
 class ProjectionDeferred(Exception):
@@ -59,7 +64,8 @@ def _oversized_attribute(value):
 
 
 def build_projection(snapshot, *, space_id, prices, include_topics=False):
-    if (snapshot.get("supported") is not True or snapshot.get("contract") != "native-trace-source-v1"
+    metadata_only = snapshot.get("contract") == METADATA_SOURCE_CONTRACT
+    if (snapshot.get("supported") is not True or snapshot.get("contract") not in ("native-trace-source-v1", METADATA_SOURCE_CONTRACT)
             or snapshot.get("complete") is not True):
         raise ProjectionDeferred(snapshot.get("reason", "incomplete_snapshot"))
     trace_id, revision, spans = snapshot.get("trace_id"), snapshot.get("source_revision"), snapshot.get("spans")
@@ -98,6 +104,8 @@ def build_projection(snapshot, *, space_id, prices, include_topics=False):
     window = NativeTraceWindow([{"traceId": trace_id, "spans": spans}], project_id=space_id,
                                prices=prices, include_previews=True)
     trace, row = window.traces[0], dict(window.rows[0])
+    if metadata_only:
+        row["ioPreview"].update(input=None, output=None, inputTruncated=True, outputTruncated=True)
     tags = trace["tags"]
     scenes = sorted({str(value) for value in window.observation_values[0].get("resource.attributes.ant.agent.scene", [])
                      if value not in (None, "")})
@@ -113,7 +121,8 @@ def build_projection(snapshot, *, space_id, prices, include_topics=False):
         # Selecting such an operation explicitly retains the verified fallback.
         if len(observation['name']) > 512:
             continue
-        values = {key: _display_preview(observation[key]) for key in ('input', 'output')}
+        values = {key: (None, True) if metadata_only else _display_preview(observation[key])
+                  for key in ('input', 'output')}
         status = str(observation['otelStatus'].get('code', '0')).upper()
         previews[observation['id']] = {
             'name': observation['name'], 'latency': observation['latency'],
@@ -136,10 +145,16 @@ def build_projection(snapshot, *, space_id, prices, include_topics=False):
     io_aliases = set(content_fields) | {'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
     if oversized_attributes.intersection(set(FIELDS) - io_aliases):
         raise ProjectionDeferred('metadata_value_outside_v1_bounds')
-    if oversized_attributes or sum(len(str(row.get(key) or '').encode('utf-8')) for key in content_fields) > 2 << 20:
-        row['_contentComplete'] = False
+    # Prepared literal searches may only reuse explicitly complete content.
+    # Keep old projections with no proof on the exact-source path.
+    row['_contentComplete'] = not (metadata_only or oversized_attributes
+        or sum(len(str(row.get(key) or '').encode('utf-8')) for key in content_fields) > 2 << 20)
+    if not row['_contentComplete']:
+        # Missing projection text need not imply missing source text. Only the
+        # transaction that measured this revision can prove a hard source cap.
+        row['_bodyUnavailable'] = metadata_only and snapshot.get('body_unavailable') is True
         for key in list(row):
-            if key in content_fields or key in oversized_attributes:
+            if key in content_fields or key in oversized_attributes or (metadata_only and key in io_aliases):
                 row[key] = None
     # Match NativeTraceWindow's existing literal, lower-normalized search bytes.
     text = lambda key: str(row.get(key) or "").lower()
@@ -194,7 +209,7 @@ def build_projection(snapshot, *, space_id, prices, include_topics=False):
     row['_pricingInventoryV1'] = groups if groups is not None and _payload_size(groups) <= min(65536, available) else None
     if include_topics:
         from .topic_index import project_topics
-        topics = project_topics(trace)
+        topics = {'mask': -1, 'sources': []} if metadata_only else project_topics(trace)
         # Pricing and statistics retain their existing priority and budgets.
         remaining = available - _payload_size(row['_pricingInventoryV1']) - len(', "_contentIndexV1": ')
         if _payload_size(topics) > remaining:
@@ -273,13 +288,13 @@ def _recover_source(client, space_id, identifier, snapshot):
     return snapshot
 
 
-def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False):
+def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False, record_limit=False, allow_compact=True):
     """Hold admission through publication, without joining split or paged sources."""
     snapshots = None
     large = []
+    budget = positive_setting('AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 * 1024 * 1024)
     try:
-        with query_memory_scope(max_bytes=positive_setting(
-                'AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 * 1024 * 1024)):
+        with query_memory_scope(max_bytes=budget):
             if paged:
                 from .source_pages import read_source_pages
                 snapshots = [read_source_pages(client, space_id=space_id, trace_id=identifiers[0])]
@@ -295,7 +310,15 @@ def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False):
                         snapshots = [row for row in snapshots if not _needs_pages(row)]
             if snapshots:
                 try:
-                    yield ([row['trace_id'] for row in snapshots] if large else identifiers), snapshots
+                    current_ids = [row['trace_id'] for row in snapshots] if large else identifiers
+                    # A single compact read never gets authority to change an unrelated Trace.
+                    for i in range(len(snapshots)):
+                        reason = snapshots[i].get('reason')
+                        if allow_compact and snapshots[i].get('supported') is False and reason in {
+                                'source_trace_payload_limit', 'source_memory_budget', 'source_empty_or_too_large'}:
+                            snapshots[i] = _metadata_snapshot(client, space_id, current_ids[i],
+                                                               record_limit and reason != 'source_memory_budget')
+                    yield current_ids, snapshots
                 finally:
                     snapshots = None
             elif not large:
@@ -307,16 +330,59 @@ def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False):
         # Each oversized Trace has its own revision CAS. Publish ordinary
         # sources first, then decode only one complete paged Trace at a time.
         for identifier in large:
-            yield from _bounded_snapshot_chunks(client, space_id, [identifier], paged=True)
+            yield from _bounded_snapshot_chunks(client, space_id, [identifier], paged=True, record_limit=record_limit, allow_compact=allow_compact)
         return
     # Split after leaving the exception handler so its traceback cannot
     # retain a failed load. An oversized singleton stays dirty for retry.
     if len(identifiers) > 1:
         middle = len(identifiers) // 2
-        yield from _bounded_snapshot_chunks(client, space_id, identifiers[:middle])
-        yield from _bounded_snapshot_chunks(client, space_id, identifiers[middle:])
+        yield from _bounded_snapshot_chunks(client, space_id, identifiers[:middle], record_limit=record_limit, allow_compact=allow_compact)
+        yield from _bounded_snapshot_chunks(client, space_id, identifiers[middle:], record_limit=record_limit, allow_compact=allow_compact)
     else:
+        if not allow_compact:
+            yield identifiers, [{'supported': False, 'reason': 'source_memory_budget', 'trace_id': identifiers[0]}]
+            return
+        # Even a compact read can exhaust the remainder of the source budget.
+        # Retry once with a fresh slot before isolating this candidate. Local
+        # memory pressure alone never authorizes a durable refusal.
+        try:
+            with query_memory_scope(max_bytes=budget):
+                compact = _metadata_snapshot(client, space_id, identifiers[0], False)
+                yield identifiers, [compact]
+            return
+        except TraceQueryServiceError as exc:
+            if exc.code != 3036:
+                raise
+        # Preserve dirty state and advance the worker cursor. An oversized
+        # source must neither OOM the worker nor starve later healthy Traces.
         yield identifiers, [{'supported': False, 'reason': 'source_memory_budget', 'trace_id': identifiers[0]}]
+
+
+def _request_metadata(client, scope, record_limit):
+    # Storage alone can prove a deterministic limit and fence it to the
+    # measured revision. Never send an inferred reason or a memory refusal.
+    if record_limit:
+        try:
+            return client.post(PATH + "/snapshot", payload={**scope, "metadata_only": True})
+        except TraceQueryServiceError as exc:
+            if exc.code != 3019:
+                raise
+        except HTTPError as exc:
+            if exc.response is None or exc.response.status_code not in (404, 405):
+                raise
+    # A different replica may still support only the read-only route.
+    return client.get(PATH + "/snapshot", params={**scope, "metadata_only": "true"})
+
+
+def _metadata_snapshot(client, space_id, identifier, record_limit):
+    compact = _request_metadata(client, {"space_id": str(space_id), "trace_id": identifier}, record_limit)
+    if (isinstance(compact, dict) and compact.get("supported") is False
+            and isinstance(compact.get("reason"), str) and compact["reason"]):
+        return {**compact, "trace_id": identifier}
+    if (not isinstance(compact, dict) or compact.get("supported") is not True
+            or compact.get("trace_id") != identifier or compact.get("contract") != METADATA_SOURCE_CONTRACT):
+        return {"supported": False, "trace_id": identifier, "reason": "invalid_metadata_snapshot"}
+    return compact
 
 
 def _publish_chunk(client, payloads, payload_sizes=None):
@@ -371,6 +437,8 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                                                 "after_trace_id": after_trace_id,
                                                 "required_supplement": METRICS_VERSION,
                                                 "required_statistics": STATISTICS_VERSION,
+                                                "required_body_coverage": "v1",
+                                                "required_summary_limit": "v1",
                                                 "projection_context": projection_context(prices),
                                                 "required_pricing": PRICING_CONTRACT, "required_topics": "v1"})
     if dirty.get("supported") is not True:
@@ -410,7 +478,8 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         chunk = identifiers[offset:offset+100]
         # A consumer exception/cancellation must close the suspended generator
         # immediately, even while its traceback retains the caller's frame.
-        with closing(_bounded_snapshot_chunks(client, space_id, chunk)) as batches:
+        with closing(_bounded_snapshot_chunks(client, space_id, chunk,
+                record_limit=dirty.get("summary_limit_version") == "v1")) as batches:
             for chunk, snapshots in batches:
                 payloads = []
                 payload_sizes = []

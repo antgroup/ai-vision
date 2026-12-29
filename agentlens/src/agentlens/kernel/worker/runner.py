@@ -489,7 +489,9 @@ class Runner:
             return self._run_admitted(task_uuid)
         verified = frozen_admission(snapshot)
         try:
-            with self.trace_deletion.writers(space, verified):
+            with self.trace_deletion.writers(
+                space, verified, expected_agent=(snapshot.get("job") or {}).get("agent_uuid") or ""
+            ):
                 self._run_admitted(task_uuid)
         except Conflict as exc:
             if str(exc) == "source_busy":
