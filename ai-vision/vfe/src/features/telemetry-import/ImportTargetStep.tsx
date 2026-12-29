@@ -22,6 +22,7 @@ import { useAgent } from "@/contexts/AgentContext"
 import { throwOnApiError } from "@/lib/api"
 import { telemetryImportApi } from "./api"
 import { ImportIssues, ImportRequestError } from "./feedback"
+import { isValidImportRate } from "./readiness"
 import {
   DAY_MS,
   HOUR_MS,
@@ -193,8 +194,7 @@ export function ImportTargetStep({
     if (end > Date.now() - HOUR_MS) errors.push("window_end_too_recent")
     if (end - start > readiness.job_limits.max_window_days * DAY_MS)
       errors.push("window_limit_exceeded")
-    if (rate.trim() === "" || !Number.isFinite(rateLimit) || rateLimit < 0.1)
-      errors.push("invalid_rate_limit")
+    if (!isValidImportRate(rate)) errors.push("invalid_rate_limit")
     setValidation(errors)
     if (errors.length) return
     const controller = new AbortController()

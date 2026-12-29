@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { telemetryImportApi } from "./api"
 import { ImportRequestError } from "./feedback"
+import { isValidImportRate } from "./readiness"
 import type {
   ConnectionResult,
   ReusableDatasource,
@@ -124,9 +125,7 @@ export function LangfuseConnectStep({
   }
 
   const result = connection?.result
-  const parsedRate = Number(rate)
-  const rateValid =
-    rate.trim() !== "" && Number.isFinite(parsedRate) && parsedRate >= 0.1
+  const rateValid = isValidImportRate(rate)
   return (
     <div className="space-y-5">
       {sources.length > 0 && (

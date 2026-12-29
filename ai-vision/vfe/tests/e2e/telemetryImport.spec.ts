@@ -496,6 +496,98 @@ test("browser Back after switching from Edit scope to Import history renders ord
   await expect(field("connect.secretKey")).toHaveCount(0)
 })
 
+test("Edit scope reopens Step 2 directly after Browser Back, Wizard Back to Step 1, and Browser Forward", async ({
+  page,
+}) => {
+  const { controls } = await fixture(page, { saved: false })
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importTab(page, "flow.manual").click()
+  await field("connect.host").fill(host)
+  await field("connect.publicKey").fill("fixture-public")
+  await field("connect.secretKey").fill("fixture-secret")
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  const originalFrom = await field("target.from").inputValue()
+  const originalTo = await field("target.to").inputValue()
+  expect(originalFrom).toBeTruthy()
+  expect(originalTo).toBeTruthy()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  // Browser Back -> Step 2, then Wizard Back -> Step 1.
+  await page.goBack()
+  await expect(field("target.from")).toBeVisible()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+  await importButton(page, "flow.back").click()
+  await expect(field("connect.host")).toBeVisible()
+  await expect(field("target.from")).toBeHidden()
+  await expect(page.locator('[aria-current="step"]')).toContainText(
+    t("flow.connect")
+  )
+
+  // Browser Forward -> Step 3 without changing anything, then Edit scope -> Step 2 directly.
+  await page.goForward()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  await importButton(page, "flow.editScope").click()
+  await expect(field("target.from")).toBeVisible()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+  await expect(field("target.to")).toHaveValue(originalTo)
+  await expect(field("connect.host")).toBeHidden()
+  await expect(page.locator('[aria-current="step"]')).toContainText(
+    t("flow.scope")
+  )
+
+  // If Step 1 rate is invalidated before returning to Step 3, Edit scope stays on Step 1.
+  await importButton(page, "flow.back").click()
+  await importSummary(page, "connect.advanced").click()
+  await field("connect.rate").fill("0")
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+  await expect(importButton(page, "flow.next")).toBeDisabled()
+
+  await page.goBack()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await importButton(page, "flow.editScope").click()
+  await expect(field("connect.host")).toBeVisible()
+  await expect(field("target.from")).toBeHidden()
+  await expect(page.locator('[aria-current="step"]')).toContainText(
+    t("flow.connect")
+  )
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+})
+
 for (const {
   label,
   cutover,

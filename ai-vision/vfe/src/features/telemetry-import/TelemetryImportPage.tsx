@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from "react"
+import {
+  Fragment,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -45,7 +52,7 @@ import {
   telemetryImportApi,
 } from "./api"
 import { DeploymentReadiness, HistoryOriginInfo } from "./DeploymentReadiness"
-import { readinessBlockers } from "./readiness"
+import { isValidImportRate, readinessBlockers } from "./readiness"
 import { ImportIssues, ImportRequestError } from "./feedback"
 import { ImportTargetStep } from "./ImportTargetStep"
 import { LangfuseConnectStep, type TestedSource } from "./LangfuseConnectStep"
@@ -175,6 +182,7 @@ function ImportWorkspace({
   const setupMounted = (!job && tab === "new") || confirming
   if (created && !setupMounted) setCreated(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
+  const setup = useRef<ImportSetupHandle>(null)
   const info =
     created?.id === job
       ? created.info
@@ -362,7 +370,14 @@ function ImportWorkspace({
             readiness={info}
             resolveTarget={resolveTarget}
             initialError={created?.id === job ? created.error : undefined}
-            onEditScope={confirming ? () => navigate("new") : undefined}
+            onEditScope={
+              confirming
+                ? () => {
+                    setup.current?.reopenScope()
+                    navigate("new")
+                  }
+                : undefined
+            }
             renderResults={(data) => (
               <TelemetryImportResults
                 job={data}
@@ -400,6 +415,7 @@ function ImportWorkspace({
             </TabsList>
             <TabsContent value="new" className="min-w-0">
               <ImportSetup
+                ref={setup}
                 spaceId={spaceId}
                 spaceName={spaceName}
                 onDraftCreated={onDraftCreated}
@@ -426,13 +442,19 @@ function ImportWorkspace({
   )
 }
 
+interface ImportSetupHandle {
+  reopenScope: () => void
+}
+
 function ImportSetup({
+  ref,
   spaceId,
   spaceName,
   onDraftCreated,
   onDraftChecked,
   onCreated,
 }: {
+  ref?: Ref<ImportSetupHandle>
   spaceId: string
   spaceName: string
   onDraftCreated: (draft: ImportJobDetail, replacedJobUuid?: string) => void
@@ -450,7 +472,7 @@ function ImportSetup({
   const [tested, setTested] = useState<TestedSource | null>(null)
   const [rate, setRate] = useState("5")
   const [replaceJobUuid, setReplaceJobUuid] = useState<string>()
-  const ref = useRef<HTMLDivElement>(null)
+  const stepsRef = useRef<HTMLDivElement>(null)
   const readiness = useQuery({
     queryKey: ["telemetry-import-readiness", spaceId],
     queryFn: ({ signal }) => telemetryImportApi.getReadiness(spaceId, signal),
@@ -462,18 +484,33 @@ function ImportSetup({
   })
   const info = optedIn ? readiness.data : undefined
   const ready = !!info && readinessBlockers(info, "langfuse").length === 0
+  const canOpenScope =
+    ready &&
+    !readiness.isFetching &&
+    !readiness.isError &&
+    !!tested &&
+    isValidImportRate(rate)
+  useImperativeHandle(
+    ref,
+    () => ({
+      reopenScope: () => {
+        setScope(canOpenScope)
+      },
+    }),
+    [canOpenScope]
+  )
   const changeStep = (next: boolean) => {
     setScope(next)
     requestAnimationFrame(() => {
-      ref.current?.focus({ preventScroll: true })
-      ref.current?.scrollIntoView({ block: "nearest" })
+      stepsRef.current?.focus({ preventScroll: true })
+      stepsRef.current?.scrollIntoView({ block: "nearest" })
     })
   }
   return (
     <Card className="gap-0 py-0">
       <CardContent className="px-0">
         <div
-          ref={ref}
+          ref={stepsRef}
           tabIndex={-1}
           className="border-b px-4 py-3.5 outline-none sm:py-6"
         >

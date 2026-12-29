@@ -3138,3 +3138,158 @@ test("step 2 retains datetime input precision across leading-zero edits and rese
     null
   )
 })
+
+test("Edit scope reopens Step 2 directly after Browser Back, Wizard Back to Step 1, and Browser Forward", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+
+  // Reach Step 3 with a manual connection.
+  await ui.click("flow.checkEnv")
+  await ui.click("flow.manual")
+  await ui.input("import-langfuse-host", "https://history.example")
+  await ui.input("import-langfuse-public", "test-public")
+  await ui.input("import-langfuse-secret", "test-secret")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  const originalFrom =
+    document.querySelector<HTMLInputElement>("#import-from")?.value
+  const originalTo =
+    document.querySelector<HTMLInputElement>("#import-to")?.value
+  assert.ok(originalFrom && originalTo)
+
+  await ui.click("target.createCheck")
+  assert.equal(
+    ui.location(),
+    `/settings/telemetry-import?job=${jobId}&view=history`
+  )
+  assert.ok(ui.button("flow.editScope"))
+
+  // Browser Back -> Step 2, then Wizard Back -> Step 1.
+  await ui.goBack()
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  assert.equal(
+    document.querySelector("#import-from")?.closest("[hidden]"),
+    null
+  )
+  await ui.click("flow.back")
+  assert.equal(
+    document.querySelector("#import-langfuse-host")?.closest("[hidden]"),
+    null
+  )
+  assert.notEqual(
+    document.querySelector("#import-from")?.closest("[hidden]"),
+    null
+  )
+  assert.match(
+    document.querySelector('[aria-current="step"]')?.textContent ?? "",
+    /telemetryImport\.flow\.connect/
+  )
+
+  // Browser Forward -> Step 3 without changing anything, then Edit scope -> Step 2 directly.
+  await ui.goForward()
+  assert.equal(
+    ui.location(),
+    `/settings/telemetry-import?job=${jobId}&view=history`
+  )
+  assert.ok(ui.button("flow.editScope"))
+
+  await ui.click("flow.editScope")
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  assert.equal(
+    document.querySelector("#import-from")?.closest("[hidden]"),
+    null
+  )
+  assert.notEqual(
+    document.querySelector("#import-langfuse-host")?.closest("[hidden]"),
+    null
+  )
+  assert.match(
+    document.querySelector('[aria-current="step"]')?.textContent ?? "",
+    /telemetryImport\.flow\.scope/
+  )
+  assert.equal(
+    document.querySelector<HTMLInputElement>("#import-from")?.value,
+    originalFrom
+  )
+  assert.equal(
+    document.querySelector<HTMLInputElement>("#import-to")?.value,
+    originalTo
+  )
+})
+
+test("Edit scope stays on Step 1 when connection or rate was invalidated before Browser Forward", async (context) => {
+  const ui = await fixture({ blocked: true })
+  context.after(ui.close)
+
+  await ui.click("flow.checkEnv")
+  await ui.click("flow.manual")
+  await ui.input("import-langfuse-host", "https://history.example")
+  await ui.input("import-langfuse-public", "test-public")
+  await ui.input("import-langfuse-secret", "test-secret")
+  await ui.click("connect.test")
+  await ui.click("flow.next")
+  await ui.select("import-agent", "Native Agent")
+  await ui.click("flow.days")
+  const originalFrom =
+    document.querySelector<HTMLInputElement>("#import-from")?.value
+  await ui.click("target.createCheck")
+
+  // Invalidate Step 1 rate before returning to Step 3 via Browser Forward.
+  await ui.goBack()
+  await ui.click("flow.back")
+  await ui.input("import-langfuse-rate", "0")
+  assert.equal(ui.button("flow.next")?.disabled, true)
+
+  await ui.goForward()
+  assert.ok(ui.button("flow.editScope"))
+  await ui.click("flow.editScope")
+  assert.equal(ui.location(), "/settings/telemetry-import")
+  assert.equal(
+    document.querySelector("#import-langfuse-host")?.closest("[hidden]"),
+    null
+  )
+  assert.notEqual(
+    document.querySelector("#import-from")?.closest("[hidden]"),
+    null
+  )
+  assert.match(
+    document.querySelector('[aria-current="step"]')?.textContent ?? "",
+    /telemetryImport\.flow\.connect/
+  )
+  assert.equal(
+    document.querySelector("#import-langfuse-rate-error")?.textContent,
+    "telemetryImport.issues.invalid_rate_limit"
+  )
+
+  // Fixing the rate lets Edit scope reopen Step 2 directly with the range intact.
+  await ui.input("import-langfuse-rate", "2")
+  await ui.goBack()
+  assert.ok(ui.button("flow.editScope"))
+  await ui.click("flow.editScope")
+  assert.equal(
+    document.querySelector("#import-from")?.closest("[hidden]"),
+    null
+  )
+  assert.equal(
+    document.querySelector<HTMLInputElement>("#import-from")?.value,
+    originalFrom
+  )
+
+  // Invalidating the manual connection before returning to Step 3 keeps Edit scope on Step 1.
+  await ui.click("flow.back")
+  await ui.input("import-langfuse-secret", "changed-secret")
+  await ui.goBack()
+  assert.ok(ui.button("flow.editScope"))
+  await ui.click("flow.editScope")
+  assert.equal(
+    document.querySelector("#import-langfuse-host")?.closest("[hidden]"),
+    null
+  )
+  assert.equal(document.querySelector("#import-from"), null)
+  assert.match(
+    document.querySelector('[aria-current="step"]')?.textContent ?? "",
+    /telemetryImport\.flow\.connect/
+  )
+})

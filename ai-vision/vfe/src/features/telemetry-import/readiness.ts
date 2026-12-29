@@ -20,6 +20,11 @@ export function readinessBlockers(readiness: ImportReadiness, source: string) {
   ]
 }
 
+export function isValidImportRate(rate: string) {
+  const parsed = Number(rate)
+  return rate.trim() !== "" && Number.isFinite(parsed) && parsed >= 0.1
+}
+
 export function formatBytes(bytes: number, locale: string) {
   const unit =
     bytes >= 1024 ** 3
