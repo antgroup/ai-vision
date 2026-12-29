@@ -3169,7 +3169,7 @@ test("browser Back returns from job detail to import history and then to new imp
     ui.location(),
     `/settings/telemetry-import?view=history&job=${jobId}`
   )
-  assert.ok(ui.button("actions.start"))
+  await ui.flushUntil(() => ui.button("actions.start")?.disabled === false)
 
   await ui.goBack()
   assert.equal(ui.location(), "/settings/telemetry-import?view=history")
