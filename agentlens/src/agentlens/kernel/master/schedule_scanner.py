@@ -39,12 +39,24 @@ class ScheduleScanner:
     async def tick(self) -> None:
         await asyncio.to_thread(self._tick_sync)
 
-    def _tick_sync(self) -> None:
-        # ScheduleScanner 持有长生命周期 Session。MySQL 的 REPEATABLE READ 会让上一轮
-        # SELECT 建立的快照持续存在；结束读事务后本轮才能看到运行期间新建/启用的 job。
+    def _rollback_sessions(self) -> None:
         self.jobs.s.rollback()
         if self.tasks.s is not self.jobs.s:
             self.tasks.s.rollback()
+
+    def _log_job_unavailable(self, job, exc: Exception) -> None:
+        self._log.warning(
+            "schedule.job_unavailable",
+            job_uuid=job.uuid,
+            space_uuid=getattr(job, "space_uuid", None),
+            dataset_uuid=getattr(job, "dataset_uuid", None),
+            error_type=type(exc).__name__,
+        )
+
+    def _tick_sync(self) -> None:
+        # ScheduleScanner 持有长生命周期 Session。MySQL 的 REPEATABLE READ 会让上一轮
+        # SELECT 建立的快照持续存在；结束读事务后本轮才能看到运行期间新建/启用的 job。
+        self._rollback_sessions()
         now = self.now_fn()
         jobs = self.jobs.list_enabled_schedule_jobs()
         latest_by_job = self.tasks.latest_scheduled_by_jobs(
@@ -58,38 +70,31 @@ class ScheduleScanner:
                 continue
             candidates = [latest_by_job.get(job.uuid), job.gmt_modified, job.gmt_create]
             last = max(value for value in candidates if value is not None)
-            it = croniter(cron, last)
             n_emitted = 0
             n_skipped = 0
-            while True:
-                nxt = it.get_next(datetime)
-                if nxt > now:
-                    break
-                try:
+            try:
+                it = croniter(cron, last)
+                while True:
+                    nxt = it.get_next(datetime)
+                    if nxt > now:
+                        break
                     emitted = self._emit_task(
                         job.uuid,
                         scheduled_at=nxt,
                         expected_cron=cron,
                         expected_modified=job.gmt_modified,
                     )
-                except (Validation, DBAPIError) as exc:
-                    if isinstance(exc, DBAPIError) and not is_lock_conflict(exc):
-                        raise
-                    # Release this Job's locks and let the next tick recheck it.
-                    # Other Spaces can still schedule in this tick.
-                    self.jobs.s.rollback()
-                    if self.tasks.s is not self.jobs.s:
-                        self.tasks.s.rollback()
-                    self._log.warning(
-                        "schedule.job_unavailable",
-                        job_uuid=job.uuid,
-                        error_type=type(exc).__name__,
-                    )
-                    break
-                if emitted:
-                    n_emitted += 1
-                else:
-                    n_skipped += 1
+                    if emitted:
+                        n_emitted += 1
+                    else:
+                        n_skipped += 1
+            except (Validation, ValueError, DBAPIError) as exc:
+                if isinstance(exc, DBAPIError) and not is_lock_conflict(exc):
+                    raise
+                # Release this Job's locks and let the next tick recheck it.
+                # Other Spaces can still schedule in this tick.
+                self._rollback_sessions()
+                self._log_job_unavailable(job, exc)
             if n_emitted or n_skipped:
                 self._log.info(
                     "schedule.emit",
@@ -151,6 +156,6 @@ class ScheduleScanner:
             try:
                 await self.tick()
             except Exception as e:  # noqa: BLE001
-                await asyncio.to_thread(self.tasks.s.rollback)
+                await asyncio.to_thread(self._rollback_sessions)
                 self._log.warning("schedule-scanner.tick_fail", err=str(e))
             await asyncio.sleep(self.interval)

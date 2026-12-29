@@ -115,10 +115,112 @@ def test_required_sandbox_without_default_does_not_starve_other_spaces(schedule_
     assert len(rejected) == 2
     assert all(
         entry["job_uuid"] == "job-requires-sandbox"
+        and entry["space_uuid"] == "space-requires-sandbox"
+        and entry["dataset_uuid"] == "dataset-requires-sandbox"
         and entry["error_type"] == "Validation"
         and "err" not in entry
         for entry in rejected
     )
+
+
+def test_corrupt_dataset_spec_does_not_starve_other_spaces_and_recovers(schedule_session):
+    session = schedule_session
+    baseline = datetime(2026, 11, 2, 12, 0)
+    _seed_custom_schedule(session, "corrupt-dataset", baseline)
+    _seed_custom_schedule(session, "healthy", baseline)
+    bad_dataset = session.scalar(
+        select(DatasetModel).where(DatasetModel.uuid == "dataset-corrupt-dataset")
+    )
+    bad_dataset.spec = None
+    session.commit()
+
+    scanner = ScheduleScanner(
+        JobTable(session),
+        TaskTable(session),
+        now_fn=lambda: baseline + timedelta(minutes=1),
+    )
+
+    with capture_logs() as logs:
+        scanner._tick_sync()
+        scanner.now_fn = lambda: baseline + timedelta(minutes=2)
+        scanner._tick_sync()
+
+    tasks = session.scalars(select(TaskModel).order_by(TaskModel.scheduled_at)).all()
+    assert [(task.job_uuid, task.scheduled_at) for task in tasks] == [
+        ("job-healthy", datetime(2026, 11, 2, 12, 1)),
+        ("job-healthy", datetime(2026, 11, 2, 12, 2)),
+    ]
+    rejected = [entry for entry in logs if entry.get("event") == "schedule.job_unavailable"]
+    assert len(rejected) == 2
+    assert all(
+        entry["job_uuid"] == "job-corrupt-dataset"
+        and entry["space_uuid"] == "space-corrupt-dataset"
+        and entry["dataset_uuid"] == "dataset-corrupt-dataset"
+        and entry["error_type"] == "Validation"
+        and "err" not in entry
+        for entry in rejected
+    )
+
+    bad_dataset.spec = {"runtime_type": "other", "query": {"table": "trace"}}
+    session.commit()
+    scanner._tick_sync()
+    recovered = session.scalars(
+        select(TaskModel)
+        .where(TaskModel.job_uuid == "job-corrupt-dataset")
+        .order_by(TaskModel.scheduled_at)
+    ).all()
+    assert [task.scheduled_at for task in recovered] == [
+        datetime(2026, 11, 2, 12, 1),
+        datetime(2026, 11, 2, 12, 2),
+    ]
+
+
+def test_invalid_selector_and_invalid_cron_do_not_starve_other_spaces(schedule_session):
+    session = schedule_session
+    baseline = datetime(2026, 11, 2, 12, 0)
+    _seed_custom_schedule(session, "bad-selector", baseline)
+    _seed_custom_schedule(session, "bad-cron", baseline)
+    _seed_custom_schedule(session, "healthy", baseline)
+
+    bad_selector_ds = session.scalar(
+        select(DatasetModel).where(DatasetModel.uuid == "dataset-bad-selector")
+    )
+    bad_selector_ds.spec = {
+        "runtime_type": "other",
+        "query": {"table": "trace"},
+        "selector": {"type": "retired_selector"},
+    }
+    bad_cron_job = session.scalar(select(JobModel).where(JobModel.uuid == "job-bad-cron"))
+    bad_cron_job.schedule_cron = "not a cron"
+    session.commit()
+
+    scanner = ScheduleScanner(
+        JobTable(session),
+        TaskTable(session),
+        now_fn=lambda: baseline + timedelta(minutes=1),
+    )
+
+    with capture_logs() as logs:
+        scanner._tick_sync()
+
+    tasks = session.scalars(select(TaskModel)).all()
+    assert [(task.job_uuid, task.scheduled_at) for task in tasks] == [
+        ("job-healthy", datetime(2026, 11, 2, 12, 1)),
+    ]
+    rejected = {
+        entry["job_uuid"]: entry
+        for entry in logs
+        if entry.get("event") == "schedule.job_unavailable"
+    }
+    assert set(rejected) == {"job-bad-selector", "job-bad-cron"}
+    assert rejected["job-bad-selector"]["space_uuid"] == "space-bad-selector"
+    assert rejected["job-bad-selector"]["dataset_uuid"] == "dataset-bad-selector"
+    assert rejected["job-bad-selector"]["error_type"] == "Validation"
+    assert "err" not in rejected["job-bad-selector"]
+    assert rejected["job-bad-cron"]["space_uuid"] == "space-bad-cron"
+    assert rejected["job-bad-cron"]["dataset_uuid"] == "dataset-bad-cron"
+    assert rejected["job-bad-cron"]["error_type"] == "CroniterBadCronError"
+    assert "err" not in rejected["job-bad-cron"]
 
 
 def test_unexpected_database_failure_still_aborts_scan(schedule_session, monkeypatch):
