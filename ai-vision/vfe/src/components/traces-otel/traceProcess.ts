@@ -139,6 +139,13 @@ function body(value: ObjectValue): ObjectValue {
       : value
 }
 
+// A tool message can report a failure outside the body holding a partial result.
+function toolOutcomeSource(message: ObjectValue, payload = body(message)) {
+  return message !== payload && resolveToolOutcome(message) === "error"
+    ? message
+    : payload
+}
+
 const sequence = recordedMessageSequence
 
 interface ToolCall {
@@ -160,6 +167,7 @@ interface Message {
 
 function normalize(raw: ObjectValue): Message {
   const value = body(raw)
+  const role = messageRole(raw)!
   const additional = record(value.additional_kwargs)
     ? value.additional_kwargs
     : {}
@@ -181,7 +189,7 @@ function normalize(raw: ObjectValue): Message {
     value.content === "" ||
     (Array.isArray(value.content) && value.content.length === 0)
   return {
-    role: messageRole(raw)!,
+    role,
     content:
       emptyContent && contentParts.length
         ? contentParts
@@ -215,7 +223,7 @@ function normalize(raw: ObjectValue): Message {
         content: part.response,
         raw: part,
       })),
-    raw: value,
+    raw: role === "tool" ? toolOutcomeSource(raw, value) : value,
   }
 }
 
@@ -992,11 +1000,11 @@ export function buildTraceProcess(
         field: "output",
         attributeKey: output.attributeKey,
       })
-    // The outer message can report an error even when its body has partial content.
-    const reported =
-      toolMessage !== rawResult && resolveToolOutcome(toolMessage) === "error"
-        ? "error"
-        : outcome(result, rawResult, span)
+    const reported = outcome(
+      result,
+      toolMessage && toolOutcomeSource(toolMessage, rawResult),
+      span
+    )
     if (reported === "error" || entry.outcome !== "error")
       entry.outcome = reported
   }

@@ -455,6 +455,50 @@ test("a linked tool's outer error survives a partial result in both views", () =
   assert.equal(step.outcome, "error")
 })
 
+test("a linked tool keeps a timeout reported in the next model's input", () => {
+  const name = "mcp__docs__lookup"
+  const request = {
+    role: "assistant",
+    tool_calls: [{ id: "call-1", function: { name } }],
+  }
+  const tool = span("actual", {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": name,
+    "gen_ai.tool.call.id": "call-1",
+    "gen_ai.tool.call.result": "partial",
+    "pilot.tool.outcome": "ok",
+  })
+  tool.status = { code: "UNSET", message: "" }
+  const reply = {
+    type: "tool",
+    status: "error",
+    error: "timeout",
+    data: { tool_call_id: "call-1", content: "partial" },
+  }
+  const input = JSON.stringify([user, request, reply])
+  const next = model("model-2", input, [done], "root", 4)
+  const process = buildTraceProcess([
+    model("model-1", [user], [request]),
+    tool,
+    next,
+  ])
+  const steps = process.entries.filter((entry) => entry.kind === "tool")
+  assert.equal(steps.length, 1)
+  assert.equal(steps[0].linkedToolSpanId, "actual")
+  assert.equal(steps[0].result, "partial")
+  assert.ok(
+    steps[0].sources.some(
+      (source) =>
+        source.spanId === "model-2" &&
+        source.field === "input" &&
+        source.attributeKey === "gen_ai.input.messages" &&
+        source.messageIndex === 2
+    )
+  )
+  assert.equal(next.attributes?.["gen_ai.input.messages"], input)
+  assert.equal(steps[0].outcome, "error")
+})
+
 test("a null tool result still allows errors but cannot confirm success", () => {
   const tool = span("tool", {
     "gen_ai.operation.name": "execute_tool",
@@ -1156,6 +1200,8 @@ test("one changed response-part failure cannot mark another parallel response as
         id: "b",
         response: "same",
         status: "success",
+        // A response part's extra data is not another tool message.
+        data: { type: "tool", status: "error" },
       },
     ],
   }
