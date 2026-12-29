@@ -609,9 +609,12 @@ components:
       AGENTLENS_LOG_STDOUT: "true"
     # The uvicorn startup worker immediately reconciles agentlens_task, so the
     # control-plane schema MUST exist before boot → preStart (not postStart).
+    # Deliberately NOT `once`: `alembic upgrade head` is idempotent (a no-op
+    # when already at head), so running it on every cast/redeploy applies new
+    # migrations across source upgrades (ignoring any legacy `.done` marker)
+    # and self-heals a recreated database.
     preStart:
       - name: agentlens control-plane migrations
-        once: true
         workdir: ${COMPONENT_DIR}
         shell: AIVISION_ENV=dev .venv/bin/alembic -c obschema/alembic.ini upgrade head
     # AgentLens self-instruments through the gateway. Its exporter uses
