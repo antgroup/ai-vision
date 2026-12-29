@@ -7856,7 +7856,7 @@
       "originalSessionHelp": "Matches exactly, including case and whitespace. This browser derives the mapped ID for the search.",
       "filter": "Filter",
       "clear": "Clear",
-      "mappingFailed": "Could not map the Session ID. Check the pasted value and use a secure connection (HTTPS or localhost).",
+      "mappingFailed": "Could not map the Session ID. Check the pasted value and try again.",
       "noSessionMatches": "No verified traces in this job match that Session ID.",
       "noPageItems": "No verified traces remain on this page.",
       "page": "Page {{value}}",

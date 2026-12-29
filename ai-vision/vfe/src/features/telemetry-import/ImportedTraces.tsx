@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type ClipboardEvent } from "react"
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type InputEvent,
+} from "react"
 import {
   useQuery,
   useQueryClient,
@@ -248,14 +255,54 @@ function VerifiedTraceRow({
   )
 }
 
-// Textareas represent CR and CRLF as LF. Convert selection offsets back to the
-// pasted string so clipboard line endings survive the lookup byte-for-byte.
+// The textarea represents CR and CRLF as LF, but the lookup uses the raw ID.
+function sessionDisplay(raw: string) {
+  return raw.replace(/\r\n?/g, "\n")
+}
+
 function sourceOffset(raw: string, selectionOffset: number) {
   let offset = 0
   for (let index = 0; index < selectionOffset; index++) {
     offset += raw.startsWith("\r\n", offset) ? 2 : 1
   }
   return offset
+}
+
+// Use input events even when an edit restores the pre-paste value or replaces
+// CRLF with LF without changing the displayed text.
+function editSessionId(raw: string, event: InputEvent<HTMLTextAreaElement>) {
+  const { value, selectionStart: caret } = event.currentTarget
+  if (!raw.includes("\r")) return value
+
+  // Preserve both untouched ranges. Anchor the suffix at the caret so editing
+  // adjacent, visually identical line breaks preserves the correct one.
+  const previous = sessionDisplay(raw)
+  let end = previous.length
+  let nextEnd = value.length
+  while (
+    nextEnd > caret &&
+    end > 0 &&
+    previous[end - 1] === value[nextEnd - 1]
+  ) {
+    end--
+    nextEnd--
+  }
+  // A newly inserted LF is never part of the untouched prefix, even when
+  // Shift+Enter replaces a selection starting with a pasted line break.
+  const { inputType } = event.nativeEvent
+  const prefixEnd =
+    inputType === "insertLineBreak" || inputType === "insertParagraph"
+      ? caret - 1
+      : caret
+  let start = 0
+  while (start < end && start < prefixEnd && previous[start] === value[start]) {
+    start++
+  }
+  return (
+    raw.slice(0, sourceOffset(raw, start)) +
+    value.slice(start, nextEnd) +
+    raw.slice(sourceOffset(raw, end))
+  )
 }
 
 export function ImportedTraces({
@@ -388,6 +435,12 @@ export function ImportedTraces({
     const input = event.currentTarget
     const start = sourceOffset(rawSessionId, input.selectionStart)
     const end = sourceOffset(rawSessionId, input.selectionEnd)
+    input.setRangeText(
+      sessionDisplay(text),
+      input.selectionStart,
+      input.selectionEnd,
+      "end"
+    )
     setRawSessionId(
       rawSessionId.slice(0, start) + text + rawSessionId.slice(end)
     )
@@ -455,7 +508,7 @@ export function ImportedTraces({
                 <Textarea
                   id={`${panelId}-session`}
                   rows={1}
-                  value={rawSessionId}
+                  value={sessionDisplay(rawSessionId)}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={t("telemetryImport.traces.originalSession")}
@@ -472,7 +525,9 @@ export function ImportedTraces({
                       void handleSearch()
                     }
                   }}
-                  onChange={(event) => setRawSessionId(event.target.value)}
+                  onInput={(event) =>
+                    setRawSessionId(editSessionId(rawSessionId, event))
+                  }
                 />
                 {(rawSessionId || mappedSessionId) && (
                   <Button

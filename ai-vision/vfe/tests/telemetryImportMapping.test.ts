@@ -53,6 +53,16 @@ test("browser Session mapping matches the Python UTF-8 framing and exact source 
   )
 })
 
+test("Session mapping on HTTP without SubtleCrypto matches the same Python vectors", async (t) => {
+  t.mock.getter(globalThis.crypto, "subtle", () => undefined)
+  for (const [input, hex] of pythonVectors) {
+    assert.equal(
+      await deriveMappedSessionId(sourceNamespace, input),
+      `imp1-${hex}`
+    )
+  }
+})
+
 const harness = nativeUiHarness({ "@/lib/schemas/space": {} })
 const { buildImportedTraceHref } = harness.load<
   typeof import("../src/features/telemetry-import/traceLinks")

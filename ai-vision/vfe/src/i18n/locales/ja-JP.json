@@ -7856,7 +7856,7 @@
       "originalSessionHelp": "大文字・小文字や空白も含めて完全一致で検索します。検索に使う変換後の ID はブラウザーで生成します。",
       "filter": "絞り込む",
       "clear": "クリア",
-      "mappingFailed": "Session ID を変換できませんでした。貼り付けた値を確認し、HTTPS または localhost で開いてください。",
+      "mappingFailed": "Session ID を変換できませんでした。貼り付けた値を確認して、もう一度お試しください。",
       "noSessionMatches": "このジョブに、その Session ID に一致する検証済み Trace はありません。",
       "noPageItems": "このページに表示できる検証済み Trace はありません。",
       "page": "{{value}} ページ",

@@ -33,8 +33,12 @@ export async function deriveMappedSessionId(
     offset += 4 + field.byteLength
   }
 
-  const digest = await crypto.subtle.digest("SHA-256", frame)
-  const hex = Array.from(new Uint8Array(digest), (byte) =>
+  // Plain HTTP origins lack SubtleCrypto. Keep the raw ID local in both cases.
+  const subtle = globalThis.crypto?.subtle
+  const digest = subtle
+    ? new Uint8Array(await subtle.digest("SHA-256", frame))
+    : (await import("@noble/hashes/sha2.js")).sha256(frame)
+  const hex = Array.from(digest, (byte) =>
     byte.toString(16).padStart(2, "0")
   ).join("")
   return `imp1-${hex}`

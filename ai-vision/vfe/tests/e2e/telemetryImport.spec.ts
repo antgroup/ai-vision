@@ -2412,6 +2412,21 @@ test("uncertain deliveries reconcile remaining work, completion, history, and re
   ).toBe(true)
 })
 
+async function pasteSessionId(input: Locator, value: string) {
+  await input.evaluate((element: HTMLTextAreaElement, text) => {
+    element.select()
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", text)
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }, value)
+}
+
 test("Session Enter submits exact input and Shift+Enter and pasted CRLF preserve multiline IDs", async ({
   page,
 }) => {
@@ -2425,7 +2440,35 @@ test("Session Enter submits exact input and Shift+Enter and pasted CRLF preserve
       const mapped = url.searchParams.get("mapped_session_id")
       return mapped ? [mapped] : []
     })
+  const select = (start: number, end = start) =>
+    input.evaluate(
+      (element: HTMLTextAreaElement, range) => {
+        element.setSelectionRange(range.start, range.end)
+      },
+      { start, end }
+    )
+  const expected = [mappedSession]
+  const submit = async (raw: string) => {
+    await expect(input).toHaveValue(raw.replaceAll("\r\n", "\n"))
+    controls.sessionFilter = await deriveMappedSessionId(namespace, raw)
+    expected.push(controls.sessionFilter)
+    await input.press("Enter")
+    await expect.poll(lookups).toEqual(expected)
+    await expect(importRow(page, failingId)).toBeVisible()
+  }
+  const pasted = `${rawSession}\r\nsecond`
   await page.goto(jobPath)
+
+  // Deleting a paste restores the initial DOM value. The filter must clear too.
+  await pasteSessionId(input, pasted)
+  await expect(input).toHaveValue(`${rawSession}\nsecond`)
+  await input.selectText()
+  await input.press("Backspace")
+  await expect(importButton(page, "traces.filter")).toBeDisabled()
+  await input.press("Enter")
+  await expect(input).toHaveValue("")
+  expect(lookups()).toEqual([])
+
   await input.fill(rawSession)
   await input.press("Enter")
   await expect(importRow(page, instantId)).toHaveCount(0)
@@ -2439,32 +2482,29 @@ test("Session Enter submits exact input and Shift+Enter and pasted CRLF preserve
   expect(lookups()).toHaveLength(1)
   await input.pressSequentially("second")
   const multiline = `${rawSession}\nsecond`
-  controls.sessionFilter = await deriveMappedSessionId(namespace, multiline)
-  await input.press("Enter")
-  await expect.poll(lookups).toEqual([mappedSession, controls.sessionFilter])
-  await expect(importRow(page, failingId)).toBeVisible()
+  await submit(multiline)
+  await pasteSessionId(input, pasted)
+  await submit(pasted)
+  expect(expected.at(-1)).not.toBe(expected.at(-2))
 
-  const pasted = `${rawSession}\r\nsecond`
-  const crlf = await deriveMappedSessionId(namespace, pasted)
-  const lf = controls.sessionFilter
-  expect(crlf).not.toBe(lf)
-  controls.sessionFilter = crlf
-  await input.evaluate((element: HTMLTextAreaElement, value) => {
-    element.select()
-    const clipboardData = new DataTransfer()
-    clipboardData.setData("text/plain", value)
-    element.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-  }, pasted)
-  await expect(input).toHaveValue(multiline)
-  await input.press("Enter")
-  await expect.poll(lookups).toEqual([mappedSession, lf, crlf])
-  await expect(importRow(page, failingId)).toBeVisible()
+  // Type and delete next to a pasted CRLF and a newly inserted LF.
+  const offset = rawSession.length
+  await select(offset + 1)
+  await input.press("Shift+Enter")
+  await input.pressSequentially("X")
+  await input.press("Delete")
+  await submit(`${rawSession}\r\n\nXecond`)
+
+  // Replacing only the CRLF with LF leaves the displayed text unchanged.
+  await select(offset, offset + 1)
+  await input.press("Shift+Enter")
+  await submit(`${rawSession}\n\nXecond`)
+
+  // The same replacement must also remove any selected characters after it.
+  await pasteSessionId(input, pasted)
+  await select(offset, offset + 2)
+  await input.press("Shift+Enter")
+  await submit(`${rawSession}\necond`)
 })
 
 test("a running Session filter picks up later verified batches by poll, repeat submit and job refresh", async ({
@@ -2496,17 +2536,7 @@ test("a running Session filter picks up later verified batches by poll, repeat s
   const input = page.getByRole("textbox", {
     name: t("traces.originalSession", locale),
   })
-  await input.evaluate((element, value) => {
-    const clipboardData = new DataTransfer()
-    clipboardData.setData("text/plain", value)
-    element.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-  }, pasted)
+  await pasteSessionId(input, pasted)
   const filter = importButton(page, "traces.filter", locale)
   const lookups = () =>
     imports.filter(({ url }) => url.searchParams.has("mapped_session_id"))

@@ -7842,7 +7842,7 @@
       "originalSessionHelp": "区分大小写和空白字符，按原值精确匹配。浏览器会生成用于查询的映射 ID。",
       "filter": "筛选",
       "clear": "清除",
-      "mappingFailed": "无法映射 Session ID。请检查粘贴的值，并使用安全连接（HTTPS 或 localhost）。",
+      "mappingFailed": "无法映射 Session ID。请检查粘贴的内容后重试。",
       "noSessionMatches": "此任务中没有匹配该 Session ID 的已验证 Trace。",
       "noPageItems": "此页没有可查看的已验证 Trace。",
       "page": "第 {{value}} 页",
