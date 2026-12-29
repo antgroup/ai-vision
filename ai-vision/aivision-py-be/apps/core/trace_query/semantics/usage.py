@@ -872,10 +872,9 @@ def combine_cost_coverage(coverages):
     return result
 
 
-def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any]:
+def aggregate_usage(observations, *, prices=None, context=None, _ambiguous_calls=None) -> dict[str, Any]:
     """Aggregate unique billable calls; never count agent/chain rollups again."""
     observations = list(observations)
-    context = list(context) if context is not None else observations
     unique = {}
     for observation in observations:
         kind = str(observation.get("type", "")).upper()
@@ -914,7 +913,8 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
         unknownReason=None,
     )
 
-    ambiguous = _nested_billable_calls(context)
+    ambiguous = (_nested_billable_calls(context if context is not None else observations)
+                 if _ambiguous_calls is None else _ambiguous_calls)
 
     clipped = any(item.get("pricingEvidenceClipped") for item in observations)
     if ambiguous.intersection(unique) or clipped:
