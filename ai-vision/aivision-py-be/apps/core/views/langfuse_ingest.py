@@ -10,7 +10,8 @@ from io import BytesIO
 
 import requests
 from django.conf import settings
-from django.db import DatabaseError, InterfaceError, connection
+from django.db import Error as DjangoDBError
+from django.db import connection
 from django.http import HttpResponse
 from django.utils import timezone
 from google.protobuf.message import DecodeError
@@ -1179,7 +1180,7 @@ class LangfuseOtelTraceView(APIView):
     def post(self, request):
         try:
             return self._ingest(request)
-        except (DatabaseError, InterfaceError, ConnectorError):
+        except (DjangoDBError, ConnectorError):
             # Connector/Python socket timeouts may bypass Django's DB-API
             # wrappers. Never reuse a connection with an unread response.
             connection.close()
@@ -1290,7 +1291,7 @@ class LangfuseOtelTraceView(APIView):
                 ).update(status=1, gmt_modified=timezone.now())
                 if updated:
                     sync_personal_diagnosis_after_commit(agent)
-            except (DatabaseError, InterfaceError, ConnectorError):
+            except (DjangoDBError, ConnectorError):
                 connection.close()
                 # The collector has accepted the batch. Preserve its response to avoid a resend.
                 logger.exception("Could not mark Agent %s connected after Trace ingestion", agent.uuid)

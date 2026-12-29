@@ -5,7 +5,8 @@ import signal
 import threading
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError, InterfaceError, close_old_connections, connection
+from django.db import Error as DjangoDBError
+from django.db import close_old_connections, connection
 from mysql.connector import Error as ConnectorError
 
 from apps.core.trace_query.signoz.managed_projection import ManagedProjector
@@ -41,7 +42,7 @@ class Command(BaseCommand):
                     result = worker.iteration()
                     if result:
                         self.stdout.write(json.dumps(result, sort_keys=True))
-                except (DatabaseError, InterfaceError, ConnectorError) as exc:
+                except (DjangoDBError, ConnectorError) as exc:
                     # Control-plane startup/connection interruptions retry, and
                     # keep the supervisor alive so query service remains usable.
                     # Raw socket timeouts can bypass Django's error tracking.

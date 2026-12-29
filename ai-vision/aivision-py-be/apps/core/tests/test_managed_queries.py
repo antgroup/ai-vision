@@ -269,6 +269,13 @@ class ManagedProjectorTests(SimpleTestCase):
 
     def test_discovery_timeout_discards_connection_before_next_iteration(self):
         from mysql.connector.errors import ReadTimeoutError
+        from apps.core.tests.helpers import wrapped_mysql_timeout
+
+        for failure in (ReadTimeoutError("private details"), wrapped_mysql_timeout()):
+            with self.subTest(error=type(failure)):
+                self._assert_discovery_retry(failure)
+
+    def _assert_discovery_retry(self, failure):
         from apps.core.management.commands import maintain_trace_read_model as command
 
         stopped = Mock()
@@ -278,13 +285,14 @@ class ManagedProjectorTests(SimpleTestCase):
               patch.object(command, 'ManagedProjector') as projector):
             threads.Event.return_value = stopped
             worker = projector.return_value
-            worker.iteration.side_effect = [ReadTimeoutError('private details'), []]
+            worker.iteration.side_effect = [failure, []]
             stderr = Mock()
             command.Command(stderr=stderr).handle(limit=1, interval=2, resume_maintenance=False, once=False)
             db.close.assert_called_once()
             self.assertEqual(worker.iteration.call_count, 2)
             worker.wait_for_next_iteration.assert_called_with(stopped, 2)
-            self.assertNotIn('private details', str(stderr.write.call_args))
+            self.assertIn(f'Projection discovery will retry: {type(failure).__name__}', str(stderr.write.call_args))
+            self.assertNotIn(str(failure), str(stderr.write.call_args))
 
     def test_continuous_worker_fills_idle_interval_fairly_within_route_limit(self):
         from threading import Event

@@ -46,6 +46,7 @@ from apps.core.tests.helpers import (
     create_local_user,
     create_test_agent,
     create_test_space_member,
+    wrapped_mysql_timeout,
 )
 
 
@@ -1035,10 +1036,13 @@ class LangfuseOtelCompatibilityTests(PilotIngestFixture, SpaceKeyTestCase):
         from mysql.connector.errors import ConnectionTimeoutError, ReadTimeoutError, WriteTimeoutError
 
         view = "apps.core.views.langfuse_ingest"
-        for failure in (OperationalError, InterfaceError, ConnectionTimeoutError, ReadTimeoutError, WriteTimeoutError):
+        for failure in (
+            OperationalError("private details"), InterfaceError("private details"),
+            ConnectionTimeoutError(), ReadTimeoutError(), WriteTimeoutError(), wrapped_mysql_timeout(),
+        ):
             with (
                 self.subTest(error=failure),
-                patch(f"{view}.key_cache.get_space_key", side_effect=failure("private details")) as lookup,
+                patch(f"{view}.key_cache.get_space_key", side_effect=failure) as lookup,
                 patch(f"{view}.connection.close") as close,
                 patch(f"{view}.forward_otlp_traces") as send,
             ):
@@ -1081,6 +1085,25 @@ class LangfuseOtelCompatibilityTests(PilotIngestFixture, SpaceKeyTestCase):
                 status_code=200, content=b"", headers={},
             )) as send,
             patch(f"{view}.sync_personal_diagnosis_after_commit", side_effect=WriteTimeoutError()),
+            patch(f"{view}.connection.close") as close,
+            self.assertLogs(view, level="ERROR"),
+        ):
+            response = self.client.post(
+                self.url, data=self.payload, content_type="application/x-protobuf",
+                HTTP_AUTHORIZATION=self.authorization,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Retry-After", response)
+        send.assert_called_once()
+        close.assert_called_once()
+
+    def test_wrapped_timeout_during_agent_update_preserves_collector_response(self):
+        view = "apps.core.views.langfuse_ingest"
+        with (
+            patch(f"{view}.forward_otlp_traces", return_value=SimpleNamespace(
+                status_code=200, content=b"", headers={},
+            )) as send,
+            patch.object(QuerySet, "update", side_effect=wrapped_mysql_timeout()),
             patch(f"{view}.connection.close") as close,
             self.assertLogs(view, level="ERROR"),
         ):
