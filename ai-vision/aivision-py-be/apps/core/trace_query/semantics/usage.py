@@ -381,13 +381,24 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             for key, value in raw.items()
             if _decimal(value) is not None
         }
-    standard_costs = {}
-    for key, aliases in {
+    base_cost_aliases = {
         "input": ("input", "input_cost"),
         "output": ("output", "output_cost"),
         "total": ("total", "total_cost"),
-    }.items():
-        value = next((_decimal(raw[name]) for name in aliases if name in raw), None)
+    }
+    standard_costs = {}
+    base_costs = {}
+    for key, aliases in base_cost_aliases.items():
+        entry = next(
+            (
+                (name, amount)
+                for name in aliases
+                if (amount := _decimal(raw.get(name))) is not None
+            ),
+            None,
+        )
+        base_costs[key] = entry
+        value = entry[1] if entry is not None else None
         if value is None:
             value = _decimal(attrs.get(f"gen_ai.usage.{key}_cost"))
             if value is not None and key != "total":
@@ -431,6 +442,12 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         }
         # Collapse equivalent Langfuse alias groups using the same first-valid
         # precedence as the directional breakdown before checking completeness.
+        for direction in ("input", "output"):
+            entry = base_costs[direction]
+            if entry is not None:
+                for key in base_cost_aliases[direction]:
+                    parts.pop(key, None)
+                parts[entry[0]] = entry[1]
         for field, entry in alias_costs.items():
             if entry is not None:
                 for key in ALIASES[field]:

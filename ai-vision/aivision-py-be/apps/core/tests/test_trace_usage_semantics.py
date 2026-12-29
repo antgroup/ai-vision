@@ -990,6 +990,37 @@ class TraceUsageSemanticsTests(unittest.TestCase):
                 self.assertEqual(cost["details"], expected_details)
                 self.assertEqual(agg["costCoverage"]["knownSubtotal"], expected_total)
 
+    def test_derived_reported_cost_total_deduplicates_base_cost_aliases(self):
+        cases = (
+            ("dup_input", {"input": "0.01", "input_cost": "0.01", "output": "0.03"}, {}, "0.01", "0.03", "0.04"),
+            ("dup_output", {"input": "0.01", "output": "0.03", "output_cost": "0.03"}, {}, "0.01", "0.03", "0.04"),
+            ("both_dup", {"input": "0.01", "input_cost": "0.01", "output": "0.03", "output_cost": "0.03"}, {}, "0.01", "0.03", "0.04"),
+            ("conflict_keeps_primary", {"input": "0.01", "input_cost": "0.02", "output": "0.03", "output_cost": "0.05"}, {}, "0.01", "0.03", "0.04"),
+            ("explicit_zero_primary", {"input": "0", "input_cost": "0.02", "output": "0", "output_cost": "0.05"}, {}, "0", "0", "0"),
+            ("invalid_primary_fallback", {"input": "invalid", "input_cost": "0.01", "output": "0.03"}, {}, "0.01", "0.03", "0.04"),
+            ("invalid_primary_beats_otel", {"input": "invalid", "input_cost": "0.01", "output": "0.03"}, {"gen_ai.usage.input_cost": "0.09"}, "0.01", "0.03", "0.04"),
+            ("preserves_request_fee", {"input": "0.01", "input_cost": "0.01", "output": "0.03", "output_cost": "0.03", "request_fee": "0.004"}, {}, "0.01", "0.03", "0.044"),
+            ("explicit_total", {"input": "0.01", "input_cost": "0.02", "output": "0.03", "total": "0.09"}, {}, "0.01", "0.03", "0.09"),
+            ("explicit_zero_total_cost", {"input": "0.01", "input_cost": "0.02", "output": "0.03", "total_cost": "0"}, {}, "0.01", "0.03", "0"),
+            ("dup_input_otel_output", {"input": "0.01", "input_cost": "0.01"}, {"gen_ai.usage.output_cost": "0.03"}, "0.01", "0.03", "0.04"),
+            ("dup_output_otel_input", {"output": "0.03", "output_cost": "0.03"}, {"gen_ai.usage.input_cost": "0.01"}, "0.01", "0.03", "0.04"),
+        )
+        for name, raw, extra, exp_in, exp_out, exp_total in cases:
+            with self.subTest(case=name):
+                attrs = {"langfuse.observation.cost_details": raw, **extra}
+                before = json.dumps(attrs, sort_keys=True)
+                cost = normalize_usage(attrs)["cost"]
+                agg = aggregate_usage([{"type": "GENERATION", "traceId": "t", "id": "c", "attributes": attrs}])
+                expected_details = {k: v for k, v in raw.items() if v != "invalid"}
+                self.assertEqual(json.dumps(attrs, sort_keys=True), before)
+                self.assertEqual((cost["input"], cost["output"], cost["total"], cost["source"]), (exp_in, exp_out, exp_total, "reported"))
+                self.assertEqual(cost["details"], expected_details)
+                self.assertEqual(agg["costCoverage"]["knownSubtotal"], exp_total)
+
+        sub = normalize_usage({"langfuse.observation.cost_details": {"input": "0.01", "input_cost": "0.01", "output": "0.03"}, "aivision.billing.mode": "subscription"})["cost"]
+        self.assertIsNone(sub["total"])
+        self.assertEqual(sub["reportedCost"]["total"], "0.04")
+
     def test_standard_reported_cost_parts_derive_total_without_price_lookup(self):
         result = normalize_usage(
             {"gen_ai.usage.input_cost": "0.01", "gen_ai.usage.output_cost": "0.03"}

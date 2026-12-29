@@ -615,6 +615,61 @@ class ReadModelTests(SimpleTestCase):
                 self.assertNotEqual(sent["projection_context"], old_context)
                 self.assertEqual(sent["projection_context"], current_context)
 
+    @override_settings(AIVISION_QUERY_MODE="auto")
+    def test_v33_base_cost_alias_summaries_are_rejected_and_rebuilt_values_match_raw(self):
+        old_context = hashlib.sha256(b'{"prices":[],"semantics":"native-trace-summary-v33-user-id-text"}').hexdigest()
+        current_context = projection_context([])
+        self.assertNotEqual(old_context, current_context)
+        for cost_details, stale_total in (
+            ({"input": "0.01", "input_cost": "0.01", "output": "0.03"}, "0.05"),
+            ({"input": "0.01", "output": "0.03", "output_cost": "0.03"}, "0.07"),
+        ):
+            with self.subTest(cost_details=cost_details):
+                snapshot = self.snapshot()
+                snapshot["spans"][0]["attributes"]["langfuse.observation.cost_details"] = cost_details
+                detail = {"traceId": snapshot["trace_id"], "spans": snapshot["spans"]}
+                raw = NativeTraceWindow([detail], project_id="space", prices=[], include_previews=True)
+                rebuilt = build_projection(snapshot, space_id="space", prices=[])
+                persisted = NativeTraceWindow.from_summary_rows([rebuilt["row"]], include_metrics=True)
+                self.assertEqual(rebuilt["projection_context"], current_context)
+                for window in (raw, persisted):
+                    usage = window.rows[0]["usage"]
+                    self.assertEqual((usage["cost"]["input"], usage["cost"]["output"], usage["cost"]["total"]), ("0.01", "0.03", "0.04"))
+                    self.assertEqual(usage["costCoverage"]["knownSubtotal"], "0.04")
+                    self.assertEqual(window.metrics({})["costCoverage"]["knownSubtotal"], "0.04")
+
+                stale_row = {**deepcopy(rebuilt["row"]), "sourceRevision": 3}
+                stale_row["usage"]["cost"]["total"] = stale_row["usage"]["costCoverage"]["knownSubtotal"] = stale_total
+                self.client.get.return_value = {**deepcopy(self.payload), "data": [stale_row], "facets": raw.facets({}),
+                                                "meta": {**self.payload["meta"], "projection_context": old_context}}
+                with patch.object(self.provider, "_query_traces_legacy") as legacy, \
+                     patch("apps.core.trace_query.signoz.list_preparation.query_prepared_list") as prepared, \
+                     self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.query_traces(self.query)
+                self.assertEqual(error.exception.code, 3035)
+                legacy.assert_not_called()
+                prepared.assert_not_called()
+
+                self.client.get.return_value = {"supported": False, "reason": "projection_coverage_stale"}
+                with patch.object(self.provider, "_query_traces_legacy") as legacy, \
+                     patch("apps.core.trace_query.signoz.list_preparation.query_prepared_list",
+                           return_value={"data": [], "meta": {"queryMode": "prepared_summary"}}) as prepared:
+                    fallback = self.provider.query_traces(self.query)
+                legacy.assert_not_called()
+                prepared.assert_called_once_with(self.provider, self.query)
+                self.assertEqual(fallback["meta"]["readModel"]["reason"], "projection_coverage_stale")
+
+                self.client.get.return_value = {**deepcopy(self.payload), "data": [{**deepcopy(rebuilt["row"]), "sourceRevision": 3}],
+                                                "facets": raw.facets({}), "meta": {**self.payload["meta"], "projection_context": current_context}}
+                result = self.provider.query_traces(self.query)
+                self.assertEqual(result["meta"]["queryMode"], "read_model")
+                self.assertEqual(result["data"][0]["usage"]["cost"]["total"], "0.04")
+
+        batch_client = Mock()
+        batch_client.get.return_value = {"supported": True, "data": []}
+        project_batch(batch_client, space_id="space", prices=[], limit=7)
+        self.assertEqual(batch_client.get.call_args.kwargs["params"]["projection_context"], current_context)
+
     def test_projection_context_rejects_summaries_with_old_usage_or_media_visibility(self):
         for context in (
             b'{"prices":[],"semantics":"native-trace-summary-v22-otel-skill-load-tags"}',
@@ -630,6 +685,7 @@ class ReadModelTests(SimpleTestCase):
             b'{"prices":[],"semantics":"native-trace-summary-v30-responses-custom-tool-call"}',
             b'{"prices":[],"semantics":"native-trace-summary-v31-responses-tool-call-output"}',
             b'{"prices":[],"semantics":"native-trace-summary-v32-reported-cost-aliases"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v33-user-id-text"}',
         ):
             with self.subTest(context=context):
                 self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()

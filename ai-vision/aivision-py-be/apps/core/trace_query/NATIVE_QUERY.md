@@ -104,9 +104,9 @@ does not promise that every physical column is publicly queryable.
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Trace and Session full I/O responses also leave a source null when its
   corresponding value is null. Stored summaries use projection semantics
-  `native-trace-summary-v33-user-id-text`. This invalidates prepared searches
-  that could have excluded a matching user ID. The public Langfuse v1 facade
-  and observation IO remain unchanged.
+  `native-trace-summary-v34-base-cost-aliases`. This invalidates earlier
+  summaries whose derived cost totals could double-count equivalent base cost
+  aliases. The public Langfuse v1 facade and observation IO remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
   observation/resource fields project the first non-null value, preferring the canonical root then
   stable observation order. Positive filters match any observation per
@@ -335,7 +335,7 @@ a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
 redaction. Managed maintenance rebuilds older summaries before reuse under
-projection context `native-trace-summary-v33-user-id-text`.
+projection context `native-trace-summary-v34-base-cost-aliases`.
 
 Prepared list pages and facets share an identity bound to media visibility.
 Background workers reuse valid, scoped summaries and inspect complete
