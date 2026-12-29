@@ -8032,7 +8032,8 @@
       "searching": "Looking for live traces…",
       "lookupScope": "Searches the last {{count}} days of native traces for this Agent and suggests a cutover time if one can be verified.",
       "lookup": {
-        "none": "No live cutover could be verified in this bounded search. Enter the end time manually.",
+        "none": "No live traces were found in this time range. Enter the end time manually.",
+        "incomplete": "The search was incomplete. We couldn’t verify the earliest live trace. Enter the end time manually.",
         "error": "The live trace lookup failed. You can still enter the end time manually.",
         "found": "The earliest live trace found in this search was applied as the suggested end time."
       },

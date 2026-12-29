@@ -8018,7 +8018,8 @@
       "searching": "正在查找实时 Trace…",
       "lookupScope": "查询此 Agent 最近 {{count}} 天的原生 Trace，找到可确认的实时 Trace 后建议切换时间。",
       "lookup": {
-        "none": "本次限定范围的查询未确认实时切换时间。请手动输入结束时间。",
+        "none": "查询范围内没有实时 Trace。请手动输入结束时间。",
+        "incomplete": "查询结果不完整，无法确认最早的实时 Trace。请手动输入结束时间。",
         "error": "查询实时 Trace 失败。仍可手动输入结束时间。",
         "found": "已将本次查询找到的最早实时 Trace 时间设为建议的结束时间。"
       },

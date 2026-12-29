@@ -37,7 +37,9 @@ import type { TestedSource } from "./LangfuseConnectStep"
 import type { ImportJobDetail, ImportReadiness, EligibleAgent } from "./types"
 
 const LIVE_LOOKBACK_DAYS = 7
-const LIVE_LOOKUP_LIMIT = 3
+// Keep the first request small and bound the number of follow-up detail reads.
+const LIVE_PAGE_SIZE = 3
+const MAX_LIVE_PAGES = 5
 
 function isLiveSpan(span: OTelSpan) {
   const attributes = span as OTelSpan & Record<string, unknown>
@@ -67,44 +69,60 @@ async function earliestLiveTrace(
   const now = Date.now()
   const from = new Date(now - LIVE_LOOKBACK_DAYS * DAY_MS).toISOString()
   const to = new Date(now).toISOString()
-  const result = await fetchNativeTraceList(
-    spaceId,
-    {
-      agent_product: agent.agent_product,
-      agent_uuid: agent.uuid,
-      fields: ["trace_id", "start_time_unix_nano", "session_id"],
-      from,
-      to,
-      page: 1,
-      limit: LIVE_LOOKUP_LIMIT,
-      orderBy: "start_time_unix_nano.asc",
-    },
-    signal
-  )
-  if (result.data.meta.complete === false) return null
-  for (const row of result.data.data) {
-    if (row.session_id?.startsWith("imp1-")) continue
-    const detail = throwOnApiError(
-      await fetchNativeTraceDetail(spaceId, row.trace_id, {
-        agentProduct: agent.agent_product,
-        agentUuid: agent.uuid,
+  const seenTraceIds = new Set<string>()
+  let expectedTotal: number | undefined
+  for (let page = 1; page <= MAX_LIVE_PAGES; page++) {
+    const {
+      data: { data: rows, meta },
+    } = await fetchNativeTraceList(
+      spaceId,
+      {
+        agent_product: agent.agent_product,
+        agent_uuid: agent.uuid,
+        fields: ["trace_id", "start_time_unix_nano", "session_id"],
         from,
         to,
-        signal,
-      })
-    ).data
+        page,
+        limit: LIVE_PAGE_SIZE,
+        orderBy: "start_time_unix_nano.asc",
+      },
+      signal
+    )
+    // Late spans can shift page boundaries even within a fixed time range.
+    expectedTotal ??= meta.totalItems
     if (
-      !detail.meta?.complete ||
-      !detail.spans.length ||
-      !detail.spans.every(isLiveSpan)
-    ) {
-      continue
+      meta.complete === false ||
+      (meta.incompleteItems ?? 0) > 0 ||
+      meta.totalItems !== expectedTotal
+    )
+      return "incomplete"
+    for (const { trace_id } of rows) {
+      if (seenTraceIds.has(trace_id)) return "incomplete"
+      seenTraceIds.add(trace_id)
     }
-    const ns =
-      row.start_time_unix_nano && parseTimestampNs(row.start_time_unix_nano)
-    if (typeof ns === "bigint") return Number(ns / 1_000_000n)
+    for (const row of rows) {
+      if (row.session_id?.startsWith("imp1-")) continue
+      const detail = throwOnApiError(
+        await fetchNativeTraceDetail(spaceId, row.trace_id, {
+          agentProduct: agent.agent_product,
+          agentUuid: agent.uuid,
+          from,
+          to,
+          signal,
+        })
+      ).data
+      // An unresolved earlier candidate makes a later cutover unsafe to suggest.
+      if (!detail.meta?.complete || !detail.spans.length) return "incomplete"
+      if (!detail.spans.every(isLiveSpan)) continue
+      const ns =
+        row.start_time_unix_nano && parseTimestampNs(row.start_time_unix_nano)
+      return typeof ns === "bigint" ? Number(ns / 1_000_000n) : "incomplete"
+    }
+    if (page >= meta.totalPages)
+      return seenTraceIds.size === expectedTotal ? "none" : "incomplete"
+    if (!rows.length) return "incomplete"
   }
-  return null
+  return "incomplete"
 }
 
 export function ImportTargetStep({
@@ -138,7 +156,7 @@ export function ImportTargetStep({
   const [toStep, setToStep] = useState<DateTimeInputStep>()
   const [validation, setValidation] = useState<string[]>([])
   const [lookupState, setLookupState] = useState<
-    "loading" | "none" | "error" | "found"
+    "loading" | "none" | "incomplete" | "error" | "found"
   >()
   const [createError, setCreateError] = useState<unknown>()
   const [creating, setCreating] = useState(false)
@@ -168,8 +186,8 @@ export function ImportTargetStep({
         controller.signal
       )
       if (controller.signal.aborted) return
-      if (timestamp === null) {
-        setLookupState("none")
+      if (typeof timestamp !== "number") {
+        setLookupState(timestamp)
       } else {
         const cutover = localDateTime(timestamp)
         setPreset(undefined)

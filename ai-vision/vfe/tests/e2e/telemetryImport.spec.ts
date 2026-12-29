@@ -1145,6 +1145,112 @@ test.describe("presets across a fall-back transition", () => {
   })
 })
 
+test("cutover scans past imported pages and distinguishes incomplete, empty and failed searches", async ({
+  page,
+}) => {
+  const { native } = await fixture(page, { saved: false })
+  const liveId = "1c50e5c0c64f48609bf58d59ebbb4029"
+  const imported = [1, 2, 3].map((id) => ({
+    trace_id: String(id).repeat(32),
+    session_id: mappedSession,
+    start_time_unix_nano: stageEdge,
+  }))
+  const live = {
+    trace_id: liveId,
+    session_id: "live",
+    start_time_unix_nano: to,
+  }
+  const candidates = {
+    incomplete: [live],
+    empty: [],
+    partialDetail: [live],
+    failed: [],
+    changedTotal: [...imported, live],
+    repeatedImport: [...imported, imported[2]],
+    limit: Array.from({ length: 16 }, (_, i) => ({
+      ...imported[0],
+      trace_id: (i + 1).toString(16).padStart(32, "0"),
+    })),
+    fourth: [...imported, live],
+  }
+  const pages: number[] = []
+  let scenario: keyof typeof candidates = "incomplete"
+  await page.route(`**${nativeApi}/traces/list`, (route) => {
+    const { page, limit } = route.request().postDataJSON()
+    pages.push(page)
+    if (scenario === "failed") return error(route, 503, "service_unavailable")
+    const rows = candidates[scenario]
+    const totalItems =
+      scenario === "changedTotal" && page === 1 ? rows.length + 1 : rows.length
+    return ok(route, {
+      meta: {
+        page,
+        limit,
+        complete: scenario !== "incomplete",
+        totalItems,
+        totalPages: Math.ceil(totalItems / limit),
+      },
+      data: rows.slice((page - 1) * limit, page * limit),
+    })
+  })
+  await page.route(`**${nativeApi}/trace/${liveId}/detail?*`, (route) =>
+    ok(route, {
+      traceId: liveId,
+      meta: { complete: scenario !== "partialDetail" },
+      spans: [
+        {
+          span_id: "a000000000000001",
+          resource: { "aivision.agent.id": agentUuid },
+        },
+      ],
+    })
+  )
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+
+  const end = page.getByLabel(t("target.to"), { exact: true })
+  const original = "2026-12-10T17:15"
+  await end.fill(original)
+  const search = async (mode: keyof typeof candidates, expected: string) => {
+    scenario = mode
+    pages.length = 0
+    await importButton(page, "flow.cut").click()
+    await expect(
+      page.getByText(t(`target.lookup.${expected}`), { exact: true })
+    ).toBeVisible()
+    if (expected !== "found") await expect(end).toHaveValue(original)
+  }
+  await search("incomplete", "incomplete")
+  expect(pages).toEqual([1])
+  await search("empty", "none")
+  await search("changedTotal", "incomplete")
+  expect(pages).toEqual([1, 2])
+  await search("failed", "error")
+  await search("partialDetail", "incomplete")
+  expect(native.at(-1)?.url.pathname).toBe(
+    `${nativeApi}/trace/${liveId}/detail`
+  )
+  await search("repeatedImport", "incomplete")
+  expect(pages).toEqual([1, 2])
+  await search("limit", "incomplete")
+  expect(pages).toEqual([1, 2, 3, 4, 5])
+  expect(
+    native.filter(({ url }) => url.pathname.endsWith("/detail"))
+  ).toHaveLength(1)
+  await search("fourth", "found")
+  expect(pages).toEqual([1, 2])
+  await expect(end).toHaveValue("2026-12-11T00:00")
+  const [first, second, detail] = native.slice(-3)
+  expect(second.body).toEqual({ ...(first.body as object), page: 2 })
+  expect(detail.url.pathname).toBe(`${nativeApi}/trace/${liveId}/detail`)
+})
+
 test("connects a saved or manual source, checks a closed window, and controls the job lifecycle", async ({
   page,
 }) => {
