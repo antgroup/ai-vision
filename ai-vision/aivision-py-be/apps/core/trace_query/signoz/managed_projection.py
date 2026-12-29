@@ -144,7 +144,14 @@ class ManagedProjector:
                                        after_trace_id=self.cursors.get(target.key, ''), backfill=True,
                                        pending_after_trace_id=cursor if prefer_pending else None)
                 if result.get('pendingOnly'):
-                    self._pending_pages[target.key] = (result['afterTraceId'], attempts + 1)
+                    after = result['afterTraceId']
+                    # If a peer won the entire page, continuing in lockstep
+                    # repeats the same snapshot work. Spread the next pending
+                    # scan forward. The ordinary sweep still covers every ID.
+                    if (after and result.get('pendingHasMore')
+                            and result['alreadyProjected'] == result['seen']):
+                        after = max(after, self.worker_id)
+                    self._pending_pages[target.key] = (after, attempts + 1)
                 else:
                     self.cursors[target.key] = result['afterTraceId']
                     if prefer_pending:

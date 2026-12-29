@@ -319,7 +319,7 @@ def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False):
         yield identifiers, [{'supported': False, 'reason': 'source_memory_budget', 'trace_id': identifiers[0]}]
 
 
-def _publish_chunk(client, payloads, payload_sizes=None):
+def _publish_chunk(client, payloads, payload_sizes=None, *, pending_only=False):
     if not payloads:
         return []
     stored = [_storage_projection(payload) for payload in payloads]
@@ -337,17 +337,20 @@ def _publish_chunk(client, payloads, payload_sizes=None):
         size = sum(payload_sizes) + 2 * (len(payloads) - 1) + len('{"projections": []}')
         if size > 16 * 1024 * 1024:
             middle = len(payloads) // 2
-            return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle])
-                    + _publish_chunk(client, payloads[middle:], payload_sizes[middle:]))
+            return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle], pending_only=pending_only)
+                    + _publish_chunk(client, payloads[middle:], payload_sizes[middle:], pending_only=pending_only))
+    # This precondition is safe only for pages acknowledged as pending.
+    # Ordinary repairs may legitimately replace a clean projection.
+    options = {"headers": {"X-AIVision-Require-Dirty": "1"}} if pending_only else {}
     if client.__dict__.get("_projection_batch_publish") is False:
-        return [client.post(PATH + "/publish", payload=payload) for payload in payloads]
+        return [client.post(PATH + "/publish", payload=payload, **options) for payload in payloads]
     try:
-        response = client.post(PATH + "/batch-publish", payload={"projections": payloads})
+        response = client.post(PATH + "/batch-publish", payload={"projections": payloads}, **options)
     except TraceQueryServiceError as exc:
         if exc.code != 3019:
             raise
         client._projection_batch_publish = False
-        return _publish_chunk(client, payloads, payload_sizes)
+        return _publish_chunk(client, payloads, payload_sizes, pending_only=pending_only)
     data = response.get("data")
     if (response.get("supported") is not True or response.get("contract") != "native-trace-publish-batch-v1"
             or not isinstance(data, list) or len(data) != len(payloads)):
@@ -394,6 +397,9 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         raise TraceQueryServiceError("Invalid pending Trace acknowledgement", 3035)
     if pending_after_trace_id is not None:
         counts["pendingOnly"] = pending
+    if pending:
+        counts["alreadyProjected"] = 0
+        counts["pendingHasMore"] = dirty.get("has_more") is True
     previous = pending_after_trace_id if pending else after_trace_id
     identifiers = []
     for item in rows:
@@ -403,10 +409,14 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         previous = identifier
         identifiers.append(identifier)
     def publish(payloads, payload_sizes):
-        receipts = _publish_chunk(client, payloads, payload_sizes)
+        receipts = (_publish_chunk(client, payloads, payload_sizes, pending_only=True)
+                    if pending else _publish_chunk(client, payloads, payload_sizes))
         for payload, published in zip(payloads, receipts):
-            if published.get("supported") is False and published.get("reason") in {"source_revision_changed", "maintenance_generation_changed"}:
+            if published.get("supported") is False and published.get("reason") in {
+                    "source_revision_changed", "maintenance_generation_changed", "source_already_projected"}:
                 counts["conflicts"] += 1
+                if pending and published["reason"] == "source_already_projected":
+                    counts["alreadyProjected"] += 1
             elif published.get("supported") is not True:
                 raise ProjectionDeferred(published.get("reason", "publication_unavailable"))
             elif published.get("published") is not True or published.get("source_revision") != payload["source_revision"]:

@@ -21,6 +21,7 @@ from ..types import TraceListQuery, TraceQueryServiceError
 PATH = "/api/v1/ai-vision/traces/read-model"
 CONTRACT = "native-trace-read-model-v1"
 SEMANTICS_VERSION = 1
+SUMMARY_SEMANTICS = "native-trace-summary-v33-user-id-text"
 MODEL_FIELD = "attributes.gen_ai.request.model"
 
 
@@ -30,7 +31,7 @@ def projection_context(prices=None):
     # Prepared queries can cache a nonmatch without a row. Invalidate those
     # decisions too when changing how a user ID matches a filter.
     data = {
-        "semantics": "native-trace-summary-v33-user-id-text",
+        "semantics": SUMMARY_SEMANTICS,
         "prices": prices,
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()

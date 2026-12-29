@@ -927,6 +927,9 @@ class _SigNozClient:
     ) -> dict[str, Any]:
         admit_query()
         headers = self.headers
+        if path == "/api/v1/ai-vision/traces/read-model/dirty":
+            from .read_model import SUMMARY_SEMANTICS
+            headers["X-AIVision-Projection-Semantics"] = SUMMARY_SEMANTICS
         if pricing_inventory:
             headers = {**headers, 'X-AIVision-Pricing-Inventory': '1'}
             if pricing_inventory == 'observations':
@@ -978,6 +981,10 @@ class _SigNozClient:
         operator_recovery = path == "/api/v1/ai-vision/traces/read-model/maintenance/resume"
         timeout = 245 if operator_recovery else 30
         request_headers = {**self.headers, **(headers or {})}
+        if path in ("/api/v1/ai-vision/traces/read-model/publish",
+                    "/api/v1/ai-vision/traces/read-model/batch-publish"):
+            from .read_model import SUMMARY_SEMANTICS
+            request_headers["X-AIVision-Projection-Semantics"] = SUMMARY_SEMANTICS
         if operator_recovery:
             # The normal API middleware defaults to 60 seconds. Use its existing
             # seconds-valued override only for the bounded maintenance action.

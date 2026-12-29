@@ -29,6 +29,24 @@ class StandardQueryControlTests(SimpleTestCase):
             self.assertEqual(post.call_args.kwargs['headers']['timeout'], '240')
             self.assertEqual(post.call_args.kwargs['headers']['X-Signoz-Ingest-Key'], 'fixture-operator')
 
+    def test_projection_semantics_header_tracks_context_but_not_prices(self):
+        from apps.core.trace_query.signoz.provider import _SigNozClient
+        from apps.core.trace_query.signoz.read_model import PATH, SUMMARY_SEMANTICS, projection_context
+        client = _SigNozClient({'endpoint': 'http://query.invalid'})
+        self.assertNotEqual(projection_context([]), projection_context([{'model': 'changed'}]))
+        with (patch.object(client, '_decode', return_value={}),
+              patch('apps.core.trace_query.signoz.provider.requests.get') as get,
+              patch('apps.core.trace_query.signoz.provider.requests.post') as post):
+            client.get(PATH + '/dirty')
+            self.assertEqual(get.call_args.kwargs['headers']['X-AIVision-Projection-Semantics'], SUMMARY_SEMANTICS)
+            for action in ('publish', 'batch-publish'):
+                client.post(PATH + '/' + action, payload={}, headers={'X-AIVision-Require-Dirty': '1'})
+                headers = post.call_args.kwargs['headers']
+                self.assertEqual(headers['X-AIVision-Projection-Semantics'], SUMMARY_SEMANTICS)
+                self.assertEqual(headers['X-AIVision-Require-Dirty'], '1')
+            client.post(PATH + '/backfill', payload={})
+            self.assertNotIn('X-AIVision-Projection-Semantics', post.call_args.kwargs['headers'])
+
     def test_only_auto_and_raw_are_valid(self):
         from apps.core.trace_query.signoz.query_control import query_mode
         with override_settings(AIVISION_QUERY_MODE='auto'):
@@ -231,6 +249,79 @@ class BatchProjectorTests(SimpleTestCase):
                 project_batch(client, space_id='space', prices=[], after_trace_id='ff',
                               pending_after_trace_id='01')
         client.post.assert_not_called()
+
+    @override_settings(AIVISION_TRACE_QUERY_CONCURRENCY=2)
+    def test_two_pending_projectors_race_without_duplicate_statistics(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import hashlib
+        from threading import Barrier, Lock
+        from apps.core.trace_query.signoz.read_model_projection import project_batch
+
+        # Give both publishers the same snapshot before either can commit.
+        # The lock models the server's source transaction, tested separately.
+        dirty = {'01', '02', '03', '04'}
+        committed = {}
+        lock, barrier = Lock(), Barrier(2, timeout=5)
+
+        def get(path, *, params):
+            if path.endswith('/dirty'):
+                with lock:
+                    ids = sorted(dirty)[:params['limit']]
+                return {'supported': True, 'pending_only': True, 'data': [{'trace_id': t} for t in ids]}
+            snapshots = []
+            for identifier in json.loads(params['trace_ids']):
+                snapshot = self.snapshot()
+                snapshot['trace_id'] = snapshot['spans'][0]['trace_id'] = identifier
+                snapshots.append(snapshot)
+            barrier.wait()
+            return {'supported': True, 'contract': 'native-trace-source-batch-v1', 'data': snapshots}
+
+        def post(path, *, payload, headers):
+            self.assertEqual(headers['X-AIVision-Require-Dirty'], '1')
+            receipts = []
+            with lock:
+                for item in payload['projections']:
+                    trace = item['trace_id']
+                    if trace in dirty:
+                        dirty.remove(trace)
+                        committed[trace] = item
+                        result = dict(supported=True, published=True, source_revision=item['source_revision'])
+                    else:
+                        result = dict(supported=False, reason='source_already_projected')
+                    receipts.append(dict(trace_id=trace, **result))
+            return {'supported': True, 'contract': 'native-trace-publish-batch-v1', 'data': receipts}
+
+        clients = [SimpleNamespace(get=get, post=post) for _ in range(2)]
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            for arrival in ('05', '06', '07'):
+                dirty.add(arrival)
+                runs = [workers.submit(project_batch, client, space_id='space', prices=[], limit=2,
+                                       pending_after_trace_id='') for client in clients]
+                results = [run.result(timeout=10) for run in runs]
+                self.assertEqual(sum(r['published'] for r in results), 2)
+                self.assertEqual(sum(r['conflicts'] for r in results), 2)
+                self.assertEqual(sum(r['alreadyProjected'] for r in results), 2)
+        self.assertEqual(dirty, {'07'})
+        self.assertEqual(len(committed), 6)
+        for item in committed.values():
+            self.assertEqual((item['source_revision'], item['node_count']), (3, 1))
+            facts = dict(item['row']['_statistics'])
+            facts.pop('_pricingInventoryV1', None)
+            receipt = facts.pop('receipt')
+            encoded = json.dumps(facts, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+            self.assertEqual(receipt, hashlib.sha256(encoded).hexdigest())
+
+    def test_pending_condition_survives_single_fallback_and_does_not_leak_to_repairs(self):
+        from apps.core.trace_query.signoz.read_model_projection import _publish_chunk
+        client = Mock()
+        client.post.side_effect = [TraceQueryServiceError('missing', 3019),
+                                   {'supported': False, 'reason': 'source_already_projected'},
+                                   {'supported': True, 'published': True}]
+        _publish_chunk(client, [{'trace_id': 'a'}], pending_only=True)
+        _publish_chunk(client, [{'trace_id': 'a'}])
+        calls = client.post.call_args_list
+        self.assertEqual([c.kwargs.get('headers') for c in calls],
+                         [{'X-AIVision-Require-Dirty': '1'}, {'X-AIVision-Require-Dirty': '1'}, None])
 
     def test_batching_reduces_two_sources_to_three_calls_and_keeps_conflicts(self):
         from apps.core.trace_query.signoz.read_model_projection import project_batch
@@ -452,6 +543,26 @@ class ManagedProjectorTests(SimpleTestCase):
         self.assertEqual([(c['after_trace_id'], c['pending_after_trace_id']) for c in calls],
                          [('', ''), ('', '01'), ('', '01'), ('', None), ('af', '02'), ('', ''), ('', '')])
         self.assertTrue(all(c['limit'] == 1 for c in calls))
+
+    def test_only_a_full_peer_race_separates_pending_cursors_and_keeps_repair_progress(self):
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector
+        target = self.target('space')
+        winner, peer = ManagedProjector(limit=2), ManagedProjector(limit=2)
+        peer.worker_id = '8' * 32
+        first = dict(pendingOnly=True, pendingHasMore=True, seen=2, afterTraceId='02')
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets', return_value=[target]),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch', side_effect=[
+                  dict(first, alreadyProjected=0), dict(first, alreadyProjected=2),
+                  dict(first, alreadyProjected=1), dict(afterTraceId='bb'),
+                  dict(afterTraceId='cc')]) as project):
+            winner.iteration()
+            peer.iteration()
+            winner.iteration()
+            peer.iteration()
+            peer.iteration()
+        calls = [call.kwargs for call in project.call_args_list]
+        self.assertEqual([c['pending_after_trace_id'] for c in calls], ['', '', '02', peer.worker_id, ''])
+        self.assertEqual([c['after_trace_id'] for c in calls], ['', '', '', '', 'bb'])
 
     def test_new_routes_and_context_changes_are_discovered_each_iteration(self):
         from apps.core.trace_query.signoz.managed_projection import ManagedProjector
