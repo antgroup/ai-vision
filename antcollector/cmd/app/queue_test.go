@@ -31,12 +31,13 @@ func (h queueHost) GetExtensions() map[component.ID]component.Component { return
 
 func TestQueueShutdownAccounting(t *testing.T) {
 	for _, tc := range []struct {
-		name                  string
-		persistent, permanent bool
+		name                        string
+		persistent, permanent, full bool
 	}{
-		{"memory shutdown", false, false},
-		{"persistent shutdown", true, false},
-		{"persistent rejection", true, true},
+		{"memory shutdown", false, false, false},
+		{"persistent shutdown", true, false, false},
+		{"full restart", true, false, true},
+		{"persistent rejection", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -47,6 +48,9 @@ func TestQueueShutdownAccounting(t *testing.T) {
 			host := queueHost{Host: componenttest.NewNopHost()}
 			q := exporterhelper.NewDefaultQueueSettings()
 			q.NumConsumers = 1
+			if tc.full {
+				q.QueueSize = 1
+			}
 			if tc.persistent {
 				id := component.NewID(component.MustNewType("file_storage"))
 				factories, err := components()
@@ -95,6 +99,14 @@ func TestQueueShutdownAccounting(t *testing.T) {
 				e.Shutdown(ctx)
 				t.Fatal("no export attempt")
 			}
+			// A is in retry. Fill the only waiting slot with a distinct batch B.
+			want := []int{2}
+			if tc.full {
+				b := ptrace.NewTraces()
+				b.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+				require.NoError(t, e.ConsumeTraces(ctx, b))
+				want = append(want, 1)
+			}
 			require.NoError(t, e.Shutdown(ctx))
 			if !tc.persistent || tc.permanent {
 				require.Contains(t, logs.String(), `"dropped_items":2`)
@@ -103,18 +115,42 @@ func TestQueueShutdownAccounting(t *testing.T) {
 			}
 			require.Contains(t, logs.String(), `"retained_items":2`)
 			require.NotContains(t, logs.String(), "dropped_items")
-			replayed := make(chan int, 1)
-			restarted := start(func(_ context.Context, td ptrace.Traces) error {
+			replayed := make(chan int, 4)
+			healthy := func(_ context.Context, td ptrace.Traces) error {
 				replayed <- td.SpanCount()
 				return nil
-			})
-			defer func() { require.NoError(t, restarted.Shutdown(ctx)) }()
+			}
+			restarted := start(healthy)
+			var got []int
+			for range want {
+				select {
+				case count := <-replayed:
+					got = append(got, count)
+				case <-time.After(5 * time.Second):
+					require.NoError(t, restarted.Shutdown(ctx))
+					t.Fatalf("expected batches %v after restart, got %v", want, got)
+				}
+			}
+			require.NoError(t, restarted.Shutdown(ctx))
+			require.ElementsMatch(t, want, got)
+
+			// A single consumer must reach a new three-span probe without
+			// replaying either old batch. No sleep is needed to infer an empty queue.
+			clean := start(healthy)
+			defer func() { require.NoError(t, clean.Shutdown(ctx)) }()
+			probe := ptrace.NewTraces()
+			probeSpans := probe.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
+			for range 3 {
+				probeSpans.AppendEmpty()
+			}
+			require.NoError(t, clean.ConsumeTraces(ctx, probe))
 			select {
 			case count := <-replayed:
-				require.Equal(t, 2, count)
+				require.Equal(t, 3, count, "unexpected replay on second restart")
 			case <-time.After(5 * time.Second):
-				t.Fatal("retained batch was not replayed")
+				t.Fatal("second restart did not export the probe")
 			}
+			require.Empty(t, replayed)
 		})
 	}
 }

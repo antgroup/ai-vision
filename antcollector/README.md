@@ -51,7 +51,7 @@ profile=conf/antcollectorsignoz/gateway.persistent-queue.example.yaml
 ```
 
 Each signal uses a separate exporter with one consumer and room for 10,000
-requests. The batch processor flushes at 128 items or 12 seconds. Each storage
+requests. The batch processor flushes at 128 items or 1 second. Each storage
 write uses fsync. Retryable failures have no elapsed time limit, so a prolonged
 outage can fill the queue. Data still in the batch processor, failed enqueues
 and permanent rejections can be lost. Size disk and monitor queue capacity
@@ -59,7 +59,9 @@ before enabling this profile.
 
 Keep the directory and exporter IDs stable across restarts. When shutdown
 interrupts a retry, the file queue retains the original request for replay.
-The warning reports `retained_items`. Replay can duplicate partially delivered
+The warning reports `retained_items`. On restart, consumers replay interrupted
+requests directly from their original storage entries, even when all waiting
+slots are occupied. Replay can duplicate partially delivered
 data. Memory queue interruptions and permanent send failures still report
 `dropped_items`. Drain the queues before switching profiles or removing files.
 

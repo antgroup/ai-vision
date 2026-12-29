@@ -38,7 +38,7 @@ processors:
   modelbilling:
 
   batch:
-    timeout: 12s
+    timeout: 1s
     send_batch_size: 128
     send_batch_max_size: 128
 
