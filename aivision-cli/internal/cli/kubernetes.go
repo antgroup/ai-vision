@@ -24,6 +24,9 @@ func registerTarget(fs *flag.FlagSet, g *globalOpts) {
 }
 
 func validateTarget(command string, fs *flag.FlagSet, g *globalOpts) error {
+	if command != "logs" && len(fs.Args()) != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
 	if g.target != "docker" && g.target != "compose" && g.target != "kubernetes" {
 		return fmt.Errorf("unknown deployment target %q (use docker, compose or kubernetes)", g.target)
 	}
@@ -56,9 +59,6 @@ func validateTarget(command string, fs *flag.FlagSet, g *globalOpts) error {
 	}
 	if command != "cast" && command != "gauge" && command != "status" && command != "logs" {
 		return fmt.Errorf("%s is not supported for Kubernetes; use cast to deploy/update (no resources changed)", command)
-	}
-	if command != "logs" && len(fs.Args()) != 0 {
-		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	// Refuse Docker-only options rather than silently ignoring the user's
 	// selected blueprint, host database or teardown behavior.
