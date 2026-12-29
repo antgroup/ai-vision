@@ -102,6 +102,12 @@ func NewPersistentQueue[T any](set PersistentQueueSettings[T]) Queue[T] {
 	}
 }
 
+// IsPersistent reports whether the queue leaves shutdown-interrupted items in storage.
+func IsPersistent[T any](q Queue[T]) bool {
+	_, ok := q.(*persistentQueue[T])
+	return ok
+}
+
 // Start starts the persistentQueue with the given number of consumers.
 func (pq *persistentQueue[T]) Start(ctx context.Context, host component.Host) error {
 	storageClient, err := toStorageClient(ctx, pq.set.StorageID, host, pq.set.ExporterSettings.ID, pq.set.DataType)
