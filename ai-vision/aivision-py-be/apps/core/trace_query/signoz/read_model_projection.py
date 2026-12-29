@@ -357,7 +357,8 @@ def _publish_chunk(client, payloads, payload_sizes=None):
     return data
 
 
-def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False):
+def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False,
+                  pending_after_trace_id=None):
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500")
     counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0}
@@ -367,12 +368,13 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
             raise ProjectionDeferred(enrolled.get("reason", "backfill_unavailable"))
         counts["backfillComplete"] = enrolled.get("complete") is True
         counts["enrolled"] = enrolled.get("enrolled", 0)
-    dirty = client.get(PATH + "/dirty", params={"space_id": str(space_id), "limit": limit,
-                                                "after_trace_id": after_trace_id,
-                                                "required_supplement": METRICS_VERSION,
-                                                "required_statistics": STATISTICS_VERSION,
-                                                "projection_context": projection_context(prices),
-                                                "required_pricing": PRICING_CONTRACT, "required_topics": "v1"})
+    params = {"space_id": str(space_id), "limit": limit, "after_trace_id": after_trace_id,
+              "required_supplement": METRICS_VERSION, "required_statistics": STATISTICS_VERSION,
+              "projection_context": projection_context(prices), "required_pricing": PRICING_CONTRACT,
+              "required_topics": "v1"}
+    if pending_after_trace_id is not None:
+        params["pending_after_trace_id"] = pending_after_trace_id
+    dirty = client.get(PATH + "/dirty", params=params)
     if dirty.get("supported") is not True:
         raise ProjectionDeferred(dirty.get("reason", "projector_unavailable"))
     if 'required_supplement' in dirty and dirty['required_supplement'] != METRICS_VERSION:
@@ -386,7 +388,13 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
     rows = dirty.get("data")
     if not isinstance(rows, list) or len(rows) > limit:
         raise TraceQueryServiceError("Invalid dirty Trace page", 3035)
-    previous = after_trace_id
+    # Older servers ignore the optional cursor and return the ordinary page.
+    pending = dirty.get("pending_only", False)
+    if type(pending) is not bool or (pending and (pending_after_trace_id is None or not rows)):
+        raise TraceQueryServiceError("Invalid pending Trace acknowledgement", 3035)
+    if pending_after_trace_id is not None:
+        counts["pendingOnly"] = pending
+    previous = pending_after_trace_id if pending else after_trace_id
     identifiers = []
     for item in rows:
         identifier = item.get("trace_id") if isinstance(item, dict) else None

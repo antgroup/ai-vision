@@ -69,10 +69,16 @@ def discover_targets():
     return list(targets.values())
 
 
+# Reserve one ordinary sweep page after at most three pending attempts.
+# Both use the same per-route publication cap, including when it is one.
+_MAX_PENDING_ATTEMPTS = 3
+
+
 class ManagedProjector:
     def __init__(self, *, limit=500):
         self.limit = limit
         self.cursors = {}
+        self._pending_pages = {}
         self.worker_id = uuid.uuid4().hex
         self._pending = deque()
         self._last_served = None
@@ -118,6 +124,7 @@ class ManagedProjector:
         targets = discover_targets()
         active = {target.key for target in targets}
         self.cursors = {key: cursor for key, cursor in self.cursors.items() if key in active}
+        self._pending_pages = {key: state for key, state in self._pending_pages.items() if key in active}
         pending = deque()
         # Give every route one list batch before any optional supplements.
         for target in targets:
@@ -126,12 +133,23 @@ class ManagedProjector:
                 pending.append((target, remaining))
         results = []
         for target in targets:
+            cursor, attempts = self._pending_pages.get(target.key, ('', 0))
+            prefer_pending = attempts < _MAX_PENDING_ATTEMPTS
+            # Count failed attempts too, so a failing page cannot starve repair.
+            self._pending_pages[target.key] = (cursor, attempts + 1 if prefer_pending else 0)
             try:
                 result = project_batch(target.client, space_id=target.space_id,
                                        prices=target.prices,
                                        limit=min(self.limit, settings.AIVISION_PROJECTION_PUBLISH_LIMIT),
-                                       after_trace_id=self.cursors.get(target.key, ''), backfill=True)
-                self.cursors[target.key] = result['afterTraceId']
+                                       after_trace_id=self.cursors.get(target.key, ''), backfill=True,
+                                       pending_after_trace_id=cursor if prefer_pending else None)
+                if result.get('pendingOnly'):
+                    self._pending_pages[target.key] = (result['afterTraceId'], attempts + 1)
+                else:
+                    self.cursors[target.key] = result['afterTraceId']
+                    if prefer_pending:
+                        # Pending sweep exhausted or an older server handled this request.
+                        self._pending_pages.pop(target.key, None)
                 results.append({'space_id': target.space_id, 'state': 'ready', **result})
             except (ProjectionDeferred, TraceQueryServiceError, requests.RequestException, ValueError) as exc:
                 results.append({'space_id': target.space_id, 'state': 'retry', 'error': type(exc).__name__})

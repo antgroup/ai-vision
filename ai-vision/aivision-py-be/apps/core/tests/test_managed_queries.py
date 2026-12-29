@@ -202,6 +202,36 @@ class BatchProjectorTests(SimpleTestCase):
     setUp = read_model_tests.ReadModelTests.setUp
     snapshot = read_model_tests.ReadModelTests.snapshot
 
+    def test_pending_page_uses_its_own_ordering_and_preserves_revision_conflicts(self):
+        from apps.core.trace_query.signoz.read_model_projection import project_batch
+        snapshot = self.snapshot()
+        snapshot['trace_id'] = snapshot['spans'][0]['trace_id'] = '02'
+        client = Mock()
+        client.get.side_effect = [
+            {'supported': True, 'pending_only': True, 'data': [{'trace_id': '02'}]},
+            {'supported': True, 'contract': 'native-trace-source-batch-v1', 'data': [snapshot]}]
+        client.post.return_value = {'supported': True, 'contract': 'native-trace-publish-batch-v1', 'data': [
+            {'trace_id': '02', 'supported': False, 'reason': 'source_revision_changed'}]}
+        result = project_batch(client, space_id='space', prices=[], limit=1,
+                               after_trace_id='ff', pending_after_trace_id='01')
+        params = client.get.call_args_list[0].kwargs['params']
+        self.assertEqual((params['after_trace_id'], params['pending_after_trace_id']), ('ff', '01'))
+        self.assertTrue(result['pendingOnly'])
+        self.assertEqual((result['afterTraceId'], result['conflicts'], result['published']), ('02', 1, 0))
+
+    def test_ignored_pending_cursor_keeps_ordinary_validation(self):
+        from apps.core.trace_query.signoz.read_model_projection import project_batch
+        client = Mock()
+        client.get.return_value = {'supported': True, 'data': []}
+        result = project_batch(client, space_id='space', prices=[], pending_after_trace_id='')
+        self.assertFalse(result['pendingOnly'])
+        for fields in ({}, {'pending_only': 'true'}, {'pending_only': True}):
+            client.get.return_value = {'supported': True, 'data': [{'trace_id': '01'}], **fields}
+            with self.assertRaises(TraceQueryServiceError):
+                project_batch(client, space_id='space', prices=[], after_trace_id='ff',
+                              pending_after_trace_id='01')
+        client.post.assert_not_called()
+
     def test_batching_reduces_two_sources_to_three_calls_and_keeps_conflicts(self):
         from apps.core.trace_query.signoz.read_model_projection import project_batch
         first, second = self.snapshot(), self.snapshot()
@@ -401,6 +431,27 @@ class ManagedProjectorTests(SimpleTestCase):
                 worker.wait_for_next_iteration(stopped, 2)
         self.assertEqual([call.kwargs['space_id'] for call in prepare.call_args_list], ['old', 'new'])
         self.assertEqual(stopped.wait.call_count, 2)
+
+    @override_settings(AIVISION_PROJECTION_PUBLISH_LIMIT=1)
+    def test_pending_sweep_reserves_repair_and_survives_errors_and_route_changes(self):
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector
+        worker = ManagedProjector()
+        first, new = self.target('first'), self.target('new')
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets',
+                    side_effect=[[first]] * 5 + [[new], [first]]),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch', side_effect=[
+                  {'afterTraceId': '01', 'pendingOnly': True},
+                  TraceQueryServiceError('timeout', 3035),
+                  {'afterTraceId': '02', 'pendingOnly': True},
+                  {'afterTraceId': 'af'},
+                  {'afterTraceId': '03', 'pendingOnly': True},
+                  {'afterTraceId': '04'}, {'afterTraceId': '05'}]) as project):
+            results = [worker.iteration()[0] for _ in range(7)]
+        self.assertEqual(results[1]['state'], 'retry')
+        calls = [call.kwargs for call in project.call_args_list]
+        self.assertEqual([(c['after_trace_id'], c['pending_after_trace_id']) for c in calls],
+                         [('', ''), ('', '01'), ('', '01'), ('', None), ('af', '02'), ('', ''), ('', '')])
+        self.assertTrue(all(c['limit'] == 1 for c in calls))
 
     def test_new_routes_and_context_changes_are_discovered_each_iteration(self):
         from apps.core.trace_query.signoz.managed_projection import ManagedProjector
