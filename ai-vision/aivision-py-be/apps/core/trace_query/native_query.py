@@ -117,6 +117,30 @@ def _decode(value):
     return value
 
 
+def trace_filters(params):
+    """Normalize explicit filters without changing the request echoed in response metadata."""
+    filters = _decode(params.get("filters") or [])
+    if isinstance(filters, dict):
+        filters = [filters] if "field" in filters else [
+            {"field": field, "op": "=", "value": value} for field, value in filters.items()
+        ]
+    if not isinstance(filters, list) or not all(isinstance(f, dict) for f in filters):
+        error("filters must be an array of objects")
+    # Prepared queries can cache misses without rows. Use the projected ID
+    # spelling in the query key as well as the predicate evaluated by workers.
+    result = []
+    for item in filters:
+        if item.get("field") == "userId":
+            value = item.get("value")
+            op = item.get("op", item.get("operator"))
+            if isinstance(value, bool):
+                item = {**item, "value": user_id_text(value)}
+            elif isinstance(value, list) and op in ("in", "not_in", "IN", "NOT_IN"):
+                item = {**item, "value": [user_id_text(v) if isinstance(v, bool) else v for v in value]}
+        result.append(item)
+    return result
+
+
 def requests_input_evidence(params):
     fields = _decode(params.get("fields"))
     if isinstance(fields, str):
@@ -427,12 +451,7 @@ class NativeTraceWindow:
         tags = [tags] if isinstance(tags, str) else tags
         if tags is not None and (not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)):
             error("tags must be a string or array of strings")
-        filters = _decode(params.get("filters") or [])
-        if isinstance(filters, dict):
-            filters = [filters] if "field" in filters else [{"field": k, "op": "=", "value": v} for k, v in filters.items()]
-        if not isinstance(filters, list) or not all(isinstance(f, dict) for f in filters):
-            error("filters must be an array of objects")
-        filters = list(filters)
+        filters = trace_filters(params)
         for param, field in (("trace_id", "trace_id"), ("traceId", "trace_id"), ("session_id", "session_id"), ("sessionId", "session_id"),
                              ("agent_uuid", "resource.attributes.aivision.agent.id"), ("env", "environment"),
                              ("scene", "resource.attributes.ant.agent.scene"), ("username", "userId")):

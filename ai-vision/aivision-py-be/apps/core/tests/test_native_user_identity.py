@@ -15,6 +15,24 @@ from apps.core.views.trace_handlers import merge_session_list_params, merge_trac
 
 
 class NativeUserIdentityTests(SimpleTestCase):
+    def test_boolean_user_id_filters_preserve_literal_string_case(self):
+        ids = (False, "false", "False", True, "true", "True")
+        details = [trace(i) for i in range(len(ids))]
+        for detail, user_id in zip(details, ids):
+            detail["spans"][0]["attributes"]["user.id"] = user_id
+        window = NativeTraceWindow(details, project_id="space")
+        for op, value, expected in (
+            ("=", False, [0, 1]), ("=", True, [3, 4]),
+            ("=", "false", [0, 1]), ("=", "true", [3, 4]),
+            ("=", "False", [2]), ("=", "True", [5]),
+            ("in", [False], [0, 1]), ("in", ["False"], [2]),
+            ("in", [False, True], [0, 1, 3, 4]), ("in", [False, "True"], [0, 1, 5]),
+        ):
+            with self.subTest(op=op, value=value):
+                result = window.list({"filters": [{"field": "userId", "op": op, "value": value}]})
+                self.assertCountEqual([row["trace_id"] for row in result["data"]],
+                                      [details[i]["traceId"] for i in expected])
+
     def test_trace_username_shortcut_does_not_gain_a_legacy_raw_predicate(self):
         params = merge_trace_list_params({"username": "customer-42"}, {})
         self.assertNotIn("filters", params)
