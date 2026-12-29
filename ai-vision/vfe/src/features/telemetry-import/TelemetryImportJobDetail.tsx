@@ -38,6 +38,7 @@ import { importWarningKeys } from "./types"
 import {
   importJobQueryKey,
   importJobsQueryKey,
+  importReadinessQuery,
   parseTelemetryImportError,
   telemetryImportApi,
   verifiedTracesQueryKey,
@@ -353,7 +354,6 @@ function jobPollInterval(error: Error | null) {
 export function TelemetryImportJobDetail({
   spaceId,
   jobUuid,
-  readiness,
   resolveTarget,
   initialError,
   onEditScope,
@@ -361,7 +361,6 @@ export function TelemetryImportJobDetail({
 }: {
   spaceId: string
   jobUuid: string
-  readiness?: ImportReadiness
   resolveTarget: ResolveImportTarget
   initialError?: unknown
   onEditScope?: () => void
@@ -370,9 +369,14 @@ export function TelemetryImportJobDetail({
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [operation, setOperation] = useState<ImportJobAction>()
-  const [actionError, setActionError] = useState<unknown>(initialError)
-  const [blockedReadiness, setBlockedReadiness] =
-    useState<ImportReadiness | null>()
+  const [disabledByAction, setDisabledByAction] = useState(
+    () =>
+      parseTelemetryImportError(initialError).key ===
+      "telemetry_import_disabled"
+  )
+  const [actionError, setActionError] = useState<unknown>(
+    disabledByAction ? undefined : initialError
+  )
   const [needsCheck, setNeedsCheck] = useState(false)
   const inFlight = useRef(false)
   const jobKey = importJobQueryKey(spaceId, jobUuid)
@@ -393,6 +397,41 @@ export function TelemetryImportJobDetail({
         : false,
   })
   const job = detail.data
+  const actionableDraft = job?.state === "ready" || job?.state === "draft"
+  const retryable =
+    (job?.state === "failed" || job?.state === "completed_with_errors") &&
+    retryOutcomes.some((key) => (job.delivery_breakdown[key] ?? 0) > 0) &&
+    !["source_credentials_erased", "source_credentials_unavailable"].includes(
+      job.last_error_code
+    )
+  const needsReadiness =
+    actionableDraft ||
+    retryable ||
+    job?.state === "paused" ||
+    job?.state === "queued" ||
+    job?.state === "running" ||
+    job?.state === "pausing"
+  const environment = useQuery({
+    ...importReadinessQuery(spaceId),
+    enabled: needsReadiness,
+    // The confirmation step shares the mounted wizard's completed check.
+    refetchOnMount: !onEditScope,
+    staleTime: 30_000,
+  })
+  const readiness =
+    environment.isSuccess && environment.fetchStatus === "idle"
+      ? environment.data
+      : undefined
+
+  useEffect(() => {
+    if (disabledByAction) {
+      // A later visit must recheck even if the cached success is still fresh.
+      void queryClient.invalidateQueries({
+        queryKey: importReadinessQuery(spaceId).queryKey,
+        refetchType: "none",
+      })
+    }
+  }, [disabledByAction, queryClient, spaceId])
 
   const lastDetail = useRef<ImportJobDetail>(undefined)
   useEffect(() => {
@@ -449,9 +488,8 @@ export function TelemetryImportJobDetail({
     } catch (error) {
       const parsed = parseTelemetryImportError(error)
       if (parsed.key === "telemetry_import_check_required") setNeedsCheck(true)
-      if (parsed.key === "telemetry_import_disabled")
-        setBlockedReadiness(readiness ?? null)
-      setActionError(error)
+      if (parsed.key === "telemetry_import_disabled") setDisabledByAction(true)
+      else setActionError(error)
       if (parsed.status === 409) refresh()
     } finally {
       inFlight.current = false
@@ -478,22 +516,17 @@ export function TelemetryImportJobDetail({
     )
   }
 
-  const enabled =
-    readiness?.enabled !== false &&
-    (blockedReadiness === undefined || blockedReadiness !== (readiness ?? null))
-  const runtimeReady =
-    !readiness || readinessBlockers(readiness, job.source_type).length === 0
-  const actionableDraft = job.state === "ready" || job.state === "draft"
-  const retryable =
-    (job.state === "failed" || job.state === "completed_with_errors") &&
-    retryOutcomes.some((key) => (job.delivery_breakdown[key] ?? 0) > 0) &&
-    !["source_credentials_erased", "source_credentials_unavailable"].includes(
-      job.last_error_code
-    )
+  const parsedActionError = parseTelemetryImportError(actionError)
+  const enabled = readiness?.enabled === true && !disabledByAction
+  const blockers = disabledByAction
+    ? ["telemetry_import_disabled"]
+    : readiness
+      ? readinessBlockers(readiness, job.source_type)
+      : []
+  const runtimeReady = enabled && blockers.length === 0
   const preflight = job.preflight_result.checked_at
     ? (job.preflight_result as PreflightResult)
     : undefined
-  const parsedActionError = parseTelemetryImportError(actionError)
   const showHistoryActionError =
     parsedActionError.blockers.some((key) => key.startsWith("history_")) &&
     !preflight?.blocking_errors.some((key) => key.startsWith("history_"))
@@ -502,17 +535,14 @@ export function TelemetryImportJobDetail({
     ...(job.state === "ready" &&
     preflight?.passed &&
     !needsCheck &&
-    runtimeReady &&
-    enabled
+    runtimeReady
       ? ["start" as const]
       : []),
     ...(enabled && (job.state === "queued" || job.state === "running")
       ? ["pause" as const]
       : []),
-    ...(enabled && runtimeReady && job.state === "paused"
-      ? ["resume" as const]
-      : []),
-    ...(enabled && runtimeReady && retryable ? ["retry-failed" as const] : []),
+    ...(runtimeReady && job.state === "paused" ? ["resume" as const] : []),
+    ...(runtimeReady && retryable ? ["retry-failed" as const] : []),
   ]
   const canCancel =
     idleCancelStates.includes(job.state) ||
@@ -704,8 +734,31 @@ export function TelemetryImportJobDetail({
         {showHistoryActionError && (
           <HistoryOriginInfo history={readiness?.history_origin} />
         )}
-        {!enabled && parsedActionError.key !== "telemetry_import_disabled" && (
-          <ImportIssues kind="blocking" keys={["telemetry_import_disabled"]} />
+        {needsReadiness && !readiness && !environment.isError && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("telemetryImport.readiness.loading")}
+          </p>
+        )}
+        {needsReadiness && (environment.isError || blockers.length > 0) && (
+          <div className="space-y-2">
+            {environment.isError ? (
+              <ImportRequestError error={environment.error} />
+            ) : (
+              <ImportIssues kind="blocking" keys={blockers} />
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={environment.fetchStatus !== "idle"}
+              onClick={async () => {
+                const checked = await environment.refetch()
+                if (checked.isSuccess && checked.fetchStatus === "idle")
+                  setDisabledByAction(false)
+              }}
+            >
+              {t("telemetryImport.readiness.refresh")}
+            </Button>
+          </div>
         )}
         {actionableDraft && preflight && (
           <div className="border-t pt-4">

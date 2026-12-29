@@ -50,6 +50,7 @@ import { useImportAgents } from "./useImportAgents"
 import {
   importJobQueryKey,
   importJobsQueryKey,
+  importReadinessQuery,
   telemetryImportApi,
 } from "./api"
 import { DeploymentReadiness, HistoryOriginInfo } from "./DeploymentReadiness"
@@ -73,7 +74,6 @@ import {
 import type {
   ImportJobDetail,
   ImportJobSummary,
-  ImportReadiness,
   ResolveImportTarget,
 } from "./types"
 
@@ -167,7 +167,6 @@ function ImportWorkspace({
   const [created, setCreated] = useState<{
     id: string
     error: unknown
-    info: ImportReadiness
   }>()
   const [page, setPage] = useState(1)
   const queryClient = useQueryClient()
@@ -185,13 +184,10 @@ function ImportWorkspace({
   if (created && !setupMounted) setCreated(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
   const setup = useRef<ImportSetupHandle>(null)
-  const info =
-    created?.id === job
-      ? created.info
-      : queryClient.getQueryData<ImportReadiness>([
-          "telemetry-import-readiness",
-          spaceId,
-        ])
+  const { data: info } = useQuery({
+    ...importReadinessQuery(spaceId),
+    enabled: false,
+  })
   const navigate = (
     next: string,
     id?: string,
@@ -266,15 +262,11 @@ function ImportWorkspace({
       })
     })
   }
-  const onCreated = (
-    draft: ImportJobDetail,
-    error: unknown,
-    readiness: ImportReadiness
-  ) => {
+  const onCreated = (draft: ImportJobDetail, error: unknown) => {
     const listKey = importJobsQueryKey(spaceId)
     queryClient.setQueryData(importJobQueryKey(spaceId, draft.uuid), draft)
     void queryClient.invalidateQueries({ queryKey: listKey })
-    setCreated({ id: draft.uuid, error, info: readiness })
+    setCreated({ id: draft.uuid, error })
     setPage(1)
     navigate("history", draft.uuid)
   }
@@ -370,7 +362,6 @@ function ImportWorkspace({
             key={job}
             spaceId={spaceId}
             jobUuid={job}
-            readiness={info}
             resolveTarget={resolveTarget}
             initialError={created?.id === job ? created.error : undefined}
             onEditScope={
@@ -452,11 +443,7 @@ function ImportSetup({
   spaceName: string
   onDraftCreated: (draft: ImportJobDetail, replacedJobUuid?: string) => void
   onDraftChecked: (jobUuid: string) => void
-  onCreated: (
-    job: ImportJobDetail,
-    error: unknown,
-    info: ImportReadiness
-  ) => void
+  onCreated: (job: ImportJobDetail, error: unknown) => void
 }) {
   const { t } = useTranslation()
   const [optedIn, setOptedIn] = useState(false)
@@ -467,13 +454,9 @@ function ImportSetup({
   const [replaceJobUuid, setReplaceJobUuid] = useState<string>()
   const stepsRef = useRef<HTMLDivElement>(null)
   const readiness = useQuery({
-    queryKey: ["telemetry-import-readiness", spaceId],
-    queryFn: ({ signal }) => telemetryImportApi.getReadiness(spaceId, signal),
+    ...importReadinessQuery(spaceId),
     enabled: optedIn,
-    retry: false,
     staleTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
   })
   const info = optedIn ? readiness.data : undefined
   const ready = !!info && readinessBlockers(info, "langfuse").length === 0
@@ -564,7 +547,7 @@ function ImportSetup({
                 </Button>
               </div>
             </div>
-          ) : readiness.isFetching ? (
+          ) : readiness.isFetching && !tested ? (
             <div role="status" className="flex items-center gap-2">
               <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
               {t("telemetryImport.readiness.loading")}
@@ -666,7 +649,7 @@ function ImportSetup({
                       onBack={() => changeStep(false)}
                       onCreated={(job, error) => {
                         setReplaceJobUuid(job.uuid)
-                        onCreated(job, error, info)
+                        onCreated(job, error)
                       }}
                     />
                   </div>

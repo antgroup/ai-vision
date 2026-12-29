@@ -213,9 +213,9 @@ test("a blocked start shows the specific reasons or the preflight message alone"
 
   await blockStart()
   await expect(reasons).toHaveText([t(`issues.${key}`)])
-  expect(imports.some(({ url }) => url.pathname.endsWith("/readiness"))).toBe(
-    false
-  )
+  expect(
+    imports.filter(({ url }) => url.pathname.endsWith("/readiness"))
+  ).toHaveLength(1)
   expect(native).toEqual([])
 })
 
@@ -253,7 +253,7 @@ test("draft creation explains target Agent lookup and ownership errors", async (
   expect(native).toEqual([])
 })
 
-test("a returning Admin lists and opens an existing import without checking readiness", async ({
+test("a returning Admin checks readiness only when opening an actionable import", async ({
   page,
 }) => {
   const { imports, native } = await fixture(page, { state: "ready" })
@@ -268,10 +268,51 @@ test("a returning Admin lists and opens an existing import without checking read
   ])
   await inspect.click()
   await expect(importButton(page, "actions.start")).toBeEnabled()
-  expect(imports.some(({ url }) => url.pathname.endsWith("/readiness"))).toBe(
-    false
-  )
+  expect(
+    imports.filter(({ url }) => url.pathname.endsWith("/readiness"))
+  ).toHaveLength(1)
   expect(native).toEqual([])
+})
+
+test("a direct job link waits for readiness and can retry a failed check", async ({
+  page,
+}) => {
+  const { controls, imports } = await fixture(page, {
+    state: "ready",
+    enabled: false,
+  })
+  const gate = Promise.withResolvers<void>()
+  await page.route(
+    `**${importApi}/readiness`,
+    async (route) => {
+      await gate.promise
+      await error(route, 503, "service_unavailable")
+    },
+    { times: 1 }
+  )
+  await page.goto(jobPath)
+  const start = importButton(page, "actions.start")
+  const check = importButton(page, "actions.check")
+  const retry = importButton(page, "readiness.refresh")
+  await expect(
+    page.getByText(t("readiness.loading"), { exact: true })
+  ).toBeVisible()
+  await expect(start).toHaveCount(0)
+  await expect(check).toHaveCount(0)
+  await expect(importButton(page, "actions.cancel")).toBeEnabled()
+  gate.resolve()
+  await expect(retry).toBeEnabled()
+  await expect(start).toHaveCount(0)
+  await retry.click()
+  await expect(
+    page.getByText(t("issues.telemetry_import_disabled"), { exact: true })
+  ).toBeVisible()
+  await expect(start).toHaveCount(0)
+  controls.enabled = true
+  await retry.click()
+  await expect(start).toBeEnabled()
+  await expect(check).toBeEnabled()
+  expect(imports.filter(({ method }) => method === "POST")).toHaveLength(0)
 })
 
 test("browser Back returns from job detail to Import history instead of exiting the page", async ({

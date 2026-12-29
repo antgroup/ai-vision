@@ -209,6 +209,17 @@ export const importJobQueryKey = (spaceId: string, job: string) =>
 export const importJobsQueryKey = (spaceId: string) =>
   ["telemetry-import-jobs", spaceId] as const
 
+export function importReadinessQuery(spaceId: string) {
+  return {
+    queryKey: ["telemetry-import-readiness", spaceId],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      telemetryImportApi.getReadiness(spaceId, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  }
+}
+
 export const verifiedTracesQueryKey = (spaceId: string, jobUuid: string) =>
   ["telemetry-import-verified-traces", spaceId, jobUuid] as const
 

@@ -231,6 +231,7 @@ async function fixture({
   const observed = {
     jobId,
     state,
+    enabled,
     blocked,
     staleOnStart,
     traceStatus,
@@ -327,7 +328,7 @@ async function fixture({
     if (url.endsWith("/members")) return ok({ items: [], role })
     if (url === `${base}/readiness`)
       return ok({
-        enabled,
+        enabled: observed.enabled,
         supported_sources: ["langfuse"],
         supported_api_generations: { langfuse: ["legacy"] },
         worker_mode: "embedded",
@@ -584,6 +585,16 @@ async function fixture({
         return ok(cancelled)
       }
     }
+    if (url === `${base}/${jobId}/start` && !observed.enabled) {
+      return Response.json(
+        {
+          code: 503,
+          message: "telemetry_import_disabled",
+          data: { error_key: "telemetry_import_disabled" },
+        },
+        { status: 503 }
+      )
+    }
     if (url === `${base}/${jobId}/start` && observed.staleOnStart) {
       observed.staleOnStart = false
       return Response.json(
@@ -822,6 +833,7 @@ async function fixture({
     )
   return {
     client,
+    onlineManager: query.onlineManager,
     requests,
     observed,
     translations,
@@ -2008,6 +2020,60 @@ for (const role of [2, 3]) {
   })
 }
 
+for (const [state, action] of [
+  ["queued", "pause"],
+  ["paused", "resume"],
+  ["completed_with_errors", "retry-failed"],
+] as const) {
+  test(`a direct ${state} job link respects disabled imports without blocking cleanup`, async (context) => {
+    const ui = await fixture({ path: jobRoute, state, enabled: false })
+    context.after(ui.close)
+    await ui.flushUntil(() =>
+      ui.text().includes("telemetryImport.issues.telemetry_import_disabled")
+    )
+    assert.equal(ui.button(`actions.${action}`), undefined)
+    assert.ok(
+      ui.button(
+        state === "completed_with_errors" ? "actions.close" : "actions.cancel"
+      )
+    )
+    assert.equal(
+      ui.requests.filter(({ url }) => url.endsWith("/readiness")).length,
+      1
+    )
+  })
+}
+
+test("a disabled action stays blocked through failed cleanup and an offline readiness refresh", async (context) => {
+  const ui = await fixture({ path: jobRoute, state: "ready" })
+  context.after(ui.close)
+  await ui.flushUntil(() => !!ui.button("actions.start"))
+  ui.observed.enabled = false
+  await ui.click("actions.start")
+  assert.match(ui.text(), /telemetryImport\.issues\.telemetry_import_disabled/)
+
+  ui.observed.failCancelIds.add(jobId)
+  await ui.click("actions.cancel")
+  const dialog = document.querySelector('[role="alertdialog"]')
+  assert.ok(dialog)
+  await ui.click("actions.cancel", dialog)
+  assert.equal(ui.button("actions.start"), undefined)
+  assert.equal(ui.button("actions.check"), undefined)
+
+  ui.onlineManager.setOnline(false)
+  try {
+    await ui.click("readiness.refresh")
+    assert.equal(ui.button("actions.start"), undefined)
+    assert.equal(ui.button("actions.check"), undefined)
+    assert.equal(ui.button("readiness.refresh")?.disabled, true)
+    ui.observed.enabled = true
+  } finally {
+    ui.onlineManager.setOnline(true)
+  }
+  await ui.flushUntil(() => !!ui.button("actions.start"))
+  assert.equal(ui.button("actions.check")?.disabled, false)
+})
+
 test("readiness is opt-in and disables the wizard while an idle job can still be cancelled", async (context) => {
   const ui = await fixture({
     enabled: false,
@@ -2296,6 +2362,11 @@ test("editing a blocked draft preserves the wizard and starts a new draft with r
   const from = field("import-from")!
   const to = field("import-to")!
   const shortened = localDateTime((Date.parse(from) + Date.parse(to)) / 2)
+  // Filling in credentials and selecting a scope can outlast the detail cache.
+  const key = ["telemetry-import-readiness", "space-a"]
+  ui.client.setQueryData(key, ui.client.getQueryData(key), {
+    updatedAt: Date.now() - 31_000,
+  })
   await ui.click("target.createCheck")
   assert.match(currentStep() ?? "", /flow\.review/)
   assert.match(
@@ -2884,7 +2955,7 @@ test("start conflict prompts for Check and lifecycle consequences are confirmed 
     staleOnStart: true,
   })
   context.after(ui.close)
-  await ui.flush()
+  await ui.flushUntil(() => !!ui.button("actions.start"))
   await ui.click("actions.start")
   assert.match(
     ui.text(),
