@@ -14,7 +14,6 @@ const (
 	MetricTypeHistogram
 	MetricTypeExponentialHistogram
 	MetricTypeSummary
-	MetricTypeTable
 )
 
 // String returns the string representation of the MetricType.
@@ -32,8 +31,6 @@ func (mdt MetricType) String() string {
 		return "ExponentialHistogram"
 	case MetricTypeSummary:
 		return "Summary"
-	case MetricTypeTable:
-		return "Table"
 	}
 	return ""
 }
