@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from contextvars import copy_context
+from contextlib import closing, nullcontext
+from contextvars import ContextVar, copy_context
 import json
+import threading
+import time
 from heapq import nlargest
 from types import SimpleNamespace
 
@@ -275,26 +277,42 @@ def _recover_source(client, space_id, identifier, snapshot):
     return snapshot
 
 
+# SigNoz server-side traceQuerySlots is hardcoded to 2
+# (pkg/modules/aivision/trace_page.go:720), shared across online native trace
+# reads and background batch-snapshot. Reserve 1 slot for online queries.
+_DEFAULT_SIGNOZ_TRACE_QUERY_CAPACITY = 2
+_snapshot_gate: ContextVar[threading.BoundedSemaphore | None] = ContextVar('projection_snapshot_gate', default=None)
+
+
+def _snapshot_concurrency_limit():
+    capacity = positive_setting('AIVISION_SIGNOZ_TRACE_QUERY_CAPACITY', _DEFAULT_SIGNOZ_TRACE_QUERY_CAPACITY)
+    return max(1, capacity - 1)
+
+
 def _bounded_snapshot_chunks(client, space_id, identifiers, *, paged=False):
     """Hold admission through publication, without joining split or paged sources."""
     snapshots = None
     large = []
+    gate = _snapshot_gate.get()
+    if gate is None:
+        gate = nullcontext()
     try:
         with query_memory_scope(max_bytes=positive_setting(
                 'AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 * 1024 * 1024)):
-            if paged:
-                from .source_pages import read_source_pages
-                snapshots = [read_source_pages(client, space_id=space_id, trace_id=identifiers[0])]
-            elif len(identifiers) == 1 or client.__dict__.get('_projection_batch_sources') is False:
-                snapshots = _snapshot_chunk(client, space_id, identifiers)
-            else:
-                # Never concatenate two multi-MiB halves into a single
-                # publication batch. An empty result requests a smaller retry.
-                snapshots = _snapshot_chunk(client, space_id, identifiers, recover=False)
-                if snapshots:
-                    large = [row['trace_id'] for row in snapshots if _needs_pages(row)]
-                    if large:
-                        snapshots = [row for row in snapshots if not _needs_pages(row)]
+            with gate:
+                if paged:
+                    from .source_pages import read_source_pages
+                    snapshots = [read_source_pages(client, space_id=space_id, trace_id=identifiers[0])]
+                elif len(identifiers) == 1 or client.__dict__.get('_projection_batch_sources') is False:
+                    snapshots = _snapshot_chunk(client, space_id, identifiers)
+                else:
+                    # Never concatenate two multi-MiB halves into a single
+                    # publication batch. An empty result requests a smaller retry.
+                    snapshots = _snapshot_chunk(client, space_id, identifiers, recover=False)
+                    if snapshots:
+                        large = [row['trace_id'] for row in snapshots if _needs_pages(row)]
+                        if large:
+                            snapshots = [row for row in snapshots if not _needs_pages(row)]
             if snapshots:
                 try:
                     yield ([row['trace_id'] for row in snapshots] if large else identifiers), snapshots
@@ -397,7 +415,7 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500")
     workers = max(1, min(int(workers or 1), 8))
-    counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0}
+    counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "capacity_busy": 0}
     if backfill:
         enrolled = client.post(PATH + "/backfill", payload={"space_id": str(space_id), "limit": limit})
         if enrolled.get("supported") is not True:
@@ -441,8 +459,10 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
             raise TraceQueryServiceError("Duplicate or unordered dirty Trace page", 3035)
         previous = identifier
         identifiers.append(identifier)
+    snapshot_gate = threading.BoundedSemaphore(_snapshot_concurrency_limit())
+
     def _process_slice(slice_ids):
-        local_counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0}
+        local_counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "capacity_busy": 0}
         def local_publish(payloads, payload_sizes):
             receipts = _publish_chunk(client, payloads, payload_sizes)
             for payload, published in zip(payloads, receipts):
@@ -455,41 +475,52 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                 else:
                     local_counts["published"] += 1
 
-        with closing(_bounded_snapshot_chunks(client, space_id, slice_ids)) as batches:
-            for chunk, snapshots in batches:
-                payloads = []
-                payload_sizes = []
-                payload_bytes = 0
-                payload = snapshot = None
-                try:
-                    for index, (identifier, snapshot) in enumerate(zip(chunk, snapshots)):
-                        local_counts["seen"] += 1
-                        if snapshot.get("trace_id", identifier) != identifier:
-                            raise TraceQueryServiceError("Projection snapshot belongs to another Trace", 3035)
+        for attempt in range(3):
+            try:
+                with closing(_bounded_snapshot_chunks(client, space_id, slice_ids)) as batches:
+                    for chunk, snapshots in batches:
+                        payloads = []
+                        payload_sizes = []
+                        payload_bytes = 0
+                        payload = snapshot = None
                         try:
-                            payload = build_projection(snapshot, space_id=space_id, prices=prices,
-                                                       include_topics=dirty.get("required_topics") == "v1")
-                            if payload['row'].get('_contentComplete') is False:
-                                from .performance_capabilities import performance_capabilities
-                                if performance_capabilities(client).get('content_projection') != 'native-trace-content-v1':
-                                    raise ProjectionDeferred('content_capability_unavailable')
-                            size = _payload_size(payload)
-                            if payloads and payload_bytes + size > _PUBLISH_TARGET_BYTES - 4096:
-                                local_publish(payloads, payload_sizes)
-                                payloads, payload_sizes, payload_bytes = [], [], 0
-                            payloads.append(payload)
-                            payload_sizes.append(size)
-                            payload_bytes += size
-                        except ProjectionDeferred:
-                            local_counts["deferred"] += 1
+                            for index, (identifier, snapshot) in enumerate(zip(chunk, snapshots)):
+                                local_counts["seen"] += 1
+                                if snapshot.get("trace_id", identifier) != identifier:
+                                    raise TraceQueryServiceError("Projection snapshot belongs to another Trace", 3035)
+                                try:
+                                    payload = build_projection(snapshot, space_id=space_id, prices=prices,
+                                                               include_topics=dirty.get("required_topics") == "v1")
+                                    if payload['row'].get('_contentComplete') is False:
+                                        from .performance_capabilities import performance_capabilities
+                                        if performance_capabilities(client).get('content_projection') != 'native-trace-content-v1':
+                                            raise ProjectionDeferred('content_capability_unavailable')
+                                    size = _payload_size(payload)
+                                    if payloads and payload_bytes + size > _PUBLISH_TARGET_BYTES - 4096:
+                                        local_publish(payloads, payload_sizes)
+                                        payloads, payload_sizes, payload_bytes = [], [], 0
+                                    payloads.append(payload)
+                                    payload_sizes.append(size)
+                                    payload_bytes += size
+                                except ProjectionDeferred:
+                                    local_counts["deferred"] += 1
+                                finally:
+                                    snapshots[index] = None
+                                    snapshot = payload = None
+                            local_publish(payloads, payload_sizes)
                         finally:
-                            snapshots[index] = None
-                            snapshot = payload = None
-                    local_publish(payloads, payload_sizes)
-                finally:
-                    snapshots.clear()
-                    payloads.clear()
-                    snapshot = payload = snapshots = payloads = None
+                            snapshots.clear()
+                            payloads.clear()
+                            snapshot = payload = snapshots = payloads = None
+                return local_counts
+            except TraceQueryServiceError as exc:
+                if exc.code != 3037:
+                    raise
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                local_counts["capacity_busy"] += 1
+                return local_counts
         return local_counts
 
     slices = [identifiers[offset:offset+100] for offset in range(0, len(identifiers), 100)]
@@ -500,16 +531,20 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         total_max_bytes = positive_setting('AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 * 1024 * 1024)
         slice_max_bytes = max(1, total_max_bytes // active_workers)
         with query_memory_scope(max_bytes=slice_max_bytes, allow_child_budgets=True):
-            with ThreadPoolExecutor(max_workers=active_workers) as pool:
-                futures = [pool.submit(copy_context().run, _process_slice, sl) for sl in slices]
-                for fut in futures:
-                    local_counts = fut.result()
-                    for k in ("published", "deferred", "conflicts", "errors", "seen"):
-                        counts[k] += local_counts[k]
+            gate_token = _snapshot_gate.set(snapshot_gate)
+            try:
+                with ThreadPoolExecutor(max_workers=active_workers) as pool:
+                    futures = [pool.submit(copy_context().run, _process_slice, sl) for sl in slices]
+                    for fut in futures:
+                        local_counts = fut.result()
+                        for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
+                            counts[k] += local_counts[k]
+            finally:
+                _snapshot_gate.reset(gate_token)
     else:
         for sl in slices:
             local_counts = _process_slice(sl)
-            for k in ("published", "deferred", "conflicts", "errors", "seen"):
+            for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
                 counts[k] += local_counts[k]
     counts["afterTraceId"] = previous if len(rows) == limit else ""
     return counts

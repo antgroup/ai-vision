@@ -165,10 +165,12 @@ class ManagedProjector:
                 self.cursors[target.key] = result['afterTraceId']
                 published = result.get('published', 0)
                 seen = result.get('seen', 0)
-                is_pure_conflict = (result.get('conflicts', 0) > 0
-                                    and result.get('deferred', 0) == 0
-                                    and result.get('errors', 0) == 0)
-                if seen and not published and not is_pure_conflict:
+                is_non_error_skip = (
+                    (result.get('conflicts', 0) > 0 or result.get('capacity_busy', 0) > 0)
+                    and result.get('deferred', 0) == 0
+                    and result.get('errors', 0) == 0
+                )
+                if seen and not published and not is_non_error_skip:
                     had_retry_error = True
                     self._route_errors[target.key] = self._route_errors.get(target.key, 0) + 1
                 else:
@@ -177,11 +179,15 @@ class ManagedProjector:
                     backlog_detected = True
                 results.append({'space_id': target.space_id, 'state': 'ready', 'workers': self.current_workers, **result})
             except (ProjectionDeferred, TraceQueryServiceError, requests.RequestException, ValueError) as exc:
-                had_retry_error = True
-                self._route_errors[target.key] = self._route_errors.get(target.key, 0) + 1
-                results.append({'space_id': target.space_id, 'state': 'retry', 'error': type(exc).__name__})
-                logger.warning('Projection maintenance will retry: space=%s error=%s',
-                               target.space_id, type(exc).__name__)
+                if isinstance(exc, TraceQueryServiceError) and exc.code == 3037:
+                    results.append({'space_id': target.space_id, 'state': 'capacity_busy', 'error': type(exc).__name__})
+                    logger.warning('Projection maintenance deferred by capacity: space=%s', target.space_id)
+                else:
+                    had_retry_error = True
+                    self._route_errors[target.key] = self._route_errors.get(target.key, 0) + 1
+                    results.append({'space_id': target.space_id, 'state': 'retry', 'error': type(exc).__name__})
+                    logger.warning('Projection maintenance will retry: space=%s error=%s',
+                                   target.space_id, type(exc).__name__)
         max_route_errors = max(self._route_errors.values(), default=0)
         self._has_backlog = backlog_detected
         if backlog_detected:

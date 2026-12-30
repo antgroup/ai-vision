@@ -2,6 +2,7 @@ import io
 import json
 from unittest.mock import MagicMock, patch
 import unittest
+from django.test import override_settings
 import requests
 
 from apps.core.trace_query.signoz.managed_projection import ManagedProjector, ProjectionTarget
@@ -252,6 +253,7 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
                         _publish_chunk(client, [row])
                     self.assertEqual(post.call_count, 1)
 
+    @override_settings(AIVISION_SIGNOZ_TRACE_QUERY_CAPACITY=5)
     def test_parallel_slices_share_single_admission_slot_and_preserve_online_capacity(self):
         import threading
         from apps.core.trace_query.memory_budget import query_memory_scope
@@ -308,3 +310,60 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
         self.assertNotIn("hot", worker._route_errors)
         self.assertEqual(worker.current_workers, 1)
         self.assertFalse(worker._has_backlog)
+
+    def test_snapshot_concurrency_aligned_to_signoz_capacity_and_429_degrades_gracefully(self):
+        import threading
+        from apps.core.trace_query.types import TraceQueryServiceError
+
+        client = MagicMock()
+        trace_ids = [f"{i:032x}" for i in range(1, 13)]
+        client.get.return_value = {
+            "supported": True,
+            "data": [{"trace_id": tid} for tid in trace_ids],
+        }
+        in_flight = 0
+        max_in_flight = 0
+        lock = threading.Lock()
+        busy_once = set()
+
+        def fake_snapshot_chunk(_client, _space_id, ids, recover=True):
+            nonlocal in_flight, max_in_flight
+            with lock:
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+            try:
+                # Simulate transient server 429 (3037) on first slice once
+                if ids[0] == trace_ids[0] and ids[0] not in busy_once:
+                    busy_once.add(ids[0])
+                    raise TraceQueryServiceError("Trace query capacity is busy; retry shortly", 3037)
+                return [{"trace_id": tid, "source_revision": 1, "spans": []} for tid in ids]
+            finally:
+                with lock:
+                    in_flight -= 1
+
+        def fake_publish_chunk(_client, payloads, payload_sizes=None):
+            return [{"supported": True, "published": True, "source_revision": p["source_revision"], "trace_id": p["trace_id"]}
+                    for p in payloads]
+
+        with (patch("apps.core.trace_query.signoz.read_model_projection._snapshot_chunk", side_effect=fake_snapshot_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection._publish_chunk", side_effect=fake_publish_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection.build_projection",
+                    side_effect=lambda snap, **kw: {"trace_id": snap["trace_id"], "source_revision": 1, "row": {}}),
+              patch("apps.core.trace_query.signoz.read_model_projection.time.sleep")):
+            # Default AIVISION_SIGNOZ_TRACE_QUERY_CAPACITY=2 -> max 1 concurrent snapshot, reserving 1 for online
+            counts = project_batch(client, space_id="space-1", prices=[], limit=12, workers=6)
+
+        self.assertEqual(max_in_flight, 1)
+        self.assertEqual(counts["published"], 12)
+        self.assertEqual(counts["capacity_busy"], 0)
+
+        # Persistent 429 (3037) must not trigger route backoff in ManagedProjector
+        target = ProjectionTarget(key="cap", space_id="cap", client=MagicMock(), prices=[])
+        worker = ManagedProjector(min_workers=1, max_workers=6)
+        with (patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=[target]),
+              patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"),
+              patch.object(worker, "_prepare_batch", return_value=0),
+              patch("apps.core.trace_query.signoz.managed_projection.project_batch",
+                    side_effect=TraceQueryServiceError("Trace query capacity is busy; retry shortly", 3037))):
+            worker.iteration()
+        self.assertNotIn("cap", worker._route_errors)
