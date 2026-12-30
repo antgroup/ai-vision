@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from collections.abc import Callable
 from datetime import datetime
 
@@ -7,6 +8,7 @@ from sqlalchemy.exc import DBAPIError
 
 from agentlens.domain.enums import JobStatus, JobTriggerType, TaskStatus
 from agentlens.domain.errors import Validation
+from agentlens.domain.job import Job
 from agentlens.domain.task import Task
 from agentlens.infra.ob.engine import is_lock_conflict
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
@@ -18,6 +20,26 @@ from agentlens.logging import get_logger
 from agentlens.service.execution_snapshot import snapshot_from_tables
 from agentlens.service.space_admission import space_write_allowed
 from agentlens.utils.uuid_gen import new_task_uuid
+
+
+def _accepts_keyword(fn: Callable[..., object], name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
+def _normalize_schedule_cron(schedule_cron: object) -> str:
+    if not isinstance(schedule_cron, str) or not schedule_cron.strip():
+        raise Validation("schedule_cron is required when trigger_type is schedule")
+    fields = schedule_cron.split()
+    normalized = " ".join(fields)
+    if len(fields) != 5 or not croniter.is_valid(normalized):
+        raise Validation("schedule_cron must be a valid five-field cron expression")
+    return normalized
 
 
 class ScheduleScanner:
@@ -39,57 +61,73 @@ class ScheduleScanner:
     async def tick(self) -> None:
         await asyncio.to_thread(self._tick_sync)
 
-    def _tick_sync(self) -> None:
-        # ScheduleScanner 持有长生命周期 Session。MySQL 的 REPEATABLE READ 会让上一轮
-        # SELECT 建立的快照持续存在；结束读事务后本轮才能看到运行期间新建/启用的 job。
+    def _rollback_sessions(self) -> None:
         self.jobs.s.rollback()
         if self.tasks.s is not self.jobs.s:
             self.tasks.s.rollback()
+
+    def _log_job_unavailable(self, job, exc: Exception) -> None:
+        self._log.warning(
+            "schedule.job_unavailable",
+            job_uuid=getattr(job, "uuid", None),
+            space_uuid=getattr(job, "space_uuid", None),
+            dataset_uuid=getattr(job, "dataset_uuid", None),
+            error_type=type(exc).__name__,
+        )
+
+    def _list_enabled_schedule_jobs(self) -> list[Job]:
+        list_jobs = self.jobs.list_enabled_schedule_jobs
+        if _accepts_keyword(list_jobs, "on_row_error"):
+            return list_jobs(on_row_error=self._log_job_unavailable)
+        return list_jobs()
+
+    def _tick_sync(self) -> None:
+        # ScheduleScanner 持有长生命周期 Session。MySQL 的 REPEATABLE READ 会让上一轮
+        # SELECT 建立的快照持续存在；结束读事务后本轮才能看到运行期间新建/启用的 job。
+        self._rollback_sessions()
         now = self.now_fn()
-        jobs = self.jobs.list_enabled_schedule_jobs()
+        jobs = self._list_enabled_schedule_jobs()
         latest_by_job = self.tasks.latest_scheduled_by_jobs(
             [job.uuid for job in jobs],
             before=now,
         )
         self._log.info("schedule-scanner.tick", enabled_schedule_jobs=len(jobs))
         for job in jobs:
-            cron = job.schedule_cron
-            if not cron:
-                continue
-            candidates = [latest_by_job.get(job.uuid), job.gmt_modified, job.gmt_create]
-            last = max(value for value in candidates if value is not None)
-            it = croniter(cron, last)
             n_emitted = 0
             n_skipped = 0
-            while True:
-                nxt = it.get_next(datetime)
-                if nxt > now:
-                    break
-                try:
+            try:
+                raw_cron = job.schedule_cron
+                cron = _normalize_schedule_cron(raw_cron)
+                candidates = [
+                    value
+                    for value in (latest_by_job.get(job.uuid), job.gmt_modified, job.gmt_create)
+                    if value is not None
+                ]
+                if not candidates:
+                    raise Validation("schedule job baseline timestamp is missing")
+                last = max(candidates)
+                it = croniter(cron, last)
+                while True:
+                    nxt = it.get_next(datetime)
+                    if nxt > now:
+                        break
                     emitted = self._emit_task(
                         job.uuid,
                         scheduled_at=nxt,
-                        expected_cron=cron,
+                        expected_cron=raw_cron,
                         expected_modified=job.gmt_modified,
                     )
-                except (Validation, DBAPIError) as exc:
-                    if isinstance(exc, DBAPIError) and not is_lock_conflict(exc):
-                        raise
-                    # Release this Job's locks and let the next tick recheck it.
-                    # Other Spaces can still schedule in this tick.
-                    self.jobs.s.rollback()
-                    if self.tasks.s is not self.jobs.s:
-                        self.tasks.s.rollback()
-                    self._log.warning(
-                        "schedule.job_unavailable",
-                        job_uuid=job.uuid,
-                        error_type=type(exc).__name__,
-                    )
-                    break
-                if emitted:
-                    n_emitted += 1
-                else:
-                    n_skipped += 1
+                    if emitted:
+                        n_emitted += 1
+                    else:
+                        n_skipped += 1
+            except (Validation, ValueError, DBAPIError) as exc:
+                if isinstance(exc, DBAPIError) and not is_lock_conflict(exc):
+                    raise
+                # Release this Job's locks and let the next tick recheck it.
+                # Other Spaces can still schedule in this tick.
+                self._rollback_sessions()
+                self._log_job_unavailable(job, exc)
             if n_emitted or n_skipped:
                 self._log.info(
                     "schedule.emit",
@@ -151,6 +189,6 @@ class ScheduleScanner:
             try:
                 await self.tick()
             except Exception as e:  # noqa: BLE001
-                await asyncio.to_thread(self.tasks.s.rollback)
+                await asyncio.to_thread(self._rollback_sessions)
                 self._log.warning("schedule-scanner.tick_fail", err=str(e))
             await asyncio.sleep(self.interval)

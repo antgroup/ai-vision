@@ -10,6 +10,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/pprofextension"
+	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/extension"
@@ -47,7 +48,7 @@ func main() {
 func components() (otelcol.Factories, error) {
 	var err error
 	factories := otelcol.Factories{}
-	factories.Extensions, err = extension.MakeFactoryMap(pprofextension.NewFactory(), aivisionauthextension.NewFactory())
+	factories.Extensions, err = extension.MakeFactoryMap(filestorage.NewFactory(), pprofextension.NewFactory(), aivisionauthextension.NewFactory())
 	if err != nil {
 		return otelcol.Factories{}, err
 	}

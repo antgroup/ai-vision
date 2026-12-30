@@ -10,10 +10,12 @@ from io import BytesIO
 
 import requests
 from django.conf import settings
-from django.db import DatabaseError
+from django.db import Error as DjangoDBError
+from django.db import connection
 from django.http import HttpResponse
 from django.utils import timezone
 from google.protobuf.message import DecodeError
+from mysql.connector import Error as ConnectorError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
@@ -146,6 +148,17 @@ _PROVIDER_BY_MODEL_PREFIX = (
 
 _PROVIDER_FALLBACK = None
 
+_BILLING_OBJECTS = {
+    "langfuse.observation.metadata.aivisionBillingUsage": "aivision.billing.usage",
+    "langfuse.observation.metadata.aivisionBillingDimensions": "aivision.billing.dimensions",
+    "langfuse.observation.metadata.aivisionBillingCost": "aivision.billing.cost",
+}
+_BILLING_FIELDS = {
+    "langfuse.observation.metadata.aivisionBillingMode": "aivision.billing.mode",
+    "langfuse.observation.metadata.aivisionBillingProvider": "gen_ai.provider.name",
+    **_BILLING_OBJECTS,
+}
+
 
 def _json_response(message, status):
     return HttpResponse(
@@ -175,6 +188,13 @@ def _string_attribute(attributes, key):
         if item.key == key and item.value.WhichOneof("value") == "string_value":
             return item.value.string_value
     return None
+
+
+def _has_attribute(attributes, key):
+    return any(
+        item.key == key and item.value.WhichOneof("value") is not None
+        for item in attributes
+    )
 
 
 def _number_attribute(attributes, key):
@@ -527,11 +547,14 @@ def _normalize_guardrails_span(span):
     而查询侧只读 span 属性，故把事件内容提升为 gen_ai.input/output.messages：
       - guardrails.request：user_message 事件 → gen_ai.input.messages（干净的原始用户输入）
       - LLM span：gen_ai.content.prompt/completion 事件 → gen_ai.input/output.messages
-    仅在对应属性缺失时写入，不覆盖其它来源已有的值。
+    仅在对应属性缺失且无原生 Langfuse I/O 时写入，不覆盖其它来源已有的值。
     """
     name = span.name or ""
     if name.startswith("guardrails."):
-        if not _string_attribute(span.attributes, "gen_ai.input.messages"):
+        if (
+            not _has_attribute(span.attributes, "gen_ai.input.messages")
+            and not _has_attribute(span.attributes, _INPUT_ATTRIBUTE)
+        ):
             content = _event_content(span, _GR_USER_MESSAGE_EVENTS)
             if content:
                 _set_attribute(
@@ -542,7 +565,10 @@ def _normalize_guardrails_span(span):
         return
 
     if _string_attribute(span.attributes, "gen_ai.request.model"):
-        if not _string_attribute(span.attributes, "gen_ai.input.messages"):
+        if (
+            not _has_attribute(span.attributes, "gen_ai.input.messages")
+            and not _has_attribute(span.attributes, _INPUT_ATTRIBUTE)
+        ):
             content = _event_content(span, _GR_LLM_PROMPT_EVENTS)
             if content:
                 _set_attribute(
@@ -550,7 +576,10 @@ def _normalize_guardrails_span(span):
                     "gen_ai.input.messages",
                     string_value=_normalize_messages(content) or content,
                 )
-        if not _string_attribute(span.attributes, "gen_ai.output.messages"):
+        if (
+            not _has_attribute(span.attributes, "gen_ai.output.messages")
+            and not _has_attribute(span.attributes, _OUTPUT_ATTRIBUTE)
+        ):
             content = _event_content(span, _GR_LLM_COMPLETION_EVENTS)
             if content:
                 _set_attribute(
@@ -568,11 +597,11 @@ def _apply_openinference_io(span):
     故在此提取可读内容补齐。仅在目标缺失时写入，不覆盖更精确的来源。
     """
     oi_input = _string_attribute(span.attributes, _OI_INPUT_VALUE)
-    has_langfuse_input = _string_attribute(span.attributes, _INPUT_ATTRIBUTE)
+    has_langfuse_input = _has_attribute(span.attributes, _INPUT_ATTRIBUTE)
     if (
         oi_input
         and not has_langfuse_input
-        and not _string_attribute(span.attributes, "gen_ai.input.messages")
+        and not _has_attribute(span.attributes, "gen_ai.input.messages")
     ):
         input_messages = _normalize_openinference_io(oi_input, field="input")
         if input_messages is not None:
@@ -584,7 +613,12 @@ def _apply_openinference_io(span):
             )
 
     oi_output = _string_attribute(span.attributes, _OI_OUTPUT_VALUE)
-    if oi_output and not _string_attribute(span.attributes, "gen_ai.output.messages"):
+    has_langfuse_output = _has_attribute(span.attributes, _OUTPUT_ATTRIBUTE)
+    if (
+        oi_output
+        and not has_langfuse_output
+        and not _has_attribute(span.attributes, "gen_ai.output.messages")
+    ):
         output_messages = _normalize_openinference_io(oi_output, field="output")
         if output_messages is not None:
             _set_missing_attribute(
@@ -662,30 +696,33 @@ def _infer_provider(model: str | None) -> str | None:
 
 
 def _normalize_billing_metadata(attributes):
-    """Promote explicit connection metadata on this model call."""
-    fields = {
-        "langfuse.observation.metadata.aivisionBillingMode": "aivision.billing.mode",
-        "langfuse.observation.metadata.aivisionBillingProvider": "gen_ai.provider.name",
-    }
-    values = {key: _string_attribute(attributes, key) for key in fields}
+    """Promote explicit observation metadata on this model call."""
+    values = {key: _string_attribute(attributes, key) for key in _BILLING_FIELDS}
     if all(value is None for value in values.values()):
         return
     decode = langfuse_metadata_is_json(_attribute_values(attributes)) is True
-    for key, target in fields.items():
+    for key, target in _BILLING_FIELDS.items():
         value = values[key]
         if value is None:
             continue
-        if decode:
-            # These fields accept only JSON strings. Skip other JSON types
-            # before decoding so nested metadata cannot reject the OTLP batch.
-            if not value.lstrip().startswith('"'):
-                continue
+        is_object = key in _BILLING_OBJECTS
+        if decode and value.lstrip().startswith('"'):
             try:
-                value = json.loads(value)
+                decoded = json.loads(value)
+                decoded.encode("utf-8")  # Protobuf strings cannot contain lone surrogates.
+                value = decoded
             except ValueError:
-                continue
-        if isinstance(value, str) and 0 < len(value) <= 128 and not any(ord(c) < 32 for c in value):
-            _set_missing_attribute(attributes, target, source=key, string_value=value)
+                if not is_object:
+                    continue
+        elif decode and not is_object:
+            continue
+        # Leave object text intact for the tariff validator, including malformed
+        # settled costs that must prevent fallback to a legacy price or estimate.
+        if not is_object and (
+            not 0 < len(value) <= 128 or any(ord(c) < 32 for c in value)
+        ):
+            continue
+        _set_missing_attribute(attributes, target, source=key, string_value=value)
 
 
 def _relay_json_object(raw):
@@ -814,36 +851,22 @@ def _normalize_langfuse_span(span, *, hermes_relay=False):
             source=_TYPE_ATTRIBUTE if obs_type else _OI_SPAN_KIND,
             string_value="embeddings" if is_embedding else "chat",
         )
-        provider = _infer_provider(
-            _string_attribute(span.attributes, "gen_ai.request.model")
-        )
-        if provider:
-            _set_missing_attribute(
-                span.attributes,
-                "gen_ai.provider.name",
-                source="model_prefix_inference",
-                string_value=provider,
+        # A model family cannot identify the supplier of a metered call.
+        if not any(item.key in _BILLING_OBJECTS.values() for item in span.attributes):
+            provider = _infer_provider(
+                _string_attribute(span.attributes, "gen_ai.request.model")
             )
+            if provider:
+                _set_missing_attribute(
+                    span.attributes,
+                    "gen_ai.provider.name",
+                    source="model_prefix_inference",
+                    string_value=provider,
+                )
 
     if not is_embedding:
-        for source, target in (
-            (_INPUT_ATTRIBUTE, "gen_ai.input.messages"),
-            (_OUTPUT_ATTRIBUTE, "gen_ai.output.messages"),
-        ):
-            if is_generation:
-                messages = _normalize_messages(
-                    _string_attribute(span.attributes, source)
-                )
-                if messages is not None:
-                    if source == _OUTPUT_ATTRIBUTE:
-                        parsed = json.loads(messages)
-                        for message in parsed:
-                            if message.get("role") == "user":
-                                message["role"] = "assistant"
-                        messages = json.dumps(parsed, ensure_ascii=False)
-                    _set_missing_attribute(
-                        span.attributes, target, source=source, string_value=messages
-                    )
+        # Read paths resolve langfuse.observation.input/output on demand; avoid
+        # duplicating large I/O bodies into gen_ai.input/output.messages at ingest.
         _apply_openinference_io(span)
 
     tool_name = (
@@ -1176,6 +1199,17 @@ class LangfuseOtelTraceView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        try:
+            return self._ingest(request)
+        except (DjangoDBError, ConnectorError):
+            # Connector/Python socket timeouts may bypass Django's DB-API
+            # wrappers. Never reuse a connection with an unread response.
+            connection.close()
+            response = _json_response("ingest database unavailable", 503)
+            response["Retry-After"] = "1"
+            return response
+
+    def _ingest(self, request):
         has_pilot_routes = any(
             name.lower().startswith(_PILOT_HEADER_PREFIX) for name in request.headers
         )
@@ -1278,7 +1312,8 @@ class LangfuseOtelTraceView(APIView):
                 ).update(status=1, gmt_modified=timezone.now())
                 if updated:
                     sync_personal_diagnosis_after_commit(agent)
-            except DatabaseError:
+            except (DjangoDBError, ConnectorError):
+                connection.close()
                 # The collector has accepted the batch. Preserve its response to avoid a resend.
                 logger.exception("Could not mark Agent %s connected after Trace ingestion", agent.uuid)
 

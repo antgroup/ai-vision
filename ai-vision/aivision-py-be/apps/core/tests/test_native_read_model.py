@@ -630,6 +630,9 @@ class ReadModelTests(SimpleTestCase):
             b'{"prices":[],"semantics":"native-trace-summary-v30-responses-custom-tool-call"}',
             b'{"prices":[],"semantics":"native-trace-summary-v31-responses-tool-call-output"}',
             b'{"prices":[],"semantics":"native-trace-summary-v32-reported-cost-aliases"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v33-user-id-text"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v34-multimodal-tariffs"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v35-multimodal-tariffs"}',
         ):
             with self.subTest(context=context):
                 self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()

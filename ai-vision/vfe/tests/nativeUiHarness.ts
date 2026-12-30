@@ -130,6 +130,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceContentIndexData":
       "components/traces-otel/traceContentIndexData.ts",
     "@/labs/mcp/mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
+    "../../labs/mcp/mcpSpanInfo.ts": "labs/mcp/mcpSpanInfo.ts",
     "@/components/traces/shared/TraceDisplaySwitch":
       "components/traces/shared/TraceDisplaySwitch.tsx",
     "@/agents/traces/useTraceListRefresh":

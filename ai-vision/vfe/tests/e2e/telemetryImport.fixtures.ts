@@ -847,6 +847,7 @@ export {
   crossesStage,
   emptyList,
   entryPoints,
+  error,
   expiredAt,
   failing,
   failingId,

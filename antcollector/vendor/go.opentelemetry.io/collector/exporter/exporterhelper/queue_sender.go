@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterqueue"
+	"go.opentelemetry.io/collector/exporter/internal/experr"
 	"go.opentelemetry.io/collector/exporter/internal/queue"
 	"go.opentelemetry.io/collector/internal/obsreportconfig/obsmetrics"
 )
@@ -97,7 +98,14 @@ func newQueueSender(q exporterqueue.Queue[Request], set exporter.CreateSettings,
 	}
 	consumeFunc := func(ctx context.Context, req Request) error {
 		err := qs.nextSender.send(ctx, req)
-		if err != nil {
+		// Return the shutdown error unchanged so the persistent queue skips deletion.
+		if err == nil {
+			return nil
+		}
+		if queue.IsPersistent[Request](q) && experr.IsShutdownErr(err) {
+			set.Logger.Warn("Export interrupted by shutdown. Queued data retained for replay.",
+				zap.Error(err), zap.Int("retained_items", req.ItemsCount()))
+		} else {
 			set.Logger.Error("Exporting failed. Dropping data."+exportFailureMessage,
 				zap.Error(err), zap.Int("dropped_items", req.ItemsCount()))
 		}

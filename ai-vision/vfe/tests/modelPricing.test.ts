@@ -176,6 +176,10 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
         },
         "./PricingModelResolver": { PricingModelResolver: () => null },
         "./PricingSettingsDialog": { PricingSettingsDialog: () => null },
+        "./PricingRuleImport": {
+          PricingRuleImport: () => null,
+          TariffSummary: () => null,
+        },
         "./PricingLabel": { PricingLabel: () => null },
         "./pricingQueryInvalidation": nativeUiHarness().load(
           "features/model-pricing/pricingQueryInvalidation.ts"
@@ -273,6 +277,10 @@ function pricingSyncCallback(client: InstanceType<typeof QueryClient>) {
     },
     "./PricingModelResolver": { PricingModelResolver: () => null },
     "./PricingSettingsDialog": { PricingSettingsDialog: () => null },
+    "./PricingRuleImport": {
+      PricingRuleImport: () => null,
+      TariffSummary: () => null,
+    },
     "./PricingLabel": { PricingLabel: () => null },
     "./pricingQueryInvalidation": nativeUiHarness().load(
       "features/model-pricing/pricingQueryInvalidation.ts"

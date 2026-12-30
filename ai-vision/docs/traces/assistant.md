@@ -394,10 +394,31 @@ authentication, CSRF on writes and private, non-cacheable success responses.
 
 | Operation | Behavior |
 | --- | --- |
-| POST collection | Record fixed browser steps and counts. The server rejects free text, extra fields and forged server steps. |
-| GET collection | Return 25 traces per page and counts across the filtered set. Filter by `days` (1, 7 or 30), `state`, `mode`, `rating`, `session_id` and one-based `page`. |
-| GET `/{trace_id}` | Return timing, parent relationships, outcome, version, scope, sampling and feedback. |
+| POST collection | Record fixed browser steps, counts and optional `display_result`. The server rejects free text, extra fields and forged server steps. |
+| GET collection | Return 25 traces per page, outcome counts (`summary`) and model-verdict / verified-answer counts (`verdicts`) across the filtered set. Filter by `days` (1, 7 or 30), `state`, `verdict`, `mode`, `rating`, `session_id` and one-based `page`. |
+| GET `/{trace_id}` | Return timing, parent relationships, outcome, `server_state`, `server_summary`, `display_result`, `verified_answer`, version, scope, sampling and feedback. |
 | PATCH `/{trace_id}` | For compatibility, the owner can set `helpful` to true, false or null. This field is independent of a private bookmark. |
+
+Model turns record three distinct signals: `server_state` (the model's own
+verdict), `server_summary` (whether Django generated an `available`, `withheld`,
+`unavailable` or `none` token summary) and `display_result` (optional browser
+confirmation recorded once the answer first renders in visible chat). A turn is
+promoted to `state="answered"` with `verified_answer=true` only when matching
+server evidence (`server_summary="available"`, non-failed `server_state`) and
+browser confirmation (`display_result="verified_answer"`) are both present,
+regardless of arrival order. Browser-first turns stay unpromoted until
+corroborated, a matching follow-up may populate `display_result` once when an
+initial browser event omitted it (without changing terminal states or accepting
+conflicting updates), confirmed `withheld`/`unavailable` summaries stay out of
+`answered`, `failed`/`stopped` outcomes remain distinct, and server-only or
+older traces preserve `server_state` with `display_result=null` without guessing
+what appeared in the browser.
+
+**Rollout order:** Apply migration `core.0064_trace_assistant_verdict_display`
+and upgrade the backend before deploying the updated frontend. Older backends
+reject `display_result` on `POST .../project/traces` and the `verdict` query
+parameter on `GET .../project/traces` with HTTP `422`, whereas the upgraded
+backend remains compatible with older browser clients omitting `display_result`.
 
 The read window is 30 days. Later writes remove up to 100 expired rows at
 a time. Browser reports and feedback share a 120 writes/minute per-user

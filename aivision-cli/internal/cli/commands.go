@@ -726,6 +726,9 @@ func cmdGen(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if len(fs.Args()) != 0 {
+		return errUnexpectedDeployArgs
+	}
 	content := defaultBlueprintYAML
 	next := "Edit config.vars (IMAGE_REGISTRY/IMAGE_TAG/ports/secrets), then run: aiv cast -f %s\n"
 	if *out == "" {

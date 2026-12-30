@@ -31,6 +31,8 @@ func TestGatewayModelBilling(t *testing.T) {
 		{"GLM domestic split endpoint", map[string]any{operation: "chat", "server.address": "open.bigmodel.cn", "url.path": glmPath, "server.port": int64(443)}, map[string]any{mode: "subscription", provider: "zhipuai"}},
 		{"GLM international endpoint", map[string]any{operation: "chat", "url.full": "https://api.z.ai" + glmPath}, map[string]any{mode: "subscription", provider: "zai"}},
 		{"generate content on subscription endpoint", map[string]any{operation: "generate_content", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
+		{"image generation preserves explicit provider and paygo evidence", map[string]any{operation: "image_generation", "url.full": baiduURL, provider: "supplier-a", mode: "pay_as_you_go", "aivision.billing.usage": `{"images":2}`}, nil},
+		{"video generation on known subscription endpoint", map[string]any{operation: "video_generation", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
 		{"realtime inference on subscription endpoint", map[string]any{operation: "realtime_inference", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
 		{"generic compatibility kind does not override model operation", map[string]any{operation: "generate_content", "gen_ai.span.kind": "CHAIN", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
 		{"reported tool overrides JSON-derived operation", map[string]any{operation: "generate_content", "langfuse.observation.type": "TOOL", "url.full": baiduURL, sources: `{"gen_ai.operation.name":"span.name"}`}, nil},

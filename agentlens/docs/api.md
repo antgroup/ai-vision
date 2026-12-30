@@ -843,11 +843,11 @@ count when fewer candidates exist or the Selector rejects candidates.
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | description | string | 描述 |
-| spec | object | 查询配置 |
+| spec | object | 查询配置；传值时必须为合法 JSON 对象（不可为 `null`），否则返回 422 并保留原配置 |
 
 **响应 200**：更新后的 DatasetOut
 
-**错误**：`404`
+**错误**：`404`；`409` 托管 Quick Dataset 不可编辑；`422` `spec` 为 `null`、非对象或配置校验失败
 
 ### DELETE /api/v1/dataset/{uuid}
 

@@ -93,9 +93,11 @@ def _validate_job_bindings(
     )
     if dataset is None:
         raise Validation(f"dataset {dataset_uuid!r} not found")
-    runtime_type = validate_runtime_type(dataset.spec.get("runtime_type"))
     if (dataset.space_uuid, dataset.agent_uuid) != (space_uuid, agent_uuid):
         raise Validation(f"dataset {dataset_uuid!r} does not belong to this job's scope")
+    if not isinstance(dataset.spec, dict):
+        raise Validation("dataset spec must be an object")
+    runtime_type = validate_runtime_type(dataset.spec.get("runtime_type"))
     bound_by_uuid = {}
     for diagnoser_uuid in sorted(set(diagnoser_uuids)):
         d = (
@@ -107,6 +109,8 @@ def _validate_job_bindings(
             raise Validation(f"diagnoser {diagnoser_uuid!r} not found")
         if (d.space_uuid, d.agent_uuid) != (space_uuid, agent_uuid):
             raise Validation(f"diagnoser {diagnoser_uuid!r} does not belong to this job's scope")
+        if not isinstance(d.spec, dict):
+            raise Validation("diagnoser spec must be an object")
         bound_by_uuid[diagnoser_uuid] = d
     bound_diagnosers = [bound_by_uuid[uuid] for uuid in diagnoser_uuids]
     validate_current_managed_definitions(bound_diagnosers)

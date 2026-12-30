@@ -162,7 +162,9 @@ def update_dataset(uuid: str, payload: DatasetUpdate, table: TableDep) -> Datase
     if current.spec.get("managed_by") == "aivision.quick_diagnosis":
         raise Conflict("managed quick Dataset cannot be edited")
     fields = payload.model_dump(exclude_unset=True)
-    if isinstance(fields.get("spec"), dict):
+    if "spec" in fields:
+        if not isinstance(fields["spec"], dict):
+            raise Validation("dataset spec must be an object")
         # Secrets are write-only: omitting model.api_key preserves the stored
         # value; submitting "" clears it; a non-empty value rotates it.
         fields["spec"] = merge_secret_fields(current.spec, fields["spec"])

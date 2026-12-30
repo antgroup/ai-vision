@@ -56,8 +56,17 @@ test("Generation filter uses reported model operations and does not override a r
   const provenance = { "gen_ai.operation.name": "span.name" }
   const client = (operation: string, id = operation, extra = {}) =>
     span(id, { "gen_ai.operation.name": operation, ...extra }, { kind: "3" })
+  const multimodal = [
+    "image_generation",
+    "video_generation",
+    "audio_generation",
+    "speech_synthesis",
+    "speech_recognition",
+    "model_request",
+  ]
   const spans = [
     client("chat"),
+    ...multimodal.map((operation) => client(operation)),
     client("generate_content"),
     client("realtime_inference"),
     client("generate_content", "explicit-model", {
@@ -113,6 +122,7 @@ test("Generation filter uses reported model operations and does not override a r
     ids(filterSpans(spans, { ...filters, kinds: ["generation"] })),
     [
       "chat",
+      ...multimodal,
       "generate_content",
       "realtime_inference",
       "explicit-model",

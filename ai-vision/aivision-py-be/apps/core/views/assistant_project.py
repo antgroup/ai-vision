@@ -14,8 +14,12 @@ from ..permissions.constants import SPACE_SETTINGS_MANAGE, TELEMETRY_TRACE_READ
 from ..permissions.space import require_space_permission
 from ..services.assistant_project import (
     RETENTION_DAYS,
+    SERVER_STATES,
     STATES,
     STEPS,
+    UNAVAILABLE_SUMMARY_Q,
+    VERIFIED_ANSWER_Q,
+    WITHHELD_SUMMARY_Q,
     project_item,
     record_browser_turn,
     valid_browser_event,
@@ -49,7 +53,15 @@ def _visible(ctx, *, days=RETENTION_DAYS, owner_only=False):
 
 
 def _filters(query):
-    if not query.keys() <= {"page", "days", "mode", "rating", "state", "session_id"}:
+    if not query.keys() <= {
+        "page",
+        "days",
+        "mode",
+        "rating",
+        "state",
+        "verdict",
+        "session_id",
+    }:
         return None
     if any(len(values) != 1 for _, values in query.lists()):
         return None
@@ -63,6 +75,10 @@ def _filters(query):
             if query[name] not in allowed:
                 return None
             filters[name] = query[name]
+    if "verdict" in query:
+        if query["verdict"] not in SERVER_STATES:
+            return None
+        filters["server_state"] = query["verdict"]
     if "rating" in query:
         if query["rating"] not in _RATINGS:
             return None
@@ -92,12 +108,33 @@ class AssistantProjectView(_ProjectView):
         page = int(query.get("page", "1"))
         start = (page - 1) * _PAGE_SIZE
         traces = _visible(ctx, days=int(query.get("days", "7"))).filter(**filters)
-        summary = traces.aggregate(
+        counts = traces.aggregate(
             **{state: Count("id", filter=Q(state=state)) for state in STATES},
             helpful_count=Count("id", filter=Q(helpful=True)),
             unhelpful=Count("id", filter=Q(helpful=False)),
+            **{
+                f"verdict_{state}": Count("id", filter=Q(server_state=state))
+                for state in SERVER_STATES
+            },
+            verified_answers=Count("id", filter=VERIFIED_ANSWER_Q),
+            verified_with_negative_verdict=Count(
+                "id", filter=VERIFIED_ANSWER_Q & Q(server_state="insufficient")
+            ),
+            withheld=Count("id", filter=WITHHELD_SUMMARY_Q),
+            unavailable=Count("id", filter=UNAVAILABLE_SUMMARY_Q),
         )
-        summary["helpful"] = summary.pop("helpful_count")
+        summary = {
+            **{state: counts[state] for state in STATES},
+            "helpful": counts["helpful_count"],
+            "unhelpful": counts["unhelpful"],
+        }
+        verdicts = {
+            **{state: counts[f"verdict_{state}"] for state in SERVER_STATES},
+            "verified_answers": counts["verified_answers"],
+            "verified_with_negative_verdict": counts["verified_with_negative_verdict"],
+            "withheld": counts["withheld"],
+            "unavailable": counts["unavailable"],
+        }
         stop = start + _PAGE_SIZE
         return _private(
             {
@@ -106,6 +143,7 @@ class AssistantProjectView(_ProjectView):
                 "page": page,
                 "total": sum(summary[state] for state in STATES),
                 "summary": summary,
+                "verdicts": verdicts,
                 "items": [
                     project_item(trace, ctx.user) for trace in traces[start:stop]
                 ],

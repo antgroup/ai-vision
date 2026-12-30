@@ -4466,7 +4466,7 @@
     "language": "开发语言",
     "nodeOnly": "JavaScript / TypeScript 示例运行在 Node.js 服务端。上报凭证应保留在服务端，不放入浏览器应用。",
     "goScope": "Go 目前支持 Eino。通过 Eino 官方 Langfuse v2 回调接入，复用下方项目、凭据和轨迹验证流程；其他 Go 框架尚未提供接入示例。",
-    "langfuseGoVersions": "Go 1.25+；示例固定使用 Eino v0.9.22、官方 Langfuse 回调 v2.0.2 和 OpenAI 组件 v0.1.13。在新的示例目录中执行安装命令；接入现有模块时，请先检查依赖兼容性。",
+    "langfuseGoVersions": "示例固定使用 Eino v0.9.22、官方 Langfuse 回调 v2.0.2 和 OpenAI 组件 v0.1.13。请在新的示例目录中执行安装命令。接入现有模块时，请先检查依赖兼容性。",
     "existingGoVariables": "启动时创建一次回调，将其追加到现有调用选项，保留业务回调和模型配置，并在服务关闭时执行 Shutdown。首次试跑可切换到“运行完整示例”。",
     "langfuseJsVersions": "Node.js 22+；JavaScript 示例使用 @langfuse/* 6.0.0。已有 OpenTelemetry SDK 时，将 LangfuseSpanProcessor 和示例中的 protobuf 导出器加入原配置。",
     "existingJsVariables": "将 existing_* 和 session_id 替换为项目已有变量；启动配置执行一次，请求部分放在 async 处理函数中。",
@@ -4837,6 +4837,63 @@
       "30": "最近 30 天"
     },
     "allModes": "全部模式",
+    "allVerdicts": "全部模型判定",
+    "verdict": {
+      "answered": "模型判定：支持",
+      "insufficient": "模型判定：证据不足",
+      "failed": "模型判定：失败"
+    },
+    "verdictValue": {
+      "answered": "支持",
+      "insufficient": "证据不足",
+      "failed": "失败"
+    },
+    "verdictPending": "等待服务端判定",
+    "verdictNotRequested": "未请求模型",
+    "modelVerdict": "模型判定",
+    "modelVerdictCue": "{{verdict}}",
+    "displayedResult": "实际展示结果",
+    "serverSummary": "服务端摘要",
+    "displayBadge": {
+      "verified_answer": "已验证回答",
+      "verified_withheld": "暂不合计",
+      "verified_unavailable": "用量不可用",
+      "pending_corroboration": "待服务端核验",
+      "unverified_conflict": "未通过核验"
+    },
+    "displayCue": {
+      "browser_unconfirmed": "未确认前端展示"
+    },
+    "displayDetail": {
+      "verified_answer": "已验证数值回答",
+      "verified_withheld": "已验证 · 暂不合计",
+      "verified_unavailable": "已验证 · 用量不可用",
+      "pending_corroboration": "待服务端证据佐证",
+      "unverified_conflict": "未确认（前后端证据不一致）",
+      "browser_unconfirmed": "未确认（缺少浏览器上报）",
+      "legacy_unrecorded": "未记录（旧客户端或历史轨迹）",
+      "answered": "已回答",
+      "insufficient": "证据不足",
+      "failed": "失败",
+      "stopped": "已停止"
+    },
+    "summaryState": {
+      "available": "已生成数值摘要",
+      "withheld": "暂不合计",
+      "unavailable": "用量不可用",
+      "none": "无",
+      "unrecorded": "未记录"
+    },
+    "counts": {
+      "answered": "已回答：{{count}}",
+      "insufficient": "证据不足：{{count}}",
+      "failed": "失败：{{count}}",
+      "stopped": "已停止：{{count}}",
+      "modelInsufficient": "模型判定证据不足：{{count}}",
+      "verifiedWithNegativeVerdict": "模型判定证据不足但已展示验证数值：{{count}}",
+      "withheld": "暂不合计：{{count}}",
+      "unavailable": "用量不可用：{{count}}"
+    },
     "mode": {
       "local": "本地分析",
       "model": "模型问答",
@@ -4868,6 +4925,7 @@
     "rows": "源记录数",
     "sample": "模型采样数",
     "citations": "引用数",
+    "modelCitations": "模型原回答引用数",
     "attached": "携带摘录",
     "yes": "是",
     "no": "否",
@@ -5671,6 +5729,12 @@
   "modelSpan": {
     "chat": "模型对话",
     "embedding": "向量化",
+    "imageGeneration": "图像生成",
+    "videoGeneration": "视频生成",
+    "audioGeneration": "音频生成",
+    "speechSynthesis": "语音合成",
+    "speechRecognition": "语音识别",
+    "modelRequest": "模型调用",
     "originalName": "原始名称：{{name}}"
   },
   "traceUserInput": {
@@ -6304,6 +6368,38 @@
     "refresh": "刷新费用分析"
   },
   "modelPricing": {
+    "import": {
+      "title": "导入价格规则",
+      "description": "支持 JSON 或 YAML，最多 500 条规则，保存前可先校验预览。导入会在当前空间创建有明确生效时间的新规则。",
+      "format": "文档格式",
+      "document": "规则文档",
+      "file": "上传 JSON 或 YAML",
+      "fileLimit": "文档不能超过 1 MiB。",
+      "example": "加载示例",
+      "validated": "已校验 {{count}} 条规则",
+      "preview": "校验并预览",
+      "commit": "导入规则",
+      "error": "价格规则导入失败。"
+    },
+    "tariff": {
+      "discount": "结算折扣系数 {{value}}",
+      "conversion": "每单位原币折合美元：{{value}}",
+      "overrides": "{{count}} 条条件定价",
+      "nativeAmount": "原币费用：{{currency}} {{value}}",
+      "meters": {
+        "input": "输入 Token",
+        "output": "输出 Token",
+        "cacheReadInput": "缓存读取 Token",
+        "cacheWriteInput": "缓存写入 Token",
+        "reasoning": "推理 Token",
+        "images": "图片张数",
+        "videoSeconds": "视频秒数",
+        "audioSeconds": "音频秒数",
+        "characters": "字符数",
+        "requests": "请求次数",
+        "embeddingTokens": "Embedding Token"
+      }
+    },
     "observability": {
       "recordedCost": "已记录费用",
       "sourceCostsHint": "金额由数据接入方提供。"
@@ -6514,10 +6610,13 @@
           "reference": "所选参考价"
         },
         "reasons": {
+          "tariff_condition_missing": "请检查调用是否上报了价格规则所需的用量和规格。",
+          "invalid_metered_usage": "请检查上报的用量格式、计量项名称和数值。用量必须是非负数。",
+          "invalid_reported_cost": "无法确认上报费用，请检查金额、币种和汇率。",
           "officialPrice": "暂无可用的模型官方价，无法估算。",
           "publisherExchangeRate": "厂商以其他币种报价，缺少换算汇率，暂时无法估算。",
-          "price": "缺少适用的 Token 单价，无法计算完整费用。",
-          "usage": "缺少完整用量，暂时无法估算。",
+          "price": "缺少适用的单价，无法计算完整费用。",
+          "usage": "部分用量未上报，无法估算总费用。",
           "identity": "缺少供应商或模型信息，无法匹配单价。",
           "time": "调用时间缺失，无法确定应使用的单价。",
           "rules": "单价规则无效或存在冲突，请检查价格规则。",
@@ -6549,11 +6648,14 @@
       "publisher_exchange_rate_unavailable": "缺少厂商报价的换算汇率",
       "price_not_configured": "未配置匹配价格",
       "pricing_time_missing": "调用时间未知",
+      "tariff_condition_missing": "缺少条件定价所需的用量或规格",
+      "invalid_metered_usage": "上报的用量数据无效或不受支持",
+      "invalid_reported_cost": "上报费用或币种换算无效",
       "price_not_effective": "该时间没有生效的规则",
       "usage_missing": "用量未完整上报",
       "unsupported_pricing": "包含不支持的计费条件",
       "overlapping_usage_buckets": "Token 分类存在重叠",
-      "price_bucket_missing": "缺少对应 Token 价格",
+      "price_bucket_missing": "缺少对应计费单位的单价",
       "unsupported_currency": "不支持的币种",
       "cost_missing": "成本依据缺失",
       "ambiguous_nested_generations": "嵌套调用归属不明确",
@@ -8132,6 +8234,8 @@
       "telemetry_import_worker_error": "导入 Worker 意外停止。请联系部署运维人员检查此任务的后端日志后重试。",
       "unknownCode": "导入请求失败（{{code}}）。",
       "target_agent_unavailable": "目标 Agent 在此空间中不可用。请选择有权使用的活跃或待接入 Agent。",
+      "target_agent_not_found": "当前空间中找不到目标 Agent。请选择其他 Agent。",
+      "target_agent_not_owned": "请选择你在当前空间中拥有的 Agent 作为导入目标。",
       "target_datasource_unavailable": "目标 Agent 需要已启用且包含 agent_product_filter 的 SigNoz Trace 数据源。",
       "space_import_already_active": "此空间已有活动或暂停中的导入。请先完成或取消该任务。",
       "multiple_backend_replicas": "此导入 Worker 需要单个后端副本。",
@@ -8164,6 +8268,7 @@
       "source_credentials_unavailable": "后端无法读取任务保存的数据源凭据。",
       "telemetry_import_disabled": "历史导入已停用。请在后端设置 AIVISION_TELEMETRY_IMPORT_ENABLED=true 并重启，再运行导入。",
       "telemetry_import_check_required": "启动导入前请重新检查。",
+      "telemetry_import_preflight_blocked": "导入前检查未通过。请检查导入设置后重试。",
       "telemetry_import_changed_during_check": "检查期间任务状态发生变化。请刷新任务并重新检查。",
       "telemetry_import_journal_expired": "Trace 日志已在任务关闭 30 天后过期。",
       "telemetry_import_bounds_unavailable": "已验证 Trace 的时间边界不可用。",

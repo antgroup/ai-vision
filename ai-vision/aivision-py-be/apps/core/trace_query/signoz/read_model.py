@@ -27,10 +27,10 @@ MODEL_FIELD = "attributes.gen_ai.request.model"
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    # Prepared queries can cache a nonmatch without a row. Invalidate those
-    # decisions too when changing how a user ID matches a filter.
+    # Invalidate both prepared user-ID matches and stored summaries that
+    # predate supplier tariffs and reported billing evidence.
     data = {
-        "semantics": "native-trace-summary-v33-user-id-text",
+        "semantics": "native-trace-summary-v36-multimodal-tariffs",
         "prices": prices,
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()

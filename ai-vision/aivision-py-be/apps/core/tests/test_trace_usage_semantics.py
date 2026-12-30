@@ -697,6 +697,19 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         self.assertEqual(result["cost"]["input"], "1.5")
         self.assertEqual(result["cost"]["details"]["cache_read_input_tokens"], "0.5")
 
+    def test_sdk_cost_directions_and_totals_are_reconciled_before_summing(self):
+        key = "langfuse.observation.cost_details"
+        details = {"input": "0.01", "input_cost": "0.0100", "output_cost": "0.03",
+                   "input_cache_read": "0.002", "output_reasoning": "0.003"}
+        cost = normalize_usage({key: details})["cost"]
+        self.assertEqual((cost["input"], cost["output"], cost["total"]), ("0.012", "0.033", "0.045"))
+        self.assertEqual(cost["details"]["input_cost"], "0.01")
+        for conflict in ({"input_cost": 5}, {"total": 0, "total_cost": 5}):
+            invalid = normalize_usage({key: {**details, **conflict}})["cost"]
+            self.assertEqual((invalid["total"], invalid["reason"]), (None, "invalid_reported_cost"))
+        explicit = normalize_usage({key: {**details, "input_cost": 5, "total": 0}})["cost"]
+        self.assertEqual(explicit["total"], "0")
+
     def test_reported_cost_includes_cached_and_reasoning_aliases_in_breakdown(self):
         cases = (
             ("input_cache_read", "0.012", "0.03", "0.042"),

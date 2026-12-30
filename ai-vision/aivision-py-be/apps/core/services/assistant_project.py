@@ -6,12 +6,44 @@ from datetime import timedelta
 from uuid import uuid4
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from ..models import TraceAssistantTrace
 
 RETENTION_DAYS = 30
 STATES = ("answered", "insufficient", "failed", "stopped")
+SERVER_STATES = ("answered", "insufficient", "failed")
+SERVER_SUMMARIES = ("available", "withheld", "unavailable", "none")
+VERIFIED_DISPLAY_RESULTS = (
+    "verified_answer",
+    "verified_withheld",
+    "verified_unavailable",
+)
+_VERIFIED_DISPLAY_TO_SUMMARY = {
+    "verified_answer": "available",
+    "verified_withheld": "withheld",
+    "verified_unavailable": "unavailable",
+}
+DISPLAY_RESULTS = (*STATES, *VERIFIED_DISPLAY_RESULTS)
+VERIFIED_ANSWER_Q = Q(
+    mode="model",
+    display_result="verified_answer",
+    server_summary="available",
+    server_state__in=("answered", "insufficient"),
+) & ~Q(state__in=("failed", "stopped"))
+WITHHELD_SUMMARY_Q = Q(
+    mode="model",
+    display_result="verified_withheld",
+    server_summary="withheld",
+    server_state__in=("answered", "insufficient"),
+) & ~Q(state__in=("failed", "stopped"))
+UNAVAILABLE_SUMMARY_Q = Q(
+    mode="model",
+    display_result="verified_unavailable",
+    server_summary="unavailable",
+    server_state__in=("answered", "insufficient"),
+) & ~Q(state__in=("failed", "stopped"))
 STEPS = {
     "local": ("ava.analyze", "answer.local"),
     "model": ("ava.analyze", "context.sample", "model.request"),
@@ -77,9 +109,10 @@ def _valid_steps(data):
 
 
 def valid_browser_event(data):
+    required = {"trace_id", *_IDENTITY, *_RESULTS, "steps"}
     if not (
         isinstance(data, dict)
-        and data.keys() == {"trace_id", *_IDENTITY, *_RESULTS, "steps"}
+        and (data.keys() == required or data.keys() == (required | {"display_result"}))
         and valid_id(data["trace_id"])
         and valid_id(data["session_id"])
         and _integer(data["turn"], 1_000_000, 1)
@@ -93,6 +126,20 @@ def valid_browser_event(data):
         return False
     model = data["mode"] == "model"
     period = data["mode"] == "period"
+    if "display_result" in data:
+        display_result = data["display_result"]
+        if not (isinstance(display_result, str) and display_result in DISPLAY_RESULTS):
+            return False
+        if display_result in VERIFIED_DISPLAY_RESULTS:
+            if not (model and data["scope"] == "spans" and not data["attached"]):
+                return False
+            if display_result == "verified_answer":
+                if data["state"] not in ("answered", "insufficient"):
+                    return False
+            elif data["state"] != "insufficient":
+                return False
+        elif display_result != data["state"]:
+            return False
     total = data["total_rows"]
     return (
         (not period or data["scope"] == "traces")
@@ -144,11 +191,91 @@ def _session(ctx, raw):
     return hashlib.sha256(key).hexdigest()[:32]
 
 
+def _classify_server_summary(answer):
+    if not answer:
+        return None
+    summary = answer.get("token_summary")
+    if summary is None:
+        return "none"
+    scope = summary.get("scope")
+    if scope == "loaded":
+        status = summary.get("subtotal_status")
+        if status == "available" and summary.get("reported_model_tokens") is not None:
+            return "available"
+        if status in ("overlap", "missing_parent"):
+            return "withheld"
+        return "unavailable"
+    if scope == "call":
+        return "available" if summary.get("tokens") is not None else "unavailable"
+    return "unavailable"
+
+
+def _is_verified_answer(trace):
+    return (
+        trace.mode == "model"
+        and trace.display_result == "verified_answer"
+        and trace.server_summary == "available"
+        and trace.server_state in ("answered", "insufficient")
+        and trace.state not in ("failed", "stopped")
+    )
+
+
+def _resolve_state(
+    *,
+    mode,
+    browser_state,
+    display_result,
+    has_server,
+    server_state,
+    server_summary,
+):
+    if browser_state in ("failed", "stopped"):
+        return browser_state
+    if mode != "model":
+        return browser_state
+    if not has_server:
+        # Browser-first verified display claims remain unpromoted until
+        # corroborated by matching server evidence.
+        if display_result in VERIFIED_DISPLAY_RESULTS:
+            return "insufficient"
+        return browser_state
+    if server_state == "failed":
+        return "failed"
+    if display_result in VERIFIED_DISPLAY_RESULTS:
+        if display_result == "verified_answer" and server_summary == "available":
+            return "answered"
+        return "insufficient"
+    return server_state
+
+
 @transaction.atomic
 def _merge(ctx, trace_id, fields):
+    fields = dict(fields)
     fields["session_id"] = _session(ctx, fields["session_id"])
+    browser = "browser_steps" in fields
+    initial_fields = dict(fields)
+    if browser:
+        initial_fields["state"] = _resolve_state(
+            mode=fields["mode"],
+            browser_state=fields["state"],
+            display_result=fields.get("display_result"),
+            has_server=False,
+            server_state=None,
+            server_summary=None,
+        )
+    else:
+        initial_fields["state"] = _resolve_state(
+            mode=fields["mode"],
+            browser_state=None,
+            display_result=None,
+            has_server=True,
+            server_state=fields["server_state"],
+            server_summary=fields["server_summary"],
+        )
     trace, created = TraceAssistantTrace.objects.select_for_update().get_or_create(
-        space=ctx.space, trace_id=trace_id, defaults={"user": ctx.user, **fields}
+        space=ctx.space,
+        trace_id=trace_id,
+        defaults={"user": ctx.user, **initial_fields},
     )
     if created:
         return True
@@ -159,27 +286,80 @@ def _merge(ctx, trace_id, fields):
 
     # Each producer gets one terminal write. Browser cancellation does not
     # imply that AgentLens stopped, and a retry must not clear existing feedback.
-    browser = "browser_steps" in fields
     if browser and trace.browser_steps is not None:
         # Validated server metrics can supersede the counts in an earlier
         # browser receipt, even when that receipt is retried byte-for-byte.
-        return trace.browser_steps == fields["browser_steps"]
+        if trace.browser_steps != fields["browser_steps"]:
+            return False
+        incoming_display = fields.get("display_result")
+        if trace.display_result == incoming_display:
+            return True
+        if trace.display_result is None and incoming_display is not None:
+            # Allow a single matching display confirmation after an initial
+            # browser report without display_result, while preserving terminal
+            # states and rejecting conflicting transitions.
+            expected_summary = _VERIFIED_DISPLAY_TO_SUMMARY.get(
+                incoming_display
+            )
+            if trace.state in ("failed", "stopped"):
+                if (
+                    fields["state"] != trace.state
+                    or incoming_display != trace.state
+                ):
+                    return False
+            elif fields["state"] in ("failed", "stopped"):
+                return False
+            elif (
+                trace.mode == "model"
+                and trace.server_steps is not None
+                and expected_summary is not None
+                and expected_summary != trace.server_summary
+            ):
+                return False
+            elif fields["state"] != trace.state and not (
+                trace.mode == "model"
+                and trace.server_steps is not None
+                and expected_summary is not None
+                and expected_summary == trace.server_summary
+            ):
+                return False
+            trace.display_result = incoming_display
+            trace.state = _resolve_state(
+                mode=trace.mode,
+                browser_state=fields["state"],
+                display_result=trace.display_result,
+                has_server=trace.server_steps is not None,
+                server_state=trace.server_state,
+                server_summary=trace.server_summary,
+            )
+            trace.save(update_fields=["display_result", "state", "gmt_modified"])
+            return True
+        return False
     if not browser and trace.server_steps is not None:
         return True
 
     if browser:
         trace.browser_steps = fields["browser_steps"]
         trace.elapsed_ms = fields["elapsed_ms"]
-        if fields["state"] in ("failed", "stopped"):
-            trace.state = fields["state"]
+        trace.display_result = fields.get("display_result")
+        browser_state = fields["state"]
     else:
+        browser_state = trace.state if trace.browser_steps is not None else None
         trace.version = fields["version"]
         trace.server_steps = fields["server_steps"]
         trace.server_state = fields["server_state"]
+        trace.server_summary = fields["server_summary"]
         trace.sample_rows = fields["sample_rows"]
         trace.citation_count = fields["citation_count"]
-        if trace.state not in ("failed", "stopped"):
-            trace.state = fields["state"]
+
+    trace.state = _resolve_state(
+        mode=trace.mode,
+        browser_state=browser_state,
+        display_result=trace.display_result,
+        has_server=trace.server_steps is not None,
+        server_state=trace.server_state,
+        server_summary=trace.server_summary,
+    )
     trace.save()
     return True
 
@@ -195,6 +375,8 @@ def _prune():
 
 def record_browser_turn(ctx, data):
     fields = {key: data[key] for key in (*_IDENTITY, *_RESULTS)}
+    if "display_result" in data:
+        fields["display_result"] = data["display_result"]
     recorded = _merge(ctx, data["trace_id"], {**fields, "browser_steps": data["steps"]})
     _prune()
     return recorded
@@ -241,6 +423,7 @@ def record_model_turn(
         citation_count=citations,
         state=status,
         server_state=status,
+        server_summary=_classify_server_summary(answer),
         server_steps=steps,
         elapsed_ms=elapsed,
     )
@@ -301,6 +484,9 @@ def project_item(trace, user):
         **{key: getattr(trace, key) for key in (*_IDENTITY, *_RESULTS)},
         "trace_id": trace.trace_id,
         "server_state": trace.server_state,
+        "server_summary": trace.server_summary,
+        "display_result": trace.display_result,
+        "verified_answer": _is_verified_answer(trace),
         "created_at": trace.gmt_create.isoformat(),
         "version": trace.version,
         "helpful": trace.helpful,

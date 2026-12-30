@@ -305,6 +305,11 @@ def build_execution_snapshot(
         or (dataset.space_uuid, dataset.agent_uuid) != (job.space_uuid, job.agent_uuid)
     ):
         raise Validation("Task dataset binding is unavailable or outside Job scope")
+    if not isinstance(dataset.spec, dict):
+        raise Validation("dataset spec must be an object")
+    for definition in diagnosers:
+        if definition is not None and not isinstance(definition.spec, dict):
+            raise Validation("diagnoser spec must be an object")
     try:
         execution_policy = validate_execution_policy(execution_policy)
     except ValueError as exc:
@@ -379,7 +384,10 @@ def build_execution_snapshot(
                 raise Validation(str(exc)) from exc
             if spec.get("sandbox", {}).get("mode") != "sandbox":
                 raise Validation("Enhanced Python requires a compatible sandbox")
-        spec["metrics"] = [m.to_dict() for m in metric_definitions(d.spec)]
+        try:
+            spec["metrics"] = [m.to_dict() for m in metric_definitions(d.spec)]
+        except ValueError as exc:
+            raise Validation(str(exc)) from exc
         category = spec.get("category")
         spec["category"] = (
             category
@@ -453,7 +461,11 @@ def build_execution_snapshot(
     dataset_spec = _pick(dataset.spec, _DATASET_FIELDS)
     if dataset.spec.get("scope_type") in ("personal", "space"):
         dataset_spec["scope_type"] = dataset.spec["scope_type"]
-    dataset_spec["query"] = _pick(dataset.query_spec(), _QUERY_FIELDS)
+    try:
+        query_spec = dataset.query_spec()
+    except ValueError as exc:
+        raise Validation(str(exc)) from exc
+    dataset_spec["query"] = _pick(query_spec, _QUERY_FIELDS)
     query = dataset_spec["query"]
     query.setdefault("time_range", "1d")
     query.setdefault("time_offset", "1h")
@@ -463,9 +475,14 @@ def build_execution_snapshot(
     if dataset.spec.get("selector") is not None:
         from agentlens.service.datasource.selector import TargetSelectorRegistry
 
-        dataset_spec["selector"] = TargetSelectorRegistry.normalize_config(
-            dataset.spec["selector"], dataset.type, runtime_type=dataset_spec.get("runtime_type")
-        )
+        try:
+            dataset_spec["selector"] = TargetSelectorRegistry.normalize_config(
+                dataset.spec["selector"],
+                dataset.type,
+                runtime_type=dataset_spec.get("runtime_type"),
+            )
+        except ValueError as exc:
+            raise Validation(str(exc)) from exc
     snapshot = {
         "schema_version": 1,
         "executor_revision": executor_revision,
@@ -508,6 +525,9 @@ def snapshot_from_tables(
         uuid: diagnosers.get_by_uuid_for_update(uuid) for uuid in sorted(set(job.diagnoser_uuids))
     }
     definitions = [bound[uuid] for uuid in job.diagnoser_uuids]
+    for definition in definitions:
+        if definition is not None and not isinstance(definition.spec, dict):
+            raise Validation("diagnoser spec must be an object")
     connections = {}
     connection_ids = {
         definition.spec.get("model_connection_uuid")

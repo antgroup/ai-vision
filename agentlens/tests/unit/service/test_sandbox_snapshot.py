@@ -222,3 +222,28 @@ def test_legacy_15_preserves_frozen_remote_profile():
     snapshot = build_execution_snapshot(*inputs(), sandbox_profiles={"custom": PROFILE})
     snapshot["executor_revision"] = snapshot["diagnosers"][0]["revision"] = "1.5.0"
     assert restore_execution_snapshot(snapshot)[2][0].spec["sandbox"] == PROFILE
+
+
+@pytest.mark.parametrize(
+    "bad_spec",
+    [
+        {},
+        {"runtime_type": "other"},
+        {"runtime_type": "other", "query": None},
+        {"runtime_type": "other", "query": "bad"},
+        {"runtime_type": "other", "query": {}, "selector": {"type": "retired_selector"}},
+        "not-a-dict",
+    ],
+)
+def test_invalid_dataset_spec_raises_validation_during_snapshot_freeze(bad_spec):
+    job, dataset, diagnosers = inputs()
+    broken_dataset = replace(dataset, spec=bad_spec)
+    with pytest.raises(Validation):
+        build_execution_snapshot(job, broken_dataset, diagnosers)
+
+
+def test_invalid_diagnoser_metrics_raises_validation_during_snapshot_freeze():
+    job, dataset, [diagnoser] = inputs()
+    broken = replace(diagnoser, spec={**diagnoser.spec, "metrics": "not-a-list"})
+    with pytest.raises(Validation, match="metrics must be a list"):
+        build_execution_snapshot(job, dataset, [broken])
