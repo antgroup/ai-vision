@@ -1227,8 +1227,9 @@ class LangfuseOtelTraceView(APIView):
         length = request.META.get("CONTENT_LENGTH", "")
         if not length.isdigit() or int(length) > max_body:
             return _json_response("OTLP request exceeds media ingestion limit", 413)
-        body = request.stream.read(int(length))
-        if len(body) != int(length):
+        body_length = int(length)
+        body = request.stream.read(body_length) if body_length else b""
+        if len(body) != body_length:
             return _json_response("incomplete OTLP request", 400)
         try:
             otlp_request, encoding = _parse_otlp_payload(
