@@ -913,6 +913,15 @@ class _SigNozClient:
                         reason=reason,
                         details=details or None,
                     )
+                if (path in ("/api/v1/ai-vision/traces/read-model/batch-publish",
+                             "/api/v1/ai-vision/traces/read-model/publish")
+                        and isinstance(error, dict) and error.get("code") == "invalid_input"
+                        and error.get("message") in ("invalid projection operation preview",
+                                                     "invalid projection operation previews")):
+                    raise TraceQueryServiceError(
+                        "Invalid projection operation preview", 3035,
+                        reason="invalid_projection_operation_preview",
+                    )
             response.raise_for_status()
             try:
                 declared = int(response.headers.get("Content-Length", "0"))

@@ -1,10 +1,22 @@
+import io
+import json
 from unittest.mock import MagicMock, patch
 import unittest
 import requests
 
 from apps.core.trace_query.signoz.managed_projection import ManagedProjector, ProjectionTarget
-from apps.core.trace_query.signoz.read_model_projection import _publish_chunk
+from apps.core.trace_query.signoz.provider import _SigNozClient
+from apps.core.trace_query.signoz.read_model_projection import _publish_chunk, project_batch
 from apps.core.trace_query.types import TraceQueryServiceError
+
+
+def _make_streaming_response(status_code: int, body_bytes: bytes) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status_code
+    resp.url = "http://127.0.0.1:8080/api/v1/ai-vision/traces/read-model/batch-publish"
+    resp.raw = io.BytesIO(body_bytes)
+    resp.headers["Content-Type"] = "application/json"
+    return resp
 
 
 class AdaptiveProjectionScalingTests(unittest.TestCase):
@@ -15,7 +27,6 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
 
         def fake_project_batch(client, *, space_id, prices, limit, after_trace_id, backfill, workers=1):
             seen_workers.append(workers)
-            # First 3 iterations have backlog, next 3 are idle
             if len(seen_workers) <= 3:
                 return {"published": 50, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 50, "afterTraceId": "t50"}
             return {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "afterTraceId": ""}
@@ -31,44 +42,212 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
         self.assertEqual(projector.current_workers, 1)
         self.assertFalse(projector._has_backlog)
 
-    def test_publish_chunk_retries_without_operation_previews_on_validation_error(self):
+    def test_all_deferred_does_not_scale_up(self):
+        target = ProjectionTarget(key="k1", space_id="space-1", client=MagicMock(), prices=[])
+        projector = ManagedProjector(limit=100, min_workers=1, max_workers=4, scale_up_threshold=10)
+
+        with patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=[target]), \
+             patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"), \
+             patch.object(ManagedProjector, "_prepare_batch", return_value=0), \
+             patch("apps.core.trace_query.signoz.managed_projection.project_batch",
+                   return_value={"published": 0, "deferred": 50, "conflicts": 0, "errors": 0, "seen": 50, "afterTraceId": "t50"}):
+            projector.iteration()
+
+        self.assertEqual(projector.current_workers, 1)
+        self.assertFalse(projector._has_backlog)
+
+    def test_decode_real_streaming_400_preview_unrelated_and_empty(self):
+        client = _SigNozClient({"endpoint": "http://127.0.0.1:8080", "api_key": "k"})
+        # 1. Preview validation 400 -> TraceQueryServiceError with reason, no RuntimeError
+        preview_body = json.dumps({"status": "error", "error": {"code": "invalid_input", "message": "invalid projection operation preview"}}).encode()
+        with self.assertRaises(TraceQueryServiceError) as ctx:
+            client._decode(_make_streaming_response(400, preview_body), path="/api/v1/ai-vision/traces/read-model/batch-publish")
+        self.assertEqual(ctx.exception.reason, "invalid_projection_operation_preview")
+
+        # 2. Unrelated 400 -> requests.HTTPError, no RuntimeError
+        unrelated_body = json.dumps({"status": "error", "error": {"code": "invalid_input", "message": "some other validation error"}}).encode()
+        with self.assertRaises(requests.HTTPError):
+            client._decode(_make_streaming_response(400, unrelated_body), path="/api/v1/ai-vision/traces/read-model/batch-publish")
+
+        # 3. Empty body 400 -> requests.HTTPError, no RuntimeError
+        with self.assertRaises(requests.HTTPError):
+            client._decode(_make_streaming_response(400, b""), path="/api/v1/ai-vision/traces/read-model/batch-publish")
+
+    def test_publish_chunk_isolates_preview_degradation_per_chunk(self):
         client = MagicMock()
         calls = []
 
         def fake_post(path, payload=None):
             calls.append(payload)
             if len(calls) == 1:
-                raise TraceQueryServiceError("invalid projection operation preview", 3035)
+                raise TraceQueryServiceError("invalid projection operation preview", 3035, reason="invalid_projection_operation_preview")
             return {
                 "supported": True,
                 "contract": "native-trace-publish-batch-v1",
-                "data": [{"trace_id": "t1", "supported": True, "published": True, "source_revision": 1}],
+                "data": [{"trace_id": payload["projections"][0]["trace_id"], "supported": True, "published": True, "source_revision": 1}],
             }
 
         client.post.side_effect = fake_post
-        payload = {"trace_id": "t1", "source_revision": 1, "row": {"_operation_previews": {"op": {"bad": True}}}}
-        res = _publish_chunk(client, [payload])
+        bad_payload = {"trace_id": "t1", "source_revision": 1, "row": {"_operation_previews": {"op": {"bad": True}}}}
+        res1 = _publish_chunk(client, [bad_payload])
         self.assertEqual(len(calls), 2)
         self.assertNotIn("_operation_previews", calls[1]["projections"][0]["row"])
-        self.assertEqual(res[0]["trace_id"], "t1")
+        self.assertEqual(res1[0]["trace_id"], "t1")
 
-    def test_publish_chunk_retries_without_operation_previews_on_http_error(self):
+        # Subsequent healthy chunk on the same shared client MUST still include _operation_previews
+        good_payload = {"trace_id": "t2", "source_revision": 1, "row": {"_operation_previews": {"op": {"ok": True}}}}
+        res2 = _publish_chunk(client, [good_payload])
+        self.assertEqual(len(calls), 3)
+        self.assertIn("_operation_previews", calls[2]["projections"][0]["row"])
+        self.assertEqual(res2[0]["trace_id"], "t2")
+
+    def test_per_route_error_backoff_and_scale_down_after_threshold(self):
+        t1 = ProjectionTarget(key="k1", space_id="space-1", client=MagicMock(), prices=[])
+        t2 = ProjectionTarget(key="k2", space_id="space-2", client=MagicMock(), prices=[])
+        projector = ManagedProjector(limit=100, min_workers=1, max_workers=4, scale_up_threshold=10)
+        projector.current_workers = 3
+
+        def fake_batch(client, *, space_id, **kw):
+            if space_id == "space-1":
+                raise requests.ReadTimeout("timeout")
+            return {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "afterTraceId": ""}
+
+        with patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=[t1, t2]), \
+             patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"), \
+             patch.object(ManagedProjector, "_prepare_batch", return_value=0), \
+             patch("apps.core.trace_query.signoz.managed_projection.project_batch", side_effect=fake_batch):
+            projector.iteration()
+            self.assertEqual(projector._route_errors.get("k1"), 1)
+            self.assertNotIn("k2", projector._route_errors)
+            self.assertEqual(projector.current_workers, 3)
+            projector.iteration()
+            projector.iteration()
+            self.assertEqual(projector._route_errors.get("k1"), 3)
+            self.assertEqual(projector.current_workers, 2)
+
+        # Backoff when configured interval > 60s must never be shorter than interval
+        stopped = MagicMock()
+        stopped.is_set.return_value = False
+        waited = []
+        stopped.wait.side_effect = lambda d: waited.append(d)
+        projector.wait_for_next_iteration(stopped, interval=120.0)
+        self.assertTrue(waited and waited[0] >= 119.0, f"expected wait >= 120s, got {waited}")
+
+    def test_project_batch_parallel_slices_capped_at_100(self):
         client = MagicMock()
-        calls = []
+        ids = [f"{i:032x}" for i in range(250)]
+        client.get.return_value = {"supported": True, "data": [{"trace_id": tid} for tid in ids]}
+        slice_sizes = []
 
-        def fake_post(path, payload=None):
-            calls.append(payload)
-            if len(calls) == 1:
-                raise requests.HTTPError("400 Client Error: Bad Request")
-            return {
-                "supported": True,
-                "contract": "native-trace-publish-batch-v1",
-                "data": [{"trace_id": "t2", "supported": True, "published": True, "source_revision": 2}],
-            }
+        def fake_chunks(_client, _space_id, chunk):
+            slice_sizes.append(len(chunk))
+            yield chunk, [{"trace_id": tid} for tid in chunk]
 
-        client.post.side_effect = fake_post
-        payload = {"trace_id": "t2", "source_revision": 2, "row": {"_operation_previews": {"op": {"bad": True}}}}
-        res = _publish_chunk(client, [payload])
-        self.assertEqual(len(calls), 2)
-        self.assertNotIn("_operation_previews", calls[1]["projections"][0]["row"])
-        self.assertEqual(res[0]["trace_id"], "t2")
+        with patch("apps.core.trace_query.signoz.read_model_projection._bounded_snapshot_chunks", side_effect=fake_chunks), \
+             patch("apps.core.trace_query.signoz.read_model_projection.build_projection", side_effect=lambda snap, **kw: {"trace_id": snap["trace_id"], "source_revision": 1, "row": {}}), \
+             patch("apps.core.trace_query.signoz.read_model_projection._publish_chunk", side_effect=lambda _c, payloads, _s=None: [{"trace_id": p["trace_id"], "supported": True, "published": True, "source_revision": 1} for p in payloads]):
+            res = project_batch(client, space_id="s1", prices=[], limit=500, workers=2)
+
+        self.assertEqual(res["published"], 250)
+        self.assertTrue(all(sz <= 100 for sz in slice_sizes), f"slice sizes exceeded 100: {slice_sizes}")
+
+    def test_expired_retry_deadline_on_discovery_failure_does_not_spin_zero_wait(self):
+        target = ProjectionTarget(key="k1", space_id="space-1", client=MagicMock(), prices=[])
+        projector = ManagedProjector(limit=100, min_workers=1, max_workers=4, scale_up_threshold=10)
+        clock = [0.0]
+
+        def fake_monotonic():
+            return clock[0]
+
+        stopped = MagicMock()
+        stopped.is_set.return_value = False
+        waits = []
+        stopped.wait.side_effect = lambda d: waits.append(d)
+
+        with patch("apps.core.trace_query.signoz.managed_projection.monotonic", side_effect=fake_monotonic), \
+             patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=[target]), \
+             patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"), \
+             patch.object(ManagedProjector, "_prepare_batch", return_value=0), \
+             patch("apps.core.trace_query.signoz.managed_projection.project_batch", side_effect=requests.ReadTimeout("timeout")):
+            projector.iteration()
+            projector.wait_for_next_iteration(stopped, interval=2.0)
+
+        # Simulate discovery DatabaseError at t=2, 3, 4 after the t=2.0 deadline expired
+        for t in (2.0, 3.0, 4.0):
+            clock[0] = t
+            with patch("apps.core.trace_query.signoz.managed_projection.monotonic", side_effect=fake_monotonic), \
+                 patch("apps.core.trace_query.signoz.managed_projection.discover_targets", side_effect=RuntimeError("db down")), \
+                 patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"):
+                with self.assertRaises(RuntimeError):
+                    projector.iteration()
+                projector.wait_for_next_iteration(stopped, interval=2.0)
+
+        # All 4 waits (t=0, 2, 3, 4) must be strictly positive, never zero-wait spin
+        # At t=0: new deadline 2.0 -> wait 2.0; at t=2: expired -> refreshed to 4.0 -> wait 2.0;
+        # at t=3: active deadline 4.0 -> wait 1.0; at t=4: expired -> refreshed to 6.0 -> wait 2.0.
+        self.assertEqual(waits, [2.0, 2.0, 1.0, 2.0])
+
+    def test_busy_route_does_not_bypass_or_extend_neighbour_backoff(self):
+        targets = [ProjectionTarget(key=k, space_id=k, client=MagicMock(), prices=[])
+                   for k in ("busy", "failed")]
+        attempts = []
+        worker = ManagedProjector()
+        stopped = MagicMock()
+        stopped.is_set.return_value = False
+
+        def publish(client, *, space_id, **kwargs):
+            if space_id == "failed":
+                attempts.append(now)
+                raise requests.ReadTimeout()
+            return {"seen": 100, "published": 100, "afterTraceId": "abc"}
+
+        with (patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=targets),
+              patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"),
+              patch("apps.core.trace_query.signoz.managed_projection.monotonic", side_effect=lambda: now),
+              patch.object(worker, "_prepare_batch", return_value=0),
+              patch("apps.core.trace_query.signoz.managed_projection.project_batch", side_effect=publish)):
+            for now in (0, 0.1, 1, 2, 3, 4, 5, 6):
+                worker.iteration()
+                worker.wait_for_next_iteration(stopped, 2)
+        self.assertEqual(attempts, [0, 2, 6])
+
+    def test_streaming_validation_only_strips_the_rejected_trace(self):
+        client = _SigNozClient({"endpoint": "http://localhost", "api_key": "test"})
+        rows = [{"trace_id": tid, "row": {"_operation_previews": {"op": {}}}}
+                for tid in ("bad", "good")]
+        accepted = []
+
+        def post(url, **kwargs):
+            batch = kwargs["json"]["projections"]
+            if any(p["trace_id"] == "bad" and "_operation_previews" in p["row"] for p in batch):
+                return _make_streaming_response(400, json.dumps({"error": {
+                    "code": "invalid_input", "message": "invalid projection operation preview"}}).encode())
+            accepted.extend(batch)
+            return _make_streaming_response(200, json.dumps({
+                "supported": True, "contract": "native-trace-publish-batch-v1",
+                "data": [{"trace_id": p["trace_id"]} for p in batch]}).encode())
+
+        with patch("requests.post", side_effect=post):
+            receipts = _publish_chunk(client, rows)
+        self.assertEqual([r["trace_id"] for r in receipts], ["bad", "good"])
+        self.assertNotIn("_operation_previews", accepted[0]["row"])
+        self.assertIn("_operation_previews", accepted[1]["row"])
+        self.assertIn("_operation_previews", rows[0]["row"])
+
+    def test_legacy_publish_retries_only_explicit_preview_errors(self):
+        client = _SigNozClient({"endpoint": "http://localhost", "api_key": "test"})
+        client._projection_batch_publish = False
+        row = {"trace_id": "abc", "row": {"_operation_previews": {"op": {}}}}
+        for message, retry in (("invalid projection operation previews", True),
+                               ("unrelated error mentioning invalid projection operation preview", False)):
+            error = {"error": {"code": "invalid_input", "message": message}}
+            responses = [_make_streaming_response(400, json.dumps(error).encode()),
+                         _make_streaming_response(200, b'{"published":true}')]
+            with self.subTest(message=message), patch("requests.post", side_effect=responses) as post:
+                if retry:
+                    self.assertEqual(_publish_chunk(client, [row]), [{"published": True}])
+                    self.assertNotIn("_operation_previews", post.call_args.kwargs["json"]["row"])
+                else:
+                    with self.assertRaises(requests.HTTPError):
+                        _publish_chunk(client, [row])
+                    self.assertEqual(post.call_count, 1)

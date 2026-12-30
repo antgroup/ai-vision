@@ -86,6 +86,9 @@ class ManagedProjector:
         self.scale_up_threshold = scale_up_threshold if scale_up_threshold is not None else _env_int('AIVISION_PROJECTION_SCALE_UP_THRESHOLD', 25, minimum=1, maximum=500)
         self.current_workers = self.min_workers
         self._has_backlog = False
+        self._route_errors = {}
+        self._retry_at = {}
+        self._active_routes = set()
         self.cursors = {}
         self._pending_pages = {}
         self.worker_id = uuid.uuid4().hex
@@ -129,11 +132,17 @@ class ManagedProjector:
     def iteration(self):
         # Never continue a previous route after a failed discovery or refresh.
         self._pending.clear()
+        self._has_backlog = False
         close_old_connections()
         targets = discover_targets()
         active = {target.key for target in targets}
+        self._active_routes = active
+        now = monotonic()
+        self._retry_at = {key: deadline for key, deadline in self._retry_at.items()
+                          if key in active and deadline > now}
+        targets = [target for target in targets if target.key not in self._retry_at]
         self.cursors = {key: cursor for key, cursor in self.cursors.items() if key in active}
-        self._pending_pages = {key: state for key, state in self._pending_pages.items() if key in active}
+        self._route_errors = {key: count for key, count in self._route_errors.items() if key in active}
         pending = deque()
         # Give every route one list batch before any optional supplements.
         for target in targets:
@@ -142,6 +151,7 @@ class ManagedProjector:
                 pending.append((target, remaining))
         results = []
         backlog_detected = False
+        had_retry_error = False
         for target in targets:
             cursor, attempts = self._pending_pages.get(target.key, ('', 0))
             prefer_pending = attempts < _MAX_PENDING_ATTEMPTS
@@ -153,25 +163,48 @@ class ManagedProjector:
                                        after_trace_id=self.cursors.get(target.key, ''), backfill=True,
                                        workers=self.current_workers)
                 self.cursors[target.key] = result['afterTraceId']
-                if result.get('afterTraceId') or result.get('seen', 0) >= self.scale_up_threshold:
+                published = result.get('published', 0)
+                seen = result.get('seen', 0)
+                if seen and not published:
+                    had_retry_error = True
+                    self._route_errors[target.key] = self._route_errors.get(target.key, 0) + 1
+                else:
+                    self._route_errors.pop(target.key, None)
+                if published > 0 and (result.get('afterTraceId') or seen >= self.scale_up_threshold):
                     backlog_detected = True
                 results.append({'space_id': target.space_id, 'state': 'ready', 'workers': self.current_workers, **result})
             except (ProjectionDeferred, TraceQueryServiceError, requests.RequestException, ValueError) as exc:
+                had_retry_error = True
+                self._route_errors[target.key] = self._route_errors.get(target.key, 0) + 1
                 results.append({'space_id': target.space_id, 'state': 'retry', 'error': type(exc).__name__})
                 logger.warning('Projection maintenance will retry: space=%s error=%s',
                                target.space_id, type(exc).__name__)
+        max_route_errors = max(self._route_errors.values(), default=0)
         self._has_backlog = backlog_detected
         if backlog_detected:
             self.current_workers = min(self.max_workers, self.current_workers + 1)
-        elif self.current_workers > self.min_workers:
+        elif max_route_errors >= 3:
+            self.current_workers = max(self.min_workers, self.current_workers - 1)
+        elif not had_retry_error and self.current_workers > self.min_workers:
             self.current_workers = max(self.min_workers, self.current_workers - 1)
         self._pending = pending
         return results
 
     def wait_for_next_iteration(self, stopped, interval):
         """Use the existing discovery interval for bounded, round-robin list work."""
-        effective_interval = min(interval, 0.1) if self._has_backlog else interval
-        deadline = monotonic() + effective_interval
+        now = monotonic()
+        for key, failures in self._route_errors.items():
+            # Fast turns for a healthy route must neither retry a failing
+            # neighbour nor push its existing deadline further out.
+            delay = min(interval * 2 ** min(failures - 1, 4), max(interval, 60.0))
+            existing = self._retry_at.get(key)
+            if existing is None or existing <= now:
+                self._retry_at[key] = now + delay
+        deadline = now + (min(interval, 0.1) if self._has_backlog else interval)
+        if self._retry_at:
+            earliest = min(self._retry_at.values())
+            deadline = (earliest if self._active_routes == self._retry_at.keys()
+                        else min(deadline, earliest))
         pending, self._pending = self._pending, deque()
         # Even if only one extra batch fits, rotate the first route next time.
         for index, (target, _) in enumerate(pending):
