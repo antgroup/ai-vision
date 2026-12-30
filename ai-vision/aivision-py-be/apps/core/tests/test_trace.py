@@ -353,6 +353,57 @@ class SpaceTraceApiTests(TestCase):
                     else:
                         self.assertEqual(response["Retry-After"], retry_after)
 
+        reasoned_failures = (
+            (
+                TraceQueryServiceError(
+                    "page too large",
+                    3036,
+                    reason="page_encoded_limit",
+                    details={"limit_bytes": 24 * 1024 * 1024},
+                ),
+                413,
+                {"reason": "page_encoded_limit", "limit_bytes": 24 * 1024 * 1024},
+                None,
+            ),
+            (
+                TraceQueryServiceError(
+                    "busy",
+                    3037,
+                    reason="query_capacity_busy",
+                    retry_after="5",
+                    retry_after_from_upstream=True,
+                ),
+                429,
+                {"reason": "query_capacity_busy"},
+                "5",
+            ),
+        )
+        with patch(
+            "apps.core.views.trace_unified.get_default_trace_query_service",
+            return_value=service,
+        ):
+            for failure, expected_status, expected_data, retry_after in reasoned_failures:
+                for path, payload in (
+                    (
+                        f"/api/v1/spaces/{self.space.uuid}/lftraces/list",
+                        {"page": 1, "limit": 20},
+                    ),
+                    (
+                        f"/api/v1/spaces/{self.space.uuid}/signoz/traces/list",
+                        {"fields": ["trace_id"], "page": 1, "limit": 20},
+                    ),
+                ):
+                    with self.subTest(path=path, code=failure.code, reason=failure.reason):
+                        service.list_traces.side_effect = failure
+                        response = client.post(path, payload, format="json")
+                        self.assertEqual(response.status_code, expected_status)
+                        self.assertEqual(response.json()["code"], failure.code)
+                        self.assertEqual(response.json()["data"], expected_data)
+                        if retry_after is None:
+                            self.assertNotIn("Retry-After", response)
+                        else:
+                            self.assertEqual(response["Retry-After"], retry_after)
+
     @patch("apps.core.views.langfuse.http_requests.get")
     def test_session_list_preserves_upstream_rate_limit_and_wait(self, mock_get):
         self.configure_langfuse_datasource()

@@ -1,9 +1,12 @@
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
+
 from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.semantics import usage as usage_semantics
 from apps.core.trace_query.types import TraceQueryServiceError
 
 
@@ -163,16 +166,42 @@ print("no match")
         self.assertEqual(window.list({"keyword": "trace-0001", "input_keyword": "absent"})["meta"]["totalItems"], 0)
         self.assertEqual(window.list({"filters": [{"field": "attributes.gen_ai.input.messages", "value": {"a": "hello", "b": 2}}]})["meta"]["totalItems"], 1)
 
-    def test_grouped_metrics_keep_nested_call_ambiguity_across_models(self):
+    def test_grouped_metrics_keep_nested_call_ambiguity_across_groups_and_hours(self):
         detail = trace(1)
         root = detail["spans"][0]
+        root["attributes"]["gen_ai.usage.total_cost"] = "0.01"
+        next_hour = int(root["start_time_unix_nano"]) + 3_600_000_000_000
+        root["end_time_unix_nano"] = str(next_hour + 100_000_000)
         wrapper = {**root, "span_id": "wrapper", "parent_span_id": root["span_id"], "attributes": {}}
-        child = {**root, "span_id": "child", "parent_span_id": "wrapper", "attributes": {**root["attributes"], "gen_ai.request.model": "other"}}
+        child = {**root, "span_id": "child", "parent_span_id": "wrapper",
+                 "start_time_unix_nano": str(next_hour),
+                 "attributes": {**root["attributes"], "gen_ai.request.model": "other",
+                                "gen_ai.provider.name": "other", "gen_ai.usage.total_cost": "0.003"}}
         detail["spans"] += [wrapper, child]
-        result = NativeTraceWindow([detail], project_id="space").metrics({})
-        for usage in [result["usage"], *[g["usage"] for g in result["groups"]], *[g["usage"] for g in result["timeseries"]]]:
-            self.assertIsNone(usage["total"])
-            self.assertEqual(usage["unknownReason"], "ambiguous_nested_generations")
+
+        # The same span ID in a different trace still has its own usage and cost.
+        independent = trace(2)
+        call = independent["spans"][0]
+        call["span_id"] = root["span_id"]
+        call["attributes"].update({"gen_ai.request.model": "independent", "gen_ai.provider.name": "independent",
+                                   "gen_ai.usage.total_cost": "0.02"})
+        window = NativeTraceWindow([detail, independent], project_id="space")
+        for dimension, parent in (("model", "fixture"), ("provider", "test")):
+            with self.subTest(group_by=dimension):
+                result = window.metrics({"bucket": "hour", "groupBy": dimension})
+                hours = [item["usage"] for item in result["timeseries"]]
+                self.assertEqual(len(hours), 2)
+                groups = {item["value"]: item["usage"] for item in result["groups"]}
+                self.assertEqual(set(groups), {parent, "other", "independent"})
+                self.assertEqual(groups["independent"]["total"], 12)
+                self.assertEqual(groups["independent"]["cost"]["total"], "0.02")
+                self.assertEqual(groups["independent"]["costCoverage"]["knownSubtotal"], "0.02")
+                for usage in [result["usage"], groups[parent], groups["other"], *hours]:
+                    self.assertIsNone(usage["total"])
+                    self.assertEqual(usage["unknownReason"], "ambiguous_nested_generations")
+                    self.assertIsNone(usage["cost"]["total"])
+                    self.assertFalse(usage["costCoverage"]["additive"])
+                    self.assertIsNone(usage["costCoverage"]["knownSubtotal"])
 
     def test_username_resource_alias_and_multiselect_tag_or(self):
         detail = trace(1)
@@ -195,6 +224,20 @@ def usage_trace(index, kind="GENERATION", **tokens):
 
 
 class NativeReportedUsageTests(SimpleTestCase):
+    def test_grouped_metrics_reuse_one_ownership_scan_for_independent_calls(self):
+        details = [usage_trace(1, total=12), usage_trace(2, "EMBEDDING", total=5)]
+        second = details[1]["spans"][0]
+        for field in ("start_time_unix_nano", "end_time_unix_nano"):
+            second[field] = str(int(second[field]) + 3_600_000_000_000)
+        window = NativeTraceWindow(details, project_id="space")
+        with patch.object(usage_semantics, "_nested_billable_calls",
+                          wraps=usage_semantics._nested_billable_calls) as ownership:
+            result = window.metrics({"bucket": "hour"})
+        self.assertEqual(result["usage"]["total"], 17)
+        for key in ("timeseries", "groups", "usageByType"):
+            self.assertEqual([item["usage"]["total"] for item in result[key]], [12, 5])
+        self.assertEqual(ownership.call_count, 1)
+
     def test_known_chat_subtotal_is_separate_from_incomplete_embedding_total(self):
         details = [usage_trace(i, input=13, output=5, total=18) for i in range(6)]
         details += [usage_trace(i, "EMBEDDING") for i in range(6, 10)]

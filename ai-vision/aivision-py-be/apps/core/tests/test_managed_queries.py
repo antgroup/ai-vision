@@ -252,6 +252,48 @@ class ManagedProjectorTests(SimpleTestCase):
             client.get.return_value = {'supported': False, 'reason': 'preparation_unavailable'}
         return ProjectionTarget(key=key, space_id=key, client=client)
 
+    @override_settings(AIVISION_PROJECTION_PUBLISH_LIMIT=2)
+    def test_publication_cap_preserves_smaller_route_limits_and_list_capacity(self):
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector
+
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets',
+                    return_value=[self.target('space')]),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch',
+                    return_value={'afterTraceId': ''}) as project,
+              patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch',
+                    return_value={'claimed': 0}) as prepare):
+            for limit in (1, 20):
+                ManagedProjector(limit=limit).iteration()
+        self.assertEqual([call.kwargs['limit'] for call in project.call_args_list], [1, 2])
+        self.assertEqual([call.kwargs['limit'] for call in prepare.call_args_list], [1, 20])
+
+    def test_discovery_timeout_discards_connection_before_next_iteration(self):
+        from mysql.connector.errors import ReadTimeoutError
+        from apps.core.tests.helpers import wrapped_mysql_timeout
+
+        for failure in (ReadTimeoutError("private details"), wrapped_mysql_timeout()):
+            with self.subTest(error=type(failure)):
+                self._assert_discovery_retry(failure)
+
+    def _assert_discovery_retry(self, failure):
+        from apps.core.management.commands import maintain_trace_read_model as command
+
+        stopped = Mock()
+        stopped.is_set.side_effect = [False, False, True]
+        with (patch.object(command, 'threading') as threads,
+              patch.object(command, 'connection') as db,
+              patch.object(command, 'ManagedProjector') as projector):
+            threads.Event.return_value = stopped
+            worker = projector.return_value
+            worker.iteration.side_effect = [failure, []]
+            stderr = Mock()
+            command.Command(stderr=stderr).handle(limit=1, interval=2, resume_maintenance=False, once=False)
+            db.close.assert_called_once()
+            self.assertEqual(worker.iteration.call_count, 2)
+            worker.wait_for_next_iteration.assert_called_with(stopped, 2)
+            self.assertIn(f'Projection discovery will retry: {type(failure).__name__}', str(stderr.write.call_args))
+            self.assertNotIn(str(failure), str(stderr.write.call_args))
+
     def test_continuous_worker_fills_idle_interval_fairly_within_route_limit(self):
         from threading import Event
         from apps.core.management.commands import maintain_trace_read_model as command

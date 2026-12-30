@@ -341,6 +341,53 @@ def _extract_subagent(row: dict[str, Any]) -> SubagentExecution | None:
     )
 
 
+def _llm_step_io(row: dict[str, Any], direction: Literal["input", "output"]) -> Any:
+    """Read LLM step I/O, falling back to Langfuse observation I/O on demand."""
+    direct = _attr(row, f"gen_ai.{direction}.messages")
+    if direct not in (None, ""):
+        return direct
+    langfuse_raw = _attr(row, f"langfuse.observation.{direction}")
+    if langfuse_raw not in (None, ""):
+        from agentlens.service.datasource.projection.evidence import normalize_langfuse_messages
+
+        default_role = "user" if direction == "input" else "assistant"
+        normalized = normalize_langfuse_messages(
+            langfuse_raw, default_role=default_role, preserve_sdk_envelopes=True
+        )
+        if normalized is not None:
+            if isinstance(langfuse_raw, str):
+                return json.dumps(normalized, ensure_ascii=False)
+            return normalized
+        return langfuse_raw
+    oi_raw = _attr(row, f"{direction}.value")
+    if oi_raw not in (None, ""):
+        return oi_raw
+    return direct
+
+
+def _tool_step_io(row: dict[str, Any], direction: Literal["input", "output"]) -> Any:
+    """Read TOOL step I/O, falling back to Langfuse/OpenInference fields on demand."""
+    keys = (
+        (
+            "gen_ai.tool.call.arguments",
+            "langfuse.observation.metadata.inputs",
+            "langfuse.observation.input",
+            "input.value",
+        )
+        if direction == "input"
+        else (
+            "gen_ai.tool.call.result",
+            "langfuse.observation.output",
+            "output.value",
+        )
+    )
+    for key in keys:
+        value = _attr(row, key)
+        if value not in (None, ""):
+            return value
+    return _attr(row, keys[0])
+
+
 def _extract_primary_chat_content(
     rows: list[dict[str, Any]], turn_span_id: str
 ) -> tuple[str, str, datetime | None, str | None, str | None]:
@@ -357,8 +404,8 @@ def _extract_primary_chat_content(
         if str(row.get("span_id") or "") != turn_span_id and _is_chat_span(row):
             continue
         if _is_llm_span(row) or _is_chat_span(row):
-            inp = _parse_role_messages(_attr(row, "gen_ai.input.messages"), "user")
-            out = _parse_role_messages(_attr(row, "gen_ai.output.messages"), "assistant")
+            inp = _parse_role_messages(_llm_step_io(row, "input"), "user")
+            out = _parse_role_messages(_llm_step_io(row, "output"), "assistant")
             span_id = str(row.get("span_id") or "") or None
             if inp and message_query is None:
                 message_query = (inp, span_id)
@@ -413,16 +460,8 @@ def _build_steps(rows: list[dict[str, Any]]) -> list[TraceStep]:
                 type="LLM" if is_llm else "TOOL",
                 status="OK" if row.get("status_code") != 2 else "ERROR",
                 latency_ms=_span_latency_ms(row),
-                input=(
-                    _attr(row, "gen_ai.input.messages")
-                    if is_llm
-                    else _attr(row, "gen_ai.tool.call.arguments")
-                ),
-                output=(
-                    _attr(row, "gen_ai.output.messages")
-                    if is_llm
-                    else _attr(row, "gen_ai.tool.call.result")
-                ),
+                input=(_llm_step_io(row, "input") if is_llm else _tool_step_io(row, "input")),
+                output=(_llm_step_io(row, "output") if is_llm else _tool_step_io(row, "output")),
                 index=i,
                 model=_llm_model(row) if is_llm else None,
                 usage=build_usage_details(row) if is_llm else None,

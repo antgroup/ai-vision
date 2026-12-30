@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import ts from "typescript"
+import * as operationLogTime from "../src/pages/settings/operationLogTime.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -106,6 +107,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/features/telemetry-import/TelemetryImportShortcut": {
       ExternalLangfuseNotice: "ExternalLangfuseNotice",
     },
+    "./operationLogTime": operationLogTime,
     "radix-ui": require("radix-ui"),
     ...boundaries,
   }
@@ -128,6 +130,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceContentIndexData":
       "components/traces-otel/traceContentIndexData.ts",
     "@/labs/mcp/mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
+    "../../labs/mcp/mcpSpanInfo.ts": "labs/mcp/mcpSpanInfo.ts",
     "@/components/traces/shared/TraceDisplaySwitch":
       "components/traces/shared/TraceDisplaySwitch.tsx",
     "@/agents/traces/useTraceListRefresh":
@@ -384,6 +387,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/traces/traceListThresholds":
       "agents/traces/traceListThresholds.ts",
     "@/agents/traces/tracePreparation": "agents/traces/tracePreparation.ts",
+    "@/agents/traces/traceRetryAfter": "agents/traces/traceRetryAfter.ts",
+    "@/lib/queryCapacityError": "lib/queryCapacityError.ts",
     "./traceListThresholds": "agents/traces/traceListThresholds.ts",
     "./traceToolbarStyles": "agents/traces/traceToolbarStyles.ts",
     "@/components/traces/shared/traceMediaOutput":

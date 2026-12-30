@@ -22,11 +22,15 @@ import { useAgent } from "@/contexts/AgentContext"
 import { throwOnApiError } from "@/lib/api"
 import { telemetryImportApi } from "./api"
 import { ImportIssues, ImportRequestError } from "./feedback"
+import { isValidImportRate } from "./readiness"
 import {
   DAY_MS,
   HOUR_MS,
+  dateTimeInputStep,
   localDateTime,
   presetWindowRange,
+  retainDateTimeInputStep,
+  type DateTimeInputStep,
 } from "./windowRange"
 
 import type { TestedSource } from "./LangfuseConnectStep"
@@ -108,6 +112,9 @@ export function ImportTargetStep({
   readiness,
   source,
   rate,
+  replaceJobUuid,
+  onDraftCreated,
+  onDraftChecked,
   onCreated,
   onBack,
 }: {
@@ -115,6 +122,9 @@ export function ImportTargetStep({
   readiness: ImportReadiness
   source: TestedSource | null
   rate: string
+  replaceJobUuid?: string
+  onDraftCreated?: (draft: ImportJobDetail, replacedJobUuid?: string) => void
+  onDraftChecked?: (jobUuid: string) => void
   onBack: () => void
   onCreated: (job: ImportJobDetail, checkError: unknown) => void
 }) {
@@ -123,7 +133,9 @@ export function ImportTargetStep({
   const [preset, setPreset] = useState<number>()
   const [agentId, setAgentId] = useState("")
   const [from, setFrom] = useState("")
+  const [fromStep, setFromStep] = useState<DateTimeInputStep>()
   const [to, setTo] = useState("")
+  const [toStep, setToStep] = useState<DateTimeInputStep>()
   const [validation, setValidation] = useState<string[]>([])
   const [lookupState, setLookupState] = useState<
     "loading" | "none" | "error" | "found"
@@ -159,8 +171,10 @@ export function ImportTargetStep({
       if (timestamp === null) {
         setLookupState("none")
       } else {
+        const cutover = localDateTime(timestamp)
         setPreset(undefined)
-        setTo(localDateTime(timestamp))
+        setTo(cutover)
+        setToStep(dateTimeInputStep(cutover))
         setLookupState("found")
         setValidation([])
       }
@@ -180,14 +194,14 @@ export function ImportTargetStep({
     if (end > Date.now() - HOUR_MS) errors.push("window_end_too_recent")
     if (end - start > readiness.job_limits.max_window_days * DAY_MS)
       errors.push("window_limit_exceeded")
-    if (!Number.isFinite(rateLimit) || rateLimit < 0.1)
-      errors.push("invalid_rate_limit")
+    if (!isValidImportRate(rate)) errors.push("invalid_rate_limit")
     setValidation(errors)
     if (errors.length) return
     const controller = new AbortController()
     createRequest.current = controller
     setCreating(true)
     setCreateError(undefined)
+    const replacedJobUuid = replaceJobUuid
     try {
       const draft = await telemetryImportApi.createJob(spaceId, {
         ...source.payload,
@@ -196,13 +210,20 @@ export function ImportTargetStep({
         window_from: new Date(start).toISOString(),
         window_to: new Date(end).toISOString(),
         rate_limit_rps: rateLimit,
+        ...(replacedJobUuid ? { replace_job_uuid: replacedJobUuid } : {}),
       })
+      onDraftCreated?.(draft, replacedJobUuid)
       if (controller.signal.aborted) return
       let job = draft
       let checkError: unknown
       try {
         job = await telemetryImportApi.checkJob(spaceId, draft.uuid)
+        if (controller.signal.aborted) {
+          onDraftChecked?.(draft.uuid)
+          return
+        }
       } catch (error) {
+        if (controller.signal.aborted) return
         checkError = error
       }
       if (!controller.signal.aborted) onCreated(job, checkError)
@@ -227,7 +248,9 @@ export function ImportTargetStep({
     )
     setPreset(days)
     setFrom(range.from)
+    setFromStep(dateTimeInputStep(range.from))
     setTo(range.to)
+    setToStep(dateTimeInputStep(range.to))
     setValidation([])
   }
   return (
@@ -262,7 +285,10 @@ export function ImportTargetStep({
                 lookup.current?.abort()
                 setLookupState(undefined)
                 setAgentId(id)
-                if (lookupState === "found") setTo("")
+                if (lookupState === "found") {
+                  setTo("")
+                  setToStep(undefined)
+                }
                 setValidation([])
               }}
             >
@@ -341,12 +367,16 @@ export function ImportTargetStep({
             <Input
               id="import-from"
               type="datetime-local"
-              step="0.001"
+              step={fromStep}
               value={from}
               disabled={creating}
               onChange={(e) => {
+                const value = e.target.value
                 setPreset(undefined)
-                setFrom(e.target.value)
+                setFrom(value)
+                setFromStep((current) =>
+                  retainDateTimeInputStep(current, value)
+                )
                 setValidation([])
               }}
             />
@@ -361,14 +391,16 @@ export function ImportTargetStep({
             <Input
               id="import-to"
               type="datetime-local"
-              step="0.001"
+              step={toStep}
               value={to}
               disabled={creating}
               onChange={(e) => {
+                const value = e.target.value
                 lookup.current?.abort()
                 setLookupState(undefined)
                 setPreset(undefined)
-                setTo(e.target.value)
+                setTo(value)
+                setToStep((current) => retainDateTimeInputStep(current, value))
                 setValidation([])
               }}
             />

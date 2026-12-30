@@ -6,6 +6,19 @@ from apps.core.models import Agent, ObservationSubjectBinding, SpaceMember, User
 from apps.core.services.key_cache import key_cache
 
 
+def wrapped_mysql_timeout():
+    """Translate a driver socket timeout through Django without opening a socket."""
+    from django.db import Error
+    from mysql.connector.django.base import DatabaseWrapper
+    from mysql.connector.errors import ReadTimeoutError
+
+    try:
+        with DatabaseWrapper({}).wrap_database_errors:
+            raise ReadTimeoutError(errno=3024)
+    except Error as exc:
+        return exc
+
+
 def create_local_user(identifier, **kwargs):
     """Create a valid local-account user for tests migrated from work IDs."""
 

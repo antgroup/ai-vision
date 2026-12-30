@@ -352,3 +352,187 @@ class TestRealSigNozTimeFormat:
         projections = project_coding_raw(rows, "t-1")
         assert len(projections) == 1
         assert len(projections[0].tool_actions) == 1
+
+
+class TestLangfuseOnDemandFallback:
+    """Verify Coding adapter reads Langfuse I/O when gen_ai messages are absent."""
+
+    def test_llm_steps_and_chat_content_fall_back_to_langfuse_messages(self):
+        from agentlens.service.datasource.projection.projectors.coding.adapter import (
+            _extract_primary_chat_content,
+        )
+
+        llm_row = {
+            "span_id": "llm-1",
+            "parent_span_id": "turn-1",
+            "trace_id": "t-lf",
+            "name": "Chat",
+            "kind": "SPAN_KIND_INTERNAL",
+            "start_time_unix_nano": "1716811202000000000",
+            "end_time_unix_nano": "1716811203000000000",
+            "status_code": 1,
+            "attributes.gen_ai.span.kind": "LLM",
+            "attributes.langfuse.observation.type": "generation",
+            "attributes.langfuse.observation.input": json.dumps(
+                [
+                    {"role": "system", "content": "Be concise."},
+                    {"role": "user", "content": "Explain Langfuse I/O"},
+                ]
+            ),
+            "attributes.langfuse.observation.output": json.dumps(
+                [{"role": "assistant", "content": "Read on demand."}]
+            ),
+        }
+        turn_row = {
+            "span_id": "turn-1",
+            "parent_span_id": "",
+            "trace_id": "t-lf",
+            "name": "Turn 1",
+            "kind": "SPAN_KIND_SERVER",
+            "start_time_unix_nano": "1716811200000000000",
+            "end_time_unix_nano": "1716811204000000000",
+            "status_code": 1,
+            "attributes.gen_ai.span.kind": "CHAT",
+        }
+
+        query_text, output_text, _, q_span, o_span = _extract_primary_chat_content(
+            [turn_row, llm_row], "turn-1"
+        )
+        assert query_text == "Explain Langfuse I/O"
+        assert output_text == "Read on demand."
+        assert q_span == "llm-1"
+        assert o_span == "llm-1"
+
+        projection = project_coding_raw([turn_row, llm_row], "t-lf")[0]
+        assert projection.user_query == "Explain Langfuse I/O"
+        assert projection.agent_output == "Read on demand."
+        assert len(projection.steps) == 1
+        assert json.loads(projection.steps[0].input) == [
+            {"role": "system", "content": "Be concise."},
+            {"role": "user", "content": "Explain Langfuse I/O"},
+        ]
+        assert json.loads(projection.steps[0].output) == [
+            {"role": "assistant", "content": "Read on demand."}
+        ]
+
+    def test_llm_step_normalizes_plain_string_and_messages_container_on_demand(self):
+        from agentlens.service.datasource.projection.projectors.coding.adapter import (
+            _extract_primary_chat_content,
+        )
+
+        string_llm = {
+            "span_id": "llm-str",
+            "parent_span_id": "",
+            "trace_id": "t-lf-2",
+            "name": "ChatString",
+            "kind": "SPAN_KIND_INTERNAL",
+            "start_time_unix_nano": "1716811202000000000",
+            "end_time_unix_nano": "1716811203000000000",
+            "status_code": 1,
+            "attributes.gen_ai.span.kind": "LLM",
+            "attributes.langfuse.observation.input": json.dumps("What is Langfuse?"),
+            "attributes.langfuse.observation.output": "Langfuse is an observability tool.",
+        }
+        container_llm = {
+            "span_id": "llm-dict",
+            "parent_span_id": "",
+            "trace_id": "t-lf-2",
+            "name": "ChatDict",
+            "kind": "SPAN_KIND_INTERNAL",
+            "start_time_unix_nano": "1716811204000000000",
+            "end_time_unix_nano": "1716811205000000000",
+            "status_code": 1,
+            "attributes.gen_ai.span.kind": "LLM",
+            "attributes.langfuse.observation.input": json.dumps(
+                {"messages": [{"role": "user", "content": "Container question"}]}
+            ),
+            "attributes.langfuse.observation.output": json.dumps(
+                {"messages": [{"role": "assistant", "content": "Container answer"}]}
+            ),
+        }
+
+        q, a, _, _, _ = _extract_primary_chat_content([string_llm], "llm-str")
+        assert q == "What is Langfuse?"
+        assert a == "Langfuse is an observability tool."
+
+        projection = project_coding_raw([string_llm, container_llm], "t-lf-2")[0]
+        assert json.loads(projection.steps[0].input) == [
+            {"role": "user", "content": "What is Langfuse?"}
+        ]
+        assert json.loads(projection.steps[0].output) == [
+            {"role": "assistant", "content": "Langfuse is an observability tool."}
+        ]
+        assert json.loads(projection.steps[1].input) == [
+            {"role": "user", "content": "Container question"}
+        ]
+        assert json.loads(projection.steps[1].output) == [
+            {"role": "assistant", "content": "Container answer"}
+        ]
+
+    def test_explicit_genai_messages_still_take_precedence_in_steps(self):
+        llm_row = {
+            "span_id": "llm-both",
+            "parent_span_id": "",
+            "trace_id": "t-both",
+            "name": "Chat",
+            "kind": "SPAN_KIND_INTERNAL",
+            "start_time_unix_nano": "1716811202000000000",
+            "end_time_unix_nano": "1716811203000000000",
+            "status_code": 1,
+            "attributes.gen_ai.span.kind": "LLM",
+            "attributes.gen_ai.input.messages": json.dumps(
+                [{"role": "user", "content": "explicit"}]
+            ),
+            "attributes.gen_ai.output.messages": json.dumps(
+                [{"role": "assistant", "content": "explicit out"}]
+            ),
+            "attributes.langfuse.observation.input": json.dumps(
+                [{"role": "user", "content": "fallback"}]
+            ),
+            "attributes.langfuse.observation.output": json.dumps(
+                [{"role": "assistant", "content": "fallback out"}]
+            ),
+        }
+        projection = project_coding_raw([llm_row], "t-both")[0]
+        assert json.loads(projection.steps[0].input) == [{"role": "user", "content": "explicit"}]
+        assert json.loads(projection.steps[0].output) == [
+            {"role": "assistant", "content": "explicit out"}
+        ]
+
+    def test_langchain_envelope_in_langfuse_io_preserved_for_primary_chat(self):
+        from agentlens.service.datasource.projection.projectors.coding.adapter import (
+            _extract_primary_chat_content,
+        )
+
+        llm_row = {
+            "span_id": "llm-lc",
+            "parent_span_id": "",
+            "trace_id": "t-lc",
+            "name": "ChatOpenAI",
+            "kind": "SPAN_KIND_INTERNAL",
+            "start_time_unix_nano": "1716811202000000000",
+            "end_time_unix_nano": "1716811203000000000",
+            "status_code": 1,
+            "attributes.gen_ai.span.kind": "LLM",
+            "attributes.langfuse.observation.input": json.dumps(
+                [{"type": "human", "data": {"content": "LangChain question"}}]
+            ),
+            "attributes.langfuse.observation.output": json.dumps(
+                [{"type": "ai", "data": {"content": "LangChain answer"}}]
+            ),
+        }
+        q, a, _, _, _ = _extract_primary_chat_content([llm_row], "llm-lc")
+        assert q == "LangChain question"
+        assert a == "LangChain answer"
+
+    def test_tool_step_falls_back_to_langfuse_io_when_tool_call_fields_absent(self):
+        tool_row = _tool_row("tool-lf", "turn-1", "search", call_id="c-lf")
+        tool_row["attributes.langfuse.observation.input"] = json.dumps({"query": "langfuse"})
+        tool_row["attributes.langfuse.observation.output"] = json.dumps({"hits": 3})
+        rows = [_chat_row("turn-1", None, "q", "a"), tool_row]
+
+        projection = project_coding_raw(rows, "trace-1")[0]
+        assert len(projection.steps) == 1
+        assert projection.steps[0].type == "TOOL"
+        assert json.loads(projection.steps[0].input) == {"query": "langfuse"}
+        assert json.loads(projection.steps[0].output) == {"hits": 3}

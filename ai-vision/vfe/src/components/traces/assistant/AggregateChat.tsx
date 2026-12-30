@@ -30,6 +30,7 @@ type Props = AggregateControls & {
   total: number
   receipt?: TraceReceipt
   prompts?: string[]
+  guideAttributes?: Record<string, string>
   answer: (question: string, previous?: AggregateReply) => AggregateReply
   children: (select: (topic: string) => void) => ReactNode
 }
@@ -47,6 +48,7 @@ export function AggregateChat({
   total,
   receipt,
   prompts,
+  guideAttributes,
   answer,
   route,
   children,
@@ -104,7 +106,11 @@ export function AggregateChat({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="aggregate-chat">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      data-testid="aggregate-chat"
+      {...guideAttributes}
+    >
       <div
         ref={viewport}
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"

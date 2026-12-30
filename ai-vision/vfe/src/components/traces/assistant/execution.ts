@@ -2,6 +2,9 @@ import { api, throwOnApiError } from "@/lib/api"
 import type { TraceSource } from "@/agents/traces/sourceSelection"
 import type { Scope, Topic } from "./analysis"
 import type { RunState } from "./runs"
+import type { UsageDisplayResult } from "./tokenSummary"
+
+export type DisplayResult = RunState | UsageDisplayResult
 
 type Operation =
   | "ava.analyze"
@@ -27,6 +30,7 @@ type Start = {
 export type TraceReceipt = {
   traceId: string
   recorded: Promise<boolean>
+  confirmDisplay?: () => void
 }
 
 // Keep correlation independent from application traces, user IDs and URLs.
@@ -85,7 +89,12 @@ function startTrace(
     offset = end
   }
 
-  function finish(state: RunState, citations = 0): TraceReceipt {
+  function finish(
+    state: RunState,
+    citations = 0,
+    displayResult?: DisplayResult,
+    options?: { defer?: boolean }
+  ): TraceReceipt {
     if (receipt) return receipt
     signal.removeEventListener("abort", stop)
     endStep(state === "failed" || state === "stopped" ? state : "ok")
@@ -100,6 +109,7 @@ function startTrace(
       mode,
       topic,
       state,
+      display_result: displayResult ?? state,
       total_rows: totalRows,
       sample_rows: sample,
       citation_count: citations,
@@ -108,15 +118,30 @@ function startTrace(
       steps,
     }
     // A stop cancels inference in the browser, not the observation of it.
-    const recorded = api
-      .post<{ code: number; data: { trace_id: string } }>(
-        `/spaces/${encodeURIComponent(spaceId)}/trace-assistant/project/traces`,
-        body,
-        { keepalive: true, skipAuthRedirect: true, skipAuthRefresh: true }
-      )
-      .then((result) => throwOnApiError(result).data.trace_id === traceId)
-      .catch(() => false)
-    receipt = { traceId, recorded }
+    const post = () =>
+      api
+        .post<{ code: number; data: { trace_id: string } }>(
+          `/spaces/${encodeURIComponent(spaceId)}/trace-assistant/project/traces`,
+          body,
+          { keepalive: true, skipAuthRedirect: true, skipAuthRefresh: true }
+        )
+        .then((result) => throwOnApiError(result).data.trace_id === traceId)
+        .catch(() => false)
+    if (!options?.defer) {
+      receipt = { traceId, recorded: post() }
+      return receipt
+    }
+    let sent = false
+    let resolveRecorded!: (ok: boolean) => void
+    const recorded = new Promise<boolean>((resolve) => {
+      resolveRecorded = resolve
+    })
+    const confirmDisplay = () => {
+      if (sent) return
+      sent = true
+      void post().then(resolveRecorded)
+    }
+    receipt = { traceId, recorded, confirmDisplay }
     return receipt
   }
 

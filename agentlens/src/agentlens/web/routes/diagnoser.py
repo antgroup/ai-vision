@@ -1651,8 +1651,10 @@ def rule_input_preview(
         try:
             if service is None:
                 return RuleInputPreviewResponse(valid=True, mode="local")
+            from agentlens.diagnoser.executors.rule.custom.executor import rule_trace_input
+
             return RuleInputPreviewResponse(
-                **service.preview(payload.spec["code"], trace.to_python_value(), context)
+                **service.preview(payload.spec["code"], rule_trace_input(trace), context)
             )
         finally:
             executor.close()

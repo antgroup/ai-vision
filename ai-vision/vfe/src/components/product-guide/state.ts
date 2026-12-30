@@ -17,6 +17,20 @@ export const dashboardSteps = [
   "operations",
 ] as const
 
+export const assistantSteps = [
+  "assistantTotals",
+  "assistantDrivers",
+  "assistantGrowth",
+  "assistantSavings",
+  "assistantDone",
+] as const
+
+export const subagentSteps = [
+  "subagentBranch",
+  "subagentApproval",
+  "subagentPreviews",
+] as const
+
 export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
@@ -36,6 +50,11 @@ export const guideSteps = [
   "compare",
   "compareCalls",
   "compareEvidence",
+  "qualityBoard",
+  ...assistantSteps,
+  ...subagentSteps,
+  "skillShortfall",
+  "unknownUsage",
 ] as const
 export type GuideStep = (typeof guideSteps)[number]
 export interface GuideProgress {
@@ -47,6 +66,14 @@ export interface GuideProgress {
     comparisonTraceId?: string
     mcpConfigSeen?: boolean
     evidenceSpanId?: string
+    subagentTraceId?: string
+    subagentSpanId?: string
+    skillTraceId?: string
+    skillSpanId?: string
+    unknownUsageTraceId?: string
+    unknownUsageSpanId?: string
+    costScene?: string
+    qualityUrl?: string
   }
 }
 
@@ -76,7 +103,25 @@ export function readGuideProgress(key: string): GuideProgress | null {
           (!/^[0-9a-f]{32}$/.test(value.demo.comparisonTraceId) ||
             value.demo.comparisonTraceId === value.demo.traceId)) ||
         (value.demo.evidenceSpanId !== undefined &&
-          !/^[0-9a-f]{16}$/.test(value.demo.evidenceSpanId)))
+          !/^[0-9a-f]{16}$/.test(value.demo.evidenceSpanId)) ||
+        (value.demo.subagentTraceId !== undefined &&
+          !/^[0-9a-f]{32}$/.test(value.demo.subagentTraceId)) ||
+        (value.demo.subagentSpanId !== undefined &&
+          !/^[0-9a-f]{16}$/.test(value.demo.subagentSpanId)) ||
+        (value.demo.skillTraceId !== undefined &&
+          !/^[0-9a-f]{32}$/.test(value.demo.skillTraceId)) ||
+        (value.demo.skillSpanId !== undefined &&
+          !/^[0-9a-f]{16}$/.test(value.demo.skillSpanId)) ||
+        (value.demo.unknownUsageTraceId !== undefined &&
+          !/^[0-9a-f]{32}$/.test(value.demo.unknownUsageTraceId)) ||
+        (value.demo.unknownUsageSpanId !== undefined &&
+          !/^[0-9a-f]{16}$/.test(value.demo.unknownUsageSpanId)) ||
+        (value.demo.costScene !== undefined &&
+          (typeof value.demo.costScene !== "string" ||
+            !value.demo.costScene.trim())) ||
+        (value.demo.qualityUrl !== undefined &&
+          (typeof value.demo.qualityUrl !== "string" ||
+            !value.demo.qualityUrl.startsWith("/badcase?"))))
     )
       return null
     return value
@@ -107,6 +152,17 @@ export function dismissActiveGuideProgress(user: string) {
   } catch {
     // The current guide can still be dismissed in memory.
   }
+}
+
+/** Remove demo-owned scene and assistant query flags while preserving user filters. */
+export function stripDemoTraceQueryParams(params: URLSearchParams) {
+  const demoCostScene = params.get("demo_cost_scene")
+  if (demoCostScene && params.get("scene") === demoCostScene) {
+    params.delete("scene")
+  }
+  params.delete("demo_cost_scene")
+  params.delete("demo_assistant")
+  params.delete("demo_scene")
 }
 
 /** Preserve the selected identity and time window, never another page's detail IDs. */

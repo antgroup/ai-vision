@@ -654,6 +654,12 @@ function TraceContent() {
     </div>
   ) : null
 
+  const demoCost = isOnboardingDemoAgent(currentAgent)
+  const initialAssistantView =
+    demoCost && searchParams.get("demo_assistant") === "cost"
+      ? ("cost" as const)
+      : undefined
+
   return (
     <RunScope
       agentUuid={currentAgent?.uuid}
@@ -669,7 +675,8 @@ function TraceContent() {
               onAssistantRange={setCustomTime}
               onTraceTimeRangeChange={onTraceTimeRangeChange}
               sourceSystem="signoz"
-              demoCost={isOnboardingDemoAgent(currentAgent)}
+              demoCost={demoCost}
+              initialAssistantView={initialAssistantView}
               sourceToggle={sourceToggle}
             />
           ) : (

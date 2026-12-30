@@ -873,3 +873,65 @@ def test_application_field_and_marker_absence_allows_real_sdk_fallback(runtime, 
         }
     )
     assert executor.applicability_skip_reason(trace) is None
+
+
+@pytest.mark.parametrize("runtime", ["langchain", "deepagents", "langfuse-sdk"])
+def test_framework_steps_and_evidence_read_langfuse_io_without_genai_messages(runtime):
+    spans = [
+        row("root", "AGENT", **{"langfuse.observation.type": "agent"}),
+        row(
+            "tool",
+            "TOOL",
+            **{
+                "langfuse.observation.type": "tool",
+                "gen_ai.tool.call.id": "call-lf",
+                "gen_ai.tool.name": "lookup",
+                "langfuse.observation.input": {"key": "policy"},
+                "langfuse.observation.output": "30-day return window",
+            },
+        ),
+        row(
+            "model",
+            "LLM",
+            **{
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.input": [
+                    {"role": "user", "content": "What is the refund policy?"},
+                    {"role": "tool", "tool_call_id": "call-lf", "content": "30-day return window"},
+                ],
+                "langfuse.observation.output": [
+                    {"role": "assistant", "content": "You have a 30-day return window."}
+                ],
+            },
+        ),
+    ]
+    spans[0]["start_time_unix_nano"] = 1_000_000_000
+    spans[0]["end_time_unix_nano"] = 3_000_000_000
+    spans[1]["start_time_unix_nano"] = 1_200_000_000
+    spans[1]["end_time_unix_nano"] = 1_800_000_000
+    spans[2]["start_time_unix_nano"] = 2_000_000_000
+    spans[2]["end_time_unix_nano"] = 2_500_000_000
+    projection = project_trace(
+        Trace(trace_id="t-lf-fw", runtime_type=runtime, spans=spans)
+    ).require_projection()
+
+    assert projection.user_query == "What is the refund policy?"
+    assert projection.agent_output == "You have a 30-day return window."
+    assert projection.current_request.sources[0].field_path == (
+        "attributes.langfuse.observation.input[0].content"
+    )
+    assert projection.final_output.sources[0].field_path == (
+        "attributes.langfuse.observation.output[0].content"
+    )
+    assert projection.provided_context[0].content == "30-day return window"
+    assert projection.provided_context[0].producer_source.span_id == "tool"
+    assert [step.type for step in projection.steps] == ["TOOL", "LLM"]
+    assert json.loads(projection.steps[0].input) == {"key": "policy"}
+    assert projection.steps[0].output == "30-day return window"
+    assert json.loads(projection.steps[1].input) == [
+        {"role": "user", "content": "What is the refund policy?"},
+        {"role": "tool", "tool_call_id": "call-lf", "content": "30-day return window"},
+    ]
+    assert json.loads(projection.steps[1].output) == [
+        {"role": "assistant", "content": "You have a 30-day return window."}
+    ]

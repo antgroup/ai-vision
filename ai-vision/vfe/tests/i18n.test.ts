@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { runInNewContext } from "node:vm"
 import { createInstance } from "i18next"
 import ts from "typescript"
-import { nativeUiHarness } from "./nativeUiHarness.ts"
+import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
 import { resolveAgentDisplayName } from "../src/agents/lib/agent-display.ts"
 import { isUserSharedSpace } from "../src/components/diagnose/resourceScopes.ts"
 import type * as Adapters from "../src/components/diagnose/diagnoseAdapters.ts"
@@ -177,6 +177,75 @@ function runtime(
   }
   return { api, i18n, values, document, load }
 }
+
+function operationRows(
+  items: unknown[],
+  i18n: ReturnType<typeof runtime>["i18n"]
+) {
+  const { default: OperationLogs } = nativeUiHarness({
+    "react-i18next": { useTranslation: () => ({ t: i18n.t.bind(i18n) }) },
+    "@/contexts/SpaceContext": { useSpace: () => ({}) },
+    "@/lib/timeFilter": { getPresetTimeWindow: () => ({}) },
+    "./OperationLogsTimeFilter": { OperationLogsTimeFilter: "TimeFilter" },
+    "@tanstack/react-query": {
+      useQuery: () => ({ data: { code: 0, data: { items } } }),
+    },
+  }).load<typeof import("../src/pages/settings/OperationLogs.tsx")>(
+    "pages/settings/OperationLogs.tsx"
+  )
+  return uiElements(OperationLogs(), "TableRow").slice(1)
+}
+
+test("invitation joins show the inviter, literal member name and granted role", () => {
+  const items = [
+    {
+      id: 1,
+      action: "member_join",
+      category: "member_change",
+      target_display: "读取 Key",
+      operator_name: "Alex",
+      detail: "Developer",
+    },
+  ]
+  for (const [locale, expected] of [
+    ["en-US", "Joined as Developer by invitation from Alex"],
+    ["zh-CN", "受 Alex 邀请加入空间，初始角色：开发者"],
+    ["ja-JP", "Alex の招待で開発者としてスペースに参加"],
+  ]) {
+    const [row] = operationRows(items, runtime(locale).i18n)
+    assert.deepEqual(uiElements(row, "TableCell").slice(-2).map(uiText), [
+      "读取 Key",
+      expected,
+    ])
+  }
+})
+
+test("space rename logs show literal names and retain generic updates in every locale", () => {
+  const items = ["Alpha -> Beta", "", ""].map((detail, id) => ({
+    id,
+    action: "update_space",
+    category: "space_info_change",
+    target_display: id === 2 ? "" : "读取 Key",
+    detail,
+  }))
+  for (const [locale, expected] of [
+    ["en-US", "Renamed space from “Alpha -> Beta” to “读取 Key”"],
+    ["zh-CN", "将空间名称从“Alpha -> Beta”改为“读取 Key”"],
+    ["ja-JP", "スペース名を「Alpha -> Beta」から「读取 Key」に変更"],
+  ]) {
+    const { i18n } = runtime(locale)
+    const rows = operationRows(items, i18n)
+    const generic = i18n.t("spaceSettings.operationLogs.details.updateSpace")
+    assert.deepEqual(
+      rows.map((row) => uiElements(row, "TableCell").slice(-2).map(uiText)),
+      [
+        ["读取 Key", expected],
+        ["读取 Key", generic],
+        ["-", generic],
+      ]
+    )
+  }
+})
 
 test("explicit supported preferences override browser languages", () => {
   for (const locale of ["zh-CN", "en-US", "ja-JP"] as const)

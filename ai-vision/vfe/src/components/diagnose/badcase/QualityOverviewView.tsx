@@ -604,7 +604,11 @@ export function QualityOverviewView({
 
   if (!!agentUuid && jobsQuery.isError) {
     return (
-      <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
+      <div
+        data-product-guide="quality-overview"
+        data-guide-state="error"
+        className="flex items-center justify-center py-16 text-sm text-muted-foreground"
+      >
         {t("diagnose.overview.loadError")}
       </div>
     )
@@ -613,7 +617,11 @@ export function QualityOverviewView({
   if (!selectedJob) {
     if (jobsQuery.isLoading) {
       return (
-        <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
+        <div
+          data-product-guide="quality-overview"
+          data-guide-state="loading"
+          className="flex items-center justify-center py-16 text-sm text-muted-foreground"
+        >
           <Loader2 className="mr-2 size-4 animate-spin" />
           {t("common.loading")}
         </div>
@@ -622,7 +630,11 @@ export function QualityOverviewView({
 
     if ((jobsQuery.data?.items.length ?? 0) > 0) {
       return (
-        <div className="flex flex-col items-center justify-center py-16 text-sm text-muted-foreground">
+        <div
+          data-product-guide="quality-overview"
+          data-guide-state="loading"
+          className="flex flex-col items-center justify-center py-16 text-sm text-muted-foreground"
+        >
           {t("diagnose.overview.selectJobFirst")}
         </div>
       )
@@ -631,6 +643,8 @@ export function QualityOverviewView({
     return (
       <div
         className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-[var(--color-bg-subtle)] py-20"
+        data-product-guide="quality-overview"
+        data-guide-state="empty"
         data-quality-guide="empty"
       >
         <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-muted/60">
@@ -673,6 +687,9 @@ export function QualityOverviewView({
     return (
       <div
         role="status"
+        data-product-guide="quality-overview"
+        data-guide-state="error"
+        data-guide-job={selectedJob.uuid}
         className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
       >
         <Info className="size-4 shrink-0" aria-hidden="true" />
@@ -683,7 +700,12 @@ export function QualityOverviewView({
 
   if ((query.isFetching || query.isLoading) && !effectiveTaskUuid) {
     return (
-      <div className="flex flex-col gap-3">
+      <div
+        data-product-guide="quality-overview"
+        data-guide-state="loading"
+        data-guide-job={selectedJob.uuid}
+        className="flex flex-col gap-3"
+      >
         <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,5fr)]">
           <Skeleton className="h-[252px] rounded-xl" />
           <div className="grid grid-cols-2 gap-3">
@@ -700,13 +722,25 @@ export function QualityOverviewView({
 
   if (canQuerySelectedJob && query.isError && !effectiveTaskUuid) {
     return (
-      <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
+      <div
+        data-product-guide="quality-overview"
+        data-guide-state="error"
+        data-guide-job={selectedJob.uuid}
+        className="flex items-center justify-center py-16 text-sm text-muted-foreground"
+      >
         {t("diagnose.overview.loadError")}
       </div>
     )
   }
 
-  if (!seriesData && !effectiveTaskUuid) return null
+  if (!seriesData && !effectiveTaskUuid)
+    return (
+      <div
+        data-product-guide="quality-overview"
+        data-guide-state="loading"
+        data-guide-job={selectedJob.uuid}
+      />
+    )
   let originalTraceLinks = null
   if (canQuerySelectedJob && currentAgent && !pointRevoked) {
     if (
@@ -772,6 +806,21 @@ export function QualityOverviewView({
         ? () => void query.refetch()
         : undefined,
   }
+  const batchFailed =
+    pointRevoked ||
+    denied ||
+    pointQuery.isError ||
+    taskMetadataUnavailable ||
+    pointReadExhausted ||
+    pointSourceDeleted ||
+    task?.status === "failed" ||
+    task?.status === "canceled" ||
+    (!effectiveTaskUuid && seriesHasDeletedSource)
+  const qualityOverviewState = resolvedTask
+    ? "ready"
+    : batchFailed
+      ? "error"
+      : "loading"
   let batchStatus = null
   if (!resolvedTask) {
     batchStatus =
@@ -805,6 +854,7 @@ export function QualityOverviewView({
             <Button
               variant="outline"
               size="sm"
+              data-product-guide="quality-retry"
               onClick={() =>
                 taskMetadataUnavailable
                   ? void taskQuery.refetch()
@@ -821,7 +871,13 @@ export function QualityOverviewView({
       ) : null
     if (!definitionTask)
       return (
-        <div data-quality-guide="empty">
+        <div
+          data-product-guide="quality-overview"
+          data-guide-state={qualityOverviewState}
+          data-guide-job={selectedJob.uuid}
+          data-guide-task=""
+          data-quality-guide="empty"
+        >
           {batchStatus}
           {originalTraceLinks}
           <EmptyQualityOverviewRow
@@ -858,7 +914,13 @@ export function QualityOverviewView({
       : score
 
   return (
-    <div className="space-y-3">
+    <div
+      className="space-y-3"
+      data-product-guide="quality-overview"
+      data-guide-state={qualityOverviewState}
+      data-guide-job={selectedJob.uuid}
+      data-guide-task={resolvedTask?.task_uuid ?? ""}
+    >
       {batchStatus}
       {!effectiveTaskUuid && seriesHasDeletedSource ? (
         <p role="status" className="text-sm text-muted-foreground">

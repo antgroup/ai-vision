@@ -95,13 +95,13 @@ def handle_query_error(exc, method_label: str):
     if isinstance(exc, TraceQueryServiceError):
         if exc.code in (3039, 3040):
             return Response({'code': exc.code, 'message': exc.message,
-                             'data': {**exc.details, **({'reason': exc.reason} if exc.reason else {})} or None},
+                             'data': exc.public_data()},
                             status=503 if exc.code == 3039 else 409,
                             headers={'Retry-After': '2'} if exc.code == 3039 else None)
         if exc.code in (3036, 3037):
             retry_after = exc.public_retry_after()
             return Response(
-                {"code": exc.code, "message": exc.message, "data": exc.details or None},
+                {"code": exc.code, "message": exc.message, "data": exc.public_data()},
                 status=413 if exc.code == 3036 else 429,
                 headers={"Retry-After": retry_after} if retry_after is not None else None,
             )

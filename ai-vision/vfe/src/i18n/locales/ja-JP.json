@@ -1643,6 +1643,7 @@
       "triggerNow": "今すぐ実行",
       "builtin": "プラットフォーム組み込み",
       "defaultReadonly": "組み込みタスクは操作できません",
+      "latestExecutionLoadFailed": "最新の実行履歴を読み込めませんでした",
       "pendingStart": "開始待ち",
       "covered": "対象",
       "uncovered": "対象外",
@@ -1657,6 +1658,7 @@
         "every3Hours": "3 時間ごと",
         "every6Hours": "6 時間ごと",
         "every12Hours": "12 時間ごと",
+        "weekdays": "月曜〜金曜",
         "daily": "毎日",
         "every1Min": "1 分ごと",
         "every2Min": "2 分ごと",
@@ -2625,7 +2627,9 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "スペース名を「{{from}}」から「{{to}}」に変更",
         "removeMember": "メンバーを削除",
+        "memberJoin": "{{inviter}} の招待で{{role}}としてスペースに参加",
         "memberLeave": "スペースから退出",
         "updateSpace": "スペース情報を更新",
         "copyKey": "キーをコピー",
@@ -4847,6 +4851,63 @@
       "30": "過去 30 日間"
     },
     "allModes": "すべてのモード",
+    "allVerdicts": "すべてのモデル判定",
+    "verdict": {
+      "answered": "モデル判定：根拠あり",
+      "insufficient": "モデル判定：根拠不足",
+      "failed": "モデル判定：失敗"
+    },
+    "verdictValue": {
+      "answered": "根拠あり",
+      "insufficient": "根拠不足",
+      "failed": "失敗"
+    },
+    "verdictPending": "サーバー判定待ち",
+    "verdictNotRequested": "モデル未呼び出し",
+    "modelVerdict": "モデル判定",
+    "modelVerdictCue": "{{verdict}}",
+    "displayedResult": "表示結果",
+    "serverSummary": "サーバー要約",
+    "displayBadge": {
+      "verified_answer": "検証済みの回答",
+      "verified_withheld": "小計を保留",
+      "verified_unavailable": "使用量を取得不可",
+      "pending_corroboration": "サーバー確認待ち",
+      "unverified_conflict": "未確認"
+    },
+    "displayCue": {
+      "browser_unconfirmed": "表示未確認"
+    },
+    "displayDetail": {
+      "verified_answer": "検証済みの数値回答",
+      "verified_withheld": "検証済み・小計を保留",
+      "verified_unavailable": "検証済み・使用量を取得不可",
+      "pending_corroboration": "サーバー根拠の確認待ち",
+      "unverified_conflict": "未確認（サーバー根拠と不一致）",
+      "browser_unconfirmed": "未確認（ブラウザー報告なし）",
+      "legacy_unrecorded": "未記録（旧クライアントまたは旧トレース）",
+      "answered": "回答済み",
+      "insufficient": "根拠不足",
+      "failed": "失敗",
+      "stopped": "停止"
+    },
+    "summaryState": {
+      "available": "数値要約あり",
+      "withheld": "小計を保留",
+      "unavailable": "使用量を取得不可",
+      "none": "なし",
+      "unrecorded": "未記録"
+    },
+    "counts": {
+      "answered": "回答済み：{{count}}",
+      "insufficient": "根拠不足：{{count}}",
+      "failed": "失敗：{{count}}",
+      "stopped": "停止：{{count}}",
+      "modelInsufficient": "モデル根拠不足：{{count}}",
+      "verifiedWithNegativeVerdict": "負判定でも検証済み回答：{{count}}",
+      "withheld": "小計を保留：{{count}}",
+      "unavailable": "使用量を取得不可：{{count}}"
+    },
     "mode": {
       "local": "ローカル分析",
       "model": "モデル",
@@ -4878,6 +4939,7 @@
     "rows": "元のレコード数",
     "sample": "モデル用の抽出件数",
     "citations": "参照数",
+    "modelCitations": "モデル応答の参照数",
     "attached": "抜粋を添付",
     "yes": "あり",
     "no": "なし",
@@ -7159,7 +7221,8 @@
     "working": "処理中…",
     "testPassed": "プラグインの認証と準備状態を確認しました。この確認ではルールの実行やワークロードのクリーンアップは検証しません。",
     "testFailed": "準備状態の確認に失敗しました。サービス、トークン、プロバイダー設定を確認してください。",
-    "actionError": "操作に失敗しました。更新して再試行してください。既定の設定や診断器から参照されている接続は削除できません。",
+    "actionError": "操作に失敗しました。更新して再試行してください。",
+    "deleteError": "接続を削除できませんでした。既定の設定や診断器からの参照を確認して再試行してください。",
     "deleteTitle": "「{{name}}」を削除しますか？",
     "deleteHelp": "保存された接続を削除します。先に既定の関連付けと診断器の参照を解除してください。プラグインサービスは別途アンインストールする必要があります。",
     "spaceDefault": "スペースの既定の実行環境",
@@ -7629,7 +7692,19 @@
       "scenarios": {
         "guided": {
           "title": "一連の操作を体験",
-          "description": "ダッシュボードでトークンの推移を確認し、ルール診断とトレース比較を試します。"
+          "description": "ダッシュボード、MCP、ルール診断、トレース比較、品質ダッシュボードを一連で確認します。"
+        },
+        "assistant": {
+          "title": "ローカルトレースアシスタント",
+          "description": "API キーなしで 2 つの 24 時間ウィンドウの費用・増加率・20% 削減額を比較します。"
+        },
+        "subagent": {
+          "title": "サブ Agent・承認・プレビュー",
+          "description": "入れ子サブ Agent、SKILL.md 読込、ツール承認、2 つ目の MCP、Markdown/HTML を確認します。"
+        },
+        "unknownUsage": {
+          "title": "未報告の使用量と費用",
+          "description": "7 日間範囲で旧ゲートウェイのトレースを開き、未報告が 0 ではなく不明のままになる点を確認します。"
         },
         "session": {
           "title": "複数ターンの会話と費用",
@@ -7640,8 +7715,8 @@
           "description": "失敗した MCP 呼び出しを開き、引数、エラー、再試行を確認します。"
         },
         "skill": {
-          "title": "Skill の呼び出しと結果",
-          "description": "Skill の呼び出し引数と実行結果を確認します。"
+          "title": "Skill と容量チェック",
+          "description": "Skill は完了しますが、出力で 18 GiB の容量不足（必要 168、確保 150）が検出されます。"
         },
         "decision": {
           "title": "モデルの選択と実行",
@@ -7721,7 +7796,26 @@
       "compare": "A は初回で成功し、B は失敗後に再試行しています。上で所要時間とトークン使用量を比較し、下で MCP 呼び出しを確認します。",
       "compareCalls": "MCP を選択して、両方の実行の呼び出しをタイムラインと詳細に表示します。",
       "compareSelectCall": "B には失敗した呼び出しが 1 回多くあります。強調された行を選択し、引数と所要時間を確認してください。",
-      "compareEvidence": "B で失敗した呼び出しの引数と所要時間です。タイムラインと詳細が同じ呼び出しを示します。ヘルプからもう一度ガイドを開けます。",
+      "compareEvidence": "B で失敗した呼び出しの引数と所要時間です。次に品質ダッシュボードで保存されたルール結果を確認するか、ここで終了できます。",
+      "qualityBoard": "品質ダッシュボードでは組み込みルールの判定結果を確認できます。ここから Orion リリースレビューへ進むか、ガイドを完了できます。",
+      "qualityLoading": "選択した品質ダッシュボードのバッチ結果を読み込み中…",
+      "qualityError": "選択した品質ダッシュボードのバッチ結果を読み込めませんでした。再試行するか権限を確認してください。",
+      "assistantOpen": "トレースアシスタントを開き、2 つの 24 時間デモ期間をローカルで比較します。",
+      "assistantCostTab": "「期間の費用」タブに戻して、ローカル費用ガイドを続けます。",
+      "assistantTotals": "有効なデモバッチで 2 つの 24 時間期間（課金対象呼び出し 25 → 77、模擬総費用は減少）を分離しています。内訳は変化箇所を示しますが原因の断定ではないため、合計と分けて確認します。",
+      "assistantDrivers": "「{{driversAction}}」を選び、費用増加額が最大のモデル（gpt-4o-mini）を確認します。",
+      "assistantGrowth": "次に「{{growthAction}}」を選び、増加率順の上位モデル（gpt-4.1-mini）を確認します。",
+      "assistantSavings": "この時点で gpt-4.1-mini に対して「{{savingsAction}}」を選び削減額を見積もります（gpt-4.1 は当期呼び出しが 0 のため、削減試算は適用できません）。",
+      "assistantCurrentPeriod": "前期に切り替わっています。先に「{{currentAction}}」で当期に戻してから、モデル別の並べ替えをやり直して続けてください。",
+      "assistantDone": "モデルキーなしでローカル費用分析の一連の流れを完了しました。次に旧ゲートウェイのトレースを個別に開き、未報告の使用量が不明のまま表示される点を確認できます。",
+      "skillShortfall": "retention-audit Skill 自体の実行は完了していますが、下の出力を確認してください。容量チェックが不合格で、18 GiB 不足しています（必要 168 GiB、確保済み 150 GiB）。",
+      "demoSelectSkillSpan": "retention-audit スパンを選択して、18 GiB の容量不足出力を確認してください。",
+      "subagentBranch": "Orion リリースレビューは入れ子の policy-verifier サブ Agent に委任し、capacity-checklist/SKILL.md を読み込みます。トレースプレビューは主 Agent（Release reviewer）を基準に表示されます。",
+      "subagentApproval": "ツリーで「ツールの認可判断」（自動承認の tool_approval、信頼度 94%）を確認してください。2 つ目の MCP サーバー capacity_registry.reserve_quota と紐付いています。",
+      "subagentExpandCallList": "先に呼び出し一覧を展開して Orion のツリーを開き、Draft the release readiness report または publish_status_page を確認してください。",
+      "subagentPreviews": "Draft the release readiness report で簡潔な Markdown 引き継ぎを、publish_status_page でオフラインの静的 HTML ステータスレポートをプレビューできます。次にローカルトレースアシスタントを試せます。",
+      "unknownUsage": "この旧ゲートウェイのトレースは、課金対象の scene フィルタを外して 7 日間範囲で開いています。使用量が未報告のため、トークン数と費用は 0 ではなく不明のまま表示されます。",
+      "demoSelectUnknownSpan": "Legacy gateway completion スパンを選択して、未報告の使用量が不明のまま表示される点を確認してください。",
       "mcpSearch": "fetch などで MCP レジストリを検索します。公式レジストリから設定を生成できます。ディレクトリの結果からは元のプロジェクトの手順を確認できます。",
       "mcpRegistrySelect": "公式レジストリの検索結果からサービスを選び、「設定」をクリックします。",
       "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。"
@@ -7744,7 +7838,11 @@
       "continueToDiagnosis": "ルール診断へ進む",
       "backToCall": "呼び出しに戻る",
       "viewComparison": "2 つの実行を比較",
-      "compareCalls": "呼び出しの違いを確認"
+      "compareCalls": "呼び出しの違いを確認",
+      "viewQualityBoard": "品質ダッシュボードを開く",
+      "openReleaseReview": "Orion レビューを確認",
+      "openTraceAssistant": "トレースアシスタントを開く",
+      "openUnknownUsage": "未報告の使用量を確認"
     },
     "continue": "ガイドを続ける",
     "browse": "既存データを見る",
@@ -7752,7 +7850,12 @@
       "dashboard": "ダッシュボードを見る",
       "mcp": "MCP 呼び出しを理解",
       "diagnosis": "ルール診断",
-      "compare": "トレース比較"
+      "compare": "トレース比較",
+      "quality": "品質ダッシュボード",
+      "assistant": "ローカルトレースアシスタント",
+      "subagent": "Orion リリースレビュー",
+      "skill": "Skill 容量チェック",
+      "unknownUsage": "未報告の使用量"
     }
   },
   "telemetryImport": {
@@ -7844,7 +7947,7 @@
         "no_verified_writes": "検証済みの書き込みがないままジョブが終了しました（既存 {{unchanged}} 件、例外 {{exceptions}} 件）。"
       },
       "openNative": "ネイティブ Trace を開く",
-      "scopeUnavailable": "この Trace の対象エージェントを特定できませんでした。",
+      "scopeUnavailable": "対象エージェントは利用できません",
       "boundsUnavailable": "検証済み Trace の時間範囲を取得できず、このページからネイティブ Trace を開けません。",
       "incompleteSource": "ソースが不完全 · {{reason}}",
       "observedRange": "観測された時間範囲",
@@ -8039,8 +8142,8 @@
       "to": "終了時刻（含まない）",
       "timezone": "{{zone}} の時刻を入力し、UTC で送信します。ソース側の取り込みが落ち着くよう、終了時刻は現在より 1 時間以上前に設定してください。",
       "testFirst": "下書きを作成する前に、ソース接続をテストしてプロジェクトを選択してください。",
-      "createCheck": "下書きを作成してチェック",
-      "checking": "下書きを作成してチェックしています…"
+      "createCheck": "インポート範囲をチェック",
+      "checking": "インポート範囲をチェックしています…"
     },
     "jobs": {
       "title": "既存および実行中のインポートを表示",
@@ -8145,6 +8248,8 @@
       "telemetry_import_worker_error": "インポートワーカーが予期せず停止しました。運用担当者にこのジョブのバックエンドログを確認してもらってから再試行してください。",
       "unknownCode": "インポートのリクエストに失敗しました（{{code}}）。",
       "target_agent_unavailable": "対象エージェントはこのスペースで利用できません。利用可能な有効またはセットアップ待ちのエージェントを選択してください。",
+      "target_agent_not_found": "このスペースに対象エージェントが見つかりません。別のエージェントを選択してください。",
+      "target_agent_not_owned": "インポート先には、ご自身が所有するエージェントを選択してください。",
       "target_datasource_unavailable": "対象には有効な SigNoz トレースデータソースと agent_product_filter が必要です。",
       "space_import_already_active": "このスペースには実行中または一時停止中のインポートがあります。先にそのジョブを完了またはキャンセルしてください。",
       "multiple_backend_replicas": "このインポートワーカーはバックエンドが 1 レプリカの場合に利用できます。",
@@ -8177,6 +8282,7 @@
       "source_credentials_unavailable": "バックエンドがジョブに保存されたソース認証情報を読み込めませんでした。",
       "telemetry_import_disabled": "履歴インポートは無効です。実行するには、バックエンドで AIVISION_TELEMETRY_IMPORT_ENABLED=true を設定し、再起動してください。",
       "telemetry_import_check_required": "インポートを開始する前に、チェックを再実行してください。",
+      "telemetry_import_preflight_blocked": "事前チェックでインポートがブロックされました。設定を確認してから、もう一度お試しください。",
       "telemetry_import_changed_during_check": "チェック中にジョブが変更されました。ジョブを更新してチェックをやり直してください。",
       "telemetry_import_journal_expired": "ジョブのクローズから 30 日が経過し、トレースジャーナルの保持期間が終了しました。",
       "telemetry_import_bounds_unavailable": "検証済みトレースの時間範囲を取得できません。",
@@ -8194,5 +8300,18 @@
       "verify_mismatch_circuit_breaker": "書き込みの検証で不一致が続いたため、インポートを自動的に一時停止しました。",
       "consecutiveVerificationMismatches": "書き込みの検証で {{value}} 回連続して不一致が発生したため、インポートを自動的に一時停止しました。"
     }
+  },
+  "queryCapacity": {
+    "busy": "クエリ処理が一時的に混雑しています。しばらくしてから再試行してください。",
+    "pageEncodedLimit": "このページの応答サイズ上限を超えました。1 ページあたりの表示件数を減らすか、期間を短くしてください。",
+    "pageEncodedLimitNoPage": "このクエリの応答サイズ上限を超えました。より短い期間を選択してください。",
+    "windowSourceLimit": "この期間のデータ量がクエリウィンドウの上限を超えています。期間を短くしてください（表示件数の変更だけでは解消しない場合があります）。",
+    "windowSourceLimitNoPage": "この期間のデータ量がクエリウィンドウの上限を超えています。より短い期間を選択してください。",
+    "singleTraceLimit": "この期間内の単一トレースがペイロード上限を超えています。そのトレースが含まれる限り期間を短くしても失敗します。フィルターで除外するか、個別に確認してください。",
+    "singleTraceLimitDetail": "このトレースは単一トレースのペイロード上限を超えています。このトレースが含まれる限り、期間を短くしても失敗します。",
+    "singleSpanLimit": "この期間内の単一 Span がペイロード上限を超えています。期間を短くしてもこの Span のサイズは減らないため、メタデータを確認するか他のトレースに絞り込んでください。",
+    "genericWindow": "クエリデータが容量上限を超えています。より短い期間を選択してください。",
+    "genericDetail": "このトレースはクエリサイズの上限を超えています。",
+    "reducePageSize": "1 ページあたり {{count}} 件に減らす"
   }
 }

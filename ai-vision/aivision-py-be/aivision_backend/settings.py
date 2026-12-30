@@ -287,6 +287,26 @@ if "test" in sys.argv and env.bool("USE_SQLITE_FOR_TESTS", default=True):
         "NAME": BASE_DIR / "test.sqlite3",
     }
 
+# Scope these socket limits to Connector/Python. Long-running management
+# commands can retain driver defaults by leaving the variables unset.
+_db = DATABASES["default"]
+if _db["ENGINE"] in {"mysql.connector.django", "aivision_backend.db_backends.mysql_connector_oceanbase"}:
+    _db["CONN_MAX_AGE"] = env.int("AIVISION_DB_CONN_MAX_AGE", default=0)
+    if _db["CONN_MAX_AGE"] < 0:
+        raise ValueError("AIVISION_DB_CONN_MAX_AGE must be non-negative")
+    _db["CONN_HEALTH_CHECKS"] = _db["CONN_MAX_AGE"] > 0
+    for _option in ("connection_timeout", "read_timeout", "write_timeout"):
+        _key = f"AIVISION_DB_{_option.upper()}"
+        _seconds = env.int(_key, default=None)
+        if _seconds is not None:
+            if _seconds <= 0:
+                raise ValueError(f"{_key} must be positive")
+            _db.setdefault("OPTIONS", {})[_option] = _seconds
+
+AIVISION_PROJECTION_PUBLISH_LIMIT = env.int("AIVISION_PROJECTION_PUBLISH_LIMIT", default=500)
+if not 1 <= AIVISION_PROJECTION_PUBLISH_LIMIT <= 500:
+    raise ValueError("AIVISION_PROJECTION_PUBLISH_LIMIT must be between 1 and 500")
+
 # Cache — 进程内存缓存，用于配置类数据（AgentTypeConfig 等）
 # 实际靠 post_save/post_delete signal 主动失效，TTL 仅作兜底
 CACHES = {

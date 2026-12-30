@@ -32,6 +32,7 @@ import {
 } from "./api"
 import { deriveMappedSessionId } from "./sessionMapping"
 import { buildImportedTraceHref, importedTraceTimeRange } from "./traceLinks"
+import { useImportAgents } from "./useImportAgents"
 import type { ImportJobDetail, VerifiedTrace, VerifiedTraces } from "./types"
 
 export function ImportJournalExpired({ error }: { error: unknown }) {
@@ -95,15 +96,20 @@ export function CopyableImportId({
 function VerifiedTraceRow({
   item,
   job,
-  fallbackProduct,
+  activeTargetProduct,
+  agentMessage,
 }: {
   item: VerifiedTrace
   job: ImportJobDetail
-  fallbackProduct?: string
+  activeTargetProduct?: string
+  agentMessage: string
 }) {
   const { t, i18n } = useTranslation()
   const fromTo = importedTraceTimeRange(item)
-  const href = buildImportedTraceHref(item, job, fallbackProduct)
+  // Historical jobs retain their product even after the target is disabled.
+  const href = activeTargetProduct
+    ? buildImportedTraceHref(item, job, activeTargetProduct)
+    : null
   const unknown = t("telemetryImport.results.unknown")
   const [expanded, setExpanded] = useState(false)
   const detailsId = useId()
@@ -164,11 +170,9 @@ function VerifiedTraceRow({
           </Button>
         ) : (
           <p className="text-xs text-muted-foreground">
-            {t(
-              fromTo
-                ? "telemetryImport.traces.scopeUnavailable"
-                : "telemetryImport.traces.boundsUnavailable"
-            )}
+            {fromTo
+              ? agentMessage
+              : t("telemetryImport.traces.boundsUnavailable")}
           </p>
         )}
       </div>
@@ -256,13 +260,11 @@ function sourceOffset(raw: string, selectionOffset: number) {
 
 export function ImportedTraces({
   job,
-  fallbackProduct,
   journal,
   expiredJournal,
   onJournalExpired,
 }: {
   job: ImportJobDetail
-  fallbackProduct?: string
   journal: UseQueryResult<VerifiedTraces, Error>
   expiredJournal: unknown
   onJournalExpired: (error: unknown) => void
@@ -319,6 +321,27 @@ export function ImportedTraces({
     status === "verified_available" ||
     (job.delivery_breakdown.verified ?? job.counters.verified ?? 0) > 0
   const available = hasVerified && !expired && !initialBoundsUnavailable
+  const inventory = useImportAgents(
+    job.space_uuid,
+    job.uuid,
+    available &&
+      !boundsUnavailable &&
+      !!job.target_agent_uuid &&
+      !!current.data?.items.length
+  )
+  const checking = inventory.fetchStatus !== "idle"
+  // An omitted type ID is compatible with older responses. Null means unbound.
+  const activeTargetProduct =
+    inventory.isSuccess && !checking
+      ? inventory.data.agents.find(
+          (a) => a.uuid === job.target_agent_uuid && a.agent_type_id !== null
+        )?.agent_product
+      : undefined
+  const agentMessage = checking
+    ? t("appState.loadingAgents")
+    : inventory.isError
+      ? t("appState.agentsFailed")
+      : t("telemetryImport.traces.scopeUnavailable")
   const number = new Intl.NumberFormat(i18n.language)
 
   const handleSearch = async () => {
@@ -571,7 +594,8 @@ export function ImportedTraces({
                   key={item.mapped_trace_id}
                   item={item}
                   job={job}
-                  fallbackProduct={fallbackProduct}
+                  activeTargetProduct={activeTargetProduct}
+                  agentMessage={agentMessage}
                 />
               ))}
             </ul>

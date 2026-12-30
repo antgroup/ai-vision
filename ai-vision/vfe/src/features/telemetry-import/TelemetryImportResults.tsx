@@ -180,11 +180,9 @@ function LiveMetrics({
 export function TelemetryImportResults({
   job,
   readiness,
-  fallbackProduct,
 }: {
   job: ImportJobDetail
   readiness?: ImportReadiness
-  fallbackProduct?: string
 }) {
   const { t } = useTranslation()
   const visible = job.state !== "draft" && job.state !== "ready"
@@ -226,7 +224,6 @@ export function TelemetryImportResults({
         >
           <ImportedTraces
             job={job}
-            fallbackProduct={fallbackProduct}
             journal={journal}
             expiredJournal={expiredJournal}
             onJournalExpired={setExpiredJournal}

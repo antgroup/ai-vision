@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { ArrowUpRight, CircleAlert, Workflow } from "lucide-react"
 import { formatDurationMs } from "@/components/traces-otel/format"
@@ -22,17 +22,87 @@ export function TraceAnswer({
   answer,
   rows,
   scope,
+  visible = true,
+  viewport,
   onInspect,
   onFilter,
 }: {
   answer: Answer
   rows: EvidenceRow[]
   scope: Scope
+  visible?: boolean
+  viewport?: RefObject<HTMLDivElement | null>
   onInspect: (id: string) => void
   onFilter?: (filters: CallFilters) => void
 }) {
   const { t, i18n } = useTranslation()
   const { topic, selection, verifiedUsage } = answer
+  const firstNewline = answer.text.indexOf("\n")
+  const leadLine =
+    firstNewline > 0 ? answer.text.slice(0, firstNewline) : answer.text
+  const restLines = firstNewline > 0 ? answer.text.slice(firstNewline + 1) : ""
+  const verifiedValue =
+    verifiedUsage &&
+    answer.verifiedValueParts &&
+    answer.verifiedValueParts.before +
+      answer.verifiedValueParts.value +
+      answer.verifiedValueParts.after ===
+      leadLine
+      ? answer.verifiedValueParts
+      : undefined
+  const hasVerifiedValue = Boolean(verifiedValue)
+  const confirmTargetRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const confirm = answer.receipt?.confirmDisplay
+    const el = confirmTargetRef.current
+    if (!visible || !confirm || !el) return
+    const minRatio = verifiedUsage ? 0.5 : 0
+    const hasVisibleBox = () => {
+      if (el.closest("[hidden]")) return false
+      const rects = el.getClientRects()
+      return (
+        rects.length > 0 &&
+        Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0)
+      )
+    }
+    if (typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const enteredView = entries.some((entry) => {
+            if (
+              !entry.isIntersecting ||
+              entry.intersectionRect.width <= 0 ||
+              entry.intersectionRect.height <= 0 ||
+              entry.intersectionRatio < minRatio
+            )
+              return false
+            const { top, bottom, left, right, height, width } =
+              entry.boundingClientRect
+            const winVisibleHeight =
+              Math.min(bottom, window.innerHeight) - Math.max(top, 0)
+            const winVisibleWidth =
+              Math.min(right, window.innerWidth) - Math.max(left, 0)
+            return (
+              winVisibleWidth > 0 &&
+              winVisibleHeight > 0 &&
+              (minRatio === 0 ||
+                (winVisibleHeight >= height * minRatio &&
+                  winVisibleWidth >= width * minRatio)) &&
+              hasVisibleBox()
+            )
+          })
+          if (enteredView) {
+            observer.disconnect()
+            confirm()
+          }
+        },
+        { root: viewport?.current ?? null, threshold: minRatio }
+      )
+      observer.observe(el)
+      return () => observer.disconnect()
+    }
+    if (hasVisibleBox()) confirm()
+  }, [visible, viewport, answer.receipt, verifiedUsage, hasVerifiedValue])
   // Do not enlarge journal entries or model context when browsing more calls.
   const [expanded, setExpanded] = useState<{ answer: Answer; refs: number[] }>()
   const refs = expanded?.answer === answer ? expanded.refs : answer.refs
@@ -112,12 +182,37 @@ export function TraceAnswer({
       {verifiedUsage ? (
         <p
           data-testid="recorded-tokens"
-          className="rounded-lg border bg-muted/40 px-3 py-2.5 leading-relaxed whitespace-pre-wrap tabular-nums first-line:font-semibold"
+          className="rounded-lg border bg-muted/40 px-3 py-2.5 leading-relaxed whitespace-pre-wrap tabular-nums"
         >
-          {answer.text}
+          {verifiedValue ? (
+            <span className="font-semibold">
+              {verifiedValue.before}
+              <span
+                ref={confirmTargetRef}
+                data-testid="recorded-tokens-value"
+                className="inline-block max-w-full"
+              >
+                {verifiedValue.value}
+              </span>
+              {verifiedValue.after}
+            </span>
+          ) : (
+            <span
+              ref={confirmTargetRef}
+              className="inline-block align-top font-semibold"
+            >
+              {leadLine}
+            </span>
+          )}
+          {restLines ? `\n${restLines}` : null}
         </p>
       ) : (
-        <p className="leading-relaxed whitespace-pre-wrap">{answer.text}</p>
+        <p className="leading-relaxed whitespace-pre-wrap">
+          <span ref={confirmTargetRef} className="inline-block align-top">
+            {leadLine}
+          </span>
+          {restLines ? `\n${restLines}` : null}
+        </p>
       )}
       <InsightResults answer={answer} total={rows.length} />
       {scope !== "spans" &&
