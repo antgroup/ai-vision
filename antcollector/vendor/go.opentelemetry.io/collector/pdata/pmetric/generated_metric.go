@@ -91,8 +91,6 @@ func (ms Metric) Type() MetricType {
 	switch ms.orig.Data.(type) {
 	case *otlpmetrics.Metric_Gauge:
 		return MetricTypeGauge
-	case *otlpmetrics.Metric_Table:
-		return MetricTypeTable
 	case *otlpmetrics.Metric_Sum:
 		return MetricTypeSum
 	case *otlpmetrics.Metric_Histogram:
@@ -245,8 +243,6 @@ func (ms Metric) CopyTo(dest Metric) {
 	switch ms.Type() {
 	case MetricTypeGauge:
 		ms.Gauge().CopyTo(dest.SetEmptyGauge())
-	case MetricTypeTable:
-		ms.Table().CopyTo(dest.SetEmptyTable())
 	case MetricTypeSum:
 		ms.Sum().CopyTo(dest.SetEmptySum())
 	case MetricTypeHistogram:

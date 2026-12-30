@@ -121,8 +121,6 @@ func (ms Metric) unmarshalJsoniter(iter *jsoniter.Iterator) {
 			ms.SetEmptyExponentialHistogram().unmarshalJsoniter(iter)
 		case "summary":
 			ms.SetEmptySummary().unmarshalJsoniter(iter)
-		case "table":
-			ms.SetEmptyTable().unmarshalTable(iter)
 		default:
 			iter.Skip()
 		}
