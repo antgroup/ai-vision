@@ -165,7 +165,10 @@ class ManagedProjector:
                 self.cursors[target.key] = result['afterTraceId']
                 published = result.get('published', 0)
                 seen = result.get('seen', 0)
-                if seen and not published:
+                is_pure_conflict = (result.get('conflicts', 0) > 0
+                                    and result.get('deferred', 0) == 0
+                                    and result.get('errors', 0) == 0)
+                if seen and not published and not is_pure_conflict:
                     had_retry_error = True
                     self._route_errors[target.key] = self._route_errors.get(target.key, 0) + 1
                 else:

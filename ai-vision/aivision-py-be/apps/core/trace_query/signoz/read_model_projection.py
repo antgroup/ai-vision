@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import json
 from contextlib import closing
+from contextvars import copy_context
+import json
 from heapq import nlargest
 from types import SimpleNamespace
 
@@ -495,10 +496,16 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
     if workers > 1 and len(identifiers) > 1:
         stride = min(100, max(1, (len(identifiers) + workers - 1) // workers))
         slices = [identifiers[i:i+stride] for i in range(0, len(identifiers), stride)]
-        with ThreadPoolExecutor(max_workers=min(workers, len(slices))) as pool:
-            for local_counts in pool.map(_process_slice, slices):
-                for k in ("published", "deferred", "conflicts", "errors", "seen"):
-                    counts[k] += local_counts[k]
+        active_workers = min(workers, len(slices))
+        total_max_bytes = positive_setting('AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 * 1024 * 1024)
+        slice_max_bytes = max(1, total_max_bytes // active_workers)
+        with query_memory_scope(max_bytes=slice_max_bytes, allow_child_budgets=True):
+            with ThreadPoolExecutor(max_workers=active_workers) as pool:
+                futures = [pool.submit(copy_context().run, _process_slice, sl) for sl in slices]
+                for fut in futures:
+                    local_counts = fut.result()
+                    for k in ("published", "deferred", "conflicts", "errors", "seen"):
+                        counts[k] += local_counts[k]
     else:
         for sl in slices:
             local_counts = _process_slice(sl)

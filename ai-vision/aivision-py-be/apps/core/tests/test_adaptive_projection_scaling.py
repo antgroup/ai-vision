@@ -251,3 +251,60 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
                     with self.assertRaises(requests.HTTPError):
                         _publish_chunk(client, [row])
                     self.assertEqual(post.call_count, 1)
+
+    def test_parallel_slices_share_single_admission_slot_and_preserve_online_capacity(self):
+        import threading
+        from apps.core.trace_query.memory_budget import query_memory_scope
+
+        client = MagicMock()
+        trace_ids = [f"{i:032x}" for i in range(1, 9)]
+        client.get.return_value = {
+            "supported": True,
+            "data": [{"trace_id": tid} for tid in trace_ids],
+        }
+        barrier = threading.Barrier(4, timeout=5)
+        online_admitted = []
+        online_errors = []
+
+        def fake_snapshot_chunk(_client, _space_id, ids, recover=True):
+            barrier.wait()
+            # While all 4 projection slices are concurrently in-flight,
+            # a separate online trace query thread must still admit under default concurrency=2.
+            if ids[0] == trace_ids[0]:
+                def online_query():
+                    try:
+                        with query_memory_scope():
+                            online_admitted.append(True)
+                    except Exception as exc:
+                        online_errors.append(exc)
+                t = threading.Thread(target=online_query)
+                t.start()
+                t.join(timeout=5)
+            return [{"trace_id": tid, "source_revision": 1, "spans": []} for tid in ids]
+
+        def fake_publish_chunk(_client, payloads, payload_sizes=None):
+            return [{"supported": True, "published": True, "source_revision": p["source_revision"], "trace_id": p["trace_id"]}
+                    for p in payloads]
+
+        with (patch("apps.core.trace_query.signoz.read_model_projection._snapshot_chunk", side_effect=fake_snapshot_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection._publish_chunk", side_effect=fake_publish_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection.build_projection",
+                    side_effect=lambda snap, **kw: {"trace_id": snap["trace_id"], "source_revision": 1, "row": {}})):
+            counts = project_batch(client, space_id="space-1", prices=[], limit=8, workers=4)
+
+        self.assertEqual(counts["published"], 8)
+        self.assertEqual(counts["seen"], 8)
+        self.assertEqual(online_admitted, [True])
+
+    def test_pure_conflict_page_does_not_trigger_route_backoff_or_scale_up(self):
+        target = ProjectionTarget(key="hot", space_id="hot", client=MagicMock(), prices=[])
+        worker = ManagedProjector(min_workers=1, max_workers=4, scale_up_threshold=50)
+        with (patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=[target]),
+              patch("apps.core.trace_query.signoz.managed_projection.close_old_connections"),
+              patch.object(worker, "_prepare_batch", return_value=0),
+              patch("apps.core.trace_query.signoz.managed_projection.project_batch",
+                    return_value={"seen": 50, "published": 0, "conflicts": 50, "deferred": 0, "errors": 0, "afterTraceId": "abc"})):
+            worker.iteration()
+        self.assertNotIn("hot", worker._route_errors)
+        self.assertEqual(worker.current_workers, 1)
+        self.assertFalse(worker._has_backlog)
