@@ -385,6 +385,43 @@ class PricingApiTests(TestCase):
         self.assertEqual(data['models'][0]['calls'], 1)
         self.assertEqual(data['costCoverage']['knownSubtotal'], '0.00001')
 
+    def test_inventory_checks_ownership_once_including_parents_outside_the_window(self):
+        from apps.core.trace_query.semantics import usage as usage_semantics
+
+        lower, upper = 1792886400000, 1792972800000
+
+        def span(trace_id, key, model, start, parent=None):
+            return {'span_id': key, 'trace_id': trace_id, 'name': key, 'parent_span_id': parent,
+                    'start_time_unix_nano': str(start * 1000000),
+                    'end_time_unix_nano': str((lower + 5) * 1000000),
+                    'attributes': {'langfuse.observation.type': 'GENERATION',
+                                   'gen_ai.request.model': model, 'gen_ai.usage.total_cost': '0.01'}}
+
+        details = [
+            {'traceId': 'a', 'spans': [
+                span('a', 'root', 'parent', lower - 1),
+                span('a', 'call', 'nested', lower, 'root'),
+            ]},
+            {'traceId': 'b', 'spans': [span('b', 'call', 'independent', lower + 1)]},
+        ]
+        window = NativeTraceWindow(details, project_id=str(self.space.uuid), prices=[])
+        meta = {'from': lower, 'to': upper, 'complete': True, 'totalItems': 2}
+        with (
+            patch('apps.core.services.model_pricing.resolve_signoz_runtime_config', return_value={}),
+            patch('apps.core.trace_query.signoz.provider.SignozTraceProvider._window', return_value=(window, meta)),
+            patch.object(usage_semantics, '_nested_billable_calls', wraps=usage_semantics._nested_billable_calls) as scans,
+        ):
+            response = self.client.get(self.base + '/inventory', {'from': str(lower), 'to': str(upper)})
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data['data']
+        self.assertEqual(data['costCoverage']['billableCalls'], 2)
+        self.assertFalse(data['costCoverage']['additive'])
+        groups = {row['model']: row['costCoverage'] for row in data['models']}
+        self.assertEqual(set(groups), {'nested', 'independent'})
+        self.assertIsNone(groups['nested']['knownSubtotal'])
+        self.assertEqual(groups['independent']['knownSubtotal'], '0.01')
+        self.assertEqual(scans.call_count, 1)
+
     def test_pricing_inventory_excludes_only_the_reserved_demo_agent_at_broad_scope(self):
         lower, upper = 1792886400000, 1792972800000
         bounds = {'from': str(lower), 'to': str(upper)}

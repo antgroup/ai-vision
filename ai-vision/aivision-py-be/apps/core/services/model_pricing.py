@@ -668,7 +668,7 @@ def native_inventory(*, space, user, params):
     from collections import defaultdict
     from apps.core.services.onboarding_demo import reserved_demo_agent_uuid
     from apps.core.trace_query.signoz.provider import SignozTraceProvider
-    from apps.core.trace_query.semantics.usage import aggregate_usage
+    from apps.core.trace_query.semantics.usage import aggregate_usage, ambiguous_call_ids
     from apps.core.trace_query.semantics.observations import timestamp_ns
     allowed = {'from', 'to', 'agent_product', 'agent_uuid'}
     if set(params) - allowed:
@@ -753,6 +753,8 @@ def native_inventory(*, space, user, params):
                 if owner == demo_uuid:
                     continue
             observations.append(observation)
+    # A call inside the time window can have a billable parent outside it.
+    ambiguous = ambiguous_call_ids(observations)
     selected = [observation for observation in observations
                 if (stamp := timestamp_ns(observation.get('startTime'))) is not None
                 and frozen['from'] * 1000000 <= stamp < frozen['to'] * 1000000]
@@ -762,10 +764,10 @@ def native_inventory(*, space, user, params):
             groups[(pricing_identity(observation.get('provider')), pricing_identity(observation.get('model')))].append(observation)
     models = []
     for (provider, model), calls in sorted(groups.items(), key=lambda row: (row[0][0] or '', row[0][1] or '')):
-        usage = aggregate_usage(calls, context=observations)
+        usage = aggregate_usage(calls, _ambiguous_calls=ambiguous)
         coverage = usage['costCoverage']
         models.append({'provider': provider, 'model': model, 'calls': coverage['billableCalls'], 'costCoverage': coverage})
-    return {**result, 'models': models, 'costCoverage': aggregate_usage(selected, context=observations)['costCoverage']}
+    return {**result, 'models': models, 'costCoverage': aggregate_usage(selected, _ambiguous_calls=ambiguous)['costCoverage']}
 
 
 class InventoryScopeNotFound(PricingError):
