@@ -739,20 +739,6 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
         self.assertIn("directly", projected["output_text"])
 
     def test_langfuse_root_generation_output_state_preserved_through_normalization_io_and_preview(self):
-        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
-            ExportTraceServiceRequest,
-        )
-
-        from apps.core.trace_query.signoz.provider import SignozTraceProvider
-        from apps.core.trace_query.types import TraceDetailQuery, TraceIOBatchQuery
-        from apps.core.views.langfuse_ingest import _normalize_langfuse_span
-
-        provider = SignozTraceProvider()
-        space = SimpleNamespace(uuid="space-1")
-        user = SimpleNamespace(user_uuid="user-1")
-        config = {"endpoint": "http://signoz.invalid", "agent_product_filter": "langfuse"}
-        params = {"from": 1000, "to": 2000, "agent_uuid": "agent-1"}
-
         cases = (
             ("cancelled", "cancelled", "partial cancelled reply"),
             ("tool_calls", "unknown", "calling tool"),
@@ -760,42 +746,40 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
             ("stop", "available", "completed reply"),
         )
         for finish_reason, expected_state, content in cases:
-            for strip_genai in (True, False):
-                with self.subTest(finish_reason=finish_reason, strip_genai=strip_genai):
-                    request = ExportTraceServiceRequest()
-                    pb_span = request.resource_spans.add().scope_spans.add().spans.add()
-                    pb_span.trace_id = b"0123456789abcdef"
-                    pb_span.span_id = b"01234567"
-                    pb_span.name = "Chat"
-                    for key, value in {
-                        "langfuse.observation.type": "generation",
-                        "langfuse.observation.model.name": "gpt-4o",
-                        "langfuse.observation.input": json.dumps(
-                            [{"role": "user", "content": "Hello"}]
-                        ),
-                        "langfuse.observation.output": json.dumps(
-                            [
-                                {
-                                    "role": "assistant",
-                                    "content": content,
-                                    "finish_reason": finish_reason,
-                                }
-                            ]
-                        ),
-                    }.items():
-                        item = pb_span.attributes.add()
-                        item.key = key
-                        item.value.string_value = value
-                    _normalize_langfuse_span(pb_span)
-                    attrs = {}
-                    for item in pb_span.attributes:
-                        which = item.value.WhichOneof("value")
-                        attrs[item.key] = getattr(item.value, which)
-                    if strip_genai:
-                        attrs.pop("gen_ai.input.messages", None)
-                        attrs.pop("gen_ai.output.messages", None)
+            for historical_dual_write in (True, False):
+                with self.subTest(
+                    finish_reason=finish_reason,
+                    historical_dual_write=historical_dual_write,
+                ):
+                    attrs = self._normalized_langfuse_attrs(
+                        {
+                            "langfuse.observation.type": "generation",
+                            "langfuse.observation.model.name": "gpt-4o",
+                            "langfuse.observation.input": json.dumps(
+                                [{"role": "user", "content": "Hello"}]
+                            ),
+                            "langfuse.observation.output": json.dumps(
+                                [
+                                    {
+                                        "role": "assistant",
+                                        "content": content,
+                                        "finish_reason": finish_reason,
+                                    }
+                                ]
+                            ),
+                        },
+                        historical_dual_write=historical_dual_write,
+                    )
+                    self.assertEqual(
+                        "gen_ai.input.messages" in attrs, historical_dual_write
+                    )
+                    self.assertEqual(
+                        "gen_ai.output.messages" in attrs, historical_dual_write
+                    )
 
-                    trace_id = f"lf-state-{finish_reason}-{int(strip_genai)}"
+                    trace_id = (
+                        f"lf-state-{finish_reason}-{int(historical_dual_write)}"
+                    )
                     span = {
                         "trace_id": trace_id,
                         "span_id": "span-root",
@@ -809,42 +793,77 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
                         },
                         "attributes": attrs,
                     }
-                    count = {"view": "count", "traceId": trace_id, "spanCount": 1}
-                    listing = {"data": [{"trace_id": trace_id, "span_count": 1}]}
-
-                    client = Mock()
-                    client.get.side_effect = [
-                        {"view": "preview", "traceId": trace_id, "spans": [span]},
-                        count,
-                        {"traceId": trace_id, "spans": [span]},
-                        listing,
-                    ]
-                    with (
-                        patch(
-                            "apps.core.trace_query.signoz.provider.get_space_model_prices",
-                            return_value=[],
-                        ),
-                        patch(
-                            "apps.core.trace_query.signoz.provider.require_default_subject",
-                            return_value="subject-1",
-                        ),
-                        patch.object(
-                            SignozTraceProvider, "_context", return_value=(client, config)
-                        ),
-                    ):
-                        preview = provider.get_trace_detail(
-                            TraceDetailQuery(
-                                space, user, {**params, "small_preview": "1"}, trace_id
-                            )
-                        )
-                        io_item = provider.get_trace_io_batch(
-                            TraceIOBatchQuery(space, user, params, [trace_id])
-                        )["data"][0]
+                    preview, io_item = self._run_provider_preview_and_io(trace_id, span)
 
                     self.assertEqual(preview["semantics"]["outputState"], expected_state)
                     self.assertEqual(io_item["outputState"], expected_state)
                     self.assertEqual(preview["semantics"]["output"][0]["content"], content)
                     self.assertEqual(io_item["outputValue"][0]["content"], content)
+
+    def test_explicit_genai_output_precedence_through_normalization_io_and_preview(self):
+        explicit_cases = (
+            (
+                "explicit_stop",
+                [{"role": "assistant", "content": "explicit", "finish_reason": "stop"}],
+            ),
+            (
+                "explicit_without_finish_reason",
+                [{"role": "assistant", "content": "explicit"}],
+            ),
+        )
+        stale_langfuse = json.dumps(
+            [{"role": "assistant", "content": "stale", "finish_reason": "cancelled"}]
+        )
+        for label, explicit_output in explicit_cases:
+            for historical_dual_write in (True, False):
+                with self.subTest(
+                    case=label, historical_dual_write=historical_dual_write
+                ):
+                    attrs = self._normalized_langfuse_attrs(
+                        {
+                            "langfuse.observation.type": "generation",
+                            "langfuse.observation.model.name": "gpt-4o",
+                            "gen_ai.output.messages": json.dumps(explicit_output),
+                            "langfuse.observation.input": json.dumps(
+                                [{"role": "user", "content": "Hello"}]
+                            ),
+                            "langfuse.observation.output": stale_langfuse,
+                        },
+                        historical_dual_write=historical_dual_write,
+                    )
+                    sources = json.loads(
+                        attrs.get("aivision.normalization.sources") or "{}"
+                    )
+                    self.assertNotIn("gen_ai.output.messages", sources)
+                    self.assertEqual(
+                        json.loads(attrs["gen_ai.output.messages"]), explicit_output
+                    )
+
+                    trace_id = f"lf-{label}-{int(historical_dual_write)}"
+                    span = {
+                        "trace_id": trace_id,
+                        "span_id": "span-root",
+                        "parent_span_id": "",
+                        "name": "Chat",
+                        "start_time_unix_nano": "1788930000000000000",
+                        "end_time_unix_nano": "1788930001000000000",
+                        "status": {"code": "STATUS_CODE_OK"},
+                        "resource": {
+                            "aivision.space.id": "space-1",
+                            "aivision.agent.id": "agent-1",
+                        },
+                        "attributes": attrs,
+                    }
+                    preview, io_item = self._run_provider_preview_and_io(trace_id, span)
+
+                    self.assertEqual(preview["semantics"]["outputState"], "available")
+                    self.assertEqual(io_item["outputState"], "available")
+                    self.assertEqual(
+                        preview["semantics"]["output"][0]["content"], "explicit"
+                    )
+                    self.assertEqual(io_item["outputValue"][0]["content"], "explicit")
+                    self.assertIsNotNone(io_item["outputSource"])
+                    self.assertEqual(io_item["outputSource"]["spanId"], "span-root")
 
     def test_langfuse_messages_container_finish_reason_and_explicit_genai_precedence(self):
         from apps.core.trace_query.semantics.observations import (
@@ -998,12 +1017,15 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
             )["data"][0]
         return preview, io_item
 
-    def _normalized_langfuse_attrs(self, raw_attrs, *, strip_genai):
+    def _normalized_langfuse_attrs(self, raw_attrs, *, historical_dual_write=False):
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
             ExportTraceServiceRequest,
         )
 
-        from apps.core.views.langfuse_ingest import _normalize_langfuse_span
+        from apps.core.views.langfuse_ingest import (
+            _normalize_langfuse_span,
+            _normalize_messages,
+        )
 
         request = ExportTraceServiceRequest()
         pb_span = request.resource_spans.add().scope_spans.add().spans.add()
@@ -1019,20 +1041,52 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
         for item in pb_span.attributes:
             which = item.value.WhichOneof("value")
             attrs[item.key] = getattr(item.value, which)
-        if strip_genai:
-            attrs.pop("gen_ai.input.messages", None)
-            attrs.pop("gen_ai.output.messages", None)
+        if "gen_ai.input.messages" not in raw_attrs:
+            self.assertNotIn("gen_ai.input.messages", attrs)
+        if "gen_ai.output.messages" not in raw_attrs:
+            self.assertNotIn("gen_ai.output.messages", attrs)
+        if historical_dual_write:
+            obs_type = str(attrs.get("langfuse.observation.type") or "").strip().lower()
+            oi_type = str(attrs.get("openinference.span.kind") or "").strip().lower()
+            normalized_type = obs_type or oi_type
+            is_generation = normalized_type == "generation" or oi_type == "llm"
+            if is_generation and normalized_type != "embedding":
+                sources = json.loads(
+                    attrs.get("aivision.normalization.sources") or "{}"
+                )
+                for source, target in (
+                    ("langfuse.observation.input", "gen_ai.input.messages"),
+                    ("langfuse.observation.output", "gen_ai.output.messages"),
+                ):
+                    if target in attrs or source not in attrs:
+                        continue
+                    messages = _normalize_messages(attrs[source])
+                    if messages is not None:
+                        if source == "langfuse.observation.output":
+                            parsed = json.loads(messages)
+                            for message in parsed:
+                                if message.get("role") == "user":
+                                    message["role"] = "assistant"
+                            messages = json.dumps(parsed, ensure_ascii=False)
+                        attrs[target] = messages
+                        sources[target] = source
+                if sources:
+                    attrs["aivision.normalization.sources"] = json.dumps(
+                        sources, sort_keys=True
+                    )
         return attrs
 
     def test_langfuse_business_array_finish_reason_does_not_mark_trace_cancelled(self):
         job_records = [{"job": "old", "finish_reason": "cancelled"}]
         payloads = (
-            ("direct_array", job_records),
-            ("messages_container", {"messages": job_records}),
+            ("direct_array", job_records, True),
+            ("messages_container", {"messages": job_records}, False),
         )
-        for shape, output_payload in payloads:
-            for strip_genai in (False, True):
-                with self.subTest(shape=shape, strip_genai=strip_genai):
+        for shape, output_payload, historical_writes_output in payloads:
+            for historical_dual_write in (True, False):
+                with self.subTest(
+                    shape=shape, historical_dual_write=historical_dual_write
+                ):
                     attrs = self._normalized_langfuse_attrs(
                         {
                             "langfuse.observation.type": "generation",
@@ -1042,9 +1096,13 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
                             ),
                             "langfuse.observation.output": json.dumps(output_payload),
                         },
-                        strip_genai=strip_genai,
+                        historical_dual_write=historical_dual_write,
                     )
-                    trace_id = f"lf-job-{shape}-{int(strip_genai)}"
+                    self.assertEqual(
+                        "gen_ai.output.messages" in attrs,
+                        historical_dual_write and historical_writes_output,
+                    )
+                    trace_id = f"lf-job-{shape}-{int(historical_dual_write)}"
                     span = {
                         "trace_id": trace_id,
                         "span_id": "span-root",
@@ -1092,7 +1150,7 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
                         "gen_ai.span.kind": "LLM",
                         "langfuse.observation.output": json.dumps(output_payload),
                     },
-                    strip_genai=True,
+                    historical_dual_write=False,
                 )
                 trace_id = f"lf-{label}"
                 span = {
@@ -1116,23 +1174,28 @@ class LangfuseOnDemandReadFallbackTests(SimpleTestCase):
                 self.assertIsNotNone(io_item["outputSource"])
 
         # Non-string or blank role values in generation outputs must not trigger cancellation
-        # under either dual-write (#589 alone) or Langfuse-only (#589 + #591).
+        # under either historical dual-write or newly ingested Langfuse-only spans.
         invalid_role_cases = (
             ("non_string_role", [{"role": ["admin"], "finish_reason": "cancelled"}]),
             ("blank_role", [{"role": "   ", "finish_reason": "cancelled"}]),
         )
         for label, output_payload in invalid_role_cases:
-            for strip_genai in (False, True):
-                with self.subTest(case=label, strip_genai=strip_genai):
+            for historical_dual_write in (True, False):
+                with self.subTest(
+                    case=label, historical_dual_write=historical_dual_write
+                ):
                     attrs = self._normalized_langfuse_attrs(
                         {
                             "langfuse.observation.type": "generation",
                             "langfuse.observation.model.name": "gpt-4o",
                             "langfuse.observation.output": json.dumps(output_payload),
                         },
-                        strip_genai=strip_genai,
+                        historical_dual_write=historical_dual_write,
                     )
-                    trace_id = f"lf-{label}-{int(strip_genai)}"
+                    self.assertEqual(
+                        "gen_ai.output.messages" in attrs, historical_dual_write
+                    )
+                    trace_id = f"lf-{label}-{int(historical_dual_write)}"
                     span = {
                         "trace_id": trace_id,
                         "span_id": "span-gen",
