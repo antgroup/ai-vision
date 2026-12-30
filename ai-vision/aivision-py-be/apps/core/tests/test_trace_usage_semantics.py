@@ -1021,6 +1021,70 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         self.assertIsNone(sub["total"])
         self.assertEqual(sub["reportedCost"]["total"], "0.04")
 
+    def test_otel_fallback_preserves_independent_fees_and_keeps_unresolved_total_unknown(self):
+        cases = (
+            ("null_output_otel_fee", {"input": None, "input_cost": "0.01", "output": None, "request_fee": "0.004"}, {"gen_ai.usage.output_cost": "0.03"}, "0.01", "0.03", "0.044", 1),
+            ("omitted_output_otel_fee", {"input_cost": "0.01", "request_fee": "0.004"}, {"gen_ai.usage.output_cost": "0.03"}, "0.01", "0.03", "0.044", 1),
+            ("null_output_otel_zero_fee", {"input": "0.01", "output": None, "request_fee": "0.004"}, {"gen_ai.usage.output_cost": "0"}, "0.01", "0", "0.014", 1),
+            ("null_input_otel_fee", {"input": None, "output": "0.03", "request_fee": "0.004"}, {"gen_ai.usage.input_cost": "0.01"}, "0.01", "0.03", "0.044", 1),
+            ("null_input_otel_zero_fee", {"input": None, "output": "0.03", "request_fee": "0.004"}, {"gen_ai.usage.input_cost": "0"}, "0", "0.03", "0.034", 1),
+            ("invalid_cache_covered_by_otel", {"input_cache_read": "invalid", "output": "0.03", "request_fee": "0.004"}, {"gen_ai.usage.input_cost": "0.01"}, "0.01", "0.03", "0.044", 1),
+            ("unresolved_fee_invalid", {"input": "0.01", "output": "0.03", "request_fee": "invalid"}, {}, "0.01", "0.03", None, 0),
+            ("unresolved_fee_null_with_otel", {"input": "0.01", "output": None, "request_fee": None}, {"gen_ai.usage.output_cost": "0.03"}, "0.01", "0.03", None, 0),
+            ("explicit_zero_total_beats_unresolved_fee", {"input": "0.01", "output": "0.03", "request_fee": "invalid", "total": "0"}, {}, "0.01", "0.03", "0", 1),
+        )
+        for name, raw, extra, exp_in, exp_out, exp_total, exp_known in cases:
+            with self.subTest(case=name):
+                attrs = {"langfuse.observation.cost_details": raw, **extra}
+                before = json.dumps(attrs, sort_keys=True)
+                cost = normalize_usage(attrs)["cost"]
+                agg = aggregate_usage([{"type": "GENERATION", "traceId": "t", "id": "c", "attributes": attrs}])
+                expected_details = {k: v for k, v in raw.items() if v not in ("invalid", None)}
+                self.assertEqual(json.dumps(attrs, sort_keys=True), before)
+                self.assertEqual((cost["input"], cost["output"], cost["total"]), (exp_in, exp_out, exp_total))
+                self.assertEqual(cost["details"], expected_details)
+                self.assertEqual(agg["costCoverage"]["knownCostCalls"], exp_known)
+                self.assertEqual(agg["costCoverage"]["knownSubtotal"], exp_total)
+
+        prices = [{"model": "m", "provider": "p", "currency": "USD", "unitTokens": 1000, "input": "1", "output": "1", "version": "v1", "effectiveFrom": "2026-01-01T00:00:00Z"}]
+        when = "2026-10-01T00:00:00Z"
+        for name, extra, exp_total, exp_source, exp_known, exp_unknown in (
+            ("null_fee_with_prices", {"langfuse.observation.cost_details": {"input": None, "input_cost": "0.01", "output": None, "request_fee": None}, "gen_ai.usage.output_cost": "0.03"}, None, None, 0, 1),
+            ("invalid_fee_with_prices", {"langfuse.observation.cost_details": {"input": None, "input_cost": "0.01", "output": None, "request_fee": "invalid"}, "gen_ai.usage.output_cost": "0.03"}, None, None, 0, 1),
+            ("no_cost_details_estimates", {}, "0.04", "estimated", 1, 0),
+            ("null_base_dirs_estimates", {"langfuse.observation.cost_details": {"input": None, "output": None}}, "0.04", "estimated", 1, 0),
+        ):
+            with self.subTest(case=name):
+                attrs = {"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 30, **extra}
+                cost = normalize_usage(attrs, model="m", provider="p", prices=prices, observed_at=when)["cost"]
+                agg = aggregate_usage([{"type": "GENERATION", "traceId": "t", "id": "c", "model": "m", "provider": "p", "startTime": when, "attributes": attrs}], prices=prices)
+                self.assertEqual((cost["total"], cost["source"]), (exp_total, exp_source))
+                self.assertEqual((agg["costCoverage"]["knownCostCalls"], agg["costCoverage"]["unknownCalls"]), (exp_known, exp_unknown))
+
+    def test_equivalent_base_cost_aliases_match_primary_breakdown(self):
+        pairs = (
+            ("input_cache_read", {"input": "0.01", "input_cache_read": "0.002", "output": "0.03"}, {"input": None, "input_cost": "0.01", "input_cache_read": "0.002", "output": "0.03"}, "0.012", "0.03", "0.042"),
+            ("input_omitted_cache_write", {"input": "0.01", "cache_write_input_tokens": "0.003", "output": "0.03"}, {"input_cost": "0.01", "cache_write_input_tokens": "0.003", "output": "0.03"}, "0.013", "0.03", "0.043"),
+            ("input_cache_read_and_write", {"input": "0.01", "cached_tokens": "0.002", "input_cache_creation": "0.003", "output": "0.03"}, {"input_cost": "0.01", "cached_tokens": "0.002", "input_cache_creation": "0.003", "output": "0.03"}, "0.015", "0.03", "0.045"),
+            ("output_reasoning", {"input": "0.01", "output": "0.03", "output_reasoning": "0.002"}, {"input": "0.01", "output": None, "output_cost": "0.03", "output_reasoning": "0.002"}, "0.01", "0.032", "0.042"),
+            ("output_omitted_reasoning", {"input": "0.01", "output": "0.03", "output_reasoning_tokens": "0.002"}, {"input": "0.01", "output_cost": "0.03", "output_reasoning_tokens": "0.002"}, "0.01", "0.032", "0.042"),
+            ("explicit_zero_alias", {"input": "0.01", "input_cache_read": "0", "cached_tokens": "0.005", "output": "0.03", "output_reasoning": "0", "output_reasoning_tokens": "0.004"}, {"input_cost": "0.01", "input_cache_read": "0", "cached_tokens": "0.005", "output_cost": "0.03", "output_reasoning": "0", "output_reasoning_tokens": "0.004"}, "0.01", "0.03", "0.04"),
+            ("dedup_base_and_cache", {"input": "0.01", "input_cost": "0.09", "input_cache_read": "0.002", "output": "0.03"}, {"input": None, "input_cost": "0.01", "input_cache_read": "0.002", "output": "0.03"}, "0.012", "0.03", "0.042"),
+        )
+        for name, primary, alias, exp_in, exp_out, exp_total in pairs:
+            with self.subTest(case=name):
+                for raw in (primary, alias):
+                    cost = normalize_usage({"langfuse.observation.cost_details": raw})["cost"]
+                    self.assertEqual((cost["input"], cost["output"], cost["total"]), (exp_in, exp_out, exp_total))
+
+        for raw, extra, exp_in, exp_out in (
+            ({"input_cache_read": "0.002", "output": "0.03"}, {"gen_ai.usage.input_cost": "0.01"}, "0.01", "0.03"),
+            ({"input": "0.01", "output_reasoning": "0.002"}, {"gen_ai.usage.output_cost": "0.03"}, "0.01", "0.03"),
+        ):
+            with self.subTest(otel=extra):
+                cost = normalize_usage({"langfuse.observation.cost_details": raw, **extra})["cost"]
+                self.assertEqual((cost["input"], cost["output"], cost["total"]), (exp_in, exp_out, "0.04"))
+
     def test_standard_reported_cost_parts_derive_total_without_price_lookup(self):
         result = normalize_usage(
             {"gen_ai.usage.input_cost": "0.01", "gen_ai.usage.output_cost": "0.03"}

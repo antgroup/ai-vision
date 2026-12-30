@@ -359,7 +359,7 @@ def _official_base_estimate(usage, *, model, provider, prices, observed_at):
 
 
 def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
-    result = {
+    result: dict[str, Any] = {
         "total": None,
         "input": None,
         "output": None,
@@ -416,24 +416,25 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         for field in ("cacheReadInput", "cacheWriteInput", "reasoning")
     }
 
-    def _alias_amount(field):
+    def _alias_amount(field: str) -> Decimal:
         entry = alias_costs[field]
         return entry[1] if entry is not None else Decimal(0)
 
-    if _decimal(raw.get("input")) is not None:
+    if base_costs["input"] is not None:
         result["input"] = _text(
-            _decimal(raw["input"])
+            base_costs["input"][1]
             + _alias_amount("cacheReadInput")
             + _alias_amount("cacheWriteInput")
         )
-    if _decimal(raw.get("output")) is not None:
+    if base_costs["output"] is not None:
         result["output"] = _text(
-            _decimal(raw["output"]) + _alias_amount("reasoning")
+            base_costs["output"][1] + _alias_amount("reasoning")
         )
     if result["total"] is not None:
         result["source"] = "reported"
         result["pricingSource"] = "reported"
         return result
+    parts = {}
     if raw:
         parts = {
             key: _decimal(value)
@@ -453,22 +454,36 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
                 for key in ALIASES[field]:
                     parts.pop(key, None)
                 parts[entry[0]] = entry[1]
+        # An inclusive OTel fallback replaces the corresponding Langfuse
+        # sub-buckets in the sum. Their raw amounts remain in cost details.
+        for direction, cost in standard_costs.items():
+            prefix = f"{direction}_"
+            aliases = _COST_DIRECTION_ALIASES[direction]
+            parts = {
+                key: value for key, value in parts.items()
+                if key != direction and not key.startswith(prefix) and key not in aliases
+            }
+            parts[direction] = cost
         if parts and all(value is not None for value in parts.values()):
-            # An inclusive OTel fallback replaces the corresponding Langfuse
-            # sub-buckets in the sum. Their raw amounts remain in cost details.
-            for direction, cost in standard_costs.items():
-                prefix = f"{direction}_"
-                aliases = _COST_DIRECTION_ALIASES[direction]
-                parts = {
-                    key: value for key, value in parts.items()
-                    if not key.startswith(prefix) and key not in aliases
-                }
-                parts[direction] = cost
             result["total"] = _text(sum(parts.values(), Decimal(0)))
             result["source"] = "reported"
             result["pricingSource"] = "reported"
             return result
-    if result["input"] is not None and result["output"] is not None:
+        direction_keys = (
+            set(base_cost_aliases["input"])
+            | set(base_cost_aliases["output"])
+            | set(_COST_DIRECTION_ALIASES["input"])
+            | set(_COST_DIRECTION_ALIASES["output"])
+        )
+        if any(
+            value is None
+            and key not in direction_keys
+            and not key.startswith(("input_", "output_"))
+            for key, value in parts.items()
+        ):
+            result["reason"] = "cost_missing"
+            return result
+    if not parts and result["input"] is not None and result["output"] is not None:
         result["total"] = _text(Decimal(result["input"]) + Decimal(result["output"]))
         result["source"] = "reported"
         result["pricingSource"] = "reported"
