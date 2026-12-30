@@ -6,7 +6,6 @@ import json
 from contextlib import closing
 from heapq import nlargest
 from types import SimpleNamespace
-import requests
 
 from ..native_query import NativeTraceWindow, FIELDS
 from ..native_projection import _display_preview
@@ -330,6 +329,17 @@ def _strip_operation_previews(payload):
     return {**payload, 'row': cleaned}
 
 
+def _publish_single_with_fallback(client, payload):
+    try:
+        return client.post(PATH + "/publish", payload=payload)
+    except TraceQueryServiceError as exc:
+        if (exc.reason == "invalid_projection_operation_preview"
+                and isinstance(payload.get('row'), dict)
+                and '_operation_previews' in payload['row']):
+            return client.post(PATH + "/publish", payload=_strip_operation_previews(payload))
+        raise
+
+
 def _publish_chunk(client, payloads, payload_sizes=None):
     if not payloads:
         return []
@@ -351,15 +361,22 @@ def _publish_chunk(client, payloads, payload_sizes=None):
             return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle])
                     + _publish_chunk(client, payloads[middle:], payload_sizes[middle:]))
     if client.__dict__.get("_projection_batch_publish") is False:
-        return [client.post(PATH + "/publish", payload=payload) for payload in payloads]
+        return [_publish_single_with_fallback(client, payload) for payload in payloads]
     try:
         response = client.post(PATH + "/batch-publish", payload={"projections": payloads})
-    except (TraceQueryServiceError, requests.HTTPError) as exc:
-        if isinstance(exc, TraceQueryServiceError) and exc.code == 3019:
+    except TraceQueryServiceError as exc:
+        if exc.code == 3019:
             client._projection_batch_publish = False
             return _publish_chunk(client, payloads, payload_sizes)
-        if any(isinstance(p.get('row'), dict) and '_operation_previews' in p['row'] for p in payloads):
-            stripped = [_strip_operation_previews(p) for p in payloads]
+        if (exc.reason == "invalid_projection_operation_preview"
+                and any(isinstance(p.get('row'), dict) and '_operation_previews' in p['row'] for p in payloads)):
+            # Validation precedes publication. Isolate the rejected Trace so
+            # valid neighbours retain their previews and ordered receipts.
+            if len(payloads) > 1:
+                middle = len(payloads) // 2
+                return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle])
+                        + _publish_chunk(client, payloads[middle:], payload_sizes[middle:]))
+            stripped = [_strip_operation_previews(payloads[0])]
             response = client.post(PATH + "/batch-publish", payload={"projections": stripped})
         else:
             raise
@@ -463,7 +480,7 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
 
     slices = [identifiers[offset:offset+100] for offset in range(0, len(identifiers), 100)]
     if workers > 1 and len(identifiers) > 1:
-        stride = max(1, (len(identifiers) + workers - 1) // workers)
+        stride = min(100, max(1, (len(identifiers) + workers - 1) // workers))
         slices = [identifiers[i:i+stride] for i in range(0, len(identifiers), stride)]
         with ThreadPoolExecutor(max_workers=min(workers, len(slices))) as pool:
             for local_counts in pool.map(_process_slice, slices):
