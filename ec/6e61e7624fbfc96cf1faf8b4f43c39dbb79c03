@@ -1,0 +1,30 @@
+ai-vision/vfe/src/components/traces-otel/SpanContentEnhancement.tsx
+  h_84b25c2fba2fa1 21,370,375,392,415,419,433,458-461,463-466,480-486,498-499,509,515-518,533-537,548
+ai-vision/vfe/src/components/traces-otel/SpanTypedContent.tsx
+  h_84b25c2fba2fa1 41,89,103,176-181,183-187,375
+ai-vision/vfe/src/components/traces-otel/shared/MetadataTree.tsx
+  h_84b25c2fba2fa1 1026-1030,1172
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  h_84b25c2fba2fa1 422-423
+ai-vision/vfe/src/components/traces/shared/traceMediaProjection.ts
+  h_84b25c2fba2fa1 354-357,360-362
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  h_84b25c2fba2fa1 460,464-465,469-472,490-504,525,528-532,541-542,544-549
+ai-vision/vfe/tests/spanContentDom.test.ts
+  h_84b25c2fba2fa1 1576,1580-1604
+ai-vision/vfe/tests/traceContentSources.test.ts
+  h_84b25c2fba2fa1 249-275
+ai-vision/vfe/tests/traceMediaProjection.test.ts
+  h_84b25c2fba2fa1 24-27,173-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ec6e61e7624fbfc96cf1faf8b4f43c39dbb79c03",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

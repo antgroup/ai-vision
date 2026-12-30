@@ -1,0 +1,27 @@
+ai-vision/agent-plugins/README.md
+  h_84b25c2fba2fa1 35
+ai-vision/agent-plugins/scripts/tests/test_onboarding_opencode.py
+  h_84b25c2fba2fa1 9,76-189,193-215,217-276
+  h_84b25c2fba2fa1 190-192,216
+aivision-cli/internal/cli/connect_opencode_test.go
+  h_84b25c2fba2fa1 1-128
+ai-vision/agent-plugins/scripts/connect
+  h_84b25c2fba2fa1 412-486,523-524,983,991-1000,1005-1006,1309,1313,1438-1445,1447,1449,1452-1454
+ai-vision/agent-plugins/opencode/scripts/test-register-opencode-plugin.mjs
+  h_84b25c2fba2fa1 3,88-208
+aivision-cli/internal/cli/connect.go
+  h_84b25c2fba2fa1 280,318-322,331
+ai-vision/agent-plugins/opencode/scripts/register-opencode-plugin.mjs
+  h_84b25c2fba2fa1 4,15,17-23,30-196,203,206,209,213-215,296-298,335,342-344,369-370,383-387,389-392,396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "16cc3b4101bcfca5b9bc96b3c66e2c392929bbc9",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

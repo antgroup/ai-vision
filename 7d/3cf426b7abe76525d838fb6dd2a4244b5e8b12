@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_1396641bcd6528::t_0b1fcf886a26e0 218-219,222-224,226,232-235
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_1396641bcd6528::t_0b1fcf886a26e0 274-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7d3cf426b7abe76525d838fb6dd2a4244b5e8b12",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b1fcf886a26e0": 33
+  }
+}

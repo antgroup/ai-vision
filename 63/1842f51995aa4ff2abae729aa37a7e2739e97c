@@ -1,0 +1,31 @@
+ai-vision/aivision-py-be/apps/core/tests/test_model_pricing.py
+  s_b9c11d5acf12ab::t_63fef6318eb1dd 225-229
+  s_b9c11d5acf12ab::t_5f6be19fdabf44 216-224,230-240
+ai-vision/aivision-py-be/apps/core/services/model_pricing.py
+  s_b9c11d5acf12ab::t_0e2cfdffec107d 519-544,546-549,566
+ai-vision/docs/observability/model-pricing.md
+  s_b9c11d5acf12ab::t_c2af48d5dbf238 49-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "631842f51995aa4ff2abae729aa37a7e2739e97c",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0e2cfdffec107d": 6,
+    "t_5f6be19fdabf44": 6,
+    "t_63fef6318eb1dd": 6,
+    "t_c2af48d5dbf238": 6,
+    "t_cc74afd51bd4d0": 2
+  }
+}

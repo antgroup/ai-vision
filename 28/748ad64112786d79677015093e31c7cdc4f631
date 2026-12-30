@@ -1,0 +1,20 @@
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  h_84b25c2fba2fa1 20-21,74-118,143-149
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  h_84b25c2fba2fa1 23-24
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  h_84b25c2fba2fa1 595-599,603-607,611,699-703,706-708,712
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/query_control.py
+  h_84b25c2fba2fa1 2-3,46-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "28748ad64112786d79677015093e31c7cdc4f631",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

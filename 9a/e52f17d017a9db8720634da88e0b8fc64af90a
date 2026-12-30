@@ -1,0 +1,31 @@
+ai-vision/vfe/tests/e2e/personalBuiltinDiagnoser.spec.ts
+  s_b9c11d5acf12ab::t_88fad113c80cf9 1182-1183,1185-1187,1192,1208
+  s_25eddfee2590f0::t_4649f1e418974a 1182-1183,1185-1187,1192,1208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "9ae52f17d017a9db8720634da88e0b8fc64af90a",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    },
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_88fad113c80cf9": 6
+  }
+}

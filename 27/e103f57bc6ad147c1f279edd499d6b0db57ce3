@@ -1,0 +1,14 @@
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  h_84b25c2fba2fa1 235,238-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "27e103f57bc6ad147c1f279edd499d6b0db57ce3",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

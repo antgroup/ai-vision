@@ -1,0 +1,22 @@
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_e86f293921c03e::t_33f3312dbf5dc9 1,14,25,30-34,71,80,124,131,136,370-468,732,769,847,857,861-881
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "9fc5b88159200940cee8efc31f6fb88b63311ecf",
+  "prompts": {},
+  "sessions": {
+    "s_e86f293921c03e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a292a0-0f4c-7b41-b4c4-57404929a9d9",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_33f3312dbf5dc9": 6
+  }
+}

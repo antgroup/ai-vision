@@ -1,0 +1,23 @@
+ai-vision/vfe/src/components/traces-otel/TraceDetailLayout.tsx
+  s_68f3f4759d36d1::t_515148d3204564 90-96,98-101
+ai-vision/vfe/tests/e2e/nativeTraceLayout.spec.ts
+  s_68f3f4759d36d1::t_515dab2b6fc40d 279-280,282-283,287
+  s_68f3f4759d36d1::t_1e43a9f8e3aa0d 281
+  s_68f3f4759d36d1::t_2d8ff15901de71 277-278,284,286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3403de4db5a0c15e37951b3b8bc6ab5883b69e2d",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

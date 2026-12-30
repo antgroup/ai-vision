@@ -1,0 +1,22 @@
+deploy/tests/test_deploy_smoke.py
+  s_c651f78bc5a2e1::t_44a4f5e38ed2c0 367-404
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "75c00519e2ef101fe911e9bff46c084ea55bd34a",
+  "prompts": {},
+  "sessions": {
+    "s_c651f78bc5a2e1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28426-5afe-79d3-b5d4-f23ea5864163",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_44a4f5e38ed2c0": 11
+  }
+}

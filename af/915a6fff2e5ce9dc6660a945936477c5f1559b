@@ -1,0 +1,41 @@
+ai-vision/vfe/src/components/traces-otel/sessionMessages.ts
+  s_3428f72bd46364::t_3cca20e6352af7 127
+ai-vision/vfe/src/components/traces-otel/shared/MetadataTree.tsx
+  s_3428f72bd46364::t_3cca20e6352af7 1092
+ai-vision/vfe/src/components/traces/shared/TraceRecordControls.tsx
+  s_3428f72bd46364::t_3cca20e6352af7 34,43
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_3428f72bd46364::t_3cca20e6352af7 466-468
+ai-vision/vfe/tests/traceProcess.test.ts
+  s_3428f72bd46364::t_3cca20e6352af7 3
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_3428f72bd46364::t_3cca20e6352af7 134,1558-1574,1697,1699,1813-1815,2968,3119
+  s_3428f72bd46364::t_a76d5d60f3f9aa 1575-1584
+ai-vision/vfe/src/components/traces-otel/spanContent.ts
+  s_3428f72bd46364::t_3cca20e6352af7 403-405,419-420,432,434,436,438,440
+ai-vision/vfe/src/components/traces-otel/SpanContentEnhancement.tsx
+  s_3428f72bd46364::t_3cca20e6352af7 179,181-185,230,288,345-346,374-378,381-385,666-667
+ai-vision/vfe/src/components/traces-otel/traceProcess.ts
+  s_3428f72bd46364::t_3cca20e6352af7 3,165-167,169,791-812,829,835-836,839-845,848-854
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "af915a6fff2e5ce9dc6660a945936477c5f1559b",
+  "prompts": {},
+  "sessions": {
+    "s_3428f72bd46364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d86-4ec0-79e3-9c00-c0d45efecea4",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3cca20e6352af7": 13,
+    "t_a76d5d60f3f9aa": 13,
+    "t_e567940e70d88a": 13
+  }
+}

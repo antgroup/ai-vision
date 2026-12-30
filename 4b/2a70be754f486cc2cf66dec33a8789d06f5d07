@@ -1,0 +1,252 @@
+ai-vision/vfe/tests/telemetryImportDom.test.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 13,15,18,161,166,182,187,237-239,242-243,426-433,621-626,677,694-704,789,792,831-844,1542,1554,1632-1745,1753,1823,1848,2191-2194,2200-2215,2935-3018,3089-3526
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 255-296
+ai-vision/vfe/tests/e2e/telemetryImport.spec.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 24,181-255,277-785,965-1002,1121-1126
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 8075,8270-8271,8376-8377,8410
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 17,30-31,33,165
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 133
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 19,131-132
+ai-vision/vfe/src/features/telemetry-import/LangfuseConnectStep.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 17,63,128,332-351,368-375,377-385,403-408
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 28-33,107-109,337-338
+agentlens/src/agentlens/web/routes/diagnoser.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1654-1655,1657
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 16,93
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 42,44-54,73-74,920-927,942,1480-1490,1499-1508,1513-1521,1523-1570,1572-1573,1575-1578,1603,1622-1641,2210-2297,2314-2317,2319-2356,2358-2365
+agentlens/src/agentlens/service/datasource/projection/evidence.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 7,28-176,303-304,309-313
+ai-vision/vfe/tests/e2e/telemetryImport.fixtures.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 850
+ai-vision/vfe/tests/llmDiagnoserSpec.test.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1503-1836
+deploy/config/release-dependencies.json
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 4-6
+ai-vision/vfe/src/features/telemetry-import/useImportAgents.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1-22
+agentlens/tests/unit/diagnoser/test_expr_engine.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 712-1021
+agentlens/tests/unit/diagnoser/test_rule_custom_executor.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1,231-513
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 428-448,610,632
+ai-vision/aivision-py-be/aivision_backend/settings.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 290-309
+ai-vision/vfe/src/features/telemetry-import/windowRange.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 5,7-34
+ai-vision/vfe/src/features/telemetry-import/feedback.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 48-51
+ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 93-106,465-490
+  s_c29f6dfe7e8e50::t_56c52e372bc239 491
+agentlens/src/agentlens/service/datasource/projection/expressions.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 130-158,164-167,169
+agentlens/src/agentlens/service/datasource/projection/projectors/coding/adapter.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 344-390,407-408,463-464
+ai-vision/vfe/src/features/telemetry-import/TelemetryImportPage.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1-8,49,56,165,184-185,187,195-199,205-206,215-218,376-383,385,409-417,438-441,443,450,468,480-494,498-499,506
+ai-vision/aivision-py-be/apps/core/tests/test_native_langfuse_api.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 4-5,664-1208
+ai-vision/aivision-py-be/apps/core/tests/test_native_user_identity.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 18-35
+ai-vision/aivision-py-be/apps/core/tests/helpers.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 9-21
+agentlens/tests/unit/diagnoser/test_shared_evidence_projection.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 876-937
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 13-14,18,1181-1191,1294-1295
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_onboarding.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 15,49,1035-1118
+antcollector/go.mod
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 14,95
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 496-556,565
+agentlens/src/agentlens/diagnoser/executors/rule/custom/executor.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 17,23-33,74
+ai-vision/aivision-py-be/apps/core/tests/test_direct_span_outline_cache.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1-1446
+ai-vision/vfe/src/features/telemetry-import/types.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 151-152,190
+ai-vision/vfe/tests/traceProcess.test.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 368-558,1203-1204
+ai-vision/aivision-py-be/apps/core/trace_query/native_projection.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 7,32-39
+  s_c29f6dfe7e8e50::t_683fd6ce069037 40-41
+antcollector/cmd/app/main.go
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 13,51
+antcollector/README.md
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 36-71
+ai-vision/aivision-py-be/apps/core/tests/test_canonical_sessions.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 252-280
+ai-vision/vfe/src/features/telemetry-import/TelemetryImportJobDetail.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 17,331-352,384-388,390-392
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 8061,8256-8257,8362-8363,8396
+ai-vision/aivision-py-be/README.md
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 38-50
+  s_c29f6dfe7e8e50::t_3275332e0d5f4e 51
+ai-vision/vfe/src/features/telemetry-import/readiness.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 23-27
+ai-vision/vfe/src/features/telemetry-import/ImportedTraces.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 35,99-100,104-105,109-112,173-175,324-344,597-598
+ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 13,120-143,400,454
+ai-vision/vfe/src/features/telemetry-import/ImportTargetStep.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 25,29,32-33,136,138,174,176-177,197,251,253,288-291,370,374,376-379,394,398,402-403
+agentlens/tests/unit/diagnoser/test_coding_adapter.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 355-538
+antcollector/cmd/app/queue_test.go
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1-156
+antcollector/conf/antcollectorsignoz/gateway.persistent-queue.example.yaml
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1-80
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/outline_cache.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1-576
+ai-vision/vfe/src/components/traces-otel/traceProcess.ts
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 3-9,142-148,170,192,226,316-329,331-332,987,989,991,1003-1007
+ai-vision/aivision-py-be/apps/core/management/commands/maintain_trace_read_model.py
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 8-10,45,48-49
+ai-vision/vfe/src/components/diagnose/diagnoser/RawTraceVariablePicker.tsx
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 1028-1052,1055,1064-1067,1140-1143,1155-1158
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_c29f6dfe7e8e50::t_4cf6ca5fc06a56 8075,8270-8271,8376-8377,8410
+antcollector/go.sum
+  s_c29f6dfe7e8e50::t_019a6912a77ca4 228-229,339-340
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/LICENSE
+  s_c29f6dfe7e8e50::t_d992907d9360c5 1-201
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/Makefile
+  s_c29f6dfe7e8e50::t_176bce9fdf546f 1
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/README.md
+  s_c29f6dfe7e8e50::t_c8884833156f52 1-147
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/client.go
+  s_c29f6dfe7e8e50::t_4232a9b1b5a442 1-346
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/config.go
+  s_c29f6dfe7e8e50::t_227c5e88892ff2 1-87
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/default_others.go
+  s_c29f6dfe7e8e50::t_f688f8a9de018d 1-10
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/default_windows.go
+  s_c29f6dfe7e8e50::t_ab1d5088ccc48d 1-15
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/doc.go
+  s_c29f6dfe7e8e50::t_12d9f555d3a703 1-5
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/extension.go
+  s_c29f6dfe7e8e50::t_d57c9458ec63d4 1-157
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/factory.go
+  s_c29f6dfe7e8e50::t_2d0b185b6b4fd7 1-61
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/internal/metadata/generated_status.go
+  s_c29f6dfe7e8e50::t_fb5ea034810f17 1-15
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/internal/metadata/generated_telemetry.go
+  s_c29f6dfe7e8e50::t_a1dbf00abf8c3b 1-17
+antcollector/vendor/github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage/metadata.yaml
+  s_c29f6dfe7e8e50::t_ff3b546e40dd4a 1-11
+antcollector/vendor/go.etcd.io/bbolt/.gitignore
+  s_c29f6dfe7e8e50::t_79f39edd2646cf 1-9
+antcollector/vendor/go.etcd.io/bbolt/.go-version
+  s_c29f6dfe7e8e50::t_33f90b08569809 1
+antcollector/vendor/go.etcd.io/bbolt/LICENSE
+  s_c29f6dfe7e8e50::t_c44ed320017c29 1-20
+antcollector/vendor/go.etcd.io/bbolt/Makefile
+  s_c29f6dfe7e8e50::t_779d6aeed5f6e1 1-62
+antcollector/vendor/go.etcd.io/bbolt/README.md
+  s_c29f6dfe7e8e50::t_d06cc3c74e16fd 1-982
+antcollector/vendor/go.etcd.io/bbolt/bolt_386.go
+  s_c29f6dfe7e8e50::t_558f4138e2ef00 1-7
+antcollector/vendor/go.etcd.io/bbolt/bolt_amd64.go
+  s_c29f6dfe7e8e50::t_f36607da2bf46a 1-7
+antcollector/vendor/go.etcd.io/bbolt/bolt_arm.go
+  s_c29f6dfe7e8e50::t_7067434b15b345 1-7
+antcollector/vendor/go.etcd.io/bbolt/bolt_arm64.go
+  s_c29f6dfe7e8e50::t_48f60b0e6a54e1 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_linux.go
+  s_c29f6dfe7e8e50::t_d16a5bea264297 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_loong64.go
+  s_c29f6dfe7e8e50::t_6bbb6cf64f4306 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_mips64x.go
+  s_c29f6dfe7e8e50::t_5d395d2b9cc56e 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_mipsx.go
+  s_c29f6dfe7e8e50::t_ac2edca33884a0 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_openbsd.go
+  s_c29f6dfe7e8e50::t_156f4364063cba 1-16
+antcollector/vendor/go.etcd.io/bbolt/bolt_ppc.go
+  s_c29f6dfe7e8e50::t_8bf3e37c19832b 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_ppc64.go
+  s_c29f6dfe7e8e50::t_323e3c96344ed6 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_ppc64le.go
+  s_c29f6dfe7e8e50::t_8597a2fc67a54b 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_riscv64.go
+  s_c29f6dfe7e8e50::t_89255806b381f3 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_s390x.go
+  s_c29f6dfe7e8e50::t_168d274a311fa2 1-10
+antcollector/vendor/go.etcd.io/bbolt/bolt_unix.go
+  s_c29f6dfe7e8e50::t_488bed8ae068d0 1-87
+antcollector/vendor/go.etcd.io/bbolt/bolt_unix_aix.go
+  s_c29f6dfe7e8e50::t_afa8aaf1a8e936 1-91
+antcollector/vendor/go.etcd.io/bbolt/bolt_unix_solaris.go
+  s_c29f6dfe7e8e50::t_73c2afcdb95fa0 1-88
+antcollector/vendor/go.etcd.io/bbolt/bolt_windows.go
+  s_c29f6dfe7e8e50::t_5803e29508ab3f 1-117
+antcollector/vendor/go.etcd.io/bbolt/boltsync_unix.go
+  s_c29f6dfe7e8e50::t_e078dcd752fa40 1-9
+antcollector/vendor/go.etcd.io/bbolt/bucket.go
+  s_c29f6dfe7e8e50::t_7317e57021f900 1-799
+antcollector/vendor/go.etcd.io/bbolt/compact.go
+  s_c29f6dfe7e8e50::t_ed5d39bf0bced3 1-119
+antcollector/vendor/go.etcd.io/bbolt/cursor.go
+  s_c29f6dfe7e8e50::t_44376d2926f972 1-429
+antcollector/vendor/go.etcd.io/bbolt/db.go
+  s_c29f6dfe7e8e50::t_5e236afd2faa8d 1-1389
+antcollector/vendor/go.etcd.io/bbolt/doc.go
+  s_c29f6dfe7e8e50::t_20b998c747b62a 1-40
+antcollector/vendor/go.etcd.io/bbolt/errors.go
+  s_c29f6dfe7e8e50::t_7a2a720e8bdc83 1-78
+antcollector/vendor/go.etcd.io/bbolt/freelist.go
+  s_c29f6dfe7e8e50::t_1a382a2901f35f 1-402
+antcollector/vendor/go.etcd.io/bbolt/freelist_hmap.go
+  s_c29f6dfe7e8e50::t_304ca0a0fecf91 1-178
+antcollector/vendor/go.etcd.io/bbolt/mlock_unix.go
+  s_c29f6dfe7e8e50::t_3f5323b08f25e6 1-37
+antcollector/vendor/go.etcd.io/bbolt/mlock_windows.go
+  s_c29f6dfe7e8e50::t_b5ff44de8ca38d 1-11
+antcollector/vendor/go.etcd.io/bbolt/node.go
+  s_c29f6dfe7e8e50::t_a038e29fd12ade 1-610
+antcollector/vendor/go.etcd.io/bbolt/page.go
+  s_c29f6dfe7e8e50::t_862b0adc32d771 1-212
+antcollector/vendor/go.etcd.io/bbolt/tx.go
+  s_c29f6dfe7e8e50::t_3ad196ab951b78 1-797
+antcollector/vendor/go.etcd.io/bbolt/tx_check.go
+  s_c29f6dfe7e8e50::t_d41484a9d7a886 1-226
+antcollector/vendor/go.etcd.io/bbolt/unsafe.go
+  s_c29f6dfe7e8e50::t_8ee61e6c8b010d 1-27
+antcollector/vendor/go.opentelemetry.io/collector/exporter/exporterhelper/queue_sender.go
+  s_c29f6dfe7e8e50::t_08a4b5d0208dd8 20,101-108
+antcollector/vendor/go.opentelemetry.io/collector/exporter/internal/queue/persistent_queue.go
+  s_c29f6dfe7e8e50::t_28e3b08022bef6 55-58,105-110,117-125,128-134,208-214,225,327,337-364,368
+antcollector/vendor/modules.txt
+  s_c29f6dfe7e8e50::t_2ce7c3cfc22af0 116-119,180-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4b2a70be754f486cc2cf66dec33a8789d06f5d07",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4cf6ca5fc06a56": 33,
+    "t_7c0ae38cf4ffe1": 33
+  }
+}

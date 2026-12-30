@@ -1,0 +1,32 @@
+ai-vision/agent-plugins/codex/cdxhooks/src/worker.rs
+  s_c24db9ec2e44f7::t_033fc114ce18fa 236,242,250,253
+  s_c24db9ec2e44f7::t_22657646bf4557 1283-1324,1333,1336,1382,1708,1711-1714,1999
+  s_c24db9ec2e44f7::t_89cec615f655cd 2000-2002
+ai-vision/agent-plugins/codex/cdxhooks/tests/async_parent_integration.rs
+  s_c24db9ec2e44f7::t_033fc114ce18fa 1101-1113,1124-1127
+  s_c24db9ec2e44f7::t_0b2d6da99f0c33 1128-1130
+.github/workflows/hook-latency-diagnostic.yml
+  s_c24db9ec2e44f7::t_033fc114ce18fa 1-44
+ai-vision/agent-plugins/codex/cdxhooks/src/main.rs
+  s_c24db9ec2e44f7::t_22657646bf4557 181,192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "97de52884030b1731d5790c690dedcdc4794837c",
+  "prompts": {},
+  "sessions": {
+    "s_c24db9ec2e44f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29692-8feb-7dc1-93a4-4a308d68f9a8",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_033fc114ce18fa": 10,
+    "t_22657646bf4557": 10
+  }
+}

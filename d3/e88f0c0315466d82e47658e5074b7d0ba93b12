@@ -1,0 +1,22 @@
+docs/rfcs/loongsuite-pilot.md
+  s_041c019177d5ea::t_fc883988a9d5be 86,141,143,155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d3e88f0c0315466d82e47658e5074b7d0ba93b12",
+  "prompts": {},
+  "sessions": {
+    "s_041c019177d5ea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278bc-3bb8-7262-82b3-e435b4fea57c",
+        "model": "coteam/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_fc883988a9d5be": 26
+  }
+}

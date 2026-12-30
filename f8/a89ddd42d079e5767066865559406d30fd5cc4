@@ -1,0 +1,31 @@
+ai-vision/agent-plugins/opencode/observ-opencode/src/semconv.ts
+  s_5c4a55397bbeac::t_fb2b222b1aecf2 368,381-384,407
+ai-vision/agent-plugins/opencode/capabilities/B6.md
+  s_5c4a55397bbeac::t_fb2b222b1aecf2 7,9-11,13-14
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/tool.ts
+  s_5c4a55397bbeac::t_fb2b222b1aecf2 16,247,308-321
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-tool-call-event.ts
+  s_5c4a55397bbeac::t_fb2b222b1aecf2 208-242,267-304
+  s_5c4a55397bbeac::t_65668ecd2467dc 4
+  s_5c4a55397bbeac::t_806ec1d6d15651 305
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_5c4a55397bbeac::t_65668ecd2467dc 18,394-430
+ai-vision/agent-plugins/docs/data-use/opencode/traces.md
+  s_5c4a55397bbeac::t_fb2b222b1aecf2 112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "f8a89ddd42d079e5767066865559406d30fd5cc4",
+  "prompts": {},
+  "sessions": {
+    "s_5c4a55397bbeac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-3413-79d1-a320-db28685c38f5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

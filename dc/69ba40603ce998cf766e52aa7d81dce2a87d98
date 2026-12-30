@@ -1,0 +1,78 @@
+ai-vision/vfe/tests/i18n.test.ts
+  s_1396641bcd6528::t_8d7d64dd4ebf4f 431-447
+ai-vision/vfe/src/pages/LocalAuthPage.tsx
+  s_1396641bcd6528::t_e4cda13b5cb8e4 28,56-59,61-65,86,92-93,98-99,104-105,110-111,114-116,118-122,185-188,195-199,201-204,213-218,232,240-241,252,312-317,570-575
+  s_1396641bcd6528::t_c69ae335d3d3a5 68-72,123,233-234,236-238,291
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_1396641bcd6528::t_112d7fdf529fb3 756,1592-1593,2527-2528
+  s_1396641bcd6528::t_fd5d9ff0415dc5 2961,2991,5116,5704,5739,5751
+ai-vision/vfe/src/components/traces-lf/graph/AgentGraphNode.tsx
+  s_1396641bcd6528::t_ad41db9f6bbd45 154
+ai-vision/vfe/tests/settingsCredentialsDom.test.ts
+  s_1396641bcd6528::t_a634ce12bca177 349-355,360-362,368
+  s_1396641bcd6528::t_4e59f8019de8dc 34-43
+  s_1396641bcd6528::t_6f42644c7b69ab 179,346-348,356-359,363-367,369-373,377-379,381-388,390-394,396-403
+  s_1396641bcd6528::t_98d848f1e2583d 44
+  s_1396641bcd6528::t_061b9288159c5b 380
+ai-vision/vfe/src/components/traces-lf/SessionDetailPanel/SessionDetailPanel.tsx
+  s_1396641bcd6528::t_ad41db9f6bbd45 844-847
+ai-vision/vfe/tests/e2e/localAuth.spec.ts
+  s_1396641bcd6528::t_bb7a24771a9bb6 72-77,199-200,205-214,220,472,476-489
+  s_1396641bcd6528::t_dccb8006d8b89d 196-198,201-204,473-475
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_1396641bcd6528::t_ad41db9f6bbd45 1240-1244
+ai-vision/vfe/src/components/traces-otel/SessionDetailPanel/SessionDetailPanel.tsx
+  s_1396641bcd6528::t_ad41db9f6bbd45 730-733
+ai-vision/vfe/tests/e2e/traceCompareEvidence.spec.ts
+  s_1396641bcd6528::t_f3192d39169308 828
+  s_1396641bcd6528::t_becb693511172e 1189-1196,1201,1253,1256-1257
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_1396641bcd6528::t_112d7fdf529fb3 752,1600-1601,2535-2536
+  s_1396641bcd6528::t_fd5d9ff0415dc5 2969-2970,3000-3001,5129,5717,5752,5764
+ai-vision/vfe/tests/quickDiagnosisDom.test.ts
+  s_1396641bcd6528::t_6f42644c7b69ab 1435-1454,1598
+ai-vision/vfe/tests/e2e/nativeDrawerResponsive.spec.ts
+  s_1396641bcd6528::t_6b204c8382f792 4-9,150,194-195
+  s_1396641bcd6528::t_f3192d39169308 191-193
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_1396641bcd6528::t_fd5d9ff0415dc5 2948-2949,2979-2980,5129,5717,5752,5764
+  s_1396641bcd6528::t_112d7fdf529fb3 731,1579-1580,2514-2515
+ai-vision/vfe/src/components/diagnose/badcase-detail/TraceTranscriptDrawer.tsx
+  s_1396641bcd6528::t_0a00d8f7373b64 373,384,776-781,784
+ai-vision/vfe/src/pages/settings/UnifiedKeysSection.tsx
+  s_1396641bcd6528::t_ebd5ca09051617 16,76-88,235,240-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dc69ba40603ce998cf766e52aa7d81dce2a87d98",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_112d7fdf529fb3": 18,
+    "t_26b2e7a1509384": 18,
+    "t_4e59f8019de8dc": 19,
+    "t_5436a7ddc86162": 19,
+    "t_6b204c8382f792": 18,
+    "t_6f42644c7b69ab": 18,
+    "t_7bca23bca75cc4": 18,
+    "t_8d7d64dd4ebf4f": 18,
+    "t_a634ce12bca177": 19,
+    "t_ad41db9f6bbd45": 18,
+    "t_bb7a24771a9bb6": 18,
+    "t_becb693511172e": 18,
+    "t_dccb8006d8b89d": 18,
+    "t_e4cda13b5cb8e4": 18,
+    "t_f3192d39169308": 18,
+    "t_fd5d9ff0415dc5": 18
+  }
+}

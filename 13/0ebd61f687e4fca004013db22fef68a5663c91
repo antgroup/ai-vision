@@ -1,0 +1,55 @@
+ai-vision/vfe/tests/sessionMessages.test.ts
+  s_3428f72bd46364::t_019038b81b982b 226-240
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_3428f72bd46364::t_019038b81b982b 134,1246-1257,1682,1684-1694,1808-1812,2965,3116
+ai-vision/vfe/tests/spanContent.test.ts
+  s_3428f72bd46364::t_019038b81b982b 6,9,107-127,509-511,523-572
+  s_3428f72bd46364::t_5f18f6f23f01e5 573
+ai-vision/vfe/src/components/traces-otel/traceProcess.ts
+  s_3428f72bd46364::t_019038b81b982b 3,163-167,170-171,173-175,296-404,906-909,926,932-937,939-958,960,963
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_3428f72bd46364::t_019038b81b982b 5801,5804
+ai-vision/vfe/tests/e2e/traceRootProcessReview.spec.ts
+  s_3428f72bd46364::t_019038b81b982b 35-112,152-599
+  s_3428f72bd46364::t_b0af046c5e0632 600
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_3428f72bd46364::t_019038b81b982b 5814,5817
+ai-vision/vfe/tests/traceProcess.test.ts
+  s_3428f72bd46364::t_019038b81b982b 3-6,1718-1820
+  s_3428f72bd46364::t_69d1b7c68f8865 1821
+ai-vision/vfe/src/components/traces-otel/SpanContentEnhancement.tsx
+  s_3428f72bd46364::t_019038b81b982b 41,180-182,184-195,222,233-235,244,302-305,356,361,364-386,388-397,402,425-430,433-447,655,664,686-697,742-747,753,755-759
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_3428f72bd46364::t_019038b81b982b 100,135,332-358,495-499,757,791,887
+ai-vision/vfe/src/components/traces-otel/sessionMessages.ts
+  s_3428f72bd46364::t_019038b81b982b 127-130
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_3428f72bd46364::t_019038b81b982b 5814,5817
+ai-vision/vfe/src/components/traces-otel/shared/MetadataTree.tsx
+  s_3428f72bd46364::t_bf4553329e4b8d 869
+  s_3428f72bd46364::t_019038b81b982b 1091-1097
+ai-vision/vfe/src/components/traces/shared/TraceRecordControls.tsx
+  s_3428f72bd46364::t_019038b81b982b 10-11,18-19,38-39,48
+ai-vision/vfe/src/components/traces-otel/spanContent.ts
+  s_3428f72bd46364::t_019038b81b982b 396-413,421-426,437-500,504-511,523,525,527,529,531-533
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "130ebd61f687e4fca004013db22fef68a5663c91",
+  "prompts": {},
+  "sessions": {
+    "s_3428f72bd46364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d86-4ec0-79e3-9c00-c0d45efecea4",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_019038b81b982b": 13,
+    "t_bf4553329e4b8d": 13
+  }
+}

@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_6e6555ff913a20::t_b9010c800be850 719-721,723
+ai-vision/vfe/tests/e2e/skillTrace.spec.ts
+  s_6e6555ff913a20::t_b9010c800be850 465-481,483-520
+  s_6e6555ff913a20::t_9ed0ed6bbcc1d8 482
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_ingest_mappings.py
+  s_6e6555ff913a20::t_bcb5d77cb3d481 724-756
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "bc294ff197057b74e34d5eeb042507997779e1e5",
+  "prompts": {},
+  "sessions": {
+    "s_6e6555ff913a20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-86fc-7391-a809-601f8ae76725",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

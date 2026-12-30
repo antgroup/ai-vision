@@ -1,0 +1,36 @@
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_708ce999e2bc84::t_0635a5caed573f 742,752
+  s_708ce999e2bc84::t_c004a11027a313 793-794,797
+  s_708ce999e2bc84::t_3c87dd04095ed3 795-796,798,836,838-840,851-854
+  s_708ce999e2bc84::t_4181c065661021 732-741,743-751,753-792,799-835,837,841-850,855-866
+ai-vision/vfe/src/pages/onboarding/pilotMerge.ts
+  s_708ce999e2bc84::t_81a6510b8d38f8 272,274-275,278-279,281-286
+  s_708ce999e2bc84::t_82846ef5df7846 269-271,276-277
+ai-vision/vfe/tests/pilotSetup.test.ts
+  s_708ce999e2bc84::t_82846ef5df7846 723-724
+  s_708ce999e2bc84::t_81a6510b8d38f8 265-312,1045,1047-1053,1065
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "1c1c9af11de519a03acc0ac00184cf8c42b055f3",
+  "prompts": {},
+  "sessions": {
+    "s_708ce999e2bc84": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1e6-5911-7ab2-be0e-70d57df09c67",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0635a5caed573f": 12,
+    "t_3c87dd04095ed3": 12,
+    "t_4181c065661021": 12,
+    "t_81a6510b8d38f8": 12,
+    "t_82846ef5df7846": 12,
+    "t_c004a11027a313": 12
+  }
+}

@@ -1,0 +1,28 @@
+ai-vision/vfe/src/components/traces-otel/shared/MetadataTree.tsx
+  s_7324c3b77bd364::t_737aac0a4296c6 1092-1098
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_7324c3b77bd364::t_737aac0a4296c6 289-291
+ai-vision/vfe/tests/e2e/traceRootProcessReview.spec.ts
+  s_7324c3b77bd364::t_76a4e6e7d81057 101-103,112-113
+  s_7324c3b77bd364::t_737aac0a4296c6 106-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d1471ab46dd08a0093bdb2219858dca157058716",
+  "prompts": {},
+  "sessions": {
+    "s_7324c3b77bd364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278f9-d2d0-7720-86c8-7a44482b053e",
+        "model": "coteam/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_737aac0a4296c6": 4,
+    "t_76a4e6e7d81057": 4
+  }
+}

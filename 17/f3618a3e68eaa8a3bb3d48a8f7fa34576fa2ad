@@ -1,0 +1,25 @@
+ai-vision/agent-plugins/scripts/connect
+  s_1396641bcd6528::t_ddb8a81cf56da1 457-472,915,918-920,1322,1327-1328,1438,1440-1444
+ai-vision/agent-plugins/scripts/tests/test_onboarding_native_permissions.py
+  s_1396641bcd6528::t_495edb247260c5 59-84,153-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "17f3618a3e68eaa8a3bb3d48a8f7fa34576fa2ad",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_495edb247260c5": 7,
+    "t_ddb8a81cf56da1": 7
+  }
+}

@@ -1,0 +1,176 @@
+agentlens/tests/unit/kernel/master/test_sandbox_schedule_isolation.py
+  s_44442941f48271::t_f8e8fd8c5263dc 16,28-35,37-38
+ai-vision/aivision-py-be/apps/core/migrations/0053_alter_space_status.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-18
+ai-vision/aivision-py-be/apps/core/views/onboarding_demo.py
+  s_44442941f48271::t_f8e8fd8c5263dc 69
+ai-vision/aivision-py-be/apps/core/services/ingest_token.py
+  s_44442941f48271::t_f8e8fd8c5263dc 72,101-102
+ai-vision/vfe/src/pages/settings/SettingsPage.tsx
+  s_44442941f48271::t_f8e8fd8c5263dc 5,45-63,70-71,138-316,742,752-760
+agentlens/tests/unit/service/test_space_admission.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-160
+agentlens/src/agentlens/service/space_admission.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-229
+agentlens/src/agentlens/kernel/master/schedule_scanner.py
+  s_44442941f48271::t_f8e8fd8c5263dc 19,120
+  s_44442941f48271::t_f2f3dbf58d1e5b 121-122
+deploy/blueprints/aivision.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 113-116,365,377-381,421
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1242
+agentlens/src/agentlens/service/quick_runs.py
+  s_44442941f48271::t_f8e8fd8c5263dc 51,507-512,519,548-549,555
+agentlens/src/agentlens/infra/ob/models.py
+  s_44442941f48271::t_f8e8fd8c5263dc 6,228-240
+ai-vision/aivision-py-be/README.md
+  s_44442941f48271::t_f8e8fd8c5263dc 168-185
+aivision-cli/blueprints/aivision-source.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 98-101,351-355,451
+deploy/all-in-one/main.go
+  s_44442941f48271::t_f8e8fd8c5263dc 449-450,474
+deploy/docker/compose.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 28,109,367,369
+ai-vision/aivision-py-be/apps/core/migrations/0054_space_archive_attempt.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-29
+ai-vision/aivision-py-be/apps/core/models/__init__.py
+  s_44442941f48271::t_f8e8fd8c5263dc 20
+deploy/blueprints/aivision-source.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 98-101,351-355,451
+antcollector/processor/spaceauthprocessor/processor.go
+  s_44442941f48271::t_f8e8fd8c5263dc 24-26,30,43-45,66-70,94-96
+ai-vision/vfe/tests/modelConnectionNavigationDom.test.ts
+  s_44442941f48271::t_f8e8fd8c5263dc 17-25,76,256-263,274-279,353,483,837-907
+  s_44442941f48271::t_d5890ed3cb6c73 908
+agentlens/src/agentlens/main.py
+  s_44442941f48271::t_f8e8fd8c5263dc 30,111
+ai-vision/aivision-py-be/apps/core/views/agentlens_proxy.py
+  s_44442941f48271::t_f8e8fd8c5263dc 23,27,273-289,294,296,1675-1677,1704-1708,1761-1763
+agentlens/obschema/migrations/versions/014_space_admission.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-28
+ai-vision/vfe/src/components/diagnose/job/TaskDetailDialog.tsx
+  s_44442941f48271::t_f8e8fd8c5263dc 88
+agentlens/src/agentlens/infra/ob/tables/job_table.py
+  s_44442941f48271::t_f8e8fd8c5263dc 153,155-156
+ai-vision/aivision-py-be/apps/core/services/credential_service.py
+  s_44442941f48271::t_f8e8fd8c5263dc 459-462,464-469
+ai-vision/vfe/package.json
+  s_44442941f48271::t_f8e8fd8c5263dc 121
+ai-vision/vfe/src/components/diagnose/job/JobDrawer.tsx
+  s_44442941f48271::t_f8e8fd8c5263dc 467,499
+agentlens/obschema/ddl.sql
+  s_44442941f48271::t_f8e8fd8c5263dc 234-247,249
+agentlens/src/agentlens/infra/ob/tables/task_table.py
+  s_44442941f48271::t_f8e8fd8c5263dc 370,372-373
+ai-vision/vfe/src/agents/lib/observabilityV2Api.ts
+  s_44442941f48271::t_f8e8fd8c5263dc 97-103
+ai-vision/aivision-py-be/apps/core/tests/test_space_archive.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-717
+ai-vision/aivision-py-be/apps/core/models/space.py
+  s_44442941f48271::t_f8e8fd8c5263dc 18,60-74
+  s_44442941f48271::t_687bbdceeca6f3 75-76
+deploy/kubernetes/base/gateway.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 34-35
+ai-vision/vfe/src/components/diagnose/TraceDiagnosisPanel.tsx
+  s_44442941f48271::t_f8e8fd8c5263dc 418
+deploy/docker/compose.external-seekdb.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 28,109,325,327
+ai-vision/aivision-py-be/apps/core/views/space.py
+  s_44442941f48271::t_f8e8fd8c5263dc 5,15,38-53,305,310,330-363,372-373,444-524
+deploy/docker/compose.seekdb.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 30,111,405,407
+agentlens/tests/conftest.py
+  s_44442941f48271::t_f8e8fd8c5263dc 96-97
+ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py
+  s_44442941f48271::t_f8e8fd8c5263dc 96,108-111
+agentlens/tests/unit/infra/ob/test_native_migrations.py
+  s_44442941f48271::t_f8e8fd8c5263dc 20,42
+agentlens/tests/unit/web/routes/test_job_routes.py
+  s_44442941f48271::t_f8e8fd8c5263dc 973-979,981-984,987,989,996,998,1004,1007
+ai-vision/aivision-py-be/apps/core/services/space_archive.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-438
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_44442941f48271::t_f8e8fd8c5263dc 2523-2530,2565-2580,4541-4542,6113-6118
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_44442941f48271::t_f8e8fd8c5263dc 187,400-406,416
+ai-vision/aivision-py-be/apps/core/migrations/0055_merge_0053_merge_pilot_and_telemetry_import_0054_space_archive_attempt.py
+  s_44442941f48271::t_5a5741d8da0caf 1-10
+antcollector/README.md
+  s_44442941f48271::t_f8e8fd8c5263dc 68
+agentlens/tests/unit/infra/ob/test_models.py
+  s_44442941f48271::t_f8e8fd8c5263dc 22-23
+antcollector/pkg/ingestidentity/ingestidentity.go
+  s_44442941f48271::t_f8e8fd8c5263dc 59-64
+antcollector/processor/spaceauthprocessor/space_gate.go
+  s_44442941f48271::t_f8e8fd8c5263dc 1-141
+agentlens/src/agentlens/web/routes/space_admission.py
+  s_44442941f48271::t_f8e8fd8c5263dc 1-35
+ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py
+  s_44442941f48271::t_f8e8fd8c5263dc 11,259-295
+aivision-cli/internal/deploy/kubernetes/config.go
+  s_44442941f48271::t_f8e8fd8c5263dc 46
+antcollector/processor/spaceauthprocessor/processor_test.go
+  s_44442941f48271::t_f8e8fd8c5263dc 11,14,211-359
+deploy/docker/compose.external-oceanbase.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 28,109,325,327
+ai-vision/vfe/src/pages/diagnose/JobPage.tsx
+  s_44442941f48271::t_f8e8fd8c5263dc 794,814
+antcollector/extension/aivisionauthextension/token_test.go
+  s_44442941f48271::t_f8e8fd8c5263dc 143-156
+ai-vision/aivision-py-be/apps/core/urls/api/biz.py
+  s_44442941f48271::t_f8e8fd8c5263dc 45-48,85,167-176
+agentlens/tests/unit/test_sandbox_integrations.py
+  s_44442941f48271::t_f8e8fd8c5263dc 997-1002
+aivision-cli/deploy/kubernetes/gateway.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 34-35
+agentlens/src/agentlens/web/routes/job.py
+  s_44442941f48271::t_f8e8fd8c5263dc 32,161,231,251-256,298,347-362,407
+ai-vision/aivision-py-be/aivision_backend/settings.py
+  s_44442941f48271::t_f8e8fd8c5263dc 151-153
+aivision-cli/deploy/kubernetes/config.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 13
+aivision-cli/deploy/assets-manifest.json
+  s_44442941f48271::t_f8e8fd8c5263dc 5,10,75,95
+aivision-cli/blueprints/aivision.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 113-116,365,377-381,421
+ai-vision/aivision-py-be/apps/core/tests/test_url_auth_boundaries.py
+  s_44442941f48271::t_f8e8fd8c5263dc 60-63
+antcollector/conf/antcollectorsignoz/gateway.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 56-60
+antcollector/extension/aivisionauthextension/token.go
+  s_44442941f48271::t_f8e8fd8c5263dc 38,111
+ai-vision/aivision-py-be/apps/core/tests/test_diagnosis_quick_offline.py
+  s_44442941f48271::t_f8e8fd8c5263dc 4,56-60
+ai-vision/aivision-py-be/apps/core/tests/test_ingest_token_api.py
+  s_44442941f48271::t_e3039c77457eb2 158
+  s_44442941f48271::t_f8e8fd8c5263dc 12,159-168
+deploy/kubernetes/base/config.yaml
+  s_44442941f48271::t_f8e8fd8c5263dc 13
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_44442941f48271::t_f8e8fd8c5263dc 2502-2509,2544-2559,4541-4542,6113-6118
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_44442941f48271::t_f8e8fd8c5263dc 2515-2522,2557-2572,4528-4529,6100-6105
+ai-vision/vfe/pnpm-lock.yaml
+  s_44442941f48271::t_e537b8d500adfd 55,170,205-206,5095-5096,7560,7565,7829,7837,11061
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9eb48cfbcfcd6723c3873bdea42524d6b875faee",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5a5741d8da0caf": 48,
+    "t_e3039c77457eb2": 48,
+    "t_f8e8fd8c5263dc": 48
+  }
+}

@@ -1,0 +1,761 @@
+ai-vision/agent-plugins/langfuse/examples/eino.yaml
+  s_78a499c71d2255::t_e9c56cae892da2 20-22
+ai-vision/agent-plugins/langfuse/examples/eino/README.md
+  s_78a499c71d2255::t_3065433010ec5c 15-16
+ai-vision/agent-plugins/langfuse/examples/eino/go.mod
+  s_78a499c71d2255::t_21d84209e2e2ce 9,20,31,46-52,54-60
+ai-vision/agent-plugins/langfuse/examples/eino/go.sum
+  s_78a499c71d2255::t_da04144d0ee663 18-19,64-65,77,140-157,164-165,169-172,174-175,180-183,185-186,189-194,198-199
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_78a499c71d2255::t_4afc8e6ebbcb83 4482
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_78a499c71d2255::t_69c843b3dc2b49 4482
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_78a499c71d2255::t_519bfb9dcc313a 4469
+ai-vision/vfe/tests/onboardingPagesDom.test.ts
+  s_78a499c71d2255::t_7a97cfed371817 94
+antcollector/go.mod
+  s_78a499c71d2255::t_acae87d74477ba 44-46,50-55,61,70,97,113-117,121-126,128
+antcollector/go.sum
+  s_78a499c71d2255::t_413893b9aad086 41-42,168-169,350-351,520-521,528-529,532-533,536-537,540-541,544-545,558-559,566-567,576-577,584-585,592-593,598-599,613-614,621-622,681-682,775-776,790-791,827-828,833-834,853-854,870-871
+antcollector/vendor/github.com/cenkalti/backoff/v7/CHANGELOG.md
+  s_78a499c71d2255::t_e155b2753b8235 8-58,79-80
+antcollector/vendor/github.com/cenkalti/backoff/v7/README.md
+  s_78a499c71d2255::t_cc216dc1471088 10-17,20-76,78-79,81,89-90,95-96
+antcollector/vendor/github.com/cenkalti/backoff/v7/backoff.go
+  s_78a499c71d2255::t_e918fddcd232db 7-10
+antcollector/vendor/github.com/cenkalti/backoff/v7/error.go
+  s_78a499c71d2255::t_43c0441cef2a12 4,9-79,82-84,89,92-93,96-100,102-115,118,121-129,134-136,139-146
+antcollector/vendor/github.com/cenkalti/backoff/v7/exponential.go
+  s_78a499c71d2255::t_a9b84a58e1a58e 4,118-123
+antcollector/vendor/github.com/cenkalti/backoff/v7/retry.go
+  s_78a499c71d2255::t_7c93655d913491 12-14,17-20,27,32,35-40,54-55,62-64,71-93,100-107,109-113,138-141,144-157,162,168,171-172,177-182,184-185,191-193,200-202,204
+antcollector/vendor/github.com/cenkalti/backoff/v7/ticker.go
+  s_78a499c71d2255::t_a6c3e39891f465 19,36,43-45,48,53-57
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule/parse.go
+  s_78a499c71d2255::t_3fd82b3beb54c7 21-64,75-77
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/BUILD.bazel
+  s_78a499c71d2255::t_9298e865c829f9 41,53,57,62,70,84
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/context.go
+  s_78a499c71d2255::t_a80d6d7eb70536 7,40-46,118-121,161-175,186-195,217-220,223-231,233,238,245,247-262,361,365-370
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/convert.go
+  s_78a499c71d2255::t_ee28dcd8651828 6,48-78,81,101,125,145,169,189,211-213,215-220,222,225-226
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/errors.go
+  s_78a499c71d2255::t_d89083819ed96e 137-138
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/fieldmask.go
+  s_78a499c71d2255::t_55b1a0e8741530 9,69-70,73-78,103-105,132,136-151,153,158-178,180
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/handler.go
+  s_78a499c71d2255::t_a5431514747823 213-216
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/marshal_jsonpb.go
+  s_78a499c71d2255::t_aa0e9807b7d691 8,14,35-49,271-274,276,279-285,292-295,298-300,331-335,351-361,364-369,372-374,382-418
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/marshal_proto.go
+  s_78a499c71d2255::t_e8151d05d6c673 43-49
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/marshaler_registry.go
+  s_78a499c71d2255::t_59e67fdaf89018 47-58
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/mux.go
+  s_78a499c71d2255::t_618b26d9830d30 7,48-50,81,144-156,172-176,178-190,195-203,208-213,215,219,427-438,444,448,479-489,492-494,509,535-538,541-545,547-548,552,554-561,583-596,600,609,611-612,616,659-664,670-671
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/pattern.go
+  s_78a499c71d2255::t_e73610258ed1cd 29-31,49-62,71-76,132-140,164,171-175,191-194,208-230,248-255,267-276
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/runtime/query.go
+  s_78a499c71d2255::t_028f8cd08b2b08 18,25-52,74-75,77-81,83-86,90-91,94-99,106-130,134,169,216-227,284-325,345,380,386,426,432,477-479,493-500
+antcollector/vendor/github.com/grpc-ecosystem/grpc-gateway/v2/utilities/trie.go
+  s_78a499c71d2255::t_d1eaac541271be 75,160-164,175-179,181
+antcollector/vendor/go.opentelemetry.io/auto/sdk/internal/telemetry/attr.go
+  s_78a499c71d2255::t_41218dceea788b 9
+antcollector/vendor/go.opentelemetry.io/auto/sdk/internal/telemetry/span.go
+  s_78a499c71d2255::t_387be6c3e03a29 85,92,303
+antcollector/vendor/go.opentelemetry.io/auto/sdk/span.go
+  s_78a499c71d2255::t_5957d9bf77792f 330-331
+antcollector/vendor/go.opentelemetry.io/otel/.codespellignore
+  s_78a499c71d2255::t_70f54b440062cc 12-14
+antcollector/vendor/go.opentelemetry.io/otel/.golangci.yml
+  s_78a499c71d2255::t_78d2cddc33524f 78-90,112,114
+antcollector/vendor/go.opentelemetry.io/otel/.lycheeignore
+  s_78a499c71d2255::t_b4f983c0e7c3d4 3,12,29-49
+antcollector/vendor/go.opentelemetry.io/otel/CHANGELOG.md
+  s_78a499c71d2255::t_1bad9dffc5ed05 7-8,15-220,453-461,4113-4114
+antcollector/vendor/go.opentelemetry.io/otel/CODEOWNERS
+  s_78a499c71d2255::t_cc364e62fa3791 15
+antcollector/vendor/go.opentelemetry.io/otel/CONTRIBUTING.md
+  s_78a499c71d2255::t_634fd535739f72 22-36,130-137,163,172-173,540-547,777-778,1077,1079,1083,1243
+antcollector/vendor/go.opentelemetry.io/otel/RELEASING.md
+  s_78a499c71d2255::t_911e6190b118c8 20,41-42,46-47
+antcollector/vendor/go.opentelemetry.io/otel/THREAT_MODEL.md
+  s_78a499c71d2255::t_c5e2fcbc4474de 1-59
+antcollector/vendor/go.opentelemetry.io/otel/VERSIONING.md
+  s_78a499c71d2255::t_7bd65fa8d3735f 29-31,78-79,95-96,140-141
+antcollector/vendor/go.opentelemetry.io/otel/attribute/hash.go
+  s_78a499c71d2255::t_a8c2d554f2400d 105,109-122,137,142,144,147,151,157,166,168,171,175,181,190,192,195,199,205,214,216-217,219-221,223-226,229,231,236,241-242,244,247,251,256,262,270,279-280,282-283,286-287,289,292-293,295,297,300-301,303,305,307,310-311,313,315,317,319,323,326
+antcollector/vendor/go.opentelemetry.io/otel/attribute/set.go
+  s_78a499c71d2255::t_2c4ee57056d6ca 18,108-110,127-131,201-202,212,219,221,229-239,281-282,284-285,309-312
+antcollector/vendor/go.opentelemetry.io/otel/baggage/README.md
+  s_78a499c71d2255::t_adbc9ae5d1a188 4-5
+antcollector/vendor/go.opentelemetry.io/otel/baggage/baggage.go
+  s_78a499c71d2255::t_cdc4fdbfa3b14a 157-158,521-523,703-705
+antcollector/vendor/go.opentelemetry.io/otel/dependencies.Dockerfile
+  s_78a499c71d2255::t_2d2d65e450f5e3 3
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/LICENSE
+  s_78a499c71d2255::t_53803d57fa2366 202-231
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/README.md
+  s_78a499c71d2255::t_fee869e97e014f 4-8
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/client.go
+  s_78a499c71d2255::t_93fc43c52e2589 4,8-9,12-13,19,27-30,44-47,108-115,120,124,131-139,144-145,149-150,156,172,174,178-183
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/config.go
+  s_78a499c71d2255::t_052fea0b8e5179 4,7,69-71,88-90,117-118,120-121,124,129,237-246,254-256
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/doc.go
+  s_78a499c71d2255::t_49c9eba0174539 15-16,24-25,44-45,81-83,88
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/exporter.go
+  s_78a499c71d2255::t_ac57db96eea01c 4,8,12-16,19,30,38-40,56-68,74-76,97-104,107,109,115,126,150,154,161-162,170
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/counter/counter.go
+  s_78a499c71d2255::t_b3a15ce50e8cea 1-31
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/envconfig/envconfig.go
+  s_78a499c71d2255::t_0f5b9672ed6d4f 4-9,16,63,73,75-98,110,121-126,187,191,194,197-209,212-214,216-223,227,240-254
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/gen.go
+  s_78a499c71d2255::t_1b28e3625f86f1 4-5,10-14,18-19,21,23-24,28,38-46
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/grpcendpoint/grpcendpoint.go
+  s_78a499c71d2255::t_9e7ffb1d18e311 1-39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/observ/instrumentation.go
+  s_78a499c71d2255::t_60ffe3a31da9cf 1-345
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/observ/target.go
+  s_78a499c71d2255::t_a0ee999c46920a 1-142
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/oconf/envconfig.go
+  s_78a499c71d2255::t_6edfbdcddb651d 4-7,18,52-59,62-83,86-105,109-120,128-135,145,154-156,158-164,172-177,189,201,203,205,207-209,233-235
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/oconf/options.go
+  s_78a499c71d2255::t_2b1cb31e7e4a11 4-8,12,26-27,41-43,57,59-67,72-77,80,100-104,118,120-122,126,136-140,152-156,158,160-162,164,169,172,179,181,256,271,287,294-296,304-305,307-311,313,316-320,322,325-338,341,349,351-355,361,369-370,381-382,390-391,399,402,407-441,449-459,467-468,476-477,484-491
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/oconf/optiontypes.go
+  s_78a499c71d2255::t_8b7cdde7dd4743 4-7
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/oconf/tls.go
+  s_78a499c71d2255::t_3033fb1a78ff9e 4-7,17
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/partialsuccess.go
+  s_78a499c71d2255::t_50a34e8d13facc 4-7,32-42,44,49-53
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/retry/retry.go
+  s_78a499c71d2255::t_5aa1dd5c0ab731 4-6,10,17-19,22,30-31,33-34,36,39-41,44,51-52,54-55,57-59,62-63,83-85,97-104,109-115,119,125,128-130,143
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/transform/attribute.go
+  s_78a499c71d2255::t_5f70e64560667c 4-7,11-12,44,82-97,105,152,154-163
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/transform/error.go
+  s_78a499c71d2255::t_1fe0356ad618ce 4-7,61
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/transform/metricdata.go
+  s_78a499c71d2255::t_db45e221acc2b3 4-6,9,18-19,32,50-52,55,82-84,88,90,92,94,207-209,224-226,238,259-261,291
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/transform/utf8.go
+  s_78a499c71d2255::t_930c79804c031b 1-39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/x/README.md
+  s_78a499c71d2255::t_7a983d03260af1 1-55
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/x/observ.go
+  s_78a499c71d2255::t_0c429bc2119895 1-22
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/internal/x/x.go
+  s_78a499c71d2255::t_6d7e4e0ef351db 1-58
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc/version.go
+  s_78a499c71d2255::t_f4b558c63256cb 4,8
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/README.md
+  s_78a499c71d2255::t_3145a0ae5b7f5b 4-13
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/client.go
+  s_78a499c71d2255::t_0d3aed2d2e9ebf 13-14,23-24,36-42,73,75-77,80,97-100,125-132,177-182,217,224,248,271-281,376,378
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/config.go
+  s_78a499c71d2255::t_4df6f962533424 203-211
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/doc.go
+  s_78a499c71d2255::t_ded86bc46a98c1 29-30,49-50
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/exporter.go
+  s_78a499c71d2255::t_2a039e273b5421 12
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/envconfig/envconfig.go
+  s_78a499c71d2255::t_e8948e3de91e5e 16,74,76-99,111,122-127,188,192,195,203-210,214-215,217-224,228
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/gen.go
+  s_78a499c71d2255::t_390752779136f8 9-10,15-16,18,20-21,25-27,29-31,33-34,41-43
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/observ/count.go
+  s_78a499c71d2255::t_a97f4023461d9f 6
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/observ/instrumentation.go
+  s_78a499c71d2255::t_13f6240be65353 20,28-29,155,177
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/oconf/envconfig.go
+  s_78a499c71d2255::t_062e1852fe52e5 52-59,62-63,66,72-80,86-87,90,102,119-120,145,150-160,165-167,169-175,183-187,189-194,196
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/oconf/options.go
+  s_78a499c71d2255::t_7f5b3d3702dedd 12,19,21,38-40,54,56-65,75,89-94,206,222,229-231,239-240,245,251,253-254,263,271,273-277,283,291-292,294,300-301,309-310,318,321,326-364,372-373,381-393,401-402,410-411,419
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/partialsuccess.go
+  s_78a499c71d2255::t_01df84cf5fbe85 49-53
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/response.go
+  s_78a499c71d2255::t_019eb406bcdf5c 1-50
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/retry/retry.go
+  s_78a499c71d2255::t_844c09733e19e1 17-19,22,30-31,33-34,36,39-41,44,51-52,54-55,57-59,62-63,97-98,101,113-114,125,128-130
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/transform/attribute.go
+  s_78a499c71d2255::t_6c1174e229334a 10,44,82,152,154-155
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/transform/error.go
+  s_78a499c71d2255::t_828b35b64d7b76 14
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/transform/metricdata.go
+  s_78a499c71d2255::t_05689758bb5a21 15-17,32,50-51,55,82-84,238
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/transform/utf8.go
+  s_78a499c71d2255::t_0753bcc8264ab1 1-39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/version.go
+  s_78a499c71d2255::t_6c7c3ce89010fa 8
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp/internal/x/x.go
+  s_78a499c71d2255::t_ff1793c6906cab 37,39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/internal/tracetransform/attribute.go
+  s_78a499c71d2255::t_7731decffb9053 49,87,157,159-160
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/internal/tracetransform/gen.go
+  s_78a499c71d2255::t_9fc00ed3f4135d 1-7
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/internal/tracetransform/instrumentation.go
+  s_78a499c71d2255::t_1f88765872a509 12-13,19-20
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/internal/tracetransform/span.go
+  s_78a499c71d2255::t_ab0b4aee675aa7 51,64,108,148,171,201
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/internal/tracetransform/utf8.go
+  s_78a499c71d2255::t_fe246cee0667bb 1-39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/README.md
+  s_78a499c71d2255::t_5d6069a12e7175 4-13
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/doc.go
+  s_78a499c71d2255::t_4f0bb46a5b8a9a 15-17,25-26,45-46
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/envconfig/envconfig.go
+  s_78a499c71d2255::t_24e87982849757 16,73,75-98,110,121-126,187,191,194,202-209,213-214,216-223,227,245-247,249
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/gen.go
+  s_78a499c71d2255::t_b34aa6f687f583 13-14,16-18,32-33
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/grpcendpoint/grpcendpoint.go
+  s_78a499c71d2255::t_8478996e8881ab 1-39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/observ/instrumentation.go
+  s_78a499c71d2255::t_a5b6f65d808354 21-22,47,121,150,172,293,305
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/observ/target.go
+  s_78a499c71d2255::t_9386426e4d3ec6 24,30,38-39,63,73-74,100-101
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/otlpconfig/envconfig.go
+  s_78a499c71d2255::t_26c01f5555e9cc 18-19,51-58,61-62,65,71-79,85-86,89,101,119-120,125-126,134-139,143-144,148,157-159,161-167,175-193
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/otlpconfig/options.go
+  s_78a499c71d2255::t_5ac854fa3c1317 12,26,28,50,57,61,71,94,129,140-144,146,150,152,157,160,167,169,259,275,295-299,301,304,306-307,313-326,329,337,339-343,349,357-358,369-370,378-379,387,390,395-429,437-438,446-447,455,462-484
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/otlpconfig/optiontypes.go
+  s_78a499c71d2255::t_40f46b904b6c0f 41-52
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/partialsuccess.go
+  s_78a499c71d2255::t_eb076bbfa6e186 49-53
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/retry/retry.go
+  s_78a499c71d2255::t_bbdacd3072e6e1 17-19,22,30-31,33-34,36,39-41,44,51-52,54-55,57-59,62-63,97-98,101,113-114,125,128-130
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/version.go
+  s_78a499c71d2255::t_a24b3fd07a7f8c 8
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/internal/x/x.go
+  s_78a499c71d2255::t_0ecfd358b7816d 37,39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc/options.go
+  s_78a499c71d2255::t_37cb5e375c9851 7,77-80,94,113-114,116-117,120,125
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/README.md
+  s_78a499c71d2255::t_7db22a810ad1d9 4-5
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/client.go
+  s_78a499c71d2255::t_d3d2df6c73cf33 13-14,32,36-39,68-75,88,90-92,95,113-120,137,171,200-202,219,226-233,237-243,245-250,262,285-303,316-327,422,424,489-496,508-589
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/doc.go
+  s_78a499c71d2255::t_4192e4bacf50f9 5,29-30,49-50,69-77
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/envconfig/envconfig.go
+  s_78a499c71d2255::t_2b26e4999a9d27 16,74,76-99,111,122-127,188,192,195,203-210,214-215,217-224,228
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/gen.go
+  s_78a499c71d2255::t_f1aab9fcad8b5a 9-10,15-16,18-20
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/observ/instrumentation.go
+  s_78a499c71d2255::t_d9d152662fae55 23,27-28,87-89,93-99,112,121,126,162,172-173,180,184,187-188,196-197,204-205,211-212
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/otlpconfig/envconfig.go
+  s_78a499c71d2255::t_96c58d707e231d 19,51-58,61-62,65,71-79,85-86,89,101,119-120,125-126,134-138,140-145,147,152-161,165,174-176,178-184,192-210
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/otlpconfig/options.go
+  s_78a499c71d2255::t_526b94c0de6ee6 12,19,27,40-42,53,55-65,75,95-101,134,145-149,151,155,157,162,165,172,174,264,280,303,309,311-312,321,329,331-335,341,349-350,361-362,370-371,379,382,387-425,433-434,442-454,462,469-491
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/otlpconfig/optiontypes.go
+  s_78a499c71d2255::t_2942ecabcf75b7 41-52
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/otlpjson/export_trace_service_request.go
+  s_78a499c71d2255::t_ccb8e7a9eee39a 1-652
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/otlpjson/export_trace_service_response.go
+  s_78a499c71d2255::t_151e57f6ca451e 1-22
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/partialsuccess.go
+  s_78a499c71d2255::t_df12cec45f0e1a 49-53
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/response.go
+  s_78a499c71d2255::t_8adbb3f34254c4 1-50
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/retry/retry.go
+  s_78a499c71d2255::t_79bee44132ab39 17-19,22,30-31,33-34,36,39-41,44,51-52,54-55,57-59,62-63,97-98,101,113-114,125,128-130
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/version.go
+  s_78a499c71d2255::t_053f8fc940da2e 8
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/x/README.md
+  s_78a499c71d2255::t_74ca4d80652d1a 1-36
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/internal/x/x.go
+  s_78a499c71d2255::t_e9469014f6b1b5 37,39
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp/options.go
+  s_78a499c71d2255::t_e75e26fdce42f5 20-22,37-43,124-132,159-165,180-188
+antcollector/vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/version.go
+  s_78a499c71d2255::t_76f1474948ab05 8
+antcollector/vendor/go.opentelemetry.io/otel/internal/global/meter.go
+  s_78a499c71d2255::t_93a6a4c5111f95 591-593
+antcollector/vendor/go.opentelemetry.io/otel/internal_logging.go
+  s_78a499c71d2255::t_2259db2f4f4353 13-17
+antcollector/vendor/go.opentelemetry.io/otel/log/embedded/embedded.go
+  s_78a499c71d2255::t_5cc33a9fb0e419 14,26
+antcollector/vendor/go.opentelemetry.io/otel/metric/asyncfloat64.go
+  s_78a499c71d2255::t_4eeb308768c6e7 263-265,272-274,279-281,286
+antcollector/vendor/go.opentelemetry.io/otel/metric/asyncint64.go
+  s_78a499c71d2255::t_e13ee75f725ec0 259-261,268-270,275-277,282
+antcollector/vendor/go.opentelemetry.io/otel/metric/doc.go
+  s_78a499c71d2255::t_c630527a883290 70-73
+antcollector/vendor/go.opentelemetry.io/otel/metric/instrument.go
+  s_78a499c71d2255::t_4dd3c97378949d 203-205,207-212
+antcollector/vendor/go.opentelemetry.io/otel/metric/syncfloat64.go
+  s_78a499c71d2255::t_c9d905188eb499 212-213
+antcollector/vendor/go.opentelemetry.io/otel/metric/syncint64.go
+  s_78a499c71d2255::t_bea07867831259 212-213
+antcollector/vendor/go.opentelemetry.io/otel/propagation/trace_context.go
+  s_78a499c71d2255::t_02110fdb39f020 70-73,123,134-148
+antcollector/vendor/go.opentelemetry.io/otel/renovate.json
+  s_78a499c71d2255::t_3ec3c40b26196a 10-11,17
+antcollector/vendor/go.opentelemetry.io/otel/sdk/instrumentation/doc.go
+  s_78a499c71d2255::t_ac3a127a1dbb33 8-11
+antcollector/vendor/go.opentelemetry.io/otel/sdk/internal/x/README.md
+  s_78a499c71d2255::t_a739368d3dfbef 12-13,41-97
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/README.md
+  s_78a499c71d2255::t_ac7f65c86bc892 4-13
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/aggregation.go
+  s_78a499c71d2255::t_d6466bff8fa55f 183-186
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/cache.go
+  s_78a499c71d2255::t_8114f3e0545091 7,56-76
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/config.go
+  s_78a499c71d2255::t_447b392ae98c35 9,19-25,33-34,86-92,98,104-131,154-156,188,194-198
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/doc.go
+  s_78a499c71d2255::t_c66fd14d1cb2c4 89-116
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/env.go
+  s_78a499c71d2255::t_50f88e122bd153 8,16-19,27-28,31-54,64-68,72,75-76
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/exemplar/exemplar.go
+  s_78a499c71d2255::t_ecb64f2270c9ab 22-25,28-30
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/experimental.go
+  s_78a499c71d2255::t_eae268333b8030 1-47
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/experimental_configurator_config.go
+  s_78a499c71d2255::t_844e698405c1c5 1-46
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/experimental_configurator_instrument.go
+  s_78a499c71d2255::t_e33fc62e46e8d6 1-78
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/experimental_configurator_meter.go
+  s_78a499c71d2255::t_0273cf4969f9c9 1-334
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/experimental_finish.go
+  s_78a499c71d2255::t_cbbd8b6cee31ec 1-297
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/instrument.go
+  s_78a499c71d2255::t_f7078b73d4675d 161-164,191,193,214,219,254,259
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/aggregate.go
+  s_78a499c71d2255::t_f3dfdafe714ed8 21-26,80-93,167-168,170-178
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/atomic.go
+  s_78a499c71d2255::t_108359d0a306e7 7,12,155-159,250-397,405,418-424,442,499-529,532,553,568,571-573,576
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/bound_sum.go
+  s_78a499c71d2255::t_6614f674e56287 1-557
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/exemplar.go
+  s_78a499c71d2255::t_ea1e2e7581e397 8,19-26,39-43,55,57
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/exponential_histogram.go
+  s_78a499c71d2255::t_afe60df9bc7624 21-23,29-33,46-48,62-63,70,73-77,81-93,96-100,109-117,119-162,164-169,182-183,199-204,261-262,264-265,269,284-291,293-390,396-409,413-415,419-431,433-434,436-438,440-447,449-451,454-456,458-498,500-504,506-519,522-555,558-559,563-584,588-593,597,599-600,605-607,612-613,620-623,629,631,637-639,644,654-655,657-659,667-668,677,679,683-684,686,688-689,691,695-696,699-700,706-829,838,844-850,854,857-925,927,929-931,933-937,939,943-944,946-951,953
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/finish_histogram.go
+  s_78a499c71d2255::t_f92abe2361940e 1-336
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/finish_lastvalue.go
+  s_78a499c71d2255::t_dcbd3713d093db 1-365
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/finish_sum.go
+  s_78a499c71d2255::t_5101823b61f4a3 82-85,108-111,132-133,137-142,147-148,152-154,176,238,260-261,266-268,277,279,288,293,295,302-330,332-351,366-367
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/histogram.go
+  s_78a499c71d2255::t_b79aa7f08b81f2 26-33,97-98,114,148-169,177,226-227,237,240
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/lastvalue.go
+  s_78a499c71d2255::t_d6e218e32a1b44 28-42,47,67,79,90-91,104,106-109,111,114,121,217-221,227-230,242-264
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/aggregate/sum.go
+  s_78a499c71d2255::t_08c0b6f41ce8e1 31-43,49,66,94,108,190,214,216-217,225-228,256,271,295-303,305,307-315,317,325-329,331
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/finish/doc.go
+  s_78a499c71d2255::t_fd95721c49b9d4 4
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/finish/instrument.go
+  s_78a499c71d2255::t_3bd029797c69f3 1-120
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/finish/lifecycle.go
+  s_78a499c71d2255::t_9c1a1a004c320b 7,39-42,169-197,255,270-289,291-293,295,297-300,304
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/finish/meter.go
+  s_78a499c71d2255::t_42384e886d0fe1 1-56
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/finish/registry.go
+  s_78a499c71d2255::t_f8cd4b0e45383e 1-80
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/internal/observ/instrumentation.go
+  s_78a499c71d2255::t_209915ad1b020a 19-20,105-108
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/manual_reader.go
+  s_78a499c71d2255::t_e87d6d64d2797c 22,216,227-229,237,248-250
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/meter.go
+  s_78a499c71d2255::t_94da8234e4eb96 74,92,106,121,134,151,197,221,245,255,273,290,305,318,335,381,405,429,487,489-490,599,631,653,662,669,684,693,701,711,719,731,740,747,762,771,779,789,797,809,819,836-845
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/metricdata/data.go
+  s_78a499c71d2255::t_26c46b49fd89e7 239-242,245-247
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/periodic_reader.go
+  s_78a499c71d2255::t_631d67a96f624e 18,42,106-111,210,255-265,274-277,279,282-284,315-316,320-321,330,340,345,347,358,427-429,450
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/pipeline.go
+  s_78a499c71d2255::t_df04740f9da13d 11-12,15,24-25,51,64,89,226-230,244-246,253,256-315,317-318,323,328-338,340,343,347-348,356,359-361,363-372,375-389,391-501,514,518,522-538,564-566,576,581,583-584,606-611,613,616-619,644,646,648-649,657,659-668,670-674,676,749-751,755,758,760,764,766,771,773,775,779,793,806,812,883,887,923-927,932,943,948,955,959
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/provider.go
+  s_78a499c71d2255::t_d779d78208483a 8,19-39,48-58,60,77-83,86-96,98-134,181-190,192-205,252-254
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/reader.go
+  s_78a499c71d2255::t_dacbf947696774 241,252-254,260-262,270,287-289,295-297
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/version.go
+  s_78a499c71d2255::t_55ca593759aba9 8
+antcollector/vendor/go.opentelemetry.io/otel/sdk/metric/view.go
+  s_78a499c71d2255::t_c563e07f7bc45c 109
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/README.md
+  s_78a499c71d2255::t_5414fb7ed23f5b 4-12
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/builtin.go
+  s_78a499c71d2255::t_c7f3ac80cb2201 16
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/container.go
+  s_78a499c71d2255::t_2d49d1b8fe72f6 14
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/doc.go
+  s_78a499c71d2255::t_caaa8be0e97d2e 13-29
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/env.go
+  s_78a499c71d2255::t_b8ad01650a1c6f 8,16,74,78,82-83,88,93-94
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/host_id.go
+  s_78a499c71d2255::t_260c26f8728c4e 11
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/os.go
+  s_78a499c71d2255::t_453767da0029c4 11
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/process.go
+  s_78a499c71d2255::t_fd490831812950 14
+antcollector/vendor/go.opentelemetry.io/otel/sdk/resource/resource.go
+  s_78a499c71d2255::t_58bcbab0ad53e9 280-281,287-288
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/README.md
+  s_78a499c71d2255::t_9604ba79fe93e1 4-12
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/doc.go
+  s_78a499c71d2255::t_373dd27fa4dfba 12-109
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/internal/env/env.go
+  s_78a499c71d2255::t_e42f9635bd0bb1 71,91,98-106,122-123,125,129-130,132
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/internal/observ/batch_span_processor.go
+  s_78a499c71d2255::t_c8eaa6e0bfa569 16-17
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/internal/observ/simple_span_processor.go
+  s_78a499c71d2255::t_537b068d3cae8a 15-16
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/internal/observ/tracer.go
+  s_78a499c71d2255::t_08b88719d76c1e 16
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/provider.go
+  s_78a499c71d2255::t_6318a2f38c250b 78-83,220,222-224,243-253,259-284,289,292-293,298-299,301-302,304-306,308-313,318-321,332,340-354,360-361,366-384,397,401-423,458,461-463,483-485
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/sampler_env.go
+  s_78a499c71d2255::t_aa57de1b9d5826 26-27,62,69
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/sampling.go
+  s_78a499c71d2255::t_67877304b2de50 224,234-236,242,252-254,259,269-271,277,287-289
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/simple_span_processor.go
+  s_78a499c71d2255::t_b0cfe1d7ed679a 71-78
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/span.go
+  s_78a499c71d2255::t_1af82d7b50d290 22,474,819,823
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/span_processor.go
+  s_78a499c71d2255::t_71182526da5b86 9,53-56,60-68,72,76-147
+antcollector/vendor/go.opentelemetry.io/otel/sdk/trace/tracer.go
+  s_78a499c71d2255::t_74b6be69d8c439 62-65,70,72
+antcollector/vendor/go.opentelemetry.io/otel/sdk/version.go
+  s_78a499c71d2255::t_d41ad56d73e33a 9
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/MIGRATION.md
+  s_78a499c71d2255::t_9db3481b447c85 1-238
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/MIGRATION_NOTES.md.inc
+  s_78a499c71d2255::t_8c48d2073e53e1 1-131
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/README.md
+  s_78a499c71d2255::t_6de01716a286f6 1,3
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/attribute_group.go
+  s_78a499c71d2255::t_a30e4957cf21f1 31,47,92,275,385,399-400,408,489,499-500,846,855,1465,1467,1521-1522,1525,1535-1536,1775-1784,1822-1853,1894-1901,1928-1942,1972-1987,2071-2142,2182-2270,2810,2823-2878,2891-2965,2970,2976-2998,3005-3026,3181-3182,3283-3285,3329-3331,3627,3730,3820,3955,3980-3982,4123-4125,4180-4182,4186,4189-4192,4207-4209,4243-4248,4284-4286,4371-4374,4399-4402,4417-4421,4454-4457,4474-4476,4497-4502,4703,4829,4861,4903-4906,4912-4918,4921-4970,4980-5020,5025-5028,5033-5056,5064-5070,5262,5264-5266,5268,5270,5272-5275,5277-5278,5480,5488-5503,5677,5683-5693,6065,6083,6214-6215,6369,6732-6772,6926-6954,7545-7546,7553-7629,7699,7766-7767,7810,7865-7914,8013-8068,10633-10717,10721-10722,10733,10743-10744,10755,10765,10798,10801,10810-10811,10818,10824-10825,10832,10946-10948,10988,11079-11081,11088-11093,11095-11101,11103-11108,11229,11233,11236,11239,11242,11245,11248,11251,11254,11257,11260,11263,11266,11321,11333,11359,11379,11388-11437,11449-11489,11492,11501-11550,11562-11602,11703,11708-11731,11739-11745,11748,11753-11775,11783-11789,11809,11812,11815,11818,11821,11824,11827,11830,11833,11836,11839,11912,11950,12234,12417,12621,12625,12629,12633,12665,12815-12816,12827-12828,12920-12921,12928-12929,13727-13928,13939,13953,13972,13978-13980,13984,13990-13993,13995-13997,14004,14028-14041,14044-14049,14052-14056,14062,14067,14241,14253-14308,14321-14395,14400,14405-14427,14434-14455,14473-14501,14609-14622,14676,14682,14693,14698,14766-14769,14775-14781,14784-14832,14842-14882,14886-14889,14894-14916,14923-14929,14932-14934,14938,14940-14941,14949,14960,14971,14982,14993,15004,15016,15025,15047,15053-15057,15077,15080,15083,15090,15093,15096,15099,15102,15105,15112,15115,15122,15125,15132,15134-15136,15138,15144,15147,15164,15167,15273,15275-15276,15278,15280-15281,15283,15285-15286,15288,15290-15291,15293,15295-15296,15298,15300-15301,15303,15305-15306,15308,15310-15311,15313,15315-15316,15318,15320-15321,15323,15325-15326,15328,15330-15331,15333,15335-15336,15453,15474,16075,16078,16112-16113,16162-16163,16167-16172,16195-16196,16261-16262,16266-16271,16293-16294,16301,16331-16334,16437,16453
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/doc.go
+  s_78a499c71d2255::t_ba8f1570ff6bdf 9
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/error_type.go
+  s_78a499c71d2255::t_be2680555bb215 28-29,57,72-75,77-95
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/otelconv/README.md
+  s_78a499c71d2255::t_a4a6798fc25760 1-5
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/otelconv/metric.go
+  s_78a499c71d2255::t_d86d7c967994f7 36,39,41,44,67,124-125,136-137,150,280,295-296,308-309,322,378,393-394,405-406,419,524,539-540,552-553,566,615,630-631,643-644,657,787,802-803,815-816,829,885,901-902,914-915,928,1033,1049-1050,1062-1063,1076,1125,1139-1140,1152-1153,1166,1204-1205,1215-1216,1246-1247,1257-1258,1303-1307,1312,1327-1328,1339-1340,1353,1481,1496-1497,1509-1510,1523,1579,1594-1595,1606-1607,1620,1725,1741-1742,1754-1755,1768,1817,1829-1832,1838,1843-1844,1857,1887,1891-1902,1920-1931,1950-1952,1958,1963-1964,1977,2007,2014-2015,2027-2028,2041,2157-2158,2169-2170,2183,2224-2238,2271-2285,2326-2327,2339-2340,2353,2410-2411,2423-2424,2437,2488-2489,2500-2501,2514,2565-2566,2578-2579,2592,2633-2647,2680-2694,2735-2736,2748-2749,2762,2819-2820,2832-2833,2846,2897-2898,2910-2911,2924,2975-2976,2987-2988,3001,3097-3098,3109-3110,3123,3166-3167,3178-3179,3192,3297-3298,3309-3310,3323
+antcollector/vendor/go.opentelemetry.io/otel/semconv/v1.45.0/schema.go
+  s_78a499c71d2255::t_731afefcc144ce 11
+antcollector/vendor/go.opentelemetry.io/otel/trace/README.md
+  s_78a499c71d2255::t_a27275ec78f4da 4-7
+antcollector/vendor/go.opentelemetry.io/otel/trace/auto.go
+  s_78a499c71d2255::t_bf0e01117fd87d 23,64-67,176-177
+antcollector/vendor/go.opentelemetry.io/otel/trace/internal/telemetry/value.go
+  s_78a499c71d2255::t_1252467deef23d 377-379
+antcollector/vendor/go.opentelemetry.io/otel/trace/trace.go
+  s_78a499c71d2255::t_2cf176898d5962 132-134,198-200,295-299,301,303-304,309-312
+antcollector/vendor/go.opentelemetry.io/otel/trace/tracestate.go
+  s_78a499c71d2255::t_75e3e5833f4eb7 197,334-342
+antcollector/vendor/go.opentelemetry.io/otel/verify_internal_boundary_compat.sh
+  s_78a499c71d2255::t_29467b97c67d90 1-97
+antcollector/vendor/go.opentelemetry.io/otel/version.go
+  s_78a499c71d2255::t_0a78924904b9bf 8
+antcollector/vendor/go.opentelemetry.io/otel/versions.yaml
+  s_78a499c71d2255::t_0eae1635670a87 6,17,22,29,33,35,42
+antcollector/vendor/go.opentelemetry.io/proto/slim/otlp/LICENSE
+  s_78a499c71d2255::t_929cecd1d36511 1-201
+antcollector/vendor/go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1/metrics_service.pb.go
+  s_78a499c71d2255::t_d6106a817989ca 1-279
+antcollector/vendor/go.opentelemetry.io/proto/slim/otlp/common/v1/common.pb.go
+  s_78a499c71d2255::t_2a972af6a557d8 1-698
+antcollector/vendor/go.opentelemetry.io/proto/slim/otlp/metrics/v1/metrics.pb.go
+  s_78a499c71d2255::t_f386af03a039d6 1-2172
+antcollector/vendor/go.opentelemetry.io/proto/slim/otlp/resource/v1/resource.pb.go
+  s_78a499c71d2255::t_c0b78fa151e59d 1-177
+antcollector/vendor/go.yaml.in/yaml/v3/resolve.go
+  s_78a499c71d2255::t_d3639926ef74ec 45
+antcollector/vendor/golang.org/x/exp/LICENSE
+  s_78a499c71d2255::t_6f39963dd48915 1,13
+antcollector/vendor/golang.org/x/exp/maps/maps.go
+  s_78a499c71d2255::t_ced4ce0bfc3d4e 8-9,12-15,17,27-30,32,42-43,45,50-51,53,57-58,60,65-66,68,75-76,78,82-83,85
+antcollector/vendor/golang.org/x/net/http2/ascii.go
+  s_78a499c71d2255::t_7188e271a47466 7-9,48-57
+antcollector/vendor/golang.org/x/net/http2/databuffer.go
+  s_78a499c71d2255::t_4bef51bb4c5f1b 124
+antcollector/vendor/golang.org/x/net/http2/flow.go
+  s_78a499c71d2255::t_75368972b0e31d 13-15,80-111,115-120,123-124,127-129,131-140,144-145,147-149,151-152,158-166,168-174
+antcollector/vendor/golang.org/x/net/http2/frame.go
+  s_78a499c71d2255::t_f53befc8480389 1714-1715,1747-1762,1765-1766,1769,1785-1788
+antcollector/vendor/golang.org/x/net/http2/server.go
+  s_78a499c71d2255::t_62efdf7524e3bb 322,429,443-445,525-526,1177-1186,1286-1290,1314-1316,1549-1552,1664-1669,1700-1707,1980,2003,2197,2217,2233,2257,2262,2274,2278,2292-2295,2317-2322,2421,2469-2471
+antcollector/vendor/golang.org/x/net/http2/server_common.go
+  s_78a499c71d2255::t_261443005de41d 28-29,43-44,50-51,57-58,67-69,77-79,86-88,95-97,102-104,111-112,118-120,126-128,135-137,145-147,154-156,169-171,181-182,226-227
+antcollector/vendor/golang.org/x/net/http2/transport.go
+  s_78a499c71d2255::t_1caba96789bfe6 30,188-189,207,499,878-904,1348-1350,1679-1684,1745,2129-2143,2145-2157,2159-2160,2162-2164,2475-2478,2561,2608-2623
+antcollector/vendor/golang.org/x/net/http2/transport_common.go
+  s_78a499c71d2255::t_82fe5b913069d6 27-28,36-37,46-47,56-57,65,70-71,76-79,90-91,96-97,107-108,118-120,128-130,137-139,150-152,159-160,169-171,177-179,185-187,194-196,212-215,228-229,263-264,277,283-284,292-293,298-300,319-327,484-485
+antcollector/vendor/golang.org/x/net/http2/transport_wrap.go
+  s_78a499c71d2255::t_1860cd0d51c28e 61-66,128-129,134,138-149,171-216,236-247,252-375,400-401,535-556,560
+antcollector/vendor/golang.org/x/net/http2/writesched.go
+  s_78a499c71d2255::t_57aa4c67740a06 82-84,86
+antcollector/vendor/golang.org/x/net/internal/httpcommon/README.md
+  s_78a499c71d2255::t_640e914b3fa51b 1-7
+antcollector/vendor/golang.org/x/net/internal/httpcommon/gzip.go
+  s_78a499c71d2255::t_288f2c96cba1cf 1,5,7-14,16,18-32,34-49,51-92,94-131
+antcollector/vendor/golang.org/x/net/internal/httpcommon/request.go
+  s_78a499c71d2255::t_e9464066a211cc 394,437-456,460,466-471,475-476,497
+antcollector/vendor/golang.org/x/net/trace/histogram.go
+  s_78a499c71d2255::t_ddf6590a4c0ff9 73
+antcollector/vendor/golang.org/x/sys/unix/asm_linux_ppc64x.s
+  s_78a499c71d2255::t_322044687be4f4 16-25,41-50
+antcollector/vendor/golang.org/x/sys/unix/asm_linux_sparc64.s
+  s_78a499c71d2255::t_ac9a06d775a44b 1,5-48
+antcollector/vendor/golang.org/x/sys/unix/asm_zos_s390x.s
+  s_78a499c71d2255::t_ec392d0f9eba57 34,150,156,200
+antcollector/vendor/golang.org/x/sys/unix/bpxsvc_zos.s
+  s_78a499c71d2255::t_d1b0ed21bbb401 23-31
+antcollector/vendor/golang.org/x/sys/unix/dirent.go
+  s_78a499c71d2255::t_d64481d220152f 9-12,81-84
+antcollector/vendor/golang.org/x/sys/unix/fcntl_darwin.go
+  s_78a499c71d2255::t_ff550868f17eab 16,22
+antcollector/vendor/golang.org/x/sys/unix/ioctl_linux.go
+  s_78a499c71d2255::t_ccf125246d1e12 26-31
+antcollector/vendor/golang.org/x/sys/unix/mkerrors.sh
+  s_78a499c71d2255::t_460ba1fc2b0fa3 582
+antcollector/vendor/golang.org/x/sys/unix/ptrace_zos.go
+  s_78a499c71d2255::t_ee653762a555b9 1-537
+antcollector/vendor/golang.org/x/sys/unix/ptrace_zos_singlestep.go
+  s_78a499c71d2255::t_2a27e7a698a6f0 1-425
+antcollector/vendor/golang.org/x/sys/unix/sockcmsg_linux.go
+  s_78a499c71d2255::t_7853c23fb42418 34-36
+antcollector/vendor/golang.org/x/sys/unix/syscall_darwin.go
+  s_78a499c71d2255::t_ab814accef6d25 372
+antcollector/vendor/golang.org/x/sys/unix/syscall_freebsd.go
+  s_78a499c71d2255::t_ba657f92e4ddb8 372-380
+antcollector/vendor/golang.org/x/sys/unix/syscall_freebsd_386.go
+  s_78a499c71d2255::t_1f3abaf5dcd3ac 52-58
+antcollector/vendor/golang.org/x/sys/unix/syscall_linux.go
+  s_78a499c71d2255::t_75c7fadda86815 1994-2011,2053,2067
+antcollector/vendor/golang.org/x/sys/unix/syscall_linux_sparc64.go
+  s_78a499c71d2255::t_9f833ff7bda141 11,22,34
+antcollector/vendor/golang.org/x/sys/unix/syscall_netbsd.go
+  s_78a499c71d2255::t_73b725f64acac7 296-304
+antcollector/vendor/golang.org/x/sys/unix/syscall_unix_gc.go
+  s_78a499c71d2255::t_0b3613026ab914 5
+antcollector/vendor/golang.org/x/sys/unix/xattr_bsd.go
+  s_78a499c71d2255::t_efbf3fa91bdde7 59,71,83,100,116,132,202,204,238,240,274,276
+antcollector/vendor/golang.org/x/sys/unix/zerrors_darwin_amd64.go
+  s_78a499c71d2255::t_8318d9dbea76bc 1131,1142,1152-1155
+antcollector/vendor/golang.org/x/sys/unix/zerrors_darwin_arm64.go
+  s_78a499c71d2255::t_ce2af7cedabad4 1131,1142,1152-1155
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux.go
+  s_78a499c71d2255::t_f39ede132a6915 755,760,773,777,810,817-818,1137,1181,1210,1372,1441-1442,1457,1479,1650,1932,1936-1937,1939,3431,3814-3821,3836,3869-3870
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_386.go
+  s_78a499c71d2255::t_3f0155c72e9308 603,844
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_amd64.go
+  s_78a499c71d2255::t_81a5ac0cd137d9 603,844
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_arm.go
+  s_78a499c71d2255::t_4ee4a45f76af8c 608,849
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_arm64.go
+  s_78a499c71d2255::t_398369dabe4442 605,846
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_loong64.go
+  s_78a499c71d2255::t_95e271e6a07134 595,836
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_mips.go
+  s_78a499c71d2255::t_595a43efbd3653 604,849
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_mips64.go
+  s_78a499c71d2255::t_9e5999552522d0 604,849
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_mips64le.go
+  s_78a499c71d2255::t_b93800c2e605f4 604,849
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_mipsle.go
+  s_78a499c71d2255::t_3aa12e4b0616f0 604,849
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_ppc.go
+  s_78a499c71d2255::t_4f0e913e79f537 660,902
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_ppc64.go
+  s_78a499c71d2255::t_bb07a9c58de936 664,906
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_ppc64le.go
+  s_78a499c71d2255::t_05aa42930ef856 664,906
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_riscv64.go
+  s_78a499c71d2255::t_cff22f94a883c2 605,846
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_s390x.go
+  s_78a499c71d2255::t_64654d32ad90e3 664,905
+antcollector/vendor/golang.org/x/sys/unix/zerrors_linux_sparc64.go
+  s_78a499c71d2255::t_ca4687a722c2ad 707,954
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_darwin_amd64.go
+  s_78a499c71d2255::t_5898e8a4833b3a 705-715
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_darwin_arm64.go
+  s_78a499c71d2255::t_72e33a2a150885 704-714
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_freebsd_386.go
+  s_78a499c71d2255::t_77e6036fe4144d 828-986
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_freebsd_amd64.go
+  s_78a499c71d2255::t_ed6a6fefc97e46 828-986
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_freebsd_arm.go
+  s_78a499c71d2255::t_10b6331cab8930 828-986
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_freebsd_arm64.go
+  s_78a499c71d2255::t_0c0fee552aedf0 828-986
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_freebsd_riscv64.go
+  s_78a499c71d2255::t_b3c7096a1f62bc 828-986
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_linux.go
+  s_78a499c71d2255::t_dc7d32b596f59d 946,1170-1186,1403-1412
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_linux_sparc64.go
+  s_78a499c71d2255::t_9550bc2d559aa5 69,186,341
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_netbsd_386.go
+  s_78a499c71d2255::t_b5bbfeb359a29e 805-963
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_netbsd_amd64.go
+  s_78a499c71d2255::t_3657662e257c74 797-955
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_netbsd_arm.go
+  s_78a499c71d2255::t_3ea6117d789a7f 805-963
+antcollector/vendor/golang.org/x/sys/unix/zsyscall_netbsd_arm64.go
+  s_78a499c71d2255::t_73001ede8c50a9 797-955
+antcollector/vendor/golang.org/x/sys/unix/zsysnum_zos_s390x.go
+  s_78a499c71d2255::t_688f009cc1dae1 2851-2863
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux.go
+  s_78a499c71d2255::t_0dc0b267a056e7 936-958,3605,4127,4139,4563-4568,4598,4601,4604-4622,4964,5179,5184,5352,5598,5671,5696,5854,5863,5885,5903,5917
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_386.go
+  s_78a499c71d2255::t_146d5ec1c8d39b 166-170,186
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_amd64.go
+  s_78a499c71d2255::t_ae89dae97a1a8d 169-174,190
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_arm.go
+  s_78a499c71d2255::t_b86630adf2207d 172-176,192
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_arm64.go
+  s_78a499c71d2255::t_acaa35f6c9eb0d 170-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_loong64.go
+  s_78a499c71d2255::t_d2927bbcf123ab 170-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_mips.go
+  s_78a499c71d2255::t_a44d967f9a9541 171-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_mips64.go
+  s_78a499c71d2255::t_a16cd454367b3a 170-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_mips64le.go
+  s_78a499c71d2255::t_d30cc31c6671c6 170-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_mipsle.go
+  s_78a499c71d2255::t_2917e233c7ed16 171-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_ppc.go
+  s_78a499c71d2255::t_fcc50d93e49ef6 172-176,192
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_ppc64.go
+  s_78a499c71d2255::t_35bda1185f8e92 171-176,192
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_ppc64le.go
+  s_78a499c71d2255::t_b6a236f352b371 171-176,192
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_riscv64.go
+  s_78a499c71d2255::t_0878362356da88 170-175,191
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_s390x.go
+  s_78a499c71d2255::t_55f0e1f6102e22 169-174,190
+antcollector/vendor/golang.org/x/sys/unix/ztypes_linux_sparc64.go
+  s_78a499c71d2255::t_7ca589258aa97a 88,92,100,171-176,192
+antcollector/vendor/golang.org/x/sys/unix/ztypes_zos_s390x.go
+  s_78a499c71d2255::t_07ec64de2d2bc9 212-289
+antcollector/vendor/golang.org/x/sys/windows/registry/zsyscall_windows.go
+  s_78a499c71d2255::t_5a17f6a782895a 56-57,64-65,72-73,80-81,88-89,96-97,104-105
+antcollector/vendor/golang.org/x/sys/windows/syscall_windows.go
+  s_78a499c71d2255::t_67f257f7e98e88 510,1209,1274,1286,1808,1825,1836,1842,1848
+antcollector/vendor/golang.org/x/sys/windows/types_windows_386.go
+  s_78a499c71d2255::t_7b3edcac032710 36-45
+antcollector/vendor/golang.org/x/sys/windows/types_windows_amd64.go
+  s_78a499c71d2255::t_f50e186247de39 35-45
+antcollector/vendor/golang.org/x/sys/windows/types_windows_arm64.go
+  s_78a499c71d2255::t_e135dd7a6adf5a 35-45
+antcollector/vendor/golang.org/x/sys/windows/zsyscall_windows.go
+  s_78a499c71d2255::t_06bca03f43ab1a 592,604,612,620-621,628,636,644,652,660,668,676,693,701,709,721,738,746,754,762,770,778,786,794,802,810,824,847-848,855,873,886,905,913-914,931,939-940,965,973,981,997,1005,1014,1020,1026,1032,1040,1048,1056,1064,1072-1073,1080,1110,1118,1126,1138,1146,1154,1162,1170-1171,1178-1179,1194-1195,1202-1203,1210-1211,1218-1219,1244,1252,1260-1261,1268,1285-1286,1293,1309,1321,1333,1354,1362-1363,1370,1378,1386,1394,1402,1410,1418,1435,1487,1495,1527,1540,1548,1556,1564,1572,1589,1604-1605,1617-1618,1625-1626,1633-1634,1646-1647,1654-1655,1662-1663,1670-1671,1678-1679,1686-1687,1694-1695,1702-1703,1710-1711,1718-1719,1726-1727,1734-1735,1746-1747,1758-1759,1770-1771,1787,1795,1803,1811,1819,1827,1840,1848,1949,1961,1969-1970,1994,2002,2015,2023,2031,2043,2051,2073,2081,2138,2146,2154,2162,2179,2187,2195,2203,2211,2232,2240,2248,2268,2276,2284,2298,2306,2323,2340,2369,2401,2409,2426,2434,2442,2483-2484,2533,2541,2549,2557,2565,2573,2585,2629,2637,2645,2658,2698,2734,2757,2774,2782,2790,2798,2806,2823,2831,2842,2854,2925,2951,2959,2967,2975,3044,3052,3060,3068,3076,3084,3101,3109,3117,3129,3141,3149,3157,3165,3173,3181,3189-3190,3206,3214,3222,3230,3238,3246,3254,3262,3270,3278,3295,3303,3311,3325,3333,3341,3349,3366,3374,3382,3399,3407,3419,3427,3435,3443,3451,3459,3467,3494,3502,3510,3518,3526,3534,3542,3559,3567,3575,3583,3591,3599,3607,3621,3651,3663,3671,3679,3692,3700-3701,3708-3709,3716-3717,3724-3725,3732-3733,3740-3741,3756-3757,3764-3765,3772-3773,3780-3781,3788-3789,3796-3797,3804-3805,3812-3813,3820,3826-3827,3834,3840-3841,3848-3849,3867-3868,3891-3892,3899-3900,3907-3908,3915-3916,3939,3947,3955,3963,3971,3979,3987,3999-4000,4032,4040,4048,4056,4064,4081,4089,4097,4105,4113,4130,4138,4146,4154,4162,4170,4178,4186,4194,4211,4219,4227,4235,4243,4251,4268-4269,4289,4297,4326,4355,4361,4367,4397,4409,4417,4425,4460,4477,4501-4502,4514-4515,4551,4632-4633,4811,4824
+antcollector/vendor/golang.org/x/text/secure/bidirule/bidirule.go
+  s_78a499c71d2255::t_592b7a7aa35dde 13,250,252,260-261,304-305
+antcollector/vendor/golang.org/x/text/unicode/bidi/core.go
+  s_78a499c71d2255::t_c5f7d611c9169a 211,215-222,225-227,246,495,497-501,539-555,558-562,573,575-579,718
+antcollector/vendor/golang.org/x/text/unicode/norm/composition.go
+  s_78a499c71d2255::t_d19beeee917bea 452-461,497-508,513-517
+antcollector/vendor/golang.org/x/text/unicode/norm/forminfo.go
+  s_78a499c71d2255::t_81bb5e1f9b912d 194-201,203,207-208,217
+antcollector/vendor/golang.org/x/text/unicode/norm/normalize.go
+  s_78a499c71d2255::t_c70304415a0973 508-511
+antcollector/vendor/golang.org/x/text/unicode/norm/tables15.0.0.go
+  s_78a499c71d2255::t_b90ec4a3a3939e 6961,6965-7905
+antcollector/vendor/golang.org/x/text/unicode/norm/tables17.0.0.go
+  s_78a499c71d2255::t_a10219e213e236 7138,7142-8102
+antcollector/vendor/golang.org/x/text/unicode/norm/transform.go
+  s_78a499c71d2255::t_30d929730137ab 36,70,83
+antcollector/vendor/google.golang.org/grpc/CONTRIBUTING.md
+  s_78a499c71d2255::t_4c92c2634b7ae8 26-48
+antcollector/vendor/google.golang.org/grpc/balancer/endpointsharding/endpointsharding.go
+  s_78a499c71d2255::t_5865266382f315 42,44-46,49,67,72,85-112,118-119,122-123,125,127,134-136,138,140-144,146-147,150,152-153,155-160,162,164-167,173-175,178,180-182,185-187,189-196,203-205,207,215-217,222-224,226,229-233,235,237-240,242-249,251-257,294,297-301,330-332,334-337,339-341,344-353,357-361,364-367,370-376,379-384
+antcollector/vendor/google.golang.org/grpc/balancer/pickfirst/pickfirst.go
+  s_78a499c71d2255::t_cd38bf3252da22 58,80,82,162-163
+antcollector/vendor/google.golang.org/grpc/binarylog/grpc_binarylog_v1/binarylog.pb.go
+  s_78a499c71d2255::t_011947ab291c89 21,682,692-694
+antcollector/vendor/google.golang.org/grpc/clientconn.go
+  s_78a499c71d2255::t_2757e1f9ad6974 1214-1219
+antcollector/vendor/google.golang.org/grpc/health/grpc_health_v1/health.pb.go
+  s_78a499c71d2255::t_baf77e871ec448 20
+antcollector/vendor/google.golang.org/grpc/internal/binarylog/method_logger.go
+  s_78a499c71d2255::t_8b1790f91523b2 398
+antcollector/vendor/google.golang.org/grpc/internal/buffer/unbounded.go
+  s_78a499c71d2255::t_967382ad06c7f3 30-33,36-37,41,45-46,52,72,78-79,97,104
+antcollector/vendor/google.golang.org/grpc/internal/envconfig/envconfig.go
+  s_78a499c71d2255::t_6dfeaf636aaf82 147,153-161
+antcollector/vendor/google.golang.org/grpc/internal/envconfig/xds.go
+  s_78a499c71d2255::t_70b4568c87887c 101-105
+antcollector/vendor/google.golang.org/grpc/internal/grpcsync/callback_serializer.go
+  s_78a499c71d2255::t_5bba967b75f27a 44,55,116
+antcollector/vendor/google.golang.org/grpc/internal/grpcsync/refcounted.go
+  s_78a499c71d2255::t_5322259af3d835 1-109
+antcollector/vendor/google.golang.org/grpc/internal/internal.go
+  s_78a499c71d2255::t_1940171f2e214d 248-251
+antcollector/vendor/google.golang.org/grpc/internal/resolver/config_selector.go
+  s_78a499c71d2255::t_128dafcba123dd 45-48
+antcollector/vendor/google.golang.org/grpc/internal/transport/bdp_estimator.go
+  s_78a499c71d2255::t_6201e23a525b82 50,77,79
+antcollector/vendor/google.golang.org/grpc/internal/transport/controlbuf.go
+  s_78a499c71d2255::t_be35346babc8c0 29,101-105,108-129,137,143,153,168-178,185-189,191,207-210,212,221-224,226,231,235,247-257,259,263-273,279,360,362,371-377,382,387,391-394,404-422,458,460,515-516,552-555,879-882,980-981
+antcollector/vendor/google.golang.org/grpc/internal/transport/handler_server.go
+  s_78a499c71d2255::t_07406b24ef790e 271,497-498
+antcollector/vendor/google.golang.org/grpc/internal/transport/http2_client.go
+  s_78a499c71d2255::t_a49b2452215be3 68-74,117-122,375,403,590-604,649,678-680,724-726,760-762,969,1266,1268-1273,1276-1283,1285,1744,1746-1756
+antcollector/vendor/google.golang.org/grpc/internal/transport/http2_server.go
+  s_78a499c71d2255::t_bb39b6c4e68e2c 300,383-387,533,1016-1026,1355-1359,1373-1377
+antcollector/vendor/google.golang.org/grpc/internal/transport/http_util.go
+  s_78a499c71d2255::t_c42db80b4245a5 303,310-315,317-323,325,336-337,339,342,358,362-368,376-377,380-382
+antcollector/vendor/google.golang.org/grpc/internal/transport/transport.go
+  s_78a499c71d2255::t_f631f92755845f 92-95,124-126,471,474,480,482,513,520,526,528
+antcollector/vendor/google.golang.org/grpc/metadata/metadata.go
+  s_78a499c71d2255::t_264b890d2f8137 27,94-163,363-422
+antcollector/vendor/google.golang.org/grpc/resolver_wrapper.go
+  s_78a499c71d2255::t_9c0e5fdbf465cd 191
+antcollector/vendor/google.golang.org/grpc/rpc_util.go
+  s_78a499c71d2255::t_0242559a4fc97a 396
+antcollector/vendor/google.golang.org/grpc/server.go
+  s_78a499c71d2255::t_b09757c455fcee 92,121-122,185,666-673,808-816,842-851,853,855-861,1278-1292,1320-1329,1431,1433-1435,1437-1457,1475-1485,1494-1496,1513-1516,1595,1601,1722-1726,1728
+antcollector/vendor/google.golang.org/grpc/stats/stats.go
+  s_78a499c71d2255::t_66be942fe55f6f 193-195
+antcollector/vendor/google.golang.org/grpc/stream.go
+  s_78a499c71d2255::t_1fa6996b471e03 31,152-226,332,336,354-364,369-370,382-386,626-631,638-640,658,662,706-707,720-735,739-743,761-762,773-784,1155-1156,1204-1205,1243-1249,1330,1500,1520-1533,1614-1615,1654,1750-1753,1758-1764
+antcollector/vendor/google.golang.org/grpc/version.go
+  s_78a499c71d2255::t_27ab2ee3ea07c4 22
+antcollector/vendor/google.golang.org/protobuf/encoding/protodelim/protodelim.go
+  s_78a499c71d2255::t_1d93fd5a13190d 13,121-127
+antcollector/vendor/google.golang.org/protobuf/encoding/protojson/decode.go
+  s_78a499c71d2255::t_7cd48dd5f3abd3 368-371,404-407,458-461
+antcollector/vendor/google.golang.org/protobuf/encoding/protojson/well_known_types.go
+  s_78a499c71d2255::t_63fd48a98771a6 55-58
+antcollector/vendor/google.golang.org/protobuf/encoding/prototext/decode.go
+  s_78a499c71d2255::t_82fd31ff84c6c9 11,53-56,63-65,113-114,117-120,454-457
+antcollector/vendor/google.golang.org/protobuf/internal/descfmt/stringer.go
+  s_78a499c71d2255::t_6975c92109d702 86-92,108-110,130,137-140,143-145,151,153-155,158,162-181,227-234,238-248,252-256,260,263,266-270,273-274,297-301,303-314,316,318-354,356
+antcollector/vendor/google.golang.org/protobuf/internal/encoding/defval/default.go
+  s_78a499c71d2255::t_6d73cccc6781d2 72,76,80,84
+antcollector/vendor/google.golang.org/protobuf/internal/genid/descriptor_gen.go
+  s_78a499c71d2255::t_dbc197a56fc792 29,810,816,825,1159
+antcollector/vendor/google.golang.org/protobuf/internal/version/version.go
+  s_78a499c71d2255::t_c22ad83e9e1b14 55
+antcollector/vendor/google.golang.org/protobuf/reflect/protoreflect/source_gen.go
+  s_78a499c71d2255::t_7bf8822e3bc66b 549-550
+antcollector/vendor/google.golang.org/protobuf/types/known/anypb/any.pb.go
+  s_78a499c71d2255::t_49bb7ec93cd017 131-157,160-163,165-168,170-175,177-183,185-188,190
+antcollector/vendor/google.golang.org/protobuf/types/known/emptypb/empty.pb.go
+  s_78a499c71d2255::t_cc764d79856bb0 1-142
+antcollector/vendor/google.golang.org/protobuf/types/known/fieldmaskpb/field_mask.pb.go
+  s_78a499c71d2255::t_1345029593c15d 200-215
+antcollector/vendor/google.golang.org/protobuf/types/known/structpb/struct.pb.go
+  s_78a499c71d2255::t_b9185344712e23 134,136-142,187-196,198-199,282-283,287,561,566-569,574,579,584,589,605
+antcollector/vendor/google.golang.org/protobuf/types/known/timestamppb/timestamp.pb.go
+  s_78a499c71d2255::t_5e8d17b5d3cabd 156-157,176
+antcollector/vendor/modules.txt
+  s_78a499c71d2255::t_e7ef8674f9ca19 9,11,60-61,193-194,385,404-405,413-414,417,419-420,424-426,436-437,440-441,446,451-452,459,471,475,480,491,502,516-521,537,540-541,543-544,553,560-561,593-594,596-597,600-601,668,703
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1e1e7a9b7f6c54d2855882478b1e6aa5df5f5c0a",
+  "prompts": {},
+  "sessions": {
+    "s_78a499c71d2255": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad75-7c73-7003-8514-996b6bf4f282",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

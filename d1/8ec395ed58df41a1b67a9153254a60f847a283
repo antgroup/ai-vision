@@ -1,0 +1,39 @@
+deploy/all-in-one/upgrade_smoke.py
+  s_632ae95ede407c::t_4e8208a2691efc 70-71,144,153-154,170-176,188-193,224-238
+deploy/all-in-one/test_upgrade_smoke.py
+  s_632ae95ede407c::t_fb1a83eda2cab1 6,25-26,33,98-103,138-174
+deploy/all-in-one/README.md
+  s_632ae95ede407c::t_0ac739ed78cf62 98-102,130,138-143
+  s_632ae95ede407c::t_9d4d57a048ff9b 131-132
+deploy/all-in-one/test_upgrade.py
+  s_632ae95ede407c::t_9d11b9917ecd6c 18,58,69-70,72-74,76-78,80-81,117-151,191-199,203-208
+deploy/all-in-one/install-all-in-one.py
+  s_632ae95ede407c::t_fd93484148da05 792-800,807-812
+deploy/all-in-one/upgrade_faults.py
+  s_632ae95ede407c::t_ce3c100d905545 13,22-31,83-86,88-90,93,96-100,104,106-113,124-126,131-133,136-137,139-140,142-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d18ec395ed58df41a1b67a9153254a60f847a283",
+  "prompts": {},
+  "sessions": {
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0ac739ed78cf62": 42,
+    "t_4e8208a2691efc": 1,
+    "t_9d11b9917ecd6c": 42,
+    "t_9d4d57a048ff9b": 42,
+    "t_ce3c100d905545": 1,
+    "t_fb1a83eda2cab1": 1,
+    "t_fd93484148da05": 42
+  }
+}

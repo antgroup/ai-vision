@@ -1,0 +1,25 @@
+ai-vision/vfe/tests/onboardingPagesDom.test.ts
+  s_78a499c71d2255::t_acc305ff8b9966 14-15,214,546-549,1784-1791,1797-1799
+  s_78a499c71d2255::t_47652673479328 16-19,1792-1796
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f601b3745cea74991e3114b51e64ad05cf4c8c89",
+  "prompts": {},
+  "sessions": {
+    "s_78a499c71d2255": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad75-7c73-7003-8514-996b6bf4f282",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2dc8291ad3a0c0": 108,
+    "t_47652673479328": 108,
+    "t_acc305ff8b9966": 108
+  }
+}

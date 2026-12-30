@@ -1,0 +1,22 @@
+docs/rfcs/loongsuite-framework.md
+  s_de68f6d7708ac8::t_29b39aab0b01bb 37,43,48,97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "61754e627477aed190e88fba3e15cd130bbe4be7",
+  "prompts": {},
+  "sessions": {
+    "s_de68f6d7708ac8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd19-b75f-7280-a6a5-7d876fb68477",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_29b39aab0b01bb": 62
+  }
+}

@@ -1,0 +1,50 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_041c019177d5ea::t_ef51d5b9db68f3 87
+  s_041c019177d5ea::t_cf8d2953365b6e 76-77
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_041c019177d5ea::t_cf8d2953365b6e 76-77
+  s_041c019177d5ea::t_ef51d5b9db68f3 87
+ai-vision/vfe/src/pages/onboarding/HighlightedCode.tsx
+  s_041c019177d5ea::t_420d3844371fdc 9,16
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_041c019177d5ea::t_ef51d5b9db68f3 87
+  s_041c019177d5ea::t_cf8d2953365b6e 76-77
+ai-vision/vfe/src/pages/onboarding/OnboardingPageTemplate.tsx
+  s_041c019177d5ea::t_420d3844371fdc 139
+  s_041c019177d5ea::t_72bedb26bbac72 110,690,724
+ai-vision/vfe/src/pages/onboarding/loongsuiteNative.ts
+  s_041c019177d5ea::t_2725056ef47444 1-81
+ai-vision/vfe/tests/loongsuite.test.ts
+  s_041c019177d5ea::t_cf8d2953365b6e 3-15
+  s_041c019177d5ea::t_e82335418a10e4 16,45,56,65,67
+ai-vision/vfe/src/pages/LoongSuiteOnboardingPage.tsx
+  s_041c019177d5ea::t_420d3844371fdc 8,30-36,41-56,61,65-68
+  s_041c019177d5ea::t_72bedb26bbac72 3,7,10
+  s_041c019177d5ea::t_ef51d5b9db68f3 89
+  s_041c019177d5ea::t_92e55a27f7e521 9,73,75,83-84,91,93-95,103,107,109,122,127,134-135,139
+ai-vision/vfe/src/pages/onboarding/loongsuite.ts
+  s_041c019177d5ea::t_64617041fbcd3b 16,20,148,275
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8d57cff71067f0d09b65d1c7efcf7bf599b70dc6",
+  "prompts": {},
+  "sessions": {
+    "s_041c019177d5ea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278bc-3bb8-7262-82b3-e435b4fea57c",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2725056ef47444": 58,
+    "t_420d3844371fdc": 58,
+    "t_72bedb26bbac72": 56,
+    "t_cf8d2953365b6e": 58,
+    "t_ef51d5b9db68f3": 54
+  }
+}

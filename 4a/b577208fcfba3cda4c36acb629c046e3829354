@@ -1,0 +1,38 @@
+ai-vision/vfe/tests/pilotSetup.test.ts
+  s_708ce999e2bc84::t_c21c9561d6c932 225-226,228,240
+  s_708ce999e2bc84::t_23139aa3b8fd4a 222-224,227,229-239,241-264
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_support.py
+  s_708ce999e2bc84::t_23139aa3b8fd4a 250-254,259-267
+  s_708ce999e2bc84::t_db7ad3e34210c2 255-258
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_708ce999e2bc84::t_152ddd3eec4777 650,657,691
+  s_708ce999e2bc84::t_23139aa3b8fd4a 636-649,651-656,658-685,687-690,692-731
+  s_708ce999e2bc84::t_f02f2f29373018 686
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_708ce999e2bc84::t_23139aa3b8fd4a 110,141-143,268
+ai-vision/aivision-py-be/apps/core/services/pilot_catalog.py
+  s_708ce999e2bc84::t_23139aa3b8fd4a 109,117-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4ab577208fcfba3cda4c36acb629c046e3829354",
+  "prompts": {},
+  "sessions": {
+    "s_708ce999e2bc84": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1e6-5911-7ab2-be0e-70d57df09c67",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_152ddd3eec4777": 9,
+    "t_23139aa3b8fd4a": 9,
+    "t_c21c9561d6c932": 9,
+    "t_db7ad3e34210c2": 9,
+    "t_f02f2f29373018": 9
+  }
+}

@@ -1,0 +1,43 @@
+ai-vision/aivision-py-be/apps/core/tests/test_bounded_selected_trace_reads.py
+  s_68f3f4759d36d1::t_307b1b12634bad 1,13,46-48,59-62,64,66-67,91-98,107-145,163-166,171-174
+ai-vision/aivision-py-be/apps/core/tests/test_canonical_sessions.py
+  s_68f3f4759d36d1::t_c0a104778499ce 13,171-173,221-346
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_68f3f4759d36d1::t_5ed8bdbd5e58d0 137-144
+ai-vision/aivision-py-be/apps/core/trace_query/metrics_projection.py
+  s_68f3f4759d36d1::t_57a35624776320 160-161
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_131eb196fdaae7 932-935,937-966,969-996,998-1042,1045-1087,1117,1141-1142,1145-1156
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_read_model.py
+  s_68f3f4759d36d1::t_a9202b38546958 5,14,20,27-60,106-134,217,220
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_68f3f4759d36d1::t_e179e2d621884b 49-53,366-371,418,477-481,485,560,670-675,744-745,771,954,1040-1064
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_68f3f4759d36d1::t_6735b7e5f686c7 10,257
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_68f3f4759d36d1::t_77ac5563bfbf2d 4593-4594
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_68f3f4759d36d1::t_5448c63f10fc3a 4593-4594
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_68f3f4759d36d1::t_7bc3d54a493187 4590-4591
+ai-vision/vfe/tests/e2e/sessionCostSummary.spec.ts
+  s_68f3f4759d36d1::t_ddcda12ae32459 26-32,45,63,67-84,166-173,176,180-182,190,218-239,241-242,248-251,257,274-283,287-320,352-354
+ai-vision/vfe/tests/sessionPanel.test.ts
+  s_68f3f4759d36d1::t_d9192fc6b1853b 196-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0511cb4b14116e0417e96b2c7f52fc6b337fa0de",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,61 @@
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_b4c11bf2f8b90e::t_5ea7c4af96416d 299-303
+  s_b4c11bf2f8b90e::t_0fe58c51f2756d 304,309,317,339
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_b4c11bf2f8b90e::t_0da6e394b84e1d 103-105,113,118,199,208,211-213
+  s_b4c11bf2f8b90e::t_d9e91af0b93c58 230,233-236,239-240,250,254-258,265-268,276-278
+  s_b4c11bf2f8b90e::t_e6485bbbf5969b 116,120,201
+  s_b4c11bf2f8b90e::t_3aa729b900dafc 269-272
+  s_b4c11bf2f8b90e::t_2d8c5331bc05f2 279-281,285-290,295-303
+  s_b4c11bf2f8b90e::t_9b49d6b7d06b04 282-284,291-294,304-306
+  s_b4c11bf2f8b90e::t_8219553e6e38ed 227-229,231-232,237-238,241-249,251-253,259-264,273-275
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_b4c11bf2f8b90e::t_df7f9a66c3a97d 4371,4397
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_b4c11bf2f8b90e::t_2d8c5331bc05f2 309,311-328,1722-1726
+  s_b4c11bf2f8b90e::t_e41e6fbdfe2df7 1308,1316,1340-1343
+  s_b4c11bf2f8b90e::t_9b49d6b7d06b04 310,1322,1702
+  s_b4c11bf2f8b90e::t_e6485bbbf5969b 1324-1327
+  s_b4c11bf2f8b90e::t_9e6d8cf98819af 2,1318-1319,1329,1331-1337
+  s_b4c11bf2f8b90e::t_3b0c9aca8a2b4f 307-308
+  s_b4c11bf2f8b90e::t_a1721d4f4eeeb1 1320-1321
+  s_b4c11bf2f8b90e::t_8cb1b1e72336f9 1323
+  s_b4c11bf2f8b90e::t_54123af822122d 1328
+ai-vision/vfe/src/components/traces-lf/SessionDetailPanel/SessionDetailPanel.tsx
+  s_b4c11bf2f8b90e::t_d80e5126d771a0 774,778
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_b4c11bf2f8b90e::t_5d2a66b9caddad 317-319
+  s_b4c11bf2f8b90e::t_34b9c9988358b6 225-237,241,245-248,252-254,258-266,284,288-300,316,320-323
+  s_b4c11bf2f8b90e::t_8219553e6e38ed 238-240,242-244,249-251,255-257,267-283,285-287,301-315
+ai-vision/agent-plugins/hermes/docs/RELAY_PRIVACY.md
+  s_b4c11bf2f8b90e::t_df7f9a66c3a97d 78-79
+  s_b4c11bf2f8b90e::t_9e6d8cf98819af 77
+ai-vision/vfe/src/components/traces/shared/TraceDisplaySwitch.tsx
+  s_b4c11bf2f8b90e::t_e41e6fbdfe2df7 18
+  s_b4c11bf2f8b90e::t_9e6d8cf98819af 1-17,19-29
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_b4c11bf2f8b90e::t_df7f9a66c3a97d 4371,4397
+ai-vision/vfe/src/pages/traces-lf/TracePage.tsx
+  s_b4c11bf2f8b90e::t_e41e6fbdfe2df7 1166,1179,1189-1192
+  s_b4c11bf2f8b90e::t_d80e5126d771a0 4,1180-1186
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_b4c11bf2f8b90e::t_df7f9a66c3a97d 4368,4394
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_b4c11bf2f8b90e::t_232e12fca3053a 98-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "110aef2ab4f64e5b6c94a19883b64189c396436c",
+  "prompts": {},
+  "sessions": {
+    "s_b4c11bf2f8b90e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a226c8-811a-7033-b003-84051009f762",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

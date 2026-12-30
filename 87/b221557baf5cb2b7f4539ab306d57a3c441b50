@@ -1,0 +1,42 @@
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_865d0f88921de6::t_42a87200e7ba31 16-18,124-126,132-188,309,317,326-356,360-364,366-387,391-393,395,398-446,655-659,668,691-699,725-728,730-747,749-781,2146-2150
+  s_865d0f88921de6::t_451f1a1252da4a 15
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_865d0f88921de6::t_1000be4be6297d 7053
+  s_865d0f88921de6::t_859e07bd8978b8 2963-2968
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_865d0f88921de6::t_42a87200e7ba31 17-19,79,252-253
+  s_865d0f88921de6::t_7951e192415251 16
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_865d0f88921de6::t_1000be4be6297d 7053
+  s_865d0f88921de6::t_859e07bd8978b8 2923-2928
+ai-vision/vfe/tests/e2e/productGuide.fixtures.ts
+  s_865d0f88921de6::t_42a87200e7ba31 43-53,278-284,291,357-371,373-390,392-409,446,563-604,606
+  s_865d0f88921de6::t_b7cb33317a04f6 605
+ai-vision/vfe/tests/e2e/agentRemovalRecovery.spec.ts
+  s_865d0f88921de6::t_42a87200e7ba31 1-581
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_865d0f88921de6::t_1000be4be6297d 7040
+  s_865d0f88921de6::t_859e07bd8978b8 2955-2960
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "87b221557baf5cb2b7f4539ab306d57a3c441b50",
+  "prompts": {},
+  "sessions": {
+    "s_865d0f88921de6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ee9-c0aa-7b00-8f04-be2be658a6da",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_42a87200e7ba31": 20,
+    "t_859e07bd8978b8": 20,
+    "t_bc0bd7fc7c2b3e": 20
+  }
+}

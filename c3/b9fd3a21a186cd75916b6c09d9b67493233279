@@ -1,0 +1,176 @@
+ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py
+  s_f8cf511342372d::t_5c26f2a324ca23 61,64,68-71
+  s_f8cf511342372d::t_16b3698f7a89e2 63
+  s_f8cf511342372d::t_2495f8e483f249 62,66
+  s_f8cf511342372d::t_6c2578e060d56e 65,67
+ai-vision/vfe/src/pages/onboarding/pilotClients.ts
+  s_f8cf511342372d::t_85361cc983e07b 5,7-14,16-21,23-32,34-35
+  s_f8cf511342372d::t_ba5c3791808dfd 1-4,6,15,22,33
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_f8cf511342372d::t_c49e5c02f7f089 7189
+  s_f8cf511342372d::t_c5ae423932ee08 7171-7172
+  s_f8cf511342372d::t_c364ba70f0e877 7188
+ai-vision/aivision-py-be/apps/core/services/agent-platform-support.json
+  s_f8cf511342372d::t_c3cee4cd321355 1-40
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_support.py
+  s_f8cf511342372d::t_3f069c2e8f1b55 1-9,65-86
+  s_f8cf511342372d::t_a74b29ddec8c50 52-64
+  s_f8cf511342372d::t_627760a8b82230 10,16-20
+  s_f8cf511342372d::t_27a0d8ac4f3203 11-15,21-22
+  s_f8cf511342372d::t_aa7dfae0c76979 23-51
+ai-vision/aivision-py-be/README.md
+  s_f8cf511342372d::t_84ca80a639a932 3
+  s_f8cf511342372d::t_3f069c2e8f1b55 4
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_f8cf511342372d::t_c5ae423932ee08 7184-7185
+  s_f8cf511342372d::t_c364ba70f0e877 7201
+  s_f8cf511342372d::t_c318d053283cce 7202
+ai-vision/agent-plugins/agents.json
+  s_f8cf511342372d::t_f8ff1d55e9f059 12,24,46,57,68,77,97,107,117,127,137,147,157,167,177,187,197,207,217,227,237,247,257,267,277,287,297,307,317
+ai-vision/aivision-py-be/apps/core/services/pilot_catalog.py
+  s_f8cf511342372d::t_8f1f05ac81996e 32,63-67,77-84,245-250
+  s_f8cf511342372d::t_3f069c2e8f1b55 103
+  s_f8cf511342372d::t_a4ef26501a1c94 8,30-31,33-62,68-73,101-102,104
+  s_f8cf511342372d::t_5c26f2a324ca23 74-76,85-100,105
+ai-vision/aivision-py-be/apps/core/management/commands/serve_with_projector.py
+  s_f8cf511342372d::t_a4ef26501a1c94 64,167-177
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_f8cf511342372d::t_5c26f2a324ca23 13,200-203
+ai-vision/vfe/tests/onboardingPagesDom.test.ts
+  s_f8cf511342372d::t_3fabad91521cb5 443-451
+ai-vision/vfe/tests/pilotSetup.test.ts
+  s_f8cf511342372d::t_1095a6b5c7b07d 34-36
+  s_f8cf511342372d::t_c364ba70f0e877 23-33,37-58
+  s_f8cf511342372d::t_84712d23987889 452-460,465,514,722,737
+ai-vision/aivision-py-be/apps/core/management/commands/sync_pilot_catalog.py
+  s_f8cf511342372d::t_a4ef26501a1c94 21,34,36-38,60
+  s_f8cf511342372d::t_8f1f05ac81996e 49-54
+  s_f8cf511342372d::t_aa7dfae0c76979 22-26,30-33
+  s_f8cf511342372d::t_8a87c36b36690f 35,39,58-59
+  s_f8cf511342372d::t_a74b29ddec8c50 40-48,55-57
+ai-vision/vfe/tests/agentIntegrations.test.ts
+  s_f8cf511342372d::t_e605be9aed21dd 26-27,46-60,62-64,66-67,70,72-73
+  s_f8cf511342372d::t_f1e3fec9379190 40,43-45,74
+  s_f8cf511342372d::t_598cca75e7dc50 65,68-69,71
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_f8cf511342372d::t_3cff4a89a17d1d 15,51-52,472,476-477,499,503,506-507,511-513
+  s_f8cf511342372d::t_5fd452d1f5c807 461-464,486-488
+  s_f8cf511342372d::t_ec5edff33fdb2e 58
+  s_f8cf511342372d::t_468d7dde1472de 470,478-485,489-492,504-505
+  s_f8cf511342372d::t_b922d53ad0fe27 2
+  s_f8cf511342372d::t_70fe5ce68f84b3 546-548
+  s_f8cf511342372d::t_b9c047e9c90424 1188-1194,1206,1215,1283,1293-1294,1308,1320
+  s_f8cf511342372d::t_84712d23987889 425-429,1240-1241,1245-1247,1251
+  s_f8cf511342372d::t_f1e3fec9379190 55-57,59-60
+  s_f8cf511342372d::t_54a266c4c321bc 465-469,471,473-475,493-498,500-502,508-510
+  s_f8cf511342372d::t_6ee5adcee7dbce 1089,1095,1099
+  s_f8cf511342372d::t_c49e5c02f7f089 1234-1239,1242-1244,1248-1250
+  s_f8cf511342372d::t_0a6b8e81552c8a 1150
+  s_f8cf511342372d::t_f30b1c1fad74ab 1208-1211,1217-1219,1275-1277,1279-1281,1286-1288,1290-1292,1295-1297,1321-1323
+  s_f8cf511342372d::t_19b0113e3fbd64 514
+ai-vision/vfe/src/pages/onboarding/pilotSetup.ts
+  s_f8cf511342372d::t_c318d053283cce 160
+  s_f8cf511342372d::t_b50391e0630d7c 147-159,161-165,167-172,195
+ai-vision/aivision-py-be/apps/core/views/agent.py
+  s_f8cf511342372d::t_a4ef26501a1c94 130-136
+ai-vision/vfe/src/pages/onboarding/useOnboarding.ts
+  s_f8cf511342372d::t_ba5c3791808dfd 30,93-106
+  s_f8cf511342372d::t_37ee7f5451cb1f 107-108
+ai-vision/aivision-py-be/apps/core/urls/api/biz.py
+  s_f8cf511342372d::t_a4ef26501a1c94 44,199
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_f8cf511342372d::t_c5ae423932ee08 7184-7185
+  s_f8cf511342372d::t_c318d053283cce 7202
+  s_f8cf511342372d::t_c364ba70f0e877 7201
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_f8cf511342372d::t_f30b1c1fad74ab 552-554,621-631,728-731
+  s_f8cf511342372d::t_ba5c3791808dfd 25,549,551,559-561,767
+  s_f8cf511342372d::t_c364ba70f0e877 657
+  s_f8cf511342372d::t_c5ae423932ee08 109-110,112-114,226,228-235
+  s_f8cf511342372d::t_c49e5c02f7f089 140-143
+  s_f8cf511342372d::t_75fd57b5900631 29,543,548,550,556-558,614,634-635,641,703,705,713,716,739,748
+  s_f8cf511342372d::t_c318d053283cce 94,102,342,355,404,765-766,768-769
+  s_f8cf511342372d::t_b9c047e9c90424 555
+  s_f8cf511342372d::t_5fd452d1f5c807 207,252
+  s_f8cf511342372d::t_aba698464061db 116-118
+ai-vision/vfe/src/pages/onboarding/pilotMerge.ts
+  s_f8cf511342372d::t_c49e5c02f7f089 122-128
+  s_f8cf511342372d::t_c364ba70f0e877 239-242,260-261,263-266
+  s_f8cf511342372d::t_b50391e0630d7c 1-2,100,130,244,256-259,262,267-268,291
+ai-vision/vfe/tests/agentIntegrationsDom.test.ts
+  s_f8cf511342372d::t_3fabad91521cb5 120-127
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_f8cf511342372d::t_5a0ef7a4f2cb31 1043-1046
+  s_f8cf511342372d::t_85361cc983e07b 1552-1554
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "c3b9fd3a21a186cd75916b6c09d9b67493233279",
+  "prompts": {},
+  "sessions": {
+    "s_f8cf511342372d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d0a-d12a-7223-929d-e19835ae9c07",
+        "model": "maas-api-antdigital/glm-5.4"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0144d5bdc2fbfe": 6,
+    "t_0a6b8e81552c8a": 11,
+    "t_0e9ec26c3dbfee": 44,
+    "t_1095a6b5c7b07d": 16,
+    "t_12ca16864982c3": 16,
+    "t_16b3698f7a89e2": 50,
+    "t_2495f8e483f249": 50,
+    "t_27a0d8ac4f3203": 50,
+    "t_3575558631783c": 4,
+    "t_3cff4a89a17d1d": 33,
+    "t_3f069c2e8f1b55": 4,
+    "t_3fabad91521cb5": 44,
+    "t_459d052ea996cc": 38,
+    "t_468d7dde1472de": 34,
+    "t_4765e3ff3dd6be": 50,
+    "t_54a266c4c321bc": 33,
+    "t_59fc10dee9a1c4": 50,
+    "t_5a0ef7a4f2cb31": 4,
+    "t_5c26f2a324ca23": 6,
+    "t_5fd452d1f5c807": 34,
+    "t_627760a8b82230": 50,
+    "t_6c2578e060d56e": 50,
+    "t_6ee5adcee7dbce": 11,
+    "t_70fe5ce68f84b3": 26,
+    "t_75fd57b5900631": 10,
+    "t_77cd93ce0c000f": 50,
+    "t_84712d23987889": 20,
+    "t_84ca80a639a932": 48,
+    "t_85361cc983e07b": 10,
+    "t_8a87c36b36690f": 9,
+    "t_8f1f05ac81996e": 48,
+    "t_a4ef26501a1c94": 4,
+    "t_a74b29ddec8c50": 6,
+    "t_aa7dfae0c76979": 48,
+    "t_aba698464061db": 33,
+    "t_b50391e0630d7c": 16,
+    "t_b922d53ad0fe27": 10,
+    "t_b9c047e9c90424": 10,
+    "t_ba5c3791808dfd": 44,
+    "t_bb4f956d93abbe": 44,
+    "t_be8b3fe95338f0": 4,
+    "t_c318d053283cce": 20,
+    "t_c364ba70f0e877": 16,
+    "t_c3cee4cd321355": 4,
+    "t_c49e5c02f7f089": 20,
+    "t_c5ae423932ee08": 34,
+    "t_c8912732af5676": 50,
+    "t_db076a858cca41": 50,
+    "t_e605be9aed21dd": 10,
+    "t_ec5edff33fdb2e": 26,
+    "t_f1e3fec9379190": 6,
+    "t_f30b1c1fad74ab": 10,
+    "t_f8ff1d55e9f059": 6
+  }
+}

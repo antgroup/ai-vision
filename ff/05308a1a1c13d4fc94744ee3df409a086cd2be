@@ -1,0 +1,48 @@
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_8ee806b515191f::t_a405b2b5fa256a 24-38,83-108,134-137,148,182-274
+ai-vision/aivision-py-be/apps/core/views/trace_handlers.py
+  s_8ee806b515191f::t_9d60a81cdb5ee7 103
+ai-vision/docs/observability/model-pricing.md
+  s_8ee806b515191f::t_11ec18eaec2a96 180-182
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_8ee806b515191f::t_dd02fb7fcc4f27 77-79
+  s_8ee806b515191f::t_c2c497304387fa 6,102-104,157-159
+  s_8ee806b515191f::t_024df614bf4448 620,623-629
+  s_8ee806b515191f::t_87d94408dc7173 75,90-91,100,110-135,137-156,160-185,607
+  s_8ee806b515191f::t_43bb21ab314fbe 88,136
+  s_8ee806b515191f::t_63ae1d9af7b365 192
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_8ee806b515191f::t_a7a9b3f544fe45 4382-4385
+ai-vision/aivision-py-be/apps/core/trace_query/types.py
+  s_8ee806b515191f::t_9d60a81cdb5ee7 17,21
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_8ee806b515191f::t_1ad6bb849a8f15 428,446-457,1162-1184
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_8ee806b515191f::t_a7a9b3f544fe45 4385-4388
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_8ee806b515191f::t_828198bd504f43 1085,1090-1091,1093-1115,1119-1122,1124
+  s_8ee806b515191f::t_45bff74d2758f9 640-648,1092,1123,1125-1127
+  s_8ee806b515191f::t_b159a8418ced63 1128
+  s_8ee806b515191f::t_cc202bdd8b9073 66-76,603-605,607,610,612-613,638,652,654-656,658-664,666,680,691
+  s_8ee806b515191f::t_c2c497304387fa 342
+  s_8ee806b515191f::t_9d60a81cdb5ee7 637,653,657,665,668-670,673,682-685,1116-1118
+  s_8ee806b515191f::t_e824dbef245d80 598-599,1056
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_8ee806b515191f::t_a7a9b3f544fe45 4385-4388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ff05308a1a1c13d4fc94744ee3df409a086cd2be",
+  "prompts": {},
+  "sessions": {
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

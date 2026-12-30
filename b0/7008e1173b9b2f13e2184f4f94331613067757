@@ -1,0 +1,64 @@
+docs/deployment/en/dev-image-release.md
+  s_632ae95ede407c::t_27350050a936f2 51,117-118,124-125,287-298
+  s_632ae95ede407c::t_0be8d86c7cb787 299
+.github/workflows/release-plugins.yml
+  s_632ae95ede407c::t_3b03f97d373dad 7-8,30-33,51,104,145,157,236-241
+scripts/ci/test_release_hooks.py
+  s_632ae95ede407c::t_9157158ebd1176 1-152,170-203
+  s_632ae95ede407c::t_e59d660b752db0 153-169
+scripts/ci/README.md
+  s_632ae95ede407c::t_27350050a936f2 373-377
+scripts/ci/test_plugin_build_scope.py
+  s_632ae95ede407c::t_b9edb262d1e4b8 208-209,219,222-223,225-226
+  s_632ae95ede407c::t_b491cabd166b77 7-8,20-21,170-191,204-207,210-218,220-221,224,227-235
+  s_632ae95ede407c::t_27a39ba5ed29c2 192-203
+  s_632ae95ede407c::t_4c8ed2ae9bf4a8 236
+scripts/ci/release_hooks.py
+  s_632ae95ede407c::t_82701d7df72eab 1-138
+scripts/ci/release_reuse.py
+  s_632ae95ede407c::t_aa87f7e6d6af3e 22,115-116,120-123,208-211,267,282-292,298
+.github/workflows/release-images.yml
+  s_632ae95ede407c::t_27a39ba5ed29c2 257
+  s_632ae95ede407c::t_3b03f97d373dad 16,42,46,151,260-267,279
+scripts/ci/release_assets.py
+  s_632ae95ede407c::t_fd7545dead4d46 12,163-164
+scripts/ci/test_release_reuse.py
+  s_632ae95ede407c::t_66bbe40606d555 153-162,258-263
+scripts/ci/release_publish.py
+  s_632ae95ede407c::t_3fc29d6f0f815f 146,149
+  s_632ae95ede407c::t_2427ad22b48233 26,147-148
+docs/deployment/zh-CN/dev-image-release.md
+  s_632ae95ede407c::t_27350050a936f2 50,111,116,250-252
+  s_632ae95ede407c::t_5b4e4a8f6f38ef 253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "b07008e1173b9b2f13e2184f4f94331613067757",
+  "prompts": {},
+  "sessions": {
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2427ad22b48233": 56,
+    "t_27350050a936f2": 56,
+    "t_27a39ba5ed29c2": 1,
+    "t_3b03f97d373dad": 1,
+    "t_3fc29d6f0f815f": 56,
+    "t_66bbe40606d555": 56,
+    "t_82701d7df72eab": 56,
+    "t_9157158ebd1176": 56,
+    "t_aa87f7e6d6af3e": 56,
+    "t_b491cabd166b77": 1,
+    "t_b9edb262d1e4b8": 1,
+    "t_e59d660b752db0": 56,
+    "t_fd7545dead4d46": 56
+  }
+}

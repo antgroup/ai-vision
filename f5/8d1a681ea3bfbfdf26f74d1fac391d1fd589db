@@ -1,0 +1,49 @@
+ai-vision/aivision-py-be/apps/core/migrations/0058_merge_pilot_receipts.py
+  s_8d3d12fe9ea362::t_26f9b0b604c27a 2-9
+  s_8d3d12fe9ea362::t_8b230635bce77a 1,10-16
+ai-vision/aivision-py-be/apps/core/models/observation.py
+  s_8d3d12fe9ea362::t_8b230635bce77a 11,31-46
+  s_8d3d12fe9ea362::t_4410f2ee6cfa98 47-48
+docs/rfcs/loongsuite-pilot.md
+  s_8d3d12fe9ea362::t_1e76faa874f49c 80,91-92
+  s_8d3d12fe9ea362::t_bbc3d2fc7b1372 88-90
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_onboarding.py
+  s_8d3d12fe9ea362::t_4b8568d329ab67 1205-1227,1247-1365
+  s_8d3d12fe9ea362::t_1e76faa874f49c 1228-1246
+  s_8d3d12fe9ea362::t_b902f29d388d6e 3,5,13-14,16,35,807-811,816-821,829-830,975-978,982-984,1180-1204,1408-1414
+  s_8d3d12fe9ea362::t_7b60b3cb2b6c86 832-845
+  s_8d3d12fe9ea362::t_a9a705b27428d9 1406
+ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py
+  s_8d3d12fe9ea362::t_7b60b3cb2b6c86 719
+  s_8d3d12fe9ea362::t_89372b1291f973 10,307-341,343-345,348-357
+  s_8d3d12fe9ea362::t_8b230635bce77a 292-293,302-303,392-394,845
+  s_8d3d12fe9ea362::t_94b8acf9c1e8ca 26,342,346-347,358-359,375-379,385-387,717-718,723,819-824,836-844,846-855,864-865,897
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "f58d1a681ea3bfbfdf26f74d1fac391d1fd589db",
+  "prompts": {},
+  "sessions": {
+    "s_8d3d12fe9ea362": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c7c-4a3f-7f90-ae0f-59ff5a1126b5",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1e76faa874f49c": 21,
+    "t_26f9b0b604c27a": 19,
+    "t_4b8568d329ab67": 19,
+    "t_7b60b3cb2b6c86": 21,
+    "t_89372b1291f973": 21,
+    "t_8b230635bce77a": 19,
+    "t_94b8acf9c1e8ca": 19,
+    "t_a9a705b27428d9": 19,
+    "t_b902f29d388d6e": 19,
+    "t_bbc3d2fc7b1372": 19
+  }
+}

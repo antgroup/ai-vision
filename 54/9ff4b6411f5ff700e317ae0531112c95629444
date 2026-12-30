@@ -1,0 +1,78 @@
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_44442941f48271::t_36e21886883685 15-28,109-529,533-1193
+  s_44442941f48271::t_4e7b6b22213af6 1194
+aivision-cli/internal/cli/profile_logout_test.go
+  s_44442941f48271::t_36e21886883685 1-291
+ai-vision/vfe/src/agents/traces/useDetailNavigation.ts
+  s_44442941f48271::t_36e21886883685 18,122-136,156
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_44442941f48271::t_36e21886883685 787-790,792-798,804,811,822-823,855-860,866-868
+aivision-cli/internal/config/config.go
+  s_44442941f48271::t_36e21886883685 14,135,158,223-230,232-249,287,377-402,469,477,484,493,498-500,523-582
+  s_44442941f48271::t_438d39cdd1d921 583
+ai-vision/aivision-py-be/apps/core/tests/test_telemetry_import_outbound_guard.py
+  s_44442941f48271::t_36e21886883685 5,7,11,23,43-86
+ai-vision/agent-plugins/codex/cdxhooks/tests/async_parent_integration.rs
+  s_44442941f48271::t_36e21886883685 1097-1100
+aivision-cli/internal/account/client.go
+  s_44442941f48271::t_36e21886883685 58-60,131-133
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_44442941f48271::t_36e21886883685 345,381-388,583-587,592,602-603,1465,1478-1480,1605,2745-2760,2768-2773,2778,2878-2879,2885
+ai-vision/vfe/tests/e2e/qualityHistoricalTaskRefresh.spec.ts
+  s_44442941f48271::t_36e21886883685 1-143
+aivision-cli/internal/config/config_test.go
+  s_44442941f48271::t_36e21886883685 1-140
+ai-vision/vfe/src/agents/traces/sofaTraceTime.ts
+  s_44442941f48271::t_36e21886883685 209-232
+ai-vision/vfe/tests/nativeTraceTimeAdjustDom.test.ts
+  s_44442941f48271::t_36e21886883685 41-43,75,95-110,179,182,239,301-352,355
+  s_44442941f48271::t_7c8d6f5ca10014 353-354
+  s_44442941f48271::t_84679e28c3e607 356-357
+ai-vision/vfe/tests/sofaTraceTime.test.ts
+  s_44442941f48271::t_36e21886883685 17,19,160-187
+  s_44442941f48271::t_3fe78c7f3b10d6 188-189
+ai-vision/aivision-py-be/apps/core/telemetry_import/outbound_guard.py
+  s_44442941f48271::t_36e21886883685 14-15,308-319,631-639
+ai-vision/vfe/src/agents/traces/TraceEntry.tsx
+  s_44442941f48271::t_36e21886883685 54,56,193,195-198,208-209,234-239,252-253,269,278,297,442-451,585,604
+aivision-cli/docs/auth.md
+  s_44442941f48271::t_36e21886883685 82
+aivision-cli/internal/cli/auth.go
+  s_44442941f48271::t_36e21886883685 224-226,276-278,302-304,317,320,325,327-334,336-337,339,343-367,375-376
+ai-vision/vfe/src/agents/types/trace.ts
+  s_44442941f48271::t_36e21886883685 37,47-48
+ai-vision/vfe/tests/e2e/qualityOverview.fixtures.ts
+  s_44442941f48271::t_36e21886883685 16,41-51,60,180,225
+ai-vision/vfe/src/contexts/TimeFilterContext.tsx
+  s_44442941f48271::t_36e21886883685 281
+GOVERNANCE.md
+  s_44442941f48271::t_36e21886883685 46-47
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_44442941f48271::t_36e21886883685 36,273-274,278-282,744-745,812-816,824-866,2272-2274,2802
+ai-vision/vfe/pnpm-workspace.yaml
+  s_44442941f48271::t_36e21886883685 12
+aivision-cli/internal/auth/store.go
+  s_44442941f48271::t_36e21886883685 95-97,131-142,144-152,157-160,165,167,169
+ai-vision/vfe/pnpm-lock.yaml
+  s_44442941f48271::t_c148016d173bfd 8,4130-4131,7587,7793,9897
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "549ff4b6411f5ff700e317ae0531112c95629444",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_36e21886883685": 40,
+    "t_d8ede49228b0ef": 40
+  }
+}

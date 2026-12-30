@@ -1,0 +1,35 @@
+ai-vision/aivision-py-be/apps/core/tests/test_local_auth.py
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 67
+README.ja.md
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 18,20
+README.zh-CN.md
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 18,20
+VERSION
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 1
+README.md
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 18,20
+ai-vision/aivision-py-be/apps/core/tests/test_build_info.py
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 154,172-173
+deploy/config/release-dependencies.json
+  s_f5d0b45035935d::t_2f0c03d3d55f8c 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "7906807a5cd9e1cf5a93ef3ac7ef90005e08912b",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f0c03d3d55f8c": 21,
+    "t_e501655a2dead8": 21
+  }
+}

@@ -1,0 +1,72 @@
+ai-vision/vfe/README.md
+  s_041c019177d5ea::t_0aafab55e37372 51
+ai-vision/vfe/src/pages/onboarding/loongsuiteGo.ts
+  s_041c019177d5ea::t_7d0adbcc922e26 7-8,10,14-33
+ai-vision/vfe/tests/loongsuiteGo.test.ts
+  s_041c019177d5ea::t_4fd22947226ac2 14-15
+  s_041c019177d5ea::t_66d488c2b38e1f 10,12,16-19
+  s_041c019177d5ea::t_f0367781c345de 13
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_041c019177d5ea::t_7179982ac7c754 98,103-104
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_041c019177d5ea::t_7179982ac7c754 98,103-104
+ai-vision/vfe/tests/onboardingPagesDom.test.ts
+  s_041c019177d5ea::t_993f37904ddeb6 697
+  s_041c019177d5ea::t_42d19d2480e7a3 698-699
+  s_041c019177d5ea::t_390d9167b40ee6 696
+ai-vision/vfe/tests/loongsuite.test.ts
+  s_041c019177d5ea::t_d5de53211e196a 14
+  s_041c019177d5ea::t_c35893cf5edebc 130
+  s_041c019177d5ea::t_66d488c2b38e1f 6,99
+  s_041c019177d5ea::t_3481585dc39b38 13
+  s_041c019177d5ea::t_bbf616cc35d7c3 11
+  s_041c019177d5ea::t_5e381d0295909d 28,64,90-91,116-121,133
+  s_041c019177d5ea::t_5231168b733e41 12
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_041c019177d5ea::t_7179982ac7c754 98,103-104
+ai-vision/vfe/src/pages/onboarding/loongsuite.ts
+  s_041c019177d5ea::t_5e381d0295909d 10
+  s_041c019177d5ea::t_f0367781c345de 278-281
+  s_041c019177d5ea::t_7ffe8daea17e1d 14-44,46,48,50,52-55,57,60,62-64,66,68,72-73,79-80,82-85,87-89,91-92,151-168,283,285
+ai-vision/vfe/src/pages/LoongSuiteOnboardingPage.tsx
+  s_041c019177d5ea::t_da9546edd1642f 197-211
+  s_041c019177d5ea::t_ddead1a1e9bd52 234-235
+  s_041c019177d5ea::t_7219a56f4bcb60 193,196,236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b003e0fccc9d6f4a2af4363f130e5d6a5f9072ad",
+  "prompts": {},
+  "sessions": {
+    "s_041c019177d5ea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278bc-3bb8-7262-82b3-e435b4fea57c",
+        "model": "coteam/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0aafab55e37372": 19,
+    "t_3481585dc39b38": 19,
+    "t_390d9167b40ee6": 19,
+    "t_42d19d2480e7a3": 19,
+    "t_4fd22947226ac2": 19,
+    "t_5e381d0295909d": 19,
+    "t_66d488c2b38e1f": 19,
+    "t_7179982ac7c754": 19,
+    "t_7d0adbcc922e26": 19,
+    "t_993f37904ddeb6": 19,
+    "t_9b06ba43048aba": 19,
+    "t_a4f4e4e766b2e1": 19,
+    "t_bbf616cc35d7c3": 19,
+    "t_c35893cf5edebc": 19,
+    "t_d5de53211e196a": 19,
+    "t_da9546edd1642f": 19,
+    "t_ddead1a1e9bd52": 19,
+    "t_e40a3b52374f08": 19,
+    "t_f0367781c345de": 19
+  }
+}

@@ -1,0 +1,81 @@
+deploy/all-in-one/test_upgrade_smoke.py
+  s_f5d0b45035935d::t_37d74615b9fe63 5,7,13,129-156
+  s_f5d0b45035935d::t_4885a02884996d 157-158
+scripts/ci/README.md
+  s_f5d0b45035935d::t_c3de87f0f6f72f 323-329
+scripts/ci/release_personal.py
+  s_f5d0b45035935d::t_6c77c883d00b24 19-54,120-149
+  s_f5d0b45035935d::t_05e62b4fa7a03f 150-151
+scripts/ci/test_release_personal.py
+  s_f5d0b45035935d::t_b3877fab585437 108,110,150-153,156-157,180-183,185-193,195-200
+  s_f5d0b45035935d::t_5c38ba18803eb0 184,194
+  s_f5d0b45035935d::t_30fe5c28368506 154-155,160-168
+  s_f5d0b45035935d::t_caf2b8f3124f2b 2,5,8,42,73-84,87,109,111-149,158-159,169-179,201-207,223-230
+deploy/all-in-one/test_upgrade_diagnostics.py
+  s_f5d0b45035935d::t_065c543cafe210 1-42,44-53,55-81,86-97,103-120
+  s_f5d0b45035935d::t_2339aa73bc1811 43,54
+  s_f5d0b45035935d::t_e52b4b3cda5d95 82-85,98-102
+deploy/all-in-one/install-all-in-one.py
+  s_f5d0b45035935d::t_2339aa73bc1811 6,706,712,740,777,781-785
+  s_f5d0b45035935d::t_956582459f4655 694,699-705,707-711,713-739,741-742,769,775-776,778-780,906,916-917
+  s_f5d0b45035935d::t_4a9b9dec7e8445 466-471,478,792-796,847-849
+.github/workflows/release-images.yml
+  s_f5d0b45035935d::t_6f6ea0d096a474 647,768-777,783
+deploy/all-in-one/test_upgrade.py
+  s_f5d0b45035935d::t_18aab873d2647b 7,55,114,124-134,177-185
+  s_f5d0b45035935d::t_baf5fa72517e63 8,142-149
+  s_f5d0b45035935d::t_14162e68c2e2f8 150
+scripts/ci/release_candidate.py
+  s_f5d0b45035935d::t_f03445ab5c95d2 15,74-75,97-103,121,293,297,301
+deploy/all-in-one/upgrade_faults.py
+  s_f5d0b45035935d::t_88a94164d9bce3 1-22,27-30,32-34,41-65,67-103,105-145
+  s_f5d0b45035935d::t_e15194c4922112 23-26,31,35,37-40,66,104
+  s_f5d0b45035935d::t_8d7d15a712bc5f 36
+deploy/all-in-one/upgrade_smoke.py
+  s_f5d0b45035935d::t_82454cf91f7590 8,19,22,26,114-123,160-167,169,175-189,191,193,204,207,209,212,226-229
+docs/deployment/en/dev-image-release.md
+  s_f5d0b45035935d::t_7853154023f36b 208-215
+docs/deployment/zh-CN/dev-image-release.md
+  s_f5d0b45035935d::t_7853154023f36b 179-183
+deploy/all-in-one/README.md
+  s_f5d0b45035935d::t_7853154023f36b 71-78,82-92,127-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "1d750a4c5139caf36aef8125c0f6107a9987ecc1",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_065c543cafe210": 5,
+    "t_18aab873d2647b": 39,
+    "t_2339aa73bc1811": 5,
+    "t_30fe5c28368506": 5,
+    "t_37d74615b9fe63": 39,
+    "t_4a9b9dec7e8445": 39,
+    "t_5c38ba18803eb0": 5,
+    "t_6c77c883d00b24": 5,
+    "t_6f6ea0d096a474": 5,
+    "t_7853154023f36b": 39,
+    "t_82454cf91f7590": 39,
+    "t_88a94164d9bce3": 39,
+    "t_8d7d15a712bc5f": 39,
+    "t_956582459f4655": 5,
+    "t_b3877fab585437": 5,
+    "t_baf5fa72517e63": 39,
+    "t_c3de87f0f6f72f": 39,
+    "t_caf2b8f3124f2b": 5,
+    "t_e15194c4922112": 39,
+    "t_e52b4b3cda5d95": 5,
+    "t_f03445ab5c95d2": 5
+  }
+}

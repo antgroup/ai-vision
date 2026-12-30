@@ -1,0 +1,65 @@
+ai-vision/aivision-py-be/apps/core/views/labs_mcp.py
+  s_6b58982c112b22::t_4ea8afaa9d46a8 1223,1416
+  s_6b58982c112b22::t_bc7dcc60eadbee 31,192
+ai-vision/aivision-py-be/apps/core/services/pilot_evidence.py
+  s_6b58982c112b22::t_f3641d207ce5f6 85,91
+  s_6b58982c112b22::t_bc7dcc60eadbee 158-164,166-198
+  s_6b58982c112b22::t_39928e78743fa1 6,14-18,31-74,244,248-255,275-280
+  s_6b58982c112b22::t_1c17fedfaabb82 141-157,165
+ai-vision/aivision-py-be/apps/core/management/commands/prune_pilot_tool_evidence.py
+  s_6b58982c112b22::t_6958e9f06a55a3 1-23
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_semantics.py
+  s_6b58982c112b22::t_053ba114f0a49f 376-378,380-381,389-395
+  s_6b58982c112b22::t_c4a4b3def04f5f 81,86,92,106,117,122,146-150,155,160-172
+  s_6b58982c112b22::t_32c8a38790d3fa 3,7-8,15,18-22
+  s_6b58982c112b22::t_a1e0f5b8920d83 418-419
+  s_6b58982c112b22::t_1c17fedfaabb82 625-643
+  s_6b58982c112b22::t_f3641d207ce5f6 98,105,115,350-375,379,382-388,396-398
+  s_6b58982c112b22::t_7a95ff97ef94e9 2,9,74-77,82-83,85,87-91,93-97,107-114,116,118-119,121,123-145,151-154,156-159,173,232-248,259,274,283,285,291,293,295,299,305,307-310,343,345-348
+  s_6b58982c112b22::t_21d6a281b01040 416-417,420-422,426-431
+  s_6b58982c112b22::t_44cdccce4b7b39 78-80,84,99-104,120,491-623
+  s_6b58982c112b22::t_8391acb1aeee41 249-258,260-273,275-282,284,286-290,292,294,296-298,300-304,306,311-342,344,349,399-415,423-425,432-490
+  s_6b58982c112b22::t_cbc7658e90a1da 624
+ai-vision/aivision-py-be/README.md
+  s_6b58982c112b22::t_6958e9f06a55a3 134-145,149-153
+  s_6b58982c112b22::t_4ea8afaa9d46a8 146-148
+ai-vision/aivision-py-be/aivision_backend/settings.py
+  s_6b58982c112b22::t_6958e9f06a55a3 412-419
+ai-vision/aivision-py-be/apps/core/views/labs_memory.py
+  s_6b58982c112b22::t_bc7dcc60eadbee 22,392-396,412-415
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "04454774f036944b96ce41fd521b56be3813ec94",
+  "prompts": {},
+  "sessions": {
+    "s_6b58982c112b22": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28743-9df7-7503-9cd8-746d604da4cf",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_053ba114f0a49f": 1,
+    "t_16cf01b4c25a89": 1,
+    "t_1c17fedfaabb82": 2,
+    "t_21d6a281b01040": 1,
+    "t_32c8a38790d3fa": 1,
+    "t_39928e78743fa1": 1,
+    "t_44cdccce4b7b39": 2,
+    "t_4ea8afaa9d46a8": 2,
+    "t_6958e9f06a55a3": 1,
+    "t_6e6b0a3d593397": 1,
+    "t_7a95ff97ef94e9": 1,
+    "t_8391acb1aeee41": 1,
+    "t_a1e0f5b8920d83": 1,
+    "t_bc7dcc60eadbee": 2,
+    "t_c4a4b3def04f5f": 1,
+    "t_dd42fd8c2f3196": 1,
+    "t_f3641d207ce5f6": 1
+  }
+}

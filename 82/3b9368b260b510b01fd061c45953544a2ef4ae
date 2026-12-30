@@ -1,0 +1,22 @@
+.github/workflows/hook-latency-diagnostic.yml
+  s_c24db9ec2e44f7::t_bbb2cae70ae99b 18-20,24-33,35-59,65-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "823b9368b260b510b01fd061c45953544a2ef4ae",
+  "prompts": {},
+  "sessions": {
+    "s_c24db9ec2e44f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29692-8feb-7dc1-93a4-4a308d68f9a8",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bbb2cae70ae99b": 18
+  }
+}

@@ -1,0 +1,37 @@
+ai-vision/aivision-py-be/apps/core/tests/test_multimodal_tariffs.py
+  s_b9c11d5acf12ab::t_788e6da831eae7 436-470
+  s_b9c11d5acf12ab::t_f5c82254c3dd64 471-480
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_b9c11d5acf12ab::t_8c215b9dd52653 593-595
+  s_b9c11d5acf12ab::t_949dd7cb86beb3 395,398-399,402-405,408-410,509-511,516,536-537,576-577,615
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_b9c11d5acf12ab::t_8c215b9dd52653 107,346
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_b9c11d5acf12ab::t_8c215b9dd52653 33
+ai-vision/docs/observability/model-pricing.md
+  s_b9c11d5acf12ab::t_8c215b9dd52653 235-239
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_b9c11d5acf12ab::t_8c215b9dd52653 635
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "90764928ae18e45b164198f301e6409c1cae3496",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_788e6da831eae7": 10,
+    "t_8c215b9dd52653": 10,
+    "t_949dd7cb86beb3": 10,
+    "t_f5c82254c3dd64": 10
+  }
+}

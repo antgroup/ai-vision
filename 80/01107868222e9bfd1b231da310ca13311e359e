@@ -1,0 +1,68 @@
+docs/deployment/en/dev-image-release.md
+  s_f5d0b45035935d::t_e750c6f3bdfc84 208-213
+.github/workflows/release-images.yml
+  s_f5d0b45035935d::t_d03cc78da6518e 690-705
+deploy/all-in-one/test_upgrade.py
+  s_f5d0b45035935d::t_f1067822805f14 105-106,108
+  s_f5d0b45035935d::t_0e36611d15db6d 1-104,107,109-157
+docs/deployment/zh-CN/dev-image-release.md
+  s_f5d0b45035935d::t_e750c6f3bdfc84 179-183
+docs/version-info.md
+  s_f5d0b45035935d::t_e750c6f3bdfc84 77
+deploy/all-in-one/smoke.py
+  s_f5d0b45035935d::t_0bc3cffc34af2b 214,216,230,233
+deploy/all-in-one/test_upgrade_smoke.py
+  s_f5d0b45035935d::t_6b629a14e920d9 110-117,121-123
+  s_f5d0b45035935d::t_88fbd7e70959bd 118-120
+  s_f5d0b45035935d::t_383cc89aaa219b 1-109,124-127
+deploy/all-in-one/upgrade_smoke.py
+  s_f5d0b45035935d::t_a821660419ecc6 5,13,24-28,31-41,124,136-138,158,173,197-199,206-210
+  s_f5d0b45035935d::t_6b4582b3196280 116-120,152,160,162-163,166-168,171,176,179,190
+  s_f5d0b45035935d::t_4aa6f9c7edec7d 1-4,6-12,14-23,29-30,42-115,121-123,125-135,139-151,153-157,159,161,164-165,169-170,172,174-175,177-178,180-189,191-196,200-205,211-224
+deploy/all-in-one/test_personal_smoke.py
+  s_f5d0b45035935d::t_4b48b674efa768 39,51
+deploy/all-in-one/install-all-in-one.py
+  s_f5d0b45035935d::t_dfdb78de7f444a 571-591,595-631,633-655,666-670,672,676-678,681-685,690-691,693-704,707,711-728,735-774,776-777,784-789,796-799
+  s_f5d0b45035935d::t_8ab769560e2e82 800-813,817,819-820,823-829,833-836,838-841,850-869,880-888,892-894,940
+  s_f5d0b45035935d::t_770baa764690c2 5,57-70,452-464,474
+  s_f5d0b45035935d::t_6128f98e2d94d3 632,708-710,778-781,790-795,1010,1076
+  s_f5d0b45035935d::t_69280a26e592e1 992-995,1006-1007,1020-1028,1041-1047,1049-1051,1073,1075,1077
+  s_f5d0b45035935d::t_f37cd05d65fcbd 592-594,656-665,671,673-675,679-680,686-689,692,705-706,729-734,775,782-783,870-879
+deploy/all-in-one/README.md
+  s_f5d0b45035935d::t_e750c6f3bdfc84 41-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8001107868222e9bfd1b231da310ca13311e359e",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0bc3cffc34af2b": 2,
+    "t_0e36611d15db6d": 37,
+    "t_4aa6f9c7edec7d": 2,
+    "t_4b48b674efa768": 36,
+    "t_6128f98e2d94d3": 37,
+    "t_69280a26e592e1": 36,
+    "t_6b4582b3196280": 2,
+    "t_6b629a14e920d9": 37,
+    "t_770baa764690c2": 36,
+    "t_88fbd7e70959bd": 37,
+    "t_8ab769560e2e82": 36,
+    "t_a821660419ecc6": 37,
+    "t_d03cc78da6518e": 37,
+    "t_dfdb78de7f444a": 36,
+    "t_e750c6f3bdfc84": 37,
+    "t_f1067822805f14": 37,
+    "t_f37cd05d65fcbd": 36
+  }
+}

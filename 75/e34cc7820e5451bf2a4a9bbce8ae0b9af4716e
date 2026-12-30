@@ -1,0 +1,67 @@
+ai-vision/vfe/src/components/traces/assistant/TraceExcerpts.tsx
+  s_25eddfee2590f0::t_58f83a4c7b9b9b 55,65
+  s_25eddfee2590f0::t_3a56b1db579ed1 6,56-59,63-64
+ai-vision/vfe/tests/e2e/traceAssistantCosts.spec.ts
+  s_25eddfee2590f0::t_67c3feda402eef 813-816,818-826,828-829,833-838
+  s_25eddfee2590f0::t_d3921c7990fa7e 666-677,695,817,827
+  s_25eddfee2590f0::t_c437c5dc82279d 830-832
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_95f78ead425693 1127-1130
+  s_25eddfee2590f0::t_0d4fb8588532e2 430,446-452,578,582-583,592,607,961
+  s_25eddfee2590f0::t_ce321d0246bc28 340,345
+  s_25eddfee2590f0::t_49a5a255de9299 1417
+  s_25eddfee2590f0::t_933479135bc9c2 576-577,579-581,584-587,599-606,617
+  s_25eddfee2590f0::t_560003c3e67acc 729
+  s_25eddfee2590f0::t_c437c5dc82279d 341-344
+  s_25eddfee2590f0::t_04a48e6c38e5a6 1121,1123-1126,1131-1132
+ai-vision/vfe/tests/e2e/traceAssistantWindow.spec.ts
+  s_25eddfee2590f0::t_580d05d04e800e 738,746,781-788,790-794
+  s_25eddfee2590f0::t_627e95272de11b 539-546,548,550-556,561-574
+  s_25eddfee2590f0::t_e705d686b50996 547,549,557-560
+  s_25eddfee2590f0::t_351169117cafcc 789
+  s_632ae95ede407c::t_95e6f8f571d4b4 795
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_25eddfee2590f0::t_58f83a4c7b9b9b 326-327
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "75e34cc7820e5451bf2a4a9bbce8ae0b9af4716e",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    },
+    "s_632ae95ede407c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291f7-3dab-7461-925d-e4a6bee3c662",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04a48e6c38e5a6": 34,
+    "t_0d4fb8588532e2": 34,
+    "t_351169117cafcc": 34,
+    "t_3a56b1db579ed1": 2,
+    "t_49a5a255de9299": 34,
+    "t_560003c3e67acc": 34,
+    "t_580d05d04e800e": 34,
+    "t_58f83a4c7b9b9b": 2,
+    "t_627e95272de11b": 34,
+    "t_67c3feda402eef": 34,
+    "t_933479135bc9c2": 34,
+    "t_95f78ead425693": 34,
+    "t_c437c5dc82279d": 34,
+    "t_ce321d0246bc28": 34,
+    "t_d3921c7990fa7e": 34,
+    "t_e705d686b50996": 34
+  }
+}

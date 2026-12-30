@@ -1,0 +1,23 @@
+ai-vision/vfe/tests/e2e/traceCompareLinkage.spec.ts
+  s_8ee806b515191f::t_422ba92149c171 126-127,137,145,150-152,157,160-214,216,218-226
+  s_8ee806b515191f::t_1e7920efc963fe 217
+  s_8ee806b515191f::t_0b9ad1f4915d1b 125,138-144,146-149,153-156,158-159
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_8ee806b515191f::t_94dc068fd0f040 428,436,561,571,582
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "281f693639857f692f192050a0633ffeb43d8484",
+  "prompts": {},
+  "sessions": {
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

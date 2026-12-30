@@ -1,0 +1,47 @@
+ai-vision/vfe/src/pages/settings/UnifiedKeysSection.tsx
+  s_1396641bcd6528::t_c21dc444c8e3ee 78-81
+ai-vision/vfe/src/components/diagnose/badcase-detail/TraceReplayView.tsx
+  s_1396641bcd6528::t_c21dc444c8e3ee 477-483
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_1396641bcd6528::t_c21dc444c8e3ee 2528-2529
+ai-vision/vfe/tests/settingsCredentialsDom.test.ts
+  s_1396641bcd6528::t_bcfb79b79838f1 347-364
+ai-vision/vfe/tests/quickDiagnosisDom.test.ts
+  s_1396641bcd6528::t_bcfb79b79838f1 1455-1475
+ai-vision/vfe/tests/e2e/localAuth.spec.ts
+  s_1396641bcd6528::t_690060b08f0bd6 238-253,255-263,265-269,271-280,282-284
+  s_1396641bcd6528::t_7fd09fc9923395 254,264,270,281
+ai-vision/vfe/tests/e2e/observationKeyErrors.spec.ts
+  s_1396641bcd6528::t_690060b08f0bd6 1-8,15-20,22-24,30-34,45-46,54-60,65-67,72-76
+  s_1396641bcd6528::t_3154abcf7b210e 9-11,13-14,21,25-29,35-44,47-53,61-64,68-71
+  s_1396641bcd6528::t_60a44fc29cf3b3 12
+ai-vision/vfe/src/pages/LocalAuthPage.tsx
+  s_1396641bcd6528::t_c21dc444c8e3ee 310-311
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_1396641bcd6528::t_c21dc444c8e3ee 2536-2537
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_1396641bcd6528::t_c21dc444c8e3ee 2515-2516
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "392460261d57e8e44bf6429d947256eb0424fc63",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3154abcf7b210e": 18,
+    "t_690060b08f0bd6": 18,
+    "t_94f0bc091072fe": 18,
+    "t_bcfb79b79838f1": 18,
+    "t_c21dc444c8e3ee": 18
+  }
+}

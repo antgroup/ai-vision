@@ -1,0 +1,42 @@
+ai-vision/vfe/src/components/diagnose/diagnosisRunLabels.ts
+  s_1b66192c99816a::t_9e2543c0a142ae 7-9,14-23,26-37,40-43,46-49,52-54,60-61
+  s_1b66192c99816a::t_42e25cb774c422 2-6,10-13,24-25,38-39,44-45,50-51,55-59
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_1b66192c99816a::t_9e2543c0a142ae 2000
+ai-vision/vfe/src/components/diagnose/TraceDiagnosisResult.tsx
+  s_1b66192c99816a::t_42e25cb774c422 93
+  s_1b66192c99816a::t_9e2543c0a142ae 7,89,116
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_1b66192c99816a::t_42e25cb774c422 2008
+ai-vision/vfe/src/components/diagnose/badcase-detail/TraceTranscriptDrawer.tsx
+  s_1b66192c99816a::t_d5c75194923b0e 28,317-318,320,627,632,634
+ai-vision/vfe/tests/quickDiagnosisDom.test.ts
+  s_1b66192c99816a::t_b340fc48a973e8 8,889-890,905,4394-4412,4419-4422,4428-4440,4450-4467,4471-4477,4484-4488
+  s_1b66192c99816a::t_859a7613fccc4b 4413-4418,4423-4427,4441-4449,4468-4470,4478-4483
+  s_1b66192c99816a::t_ae1d3fd603324b 4489-4490
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_1b66192c99816a::t_9e2543c0a142ae 1987
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d1ecb7223c01fffa6bd0dc02c4e07a7ca23e803e",
+  "prompts": {},
+  "sessions": {
+    "s_1b66192c99816a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28edf-f02f-7fd2-be71-e54f0cfa58d2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_42e25cb774c422": 2,
+    "t_859a7613fccc4b": 2,
+    "t_9e2543c0a142ae": 2,
+    "t_b340fc48a973e8": 2,
+    "t_d5c75194923b0e": 2
+  }
+}

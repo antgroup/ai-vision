@@ -1,0 +1,24 @@
+ai-vision/agent-plugins/agents.json
+  s_44442941f48271::t_030e488223e483 107,117,227,247
+ai-vision/vfe/tests/agentIntegrations.test.ts
+  s_44442941f48271::t_030e488223e483 54-55,63,65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9ac4e0e18bc22ccbfd5f3b13e37246cc77d02b07",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_030e488223e483": 46
+  }
+}

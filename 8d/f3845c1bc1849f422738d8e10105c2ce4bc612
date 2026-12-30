@@ -1,0 +1,28 @@
+scripts/ci/README.md
+  s_c24db9ec2e44f7::t_635c036ff64cd4 163-165
+scripts/ci/test_native_workflow_scope.py
+  s_c24db9ec2e44f7::t_635c036ff64cd4 363,370,378-389
+  s_c24db9ec2e44f7::t_75fb4de4627f56 371-372
+.github/workflows/native-agent-e2e.yml
+  s_c24db9ec2e44f7::t_635c036ff64cd4 144,146-147,150-153,155-156,167,170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "8df3845c1bc1849f422738d8e10105c2ce4bc612",
+  "prompts": {},
+  "sessions": {
+    "s_c24db9ec2e44f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29692-8feb-7dc1-93a4-4a308d68f9a8",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_635c036ff64cd4": 29,
+    "t_75fb4de4627f56": 29
+  }
+}

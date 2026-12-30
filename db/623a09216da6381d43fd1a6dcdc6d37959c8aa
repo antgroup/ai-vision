@@ -1,0 +1,51 @@
+ai-vision/vfe/src/components/traces-otel/spanKind.ts
+  s_1396641bcd6528::t_f4024fbef2299d 134
+  s_1396641bcd6528::t_2034112a1efb5c 78-82,116-119,121-122,132-133,135-137
+  s_1396641bcd6528::t_744cdf421a3391 111-112
+  s_1396641bcd6528::t_5e92de0d93b047 5-8,102-110,114-115,123-124,138
+  s_1396641bcd6528::t_14d198eda1c5d8 125-131
+ai-vision/vfe/tests/spanFilters.test.ts
+  s_1396641bcd6528::t_48c6109dd75beb 131
+  s_1396641bcd6528::t_2034112a1efb5c 67,72,75-79,89-93,116,122,128,133
+  s_1396641bcd6528::t_744cdf421a3391 59-64,108-115,117-121,124-127
+  s_1396641bcd6528::t_750cd5201a3524 80-88
+  s_1396641bcd6528::t_14d198eda1c5d8 99-103,129-130,132
+  s_1396641bcd6528::t_8610b6998f89b5 51-58,65-66,68-71,73-74,94-98,104-107,123,134-135
+antcollector/processor/modelbillingprocessor/processor.go
+  s_1396641bcd6528::t_41fbc96998b068 20,70-74,86-118
+antcollector/cmd/app/billing_test.go
+  s_1396641bcd6528::t_b9ab01c00b48e6 36-42
+ai-vision/vfe/src/components/traces/shared/traceUserInput.ts
+  s_1396641bcd6528::t_744cdf421a3391 118-120,122-124
+  s_1396641bcd6528::t_5e92de0d93b047 121,125-126,142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "db623a09216da6381d43fd1a6dcdc6d37959c8aa",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13475d50f281bd": 18,
+    "t_14d198eda1c5d8": 18,
+    "t_2034112a1efb5c": 18,
+    "t_41fbc96998b068": 7,
+    "t_484ee5e7153a0b": 18,
+    "t_48c6109dd75beb": 18,
+    "t_5e92de0d93b047": 18,
+    "t_63d4b822f41d34": 18,
+    "t_744cdf421a3391": 18,
+    "t_8610b6998f89b5": 18,
+    "t_b9ab01c00b48e6": 7,
+    "t_f4024fbef2299d": 18
+  }
+}

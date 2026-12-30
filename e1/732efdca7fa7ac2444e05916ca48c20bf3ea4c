@@ -1,0 +1,41 @@
+ai-vision/vfe/src/components/traces-otel/traceUsage.ts
+  s_1396641bcd6528::t_b27bd4b8fc43a1 2,104-107,114
+ai-vision/vfe/src/components/traces/shared/traceUserInput.ts
+  s_1396641bcd6528::t_4e92c8256d1734 112-113
+  s_1396641bcd6528::t_b27bd4b8fc43a1 101-102,111,114-117,122
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_1396641bcd6528::t_df2a7cf67fd8d5 1033-1043,1048-1052,1056-1057,1063-1065
+  s_1396641bcd6528::t_4e92c8256d1734 1044-1047,1053-1055,1058-1062
+ai-vision/vfe/tests/traceProcess.test.ts
+  s_1396641bcd6528::t_4e92c8256d1734 440-443,452-454,456-460
+  s_1396641bcd6528::t_df2a7cf67fd8d5 429-439,444-451,455,461-463
+antcollector/cmd/app/billing_test.go
+  s_1396641bcd6528::t_64543c3591a944 33,35-37
+  s_1396641bcd6528::t_f88fa5321a325b 29,34
+antcollector/processor/modelbillingprocessor/processor.go
+  s_1396641bcd6528::t_f88fa5321a325b 70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e1732efdca7fa7ac2444e05916ca48c20bf3ea4c",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4e92c8256d1734": 18,
+    "t_64543c3591a944": 7,
+    "t_b27bd4b8fc43a1": 18,
+    "t_d8a95b1c34888f": 18,
+    "t_df2a7cf67fd8d5": 18,
+    "t_f88fa5321a325b": 7
+  }
+}

@@ -1,0 +1,14 @@
+ai-vision/vfe/tests/traceEvidence.test.ts
+  h_84b25c2fba2fa1 1992-1993,1997,2002-2004,2028-2029,2033,2038-2040
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5468797be862b4ab79433bfd5e9f57b802d04bd3",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

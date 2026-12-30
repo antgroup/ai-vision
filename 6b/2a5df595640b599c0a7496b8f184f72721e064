@@ -1,0 +1,14 @@
+scripts/ci/codex_windows_app_server_probe.py
+  h_771b3f7e7712ad 343-346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6b2a5df595640b599c0a7496b8f184f72721e064",
+  "prompts": {},
+  "humans": {
+    "h_771b3f7e7712ad": {
+      "author": "haojincheng.hjc <haojincheng.hjc@oceanbase.com>"
+    }
+  }
+}

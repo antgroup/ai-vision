@@ -1,0 +1,25 @@
+ai-vision/aivision-py-be/apps/core/tests/test_telemetry_import_live_validation.py
+  s_f5d0b45035935d::t_62fbabdcf80de1 31,538-539,544-552,557-562
+  s_f5d0b45035935d::t_1d9caaad0d7812 6,23-24,82-95,273-278,280,297,321-323,342-349,352-358,540-543,553-556
+  s_f5d0b45035935d::t_f0163c3c966b16 563-564
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "5119d91d959a1a35bcc8322ce395d06fc15f6919",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1d9caaad0d7812": 8,
+    "t_62fbabdcf80de1": 8
+  }
+}

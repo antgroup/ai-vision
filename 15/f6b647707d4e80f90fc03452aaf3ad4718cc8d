@@ -1,0 +1,38 @@
+ai-vision/vfe/tests/e2e/productGuide.spec.ts
+  s_c29f6dfe7e8e50::t_5ab79e62a97928 1946,2003,2045,2145
+ai-vision/vfe/src/components/product-guide/ProductGuide.tsx
+  s_c29f6dfe7e8e50::t_5ab79e62a97928 268,290,310,332
+ai-vision/vfe/tests/telemetryImportDom.test.ts
+  s_c29f6dfe7e8e50::t_7eaa2e8ed5766e 1611
+ai-vision/vfe/tests/telemetryImportMapping.test.ts
+  s_c29f6dfe7e8e50::t_7eaa2e8ed5766e 111,127-142
+  s_c29f6dfe7e8e50::t_a11f53cab8e453 143
+ai-vision/vfe/tests/e2e/telemetryImport.fixtures.ts
+  s_c29f6dfe7e8e50::t_7eaa2e8ed5766e 27
+ai-vision/vfe/src/features/telemetry-import/traceLinks.ts
+  s_c29f6dfe7e8e50::t_5ab79e62a97928 42
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_c29f6dfe7e8e50::t_5ab79e62a97928 2809
+ai-vision/vfe/src/agents/lib/agentDashboardRoute.ts
+  s_c29f6dfe7e8e50::t_5ab79e62a97928 1,90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "15f6b647707d4e80f90fc03452aaf3ad4718cc8d",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5ab79e62a97928": 31,
+    "t_7eaa2e8ed5766e": 31
+  }
+}

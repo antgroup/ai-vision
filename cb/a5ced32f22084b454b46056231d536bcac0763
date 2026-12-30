@@ -1,0 +1,32 @@
+ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py
+  s_8d3d12fe9ea362::t_7e7bc97e840714 244,255,258,613-615
+  s_8d3d12fe9ea362::t_c9f29184e7236f 309-312,810
+docs/rfcs/loongsuite-pilot.md
+  s_8d3d12fe9ea362::t_c9f29184e7236f 88
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_onboarding.py
+  s_8d3d12fe9ea362::t_c9f29184e7236f 11,828-851,872-873,905-908,919-923,930-933,949-955,957-958,961
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/pilot.py
+  s_8d3d12fe9ea362::t_7e7bc97e840714 215,231
+ai-vision/aivision-py-be/apps/core/services/pilot_evidence.py
+  s_8d3d12fe9ea362::t_7e7bc97e840714 255,356-357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "cba5ced32f22084b454b46056231d536bcac0763",
+  "prompts": {},
+  "sessions": {
+    "s_8d3d12fe9ea362": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c7c-4a3f-7f90-ae0f-59ff5a1126b5",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7e7bc97e840714": 16,
+    "t_c9f29184e7236f": 16
+  }
+}

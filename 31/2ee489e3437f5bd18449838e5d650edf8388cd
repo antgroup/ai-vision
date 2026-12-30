@@ -1,0 +1,28 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_1396641bcd6528::t_b9f87d9e83a68b 72,76,88
+  s_1396641bcd6528::t_f83680007db8a9 54-71,73-75,77-87,89-90,792,1012
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_1396641bcd6528::t_3a3bd551a5e000 132-152,154-181
+  s_1396641bcd6528::t_b9f87d9e83a68b 153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "312ee489e3437f5bd18449838e5d650edf8388cd",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3a3bd551a5e000": 7,
+    "t_b9f87d9e83a68b": 7,
+    "t_f83680007db8a9": 7
+  }
+}

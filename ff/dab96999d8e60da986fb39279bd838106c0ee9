@@ -1,0 +1,347 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_b9c11d5acf12ab::t_b51cf7e071c81f 30-33
+  s_b9c11d5acf12ab::t_f9a47c061c48f7 34-35
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_b9c11d5acf12ab::t_b51cf7e071c81f 105
+  s_b9c11d5acf12ab::t_9620c8abca840a 79-94,103-104,106-107,341-342
+ai-vision/vfe/tests/e2e/modelPricing.spec.ts
+  s_b9c11d5acf12ab::t_b51cf7e071c81f 465,473,475,1908-1966
+  s_b9c11d5acf12ab::t_20ae7a276c0f85 446-464,466-472,474,476-497,1353,1362-1364
+.github/workflows/framework-e2e.yml
+  s_b9c11d5acf12ab::t_5338badc76c38e 171,212
+.github/workflows/release-cli.yml
+  s_b9c11d5acf12ab::t_896a502e91e835 14-19,68,83
+.github/workflows/release-images.yml
+  s_b9c11d5acf12ab::t_3db0f6a040a29c 16-20,46,50,155,261,264-271,283-287,295-298
+.github/workflows/release-plugins.yml
+  s_b9c11d5acf12ab::t_4f13a967befbe0 7-8,30-39,55,72,113,135,144,156,212-215,239-244
+VERSION
+  s_b9c11d5acf12ab::t_e4628809441fd9 1
+ai-vision/agent-plugins/tests/framework_e2e/generate_onboarding_demo.py
+  s_b9c11d5acf12ab::t_88935a1f3c45d4 38,43,57-74,86,96,99-105,198-215,302-303,310-314,453-455,458-460,463-476,499,507-528,571-573,576-577,638-694,1106-1444,1471-1473,1475-1481,1492-1497,1578,1583
+ai-vision/agent-plugins/tests/framework_e2e/test_verify_rag.py
+  s_b9c11d5acf12ab::t_0f650f46546651 723,725-731,791-795,811,820-843
+ai-vision/agent-plugins/tests/framework_e2e/verify_rag.py
+  s_b9c11d5acf12ab::t_18c1659ec8f5f8 1022-1034,1124-1125
+ai-vision/agent-plugins/tests/native_agent_e2e/platform_verify.py
+  s_b9c11d5acf12ab::t_0af00b0dffbe50 177-188,499-501
+ai-vision/agent-plugins/tests/native_agent_e2e/test_platform_verify.py
+  s_b9c11d5acf12ab::t_cddd0112c2b5c5 66,74,121,123-124,169-210
+ai-vision/aivision-py-be/apps/core/migrations/0063_remove_redundant_telemetry_import_lease_index.py
+  s_b9c11d5acf12ab::t_5ce21950ca43bb 1-17
+ai-vision/aivision-py-be/apps/core/models/telemetry_import.py
+  s_b9c11d5acf12ab::t_fc8f46da2b56fa 80
+ai-vision/aivision-py-be/apps/core/services/model_pricing.py
+  s_b9c11d5acf12ab::t_ccdb2707c5c927 67-70,454
+ai-vision/aivision-py-be/apps/core/services/onboarding_demo.py
+  s_b9c11d5acf12ab::t_b7113431bf0cc0 41,43-51,53-60,292-323,325-339,364-368,370-386
+ai-vision/aivision-py-be/apps/core/services/trace_assistant.py
+  s_b9c11d5acf12ab::t_028d9e191fed32 5-6,110-141,212,218-223,274-399,410-413,429-432
+ai-vision/aivision-py-be/apps/core/telemetry_import/API.md
+  s_b9c11d5acf12ab::t_c7f7edcd7ecac0 70
+ai-vision/aivision-py-be/apps/core/telemetry_import/outbound_guard.py
+  s_b9c11d5acf12ab::t_8afa5526d90a56 374,388-389,421-422,448,463,642-644,748-749,780
+ai-vision/aivision-py-be/apps/core/telemetry_import/preflight.py
+  s_b9c11d5acf12ab::t_dddc0d6eb76025 202
+ai-vision/aivision-py-be/apps/core/telemetry_import/worker.py
+  s_b9c11d5acf12ab::t_d74b579420fbf7 95,99-102,474-488,505-508,526-529,544-562,564,567-574,576,578-585,596,598,611,617-619,642,1006-1008,1020,1027,1033-1043,1046,1049,1051-1057,1060-1068,1075,1082,1086-1088,1090,1096,1099,1104-1106,1110-1118,1120,1181,1675,1679-1681,1685,1687,1746,1751,1781,1796,1800,1803,1805-1811
+ai-vision/aivision-py-be/apps/core/telemetry_import/writer.py
+  s_b9c11d5acf12ab::t_f188d294907715 62,69,73
+ai-vision/aivision-py-be/apps/core/test_trace_query_foundation.py
+  s_b9c11d5acf12ab::t_6805421a38e0f6 48-51,329,346-352,356-373,412,627-688
+ai-vision/aivision-py-be/apps/core/tests/test_bounded_selected_trace_reads.py
+  s_b9c11d5acf12ab::t_34cf8bc0623330 137-139,146-148
+ai-vision/aivision-py-be/apps/core/tests/test_model_pricing.py
+  s_b9c11d5acf12ab::t_de731bbce133ba 469-470
+ai-vision/aivision-py-be/apps/core/tests/test_native_io_provenance.py
+  s_b9c11d5acf12ab::t_36d7e3e82ae6e5 81
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_b9c11d5acf12ab::t_ff81f7f85afc17 512-513,824-845
+ai-vision/aivision-py-be/apps/core/tests/test_onboarding_demo.py
+  s_b9c11d5acf12ab::t_a4347120acc05a 1-2,4,20,29-30,32-128,233-488,672,680-688,698,701,704-715,717,756-848,865-869,897,909-920,958,1037
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_semantics.py
+  s_b9c11d5acf12ab::t_6fc707d93cb2c5 73-76,78,994-1062,1095-1113
+ai-vision/aivision-py-be/apps/core/tests/test_primary_agent_io.py
+  s_b9c11d5acf12ab::t_7da173caa970dc 225,238-324,326-335,337-338,340-495,512-520
+ai-vision/aivision-py-be/apps/core/tests/test_telemetry_import_api.py
+  s_b9c11d5acf12ab::t_2d6045329a2275 338,396,400-403
+ai-vision/aivision-py-be/apps/core/tests/test_telemetry_import_outbound_guard.py
+  s_b9c11d5acf12ab::t_279a251509c0a9 5,22,430-498
+ai-vision/aivision-py-be/apps/core/tests/test_telemetry_import_worker.py
+  s_b9c11d5acf12ab::t_838e97b1204b86 12,16,18,39,945-947,949,1916-2206,3826-3827,3830,3832-3836,3838,3840,3876-3878,3923-3924,3927,3930-3936,3938,3978-3980,4674-5134
+ai-vision/aivision-py-be/apps/core/tests/test_trace_assistant.py
+  s_b9c11d5acf12ab::t_8b686a02b3fcc0 177-507,686-689
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/pilot.py
+  s_b9c11d5acf12ab::t_e42b964d964ccd 9-14,158-163
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/primary_agent_io.py
+  s_b9c11d5acf12ab::t_117ef704d7f709 30,34-52,360,381,397,406,445-448,454
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/tool_outcome.py
+  s_b9c11d5acf12ab::t_7aac86237cb999 20-24,138-152,300-301
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/tree_linking.py
+  s_b9c11d5acf12ab::t_da36d950a1cc97 150-151,174,188-189,207,212-216,222-230,238-239,247
+ai-vision/aivision-py-be/apps/core/trace_query/service.py
+  s_b9c11d5acf12ab::t_55e25d1b291639 446,457-459
+ai-vision/aivision-py-be/apps/core/views/agentlens_proxy.py
+  s_b9c11d5acf12ab::t_f66dfbb7d9c366 55,2183-2185
+ai-vision/aivision-py-be/apps/core/views/model_pricing.py
+  s_b9c11d5acf12ab::t_763f5c6649555e 68-69
+ai-vision/aivision-py-be/apps/core/views/onboarding_demo.py
+  s_b9c11d5acf12ab::t_8834058ddec387 24,82,96-98,122,131
+ai-vision/aivision-py-be/apps/core/views/trace_unified.py
+  s_b9c11d5acf12ab::t_0278b8f2a60680 254-257,259
+ai-vision/docs/traces/assistant.md
+  s_b9c11d5acf12ab::t_9ebb7eb45c67a3 228,230,251-269,272,276-300,497-516,531-583
+ai-vision/vfe/src/agents/dashboards/framework/FrameworkDashboard.tsx
+  s_b9c11d5acf12ab::t_ddbdd081b41db0 547-550
+ai-vision/vfe/src/agents/types/langfuse.ts
+  s_b9c11d5acf12ab::t_cc2523e7c36d92 17
+ai-vision/vfe/src/components/bizcharts/eventtable/EventTable.tsx
+  s_b9c11d5acf12ab::t_370f21e4339653 275-281,323
+ai-vision/vfe/src/components/diagnose/DiagnosisScopeSummary.tsx
+  s_b9c11d5acf12ab::t_8d83a1df287c11 2,19-22,117-119,150
+ai-vision/vfe/src/components/diagnose/TraceDiagnosisResult.tsx
+  s_b9c11d5acf12ab::t_2b6c5880dc7f44 7-10,92-93,97,120,144-151
+ai-vision/vfe/src/components/diagnose/badcase-detail/TraceDetailSections.tsx
+  s_b9c11d5acf12ab::t_c2a9bea408f4a8 21-27,34,95,101,121-124,135,162-166,341
+ai-vision/vfe/src/components/diagnose/badcase-detail/TraceTranscriptDrawer.tsx
+  s_b9c11d5acf12ab::t_ab086bb2077feb 28,317-318,320,342,699
+ai-vision/vfe/src/components/diagnose/badcase/BadCaseListView.tsx
+  s_b9c11d5acf12ab::t_2cd34dbda6e0b8 67-70,95-112,343,349,361,372-375,380,389,695-699,707-722
+ai-vision/vfe/src/components/diagnose/badcase/QualityOverviewView.tsx
+  s_b9c11d5acf12ab::t_5db546b4f6e8c2 35,443,452-457,475-482,841-845
+ai-vision/vfe/src/components/diagnose/badcase/overview/CategoryTraceTable.tsx
+  s_b9c11d5acf12ab::t_465da7f4f4bd5f 21,24,26,112-114,127,129,137,187,190,196,198,202-205
+ai-vision/vfe/src/components/diagnose/common/DiagnosisAttribution.tsx
+  s_b9c11d5acf12ab::t_e422499d12debe 1-55
+ai-vision/vfe/src/components/diagnose/common/VerdictProbability.tsx
+  s_b9c11d5acf12ab::t_3a678c4672b983 1-55
+ai-vision/vfe/src/components/diagnose/diagnoseAdapters.ts
+  s_b9c11d5acf12ab::t_4f4998b9e6d20c 12,19,21-22,51-52,55,66-67,80,94-95,97,103,138-139,147,202-203,235-237,257,263-276
+ai-vision/vfe/src/components/diagnose/diagnoser/CreateLlmDiagnoserModal.tsx
+  s_b9c11d5acf12ab::t_159bcd40d436b4 44-45,397-401
+ai-vision/vfe/src/components/diagnose/diagnoser/DiagnoserDetailDrawer.tsx
+  s_b9c11d5acf12ab::t_1db9f7e7603c03 514,517
+ai-vision/vfe/src/components/diagnose/diagnoser/SpecialistConfigurationForm.tsx
+  s_b9c11d5acf12ab::t_7a3d31a5dd12ea 9,561
+ai-vision/vfe/src/components/diagnose/diagnoser/TrialResultView.tsx
+  s_b9c11d5acf12ab::t_27870b4f03275f 6-8,102,115,128-129,132,183
+ai-vision/vfe/src/components/diagnose/diagnoser/management.ts
+  s_b9c11d5acf12ab::t_0e7ec704005d14 1-2,52-62
+ai-vision/vfe/src/components/diagnose/diagnoser/trialResult.ts
+  s_b9c11d5acf12ab::t_c9ebef1197edd9 1
+ai-vision/vfe/src/components/diagnose/diagnosisEvidence.ts
+  s_b9c11d5acf12ab::t_240959aac7886d 1-94
+ai-vision/vfe/src/components/diagnose/diagnosisResultLabels.ts
+  s_b9c11d5acf12ab::t_1a5fc8cab5ee39 1-144
+ai-vision/vfe/src/components/diagnose/diagnosisRunLabels.ts
+  s_b9c11d5acf12ab::t_1b901a97506a57 1,3,5-9,30,81-84,86
+ai-vision/vfe/src/components/diagnose/job/JobDrawerSections.tsx
+  s_b9c11d5acf12ab::t_98fb6a6f0968a9 9,210,286,334,349,360-362
+ai-vision/vfe/src/components/diagnose/specialistLabels.ts
+  s_b9c11d5acf12ab::t_f02b5fc2256400 1-92
+ai-vision/vfe/src/components/diagnose/types.ts
+  s_b9c11d5acf12ab::t_34e5babe068321 276,280-289,294,311
+ai-vision/vfe/src/components/traces-otel/traceUsage.ts
+  s_b9c11d5acf12ab::t_982608ebc3cdfe 101
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_b9c11d5acf12ab::t_6395a66e63073d 41
+ai-vision/vfe/src/components/traces/assistant/AggregateChat.tsx
+  s_b9c11d5acf12ab::t_79deee1ad32371 9,140-144
+ai-vision/vfe/src/components/traces/assistant/CostComparisonChart.tsx
+  s_b9c11d5acf12ab::t_d44b561adbcdf4 1-183
+ai-vision/vfe/src/components/traces/assistant/CostInsights.tsx
+  s_b9c11d5acf12ab::t_1d1a117c6c66a1 1,13,18-21,23-25,28-35,48-50,54-56,65-85,100-105,107-129,132-133,135,139,144,148-149,152-199,276-282,295,325-380,382-437,440-441,443-468,471,488-491,506-522,541-544,550-564
+ai-vision/vfe/src/components/traces/assistant/QuestionHistory.tsx
+  s_b9c11d5acf12ab::t_f358ec6592f009 212-216
+ai-vision/vfe/src/components/traces/assistant/SavedRuns.tsx
+  s_b9c11d5acf12ab::t_0bf88b8cff24af 247-253
+ai-vision/vfe/src/components/traces/assistant/TraceAnswer.tsx
+  s_b9c11d5acf12ab::t_ac210110903967 35,41-45,53-55,89-95,109,112-121,133
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_b9c11d5acf12ab::t_abe19f25c02a31 826
+ai-vision/vfe/src/components/traces/assistant/aggregateTypes.ts
+  s_b9c11d5acf12ab::t_b2a249e34a287d 3-32,43-44,46,135,150-186,200,210,225
+ai-vision/vfe/src/components/traces/assistant/analysis.ts
+  s_b9c11d5acf12ab::t_891332518d450a 286,324,437,464-465,565-571,574-579,584-585
+ai-vision/vfe/src/components/traces/assistant/answers.ts
+  s_b9c11d5acf12ab::t_0207e37dd4bce0 12,31,45,57,69-70,101,103,105-110,115,120-121
+ai-vision/vfe/src/components/traces/assistant/costAnalysis.ts
+  s_b9c11d5acf12ab::t_5b46c3dcacbb35 4,7-8,87,99-117,261-588
+ai-vision/vfe/src/components/traces/assistant/costIntent.ts
+  s_b9c11d5acf12ab::t_1e0a06b22e07b4 1,3,5-6,8,11-12
+ai-vision/vfe/src/components/traces/assistant/costParser.ts
+  s_b9c11d5acf12ab::t_b348d40d19214a 1-1413
+ai-vision/vfe/src/components/traces/assistant/costQuestions.ts
+  s_b9c11d5acf12ab::t_a2869ba4dbc261 9,13-15,18-34,41-84,88,91-97,100-103,105-113,116-122,124,126-135,137-141,143,180-181,195-218,220-222,224-226,241-243,246-251,257,269,274-279,283-284,286,288-294,296,300-301,315-316,318-326,329-333,336-337,339-340,343,367-374,376,384-385,396,398,401,407,409,412-414,416,419,422-503,505-524,526-743,748-755,759,764-890,893-897,900-936,938-969,971,973-974,976,978-1005,1007-1044
+ai-vision/vfe/src/components/traces/assistant/evidence.ts
+  s_b9c11d5acf12ab::t_1f8b366c875cfe 21,36,142-145,161,166,245
+ai-vision/vfe/src/components/traces/assistant/tokenSummary.ts
+  s_b9c11d5acf12ab::t_7dc3b591a9d726 1-142
+ai-vision/vfe/src/features/model-pricing/ModelPricingContent.tsx
+  s_b9c11d5acf12ab::t_a90e07736c37b7 657-660
+ai-vision/vfe/src/features/model-pricing/PricingRuleForm.tsx
+  s_b9c11d5acf12ab::t_f1be91dc9b4e2d 9,49,61,80-81,276,283-287,320-323,330-338,340-348
+ai-vision/vfe/src/features/model-pricing/api.ts
+  s_b9c11d5acf12ab::t_777bb76050cd0c 56-65
+ai-vision/vfe/src/features/telemetry-import/ImportTargetStep.tsx
+  s_b9c11d5acf12ab::t_69b928aa6a3b8c 4,21,122,235,269-272,277-282,284-298
+ai-vision/vfe/src/features/telemetry-import/TelemetryImportJobDetail.tsx
+  s_b9c11d5acf12ab::t_9a5928b3358962 63,334,342,577,623-633
+ai-vision/vfe/src/features/telemetry-import/TelemetryImportPage.tsx
+  s_b9c11d5acf12ab::t_2933506ae9542a 18,21,69,154,198-204,207-222,323,380,608,614,713-716,740,747-758
+ai-vision/vfe/src/features/telemetry-import/types.ts
+  s_b9c11d5acf12ab::t_15d837d010c83f 15,20-24
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_b9c11d5acf12ab::t_30ed86b6094045 952,1916-1918,2453-2464,2560-2569,4765,4775-4777,4783-4790,4799-4800,4912-4931,5205-5225,5324-5325,5331-5339,5350-5353,5356-5371,5380-5386,5388-5389,6449,7356-7359,8029
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_b9c11d5acf12ab::t_6af29b951310ff 931,1895-1897,2432-2443,2539-2548,4765,4775-4777,4783-4790,4799-4800,4912-4931,5205-5225,5324-5325,5331-5339,5350-5353,5356-5371,5380-5389,6449,7356-7359,8029
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_b9c11d5acf12ab::t_32e2bbc1003cfa 954,1908-1910,2445-2456,2552-2561,4752,4762-4764,4770-4776,4785-4786,4898-4917,5191-5211,5310-5311,5317-5325,5335-5339,5342-5357,5366-5372,5374-5375,6435,7342-7345,8015
+ai-vision/vfe/src/pages/diagnose/DiagnoserPage.tsx
+  s_b9c11d5acf12ab::t_0bcbdf0abcad93 2,307
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_b9c11d5acf12ab::t_2fa49c5a9cd3e0 243-246
+ai-vision/vfe/src/pages/receipt/Receipt.tsx
+  s_b9c11d5acf12ab::t_d9f1ff4793a664 15,54-57,162-165,168-169,172-174,178-247,316,318,343,346-362,374-402,409-413,428,448
+ai-vision/vfe/src/pages/receipt/ReceiptPage.tsx
+  s_b9c11d5acf12ab::t_3447e8aba6ae66 26,43-50,52,56,61,66,95-99,101-102,105-107,111-121,123-132,134-136,138-143,147-163,165,168-169,171,186-192,206,232,240,245-255,266-269
+ai-vision/vfe/src/pages/receipt/ReceiptSpaPage.tsx
+  s_b9c11d5acf12ab::t_9dd175106f93b1 9-10,12,27,56-57,59,61,74-78,84-108
+ai-vision/vfe/src/pages/receipt/Toolbar.tsx
+  s_b9c11d5acf12ab::t_9359f1c1a70e77 23,34,41-58,62,94-95,107-109
+ai-vision/vfe/src/pages/receipt/hooks/useReceiptData.ts
+  s_b9c11d5acf12ab::t_b9d8677b6b6ed5 14,63-64,67-76,78-80,128-129,153-176,182,209,211,214,226-269,273,279-280,283-285,287,289,293,295-330,344-346
+ai-vision/vfe/src/pages/receipt/utils/normalize.ts
+  s_b9c11d5acf12ab::t_45550655a3d937 21-22,32,72,95-101,126
+ai-vision/vfe/src/pages/settings/AddMemberSheet.tsx
+  s_b9c11d5acf12ab::t_600584ab2613ae 9,106-111
+ai-vision/vfe/src/pages/settings/MemberManagement.tsx
+  s_b9c11d5acf12ab::t_afbffefba5babf 51,228-229,231-232,272-277,299-304,791,799-800,807-808
+ai-vision/vfe/src/pages/settings/SettingsPage.tsx
+  s_b9c11d5acf12ab::t_00743160c8034d 2-8,349,355-359,367-374,409-476,709-716,761,1069-1076,1080-1085,1090-1095
+ai-vision/vfe/src/pages/settings/invitationErrors.ts
+  s_b9c11d5acf12ab::t_1f327ee647a2eb 1-87
+ai-vision/vfe/tests/builtinRuleLabels.test.ts
+  s_b9c11d5acf12ab::t_74af126ed30667 10-12,18-21,26-30,70,78,80-95,130-236,675-866
+ai-vision/vfe/tests/e2e/eventStreamFilter.spec.ts
+  s_b9c11d5acf12ab::t_458f6761bd71e6 1-142
+ai-vision/vfe/tests/e2e/personalBuiltinDiagnoser.spec.ts
+  s_b9c11d5acf12ab::t_42d822541a5743 955-1009
+ai-vision/vfe/tests/e2e/qualityTraceSession.spec.ts
+  s_b9c11d5acf12ab::t_d19b66c5a1cf1c 370-561
+ai-vision/vfe/tests/e2e/receiptCache.spec.ts
+  s_b9c11d5acf12ab::t_d958129eff5b53 1-181
+ai-vision/vfe/tests/e2e/receiptPartialFailure.spec.ts
+  s_b9c11d5acf12ab::t_83ac808ace9d92 1-506
+ai-vision/vfe/tests/e2e/receiptQueryFailure.spec.ts
+  s_b9c11d5acf12ab::t_e7900cb2eb122d 1-125
+ai-vision/vfe/tests/e2e/receiptTimeRange.spec.ts
+  s_b9c11d5acf12ab::t_4bdaa44a69976a 20-27,39-41,63,68-72,95,101,153-190
+ai-vision/vfe/tests/e2e/receiptUnavailableAgents.spec.ts
+  s_b9c11d5acf12ab::t_5390e61c36f26e 1-237
+ai-vision/vfe/tests/e2e/settingsInvitationErrors.spec.ts
+  s_b9c11d5acf12ab::t_0635e60128b417 1-329
+ai-vision/vfe/tests/e2e/settingsMemberPagination.spec.ts
+  s_b9c11d5acf12ab::t_ba7337b45c7e45 1-238
+ai-vision/vfe/tests/e2e/settingsTabUrlSync.spec.ts
+  s_b9c11d5acf12ab::t_cdf8f7d07bd727 1-441
+ai-vision/vfe/tests/e2e/telemetryImport.fixtures.ts
+  s_b9c11d5acf12ab::t_61fb8d34a47230 191-193,234
+ai-vision/vfe/tests/e2e/telemetryImport.spec.ts
+  s_b9c11d5acf12ab::t_baabf3d5d50d67 111-130,201-212,214-380,1541-1619
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_b9c11d5acf12ab::t_d3c2dffea007f9 151-266
+ai-vision/vfe/tests/e2e/traceAssistantCosts.spec.ts
+  s_b9c11d5acf12ab::t_32f5859b25024a 611-615,618-619,626-660,665-678,1026-2135
+ai-vision/vfe/tests/frameworkDashboard.test.ts
+  s_b9c11d5acf12ab::t_71f02e720029cf 213-214,252-255,927-956
+ai-vision/vfe/tests/modelConnectionNavigationDom.test.ts
+  s_b9c11d5acf12ab::t_c5061eb3d74b39 136,140-141,145
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_b9c11d5acf12ab::t_9e6801c69809e3 279-280,300-309,321-323,420-421
+ai-vision/vfe/tests/quickDiagnosisDom.test.ts
+  s_b9c11d5acf12ab::t_ea7986da587a94 60-65,891-924,1070,1130,1336,1342,1532,1539-1552,1578-1581,1599,1621,4371-4524
+ai-vision/vfe/tests/rootCompletion.test.ts
+  s_b9c11d5acf12ab::t_5572f3dd0279c9 21-23,428,451-455
+ai-vision/vfe/tests/telemetryImportDom.test.ts
+  s_b9c11d5acf12ab::t_8b9dd0df2d59ed 12,20,158,160-161,177-180,319,518,522,769-777,792-793,798-802,807-811,814-865,898-902,912-983,1779-1847
+ai-vision/vfe/tests/traceAssistantAnalysis.test.ts
+  s_b9c11d5acf12ab::t_3eb33453f317a1 2,4-5,19,23-24,67-467
+ai-vision/vfe/tests/traceAssistantChart.test.ts
+  s_b9c11d5acf12ab::t_2265ffc4e36d8f 3,6,8,10-13,20-24,30-35,97-826
+ai-vision/vfe/tests/traceAssistantCostQuestions.test.ts
+  s_b9c11d5acf12ab::t_4e3d0d5aabd698 11-23,589,591-596,619,685-686,897,912,924-925,945-983,1021-4393
+ai-vision/vfe/tests/traceAssistantCosts.test.ts
+  s_b9c11d5acf12ab::t_7bf7e8540382ca 5,7-10,13,81-91,119-487
+ai-vision/vfe/tests/trialResult.test.ts
+  s_b9c11d5acf12ab::t_ba7fc2a0237dfd 5,9-13,39,302-305,344-465
+deploy/all-in-one/README.md
+  s_b9c11d5acf12ab::t_214585e9f2e3d4 98-102,130-132,138-143
+deploy/all-in-one/install-all-in-one.py
+  s_b9c11d5acf12ab::t_aa52c971fbd3c3 792-800,807-812
+deploy/all-in-one/test_upgrade.py
+  s_b9c11d5acf12ab::t_30c41b8f988fa8 18,58,69-70,72-74,76-78,80-81,117-151,191-199,203-208
+deploy/all-in-one/test_upgrade_smoke.py
+  s_b9c11d5acf12ab::t_5e29a6069470d9 6,25-26,33,98-103,138-174
+deploy/all-in-one/upgrade_faults.py
+  s_b9c11d5acf12ab::t_6d26aede336ae6 13,22-31,83-86,88-90,93,96-100,104,106-113,124-126,131-133,136-137,139-140,142-144
+deploy/all-in-one/upgrade_smoke.py
+  s_b9c11d5acf12ab::t_b7a27ac42f0eb4 70-71,144,153-154,170-176,188-193,224-238
+deploy/config/release-dependencies.json
+  s_b9c11d5acf12ab::t_62bf3c4067585e 2
+docs/deployment/en/dev-image-release.md
+  s_b9c11d5acf12ab::t_6eb0bc9e486879 51,117-118,124-144,303-320
+docs/deployment/zh-CN/dev-image-release.md
+  s_b9c11d5acf12ab::t_0a0c3f95cb9a14 50,111,116-132,264-271
+scripts/ci/README.md
+  s_b9c11d5acf12ab::t_0a02b3a98fb12c 90,201,373-377
+scripts/ci/release_assets.py
+  s_b9c11d5acf12ab::t_6c4d07f5aa656f 12,163-164
+scripts/ci/release_hooks.py
+  s_b9c11d5acf12ab::t_2d80b028516658 1-155
+scripts/ci/release_publish.py
+  s_b9c11d5acf12ab::t_3870dd1d1b25de 26,146-149
+scripts/ci/release_reuse.py
+  s_b9c11d5acf12ab::t_51be7d45704777 22,105-106,108,116-117,121-128,213-216,272,287-297,303
+scripts/ci/test_ci_runtime_budget.py
+  s_b9c11d5acf12ab::t_867b0c9138bb61 121-129
+scripts/ci/test_plugin_build_scope.py
+  s_b9c11d5acf12ab::t_6b199dc227c2b6 7-8,20-21,170-249,251-257,269-274,276-283,285,287,290-305
+scripts/ci/test_release_hooks.py
+  s_b9c11d5acf12ab::t_d20e0bcbe6c9e7 1-315
+scripts/ci/test_release_reuse.py
+  s_b9c11d5acf12ab::t_8e367d875b8b86 153-162,258-263
+scripts/ci/test_workflow_contracts.py
+  s_b9c11d5acf12ab::t_f473222ea08d44 1284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ffdab96999d8e60da986fb39279bd838106c0ee9",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07008adb081035": 1,
+    "t_166adfe674c28e": 1,
+    "t_21d0db8a5f4391": 1,
+    "t_37a39c060eb462": 1,
+    "t_91bcf72661d3f7": 1,
+    "t_b51cf7e071c81f": 7,
+    "t_b97d27e83cfeae": 1,
+    "t_d14b497ee06ec6": 7,
+    "t_e07bcaf205a46b": 1,
+    "t_e558177964bf92": 1,
+    "t_f8dc56e8c92d59": 1,
+    "t_f9e0d811187fa1": 1,
+    "t_fd84695ebc3851": 1
+  }
+}

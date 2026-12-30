@@ -1,0 +1,22 @@
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  h_84b25c2fba2fa1 125,150-167,171-172,183,189-261
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  h_84b25c2fba2fa1 569-574,577,592,601,603-608,694,696-701
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  h_84b25c2fba2fa1 18,115-119,153-155,235
+docs/deployment/en/trace-read-model.md
+  h_84b25c2fba2fa1 5
+docs/deployment/zh-CN/trace-read-model.md
+  h_84b25c2fba2fa1 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4b6c116ac4b89f1e18a380f5849bf46a6f6a2e13",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

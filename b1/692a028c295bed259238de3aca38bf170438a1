@@ -1,0 +1,32 @@
+ai-vision/vfe/src/pages/onboarding/pilotSetup.ts
+  s_eafb080bc8ecf9::t_d8fd246d6964ea 105-154,170-175,177-187,193
+ai-vision/vfe/src/pages/onboarding/pilotMerge.ts
+  s_eafb080bc8ecf9::t_e47d6e68c39a9b 179
+  s_eafb080bc8ecf9::t_57a9aeb03fffdb 160,170-173,184-186
+  s_eafb080bc8ecf9::t_a566916802c3b0 157-159
+  s_eafb080bc8ecf9::t_c3eed7137d8766 161-163
+  s_eafb080bc8ecf9::t_053837ec58cd93 174-178
+  s_eafb080bc8ecf9::t_370185718160a5 180-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "b1692a028c295bed259238de3aca38bf170438a1",
+  "prompts": {},
+  "sessions": {
+    "s_eafb080bc8ecf9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c74-9cde-7390-a95b-3fa6592cf88e",
+        "model": "coteam/deepseek-v4.1-flash-1017"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_57a9aeb03fffdb": 9,
+    "t_c2078363eed201": 9,
+    "t_d8fd246d6964ea": 9,
+    "t_e47d6e68c39a9b": 9
+  }
+}

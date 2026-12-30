@@ -1,0 +1,28 @@
+ai-vision/vfe/tests/e2e/traceDocuments.spec.ts
+  s_456ee2f05aed6e::t_75eced97e7acc4 322-324
+ai-vision/vfe/src/components/traces-otel/spanContent.ts
+  s_456ee2f05aed6e::t_75eced97e7acc4 506-508
+ai-vision/vfe/tests/spanContent.test.ts
+  s_456ee2f05aed6e::t_75eced97e7acc4 530-535,541-544
+  s_456ee2f05aed6e::t_18ca971dd80426 536-540
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8fb99be1ae08e9f26b78a3b23f0f378bc0cb676c",
+  "prompts": {},
+  "sessions": {
+    "s_456ee2f05aed6e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ebe-ff8d-7463-a849-7bf9fd7ba407",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18ca971dd80426": 5,
+    "t_75eced97e7acc4": 5
+  }
+}

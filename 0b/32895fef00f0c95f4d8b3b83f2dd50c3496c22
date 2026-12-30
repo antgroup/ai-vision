@@ -1,0 +1,22 @@
+GOVERNANCE.md
+  s_b272d47f29287f::t_fa05189d51f9db 116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "0b32895fef00f0c95f4d8b3b83f2dd50c3496c22",
+  "prompts": {},
+  "sessions": {
+    "s_b272d47f29287f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2967d-ef34-7e52-bf97-07cc1c81058a",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_fa05189d51f9db": 7
+  }
+}

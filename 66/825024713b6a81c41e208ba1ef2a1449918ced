@@ -1,0 +1,58 @@
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 48-50,86-108,493-691,740-798
+  s_6107b336ed3431::t_c1f737bd1ba86f 692-739
+  s_6107b336ed3431::t_4e137601939307 799
+ai-vision/aivision-py-be/apps/core/views/labs_skill.py
+  s_6107b336ed3431::t_2a6fe874a1599a 111-112,115,638-645
+ai-vision/vfe/src/labs/skill/skillApi.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 260-261,267
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_6107b336ed3431::t_2a6fe874a1599a 3354-3355,3364-3366,3382-3415
+ai-vision/vfe/tests/skillUiCompliance.test.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 463-674
+ai-vision/vfe/tests/e2e/skillTrace.spec.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 2-8,69-80,141-380
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_6107b336ed3431::t_c1f737bd1ba86f 708-722
+  s_6107b336ed3431::t_9057b7984139e6 667,701,731-733,740
+  s_6107b336ed3431::t_2a6fe874a1599a 3-5,356-358,363-365,385-387,389-413,454-457,472-517,522-527,585-591,622-636,652-666,668-700,702-707,723-730,734-739,741-794
+  s_6107b336ed3431::t_69cf2318f2b2f3 795
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_6107b336ed3431::t_2a6fe874a1599a 19,65-88,844-869
+  s_6107b336ed3431::t_abc551d411538a 870
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_6107b336ed3431::t_2a6fe874a1599a 578
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_6107b336ed3431::t_2a6fe874a1599a 3354-3355,3364-3366,3382-3415
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_6107b336ed3431::t_7e9c50522af9f4 183-189
+  s_6107b336ed3431::t_2a6fe874a1599a 172-182,190-196
+ai-vision/vfe/tests/enhancedCallEvidenceDom.test.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 1178-1189,1192,1196
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_6107b336ed3431::t_2a6fe874a1599a 347-349,359,390-399,409
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_6107b336ed3431::t_2a6fe874a1599a 3351-3352,3361-3363,3379-3412
+ai-vision/vfe/src/labs/skill/SkillSpanCard.tsx
+  s_6107b336ed3431::t_2a6fe874a1599a 1-2,15-18,38-44,49-60,63,76,91-92,96,115-117,147-180,182-188,229-232,234-243,246-261,267-268,270-271,274-285,287-288,290-318,320-330,333-371,373-385,393,465,528-799
+ai-vision/vfe/src/labs/skill/types.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 31
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_6107b336ed3431::t_2a6fe874a1599a 227-228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "66825024713b6a81c41e208ba1ef2a1449918ced",
+  "prompts": {},
+  "sessions": {
+    "s_6107b336ed3431": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a235ee-a263-71d1-8f91-c2894a69e3fc",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

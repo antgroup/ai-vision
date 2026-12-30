@@ -1,0 +1,19 @@
+ai-vision/vfe/tests/traceListPageState.test.ts
+  s_099c4f1d0019c2::t_a89ef03b3d8a31 998,1016-1018
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "126ecb799159d2c39639ebc2a2eba76a64817c24",
+  "prompts": {},
+  "sessions": {
+    "s_099c4f1d0019c2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f8-f8a1-7050-acad-37f700874ef5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

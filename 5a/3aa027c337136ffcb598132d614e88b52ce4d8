@@ -1,0 +1,23 @@
+aivision-cli/internal/cli/span_flags_test.go
+  s_1b66192c99816a::t_4236fb01f0b194 95-144
+aivision-cli/docs/query.md
+  s_1b66192c99816a::t_2af094ba479215 162-163,171-174
+aivision-cli/internal/cli/query.go
+  s_1b66192c99816a::t_fb853fd0123567 532-533
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "5a3aa027c337136ffcb598132d614e88b52ce4d8",
+  "prompts": {},
+  "sessions": {
+    "s_1b66192c99816a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28edf-f02f-7fd2-be71-e54f0cfa58d2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

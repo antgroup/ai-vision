@@ -1,0 +1,35 @@
+ai-vision/aivision-py-be/apps/core/tests/test_multimodal_tariffs.py
+  s_b9c11d5acf12ab::t_43f670e65cb853 75-114,343-368
+  s_b9c11d5acf12ab::t_9a786a08d1cae3 370-387
+  s_b9c11d5acf12ab::t_21169074f7d95d 369
+ai-vision/aivision-py-be/apps/core/services/tariffs.py
+  s_b9c11d5acf12ab::t_7edec1cd6b5a19 201,203-204,207-209,214-216,227
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_b9c11d5acf12ab::t_435f27c8b73465 368-378,382-383,603,638
+ai-vision/docs/observability/model-pricing.md
+  s_b9c11d5acf12ab::t_9a786a08d1cae3 31-34,206-208,229-231
+  s_b9c11d5acf12ab::t_317a32f11e3b74 209-214,232-233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "065601cf255e01d4f4caa7a9a9ccd05a8ac30f1d",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_317a32f11e3b74": 8,
+    "t_435f27c8b73465": 8,
+    "t_43f670e65cb853": 8,
+    "t_7edec1cd6b5a19": 8,
+    "t_9a786a08d1cae3": 8
+  }
+}

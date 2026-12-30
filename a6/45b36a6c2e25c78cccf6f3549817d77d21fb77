@@ -1,0 +1,39 @@
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_3428f72bd46364::t_b7d15049a8cb16 1310-1312,1317-1329
+  s_3428f72bd46364::t_06ff0fe28ba9e9 1197,1208
+  s_3428f72bd46364::t_3a11c4bb79814b 531,620,1214-1218,1225,1546-1548,1561-1563,1570-1574,2199,2419
+ai-vision/vfe/src/components/traces-otel/SpanTree.tsx
+  s_3428f72bd46364::t_5cb52b6451ddc9 525-549
+  s_3428f72bd46364::t_3a11c4bb79814b 581-584,586-595,597,911-912
+  s_3428f72bd46364::t_b7d15049a8cb16 603
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  s_3428f72bd46364::t_b7d15049a8cb16 37,48-61,935
+  s_3428f72bd46364::t_5689947173e230 36,38-47,62-81,927-934,936-940,942-946,948-1049
+  s_3428f72bd46364::t_4dcb1e62b7674c 941,947
+ai-vision/vfe/src/components/traces-otel/SpanTimeline.tsx
+  s_3428f72bd46364::t_3a11c4bb79814b 228-231,233-240,474-475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a645b36a6c2e25c78cccf6f3549817d77d21fb77",
+  "prompts": {},
+  "sessions": {
+    "s_3428f72bd46364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d86-4ec0-79e3-9c00-c0d45efecea4",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_06ff0fe28ba9e9": 18,
+    "t_3a11c4bb79814b": 18,
+    "t_4dcb1e62b7674c": 18,
+    "t_5689947173e230": 18,
+    "t_5cb52b6451ddc9": 18,
+    "t_b7d15049a8cb16": 18
+  }
+}

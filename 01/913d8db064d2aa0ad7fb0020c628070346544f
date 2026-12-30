@@ -1,0 +1,83 @@
+docs/rfcs/loongsuite-pilot.md
+  s_8d3d12fe9ea362::t_100aeda756ffcd 76-77
+  s_8d3d12fe9ea362::t_bc09870de1ff94 78-79
+  s_8d3d12fe9ea362::t_14dc90df642a0f 82,88
+  s_8d3d12fe9ea362::t_cd0ce4c80dcf6f 83
+  s_8d3d12fe9ea362::t_007daf5b9feb38 84-87
+  s_8d3d12fe9ea362::t_c36f952eceeae5 89
+  s_8d3d12fe9ea362::t_ffb8fc50faa6bb 80-81
+ai-vision/aivision-py-be/apps/core/migrations/0057_pilot_http_receipt.py
+  s_8d3d12fe9ea362::t_76c3d97603bc55 1-15,19-23
+  s_8d3d12fe9ea362::t_e2c326cfb3fb41 17-18
+  s_8d3d12fe9ea362::t_f19dabbda07e17 16
+ai-vision/aivision-py-be/apps/core/management/commands/reconcile_pilot_http.py
+  s_8d3d12fe9ea362::t_14dc90df642a0f 14
+  s_8d3d12fe9ea362::t_cd0ce4c80dcf6f 1-2,21-25,31
+  s_8d3d12fe9ea362::t_38d5ac10898c25 3-13,15-20,26-30,32
+ai-vision/aivision-py-be/apps/core/models/observation.py
+  s_8d3d12fe9ea362::t_6f8adaa152e89e 6-9,13-18
+  s_8d3d12fe9ea362::t_f19dabbda07e17 10
+  s_8d3d12fe9ea362::t_e2c326cfb3fb41 11-12
+ai-vision/aivision-py-be/apps/core/views/pilot_ingest.py
+  s_8d3d12fe9ea362::t_c36f952eceeae5 272,590-591,697,774,779,782,791-792
+  s_8d3d12fe9ea362::t_fb3f8fe494784b 323-328
+  s_8d3d12fe9ea362::t_cfb0fc70b49b95 8-9,266-271,274-277,292-293,301-302,318,332,340-345,744-746,752-753
+  s_8d3d12fe9ea362::t_e2c326cfb3fb41 10,14,273,278-291,294,296-297,330,333-338,597-615,645-647,650,698,747,756-759,761-767,769-771,775,780-781,789-790
+  s_8d3d12fe9ea362::t_63020268d9b539 16,25,262-265,303-317,319-322,331,339,346-347,349,357-358,470,505,533-535,546-547,558,743
+  s_8d3d12fe9ea362::t_f19dabbda07e17 52,295,298-300,329,565-589,592-596,637-642,644,748-750,755,760,768,772-773,776-778
+  s_8d3d12fe9ea362::t_b0a365d05ca288 616-617
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_onboarding.py
+  s_8d3d12fe9ea362::t_e5c0f5c045cca3 32,1025-1076
+  s_8d3d12fe9ea362::t_69a991bdfe8dc0 1078-1111
+  s_8d3d12fe9ea362::t_fb8696622c227f 998-1013
+  s_8d3d12fe9ea362::t_d834346c5f07b6 7,9-11,845,852-857,866-868,874-920
+  s_8d3d12fe9ea362::t_bc09870de1ff94 31,827,1014-1024
+  s_8d3d12fe9ea362::t_4df15444344429 629-635,681-740,801-802,815,820-821,824-826,1208-1212
+  s_8d3d12fe9ea362::t_e48eeee3f16dc5 636-680
+  s_8d3d12fe9ea362::t_635d1e9015f018 828-838,846-848,861-865,962
+  s_8d3d12fe9ea362::t_31529fafad858a 963-997
+  s_8d3d12fe9ea362::t_f7b8e73f86ffb1 839-844,849-851,858-860,869-873,921-961
+  s_8d3d12fe9ea362::t_e45003badbc4df 1077
+ai-vision/aivision-py-be/apps/core/tests/test_pilot_semantics.py
+  s_8d3d12fe9ea362::t_9ed2cc6a1658de 25-26,840-899
+  s_8d3d12fe9ea362::t_63020268d9b539 824,931,976,1257
+  s_8d3d12fe9ea362::t_d4c002b04bd3a7 900
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "01913d8db064d2aa0ad7fb0020c628070346544f",
+  "prompts": {},
+  "sessions": {
+    "s_8d3d12fe9ea362": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c7c-4a3f-7f90-ae0f-59ff5a1126b5",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_007daf5b9feb38": 12,
+    "t_14dc90df642a0f": 4,
+    "t_31529fafad858a": 12,
+    "t_38d5ac10898c25": 4,
+    "t_635d1e9015f018": 1,
+    "t_69a991bdfe8dc0": 5,
+    "t_9ed2cc6a1658de": 3,
+    "t_bc09870de1ff94": 3,
+    "t_c36f952eceeae5": 8,
+    "t_cd0ce4c80dcf6f": 10,
+    "t_cfb0fc70b49b95": 3,
+    "t_d834346c5f07b6": 1,
+    "t_e2c326cfb3fb41": 10,
+    "t_e48eeee3f16dc5": 1,
+    "t_e5c0f5c045cca3": 3,
+    "t_f19dabbda07e17": 5,
+    "t_f7b8e73f86ffb1": 1,
+    "t_fb3f8fe494784b": 12,
+    "t_fb8696622c227f": 10,
+    "t_ffb8fc50faa6bb": 5
+  }
+}

@@ -1,0 +1,19 @@
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_68f3f4759d36d1::t_7e2fb800a44e8e 495
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "00cb1ecc20a142787431560c83005e15d1f3e2bd",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

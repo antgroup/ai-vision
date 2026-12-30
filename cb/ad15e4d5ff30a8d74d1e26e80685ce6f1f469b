@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/tests/test_insight_scenarios.py
+  s_c29f6dfe7e8e50::t_0cc9ddc620aa0f 82-83
+  s_c29f6dfe7e8e50::t_574a52c44a3df3 15,81,84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cbad15e4d5ff30a8d74d1e26e80685ce6f1f469b",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0cc9ddc620aa0f": 30,
+    "t_574a52c44a3df3": 30
+  }
+}

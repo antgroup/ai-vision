@@ -1,0 +1,26 @@
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-v2-loader.ts
+  s_d06cbed6d253d8::t_40785cd0eaa628 90,96-101,105,120-137,143-160,193-197
+ai-vision/agent-plugins/opencode/observ-opencode/README.md
+  s_d06cbed6d253d8::t_40785cd0eaa628 130-133
+ai-vision/agent-plugins/opencode/observ-opencode/src/production.ts
+  s_d06cbed6d253d8::t_40785cd0eaa628 51-53
+  s_d06cbed6d253d8::t_2368239a158a1d 63,66-68,73-74,93,98-99,132,146-147,152,155-167,169-188
+ai-vision/agent-plugins/opencode/capabilities/E1.md
+  s_d06cbed6d253d8::t_91b99a448797d4 11,16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "5ed2d3ef0e900f76d54031b3804b015a4a7bb420",
+  "prompts": {},
+  "sessions": {
+    "s_d06cbed6d253d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24121-3c63-71d1-891e-ca2145713de9",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

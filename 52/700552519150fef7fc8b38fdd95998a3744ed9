@@ -1,0 +1,56 @@
+ai-vision/vfe/tests/traceAssistantCostQuestions.test.ts
+  s_b9c11d5acf12ab::t_e373e73f098f0e 617-632
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_b9c11d5acf12ab::t_c102a1234f78b3 5567-5572,6447-6448,6451,6484-6485,6490
+ai-vision/vfe/src/features/model-pricing/CostSummary.tsx
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 205-206
+ai-vision/vfe/src/components/traces/shared/traceUserInput.ts
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 127-132
+ai-vision/vfe/src/components/traces/shared/modelSpanPresentation.ts
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 8,10-15,20-22,25-27
+ai-vision/vfe/src/components/traces/assistant/CostGuidance.tsx
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 71-76
+ai-vision/vfe/tests/e2e/modelPricing.spec.ts
+  s_b9c11d5acf12ab::t_14fb577cd0f52b 294-297,1860-1862,1864-1880
+  s_b9c11d5acf12ab::t_ec452691dac7bd 280-288,291-293,298-303,372-374,1854-1859,1863,1881-1900
+  s_b9c11d5acf12ab::t_56678615ec220d 1901
+ai-vision/vfe/src/components/traces/assistant/costQuestions.ts
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 358-359
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_b9c11d5acf12ab::t_c102a1234f78b3 5554-5559,6434-6435,6438,6471-6472,6477
+ai-vision/vfe/src/features/model-pricing/api.ts
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 66-71,89-90,96
+ai-vision/vfe/tests/traceAssistantPricing.test.ts
+  s_b9c11d5acf12ab::t_14fb577cd0f52b 100-105
+  s_b9c11d5acf12ab::t_e373e73f098f0e 91-99,106-107
+ai-vision/vfe/tests/spanTreeDom.test.ts
+  s_b9c11d5acf12ab::t_e373e73f098f0e 676-694
+ai-vision/vfe/src/features/model-pricing/PricingRuleImport.tsx
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 82,110-112,117,126,143,186,204,235,244
+ai-vision/vfe/tests/e2e/compactCostSummary.spec.ts
+  s_b9c11d5acf12ab::t_14fb577cd0f52b 349-351,362-364,375-377
+  s_b9c11d5acf12ab::t_ec452691dac7bd 336-348,352-361,365-374,378-387,656,660,665-666,676-683
+ai-vision/vfe/tests/spanFilters.test.ts
+  s_b9c11d5acf12ab::t_e373e73f098f0e 59-66,69,125
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_b9c11d5acf12ab::t_6f520d7d9b9c0c 509-511
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_b9c11d5acf12ab::t_d03f616641ff47 5567-5572,6447,6451,6484-6485,6490
+  s_b9c11d5acf12ab::t_c102a1234f78b3 6448
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "52700552519150fef7fc8b38fdd95998a3744ed9",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

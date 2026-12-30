@@ -1,0 +1,42 @@
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_1396641bcd6528::t_775d4bc2ef44a1 352,376
+  s_1396641bcd6528::t_7830eca96dc40e 238-271,275-277,279-280,282-293
+  s_1396641bcd6528::t_1c5672e4a6c822 143-144,152-154,189-237
+  s_1396641bcd6528::t_cca2703b2d44c0 272-274,278,281
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_1396641bcd6528::t_bec9c8aead5301 2311-2312
+  s_1396641bcd6528::t_4ac13f2d4c1308 2308-2310,2313-2315
+  s_1396641bcd6528::t_cb6490e3199d8c 2225-2241,2260
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_1396641bcd6528::t_bec9c8aead5301 153-155
+  s_1396641bcd6528::t_775d4bc2ef44a1 31-32,152,1095
+  s_1396641bcd6528::t_cb6490e3199d8c 156,1094
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_1396641bcd6528::t_cca2703b2d44c0 1244-1247,1249-1250
+  s_1396641bcd6528::t_4ac13f2d4c1308 54-55,59,83-92,791-792,801-803
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e793265d8d957f89b1aadccc23f1db72a5ba8a35",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_1c5672e4a6c822": 21,
+    "t_4ac13f2d4c1308": 21,
+    "t_775d4bc2ef44a1": 21,
+    "t_7830eca96dc40e": 21,
+    "t_bec9c8aead5301": 21,
+    "t_cb6490e3199d8c": 21,
+    "t_cca2703b2d44c0": 21
+  }
+}

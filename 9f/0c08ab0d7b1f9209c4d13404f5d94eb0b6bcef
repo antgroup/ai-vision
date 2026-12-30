@@ -1,0 +1,26 @@
+README.ja.md
+  s_f5d0b45035935d::t_0380cecaf44be9 18,20
+README.md
+  s_f5d0b45035935d::t_0380cecaf44be9 18,20
+README.zh-CN.md
+  s_f5d0b45035935d::t_0380cecaf44be9 18,20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "9f0c08ab0d7b1f9209c4d13404f5d94eb0b6bcef",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0380cecaf44be9": 16
+  }
+}

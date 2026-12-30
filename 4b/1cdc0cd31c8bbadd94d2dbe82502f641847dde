@@ -1,0 +1,19 @@
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-v2-loader.ts
+  s_d06cbed6d253d8::t_313be3000d5977 130-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "4b1cdc0cd31c8bbadd94d2dbe82502f641847dde",
+  "prompts": {},
+  "sessions": {
+    "s_d06cbed6d253d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24121-3c63-71d1-891e-ca2145713de9",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

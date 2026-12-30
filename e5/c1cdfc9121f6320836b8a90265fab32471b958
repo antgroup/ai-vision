@@ -1,0 +1,24 @@
+agentlens/docs/adr/projection/projector-architecture.md
+  s_de68f6d7708ac8::t_09f1133f3ea8c9 172-173,282-393
+  s_de68f6d7708ac8::t_8ba7c6a5695fbf 65,176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e5c1cdfc9121f6320836b8a90265fab32471b958",
+  "prompts": {},
+  "sessions": {
+    "s_de68f6d7708ac8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd19-b75f-7280-a6a5-7d876fb68477",
+        "model": "group/keygate-bb43a640f04c8e55"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09f1133f3ea8c9": 62,
+    "t_8ba7c6a5695fbf": 62
+  }
+}

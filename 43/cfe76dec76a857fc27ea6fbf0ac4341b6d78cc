@@ -1,0 +1,39 @@
+ai-vision/vfe/tests/e2e/skillTrace.spec.ts
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 625-680
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 265-275
+.github/workflows/framework-e2e.yml
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 167-169,184-198
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 15-16,543-546,725-726
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 11-12,742-747,971-972,1396-1398,1428-1441,1443-1453,1460,1465-1469
+  s_4e97b83cd846e3::t_fa6d138f5d5fe4 1273-1292
+scripts/ci/README.md
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 90
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 16,31,654-751,817-822,835,931-935,955
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_ingest_mappings.py
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 3-4,16,658-788
+  s_4e97b83cd846e3::t_795aca8bc1b819 789-790
+scripts/ci/test_ci_runtime_budget.py
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 121-131
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_4e97b83cd846e3::t_21ad21bbe6bb9c 1113-1202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "43cfe76dec76a857fc27ea6fbf0ac4341b6d78cc",
+  "prompts": {},
+  "sessions": {
+    "s_4e97b83cd846e3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-c086-7510-b86d-67d97ddf30ef",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

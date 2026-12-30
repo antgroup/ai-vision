@@ -1,0 +1,119 @@
+README.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 18-21,169-172
+scripts/ci/README.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 90
+scripts/ci/test_ci_runtime_budget.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 121-131
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_1d095e5afd302f::t_bc2df23eb02f6e 4696
+ai-vision/vfe/tests/traceUserInput.test.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 469-527
+deploy/config/release-dependencies.json
+  s_1d095e5afd302f::t_bc2df23eb02f6e 4-6
+README.ja.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 18-21,169-172
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 40
+  s_1d095e5afd302f::t_4fe436ccdceb8f 28
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 11-12,738-743,980-981,1173-1176,1180,1277-1324,1340,1366-1381,1389,1400-1402,1419,1426,1432-1445,1447-1457,1464,1469-1473,1538,1576-1648,1650,1653-1656,1660,1662-1665,1667-1671,1673-1674,1683,1685-1689,1697-1714,1716-1728,1741-1742,1758,1760,1764-1765,1767,1774-1778,1780-1781,1785
+  s_1d095e5afd302f::t_996f47778fc9e8 1747-1751
+  s_1d095e5afd302f::t_12e5b63ff2c041 1259-1260,1661,1684,1690-1696,1729-1740,1743-1746,1752-1753,1757,1766,1771-1773
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_1d095e5afd302f::t_4fe436ccdceb8f 196-199,208
+  s_1d095e5afd302f::t_bc2df23eb02f6e 42-55,209-233,298-307
+  s_d06cbed6d253d8::t_c8012c505b6906 308
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_1d095e5afd302f::t_bc2df23eb02f6e 637-639,667,1934-1944,1950-1951,1954
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_1d095e5afd302f::t_7f9e19bb6f79ee 1649,1651-1656,1658-1662,1664-1672,1674-1680,1683,1685-1705
+  s_1d095e5afd302f::t_996f47778fc9e8 1543-1548,1550,1553-1556
+  s_1d095e5afd302f::t_bc2df23eb02f6e 2,18-22,24-25,447-478,480-572,1618-1648,1650,1657,1663,1673,1681-1682,1684,1706-1923,2281
+docs/rfcs/0002-versioning-and-releases.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 46-47
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_ingest_mappings.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 3-4,16,658-788
+  s_1d095e5afd302f::t_1ebc45e3fc9b21 789-790
+ai-vision/aivision-py-be/apps/core/trace_query/native_projection.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 128-129
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 15-16,554-557,736-737
+.github/workflows/framework-e2e.yml
+  s_1d095e5afd302f::t_bc2df23eb02f6e 167-169,184-198
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_1d095e5afd302f::t_bc2df23eb02f6e 4685
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 384,415-418
+README.zh-CN.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 18-21,169-172
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/hermes.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 1-185
+ai-vision/vfe/tests/e2e/skillTrace.spec.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 351-510,659-713
+  s_1d095e5afd302f::t_79a086c76de30d 714
+CONTRIBUTING.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 122-123
+ai-vision/vfe/src/components/traces-otel/traceProcess.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 15-18,223,226-231,456-462,464-467,795-801,805-812,827-860
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 641,714-732,823-833
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 924-929
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 173-176
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 326-331
+ai-vision/aivision-py-be/apps/core/tests/test_hermes_turn_io.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 1-231
+ai-vision/aivision-py-be/apps/core/views/labs_skill.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 11,25,51-54,197-259,266-268,295-300,305,315,324-329,332-386,388-389,400,407,410-411,413-420,572-669,925,927-935,937,940,943-959,975-977
+  s_1d095e5afd302f::t_4fe436ccdceb8f 66-73,331,387,391-392,394-399,403,405,408,412
+  s_1d095e5afd302f::t_b24c91d7abf995 316-323,330
+GOVERNANCE.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 51,57-68
+  s_1d095e5afd302f::t_a36623815cc201 69
+ai-vision/vfe/src/labs/skill/SkillTraceSummary.tsx
+  s_1d095e5afd302f::t_bc2df23eb02f6e 55,63-67
+ai-vision/aivision-py-be/apps/core/trace_query/service.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 469-481
+docs/version-info.md
+  s_1d095e5afd302f::t_bc2df23eb02f6e 3-5
+ai-vision/vfe/src/components/traces/shared/hermesTurnNotes.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 1-14
+ai-vision/vfe/tests/traceProcess.test.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 1622-1679
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_1d095e5afd302f::t_bc2df23eb02f6e 16,31,654-751,817-822,835,931-935,955
+ai-vision/vfe/src/components/traces/shared/traceUserInput.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 2-5,13,345-365,386-400
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_1d095e5afd302f::t_bc2df23eb02f6e 4696
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_1d095e5afd302f::t_bc2df23eb02f6e 1230-1319,1645-1768
+  s_1d095e5afd302f::t_996f47778fc9e8 148-155,159
+  s_1d095e5afd302f::t_b6e01548220430 1769
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "0eee9e320b41591bf044604a1348a0e33b5046f4",
+  "prompts": {},
+  "sessions": {
+    "s_1d095e5afd302f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a94-4ad7-7ae2-9852-933477aed4be",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_d06cbed6d253d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24121-3c63-71d1-891e-ca2145713de9",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

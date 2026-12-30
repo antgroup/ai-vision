@@ -1,0 +1,69 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 30-32
+antcollector/cmd/app/billing_test.go
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 34-35
+ai-vision/aivision-py-be/apps/core/tests/test_model_pricing.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 122-187
+ai-vision/aivision-py-be/apps/core/views/model_pricing.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 76-85
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 22-23
+ai-vision/aivision-py-be/apps/core/urls/api/model_pricing.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 5,14
+ai-vision/aivision-py-be/apps/core/services/tariffs.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 1-206
+ai-vision/aivision-py-be/apps/core/services/model_pricing.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 20,31,393-395,410,422-423,454-467,495-577
+  s_b9c11d5acf12ab::t_1c41b015137053 578-579
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 18,378-386,525-545,697
+ai-vision/aivision-py-be/apps/core/tests/test_multimodal_tariffs.py
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 1-117
+ai-vision/docs/observability/model-pricing.md
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 3,25,35,43-208,494
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 45-46
+ai-vision/vfe/src/features/model-pricing/types.ts
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 64-73,80
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 6200-6231,6441-6442
+ai-vision/vfe/tests/modelPricing.test.ts
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 179-182,280-283
+antcollector/processor/modelbillingprocessor/processor.go
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 91-92
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 509-512,685-695
+  s_b9c11d5acf12ab::t_72429104ced1c0 696
+ai-vision/vfe/src/features/model-pricing/PricingRuleImport.tsx
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 1-245
+ai-vision/vfe/src/features/model-pricing/ModelPricingContent.tsx
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 42,88,573-583,597-604,652-654
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 6200-6231,6441-6442
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 6187-6218,6428-6429
+ai-vision/vfe/tests/e2e/modelPricing.spec.ts
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 271-293,1833-1882
+ai-vision/vfe/src/features/model-pricing/api.ts
+  s_b9c11d5acf12ab::t_fc94eeecfb04dd 64-73,84-87,93-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "40817155ee9d916eee1fa98e1b8e8ac0322e4978",
+  "prompts": {},
+  "sessions": {
+    "s_b9c11d5acf12ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a372-50ab-79e3-9c04-f965ff8611b7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9d64c5b8f66181": 4,
+    "t_fc94eeecfb04dd": 4
+  }
+}

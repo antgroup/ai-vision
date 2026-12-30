@@ -1,0 +1,28 @@
+ai-vision/vfe/src/labs/skill/skillConfigImport.ts
+  s_8ee806b515191f::t_ca3f013865e52a 166-169,193-199,454-455,462
+  s_8ee806b515191f::t_3a44c391f3b63b 304
+  s_8ee806b515191f::t_4da269f1d84083 220,275-297,300,302,309,312
+ai-vision/vfe/tests/skillImportDom.test.ts
+  s_8ee806b515191f::t_5972f8eea8f8e7 80-83
+  s_8ee806b515191f::t_b1c1ab9ad6020f 250-285
+  s_8ee806b515191f::t_6f39ceb70f935a 287-290,298,304-306
+  s_8ee806b515191f::t_57ee5d923caaac 286
+ai-vision/vfe/src/labs/skill/skillImportRemote.ts
+  s_8ee806b515191f::t_eb3816ce619364 58-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "aec092ac8726e2f5b9187a98450fa183df963fff",
+  "prompts": {},
+  "sessions": {
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

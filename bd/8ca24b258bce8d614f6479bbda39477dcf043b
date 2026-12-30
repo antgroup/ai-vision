@@ -1,0 +1,47 @@
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  s_876a47bfdd99e5::t_2301bb23af514f 1920-1924
+ai-vision/vfe/tests/e2e/traceLabs.spec.ts
+  s_876a47bfdd99e5::t_2301bb23af514f 73-75,80-81,86-87
+  s_876a47bfdd99e5::t_9906ee99b71d7c 70-72
+ai-vision/vfe/tests/e2e/traceRootProcessReview.spec.ts
+  s_876a47bfdd99e5::t_25a797015f03cb 88-89,91-92
+  s_876a47bfdd99e5::t_2301bb23af514f 77,102-103,107-148,150
+  s_876a47bfdd99e5::t_9906ee99b71d7c 90,104-106
+ai-vision/vfe/src/components/traces-otel/traceProcess.ts
+  s_7324c3b77bd364::t_a7326236f155c7 290-314,316-317,820-822
+  s_7324c3b77bd364::t_092302a49b4e37 315,819
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_7324c3b77bd364::t_2dde904b437526 125,410,991-1011,1294,1375
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_7324c3b77bd364::t_655accbf21859e 282-290,417-421,553,695
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bd8ca24b258bce8d614f6479bbda39477dcf043b",
+  "prompts": {},
+  "sessions": {
+    "s_7324c3b77bd364": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278f9-d2d0-7720-86c8-7a44482b053e",
+        "model": "coteam/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_876a47bfdd99e5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278b4-5dc6-7d72-8882-5f0349eb6938",
+        "model": "laochou3/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2301bb23af514f": 7,
+    "t_25a797015f03cb": 7,
+    "t_9906ee99b71d7c": 7,
+    "t_a7326236f155c7": 1
+  }
+}

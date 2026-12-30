@@ -1,0 +1,24 @@
+ai-vision/vfe/tests/e2e/skillLocalImport.spec.ts
+  s_68f3f4759d36d1::t_176069fa8a2382 190,200,237
+ai-vision/vfe/src/labs/skill/skillConfigImport.ts
+  s_68f3f4759d36d1::t_4d75f5d7e83670 60,189-193,259,261-262,264,269
+  s_68f3f4759d36d1::t_27f2ab4fefe2a4 194,214-216,219-220,223
+ai-vision/vfe/tests/skillConfigImport.test.ts
+  s_68f3f4759d36d1::t_176069fa8a2382 77-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "b10d16e589a65ec17f280738fc7ef42201d57cb9",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

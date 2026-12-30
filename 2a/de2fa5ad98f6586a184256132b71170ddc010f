@@ -1,0 +1,117 @@
+ai-vision/agent-plugins/docs/semconv/attribute_groups.yaml
+  s_099c4f1d0019c2::t_80dc83e3e3566b 1647-1653
+ai-vision/vfe/tests/traceCompareData.test.ts
+  s_099c4f1d0019c2::t_ef6ebefcb5ad68 467-468,477
+  s_099c4f1d0019c2::t_7c4401a66074af 484,496-503
+  s_099c4f1d0019c2::t_a206a8fdb7b018 504-505
+ai-vision/agent-plugins/codex/cdxhooks/src/common/otel.rs
+  s_099c4f1d0019c2::t_3db8854b20fa2b 7039-7041,7043,7052-7068,7081-7082,7084-7087,7094-7100,7114,7123-7124
+  s_099c4f1d0019c2::t_80dc83e3e3566b 1750,1754,1794
+  s_099c4f1d0019c2::t_0053817d087928 7044-7051,7069-7080,7088-7093,7101-7113,7115-7122
+ai-vision/agent-plugins/docs/data-use/opencode/traces.md
+  s_099c4f1d0019c2::t_80dc83e3e3566b 107
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_099c4f1d0019c2::t_e7066e9fecb750 529-552,564-568
+  s_099c4f1d0019c2::t_8c10f5febb653a 135,407,442-448,450-452,455-461,467,486-490,496-507,514-516,524-527,562-563,569,576-577,638-642,644-645,650
+  s_099c4f1d0019c2::t_a16f03a4003dae 449,453-454,462-466,491-495
+  s_099c4f1d0019c2::t_b1f4a2344c362a 800-801,807
+  s_099c4f1d0019c2::t_c1aec7b82d4578 595-596
+  s_099c4f1d0019c2::t_20b160885ac477 468-485,570-575,643,656-664,847,887,892,903
+  s_099c4f1d0019c2::t_0eea3489e40d8f 528
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_099c4f1d0019c2::t_a4a5fc93bd25c0 28
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_099c4f1d0019c2::t_e7066e9fecb750 351-379
+ai-vision/vfe/tests/e2e/skillTrace.spec.ts
+  s_099c4f1d0019c2::t_6ddfc902e79f7f 106,133,154,174-182,185-199,210,214,504-511,514-516,650-653
+  s_099c4f1d0019c2::t_7335c7930f59af 123-124,126-127
+  s_099c4f1d0019c2::t_745a874aa2265d 208-209,217-218
+  s_099c4f1d0019c2::t_77fed1080c2edf 183-184,211-213,512-513,647-649
+  s_099c4f1d0019c2::t_cbf4d1cc711218 98,102-105,107-109,111,113-122,128-132,134-136,139-141,148-150,152-153
+  s_099c4f1d0019c2::t_f98adff4026540 207
+  s_099c4f1d0019c2::t_995e5469e72422 125,137-138,159-171
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_099c4f1d0019c2::t_a16f03a4003dae 165-167,182
+  s_099c4f1d0019c2::t_20b160885ac477 173-174,183-186
+  s_099c4f1d0019c2::t_6ddfc902e79f7f 187-195,210-212
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_099c4f1d0019c2::t_77fed1080c2edf 832-837,913,976-979
+  s_099c4f1d0019c2::t_6ddfc902e79f7f 1367-1368,1373
+  s_099c4f1d0019c2::t_fc18803a8e71c3 4,358-360,367-371,463-464,466-468,478,814,853-856,879-883,888,893-898,901,903-907,911-912,920-922,939-944,950-960,972,1440-1441,1445
+  s_099c4f1d0019c2::t_a17637b70fa9e0 645-646,655,661-665,840,844,850,857-862,918-919,923,925,938,945-949
+  s_099c4f1d0019c2::t_3f50cd5a902e0e 91,349,351,353,355-357,361-362,366,533-543,546-550,580,717,740,915,1219,1239
+  s_099c4f1d0019c2::t_ddc0d6f5c27449 350
+  s_099c4f1d0019c2::t_a4a5fc93bd25c0 47-48,409,411-412,414-415,767-768,830-831,838-839,878,889,909,965,971,973-975,980,1325,1420-1421
+  s_099c4f1d0019c2::t_cbf4d1cc711218 544-545,707
+ai-vision/vfe/src/labs/skill/SkillSpanCard.tsx
+  s_099c4f1d0019c2::t_a4a5fc93bd25c0 137
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_099c4f1d0019c2::t_3db8854b20fa2b 438-440
+  s_099c4f1d0019c2::t_77fed1080c2edf 235-238,444-447,449-452
+  s_099c4f1d0019c2::t_b2a3b5c3b9bdfe 187-234,239,426-437,441-443,448,453-458,1018,1129-1156
+  s_099c4f1d0019c2::t_a17637b70fa9e0 132-135,264-269,297-302,569-572,576-579
+  s_099c4f1d0019c2::t_7c4401a66074af 99,110,123-131,136,142-143,262-263,270-272,558-568,573-575,581,1344,1460,1531,1564,1617,1622,1636
+  s_099c4f1d0019c2::t_0b6ffe051a6199 95-98,100,109,140-141,172-173,183-185,259-261,273-274,459,510-523,525-540,582-601,604-607,613,728,1157,1347,1854
+  s_099c4f1d0019c2::t_cbf4d1cc711218 541-557,580,602-603
+  s_099c4f1d0019c2::t_92ac54f45fe71b 303
+  s_099c4f1d0019c2::t_9a08d92e8d212e 186,460,1158
+ai-vision/vfe/src/pages/traces-otel/traceCompareData.ts
+  s_099c4f1d0019c2::t_ef6ebefcb5ad68 60,343
+  s_099c4f1d0019c2::t_6274791a78b75e 62,317
+ai-vision/aivision-py-be/apps/core/tests/test_trace_projection.py
+  s_099c4f1d0019c2::t_20b160885ac477 248
+  s_099c4f1d0019c2::t_e7066e9fecb750 356-394
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/tool.ts
+  s_099c4f1d0019c2::t_80dc83e3e3566b 280-284,286-288,298
+ai-vision/agent-plugins/docs/semconv/spans.yaml
+  s_099c4f1d0019c2::t_80dc83e3e3566b 389-390
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-tool-call-event.ts
+  s_099c4f1d0019c2::t_3db8854b20fa2b 4,208-218,243-252
+  s_099c4f1d0019c2::t_53f7fe43a561d7 253
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/tool_outcome.py
+  s_099c4f1d0019c2::t_96983643aad352 115-116
+  s_099c4f1d0019c2::t_b1f4a2344c362a 120-123
+  s_099c4f1d0019c2::t_ddc0d6f5c27449 23-63
+  s_099c4f1d0019c2::t_6274791a78b75e 64-74,84-97,113-114,118,135-139
+  s_099c4f1d0019c2::t_c1aec7b82d4578 75-83,117,126-130,133
+  s_099c4f1d0019c2::t_a4a5fc93bd25c0 119,124-125
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_099c4f1d0019c2::t_ba317ef4285750 372,409-412,479-483,587-588,590-593,603,616,621,623,625,628-630,684,693,695-696,700,707,709-710,713,716-720,725,734,736,755-756,759
+  s_099c4f1d0019c2::t_32bf147d15c2e6 44,316,360-366,397-398,400-401,403,406-408,413,478,484,527,531-533,545,699,711
+  s_099c4f1d0019c2::t_c1aec7b82d4578 12,677,686-688,715,735
+  s_099c4f1d0019c2::t_ddc0d6f5c27449 399,486
+  s_099c4f1d0019c2::t_a4a5fc93bd25c0 265-268,389-390,420-422,424-426,740,761
+  s_099c4f1d0019c2::t_b1f4a2344c362a 277-281,702-706
+  s_099c4f1d0019c2::t_a16f03a4003dae 5,290,528-530
+  s_099c4f1d0019c2::t_80dc83e3e3566b 708
+ai-vision/aivision-py-be/apps/core/views/labs_skill.py
+  s_099c4f1d0019c2::t_ba317ef4285750 27,162,167,227,230,232
+ai-vision/agent-plugins/codex/cdxhooks/src/common/transcript/skill.rs
+  s_099c4f1d0019c2::t_80dc83e3e3566b 366,377
+ai-vision/vfe/src/components/traces-otel/spanContent.ts
+  s_099c4f1d0019c2::t_77fed1080c2edf 245-246,252-254
+  s_099c4f1d0019c2::t_a17637b70fa9e0 208-228
+  s_099c4f1d0019c2::t_6274791a78b75e 204-207,229-230
+  s_099c4f1d0019c2::t_a4a5fc93bd25c0 234-235,243-244,247-251,255-261
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_ingest_mappings.py
+  s_099c4f1d0019c2::t_995e5469e72422 9,637-652
+  s_099c4f1d0019c2::t_a1df3f340d4b96 653
+ai-vision/vfe/tests/skillUiCompliance.test.ts
+  s_099c4f1d0019c2::t_7c4401a66074af 573
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "2ade2fa5ad98f6586a184256132b71170ddc010f",
+  "prompts": {},
+  "sessions": {
+    "s_099c4f1d0019c2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f8-f8a1-7050-acad-37f700874ef5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

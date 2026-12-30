@@ -1,0 +1,255 @@
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 2601
+ai-vision/aivision-py-be/apps/core/tests/test_insight_pipeline.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-156
+ai-vision/vfe/src/agents/traces/sourceSelection.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 3-15,26-30
+ai-vision/vfe/src/contexts/SpaceContext.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 23,42
+ai-vision/aivision-py-be/apps/core/management/commands/run_insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-54
+ai-vision/aivision-py-be/apps/core/migrations/0053_insight_review_period.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-33
+ai-vision/aivision-py-be/apps/core/migrations/0050_insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-79
+ai-vision/aivision-py-be/apps/core/tests/insight_benchmark_constraints.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-156
+ai-vision/vfe/src/labs/mcp/McpPage.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 7,90-92
+ai-vision/aivision-py-be/apps/core/tests/insight_history.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-60
+ai-vision/vfe/src/features/insights/period.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-47
+ai-vision/aivision-py-be/apps/core/services/insight_source.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-123
+ai-vision/aivision-py-be/apps/core/services/insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-479
+ai-vision/docs/fixtures/insight-packs/creator.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-202
+ai-vision/vfe/src/features/insights/RunTrace.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-249
+ai-vision/vfe/tests/frameworkDashboard.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 833
+ai-vision/aivision-py-be/apps/core/migrations/0052_insight_run.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-39
+ai-vision/vfe/src/features/insights/Breakdown.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-454
+ai-vision/vfe/tests/e2e/productGuide.fixtures.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 27,779
+ai-vision/aivision-py-be/apps/core/services/insight_analysis.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-761
+ai-vision/vfe/tests/e2e/insights.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-2263
+ai-vision/docs/fixtures/insight-packs/release.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-202
+ai-vision/vfe/src/pages/InsightsPage.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-31
+ai-vision/aivision-py-be/apps/core/tests/insight_volume.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-715
+ai-vision/aivision-py-be/apps/core/migrations/0066_insight_node_model_connections.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-13
+ai-vision/docs/fixtures/insight-packs/research.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-202
+ai-vision/aivision-py-be/apps/core/services/insight_cohort.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-168
+ai-vision/aivision-py-be/apps/core/tests/test_insight_analysis.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-1139
+ai-vision/vfe/src/components/diagnose/executionNavigation.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 8
+ai-vision/aivision-py-be/apps/core/management/commands/serve_with_projector.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1,50,99
+ai-vision/aivision-py-be/apps/core/tests/test_insight_history.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-223
+ai-vision/docs/fixtures/insight-packs/calendar.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-162
+ai-vision/vfe/src/agents/dashboards/framework/frameworkMetrics.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 135
+ai-vision/aivision-py-be/apps/core/tests/test_insight_decisions.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-205
+ai-vision/vfe/src/features/insights/AnalysisDialog.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-612
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 385
+ai-vision/docs/fixtures/insight-packs/analytics.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-162
+ai-vision/vfe/src/pages/diagnose/BadCasePage.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 494
+ai-vision/vfe/tests/e2e/diagnosisExecutionLinks.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 452,761,767
+ai-vision/docs/fixtures/insight-packs/commerce.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-182
+ai-vision/aivision-py-be/apps/core/views/insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-248
+ai-vision/aivision-py-be/apps/core/services/insight_execution.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-172
+ai-vision/aivision-py-be/apps/core/tests/test_insight_benchmark.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-318
+ai-vision/vfe/src/features/insights/api.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-149
+ai-vision/vfe/src/agents/traces/TraceEntry.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 60-64,376,526,655
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 75-299,332,341,687-688,844,978,2318,2345,4290,7305
+ai-vision/aivision-py-be/apps/core/models/insight.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-139
+ai-vision/docs/insights.md
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-531
+ai-vision/aivision-py-be/apps/core/models/__init__.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 81-82
+ai-vision/aivision-py-be/apps/core/migrations/0051_insight_outcomes.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-33
+ai-vision/vfe/tests/frameworkMetrics.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 227
+ai-vision/vfe/tests/e2e/langfuseCosts.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 67,69,87,103-106,109
+ai-vision/vfe/src/router.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 10,45,55,57,122-125,149,171-177
+  s_c29f6dfe7e8e50::t_eb931bc638d31f 178
+ai-vision/aivision-py-be/apps/core/services/insight_evidence.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-282
+ai-vision/aivision-py-be/apps/core/services/insight_agent.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-370
+ai-vision/vfe/src/pages/traces-otel/useCompareTraceHref.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 2,13
+ai-vision/aivision-py-be/apps/core/urls/api/insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-14
+ai-vision/docs/fixtures/insight-scenarios.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-447
+ai-vision/aivision-py-be/apps/core/tests/test_insight_runs.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-258
+ai-vision/vfe/src/agents/lib/agentDashboardRoute.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 38-39
+ai-vision/docs/fixtures/insight-packs/coding.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-162
+ai-vision/aivision-py-be/apps/core/migrations/0054_insight_investigation.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-23
+ai-vision/docs/fixtures/insight-packs/logistics.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-182
+ai-vision/vfe/tests/mcpDom.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 3499,4019,6076
+ai-vision/docs/fixtures/insight-packs/knowledge.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-182
+ai-vision/vfe/src/components/diagnose/OriginalTraceDestination.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 72
+ai-vision/vfe/src/components/layout/AppShell.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 18,89,109,498,536-538,559-560,569-577,792-816,956-958
+ai-vision/docs/architecture-overview.md
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 3,13,15
+ai-vision/vfe/src/features/insights/Evidence.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-132
+ai-vision/docs/fixtures/insight-packs/operations.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-202
+ai-vision/vfe/tests/insightMetrics.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-203
+ai-vision/aivision-py-be/apps/core/tests/test_insight_scenarios.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-380
+ai-vision/aivision-py-be/pyproject.toml
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 37-38
+ai-vision/aivision-py-be/apps/core/tests/test_insight_agent.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-862
+ai-vision/aivision-py-be/apps/core/tests/test_insight_source.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-166
+ai-vision/aivision-py-be/apps/core/tests/test_serve_with_projector.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 24,75,96,107,123,159-164,199,303,318,343,357,391,410,423,436-439,504,508,513,536-539,555,560-561,570-573,577,584,620-625,633
+ai-vision/docs/fixtures/insight-packs/travel.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-182
+ai-vision/aivision-py-be/apps/core/tests/test_insight_packs.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-296
+ai-vision/vfe/src/labs/mcp/McpServerDrawer.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1,840
+ai-vision/docs/fixtures/insight-packs/learning.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-182
+ai-vision/vfe/tests/sourceSystemSelection.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 62,68-69
+  s_c29f6dfe7e8e50::t_0a439e7806d52c 70-71
+ai-vision/vfe/tests/e2e/sidebarTraceInstance.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 87-119
+ai-vision/aivision-py-be/apps/core/tests/insight_packs.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-247
+ai-vision/aivision-py-be/README.md
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 5,31-36
+  s_c29f6dfe7e8e50::t_d64420bd2f7163 37
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1,2374
+ai-vision/aivision-py-be/apps/core/services/trace_deletion.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 18-20,164-165,178,428-459,605
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 75-299,332,341,686-687,845,979,2310,2337,4277,7291
+ai-vision/aivision-py-be/apps/core/urls/api/__init__.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 14,25
+ai-vision/aivision-py-be/apps/core/services/insight_decisions.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-89
+ai-vision/vfe/tests/e2e/productGuide.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 344
+ai-vision/vfe/tests/e2e/insightRuns.fixtures.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-167
+ai-vision/vfe/src/features/insights/RunHistory.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-268
+ai-vision/vfe/src/features/insights/InvestigationPanel.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-197
+ai-vision/vfe/package.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 54
+ai-vision/vfe/src/features/insights/TopicAnalysis.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-731
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 75-299,332,341,666-667,823,957,2297,2324,4290,7305
+ai-vision/vfe/src/labs/memory/MemoryPage.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 505
+ai-vision/vfe/src/features/insights/metrics.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-135
+ai-vision/aivision-py-be/apps/core/tests/test_insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-468
+ai-vision/aivision-py-be/apps/core/migrations/0064_merge_insights_and_telemetry_import.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-10
+ai-vision/aivision-py-be/apps/core/tests/test_run_insights.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-74
+ai-vision/vfe/src/labs/memory/MemoryActivity.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 5,28
+ai-vision/vfe/tests/e2e/labsCatalogueLoading.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 490
+ai-vision/vfe/tests/traceSourceSwitchDom.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 8,102,201,203,219
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 285-286
+ai-vision/aivision-py-be/apps/core/tests/insight_benchmark.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-243
+ai-vision/vfe/tests/observabilitySpaceNavigationDom.test.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 145-150
+ai-vision/vfe/src/features/insights/TopicPlot.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-233
+ai-vision/aivision-py-be/apps/core/migrations/0065_insighttrace_decision_key.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-13
+ai-vision/aivision-py-be/apps/core/tests/test_insight_evidence.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-365
+ai-vision/vfe/src/features/insights/sourceTraceUrl.ts
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-20
+ai-vision/docs/fixtures/insight-packs/README.md
+  s_c29f6dfe7e8e50::t_f65bfd5c44c76e 85-98
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-84,99-185
+ai-vision/aivision-py-be/apps/core/tests/test_insight_node_models.py
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 1-161
+ai-vision/vfe/src/components/product-guide/ProductGuide.tsx
+  s_c29f6dfe7e8e50::t_5409eaff4cab9d 579
+ai-vision/aivision-py-be/uv.lock
+  s_c29f6dfe7e8e50::t_365bb9fe504bfc 2,79-80,125-126,146-154,216,218,220,563-571,580-582,599-601,803-815,831-856,859,861,863,896-1035,1119-1181,1471-1526,1596-1746,1937-1957,1967-1975,2030-2038,2048-2059,2078-2304,2388-2647
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5e283e2c90d3181a4ba51a846a4871bdcec93e07",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5409eaff4cab9d": 29,
+    "t_f65bfd5c44c76e": 29
+  }
+}

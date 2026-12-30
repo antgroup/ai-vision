@@ -1,0 +1,24 @@
+VERSION
+  s_f5d0b45035935d::t_aa13c247cfaf87 1
+deploy/config/release-dependencies.json
+  s_f5d0b45035935d::t_aa13c247cfaf87 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "4aae3669e1ab1bb73576fbf5c096f38c9225c4f4",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_aa13c247cfaf87": 13
+  }
+}
