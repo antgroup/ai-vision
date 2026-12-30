@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -23,9 +24,11 @@ func registerTarget(fs *flag.FlagSet, g *globalOpts) {
 	fs.StringVar(&g.composeEnvFile, "compose-env-file", "", "env file for --compose-file (default .env; private resolved exports use /dev/null)")
 }
 
+var errUnexpectedDeployArgs = errors.New("Unexpected positional arguments. Use --flag=false or --flag=true for boolean values.")
+
 func validateTarget(command string, fs *flag.FlagSet, g *globalOpts) error {
 	if command != "logs" && len(fs.Args()) != 0 {
-		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+		return errUnexpectedDeployArgs
 	}
 	if g.target != "docker" && g.target != "compose" && g.target != "kubernetes" {
 		return fmt.Errorf("unknown deployment target %q (use docker, compose or kubernetes)", g.target)
