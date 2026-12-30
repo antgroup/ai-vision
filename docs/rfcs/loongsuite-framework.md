@@ -34,18 +34,18 @@ Keep Langfuse and NeMo Relay projects, UUIDs and historical traces unchanged, in
 
 ### Export and routing contract
 
-Use the [public ingestion handler](https://github.com/antgroup/ai-vision/blob/8c24e69ba64c74393bedf48d95d6b4f0a7511a13/ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py#L1174-L1296). Share the OTLP transport and routing tests with Pilot, not its app-specific headers or event endpoint.
+Use the [public ingestion handler](https://github.com/antgroup/ai-vision/blob/05af106fbb8b9816b985652bc73cb2666bb455dc/ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py#L1176-L1309) (verified against `develop` at `05af106f`). Share the OTLP transport and routing tests with Pilot, not its app-specific headers or event endpoint.
 
 | Concern | Proposed contract |
 | --- | --- |
 | Transport | POST binary protobuf (`application/x-protobuf`) over HTTPS with identity or gzip encoding. No OTLP JSON or gRPC. Set `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` or the equivalent trace-specific setting. |
 | Target | Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://<host>/api/public/otel/v1/traces`. If an SDK appends `/v1/traces`, supply only the base `https://<host>/api/public/otel`. Verify the final path exactly once. |
-| Request size | The handler requires a decimal `Content-Length` within `AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES` (default 64 MiB), otherwise it returns 413. For `Transfer-Encoding: chunked`, verify that the bounded WSGI adapter handles the exact `chunked` encoding and supplies the length before the handler runs. |
+| Request size | The public Nginx location allows an encoded body up to 64 MiB (`client_max_body_size 64m`). The handler requires a decimal `Content-Length` within `AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES` (default 64 MiB), otherwise it returns 413. A gzip request whose encoded body passes this check but whose decompressed payload exceeds the same setting returns 400. For `Transfer-Encoding: chunked`, verify that the bounded WSGI adapter handles the exact `chunked` encoding and supplies the length before the handler runs. |
 | Authentication | Send `Authorization: Basic <base64(AgentUUID:SpaceKey)>`. Invalid, disabled or revoked keys return HTTP 401. |
 | Write scope | The onboarding guide issues a `SpaceKey` bound to one project via `onboarding_agent`. A manually created space-level key can write to any active project in its space. With a valid key, an absent, inactive or out-of-scope project returns HTTP 404. A service name cannot override the destination. |
 | Pilot separation | Do not mix `Authorization` with `X-AIVision-Pilot-*` routing headers (400). Reserve `service.namespace=loongsuite-pilot` for Pilot: invalid Pilot batches or project mismatches can return 400 or 403. |
 | Header encoding | Use a literal space and preserve Base64 padding on the wire. For exporters that URL-decode header values, encode the space as `%20` and padding as `%3D`; use literal values for exporters that do not decode. Test each SDK with dummy credentials. Never log the header. |
-| Product | Provision a separate SigNoz DataSource with `agent_product_filter=loongsuite`. Derive `ant.agent.product` from the selected project's configured filter, not a UI alias or client override. An unresolved filter returns HTTP 503 rather than falling back to another product. Exercise this retryable response in the capacity gate and bound exporter retries. |
+| Product | Provision a separate SigNoz DataSource with `agent_product_filter=loongsuite`. Derive `ant.agent.product` from the selected project's configured filter, not a UI alias or client override. An unresolved filter returns a persistent HTTP 503 without `Retry-After` rather than falling back to another product. Exercise bounded exporter retries for this configuration failure in the capacity gate. |
 
 The public endpoint enforces the existing write scopes before forwarding traffic to `antcollector`. This proposal adds no new roles or permissions. Internal Bearer tokens and collector ports are not client configuration.
 
@@ -94,7 +94,7 @@ Django workers must decode, rewrite and serialize batches and wait for downstrea
 
 Sustain the target mixed framework and Pilot traffic for 30 minutes. For login and trace queries separately, require p95 latency no more than 20% above baseline and errors below 1%. Publish each exporter's maximum attempts and elapsed retry time per batch. Maintain traffic and enforce the latency and error limits during both tests:
 
-- **Transient downstream failure.** Inject `antcollector` 503s for 60 seconds and test timeouts. Verify that Django forwards a numeric `Retry-After` when supplied and that exports resume after recovery without double counting.
+- **Transient downstream or database failure.** Inject `antcollector` 503s for 60 seconds and test timeouts. Verify that Django forwards a numeric upstream `Retry-After` when supplied and returns 503 with `Retry-After: 1` when database access is temporarily unavailable. Verify that exports resume after recovery without double counting.
 - **Persistent configuration failure.** Leave one test project's `agent_product_filter` unresolved beyond the retry budget. Django must return 503 without `Retry-After` and must not forward the batch or fall back to another product. Verify that the exporter stops retrying each batch within both limits and reports the failure. Unaffected projects must continue ingesting. Restore the filter and verify that a new batch reaches only the intended project, exactly once.
 
 Record retry counts, elapsed time, worker saturation and queue depth. If the gate fails, pause expansion and isolate ingestion or move adaptation and authorization caching to `antcollector` with equivalent revocation and routing checks.
