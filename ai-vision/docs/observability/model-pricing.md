@@ -226,11 +226,21 @@ pricing condition. Only a complete estimate has a native total. An explicit
 zero price counts as a priced quantity. When the call reports metered usage
 or matches a tariff, SDK input and output charges alone cannot establish
 the final amount. AI Vision keeps these amounts in `reportedCost` and checks
-them against the estimate. Coexisting aliases for a charge, such as
-`input` and `input_cost`, must agree numerically before the estimate
-can count as complete. Conflicting values remain in `reportedCost.details`.
-For example, an unmatched USD 2 input charge leaves the total unknown,
-while an independent USD 0.25 image estimate contributes to the known subtotal.
+them against the estimate. For example, an unmatched USD 2 input charge
+leaves the total unknown, while an independent USD 0.25 image estimate
+contributes to the known subtotal.
+
+In Langfuse `cost_details`, `input` and `input_cost` both exclude separate
+cache charges. Likewise, `output` and `output_cost` exclude separate reasoning
+charges. AI Vision counts each component once and checks it against its
+tariff. Standard OpenTelemetry `gen_ai.usage.input_cost` and
+`gen_ai.usage.output_cost` already include those sub-buckets.
+
+Aliases for the same SDK charge must agree numerically. A conflict between
+`total` and `total_cost` leaves the call total and subtotal unknown, even
+when one value is zero. The original amounts remain in `reportedCost.details`.
+A single reported zero is a valid settlement. An independent
+`aivision.billing.cost` takes precedence over SDK charges.
 
 When the integration already knows the final settled cost, report it once
 on the billed call as `aivision.billing.cost`. For example:

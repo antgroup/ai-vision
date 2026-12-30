@@ -30,7 +30,7 @@ def projection_context(prices=None):
     # Invalidate both prepared user-ID matches and stored summaries that
     # predate supplier tariffs and reported billing evidence.
     data = {
-        "semantics": "native-trace-summary-v34-multimodal-tariffs",
+        "semantics": "native-trace-summary-v35-multimodal-tariffs",
         "prices": prices,
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()

@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.test import SimpleTestCase
 
 from apps.core.services.tariffs import TariffError, normalize_tariff
+from apps.core.trace_query.langfuse.native import observation_wire
 from apps.core.trace_query.semantics.observations import project_observation
 from apps.core.trace_query.semantics.usage import aggregate_usage, normalize_usage
 from apps.core.trace_query.pricing_inventory import project_pricing_groups
@@ -367,6 +368,38 @@ class MultimodalTariffTests(SimpleTestCase):
                 self.assertEqual(settled["usage"]["cost"]["total"], "0")
                 self.assertEqual(aggregate_usage([settled])["costCoverage"]["knownCostCalls"], 1)
 
+    def test_conflicting_sdk_totals_cannot_settle_a_call_or_fall_back_to_an_estimate(self):
+        price = tariff_price("supplier-a", currency="USD", rates={"images": {"price": "1"}})
+        attrs = {"aivision.billing.mode": "pay_as_you_go", "aivision.billing.usage": {"images": 2}}
+        for first, second in ((0, 5), (5, 0)):
+            with self.subTest(first=first):
+                attrs["langfuse.observation.cost_details"] = {"total": first, "total_cost": second}
+                call = media_call(price, **attrs)
+                span = call["usage"]["cost"]
+                trace = aggregate_usage([call])
+                self.assertEqual((span["total"], span["reason"]), (None, "invalid_reported_cost"))
+                self.assertIsNone(span["reportedCost"]["total"])
+                self.assertEqual(span["reportedCost"]["details"], {"total": str(first), "total_cost": str(second)})
+                self.assertNotIn("total", observation_wire(call)["costDetails"])
+                self.assertIsNone(trace["cost"]["total"])
+                self.assertIsNone(trace["costCoverage"]["knownSubtotal"])
+                self.assertEqual(trace["costCoverage"]["knownCostCalls"], 0)
+                self.assertNotIn("knownSubtotal", project_pricing_groups([call])[0]["values"])
+                settled = media_call(price, **attrs, **{"aivision.billing.cost": {"currency": "USD", "total": 3}})
+                self.assertEqual(aggregate_usage([settled])["cost"]["total"], "3")
+        for raw in ('{"total":0,"total_cost":"bad"}', '{"total":-2}', '{"total":1e1000}',
+                    '{"total":0.1,"total_cost":0.10000000000000001}'):
+            with self.subTest(raw=raw):
+                attrs["langfuse.observation.cost_details"] = raw
+                invalid = cost([price], **attrs)
+                self.assertEqual((invalid["total"], invalid["reason"]), (None, "invalid_reported_cost"))
+        for details, expected in (({"total": 0}, "0"), ({"total_cost": 0}, "0"),
+                                  ({"total": "5.00", "total_cost": "5e0"}, "5")):
+            with self.subTest(details=details):
+                attrs["langfuse.observation.cost_details"] = details
+                trace = aggregate_usage([media_call(price, **attrs)])
+                self.assertEqual((trace["cost"]["total"], trace["costCoverage"]["knownCostCalls"]), (expected, 1))
+
     def test_metered_sdk_aliases_are_compared_before_adding_token_subtotals(self):
         for direction, bucket, field, aliases in (
             ("input", "cacheReadInput", "cache_read_input_tokens", ("input_cache_read", "cached_tokens")),
@@ -384,6 +417,21 @@ class MultimodalTariffTests(SimpleTestCase):
                 self.assertEqual(cost([price], **attrs)["total"], "2.000124")
                 details[aliases[1]] = "5"
                 self.assertIsNone(cost([price], **attrs)["total"])
+                for name in (direction, f"{direction}_cost"):
+                    attrs["aivision.billing.mode"] = "pay_as_you_go"
+                    attrs["langfuse.observation.cost_details"] = {name: "0.00012", aliases[0]: "0.000004"}
+                    call = media_call(price, **attrs)
+                    self.assertEqual(call["usage"]["cost"]["reportedCost"][direction], "0.000124")
+                    trace = aggregate_usage([call])
+                    self.assertEqual((trace["cost"]["total"], trace["costCoverage"]["knownCostCalls"]),
+                                     ("2.000124", 1))
+                # Equal directional sums cannot reconcile two incorrect components.
+                attrs["langfuse.observation.cost_details"] = {direction: "0.000119", aliases[0]: "0.000005"}
+                self.assertIsNone(cost([price], **attrs)["total"])
+                # A standard OTel direction already includes its sub-buckets.
+                attrs["langfuse.observation.cost_details"] = {aliases[0]: "0.000004"}
+                attrs[f"gen_ai.usage.{direction}_cost"] = "0.000124"
+                self.assertEqual(cost([price], **attrs)["total"], "2.000124")
 
     def test_matching_reported_token_directions_still_include_image_charge(self):
         price = tariff_price("supplier-a", currency="USD", rates={

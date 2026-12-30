@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
 from apps.core.services.tariffs import TariffError, calculate_tariff, parse_metered_usage, reported_cost
+from apps.core.services.tariffs import decimal as decimal_amount
 from apps.core.services.official_model_pricing import OfficialModelPriceIndex, PUBLISHER_PRICE_SOURCES
 
 FIELDS = ("input", "output", "total", "cacheReadInput", "cacheWriteInput", "reasoning")
@@ -67,9 +68,12 @@ OPENINFERENCE = {
     "cacheWriteInput": "llm.token_count.prompt_details.cache_write",
     "reasoning": "llm.token_count.completion_details.reasoning",
 }
-_COST_DIRECTION_ALIASES = {
-    "input": ALIASES["cacheReadInput"] + ALIASES["cacheWriteInput"],
-    "output": ALIASES["reasoning"],
+_COST_SUB_BUCKETS = {"input": ("cacheReadInput", "cacheWriteInput"), "output": ("reasoning",)}
+_SDK_COST_ALIASES = {
+    "input": ("input", "input_cost"),
+    "output": ("output", "output_cost"),
+    "total": ("total", "total_cost"),
+    **{key: (*ALIASES[key], key) for key in ("cacheReadInput", "cacheWriteInput", "reasoning")},
 }
 
 
@@ -159,11 +163,11 @@ def attribute_values(attributes: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _object(value: Any) -> dict[str, Any]:
+def _object(value: Any, *, parse_float=None) -> dict[str, Any]:
     if isinstance(value, str):
         try:
-            value = json.loads(value)
-        except (ValueError, TypeError, RecursionError):
+            value = json.loads(value, parse_float=parse_float)
+        except (ValueError, TypeError, RecursionError, InvalidOperation):
             return {}
     return dict(value) if isinstance(value, Mapping) else {}
 
@@ -365,37 +369,43 @@ def _official_base_estimate(usage, *, model, provider, prices, observed_at):
     return estimate
 
 
-def _conflicting_cost_aliases(raw):
-    # Compare SDK amounts before rounding or folding cache and reasoning
-    # charges into the inclusive input/output directions.
-    for names in (("input", "input_cost"), ("output", "output_cost"),
-                  ALIASES["cacheReadInput"], ALIASES["cacheWriteInput"], ALIASES["reasoning"]):
-        if len({_decimal(raw[name]) for name in names if name in raw}) > 1:
-            return True
-    return False
+def _sdk_cost_parts(raw):
+    """Keep SDK evidence intact while counting each logical charge once."""
+    if not raw:
+        return {}, {}, set()
+    parts = {}
+    for key, value in raw.items():
+        try:
+            parts[key] = decimal_amount(value)
+        except TariffError:
+            parts[key] = None
+    details = {key: _text(value) for key, value in parts.items() if value is not None}
+    conflicts = set()
+    for field, names in _SDK_COST_ALIASES.items():
+        values = [parts.pop(name) for name in names if name in parts]
+        if not values:
+            continue
+        if len(set(values)) > 1:
+            conflicts.add(field)
+        # Preserve first-valid precedence for legacy cache and reasoning aliases.
+        parts[field] = next((value for value in values if value is not None), None)
+    return details, parts, conflicts
 
 
-def _record_estimate(result, amounts, *, reason, sdk_costs):
+def _record_estimate(result, amounts, *, reason, sdk_costs, conflicts):
     """Only complete, reconciled estimates populate the call's cost fields."""
     directions = {}
     evidence = result.get("reportedCost", {})
-    if evidence and _conflicting_cost_aliases(sdk_costs):
-        reason = reason or "price_bucket_missing"
-    for direction, meters in (("input", ("input", "cacheReadInput", "cacheWriteInput")),
-                              ("output", ("output", "reasoning"))):
-        values = [amounts[key] for key in meters if key in amounts]
+    for direction, buckets in _COST_SUB_BUCKETS.items():
+        values = [amounts[key] for key in (direction, *buckets) if key in amounts]
         if values:
             directions[direction] = _text(sum(values, Decimal(0)))
         reported = evidence.get(direction)
         if reported is not None and reported != directions.get(direction):
             reason = reason or "price_bucket_missing"
-    # Check any remaining SDK fees separately from the inclusive directions.
-    details = evidence.get("details", {})
-    remaining = details.keys() - {"input", "input_cost", "output", "output_cost"}
-    for direction, aliases in _COST_DIRECTION_ALIASES.items():
-        if direction in details:
-            remaining.difference_update(aliases)
-    if any(details[key] != _text(amounts.get(key)) for key in remaining):
+    # A matching inclusive sum can hide offsetting errors in its components.
+    if evidence and (conflicts or any(value is None or value != amounts.get(key)
+                                     for key, value in sdk_costs.items())):
         reason = reason or "price_bucket_missing"
     result["reason"] = reason
     if amounts:
@@ -482,91 +492,51 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result.update(total=_text(amount), source="reported", pricingSource="reported",
                       nativeCurrency=currency, nativeTotal=_text(native))
         return result
-    raw = _object(attrs.get("langfuse.observation.cost_details"))
+    raw = _object(attrs.get("langfuse.observation.cost_details"), parse_float=Decimal)
+    details, parts, conflicts = _sdk_cost_parts(raw)
     if raw:
-        result["details"] = {
-            key: _text(_decimal(value))
-            for key, value in raw.items()
-            if _decimal(value) is not None
-        }
+        result["details"] = details
+    if "total" in conflicts or ("total" in parts and parts["total"] is None):
+        # Neither an estimate nor a fallback total can resolve an invalid settlement.
+        result.update(reason="invalid_reported_cost", reportedCost=_reported_evidence(result))
+        result.pop("details")
+        return result
+
     standard_costs = {}
-    for key, aliases in {
-        "input": ("input", "input_cost"),
-        "output": ("output", "output_cost"),
-        "total": ("total", "total_cost"),
-    }.items():
-        value = next((_decimal(raw[name]) for name in aliases if name in raw), None)
-        if value is None:
-            value = _decimal(attrs.get(f"gen_ai.usage.{key}_cost"))
-            if value is not None and key != "total":
-                standard_costs[key] = value
-        result[key] = _text(value)
-    alias_costs = {
-        field: next(
-            (
-                (key, amount)
-                for key in ALIASES[field]
-                if (amount := _decimal(raw.get(key))) is not None
-            ),
-            None,
-        )
-        for field in ("cacheReadInput", "cacheWriteInput", "reasoning")
-    }
-
-    def _alias_amount(field):
-        entry = alias_costs[field]
-        return entry[1] if entry is not None else Decimal(0)
-
-    if _decimal(raw.get("input")) is not None:
-        result["input"] = _text(
-            _decimal(raw["input"])
-            + _alias_amount("cacheReadInput")
-            + _alias_amount("cacheWriteInput")
-        )
-    if _decimal(raw.get("output")) is not None:
-        result["output"] = _text(
-            _decimal(raw["output"]) + _alias_amount("reasoning")
-        )
-    if result["total"] is not None:
-        result["source"] = "reported"
-        result["pricingSource"] = "reported"
+    for direction, buckets in _COST_SUB_BUCKETS.items():
+        value = parts.get(direction)
+        if value is not None:
+            # Both SDK spellings exclude the separately reported sub-buckets.
+            value += sum((parts.get(key) or Decimal(0) for key in buckets), Decimal(0))
+        else:
+            value = _decimal(attrs.get(f"gen_ai.usage.{direction}_cost"))
+            if value is not None:
+                standard_costs[direction] = value
+        result[direction] = _text(value)
+    total = parts.pop("total") if "total" in parts else _decimal(attrs.get("gen_ai.usage.total_cost"))
+    if total is not None:
+        result.update(total=_text(total), source="reported", pricingSource="reported")
         return result
     # SDK token charges cannot settle a call with independent meters, even
     # when both directions are present. A selected tariff can require meters
     # that the caller did not report at all.
     price, when, unavailable = _select_price(provider, model, prices, observed_at)
     metered = "aivision.billing.usage" in attrs or (price is not None and "tariff" in price)
-    if metered and (result["input"] is not None or result["output"] is not None or result.get("details")):
-        result.update(reportedCost=_reported_evidence(result), input=None, output=None)
-        result.pop("details", None)
-    if raw and not metered:
-        parts = {
-            key: _decimal(value)
-            for key, value in raw.items()
-            if key not in {"total", "total_cost"}
-        }
-        # Collapse equivalent Langfuse alias groups using the same first-valid
-        # precedence as the directional breakdown before checking completeness.
-        for field, entry in alias_costs.items():
-            if entry is not None:
-                for key in ALIASES[field]:
-                    parts.pop(key, None)
-                parts[entry[0]] = entry[1]
-        if parts and all(value is not None for value in parts.values()):
-            # An inclusive OTel fallback replaces the corresponding Langfuse
-            # sub-buckets in the sum. Their raw amounts remain in cost details.
-            for direction, cost in standard_costs.items():
-                prefix = f"{direction}_"
-                aliases = _COST_DIRECTION_ALIASES[direction]
-                parts = {
-                    key: value for key, value in parts.items()
-                    if not key.startswith(prefix) and key not in aliases
-                }
-                parts[direction] = cost
-            result["total"] = _text(sum(parts.values(), Decimal(0)))
-            result["source"] = "reported"
-            result["pricingSource"] = "reported"
+    if metered or conflicts.intersection({"input", "output"}):
+        if result["input"] is not None or result["output"] is not None or parts:
+            result.update(reportedCost=_reported_evidence(result), input=None, output=None)
+            result.pop("details", None)
+        if not metered:
+            result["reason"] = "invalid_reported_cost"
             return result
+    if not metered and parts and all(value is not None for value in parts.values()):
+        # OTel directions already include their sub-buckets.
+        for direction, cost in standard_costs.items():
+            parts = {key: value for key, value in parts.items()
+                     if not key.startswith(f"{direction}_") and key not in _COST_SUB_BUCKETS[direction]}
+            parts[direction] = cost
+        result.update(total=_text(sum(parts.values(), Decimal(0))), source="reported", pricingSource="reported")
+        return result
     if not metered and result["input"] is not None and result["output"] is not None:
         result["total"] = _text(Decimal(result["input"]) + Decimal(result["output"]))
         result["source"] = "reported"
@@ -600,7 +570,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             result["reason"] = ("overlapping_usage_buckets" if str(exc) == "overlapping_usage_buckets"
                                 else "invalid_price_configuration")
             return result
-        _record_estimate(result, amounts, reason=reason, sdk_costs=raw)
+        _record_estimate(result, amounts, reason=reason, sdk_costs=parts, conflicts=conflicts)
         if result["total"] is not None:
             result.update(nativeCurrency=currency, nativeTotal=_text(native))
         return result
@@ -613,29 +583,30 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         return result
     # Remove measured optional buckets from inclusive totals even when unpriced.
     unpriced_usage = any(other.values())
-    parts = {"input": Decimal(usage["input"]), "output": Decimal(usage["output"])}
+    quantities = {"input": Decimal(usage["input"]), "output": Decimal(usage["output"])}
     for key, base in (("cacheReadInput", "input"), ("cacheWriteInput", "input"), ("reasoning", "output")):
         count = usage[key]
         if count:
             quantity = Decimal(count)
-            parts[base] -= quantity
+            quantities[base] -= quantity
             if price.get(key) is None:
                 unpriced_usage = True
             else:
-                parts[key] = quantity
-    if parts["input"] < 0 or parts["output"] < 0:
+                quantities[key] = quantity
+    if quantities["input"] < 0 or quantities["output"] < 0:
         result["reason"] = "overlapping_usage_buckets"
         return result
     amounts = {}
-    for key, value in parts.items():
+    for key, value in quantities.items():
         rate = _decimal(price.get(key))
         if rate is None:
             result["reason"] = "price_bucket_missing"
             return result
         amounts[key] = value * rate / unit
-    if unpriced_usage and not any(parts.values()):
+    if unpriced_usage and not any(quantities.values()):
         amounts = {}
-    _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None, sdk_costs=raw)
+    _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None,
+                     sdk_costs=parts, conflicts=conflicts)
     return result
 
 
