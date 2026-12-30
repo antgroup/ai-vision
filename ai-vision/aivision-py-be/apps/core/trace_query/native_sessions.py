@@ -115,6 +115,33 @@ def _first(*values):
     return next((value for value in values if value is not None and value != ""), None)
 
 
+def _io_candidates(attrs, direction):
+    genai = attrs.get(f"gen_ai.{direction}.messages")
+    if genai is not None and genai != "":
+        return (_text(genai),)
+    langfuse = attrs.get(f"langfuse.observation.{direction}")
+    if langfuse is not None and langfuse != "":
+        raw = _text(langfuse)
+        candidates = [raw]
+        if isinstance(langfuse, str):
+            try:
+                decoded = json.loads(langfuse)
+            except (ValueError, RecursionError):
+                decoded = None
+            decoded_text = None
+            if isinstance(decoded, (dict, list)):
+                decoded_text = json.dumps(
+                    decoded, ensure_ascii=False, separators=(",", ":")
+                )
+            elif isinstance(decoded, str):
+                decoded_text = decoded
+            if decoded_text and decoded_text != raw:
+                candidates.append(decoded_text)
+        return tuple(candidates)
+    fallback = _text(attrs.get(direction))
+    return (fallback or "",)
+
+
 def _rfc3339(nano):
     value = iso_timestamp(nano)
     if value is None:
@@ -249,6 +276,10 @@ def _contains(value, pattern):
     return states[-1]
 
 
+def _matches_io(candidates, pattern):
+    return any(_contains(candidate, pattern) for candidate in candidates)
+
+
 def _matches(row, predicate):
     field, op, rhs = predicate
     if field == "tags":
@@ -355,22 +386,8 @@ class NativeSessionWindow:
                         )
                     ),
                     "tags": [item for item in tags if isinstance(item, str)],
-                    "input": _text(
-                        _first(
-                            attrs.get("gen_ai.input.messages"),
-                            attrs.get("langfuse.observation.input"),
-                            attrs.get("input"),
-                        )
-                    )
-                    or "",
-                    "output": _text(
-                        _first(
-                            attrs.get("gen_ai.output.messages"),
-                            attrs.get("langfuse.observation.output"),
-                            attrs.get("output"),
-                        )
-                    )
-                    or "",
+                    "input": _io_candidates(attrs, "input"),
+                    "output": _io_candidates(attrs, "output"),
                 }
                 rows[(trace["id"], observation["id"])] = row
                 self.session_traces[sid].add(trace["id"])
@@ -426,10 +443,13 @@ class NativeSessionWindow:
                 field = "trace_id" if search in {"", "traceId", "trace_id"} else search
                 if field == "trace_id" and row[field] != keyword.strip():
                     return False
-                if field != "trace_id" and not _contains(row[field], keyword.strip()):
+                if field != "trace_id" and not _matches_io(
+                    row[field], keyword.strip()
+                ):
                     return False
             if fuzzy.strip() and not any(
-                _contains(row[field], fuzzy.strip()) for field in ("input", "output")
+                _matches_io(row[field], fuzzy.strip())
+                for field in ("input", "output")
             ):
                 return False
             return True
