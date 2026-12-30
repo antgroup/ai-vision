@@ -104,7 +104,7 @@ does not promise that every physical column is publicly queryable.
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Trace and Session full I/O responses also leave a source null when its
   corresponding value is null. Stored summaries use projection semantics
-  `native-trace-summary-v35-multimodal-tariffs`. This invalidates older
+  `native-trace-summary-v36-multimodal-tariffs`. This invalidates older
   summaries with unreconciled SDK charges and prepared searches that
   could have excluded a matching user ID. The public Langfuse v1 facade and
   observation IO remain unchanged.
@@ -343,7 +343,7 @@ a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
 redaction. Managed maintenance rebuilds older summaries before reuse under
-projection context `native-trace-summary-v35-multimodal-tariffs`.
+projection context `native-trace-summary-v36-multimodal-tariffs`.
 
 Prepared list pages and facets share an identity bound to media visibility.
 Background workers reuse valid, scoped summaries and inspect complete

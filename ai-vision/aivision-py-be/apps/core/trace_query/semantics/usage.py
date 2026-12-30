@@ -392,20 +392,22 @@ def _sdk_cost_parts(raw):
     return details, parts, conflicts
 
 
-def _record_estimate(result, amounts, *, reason, sdk_costs, conflicts):
+def _record_estimate(result, amounts, *, reason, sdk_costs, conflicts, otel_costs):
     """Only complete, reconciled estimates populate the call's cost fields."""
     directions = {}
-    evidence = result.get("reportedCost", {})
+    # Only OTel reports inclusive directions. A Langfuse breakdown can
+    # contain just the ordinary tokens or any subset of the sub-buckets.
     for direction, buckets in _COST_SUB_BUCKETS.items():
         values = [amounts[key] for key in (direction, *buckets) if key in amounts]
-        if values:
-            directions[direction] = _text(sum(values, Decimal(0)))
-        reported = evidence.get(direction)
-        if reported is not None and reported != directions.get(direction):
+        inclusive = sum(values, Decimal(0)) if values else None
+        if inclusive is not None:
+            directions[direction] = _text(inclusive)
+        if direction in otel_costs and otel_costs[direction] != inclusive:
             reason = reason or "price_bucket_missing"
     # A matching inclusive sum can hide offsetting errors in its components.
-    if evidence and (conflicts or any(value is None or value != amounts.get(key)
-                                     for key, value in sdk_costs.items())):
+    if "reportedCost" in result and (conflicts or any(
+        value is None or value != amounts.get(key) for key, value in sdk_costs.items()
+    )):
         reason = reason or "price_bucket_missing"
     result["reason"] = reason
     if amounts:
@@ -504,15 +506,14 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
 
     standard_costs = {}
     for direction, buckets in _COST_SUB_BUCKETS.items():
+        inclusive = _decimal(attrs.get(f"gen_ai.usage.{direction}_cost"))
+        if inclusive is not None:
+            standard_costs[direction] = inclusive
         value = parts.get(direction)
         if value is not None:
             # Both SDK spellings exclude the separately reported sub-buckets.
             value += sum((parts.get(key) or Decimal(0) for key in buckets), Decimal(0))
-        else:
-            value = _decimal(attrs.get(f"gen_ai.usage.{direction}_cost"))
-            if value is not None:
-                standard_costs[direction] = value
-        result[direction] = _text(value)
+        result[direction] = _text(value if value is not None else inclusive)
     total = parts.pop("total") if "total" in parts else _decimal(attrs.get("gen_ai.usage.total_cost"))
     if total is not None:
         result.update(total=_text(total), source="reported", pricingSource="reported")
@@ -532,6 +533,8 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     if not metered and parts and all(value is not None for value in parts.values()):
         # OTel directions already include their sub-buckets.
         for direction, cost in standard_costs.items():
+            if direction in parts:
+                continue
             parts = {key: value for key, value in parts.items()
                      if not key.startswith(f"{direction}_") and key not in _COST_SUB_BUCKETS[direction]}
             parts[direction] = cost
@@ -570,7 +573,8 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             result["reason"] = ("overlapping_usage_buckets" if str(exc) == "overlapping_usage_buckets"
                                 else "invalid_price_configuration")
             return result
-        _record_estimate(result, amounts, reason=reason, sdk_costs=parts, conflicts=conflicts)
+        _record_estimate(result, amounts, reason=reason, sdk_costs=parts, conflicts=conflicts,
+                         otel_costs=standard_costs)
         if result["total"] is not None:
             result.update(nativeCurrency=currency, nativeTotal=_text(native))
         return result
@@ -586,7 +590,9 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     quantities = {"input": Decimal(usage["input"]), "output": Decimal(usage["output"])}
     for key, base in (("cacheReadInput", "input"), ("cacheWriteInput", "input"), ("reasoning", "output")):
         count = usage[key]
-        if count:
+        # A measured zero can reconcile a matching SDK component. An absent
+        # count cannot establish the same evidence.
+        if count or (count == 0 and metered and key in parts and price.get(key) is not None):
             quantity = Decimal(count)
             quantities[base] -= quantity
             if price.get(key) is None:
@@ -606,7 +612,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
     if unpriced_usage and not any(quantities.values()):
         amounts = {}
     _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None,
-                     sdk_costs=parts, conflicts=conflicts)
+                     sdk_costs=parts, conflicts=conflicts, otel_costs=standard_costs)
     return result
 
 

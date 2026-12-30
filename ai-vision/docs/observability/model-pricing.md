@@ -232,9 +232,11 @@ contributes to the known subtotal.
 
 In Langfuse `cost_details`, `input` and `input_cost` both exclude separate
 cache charges. Likewise, `output` and `output_cost` exclude separate reasoning
-charges. AI Vision counts each component once and checks it against its
-tariff. Standard OpenTelemetry `gen_ai.usage.input_cost` and
-`gen_ai.usage.output_cost` already include those sub-buckets.
+charges. AI Vision compares each supplied component with its estimated charge.
+If the SDK reports only the base charge, measured cache or reasoning tokens
+can still be priced by the tariff. Standard OpenTelemetry
+`gen_ai.usage.input_cost` and `gen_ai.usage.output_cost` include those
+sub-buckets and are checked against the corresponding inclusive totals.
 
 Aliases for the same SDK charge must agree numerically. A conflict between
 `total` and `total_cost` leaves the call total and subtotal unknown, even
