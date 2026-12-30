@@ -307,6 +307,9 @@ def build_execution_snapshot(
         raise Validation("Task dataset binding is unavailable or outside Job scope")
     if not isinstance(dataset.spec, dict):
         raise Validation("dataset spec must be an object")
+    for definition in diagnosers:
+        if definition is not None and not isinstance(definition.spec, dict):
+            raise Validation("diagnoser spec must be an object")
     try:
         execution_policy = validate_execution_policy(execution_policy)
     except ValueError as exc:
@@ -522,6 +525,9 @@ def snapshot_from_tables(
         uuid: diagnosers.get_by_uuid_for_update(uuid) for uuid in sorted(set(job.diagnoser_uuids))
     }
     definitions = [bound[uuid] for uuid in job.diagnoser_uuids]
+    for definition in definitions:
+        if definition is not None and not isinstance(definition.spec, dict):
+            raise Validation("diagnoser spec must be an object")
     connections = {}
     connection_ids = {
         definition.spec.get("model_connection_uuid")

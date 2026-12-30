@@ -171,6 +171,11 @@ def test_update_dataset_route_rejects_constructed_null_spec(offline_env):
 @pytest.mark.parametrize(
     "corrupt_spec",
     [
+        ["bad"],
+        "bad",
+        123,
+        None,
+        [],
         {"runtime_type": "custom-runtime"},
         {"runtime_type": "custom-runtime", "query": "not-an-object"},
         {
@@ -234,6 +239,59 @@ def test_manual_trigger_returns_422_for_corrupt_persisted_dataset_spec(offline_e
     session.commit()
 
     response = client.post("/api/v1/job/job-corrupt/trigger")
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "validation"
+    assert session.scalars(select(TaskModel)).all() == []
+
+
+def test_manual_trigger_returns_422_for_corrupt_persisted_diagnoser_spec(offline_env):
+    client, session = offline_env
+    now = datetime(2026, 12, 29, 10, 0)
+    session.add(
+        DatasetModel(
+            uuid="ds-valid-trigger",
+            space_uuid="space-1",
+            agent_uuid="agent-1",
+            name="ds-valid-trigger",
+            type="signoz",
+            spec={"runtime_type": "custom-runtime", "query": {"table": "trace"}},
+            gmt_create=now,
+            gmt_modified=now,
+        )
+    )
+    session.add(
+        DiagnoserModel(
+            uuid="dg-bad-spec",
+            space_uuid="space-1",
+            agent_uuid="agent-1",
+            name="dg-bad-spec",
+            type="custom",
+            mode="rule",
+            version="v1",
+            spec=["bad"],
+            gmt_create=now,
+            gmt_modified=now,
+        )
+    )
+    session.add(
+        JobModel(
+            uuid="job-bad-dg",
+            space_uuid="space-1",
+            agent_uuid="agent-1",
+            name="job-bad-dg",
+            trigger_type="manual",
+            schedule_cron=None,
+            status="enabled",
+            dataset_uuid="ds-valid-trigger",
+            diagnoser_uuids=["dg-bad-spec"],
+            spec={},
+            gmt_create=now,
+            gmt_modified=now,
+        )
+    )
+    session.commit()
+
+    response = client.post("/api/v1/job/job-bad-dg/trigger")
     assert response.status_code == 422, response.text
     assert response.json()["code"] == "validation"
     assert session.scalars(select(TaskModel)).all() == []
