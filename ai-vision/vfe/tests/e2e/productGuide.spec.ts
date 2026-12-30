@@ -3,14 +3,21 @@ import {
   guideFixture,
   guideAgent,
   guideComparisonTraceId,
+  guideCostScene,
   guideDemoSessionId,
   guideMemoryPolicy,
   guideMemorySpanId,
   guideMemoryTraceId,
+  guideSkillSpanId,
+  guideSkillTraceId,
   guideSpace,
   guideStart,
+  guideSubagentSpanId,
+  guideSubagentTraceId,
   guideThirdTraceId,
   guideTraceId,
+  guideUnknownUsageSpanId,
+  guideUnknownUsageTraceId,
   type FixtureState,
 } from "./productGuide.fixtures"
 import { guideStorageKey } from "../../src/components/product-guide/state"
@@ -29,11 +36,25 @@ async function prepareGuide(
     ...overrides,
   }
   const errors: string[] = []
-  page.on("pageerror", (error) => errors.push(error.message))
+  page.on("pageerror", (error) => {
+    // Playwright's serviceWorkers: "block" init script runs in sandboxed
+    // iframes (AVA local analysis and static HTML preview) without allow-same-origin.
+    if (
+      /Failed to read the 'serviceWorker' property from 'Navigator'/.test(
+        error.message
+      )
+    )
+      return
+    errors.push(error.message)
+  })
   await page.addInitScript((language) => {
-    if (language) localStorage.setItem("language", language)
-    else localStorage.removeItem("language")
-    localStorage.setItem("vite-ui-theme", "light")
+    try {
+      if (language) localStorage.setItem("language", language)
+      else localStorage.removeItem("language")
+      localStorage.setItem("vite-ui-theme", "light")
+    } catch {
+      /* Sandbox frames have no storage. */
+    }
   }, language)
   await page.route("**/api/**", async (route) => {
     const request = route.request()
@@ -231,7 +252,7 @@ test("returning users can open the scenario picker from the phone-sized header",
   await expect(trigger).toBeVisible()
   await trigger.click()
   const picker = page.getByRole("dialog", { name: text("demo.entry") })
-  await expect(picker.getByRole("radio")).toHaveCount(6)
+  await expect(picker.getByRole("radio")).toHaveCount(9)
   await expect(
     picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
   ).toBeChecked()
@@ -290,10 +311,7 @@ test("the phone header leaves room for the active Space and demo Agent", async (
 const quickScenarios = [
   ["session", { view: "session", sessionId: guideDemoSessionId }],
   ["mcp", { traceId: guideTraceId, focus_span: "3333333333333333" }],
-  [
-    "skill",
-    { traceId: guideComparisonTraceId, focus_span: "5555555555555555" },
-  ],
+  ["skill", { traceId: guideSkillTraceId, focus_span: guideSkillSpanId }],
   ["decision", { traceId: guideThirdTraceId, focus_span: "2222222222222222" }],
   ["memory", { traceId: guideMemoryTraceId, focus_span: guideMemorySpanId }],
 ] as const
@@ -341,6 +359,13 @@ for (const [scenario, target] of quickScenarios) {
       await expect(run).toBeVisible()
       await expect(run).toContainText(guideMemoryPolicy)
       await expect(run.locator("[data-powercontext-run-hits]")).toBeVisible()
+    }
+    if (scenario === "skill") {
+      await expect(card).toContainText(text("steps.skillShortfall"))
+      await expect(detail.getByText("shortfall_gib")).toBeInViewport()
+      await card
+        .getByRole("button", { name: text("actions.finish"), exact: true })
+        .click()
     }
     await expect(card).toHaveCount(0)
     expect(state.demoWrites).toEqual([{ consent: true, language: "zh-CN" }])
@@ -1527,6 +1552,34 @@ test("demo consent, MCP config readback, diagnosis evidence and comparison requi
     path: "test-results/guide-demo-comparison-evidence.png",
   })
   await card
+    .getByRole("button", {
+      name: text("actions.viewQualityBoard"),
+      exact: true,
+    })
+    .click()
+  await expect(page).toHaveURL(
+    /\/badcase\?.*view=overview.*job=job-a.*task=task-a/
+  )
+  await expect(card).toContainText(text("steps.qualityBoard"))
+  await expect(page.locator("main").last()).toContainText(
+    uiText("zh-CN", "diagnose.diagnoser.builtinNamesV3.tool_success")
+  )
+  const scoresBox = await page
+    .locator('[data-quality-guide="scores"]')
+    .first()
+    .boundingBox()
+  const ringBox = await page.locator(".product-guide-ring").boundingBox()
+  expect(scoresBox).not.toBeNull()
+  expect(ringBox).not.toBeNull()
+  expect(Math.abs(ringBox!.y - (scoresBox!.y - 5))).toBeLessThan(12)
+  expect(Math.abs(ringBox!.height - (scoresBox!.height + 10))).toBeLessThan(12)
+  await expect(
+    card.getByRole("button", {
+      name: text("actions.openReleaseReview"),
+      exact: true,
+    })
+  ).toBeVisible()
+  await card
     .getByRole("button", { name: text("actions.finish"), exact: true })
     .click()
   await expect(card).toHaveCount(0)
@@ -1820,3 +1873,1163 @@ test("switching Chinese to Japanese and English in the actual language menu reta
   }
   expect(errors).toEqual([])
 })
+
+for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
+  test(`scenario chooser balances card descriptions across widths in ${language}`, async ({
+    page,
+  }) => {
+    const { text, errors } = await prepareGuide(
+      page,
+      { guidePending: false },
+      language
+    )
+    await page
+      .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+      .click()
+    const picker = page.getByRole("dialog", { name: text("demo.entry") })
+    await expect(picker.getByRole("radio")).toHaveCount(9)
+    for (const width of [320, 390, 640, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      const metrics = await picker.evaluate((dialog) => {
+        const dialogRect = dialog.getBoundingClientRect()
+        const balancedNodes = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            '[id$="-title"], [id$="-description"]'
+          )
+        )
+        const wraps = balancedNodes.map((el) => getComputedStyle(el).textWrap)
+        const mcpDesc = dialog.querySelector<HTMLElement>(
+          '[id$="-mcp-description"]'
+        )
+        const mcpStyle = mcpDesc ? getComputedStyle(mcpDesc) : null
+        const mcpHeight = mcpDesc?.getBoundingClientRect().height ?? 0
+        const mcpLineHeight = mcpStyle ? parseFloat(mcpStyle.lineHeight) : 0
+        return {
+          fitsViewport: dialogRect.width <= window.innerWidth,
+          allBalanced: wraps.every((value) => value === "balance"),
+          mcpSingleLine: mcpLineHeight > 0 && mcpHeight <= mcpLineHeight * 1.5,
+        }
+      })
+      expect(metrics.fitsViewport, `${language}@${width}`).toBe(true)
+      expect(metrics.allBalanced, `${language}@${width}`).toBe(true)
+      if (language === "zh-CN") {
+        expect(metrics.mcpSingleLine, `zh-CN mcp@${width}`).toBe(true)
+      }
+    }
+    expect(errors).toEqual([])
+  })
+
+  test(`local Trace Assistant spend sequence and unknown usage work in ${language} without a model key`, async ({
+    page,
+  }) => {
+    const { state, card, text, errors } = await prepareGuide(
+      page,
+      { guidePending: false },
+      language
+    )
+    await page
+      .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+      .click()
+    const picker = page.getByRole("dialog", { name: text("demo.entry") })
+    await picker
+      .getByText(text("demo.scenarios.assistant.title"), { exact: true })
+      .click()
+    await picker
+      .getByRole("button", { name: text("demo.confirm"), exact: true })
+      .click()
+
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/trace" &&
+        url.searchParams.get("range") === "24h" &&
+        url.searchParams.get("scene") === guideCostScene &&
+        url.searchParams.get("demo_assistant") === "cost"
+    )
+    const costPanel = page.locator('[data-product-guide="assistant-cost"]')
+    await expect(costPanel).toHaveAttribute("data-guide-state", "ready")
+    const sceneMetrics = (state.metricsQueries ?? []).filter(
+      (query) =>
+        query.include_cost === "true" && query.filters?.includes(guideCostScene)
+    )
+    expect(sceneMetrics.length).toBeGreaterThanOrEqual(2)
+    await expect(card).toContainText(text("steps.assistantTotals"))
+    await page.getByTestId("page-scope").click()
+    await expect(card).toContainText(text("steps.assistantCostTab"))
+    await page.getByTestId("ask-cost").click()
+    await expect(costPanel).toHaveAttribute("data-guide-state", "ready")
+    await expect(card).toContainText(text("steps.assistantTotals"))
+    await card
+      .getByRole("button", { name: text("actions.next"), exact: true })
+      .click()
+
+    const prompts = page.getByTestId("aggregate-prompts")
+    const askDrivers = uiText(language, "traceAssistant.costQA.askDrivers")
+    const askByGrowth = uiText(language, "traceAssistant.costQA.askByGrowth")
+    const askSavings = uiText(language, "traceAssistant.costQA.askSavings")
+
+    await expect(card).toContainText(askDrivers)
+    await prompts.getByRole("button", { name: askDrivers, exact: true }).click()
+    await expect(page.getByTestId("aggregate-answer").last()).toContainText(
+      "gpt-4o-mini"
+    )
+
+    await expect(card).toContainText(askByGrowth)
+    await prompts
+      .getByRole("button", { name: askByGrowth, exact: true })
+      .click()
+    await expect(page.getByTestId("aggregate-answer").last()).toContainText(
+      "gpt-4.1-mini"
+    )
+
+    await expect(card).toContainText(askSavings)
+    await prompts.getByRole("button", { name: askSavings, exact: true }).click()
+    await expect(page.getByTestId("aggregate-answer").last()).toContainText(
+      "0.0004656"
+    )
+    await expect(card).toContainText(text("steps.assistantDone"))
+
+    await card
+      .getByRole("button", {
+        name: text("actions.openUnknownUsage"),
+        exact: true,
+      })
+      .click()
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/trace" &&
+        url.searchParams.get("range") === "7d" &&
+        !url.searchParams.has("scene") &&
+        url.searchParams.get("traceId") === guideUnknownUsageTraceId &&
+        url.searchParams.get("focus_span") === guideUnknownUsageSpanId
+    )
+    const detail = page.getByTestId("native-trace-detail")
+    await expect(detail).toHaveAttribute(
+      "data-guide-selected",
+      guideUnknownUsageSpanId
+    )
+    await expect(card).toContainText(text("steps.unknownUsage"))
+    await card
+      .getByRole("button", { name: text("actions.finish"), exact: true })
+      .click()
+    await expect(card).toHaveCount(0)
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
+test("Orion release readiness showcases subagent, SKILL.md, tool_approval, dual MCP, and Markdown/HTML previews", async ({
+  page,
+}) => {
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.subagent.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/trace" &&
+      url.searchParams.get("traceId") === guideSubagentTraceId &&
+      url.searchParams.get("focus_span") === guideSubagentSpanId
+  )
+  const detail = page.getByTestId("native-trace-detail")
+  await expect(detail).toHaveAttribute("data-guide-state", "ready")
+  await expect(detail).toHaveAttribute(
+    "data-guide-selected",
+    guideSubagentSpanId
+  )
+  await expect(card).toContainText(text("steps.subagentBranch"))
+  await card
+    .getByRole("button", { name: text("actions.next"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.subagentApproval"))
+  await card
+    .getByRole("button", { name: text("actions.next"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.subagentPreviews"))
+
+  const tree = detail.getByTestId("trace-tree-results")
+  await expect(tree).toContainText("capacity-checklist")
+  await expect(tree).toContainText("capacity_registry.reserve_quota")
+  await tree.getByText("Tool authorization check").click()
+  await expect(detail).toContainText("Auto-approved")
+  await expect(detail).toContainText("Confidence: High (94%)")
+  await expect(detail).toContainText("reserve_quota")
+  await tree.getByText("Draft the release readiness report").click()
+  await detail
+    .locator('[data-trace-document="markdown"]:visible')
+    .first()
+    .click()
+  const mdDialog = page.getByRole("dialog", { name: /Markdown/i })
+  await expect(mdDialog).toContainText("10 GiB/day × 30 days = 300 GiB")
+  await mdDialog
+    .getByRole("button", { name: uiText("en-US", "common.close") })
+    .click()
+
+  await tree.getByText("publish_status_page").click()
+  await detail.locator('[data-trace-document="html"]:visible').first().click()
+  const htmlDialog = page.getByRole("dialog", { name: /HTML/i })
+  await expect(htmlDialog.locator("iframe")).toBeVisible()
+  await expect(card).toHaveCount(0)
+  await htmlDialog
+    .getByRole("button", { name: uiText("en-US", "common.close") })
+    .click()
+  await expect(card).toContainText(text("steps.subagentPreviews"))
+
+  await card
+    .getByRole("button", {
+      name: text("actions.openTraceAssistant"),
+      exact: true,
+    })
+    .click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/trace" &&
+      url.searchParams.get("scene") === guideCostScene &&
+      url.searchParams.get("demo_assistant") === "cost"
+  )
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("skillShortfall resumes retention-audit from both active returnToFlow and Help pause/resume", async ({
+  page,
+}) => {
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.skill.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+
+  const detail = page.getByTestId("native-trace-detail")
+  await expect(detail).toHaveAttribute("data-guide-state", "ready")
+  await expect(detail).toHaveAttribute("data-guide-selected", guideSkillSpanId)
+  await expect(card).toContainText(text("steps.skillShortfall"))
+
+  // Closing the drawer while active shows returnToFlow; returning reopens retention-audit (not connect / demo.traceId).
+  await detail
+    .getByTestId("native-trace-header")
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.returnToFlow"))
+  await card
+    .getByRole("button", { name: text("actions.return"), exact: true })
+    .click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/trace" &&
+      url.searchParams.get("traceId") === guideSkillTraceId &&
+      url.searchParams.get("focus_span") === guideSkillSpanId
+  )
+  await expect(detail).toHaveAttribute("data-guide-selected", guideSkillSpanId)
+  await expect(card).toContainText(text("steps.skillShortfall"))
+
+  // Pausing, closing the drawer, and resuming from Help also reopens retention-audit.
+  await card.getByRole("button", { name: text("pause"), exact: true }).click()
+  await expect(card).toHaveCount(0)
+  await detail
+    .getByTestId("native-trace-header")
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "about.helpMenu"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("menuitem", { name: text("continue"), exact: true })
+    .click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/trace" &&
+      url.searchParams.get("traceId") === guideSkillTraceId &&
+      url.searchParams.get("focus_span") === guideSkillSpanId
+  )
+  await expect(detail).toHaveAttribute("data-guide-selected", guideSkillSpanId)
+  await expect(card).toContainText(text("steps.skillShortfall"))
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
+  test(`Quality Board step highlights scores and localizes tool_success in ${language}`, async ({
+    page,
+  }) => {
+    const key = guideStorageKey("reviewer", guideSpace, guideAgent)
+    const qualityUrl = `/badcase?view=overview&spaceId=${guideSpace}&agent=langfuse&agent_uuid=${guideAgent}&job=job-a&task=task-a`
+    await page.addInitScript(
+      ({ storageKey, url, traceId }) => {
+        try {
+          localStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              step: "qualityBoard",
+              status: "active",
+              demo: {
+                traceId,
+                ruleUuid: "rule-a",
+                qualityUrl: url,
+                subagentTraceId: "e1111111111111111111111111111111",
+                subagentSpanId: "a2a2a2a2a2a2a2a2",
+              },
+            })
+          )
+        } catch {
+          /* Sandbox frames have no storage. */
+        }
+      },
+      { storageKey: key, url: qualityUrl, traceId: guideTraceId }
+    )
+    const { state, card, text, errors } = await prepareGuide(
+      page,
+      { guidePending: false },
+      language,
+      qualityUrl
+    )
+    await expect(card).toContainText(text("steps.qualityBoard"))
+    await expect(page.locator("main").last()).toContainText(
+      uiText(language, "diagnose.diagnoser.builtinNamesV3.tool_success")
+    )
+    const scoresBox = await page
+      .locator('[data-quality-guide="scores"]')
+      .first()
+      .boundingBox()
+    const badcaseTabBox = await page
+      .locator('[data-quality-guide="badcase-list"]')
+      .first()
+      .boundingBox()
+    const ringBox = await page.locator(".product-guide-ring").boundingBox()
+    expect(scoresBox).not.toBeNull()
+    expect(badcaseTabBox).not.toBeNull()
+    expect(ringBox).not.toBeNull()
+    expect(Math.abs(ringBox!.y - (scoresBox!.y - 5))).toBeLessThan(12)
+    expect(Math.abs(ringBox!.y - badcaseTabBox!.y)).toBeGreaterThan(40)
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
+test("switching from demo Trace Assistant to another Agent clears demo scene before the first query and preserves user filters", async ({
+  page,
+}) => {
+  const { state, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false, secondAgentName: "Control Agent" },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.assistant.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/trace" &&
+      url.searchParams.get("scene") === guideCostScene &&
+      url.searchParams.get("demo_cost_scene") === guideCostScene &&
+      url.searchParams.get("demo_assistant") === "cost"
+  )
+  await expect(
+    page.locator('[data-product-guide="assistant-cost"]')
+  ).toHaveAttribute("data-guide-state", "ready")
+
+  // Add an explicit user filter (env) alongside the demo-owned scene before switching Agents.
+  await page.evaluate(() => {
+    const url = new URL(window.location.href)
+    url.searchParams.set("env", "local-preview")
+    window.history.replaceState(null, "", url.pathname + url.search)
+  })
+  await page.reload()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("scene") === guideCostScene &&
+      url.searchParams.get("env") === "local-preview"
+  )
+  state.traceListQueries = []
+
+  // Switch to the second Agent from the top-bar selector.
+  await page.getByRole("button", { name: /EZsell/ }).click()
+  await page.getByRole("menuitem", { name: /Control Agent/ }).click()
+
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("agent_uuid") ===
+        "22222222-2222-4222-8222-222222222222" &&
+      !url.searchParams.has("scene") &&
+      !url.searchParams.has("demo_cost_scene") &&
+      !url.searchParams.has("demo_assistant") &&
+      !url.searchParams.has("demo_scene") &&
+      url.searchParams.get("env") === "local-preview"
+  )
+  await expect(page.getByText("Control trace 601")).toBeVisible()
+  const secondAgentQueries = (state.traceListQueries ?? []).filter(
+    (entry) => entry.agentUuid === "22222222-2222-4222-8222-222222222222"
+  )
+  expect(secondAgentQueries.length).toBeGreaterThanOrEqual(1)
+  expect(JSON.stringify(secondAgentQueries[0].filters)).not.toContain(
+    guideCostScene
+  )
+  expect(JSON.stringify(secondAgentQueries[0].filters)).toContain(
+    "local-preview"
+  )
+
+  // Also verify the guided handoff path (Orion -> Open Trace Assistant -> switch Agent).
+  await page.getByRole("button", { name: /Control Agent/ }).click()
+  await page.getByRole("menuitem", { name: /EZsell/ }).click()
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  await picker
+    .getByText(text("demo.scenarios.subagent.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.openScene"), exact: true })
+    .click()
+  const card = page.locator(".product-guide-card")
+  await card
+    .getByRole("button", { name: text("actions.next"), exact: true })
+    .click()
+  await card
+    .getByRole("button", { name: text("actions.next"), exact: true })
+    .click()
+  await card
+    .getByRole("button", {
+      name: text("actions.openTraceAssistant"),
+      exact: true,
+    })
+    .click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("scene") === guideCostScene &&
+      url.searchParams.get("demo_cost_scene") === guideCostScene &&
+      url.searchParams.get("demo_assistant") === "cost"
+  )
+  state.traceListQueries = []
+  await page.getByRole("button", { name: /EZsell/ }).click()
+  await page.getByRole("menuitem", { name: /Control Agent/ }).click()
+  await expect(page.getByText("Control trace 601")).toBeVisible()
+  const guidedSwitchQueries = (state.traceListQueries ?? []).filter(
+    (entry) => entry.agentUuid === "22222222-2222-4222-8222-222222222222"
+  )
+  expect(guidedSwitchQueries.length).toBeGreaterThanOrEqual(1)
+  expect(JSON.stringify(guidedSwitchQueries[0].filters)).not.toContain(
+    guideCostScene
+  )
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("direct scenario walkthroughs withhold completion on mismatched trace or span and return to the sample", async ({
+  page,
+}) => {
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false, demoTraceReads: 2 },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.unknownUsage.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  const detail = page.getByTestId("native-trace-detail")
+  await expect(detail).toHaveAttribute(
+    "data-guide-selected",
+    guideUnknownUsageSpanId
+  )
+  await expect(card).toContainText(text("steps.unknownUsage"))
+
+  // Deselecting the span inside the same trace withholds Finish.
+  await detail
+    .getByRole("button", { name: "Back to trace", exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.demoSelectUnknownSpan"))
+  await expect(
+    card.getByRole("button", { name: text("actions.finish"), exact: true })
+  ).toHaveCount(0)
+
+  // Closing the drawer and opening an unrelated trace withholds Finish and shows demoOtherTrace.
+  await detail
+    .getByTestId("native-trace-header")
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await page.locator('[data-product-guide="trace-row"]').first().click()
+  await expect(detail).toHaveAttribute("data-guide-trace", guideTraceId)
+  await expect(card).toContainText(text("steps.demoOtherTrace"))
+  await expect(
+    card.getByRole("button", { name: text("actions.finish"), exact: true })
+  ).toHaveCount(0)
+
+  // Returning jumps straight back to the legacy-gateway sample and restores Finish.
+  await card
+    .getByRole("button", { name: text("actions.return"), exact: true })
+    .click()
+  await expect(detail).toHaveAttribute(
+    "data-guide-trace",
+    guideUnknownUsageTraceId
+  )
+  await expect(detail).toHaveAttribute(
+    "data-guide-selected",
+    guideUnknownUsageSpanId
+  )
+  await expect(card).toContainText(text("steps.unknownUsage"))
+  await expect(
+    card.getByRole("button", { name: text("actions.finish"), exact: true })
+  ).toBeVisible()
+
+  // Also verify Skill and Orion scenarios reject unrelated traces and withhold completion.
+  for (const [scenarioKey, expectedTrace, expectedStep] of [
+    ["skill", guideSkillTraceId, "steps.skillShortfall"],
+    ["subagent", guideSubagentTraceId, "steps.subagentBranch"],
+  ] as const) {
+    await detail
+      .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+      .click()
+    await picker
+      .getByText(text(`demo.scenarios.${scenarioKey}.title`), { exact: true })
+      .click()
+    await picker
+      .getByRole("button", { name: text("demo.openScene"), exact: true })
+      .click()
+    await expect(detail).toHaveAttribute("data-guide-trace", expectedTrace)
+    await expect(card).toContainText(text(expectedStep))
+    await detail
+      .getByTestId("native-trace-header")
+      .getByRole("button", {
+        name: uiText("en-US", "common.close"),
+        exact: true,
+      })
+      .click()
+    await page.locator('[data-product-guide="trace-row"]').first().click()
+    await expect(detail).toHaveAttribute("data-guide-trace", guideTraceId)
+    await expect(card).toContainText(text("steps.demoOtherTrace"))
+    await expect(
+      card.getByRole("button", { name: text("actions.finish"), exact: true })
+    ).toHaveCount(0)
+    await card
+      .getByRole("button", { name: text("actions.return"), exact: true })
+      .click()
+    await expect(detail).toHaveAttribute("data-guide-trace", expectedTrace)
+    await expect(card).toContainText(text(expectedStep))
+  }
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("Quality Board waits for the selected batch across loading, HTTP 503 retry, and scoreless signal batches", async ({
+  page,
+}) => {
+  const key = guideStorageKey("reviewer", guideSpace, guideAgent)
+  const qualityUrl = `/badcase?view=overview&spaceId=${guideSpace}&agent=langfuse&agent_uuid=${guideAgent}&job=job-a&task=task-a`
+  await page.addInitScript(
+    ({ storageKey, url, traceId }) => {
+      try {
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            step: "qualityBoard",
+            status: "active",
+            demo: {
+              traceId,
+              ruleUuid: "rule-a",
+              qualityUrl: url,
+              subagentTraceId: "e1111111111111111111111111111111",
+              subagentSpanId: "a1a1a1a1a1a1a1a1",
+            },
+          })
+        )
+      } catch {
+        /* Sandbox frames have no storage. */
+      }
+    },
+    { storageKey: key, url: qualityUrl, traceId: guideTraceId }
+  )
+
+  let releaseStats = () => {}
+  const statsGate = new Promise<void>((resolve) => {
+    releaseStats = resolve
+  })
+  let holdingStats = true
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false, diagnoseStatsStatus: 503 },
+    "en-US",
+    "/dashboard?spaceId=space-a&agent=langfuse&agent_uuid=" + guideAgent
+  )
+  await page.route("**/diagnose/stats*", async (route) => {
+    if (holdingStats) {
+      await statsGate
+    }
+    const request = route.request()
+    const result = guideFixture(
+      new URL(request.url()).pathname,
+      request.method(),
+      null,
+      state,
+      new URL(request.url()).searchParams
+    )
+    await route.fulfill({ status: result.status, json: result.body })
+  })
+
+  await page.goto(qualityUrl)
+  // While loading, Finish and continuation are withheld.
+  await expect(card).toContainText(text("steps.qualityLoading"))
+  await expect(
+    card.getByRole("button", { name: text("actions.finish"), exact: true })
+  ).toHaveCount(0)
+
+  // Release 503 failure: guide shows qualityError and withholds Finish.
+  holdingStats = false
+  releaseStats()
+  await expect(
+    page.locator('[data-product-guide="quality-overview"]')
+  ).toHaveAttribute("data-guide-state", "error")
+  await expect(card).toContainText(text("steps.qualityError"))
+  await expect(
+    card.getByRole("button", { name: text("actions.finish"), exact: true })
+  ).toHaveCount(0)
+
+  // Recover with a scoreless signal-only batch: Finish & continuation unlock once ready.
+  state.diagnoseStatsStatus = 200
+  state.diagnoseStatsSignalOnly = true
+  await page.locator('[data-product-guide="quality-retry"]').click()
+  await expect(
+    page.locator('[data-product-guide="quality-overview"]')
+  ).toHaveAttribute("data-guide-state", "ready")
+  await expect(page.locator("main").last()).toContainText(
+    uiText("en-US", "diagnose.diagnoser.builtinNamesV3.tool_success")
+  )
+  await expect(card).toContainText(text("steps.qualityBoard"))
+  await expect(
+    card.getByRole("button", { name: text("actions.finish"), exact: true })
+  ).toBeVisible()
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("local Trace Assistant guards previous-period savings and restarts prompts after reopening", async ({
+  page,
+}) => {
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.assistant.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  const costPanel = page.locator('[data-product-guide="assistant-cost"]')
+  await expect(costPanel).toHaveAttribute("data-guide-state", "ready")
+  await card
+    .getByRole("button", { name: text("actions.next"), exact: true })
+    .click()
+
+  const prompts = page.getByTestId("aggregate-prompts")
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askDrivers"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askByGrowth")
+  )
+
+  // Asking about the previous period on assistantGrowth hides the growth chip;
+  // guide prompts the visible current-period shortcut and recovers to drivers -> growth.
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askPrevious"),
+      exact: true,
+    })
+    .click()
+  await expect(card).not.toContainText(
+    uiText("en-US", "traceAssistant.costQA.askByGrowth")
+  )
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askTotal")
+  )
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askTotal"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askDrivers")
+  )
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askDrivers"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askByGrowth")
+  )
+
+  // Asking for 20% savings early on assistantGrowth also hides the growth chip;
+  // guide falls back to the visible drivers prompt so growth stays reachable.
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askSavings"),
+      exact: true,
+    })
+    .click()
+  await expect(card).not.toContainText(
+    uiText("en-US", "traceAssistant.costQA.askByGrowth")
+  )
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askDrivers")
+  )
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askDrivers"),
+      exact: true,
+    })
+    .click()
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askByGrowth"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askSavings")
+  )
+
+  // Selecting previous period prompts returning to the current period first.
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askPrevious"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askTotal")
+  )
+  // Running the 20% question while still on the previous period must not complete the step,
+  // and falls back to the visible drivers prompt rather than pointing at a hidden chip.
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askSavings"),
+      exact: true,
+    })
+    .click()
+  await expect(page.getByTestId("aggregate-answer").last()).toContainText(
+    "0.00001424"
+  )
+  await expect(card).not.toContainText(text("steps.assistantDone"))
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askDrivers")
+  )
+
+  // Recover via drivers -> growth -> previous -> current period -> savings to verify current-period completion.
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askDrivers"),
+      exact: true,
+    })
+    .click()
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askByGrowth"),
+      exact: true,
+    })
+    .click()
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askPrevious"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askTotal")
+  )
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askTotal"),
+      exact: true,
+    })
+    .click()
+  // Returning to the current period resets to total spend, so the guide prompts
+  // the visible drivers chip and lets the full current-period sequence finish.
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askDrivers")
+  )
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askDrivers"),
+      exact: true,
+    })
+    .click()
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askByGrowth"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askSavings")
+  )
+
+  // Closing and reopening the assistant panel while in progress resets at the first available starting prompt.
+  await page
+    .getByTestId("trace-assistant")
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await page.getByTestId("trace-assistant-open").click()
+  await page.getByTestId("ask-cost").click()
+  await expect(costPanel).toHaveAttribute("data-guide-state", "ready")
+  await expect(card).toContainText(
+    uiText("en-US", "traceAssistant.costQA.askDrivers")
+  )
+
+  // Completing the current-period sequence from the restarted panel reaches assistantDone.
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askDrivers"),
+      exact: true,
+    })
+    .click()
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askByGrowth"),
+      exact: true,
+    })
+    .click()
+  await prompts
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.costQA.askSavings"),
+      exact: true,
+    })
+    .click()
+  await expect(card).toContainText(text("steps.assistantDone"))
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("pausing during diagnosis submission keeps the walkthrough paused after the response arrives", async ({
+  page,
+}) => {
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.guided.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.scope"))
+  for (let i = 0; i < 4; i++) {
+    await card
+      .getByRole("button", { name: text("actions.next"), exact: true })
+      .click()
+  }
+  await card
+    .getByRole("button", { name: text("actions.viewTraces"), exact: true })
+    .click()
+  await page.locator('[data-product-guide="trace-row"]').first().click()
+  await page.locator('[data-product-guide="open-check"]').click()
+  await page
+    .locator('[data-product-guide="diagnosis-select"]')
+    .selectOption("rule-a")
+
+  let releaseRun = () => {}
+  const runGate = new Promise<void>((resolve) => {
+    releaseRun = resolve
+  })
+  await page.route("**/diagnose/runs", async (route) => {
+    if (route.request().method() === "POST") {
+      await runGate
+    }
+    const request = route.request()
+    const result = guideFixture(
+      new URL(request.url()).pathname,
+      request.method(),
+      request.postData() ? request.postDataJSON() : null,
+      state,
+      new URL(request.url()).searchParams
+    )
+    await route.fulfill({ status: result.status, json: result.body })
+  })
+
+  await page.locator('[data-product-guide="diagnosis-run"]').click()
+  await card.getByRole("button", { name: text("pause"), exact: true }).click()
+  await expect(card).toHaveCount(0)
+
+  releaseRun()
+  await expect(
+    page.locator(
+      '[data-product-guide="diagnosis"][data-guide-state="succeeded"]'
+    )
+  ).toBeVisible()
+  await expect(card).toHaveCount(0)
+  const saved = await page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key) || "null"),
+    guideStorageKey("reviewer", guideSpace, guideAgent)
+  )
+  expect(saved?.status).toBe("paused")
+  expect(saved?.demo?.qualityUrl).toMatch(/^\/badcase\?/)
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("independent diagnosis while paused preserves the guided Quality Board batch", async ({
+  page,
+}) => {
+  const { state, card, text, errors } = await prepareGuide(
+    page,
+    { guidePending: false, extraRuleOption: true, demoTraceReads: 2 },
+    "en-US"
+  )
+  await page
+    .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.guided.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.scope"))
+  for (let i = 0; i < 4; i++) {
+    await card
+      .getByRole("button", { name: text("actions.next"), exact: true })
+      .click()
+  }
+  await card
+    .getByRole("button", { name: text("actions.viewTraces"), exact: true })
+    .click()
+  await page.locator('[data-product-guide="trace-row"]').first().click()
+  await page.locator('[data-product-guide="open-check"]').click()
+  await page
+    .locator('[data-product-guide="diagnosis-select"]')
+    .selectOption("rule-a")
+  await page.locator('[data-product-guide="diagnosis-run"]').click()
+  const completed = page.locator(
+    '[data-product-guide="diagnosis"][data-guide-state="succeeded"]'
+  )
+  await completed.locator('[data-source-span="3333333333333333"]').click()
+  await card
+    .getByRole("button", { name: text("actions.viewComparison"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.compare"))
+  await card
+    .getByRole("button", { name: text("actions.compareCalls"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.compareSelectCall"))
+  await page
+    .locator(
+      '[data-product-guide="compare-failed-call"][data-guide-side="B"][data-guide-span="3333333333333333"]'
+    )
+    .click()
+  await expect(card).toContainText(text("steps.compareEvidence"))
+  await card
+    .getByRole("button", {
+      name: text("actions.viewQualityBoard"),
+      exact: true,
+    })
+    .click()
+
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/badcase" &&
+      url.searchParams.get("job") === "job-a" &&
+      url.searchParams.get("task") === "task-a"
+  )
+  await expect(
+    page.locator('[data-product-guide="quality-overview"]')
+  ).toHaveAttribute("data-guide-state", "ready")
+  await expect(card).toContainText(text("steps.qualityBoard"))
+  await card.getByRole("button", { name: text("pause"), exact: true }).click()
+  await expect(card).toHaveCount(0)
+
+  // Independently run a second rule on the same trace while the guide is paused.
+  await page.goto(
+    `/trace?spaceId=${guideSpace}&agent=langfuse&agent_uuid=${guideAgent}&range=24h&source_system=signoz`
+  )
+  await page.locator('[data-product-guide="trace-row"]').first().click()
+  await page.locator('[data-product-guide="open-check"]').click()
+  await page
+    .locator('[data-product-guide="diagnosis-select"]')
+    .selectOption("rule-b")
+  await page.locator('[data-product-guide="diagnosis-run"]').click()
+  await expect(
+    page.locator(
+      '[data-product-guide="diagnosis"][data-guide-state="succeeded"]'
+    )
+  ).toBeVisible()
+  await expect(
+    page.locator('[data-product-guide="open-quality-results"]')
+  ).toHaveAttribute("href", /job=job-b.*task=task-b/)
+  await expect(card).toHaveCount(0)
+
+  const saved = await page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key) || "null"),
+    guideStorageKey("reviewer", guideSpace, guideAgent)
+  )
+  expect(saved?.status).toBe("paused")
+  expect(saved?.demo?.qualityUrl).toContain("job=job-a")
+  expect(saved?.demo?.qualityUrl).toContain("task=task-a")
+
+  // Resuming from Dashboard opens the original guided batch (job-a / task-a), never job-b / task-b.
+  await page.goto(
+    `/dashboard?spaceId=${guideSpace}&agent=langfuse&agent_uuid=${guideAgent}&range=24h`
+  )
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "about.helpMenu"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("menuitem", { name: text("continue"), exact: true })
+    .click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/badcase" &&
+      url.searchParams.get("job") === "job-a" &&
+      url.searchParams.get("task") === "task-a"
+  )
+  await expect(
+    page.locator('[data-product-guide="quality-overview"]')
+  ).toHaveAttribute("data-guide-state", "ready")
+  await expect(page.locator("main").last()).toContainText(
+    uiText("en-US", "diagnose.diagnoser.builtinNamesV3.tool_success")
+  )
+  await expect(card).toContainText(text("steps.qualityBoard"))
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
+
+for (const { language, viewport } of [
+  { language: "en-US" as const, viewport: { width: 375, height: 812 } },
+  { language: "zh-CN" as const, viewport: { width: 375, height: 812 } },
+  { language: "ja-JP" as const, viewport: { width: 375, height: 812 } },
+  { language: "en-US" as const, viewport: { width: 375, height: 667 } },
+  { language: "en-US" as const, viewport: { width: 390, height: 844 } },
+  { language: "en-US" as const, viewport: { width: 768, height: 720 } },
+]) {
+  test(`Orion call list stays reachable between Markdown and HTML previews at ${viewport.width}x${viewport.height} (${language})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport)
+    const { state, card, text, errors } = await prepareGuide(
+      page,
+      { guidePending: false },
+      language
+    )
+    await page
+      .getByRole("button", { name: text("demo.headerEntry"), exact: true })
+      .click()
+    const picker = page.getByRole("dialog", { name: text("demo.entry") })
+    await picker
+      .getByText(text("demo.scenarios.subagent.title"), { exact: true })
+      .click()
+    await picker
+      .getByRole("button", { name: text("demo.confirm"), exact: true })
+      .click()
+
+    const detail = page.getByTestId("native-trace-detail")
+    await expect(detail).toHaveAttribute("data-guide-state", "ready")
+    await expect(card).toContainText(text("steps.subagentBranch"))
+    await card
+      .getByRole("button", { name: text("actions.next"), exact: true })
+      .click()
+    await expect(card).toContainText(text("steps.subagentApproval"))
+    await card
+      .getByRole("button", { name: text("actions.next"), exact: true })
+      .click()
+    await expect(card).toContainText(text("steps.subagentExpandCallList"))
+
+    const callListToggle = detail.getByTestId("trace-call-list-toggle")
+    await expect(callListToggle).toHaveAttribute("aria-expanded", "false")
+    await callListToggle.click()
+    await expect(callListToggle).toHaveAttribute("aria-expanded", "true")
+    await expect(card).toContainText(text("steps.subagentPreviews"))
+
+    // Open and close Markdown preview first.
+    await detail
+      .getByTestId("trace-tree-results")
+      .getByText("Draft the release readiness report")
+      .click()
+    await expect(callListToggle).toHaveAttribute("aria-expanded", "false")
+    await detail
+      .locator('[data-trace-document="markdown"]:visible')
+      .first()
+      .click()
+    const mdDialog = page.getByRole("dialog", { name: /Markdown/i })
+    await expect(mdDialog).toContainText("10 GiB/day × 30 days = 300 GiB")
+    await expect(card).toHaveCount(0)
+    await mdDialog
+      .getByRole("button", { name: uiText(language, "common.close") })
+      .click()
+    await expect(card).toContainText(text("steps.subagentPreviews"))
+
+    // Call list toggle must remain uncovered and directly clickable without pausing.
+    await expect(callListToggle).toHaveAttribute("aria-expanded", "false")
+    await callListToggle.click()
+    await expect(callListToggle).toHaveAttribute("aria-expanded", "true")
+    await detail
+      .getByTestId("trace-tree-results")
+      .getByText("publish_status_page")
+      .click()
+    await detail.locator('[data-trace-document="html"]:visible').first().click()
+    const htmlDialog = page.getByRole("dialog", { name: /HTML/i })
+    await expect(htmlDialog.locator("iframe")).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await htmlDialog
+      .getByRole("button", { name: uiText(language, "common.close") })
+      .click()
+    await expect(card).toContainText(text("steps.subagentPreviews"))
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  })
+}

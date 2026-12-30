@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import io
 import re
 import tempfile
@@ -40,8 +39,19 @@ from apps.core.trace_query.semantics.observations import (
     span_resource,
     trace_output_state,
 )
-from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
+from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview, user_id_text
 from apps.core.trace_query.media_visibility import redact_trace_media
+from apps.core.trace_query.signoz.outline_cache import (
+    TraceRevisionProof,
+    build_cached_outline_snapshot,
+    clear_direct_outline_cache,
+    direct_outline_cache_key,
+    direct_outline_trace_scope,
+    get_direct_outline_cache,
+    has_extra_outline_filters,
+    trace_list_metadata_request,
+    validate_trace_list_metadata_proof,
+)
 from apps.core.trace_query.types import (
     BaseTraceQuery,
     ObservationDetailQuery,
@@ -60,15 +70,8 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
-
-
-def _detail_user_id(value):
-    if isinstance(value, str):
-        return value
-    if isinstance(value, (bool, int)) or isinstance(value, float) and math.isfinite(value):
-        # Encode numbers before the browser parses JSON and rounds large IDs.
-        return json.dumps(value)
-    return None
+_TRACE_PROOF_UNSET = object()
+TRACE_REVISION_PROOF_TIMEOUT_SECONDS = 3
 
 
 def _epoch_millis(value: Any) -> Any:
@@ -429,6 +432,367 @@ def _preview_output_semantics(spans):
     }
 
 
+_ERROR_BODY_MAX_BYTES = 8192
+_DEFAULT_CAPACITY_ERROR_MESSAGE = (
+    "Trace query exceeds capacity; narrow the time range/page size or retry shortly"
+)
+_CAPACITY_ERROR_MESSAGES = {
+    "page_encoded_limit": (
+        "Trace query page exceeds the encoded size budget; "
+        "reduce the page size or narrow the time range"
+    ),
+    "window_source_limit": (
+        "Trace query window exceeds the source data budget; narrow the time range"
+    ),
+    "single_trace_limit": (
+        "A Trace in this query exceeds the single-Trace payload budget"
+    ),
+    "single_span_limit": (
+        "A Span in this query exceeds the single-Span payload budget"
+    ),
+}
+_CAPACITY_REASON_ALIASES = {
+    "page_encoded_limit": "page_encoded_limit",
+    "page_byte_limit": "page_encoded_limit",
+    "page_size_limit": "page_encoded_limit",
+    "page_budget_exceeded": "page_encoded_limit",
+    "window_source_limit": "window_source_limit",
+    "window_budget_exceeded": "window_source_limit",
+    "recovery_window_limit": "window_source_limit",
+    "window_resource_limit": "window_source_limit",
+    "single_trace_limit": "single_trace_limit",
+    "source_trace_payload_limit": "single_trace_limit",
+    "trace_payload_limit": "single_trace_limit",
+    "trace_size_limit": "single_trace_limit",
+    "single_span_limit": "single_span_limit",
+    "span_payload_limit": "single_span_limit",
+    "span_size_limit": "single_span_limit",
+}
+_BUSY_REASON_ALIASES = {
+    "query_capacity_busy": "query_capacity_busy",
+    "concurrency_limit": "query_capacity_busy",
+    "query_concurrency_limit": "query_capacity_busy",
+    "rate_limited": "query_capacity_busy",
+    "upstream_busy": "query_capacity_busy",
+}
+_SAFE_BUDGET_DETAIL_KEYS = (
+    "limit_bytes",
+    "max_bytes",
+    "limit_traces",
+    "limit_spans",
+    "limit_span_bytes",
+    "source_bytes",
+    "encoded_bytes",
+)
+_BYTE_UNITS = {
+    "b": 1,
+    "byte": 1,
+    "bytes": 1,
+    "kb": 1000,
+    "kib": 1024,
+    "mb": 1000 * 1000,
+    "mib": 1024 * 1024,
+    "gb": 1000 * 1000 * 1000,
+    "gib": 1024 * 1024 * 1024,
+}
+_NON_TRACE_DETAIL_SEGMENTS = frozenset(
+    {
+        "page",
+        "window",
+        "metrics-window",
+        "read-model",
+        "session-recovery",
+        "batch",
+        "io",
+        "usage",
+        "facets",
+        "metrics",
+    }
+)
+_WINDOW_SOURCE_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:complete\s+)?(?:recovery\s+|metrics\s+|source\s+|metadata\s+)?window\b.{0,80}\b(?:exceeds?|over)\b.{0,80}\b(?:resource\s+bound|source|metadata|spans?|traces?|budget|limit|capacity|envelope)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bwindow[_\s]+source[_\s]+(?:limit|budget|bound)\b", re.IGNORECASE),
+    re.compile(r"\bwhole[- ]window\b.{0,60}\b(?:budget|limit|bound)\b", re.IGNORECASE),
+)
+_PAGE_ENCODED_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:decoded\s+)?page(?:\s+and\s+facets)?\b.{0,40}\b(?:exceeds?|over)\b.{0,40}\b(?:encoded|byte|size)\s*(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bencoded\s+(?:page|response)\b.{0,60}\b(?:exceeds?|budget|limit)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bpage[_\s]+encoded[_\s]+(?:limit|budget)\b", re.IGNORECASE),
+    re.compile(
+        r"\btrace\s+page\s+exceeds\s+(?:the\s+)?(?:encoded|byte|size|resource)\s+(?:budget|limit|bound)(?:\s*;|\s*$)",
+        re.IGNORECASE,
+    ),
+)
+_SINGLE_SPAN_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:single\s+)?span(?:\s+(?:payload|body|row|size))?\b.{0,60}\b(?:exceeds?|over)\b.{0,60}\b(?:payload|byte|size|resource)?\s*(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bper[- ]span\b.{0,40}\b(?:budget|limit|bound)\b.{0,30}\bexceeded\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:single_span_limit|span_payload_limit)\b", re.IGNORECASE),
+)
+_SINGLE_TRACE_LIMIT_PATTERNS = (
+    re.compile(
+        r"\b(?:single\s+|source\s+)?trace(?:\s+(?:payload|body|source|size))?\b.{0,60}\b(?:exceeds?|over)\b.{0,60}\b(?:payload|byte|size|span|resource)?\s*(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bper[- ]trace\b.{0,40}\b(?:budget|limit|bound)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:single_trace_limit|source_trace_payload_limit|trace_payload_limit)\b",
+        re.IGNORECASE,
+    ),
+)
+_BUSY_MESSAGE_PATTERN = re.compile(
+    r"\b(?:concurrency\s+limit|capacity\s+is\s+busy|too\s+many\s+concurrent)\b",
+    re.IGNORECASE,
+)
+
+
+def _positive_int(value: Any) -> int | None:
+    if type(value) is int and 0 < value < 2**63:
+        return value
+    return None
+
+
+def _parse_byte_bound(amount: str, unit: str) -> int | None:
+    factor = _BYTE_UNITS.get(unit.lower())
+    if factor is None or not amount.isdigit():
+        return None
+    value = int(amount) * factor
+    return value if 0 < value < 2**63 else None
+
+
+def _is_single_trace_detail_request(
+    path: str | None, view: str | None
+) -> bool:
+    if isinstance(view, str) and view.strip().lower() in ("outline", "preview", "count"):
+        return True
+    if not isinstance(path, str):
+        return False
+    clean_path = path.split("?", 1)[0].rstrip("/")
+    prefix = "/api/v1/ai-vision/traces/"
+    if not clean_path.startswith(prefix):
+        return False
+    suffix = clean_path[len(prefix):]
+    return bool(suffix) and "/" not in suffix and suffix not in _NON_TRACE_DETAIL_SEGMENTS
+
+
+def _read_bounded_error_json(
+    response: requests.Response, *, max_bytes: int = _ERROR_BODY_MAX_BYTES
+) -> dict[str, Any]:
+    """Read at most ``max_bytes`` of an upstream error JSON object without buffering large bodies."""
+    if max_bytes <= 0:
+        return {}
+    headers = getattr(response, "headers", None)
+    if headers and not headers.get("Content-Encoding"):
+        try:
+            declared = int(headers.get("Content-Length", "0"))
+        except (ValueError, TypeError):
+            declared = 0
+        if declared > max_bytes:
+            return {}
+    if getattr(response, "_content_consumed", False):
+        content = getattr(response, "_content", b"")
+        if not isinstance(content, (bytes, bytearray)) or not content or len(content) > max_bytes:
+            return {}
+        error_body = bytes(content)
+    else:
+        error_body = bytearray()
+        chunk_size = min(1024, max_bytes)
+        try:
+            for chunk in response.iter_content(chunk_size=chunk_size):
+                if len(error_body) + len(chunk) > max_bytes:
+                    return {}
+                error_body.extend(chunk)
+                if len(error_body) >= max_bytes:
+                    break
+        except (requests.RequestException, OSError):
+            return {}
+        if not error_body:
+            return {}
+    try:
+        parsed = json.loads(error_body)
+    except (ValueError, AttributeError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _iter_error_containers(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    containers: list[dict[str, Any]] = []
+    if not isinstance(payload, dict):
+        return containers
+    error = payload.get("error")
+    if isinstance(error, dict):
+        containers.append(error)
+        if isinstance(error.get("details"), dict):
+            containers.append(error["details"])
+    data = payload.get("data")
+    if isinstance(data, dict):
+        containers.append(data)
+    details = payload.get("details")
+    if isinstance(details, dict):
+        containers.append(details)
+    containers.append(payload)
+    return containers
+
+
+def _extract_safe_budget_details(
+    containers: list[dict[str, Any]], *, reason: str, message: str | None
+) -> dict[str, int]:
+    details: dict[str, int] = {}
+    for container in containers:
+        for key in _SAFE_BUDGET_DETAIL_KEYS:
+            if key not in details:
+                parsed = _positive_int(container.get(key))
+                if parsed is not None:
+                    details[key] = parsed
+    if not message:
+        return details
+    if reason == "page_encoded_limit" and "limit_bytes" not in details:
+        match = re.search(
+            r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB|bytes?)\s+encoded\s+(?:budget|limit)\b",
+            message,
+            re.IGNORECASE,
+        )
+        if match:
+            bound = _parse_byte_bound(match.group(1), match.group(2))
+            if bound is not None:
+                details["limit_bytes"] = bound
+    elif reason == "window_source_limit":
+        if "limit_bytes" not in details:
+            match = re.search(
+                r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB)\s+(?:source|metadata)\b",
+                message,
+                re.IGNORECASE,
+            )
+            if match:
+                bound = _parse_byte_bound(match.group(1), match.group(2))
+                if bound is not None:
+                    details["limit_bytes"] = bound
+        if "limit_traces" not in details:
+            match = re.search(r"\b(\d+)\s+traces?\b", message, re.IGNORECASE)
+            if match:
+                bound = _positive_int(int(match.group(1)))
+                if bound is not None:
+                    details["limit_traces"] = bound
+        if "limit_spans" not in details:
+            match = re.search(r"\b(\d+)\s+spans?\b", message, re.IGNORECASE)
+            if match:
+                bound = _positive_int(int(match.group(1)))
+                if bound is not None:
+                    details["limit_spans"] = bound
+        if "limit_span_bytes" not in details:
+            match = re.search(
+                r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB)\s+per\s+span\b",
+                message,
+                re.IGNORECASE,
+            )
+            if match:
+                bound = _parse_byte_bound(match.group(1), match.group(2))
+                if bound is not None:
+                    details["limit_span_bytes"] = bound
+    elif reason in ("single_trace_limit", "single_span_limit") and "limit_bytes" not in details:
+        match = re.search(r"\b(\d+)\s*(KiB|MiB|GiB|KB|MB|GB)\b", message, re.IGNORECASE)
+        if match:
+            bound = _parse_byte_bound(match.group(1), match.group(2))
+            if bound is not None:
+                details["limit_bytes"] = bound
+    return details
+
+
+def _classify_capacity_error(
+    payload: dict[str, Any],
+    *,
+    path: str | None = None,
+    view: str | None = None,
+) -> tuple[str | None, dict[str, int]]:
+    """Map a bounded upstream 413 JSON body to a closed allowlist of safe reasons."""
+    containers = _iter_error_containers(payload)
+    messages: list[str] = []
+    for container in containers:
+        for key in ("reason", "code", "errorType", "type"):
+            raw = container.get(key)
+            if isinstance(raw, str):
+                mapped = _CAPACITY_REASON_ALIASES.get(raw.strip().lower())
+                if mapped is not None:
+                    msg = next(
+                        (
+                            c[k][:1024]
+                            for c in containers
+                            for k in ("message", "error")
+                            if isinstance(c.get(k), str) and c[k].strip()
+                        ),
+                        None,
+                    )
+                    return mapped, _extract_safe_budget_details(
+                        containers, reason=mapped, message=msg
+                    )
+        for key in ("message", "error"):
+            raw = container.get(key)
+            if isinstance(raw, str) and raw.strip():
+                messages.append(raw[:1024])
+    # Single-trace detail endpoints (including view=outline/preview) reuse
+    # SigNoz's recovery-window payload budget error when one trace exceeds its
+    # outline/preview/response budget. Attribute that to the single trace
+    # unless a more specific per-span limit is reported.
+    if _is_single_trace_detail_request(path, view):
+        pattern_groups = (
+            ("single_span_limit", _SINGLE_SPAN_LIMIT_PATTERNS),
+            ("single_trace_limit", _SINGLE_TRACE_LIMIT_PATTERNS),
+            ("single_trace_limit", _WINDOW_SOURCE_LIMIT_PATTERNS),
+            ("page_encoded_limit", _PAGE_ENCODED_LIMIT_PATTERNS),
+        )
+    else:
+        # Check window limits (including compatibility trace-page metadata
+        # windows) before page and per-trace/per-span patterns because window
+        # bound messages can include a page prefix or per-span figures.
+        pattern_groups = (
+            ("window_source_limit", _WINDOW_SOURCE_LIMIT_PATTERNS),
+            ("page_encoded_limit", _PAGE_ENCODED_LIMIT_PATTERNS),
+            ("single_span_limit", _SINGLE_SPAN_LIMIT_PATTERNS),
+            ("single_trace_limit", _SINGLE_TRACE_LIMIT_PATTERNS),
+        )
+    for message in messages:
+        for reason, patterns in pattern_groups:
+            if any(pattern.search(message) for pattern in patterns):
+                return reason, _extract_safe_budget_details(
+                    containers, reason=reason, message=message
+                )
+    return None, {}
+
+
+def _classify_busy_error(payload: dict[str, Any]) -> str | None:
+    containers = _iter_error_containers(payload)
+    for container in containers:
+        for key in ("reason", "code", "errorType", "type"):
+            raw = container.get(key)
+            if isinstance(raw, str):
+                mapped = _BUSY_REASON_ALIASES.get(raw.strip().lower())
+                if mapped is not None:
+                    return mapped
+    for container in containers:
+        for key in ("message", "error"):
+            raw = container.get(key)
+            if isinstance(raw, str) and _BUSY_MESSAGE_PATTERN.search(raw[:1024]):
+                return "query_capacity_busy"
+    return None
+
+
 class _SigNozClient:
     def __init__(self, config: dict[str, Any]) -> None:
         endpoint = config.get("endpoint") or config.get("signoz_endpoint")
@@ -450,29 +814,41 @@ class _SigNozClient:
         return headers
 
     @staticmethod
-    def _decode(response: requests.Response, *, bounded_content=False) -> dict[str, Any]:
+    def _decode(
+        response: requests.Response,
+        *,
+        bounded_content=False,
+        path: str | None = None,
+        view: str | None = None,
+    ) -> dict[str, Any]:
         limit = positive_setting("AIVISION_TRACE_RESPONSE_MAX_BYTES", 32 * 1024 * 1024)
         try:
             if response.status_code == 404:
                 raise TraceQueryServiceError("Telemetry record not found", 3019)
             if response.status_code == 413:
-                raise TraceQueryServiceError("Trace query exceeds capacity; narrow the time range/page size or retry shortly", 3036)
+                error_payload = _read_bounded_error_json(response)
+                reason, details = _classify_capacity_error(
+                    error_payload, path=path, view=view
+                )
+                raise TraceQueryServiceError(
+                    _CAPACITY_ERROR_MESSAGES.get(reason, _DEFAULT_CAPACITY_ERROR_MESSAGE),
+                    3036,
+                    reason=reason,
+                    details=details or None,
+                )
             busy = upstream_rate_limit_error(response)
             if busy is not None:
+                error_payload = _read_bounded_error_json(response)
+                busy_reason = _classify_busy_error(error_payload)
+                if busy_reason is not None:
+                    busy.reason = busy_reason
                 raise busy
             if response.status_code == 400:
                 # Older SigNoz uses invalid_input/400 for bounded recovery.
                 # Inspect only a small error body; never turn arbitrary 400s
                 # (or authorization/transport errors) into capacity failures.
-                error_body = bytearray()
-                for chunk in response.iter_content(chunk_size=1024):
-                    error_body.extend(chunk)
-                    if len(error_body) > 8192:
-                        break
-                try:
-                    error = json.loads(error_body).get("error", {}) if len(error_body) <= 8192 else {}
-                except (ValueError, AttributeError, RecursionError):
-                    error = {}
+                error_payload = _read_bounded_error_json(response)
+                error = error_payload.get("error", {}) if isinstance(error_payload, dict) else {}
                 # Older stores ignore bounded_content and fail in the generic
                 # row reader. Only a list's exact body read may recover this way.
                 if (bounded_content and isinstance(error, dict) and error.get("code") == "invalid_input"
@@ -483,9 +859,28 @@ class _SigNozClient:
                 if (isinstance(error, dict) and error.get("code") == "invalid_input"
                         and isinstance(error.get("message"), str)
                         and error["message"].startswith("complete recovery window exceeds ")):
+                    reason = (
+                        "single_trace_limit"
+                        if _is_single_trace_detail_request(path, view)
+                        else "window_source_limit"
+                    )
+                    details = _extract_safe_budget_details(
+                        _iter_error_containers(error_payload),
+                        reason=reason,
+                        message=error["message"][:1024],
+                    )
+                    message = (
+                        _CAPACITY_ERROR_MESSAGES["single_trace_limit"]
+                        if reason == "single_trace_limit"
+                        else (
+                            "Trace recovery exceeds the data-size budget; narrow the time range. "
+                            "Reducing page size may not reduce whole-window recovery."
+                        )
+                    )
                     raise TraceQueryServiceError(
-                        "Trace recovery exceeds the data-size budget; narrow the time range. "
-                        "Reducing page size may not reduce whole-window recovery.", 3036,
+                        message, 3036,
+                        reason=reason,
+                        details=details or None,
                     )
             response.raise_for_status()
             try:
@@ -522,7 +917,14 @@ class _SigNozClient:
             raise TraceQueryServiceError("Invalid SigNoz response", 3035)
         return payload
 
-    def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False) -> dict[str, Any]:
+    def get(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        pricing_inventory=False,
+        timeout: int | float = 30,
+    ) -> dict[str, Any]:
         admit_query()
         headers = self.headers
         if pricing_inventory:
@@ -537,10 +939,15 @@ class _SigNozClient:
                 f"{self.endpoint}{path}",
                 params=params,
                 headers=headers,
-                timeout=30,
+                timeout=timeout,
                 stream=True,
             )
-            return self._decode(response, bounded_content=(params or {}).get("bounded_content") == "1")
+            return self._decode(
+                response,
+                bounded_content=(params or {}).get("bounded_content") == "1",
+                path=path,
+                view=(params or {}).get("view"),
+            )
 
     def session_recovery(self, *, params):
         from .session_recovery import (
@@ -559,7 +966,7 @@ class _SigNozClient:
                 raise SessionRecoveryUnavailable
             media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             if response.status_code != 200 or media_type != CONTENT_TYPE:
-                result = self._decode(response)
+                result = self._decode(response, path=RECOVERY_PATH)
                 if result.get("supported") is False and isinstance(result.get("reason"), str) and result["reason"]:
                     raise SessionRecoveryUnavailable
                 invalid("unexpected response media type")
@@ -591,7 +998,7 @@ class _SigNozClient:
                 stream=True,
                 **body,
             )
-            return self._decode(response)
+            return self._decode(response, path=path)
 
 
 class SignozTraceProvider:
@@ -1070,7 +1477,17 @@ class SignozTraceProvider:
             query, client, params, verify_agent=_agent_filter, prices=_prices, view=view
         )
 
-    def _read_trace_detail(self, query, client, params, *, verify_agent=True, prices=None, view=None):
+    def _read_trace_detail(
+        self,
+        query,
+        client,
+        params,
+        *,
+        verify_agent=True,
+        prices=None,
+        view=None,
+        _trace_proof=_TRACE_PROOF_UNSET,
+    ):
         count_params = {key: value for key, value in params.items()
                         if key not in ("fields", "orderBy", "trace_id", "page", "limit", "media_view")}
         path = f"/api/v1/ai-vision/traces/{query.trace_id}"
@@ -1079,71 +1496,86 @@ class SignozTraceProvider:
         if view:
             # The data plane bounds both drawer views, including retries after a flush.
             params = {**params, "view": view}
+        cache = get_direct_outline_cache()
+        trace_proof_before: TraceRevisionProof | None = None
+        if view == "outline" and verify_agent and cache.is_enabled():
+            # Capture the server-side trace revision BEFORE reading the outline so
+            # subsequent direct span lookups can prove no mutation occurred in the
+            # interval [trace_proof_before, trace_proof_after].
+            if _trace_proof is _TRACE_PROOF_UNSET:
+                trace_proof_before = self._read_trace_revision_proof(query, client, params)
+            else:
+                trace_proof_before = _trace_proof
         # Detail and count are separate storage snapshots. A flush between them
         # may add spans; reconcile only a growing, unchanged subset, at most
         # three times. Never retry transport errors, identity/content changes,
         # duplicate IDs, malformed counts or a shrinking trace.
-        for attempt in range(3):
-            result = client.get(path, params=params)
-            spans = result.get("spans") if view else result.get("spans", [])
-            # Pre-outline SigNoz ignores view and returns complete raw rows.
-            # Reuse that bounded response and verify its count via the legacy list.
-            legacy_full = (
-                view == "outline" and "view" not in result and isinstance(spans, list)
-                and bool(spans) and all(isinstance(span, dict) and "payload" in span for span in spans)
-            )
-            if view and (
-                (result.get("view") != view and not legacy_full) or result.get("traceId") != query.trace_id
-                or not isinstance(spans, list)
-                or any(not isinstance(span, dict) or span.get("trace_id") != query.trace_id for span in spans)
-            ):
-                raise TraceQueryServiceError(f"Invalid trace {view}", 3035, reason="invalid_snapshot")
-            self._verify_scope(query, spans, verify_agent=verify_agent)
-            span_ids = [span.get("span_id") for span in spans]
-            if any(not isinstance(sid, str) or not sid for sid in span_ids) or len(set(span_ids)) != len(spans):
-                raise TraceQueryServiceError("Invalid trace span identities; retry", 3035, reason="invalid_snapshot")
-            current = {span.get("span_id"): span for span in spans}
-            if any(current.get(sid) != span for sid, span in previous.items()):
-                raise TraceQueryServiceError(
-                    "Trace changed during detail read; retry", 3035, reason="snapshot_changed"
+        try:
+            for attempt in range(3):
+                result = client.get(path, params=params)
+                spans = result.get("spans") if view else result.get("spans", [])
+                # Pre-outline SigNoz ignores view and returns complete raw rows.
+                # Reuse that bounded response and verify its count via the legacy list.
+                legacy_full = (
+                    view == "outline" and "view" not in result and isinstance(spans, list)
+                    and bool(spans) and all(isinstance(span, dict) and "payload" in span for span in spans)
                 )
-            if not spans and not view:
-                return result
-            if view and not legacy_full:
-                count_result = client.get(path, params={**count_params, "view": "count"})
-                if count_result.get("view") != "count" or count_result.get("traceId") != query.trace_id:
-                    raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
-                count = count_result.get("spanCount")
-            else:
-                listing = client.get("/api/v1/ai-vision/traces", params={
-                    **count_params, "trace_id": query.trace_id, "page": 1, "limit": 1,
-                })
-                rows = listing.get("data")
-                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                    raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
-                # Legacy storage can return other trace IDs despite the list filter.
-                matching = [row for row in rows if row.get("trace_id") == query.trace_id]
-                if len(matching) != 1:
-                    raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
-                count = matching[0].get("span_count")
-            if type(count) is not int or count < minimum_count:
+                if view and (
+                    (result.get("view") != view and not legacy_full) or result.get("traceId") != query.trace_id
+                    or not isinstance(spans, list)
+                    or any(not isinstance(span, dict) or span.get("trace_id") != query.trace_id for span in spans)
+                ):
+                    raise TraceQueryServiceError(f"Invalid trace {view}", 3035, reason="invalid_snapshot")
+                self._verify_scope(query, spans, verify_agent=verify_agent)
+                span_ids = [span.get("span_id") for span in spans]
+                if any(not isinstance(sid, str) or not sid for sid in span_ids) or len(set(span_ids)) != len(spans):
+                    raise TraceQueryServiceError("Invalid trace span identities; retry", 3035, reason="invalid_snapshot")
+                current = {span.get("span_id"): span for span in spans}
+                if any(current.get(sid) != span for sid, span in previous.items()):
+                    raise TraceQueryServiceError(
+                        "Trace changed during detail read; retry", 3035, reason="snapshot_changed"
+                    )
+                if not spans and not view:
+                    return result
+                if view and not legacy_full:
+                    count_result = client.get(path, params={**count_params, "view": "count"})
+                    if count_result.get("view") != "count" or count_result.get("traceId") != query.trace_id:
+                        raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
+                    count = count_result.get("spanCount")
+                else:
+                    listing = client.get("/api/v1/ai-vision/traces", params={
+                        **count_params, "trace_id": query.trace_id, "page": 1, "limit": 1,
+                    })
+                    rows = listing.get("data")
+                    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                        raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
+                    # Legacy storage can return other trace IDs despite the list filter.
+                    matching = [row for row in rows if row.get("trace_id") == query.trace_id]
+                    if len(matching) != 1:
+                        raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
+                    count = matching[0].get("span_count")
+                if type(count) is not int or count < minimum_count:
+                    raise TraceQueryServiceError(
+                        "Invalid or shrinking trace count during detail read", 3035, reason="invalid_snapshot"
+                    )
+                if count == len(spans):
+                    if view and not spans:
+                        raise TraceQueryServiceError(f"Empty trace {view}; retry", 3035, reason="invalid_snapshot")
+                    break
+                if count > len(spans) and attempt < 2:
+                    logger.info("Native trace detail snapshot advanced: spans=%d count=%d read=%d",
+                                len(spans), count, attempt + 1)
+                    minimum_count = count
+                    previous = current
+                    continue
                 raise TraceQueryServiceError(
-                    "Invalid or shrinking trace count during detail read", 3035, reason="invalid_snapshot"
+                    "Incomplete trace spans or storage row limit; narrow the time range", 3035,
+                    reason="span_count_mismatch",
                 )
-            if count == len(spans):
-                if view and not spans:
-                    raise TraceQueryServiceError(f"Empty trace {view}; retry", 3035, reason="invalid_snapshot")
-                break
-            if count > len(spans) and attempt < 2:
-                logger.info("Native trace detail snapshot advanced: spans=%d count=%d read=%d",
-                            len(spans), count, attempt + 1)
-                minimum_count = count
-                previous = current
-                continue
-            raise TraceQueryServiceError(
-                "Incomplete trace spans or storage row limit; narrow the time range", 3035,
-                reason="span_count_mismatch",
-            )
+        except TraceQueryServiceError:
+            if view == "outline" and verify_agent:
+                get_direct_outline_cache().invalidate_trace(direct_outline_trace_scope(query, client))
+            raise
         if result.get("spans"):
             result["meta"] = {"complete": True, "expectedSpanCount": len(spans),
                               "from": count_params.get("from"), "to": count_params.get("to"),
@@ -1168,7 +1600,7 @@ class SignozTraceProvider:
             # A complete outline proves span membership, but omits output and
             # error.type. Its status text alone cannot establish cancellation.
             result["semantics"]["outputState"] = "unknown" if is_outline else trace_output_state(canonical["output"], root)
-            result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
+            result["semantics"]["userId"] = user_id_text(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
             from apps.core.trace_query.semantics.usage import observation_cost_coverages
@@ -1187,7 +1619,26 @@ class SignozTraceProvider:
                     span.get("attributes"), dict
                 ):
                     span["attributes"]["langfuse.trace.tags"] = root["attributes"].get("langfuse.trace.tags", [])
-            return ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
+            projected = ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
+            if view == "outline" and verify_agent:
+                cache_key = direct_outline_cache_key(
+                    query, client, params, prices, verify_agent=verify_agent
+                )
+                snapshot = build_cached_outline_snapshot(
+                    projected,
+                    snapshot_identity_fn=_span_snapshot_identity,
+                    source_revision_fn=_span_source_revision,
+                    trace_scope=direct_outline_trace_scope(query, client),
+                    trace_proof=trace_proof_before,
+                    exact_span_count=not has_extra_outline_filters(
+                        params, query.agent_uuid
+                    ),
+                )
+                if snapshot is not None:
+                    cache.put(cache_key, snapshot)
+                else:
+                    cache.invalidate(cache_key)
+            return projected
         return result
 
     _span_resource = staticmethod(span_resource)
@@ -1756,6 +2207,94 @@ class SignozTraceProvider:
         detail = self.get_trace_detail(TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id))
         return {"spans": [span for span in detail["spans"] if span.get("span_id") in span_ids]}
 
+    clear_outline_cache = staticmethod(clear_direct_outline_cache)
+
+    @staticmethod
+    def _read_trace_revision_proof(
+        query: BaseTraceQuery,
+        client: _SigNozClient,
+        params: dict[str, Any],
+    ) -> TraceRevisionProof | None:
+        """Fetch and verify the scoped trace's server-side revision proof.
+
+        Uses ``GET /api/v1/ai-vision/traces/read-model/list-metadata`` which reads
+        the trace's monotonic ``source_revision`` and ``maintenance_generation``
+        without loading span bodies. Returns ``None`` (fail closed) whenever the
+        optional proof is unavailable, timed out, malformed, or fails validation.
+        Auth/permission, rate-limit, and capacity errors still propagate.
+        """
+        request = trace_list_metadata_request(query, params)
+        if request is None:
+            return None
+        try:
+            proof = client.get(
+                "/api/v1/ai-vision/traces/read-model/list-metadata",
+                params=request,
+                timeout=TRACE_REVISION_PROOF_TIMEOUT_SECONDS,
+            )
+        except TraceQueryServiceError as exc:
+            if exc.code == 3019:
+                return None
+            if exc.code == 3035:
+                logger.warning(
+                    "Optional trace revision proof could not be decoded (code=%s); falling back to fresh outline",
+                    exc.code,
+                )
+                return None
+            raise
+        except requests.HTTPError as exc:
+            status = getattr(exc.response, "status_code", None)
+            if status in (400, 404, 405, 408):
+                return None
+            if type(status) is int and 500 <= status < 600:
+                logger.warning(
+                    "Optional trace revision proof failed with HTTP %s; falling back to fresh outline",
+                    status,
+                )
+                return None
+            raise
+        except requests.RequestException as exc:
+            logger.warning(
+                "Optional trace revision proof request failed (%s); falling back to fresh outline",
+                type(exc).__name__,
+            )
+            return None
+        return validate_trace_list_metadata_proof(
+            proof,
+            space_id=request["space_id"],
+            trace_id=request["trace_id"],
+            from_ms=request["from"],
+            to_ms=request["to"],
+            user=params.get("user"),
+            agent_product=params.get("agent_product"),
+            agent_uuid=query.agent_uuid,
+        )
+
+    @staticmethod
+    def _matches_cached_outline(snapshot, spans, model_spans) -> bool:
+        for span in model_spans:
+            if span["span_id"] not in snapshot.observation_ids:
+                return False
+        for span in spans:
+            if span.get("start_time_unix_nano") is None:
+                continue
+            sid = span["span_id"]
+            cached_span = snapshot.spans.get(sid)
+            if cached_span is None:
+                return False
+            revision = _span_source_revision(span)
+            if not revision or revision != cached_span.source_revision:
+                return False
+            expected_identity = cached_span.snapshot_identity
+            reconciled = _reconciled_pilot_tool_status(
+                {"status": {"code": cached_span.status_code}}, span
+            )
+            if reconciled is not None:
+                expected_identity = expected_identity[:8] + (reconciled, expected_identity[9])
+            if expected_identity != _span_snapshot_identity(span):
+                return False
+        return True
+
     def _add_direct_span_usage(self, query, client, params, spans):
         from apps.core.trace_query.semantics.observations import project_observation
         from apps.core.trace_query.semantics.usage import observation_cost_coverages
@@ -1772,10 +2311,58 @@ class SignozTraceProvider:
             return
 
         # A single span cannot prove it owns a measurement. Read bounded
-        # ancestry and validate its completeness before attaching pricing.
+        # ancestry and validate its completeness before attaching pricing,
+        # reusing a verified cached outline only when scope, pricing, span
+        # identity, per-span revision, and the full scoped trace's server-side
+        # (maintenance_generation, source_revision, span_count) all match.
         prices = get_space_model_prices(query.space)
+        cache = get_direct_outline_cache()
+        cache_key = direct_outline_cache_key(
+            query, client, params, prices, verify_agent=True
+        )
+        cached_outline = cache.get(cache_key)
+        trace_proof_for_refresh: Any = _TRACE_PROOF_UNSET
+        if cached_outline is not None:
+            if self._matches_cached_outline(cached_outline, spans, model_spans):
+                current_proof = self._read_trace_revision_proof(query, client, params)
+                trace_proof_for_refresh = current_proof
+                if (
+                    current_proof is not None
+                    and (
+                        current_proof.maintenance_generation,
+                        current_proof.source_revision,
+                    )
+                    == cached_outline.trace_revision
+                    and current_proof.span_count == cached_outline.trace_span_count
+                ):
+                    direct_calls = {
+                        span["span_id"]: project_observation(
+                            span, project_id=project_id, prices=prices
+                        )
+                        for span in spans
+                        if span.get("start_time_unix_nano") is not None
+                    }
+                    context = [
+                        direct_calls.get(item["id"], item)
+                        for item in cached_outline.observations
+                    ]
+                    coverages = observation_cost_coverages(context)
+                    for span in model_spans:
+                        sid = span["span_id"]
+                        span["usage"] = direct_calls[sid]["usage"]
+                        span["costCoverage"] = coverages[sid]
+                    return
+            cache.invalidate(cache_key)
+
         trace_query = TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id)
-        outline = self._read_trace_detail(trace_query, client, params, prices=prices, view="outline")
+        outline = self._read_trace_detail(
+            trace_query,
+            client,
+            params,
+            prices=prices,
+            view="outline",
+            _trace_proof=trace_proof_for_refresh,
+        )
         outline_spans = {span["span_id"]: span for span in outline["spans"]}
         direct_calls = {}
         matching_revisions = set()

@@ -90,6 +90,20 @@ class PreparedListTests(SimpleTestCase):
         self.assertEqual(bodies[0]['query_spec']['scene'], 'child')
         self.assertEqual(bodies[0]['query_spec']['filters'], [])
 
+    def test_boolean_user_id_filters_share_preparations_with_lowercase_text(self):
+        for op, value, expected in (('=', False, 'false'), ('IN', [True, 'False'], ['true', 'False'])):
+            with self.subTest(op=op, value=value):
+                filters = [{'field': 'userId', 'op': op, 'value': value}]
+                params = {**self.query.query_params, 'filters': deepcopy(filters)}
+                with self.assertRaises(TraceQueryServiceError) as pending:
+                    self.provider.query_traces(TraceListQuery(self.space, None, params))
+                self.assertEqual(pending.exception.code, 3039)
+                wire = json.loads(self.client.get.call_args.kwargs['params']['filters'])
+                spec = self.client.post.call_args.kwargs['payload']['query_spec']
+                self.assertEqual(spec['filters'][0]['value'], expected)
+                self.assertEqual(wire, spec['filters'])
+                self.assertEqual(params['filters'], filters)
+
     def test_escaped_query_capacity_is_checked_before_registration(self):
         query = TraceListQuery(self.space, None, {**self.query.query_params, 'searchType': 'input',
             'keyword': '<&>' * 4000})
@@ -447,6 +461,33 @@ class PreparedWorkerTests(SimpleTestCase):
         function = getattr(list_preparation, 'build_prepared_row', None)
         self.assertIsNotNone(function, 'background canonical preparation is missing')
         return function(self.snapshot, self.job, prices=[])
+
+    def test_prepared_username_filter_matches_boolean_id_as_shown_in_trace_detail(self):
+        self.job.update(compact_nonmatch=True, query_spec={'username': 'false'})
+        self.detail['spans'][0]['attributes']['user.id'] = False
+        item = self.build()
+        self.assertTrue(item['matches'])
+        self.assertEqual(item['row']['userId'], 'false')
+        self.assertEqual(item['facets']['username'], ['false'])
+
+    def test_prepared_boolean_user_id_filter_keeps_only_matching_rows(self):
+        ids = (False, 'false', 'False', True, 'true', 'True')
+        self.job['compact_nonmatch'] = True
+        for op, value, expected in (
+            ('=', False, [0, 1]), ('=', 'False', [2]), ('=', True, [3, 4]), ('=', 'True', [5]),
+            ('in', [False], [0, 1]), ('in', ['False'], [2]),
+            ('in', [False, True], [0, 1, 3, 4]), ('in', [False, 'True'], [0, 1, 5]),
+        ):
+            with self.subTest(op=op, value=value):
+                self.job['query_spec'] = {'filters': [{'field': 'userId', 'op': op, 'value': value}]}
+                matches = []
+                for i, user_id in enumerate(ids):
+                    self.detail['spans'][0]['attributes']['user.id'] = user_id
+                    item = self.build()
+                    self.assertEqual('row' in item, item['matches'])
+                    if item['matches']:
+                        matches.append(i)
+                self.assertEqual(matches, expected)
 
     def test_compact_file_miss_avoids_summary_but_honors_recorded_attribute_precedence(self):
         self.job.update(compact_nonmatch=True, allow_sensitive_media=True, query_spec={'content_types': 'pdf'})

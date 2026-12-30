@@ -264,6 +264,10 @@ test("verified usage cites only reporting calls and labels a partial source list
       t
     )
     assert.ok(answer)
+    assert.equal(
+      answer.displayResult,
+      reported ? "verified_answer" : "verified_unavailable"
+    )
     assert.deepEqual(answer.refs, refs)
     assert.deepEqual(
       answer.text.match(/\[\d+\]/g) ?? [],
@@ -289,10 +293,11 @@ test("a bounded token sample answers a submitted citation by ref, never by posit
   const present = (value: unknown, q = question) =>
     usageAnswer(value, q, sample, args.stats, args.t)
   assert.equal(sample.length, 100)
-  assert.deepEqual(
-    present({ scope: "call", ref: 101, tokens: 15 })?.refs,
-    [101]
-  )
+  assert.deepEqual(present({ scope: "call", ref: 101, tokens: 15 }), {
+    text: "traceAssistant.tokenSummary.call",
+    refs: [101],
+    displayResult: "verified_answer",
+  })
   assert.equal(present({ scope: "call", ref: 101, tokens: 807 }), undefined)
   assert.equal(present({ scope: "call", ref: 1, tokens: 0 }), undefined)
   const bounded = { scope: "sample", sampled_rows: 100, total_rows: 101 }
@@ -300,7 +305,198 @@ test("a bounded token sample answers a submitted citation by ref, never by posit
   assert.deepEqual(present(bounded, args.question), {
     text: "traceAssistant.tokenSummary.sample",
     refs: [],
+    displayResult: "verified_unavailable",
   })
+  assert.equal(
+    present(
+      { scope: "unavailable", ref: 200 },
+      "How many tokens did [200] use?"
+    )?.displayResult,
+    "verified_unavailable"
+  )
+})
+
+test("usageAnswer classifies 15-token, zero-token, withheld overlap and unavailable summaries", async () => {
+  const zeroRows = [
+    { ...empty, id: "zero", callType: "model" as const, tokens: 0 },
+  ]
+  const zeroStats = await run(zeroRows)
+  const qTotal = "How many tokens were recorded?"
+  const zeroSummary = usageAnswer(
+    {
+      scope: "loaded",
+      total_rows: 1,
+      measured_rows: 1,
+      model_calls: 1,
+      reported_model_calls: 1,
+      missing_model_calls: 0,
+      unknown_call_types: 0,
+      reported_model_tokens: 0,
+      subtotal_status: "available",
+    },
+    qTotal,
+    modelRows(zeroRows, zeroStats, qTotal, [], "spans"),
+    zeroStats,
+    (key) => key
+  )
+  assert.equal(zeroSummary?.displayResult, "verified_answer")
+
+  const callZero = usageAnswer(
+    { scope: "call", ref: 1, tokens: 0 },
+    "How many tokens did [1] use?",
+    modelRows(zeroRows, zeroStats, "How many tokens did [1] use?", [], "spans"),
+    zeroStats,
+    (key) => key
+  )
+  assert.equal(callZero?.displayResult, "verified_answer")
+
+  const overlapRows = [
+    { ...empty, id: "p", callType: "model" as const, tokens: 15 },
+    {
+      ...empty,
+      id: "c",
+      parentId: "p",
+      callType: "model" as const,
+      tokens: 10,
+    },
+  ]
+  const overlapStats = await run(overlapRows)
+  for (const status of ["overlap", "missing_parent"] as const) {
+    const withheld = usageAnswer(
+      {
+        scope: "loaded",
+        total_rows: 2,
+        measured_rows: 2,
+        model_calls: 2,
+        reported_model_calls: 2,
+        missing_model_calls: 0,
+        unknown_call_types: 0,
+        reported_model_tokens: null,
+        subtotal_status: status,
+      },
+      qTotal,
+      modelRows(overlapRows, overlapStats, qTotal, [], "spans"),
+      overlapStats,
+      (key) => key
+    )
+    assert.equal(withheld?.displayResult, "verified_withheld")
+  }
+
+  const nullRows = [
+    { ...empty, id: "none", callType: "model" as const, tokens: null },
+  ]
+  const nullStats = await run(nullRows)
+  const noReport = usageAnswer(
+    { scope: "call", ref: 1, tokens: null },
+    "How many tokens did [1] use?",
+    modelRows(nullRows, nullStats, "How many tokens did [1] use?", [], "spans"),
+    nullStats,
+    (key) => key
+  )
+  assert.equal(noReport?.displayResult, "verified_unavailable")
+  assert.equal(noReport?.valueParts, undefined)
+})
+
+test("usageAnswer structurally splits localized numeric values without parsing text across locales", async () => {
+  for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
+    const translation = JSON.parse(
+      readFileSync(
+        new URL(`../src/i18n/locales/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+    const t = await createInstance().init({
+      lng: locale,
+      resources: { [locale]: { translation } },
+    })
+    for (const tokens of [123456, 1, 0]) {
+      const rows = [
+        { ...empty, id: `m-${tokens}`, callType: "model" as const, tokens },
+      ]
+      const stats = await run(rows)
+      const qTotal = "How many tokens were recorded?"
+      const expectedValue = t("traceLabels.tokenCountValue", { count: tokens })
+
+      const loaded = usageAnswer(
+        {
+          scope: "loaded",
+          total_rows: 1,
+          measured_rows: 1,
+          model_calls: 1,
+          reported_model_calls: 1,
+          missing_model_calls: 0,
+          unknown_call_types: 0,
+          reported_model_tokens: tokens,
+          subtotal_status: "available",
+        },
+        qTotal,
+        modelRows(rows, stats, qTotal, [], "spans"),
+        stats,
+        t
+      )
+      assert.ok(loaded?.valueParts, `${locale} subtotal ${tokens}`)
+      assert.equal(loaded.valueParts.value, expectedValue)
+      assert.equal(
+        loaded.valueParts.before +
+          loaded.valueParts.value +
+          loaded.valueParts.after,
+        loaded.text.split("\n")[0]
+      )
+      assert.ok(!loaded.valueParts.before.includes(String(tokens)))
+
+      const qCall = "How many tokens did [1] use?"
+      const call = usageAnswer(
+        { scope: "call", ref: 1, tokens },
+        qCall,
+        modelRows(rows, stats, qCall, [], "spans"),
+        stats,
+        t
+      )
+      assert.ok(call?.valueParts, `${locale} call ${tokens}`)
+      assert.equal(call.valueParts.value, expectedValue)
+      assert.equal(
+        call.valueParts.before + call.valueParts.value + call.valueParts.after,
+        call.text
+      )
+    }
+
+    const overlapRows = [
+      { ...empty, id: "p", callType: "model" as const, tokens: 15 },
+      {
+        ...empty,
+        id: "c",
+        parentId: "p",
+        callType: "model" as const,
+        tokens: 10,
+      },
+    ]
+    const overlapStats = await run(overlapRows)
+    const withheld = usageAnswer(
+      {
+        scope: "loaded",
+        total_rows: 2,
+        measured_rows: 2,
+        model_calls: 2,
+        reported_model_calls: 2,
+        missing_model_calls: 0,
+        unknown_call_types: 0,
+        reported_model_tokens: null,
+        subtotal_status: "overlap",
+      },
+      "How many tokens were recorded?",
+      modelRows(
+        overlapRows,
+        overlapStats,
+        "How many tokens were recorded?",
+        [],
+        "spans"
+      ),
+      overlapStats,
+      t
+    )
+    assert.equal(withheld?.displayResult, "verified_withheld")
+    assert.equal(withheld?.valueParts, undefined)
+  }
 })
 
 test("Ask preserves canonical native totals with and without cache buckets", async () => {

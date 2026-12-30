@@ -22,6 +22,7 @@ export interface UseSectionQueryReturn {
   data: SectionQueryResult | null
   loading: boolean
   error: string | null
+  errorObject?: unknown
   errorKind?: "crypto-unavailable" | "cipher-load"
   updatedAt?: number
   dataTimeRange?: QueryTimeRange
@@ -75,6 +76,7 @@ export function useSectionQuery(input: {
   const [errorState, setError] = useState<{
     identityKey: string
     message: string
+    cause: unknown
     kind?: UseSectionQueryReturn["errorKind"]
   } | null>(null)
   const seqRef = useRef(0)
@@ -145,7 +147,7 @@ export function useSectionQuery(input: {
           : err instanceof AgentQueryCryptoUnavailableError
             ? "crypto-unavailable"
             : undefined
-      setError({ identityKey, message, kind })
+      setError({ identityKey, message, cause: err, kind })
       setLoading(false)
     } finally {
       if (abortControllerRef.current === controller) {
@@ -203,6 +205,7 @@ export function useSectionQuery(input: {
     updatedAt: currentData?.computedAt,
     dataTimeRange: currentData ? dataState?.timeRange : undefined,
     error,
+    errorObject: currentError?.cause,
     errorKind: currentError?.kind,
     refetch: fetchData,
   }

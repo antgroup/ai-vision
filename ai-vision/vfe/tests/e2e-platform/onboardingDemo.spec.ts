@@ -1,9 +1,25 @@
 import { expect, test } from "@playwright/test"
+import { uiText } from "../e2e/traceLabs.fixtures"
 
 test.skip(
   !process.env.AIVISION_DEMO_SPACE_ID,
   "Requires a dedicated empty Space"
 )
+
+const demoLocale = (process.env.AIVISION_DEMO_LOCALE || "zh-CN") as
+  | "zh-CN"
+  | "en-US"
+  | "ja-JP"
+const demoAgentNames = {
+  "zh-CN": "示例 Agent",
+  "en-US": "Example Agent",
+  "ja-JP": "サンプル Agent",
+} as const
+const demoToolFailureText = {
+  "zh-CN": "工具失败 1 次",
+  "en-US": "1 failed",
+  "ja-JP": "失敗 1 件",
+} as const
 
 test("empty space can collect, observe and diagnose demo traces without a model connection", async ({
   page,
@@ -29,7 +45,15 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     if (path.includes("/labs/mcp/configs/") && path.endsWith("/tools"))
       toolSyncRequests.push(path)
   })
-  page.on("pageerror", (error) => pageErrors.push(error.message))
+  page.on("pageerror", (error) => {
+    if (
+      /Failed to read the 'serviceWorker' property from 'Navigator'/.test(
+        error.message
+      )
+    )
+      return
+    pageErrors.push(error.message)
+  })
 
   const list = async (path: string) => {
     const response = await page.request.get(path)
@@ -62,22 +86,32 @@ test("empty space can collect, observe and diagnose demo traces without a model 
 
   expect((await list(agentPath)).agents).toEqual([])
   expect((await list(modelsPath)).items).toEqual([])
-  await page.addInitScript(() => {
-    localStorage.setItem("language", "zh-CN")
-    localStorage.setItem("vite-ui-theme", "light")
-  })
+  await page.addInitScript((language) => {
+    try {
+      localStorage.setItem("language", language)
+      localStorage.setItem("vite-ui-theme", "light")
+    } catch {
+      /* Sandbox frames have no storage. */
+    }
+  }, demoLocale)
+  const label = (key: string) => uiText(demoLocale, key)
   await page.goto(`/dashboard?spaceId=${scope}&range=7d`)
   const demoButton = page.getByRole("button", {
-    name: "用示例体验",
+    name: label("productGuide.demo.entry"),
     exact: true,
   })
   await demoButton.click()
   const consent = page
-    .getByRole("dialog", { name: "用示例体验" })
-    .or(page.getByRole("alertdialog", { name: "用示例体验" }))
+    .getByRole("dialog", { name: label("productGuide.demo.entry") })
+    .or(
+      page.getByRole("alertdialog", { name: label("productGuide.demo.entry") })
+    )
   await expect(consent).toBeVisible()
+  await expect(consent.getByRole("radio")).toHaveCount(9)
   await capture("01-consent")
-  await consent.getByRole("button", { name: "取消", exact: true }).click()
+  await consent
+    .getByRole("button", { name: label("common.cancel"), exact: true })
+    .click()
   await expect(consent).toHaveCount(0)
   expect(demoWrites).toEqual([])
   expect((await list(agentPath)).agents).toEqual([])
@@ -88,18 +122,26 @@ test("empty space can collect, observe and diagnose demo traces without a model 
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === demoPath
   )
-  await consent.getByRole("button", { name: "创建并导入", exact: true }).click()
+  await consent
+    .getByRole("button", {
+      name: label("productGuide.demo.confirm"),
+      exact: true,
+    })
+    .click()
   const response = await created
   expect(response.ok()).toBeTruthy()
   const { code, data: demo } = await response.json()
   expect(code).toBe(0)
-  expect(demoWrites).toEqual([{ consent: true, language: "zh-CN" }])
+  expect(demoWrites).toEqual([{ consent: true, language: demoLocale }])
   expect(demo.trace_id).toMatch(/^[a-f0-9]{32}$/)
   expect(demo.span_count).toBe(21)
   expect(demo.comparison_trace_id).toMatch(/^[a-f0-9]{32}$/)
   expect(demo.comparison_trace_id).not.toBe(demo.trace_id)
   expect(demo.comparison_span_count).toBe(15)
   expect(demo.diagnoser_uuid).toBeTruthy()
+  expect(demo.scenarios.subagent.trace_id).toMatch(/^[a-f0-9]{32}$/)
+  expect(demo.scenarios.unknown_usage.trace_id).toMatch(/^[a-f0-9]{32}$/)
+  expect(demo.cost_comparison.scene).toMatch(/^demo-[a-f0-9]{12}$/)
   await expect(consent).toHaveCount(0)
 
   const metrics = page.locator('[data-product-guide="metrics"]')
@@ -144,11 +186,17 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   const agents = (await list(agentPath)).agents
   expect(agents).toHaveLength(1)
   expect(agents[0].uuid).toBe(demo.agent_uuid)
-  expect(agents[0].name).toBe("示例 Agent")
+  expect(agents[0].name).toBe(demoAgentNames[demoLocale])
 
   const card = page.locator(".product-guide-card")
-  const next = card.getByRole("button", { name: "继续", exact: true })
-  const traces = card.getByRole("button", { name: "查看轨迹", exact: true })
+  const next = card.getByRole("button", {
+    name: label("productGuide.actions.next"),
+    exact: true,
+  })
+  const traces = card.getByRole("button", {
+    name: label("productGuide.actions.viewTraces"),
+    exact: true,
+  })
   const demoRow = page.locator(
     `[data-product-guide="trace-row"][data-guide-trace="${demo.trace_id}"]`
   )
@@ -162,26 +210,33 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     await demoRow.click()
   }
   await next.click()
-  await expect(card).toContainText("先看调用量")
+  await expect(card).toContainText(label("productGuide.steps.overview"))
   await expect(
     metrics.getByText(String(dashboard.traceCount), { exact: true })
   ).toBeVisible()
   await capture("02-dashboard")
   const cost = page.locator('[data-dashboard-cost] [data-demo-cost="true"]')
   const costTrigger = cost.locator("[data-cost-details-trigger]")
-  await expect(costTrigger).toContainText(/示例费用.*USD.*[1-9]/)
+  const simulatedTriggerPrefix = label(
+    "modelPricing.cost.amountTrigger.simulated"
+  )
+    .split("{{")[0]
+    .trim()
+  await expect(costTrigger).toContainText(
+    new RegExp(`${simulatedTriggerPrefix}.*USD.*[1-9]`)
+  )
   await costTrigger.click()
   await expect(
-    page.getByText("金额来自示例数据，不会产生账单。", { exact: true })
+    page.getByText(label("modelPricing.cost.demoNote"), { exact: true })
   ).toBeVisible()
   await capture("02b-dashboard-cost")
   await costTrigger.click()
   const trend = page.locator('[data-product-guide="dashboard-trend"]')
   await expect(trend).toHaveAttribute("data-guide-state", "ready")
   await next.click()
-  await expect(card).toContainText("查看输入、输出 Token")
+  await expect(card).toContainText(label("productGuide.steps.usage"))
   await next.click()
-  await expect(card).toContainText("沿时间查看用量")
+  await expect(card).toContainText(label("productGuide.steps.trend"))
   await capture("02a-dashboard-trend")
   await openDemoTrace()
   const detail = page.getByTestId("native-trace-detail")
@@ -190,13 +245,13 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   const mcpService = mcpSummary
     .getByRole("row")
     .filter({ hasText: "storage_policy" })
-  await expect(card).toContainText("MCP 增强视图")
+  await expect(card).toContainText(label("productGuide.steps.enhanced"))
   await expect(mcpService).toBeVisible()
   await capture("03-mcp-summary")
   await mcpService.click()
   const mcpCalls = mcpSummary.locator("[data-mcp-call]")
   await expect(mcpCalls).toHaveCount(2)
-  const firstCall = mcpCalls.first().getByRole("button", { name: /查看第/ })
+  const firstCall = mcpCalls.first().getByRole("button").first()
   const callSpanId = await firstCall.getAttribute("title")
   await firstCall.click()
   await expect(detail).toHaveAttribute("data-guide-selected", callSpanId!)
@@ -206,35 +261,63 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await expect(mcpSpan).toContainText("504 Gateway Timeout")
   const inspectedSpanId = await detail.getAttribute("data-guide-selected")
   await expect(
-    card.getByRole("button", { name: "体验配置导入", exact: true })
+    card.getByRole("button", {
+      name: label("productGuide.actions.importConfig"),
+      exact: true,
+    })
   ).toBeVisible()
   await capture("04-mcp-call")
-  await card.getByRole("button", { name: "体验配置导入", exact: true }).click()
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.importConfig"),
+      exact: true,
+    })
+    .click()
   await detail.locator('[data-product-guide="mcp-config-open"]').click()
   const config = page.locator('[data-product-guide="mcp-config"]')
   await expect(config).toHaveAttribute("data-guide-state", "empty")
-  await config.getByRole("button", { name: "导入配置", exact: true }).click()
+  await config
+    .getByRole("button", {
+      name: label("labs.mcp.import.open"),
+      exact: true,
+    })
+    .click()
   const importer = page.locator('[data-product-guide="mcp-import"]')
   await expect(importer).toHaveAttribute("data-guide-mode", "search")
   await importer
-    .getByRole("textbox", { name: "搜索 MCP 服务", exact: true })
+    .getByRole("textbox", {
+      name: label("labs.mcp.import.registry.searchPlaceholder"),
+      exact: true,
+    })
     .fill("defuddle")
-  await importer.getByRole("button", { name: "搜索", exact: true }).click()
+  await importer
+    .getByRole("button", {
+      name: label("labs.mcp.import.registry.search"),
+      exact: true,
+    })
+    .click()
   const registry = importer.getByRole("region", {
     name: "Official MCP Registry",
     exact: true,
   })
   await expect(registry).toContainText("Defuddle Fetch", { timeout: 60_000 })
   await capture("08a-mcp-registry-search")
-  await registry.getByRole("button", { name: "配置", exact: true }).click()
+  await registry
+    .getByRole("button", {
+      name: label("labs.mcp.import.registry.configure"),
+      exact: true,
+    })
+    .click()
   await expect(
     importer.locator('[data-product-guide="mcp-registry-preview"]')
   ).toBeEnabled({ timeout: 60_000 })
-  await expect(card).toContainText("核对服务来源")
+  await expect(card).toContainText(
+    label("productGuide.steps.mcpRegistryConfigure")
+  )
   await capture("08b-mcp-registry-configure")
   await importer.locator('[data-product-guide="mcp-registry-preview"]').click()
   await expect(importer).toContainText("defuddle-fetch-mcp-server")
-  await expect(card).toContainText("核对预览中的服务名")
+  await expect(card).toContainText(label("productGuide.steps.mcpImport"))
   await capture("08-mcp-import-preview")
   await importer.locator('[data-product-guide="mcp-import-save"]').click()
   await expect(importer).toHaveCount(0)
@@ -248,10 +331,18 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     "defuddle-fetch-mcp-server"
   )
   await expect(
-    card.getByRole("button", { name: "返回调用", exact: true })
+    card.getByRole("button", {
+      name: label("productGuide.actions.backToCall"),
+      exact: true,
+    })
   ).toBeVisible()
   await capture("09-mcp-config-linked")
-  await card.getByRole("button", { name: "返回调用", exact: true }).click()
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.backToCall"),
+      exact: true,
+    })
+    .click()
   await detail.locator('[data-product-guide="open-check"]').click()
   const diagnosis = page.locator('[data-product-guide="diagnosis"]')
   await diagnosis.locator("select").selectOption(demo.diagnoser_uuid)
@@ -260,7 +351,7 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await expect(diagnosis).toHaveAttribute("data-guide-state", "succeeded", {
     timeout: 90_000,
   })
-  await expect(diagnosis).toContainText("工具失败 1 次")
+  await expect(diagnosis).toContainText(demoToolFailureText[demoLocale])
   expect(diagnosisWrites.length).toBeGreaterThan(0)
   for (const write of diagnosisWrites) {
     expect(write.trace_ids).toEqual([demo.trace_id])
@@ -271,14 +362,17 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   const spanId = await source.getAttribute("data-source-span")
   expect(spanId).toMatch(/^[a-f0-9]{16}$/)
   expect(spanId).toBe(inspectedSpanId)
-  const finish = card.getByRole("button", { name: "完成", exact: true })
+  const finish = card.getByRole("button", {
+    name: label("productGuide.actions.finish"),
+    exact: true,
+  })
   await expect(finish).toHaveCount(0)
   await capture("05-rule-result")
   await source.click()
   await expect(detail).toHaveAttribute("data-guide-selected", spanId!)
   await expect(mcpSpan).toContainText("504 Gateway Timeout")
   const compare = card.getByRole("button", {
-    name: "对比两次运行",
+    name: label("productGuide.actions.viewComparison"),
     exact: true,
   })
   await expect(compare).toBeVisible()
@@ -307,15 +401,40 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   ).toBeVisible()
   await expect(
     page.locator('[data-product-guide="compare-overview"]')
-  ).not.toContainText("未上报")
+  ).not.toContainText(label("traceCompare.metricNotReported"))
   await capture("10-trace-comparison")
-  await card.getByRole("button", { name: "查看调用差异", exact: true }).click()
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.compareCalls"),
+      exact: true,
+    })
+    .click()
   await failedCall.click()
   await expect(
     page.locator('[data-product-guide="compare-call-evidence"]')
   ).toBeVisible()
-  await expect(finish).toBeVisible()
+  await expect(
+    card.getByRole("button", {
+      name: label("productGuide.actions.viewQualityBoard"),
+      exact: true,
+    })
+  ).toBeVisible()
   await capture("11-comparison-failed-call")
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.viewQualityBoard"),
+      exact: true,
+    })
+    .click()
+  await expect(page).toHaveURL(/\/badcase\?/)
+  await expect(
+    page.locator('[data-product-guide="quality-overview"]')
+  ).toHaveAttribute("data-guide-state", "ready", { timeout: 60_000 })
+  await expect(page.locator("main").last()).toContainText(
+    label("diagnose.diagnoser.builtinNamesV3.tool_success")
+  )
+  await expect(card).toContainText(label("productGuide.steps.qualityBoard"))
+  await capture("12-quality-board")
   await finish.click()
 
   // A fresh replay of the guide uses the same isolated Agent, Trace and rule.
@@ -323,17 +442,33 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     `/dashboard?${new URLSearchParams({ spaceId, agent: demo.agent_product, agent_uuid: demo.agent_uuid, range: "7d" })}`
   )
   await page.locator('[data-sidebar="footer"] button[aria-label]').click()
-  await page.getByRole("menuitem", { name: "主题切换", exact: true }).hover()
-  await page.getByRole("menuitem", { name: "深色", exact: true }).click()
+  await page
+    .getByRole("menuitem", { name: label("user.theme"), exact: true })
+    .hover()
+  await page
+    .getByRole("menuitem", { name: label("theme.dark"), exact: true })
+    .click()
   await expect(page.locator("html")).toHaveClass(/dark/)
-  await page.getByRole("button", { name: "帮助", exact: true }).click()
-  await page.getByRole("menuitem", { name: "用示例体验", exact: true }).click()
+  await page
+    .getByRole("button", { name: label("about.helpMenu"), exact: true })
+    .click()
+  await page
+    .getByRole("menuitem", {
+      name: label("productGuide.demo.entry"),
+      exact: true,
+    })
+    .click()
   const replayed = page.waitForResponse(
     (candidate) =>
       candidate.request().method() === "POST" &&
       new URL(candidate.url()).pathname === demoPath
   )
-  await consent.getByRole("button", { name: "打开场景", exact: true }).click()
+  await consent
+    .getByRole("button", {
+      name: label("productGuide.demo.openScene"),
+      exact: true,
+    })
+    .click()
   const replayResponse = await replayed
   expect(replayResponse.ok()).toBeTruthy()
   expect((await replayResponse.json()).data).toEqual(demo)
@@ -341,13 +476,17 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await expect(metrics).toHaveAttribute("data-guide-state", "ready")
   await openDemoTrace()
   await expect(mcpService).toBeVisible()
-  await expect(card).toContainText("MCP 增强视图")
+  await expect(card).toContainText(label("productGuide.steps.enhanced"))
   await capture("07-mcp-replay")
   await mcpService.click()
   await firstCall.click()
   await expect(detail).toHaveAttribute("data-guide-selected", spanId!)
-  await card.getByRole("button", { name: "直接查看规则诊断" }).click()
-  await expect(card).toContainText("规则诊断")
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.continueToDiagnosis"),
+    })
+    .click()
+  await expect(card).toContainText(label("productGuide.phases.diagnosis"))
   expect(toolSyncRequests).toEqual([])
   expect((await list(modelsPath)).items).toEqual([])
   expect(pageErrors).toEqual([])

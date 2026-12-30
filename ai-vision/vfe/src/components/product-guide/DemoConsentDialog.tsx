@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react"
 import {
+  Bot,
   CircleDollarSign,
+  CircleHelp,
   Database,
   GitBranch,
   Play,
   Plug,
   Puzzle,
+  Sparkles,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import {
@@ -22,6 +25,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
+import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
 import { getCurrentLocale } from "@/i18n"
 
@@ -39,6 +43,13 @@ export interface DemoReceipt {
     skill: DemoTraceAnchor & { span_id: string }
     decision: DemoTraceAnchor & { span_id: string }
     memory: DemoTraceAnchor & { span_id: string }
+    subagent: DemoTraceAnchor & { span_id: string }
+    unknown_usage: DemoTraceAnchor & { span_id: string }
+  }
+  cost_comparison: {
+    scene: string
+    previous_trace_id: string
+    previous_span_count: number
   }
 }
 
@@ -48,12 +59,15 @@ interface DemoTraceAnchor {
 }
 
 const demoScenarios = [
-  { id: "guided", icon: Play },
-  { id: "session", icon: CircleDollarSign },
-  { id: "mcp", icon: Plug },
-  { id: "skill", icon: Puzzle },
-  { id: "decision", icon: GitBranch },
-  { id: "memory", icon: Database },
+  { id: "guided", icon: Play, featured: true },
+  { id: "assistant", icon: Sparkles, featured: false },
+  { id: "subagent", icon: Bot, featured: false },
+  { id: "unknownUsage", icon: CircleHelp, featured: false },
+  { id: "session", icon: CircleDollarSign, featured: false },
+  { id: "mcp", icon: Plug, featured: false },
+  { id: "skill", icon: Puzzle, featured: false },
+  { id: "decision", icon: GitBranch, featured: false },
+  { id: "memory", icon: Database, featured: false },
 ] as const
 
 export type DemoScenario = (typeof demoScenarios)[number]["id"]
@@ -67,6 +81,14 @@ function isTraceAnchor(
     !/^0+$/.test(anchor.trace_id) &&
     Number.isSafeInteger(anchor.span_count) &&
     anchor.span_count > 0
+  )
+}
+
+function isSpanId(spanId: string | null | undefined): spanId is string {
+  return (
+    typeof spanId === "string" &&
+    /^[0-9a-f]{16}$/.test(spanId) &&
+    !/^0+$/.test(spanId)
   )
 }
 
@@ -104,13 +126,16 @@ function readDemoTrace(
   spaceId: string,
   demo: DemoReceipt,
   anchor: DemoTraceAnchor & { span_id?: string },
-  signal: AbortSignal
+  signal: AbortSignal,
+  window?: { from: string; to: string }
 ) {
   return waitForDemoReady(signal, async () => {
     const { data } = throwOnApiError(
       await fetchNativeTraceDetail(spaceId, anchor.trace_id, {
         agentProduct: demo.agent_product,
         agentUuid: demo.agent_uuid,
+        from: window?.from,
+        to: window?.to,
         detail: "1",
         signal,
       })
@@ -218,6 +243,12 @@ export function DemoConsentDialog({
           ),
         "import"
       )
+      const previousAnchor = data?.cost_comparison
+        ? {
+            trace_id: data.cost_comparison.previous_trace_id,
+            span_count: data.cost_comparison.previous_span_count,
+          }
+        : null
       if (
         !data?.agent_uuid ||
         !data.agent_product ||
@@ -236,31 +267,63 @@ export function DemoConsentDialog({
         !data.scenarios.session.turns.every(isTraceAnchor) ||
         new Set(data.scenarios.session.turns.map((turn) => turn.trace_id))
           .size !== data.scenarios.session.turns.length ||
-        !(["mcp", "skill", "decision", "memory"] as const).every((id) => {
+        !(
+          [
+            "mcp",
+            "skill",
+            "decision",
+            "memory",
+            "subagent",
+            "unknown_usage",
+          ] as const
+        ).every((id) => {
           const anchor = data.scenarios?.[id]
-          return (
-            isTraceAnchor(anchor) &&
-            /^[0-9a-f]{16}$/.test(anchor.span_id) &&
-            !/^0+$/.test(anchor.span_id)
-          )
-        })
+          return isTraceAnchor(anchor) && isSpanId(anchor.span_id)
+        }) ||
+        typeof data.cost_comparison?.scene !== "string" ||
+        !data.cost_comparison.scene.trim() ||
+        !isTraceAnchor(previousAnchor)
       )
         throw new Error("Invalid demo receipt")
-      const anchors =
+      const extendedWindow = getPresetTimeWindow("7d")
+      const checks: Array<{
+        anchor: DemoTraceAnchor & { span_id?: string }
+        window?: { from: string; to: string }
+      }> =
         scenario === "guided"
           ? [
-              data,
+              { anchor: data },
               {
-                trace_id: data.comparison_trace_id,
-                span_count: data.comparison_span_count,
+                anchor: {
+                  trace_id: data.comparison_trace_id,
+                  span_count: data.comparison_span_count,
+                },
               },
             ]
-          : scenario === "session"
-            ? data.scenarios.session.turns
-            : [data.scenarios[scenario]]
+          : scenario === "assistant"
+            ? [
+                { anchor: data },
+                { anchor: previousAnchor!, window: extendedWindow },
+              ]
+            : scenario === "unknownUsage"
+              ? [
+                  {
+                    anchor: data.scenarios.unknown_usage,
+                    window: extendedWindow,
+                  },
+                ]
+              : scenario === "session"
+                ? data.scenarios.session.turns.map((anchor) => ({ anchor }))
+                : [{ anchor: data.scenarios[scenario] }]
       // An open dashboard can already occupy the Space's trace query slots.
-      for (const anchor of anchors)
-        await readDemoTrace(spaceId, data, anchor, controller.signal)
+      for (const { anchor, window: readWindow } of checks)
+        await readDemoTrace(
+          spaceId,
+          data,
+          anchor,
+          controller.signal,
+          readWindow
+        )
       if (scenario === "session")
         await readDemoSession(spaceId, data, controller.signal)
       if (controller.signal.aborted)
@@ -308,8 +371,13 @@ export function DemoConsentDialog({
               {t("productGuide.demo.selectScenario")}
             </legend>
             <div className="grid gap-2 sm:grid-cols-2">
-              {demoScenarios.map(({ id, icon: Icon }) => (
-                <label key={id} className="block min-w-0">
+              {demoScenarios.map(({ id, icon: Icon, featured }) => (
+                <label
+                  key={id}
+                  className={
+                    featured ? "block min-w-0 sm:col-span-2" : "block min-w-0"
+                  }
+                >
                   <input
                     className="peer sr-only"
                     type="radio"
@@ -328,13 +396,13 @@ export function DemoConsentDialog({
                     <span className="min-w-0">
                       <span
                         id={`${radioGroup}-${id}-title`}
-                        className="block text-sm font-medium"
+                        className="block text-sm font-medium text-balance"
                       >
                         {t(`productGuide.demo.scenarios.${id}.title`)}
                       </span>
                       <span
                         id={`${radioGroup}-${id}-description`}
-                        className="mt-0.5 block text-xs leading-relaxed text-muted-foreground"
+                        className="mt-0.5 block text-xs leading-relaxed text-balance text-muted-foreground"
                       >
                         {t(`productGuide.demo.scenarios.${id}.description`)}
                       </span>

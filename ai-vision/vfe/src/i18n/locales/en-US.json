@@ -1679,6 +1679,7 @@
         "every3Hours": "Every 3 hours",
         "every6Hours": "Every 6 hours",
         "every12Hours": "Every 12 hours",
+        "weekdays": "Monday to Friday",
         "daily": "Daily",
         "every1Min": "Every minute",
         "every2Min": "Every 2 minutes",
@@ -2647,7 +2648,9 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "Renamed space from “{{from}}” to “{{to}}”",
         "removeMember": "Removed member",
+        "memberJoin": "Joined as {{role}} by invitation from {{inviter}}",
         "memberLeave": "Left the space",
         "updateSpace": "Updated space information",
         "copyKey": "Copied key",
@@ -4848,6 +4851,63 @@
       "30": "Last 30 days"
     },
     "allModes": "All modes",
+    "allVerdicts": "All model verdicts",
+    "verdict": {
+      "answered": "Model: Supported",
+      "insufficient": "Model: Insufficient",
+      "failed": "Model: Failed"
+    },
+    "verdictValue": {
+      "answered": "Supported",
+      "insufficient": "Insufficient",
+      "failed": "Failed"
+    },
+    "verdictPending": "Pending server verdict",
+    "verdictNotRequested": "Model not requested",
+    "modelVerdict": "Model verdict",
+    "modelVerdictCue": "{{verdict}}",
+    "displayedResult": "Displayed result",
+    "serverSummary": "Server summary",
+    "displayBadge": {
+      "verified_answer": "Verified answer",
+      "verified_withheld": "Sum withheld",
+      "verified_unavailable": "Usage unavailable",
+      "pending_corroboration": "Pending check",
+      "unverified_conflict": "Unverified"
+    },
+    "displayCue": {
+      "browser_unconfirmed": "Display unconfirmed"
+    },
+    "displayDetail": {
+      "verified_answer": "Verified numeric answer",
+      "verified_withheld": "Verified · sum withheld",
+      "verified_unavailable": "Verified · usage unavailable",
+      "pending_corroboration": "Pending server corroboration",
+      "unverified_conflict": "Not confirmed (evidence mismatch)",
+      "browser_unconfirmed": "Not confirmed (browser report missing)",
+      "legacy_unrecorded": "Not recorded (older client or trace)",
+      "answered": "Answered",
+      "insufficient": "Insufficient evidence",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "summaryState": {
+      "available": "Numeric summary available",
+      "withheld": "Sum withheld",
+      "unavailable": "Usage unavailable",
+      "none": "None",
+      "unrecorded": "Not recorded"
+    },
+    "counts": {
+      "answered": "Answered: {{count}}",
+      "insufficient": "Insufficient: {{count}}",
+      "failed": "Failed: {{count}}",
+      "stopped": "Stopped: {{count}}",
+      "modelInsufficient": "Model insufficient: {{count}}",
+      "verifiedWithNegativeVerdict": "Verified despite negative verdict: {{count}}",
+      "withheld": "Sum withheld: {{count}}",
+      "unavailable": "Usage unavailable: {{count}}"
+    },
     "mode": {
       "local": "Local analysis",
       "model": "Model",
@@ -4879,6 +4939,7 @@
     "rows": "Source records",
     "sample": "Sampled for model",
     "citations": "Citations",
+    "modelCitations": "Model response citations",
     "attached": "Excerpt attached",
     "yes": "Yes",
     "no": "No",
@@ -7116,7 +7177,8 @@
     "working": "Processing…",
     "testPassed": "Authenticated plugin readiness verified. This check does not execute a rule or validate workload cleanup.",
     "testFailed": "Readiness check failed. Check the service, token and provider configuration before retrying.",
-    "actionError": "The action failed. Refresh and try again. A connection referenced by a default binding or diagnoser cannot be deleted.",
+    "actionError": "The action failed. Refresh and try again.",
+    "deleteError": "Could not delete this connection. Check its default binding and diagnoser references, then try again.",
     "deleteTitle": "Delete “{{name}}”?",
     "deleteHelp": "This removes the saved connection. Remove its default binding and diagnoser references first. It does not uninstall the plugin service.",
     "spaceDefault": "Space execution default",
@@ -7586,7 +7648,19 @@
       "scenarios": {
         "guided": {
           "title": "Full walkthrough",
-          "description": "Follow Token trends from the dashboard, then run a rule and compare Traces."
+          "description": "Follow token trends, inspect MCP calls, run rule diagnosis, compare traces, and review the Quality Board."
+        },
+        "assistant": {
+          "title": "Local Trace Assistant & spend",
+          "description": "Compare two 24-hour windows by spend, growth rate, and 20% savings with no model key."
+        },
+        "subagent": {
+          "title": "Subagent, approval & previews",
+          "description": "Inspect Orion’s nested verifier, SKILL.md read, tool approval, second MCP server, and Markdown/HTML previews."
+        },
+        "unknownUsage": {
+          "title": "Unreported usage & pricing",
+          "description": "Open a legacy-gateway trace in 7d range to see omitted tokens and cost stay unknown, not zero."
         },
         "session": {
           "title": "Multi-turn session and cost",
@@ -7597,8 +7671,8 @@
           "description": "Open a failed MCP call to inspect arguments, the error, and the retry."
         },
         "skill": {
-          "title": "Skill calls and results",
-          "description": "Inspect the Skill’s inputs and result."
+          "title": "Skill calls and capacity check",
+          "description": "The Skill finishes, but its output flags an 18 GiB shortfall (168 required, 150 reserved)."
         },
         "decision": {
           "title": "Model routing and execution",
@@ -7678,7 +7752,26 @@
       "compare": "A ran successfully on the first attempt. B retried after a failure. Compare duration and token usage above, then inspect the MCP calls below.",
       "compareCalls": "Select MCP to show calls from both runs on the timeline and in the details.",
       "compareSelectCall": "B has an extra failed call. Select the highlighted row to inspect its arguments and duration.",
-      "compareEvidence": "These are the failed call’s arguments and duration in B. The timeline and details show the same call. You can replay the walkthrough from Help.",
+      "compareEvidence": "These are the failed call’s arguments and duration in B. Next, open the Quality Board to see the saved rule verdict, or finish here.",
+      "qualityBoard": "The Quality Board records your built-in rule check alongside trace verdicts. Continue to Orion release readiness next, or finish the walkthrough.",
+      "qualityLoading": "Loading the selected Quality Board batch…",
+      "qualityError": "The selected Quality Board batch could not be loaded. Retry or check access.",
+      "assistantOpen": "Open Trace Assistant to compare the two 24-hour demo windows locally.",
+      "assistantCostTab": "Switch back to the Range cost tab to continue the local cost walkthrough.",
+      "assistantTotals": "This active batch isolates two 24-hour windows (25 → 77 priced calls, simulated total spend down). Totals and model breakdown stay separate because a breakdown locates change without proving its cause.",
+      "assistantDrivers": "Select “{{driversAction}}” to see which model added the most simulated spend (gpt-4o-mini).",
+      "assistantGrowth": "Next, select “{{growthAction}}” to rank models by growth rate instead (gpt-4.1-mini).",
+      "assistantSavings": "Select “{{savingsAction}}” at this point on gpt-4.1-mini to estimate savings (gpt-4.1 has no current calls, so a usage cut does not apply there).",
+      "assistantCurrentPeriod": "You switched to the previous period. Select “{{currentAction}}” to return to the current period, then re-run the model ranking to continue.",
+      "assistantDone": "You completed the local cost sequence without a model key. Next, open the legacy-gateway trace separately to see how unreported usage stays unknown outside the priced scene.",
+      "skillShortfall": "The retention-audit Skill itself succeeded, so check the output below: the capacity check fails with an 18 GiB shortfall (168 GiB required, 150 GiB reserved).",
+      "demoSelectSkillSpan": "Select the retention-audit span to inspect its 18 GiB capacity shortfall.",
+      "subagentBranch": "Orion release readiness delegates to the nested policy-verifier subagent, which reads capacity-checklist/SKILL.md while the trace preview stays anchored to the primary Release reviewer.",
+      "subagentApproval": "Follow the tree to Tool authorization check (auto-approved tool_approval, 94% confidence) linked to the second MCP server, capacity_registry.reserve_quota.",
+      "subagentExpandCallList": "Expand the call list first to browse Orion’s tree and open Draft the release readiness report or publish_status_page.",
+      "subagentPreviews": "Open Draft the release readiness report for the concise Markdown handoff and publish_status_page for the offline static HTML status report. Next, try the local Trace Assistant.",
+      "unknownUsage": "This trace ran through the legacy gateway in a 7-day range outside the active priced scene. Because usage was omitted, tokens and cost remain unknown rather than zero.",
+      "demoSelectUnknownSpan": "Select the Legacy gateway completion span to verify that omitted usage stays unknown.",
       "mcpSearch": "Search MCP registries, for example fetch. Official registry entries can generate configuration; directory results link to the original project’s setup instructions.",
       "mcpRegistrySelect": "Choose a service from the official registry results and click Configure.",
       "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
@@ -7701,7 +7794,11 @@
       "continueToDiagnosis": "Continue to rule diagnosis",
       "backToCall": "Return to call",
       "viewComparison": "Compare the two runs",
-      "compareCalls": "Compare calls"
+      "compareCalls": "Compare calls",
+      "viewQualityBoard": "Open Quality Board",
+      "openReleaseReview": "Inspect Orion review",
+      "openTraceAssistant": "Open Trace Assistant",
+      "openUnknownUsage": "Inspect unreported usage"
     },
     "continue": "Continue walkthrough",
     "browse": "Explore existing data",
@@ -7709,7 +7806,12 @@
       "dashboard": "Explore the dashboard",
       "mcp": "Understand MCP calls",
       "diagnosis": "Run a rule diagnosis",
-      "compare": "Compare Traces"
+      "compare": "Compare Traces",
+      "quality": "Review Quality Board",
+      "assistant": "Local Trace Assistant",
+      "subagent": "Orion release readiness",
+      "skill": "Skill capacity check",
+      "unknownUsage": "Unreported usage"
     }
   },
   "telemetryImport": {
@@ -7801,7 +7903,7 @@
         "no_verified_writes": "This job ended without verified writes. Already present ({{unchanged}}) · Exceptions ({{exceptions}})."
       },
       "openNative": "Open native Trace",
-      "scopeUnavailable": "The target Agent for this Trace could not be resolved.",
+      "scopeUnavailable": "Target Agent unavailable",
       "boundsUnavailable": "The verified Trace time bounds are unavailable. Native Trace navigation is unavailable for this page.",
       "incompleteSource": "Incomplete source · {{reason}}",
       "observedRange": "Observed time range",
@@ -7996,8 +8098,8 @@
       "to": "To (exclusive)",
       "timezone": "Times are entered in {{zone}} and sent in UTC. End the window at least one hour ago so source ingestion can settle.",
       "testFirst": "Test the source connection and choose a project before creating a draft.",
-      "createCheck": "Create draft and check",
-      "checking": "Preparing and checking draft…"
+      "createCheck": "Check import scope",
+      "checking": "Checking import scope…"
     },
     "jobs": {
       "title": "View existing & running imports",
@@ -8102,6 +8204,8 @@
       "telemetry_import_worker_error": "The import worker stopped unexpectedly. Ask the deployment operator to check the backend logs for this job before retrying.",
       "unknownCode": "Import request failed ({{code}}).",
       "target_agent_unavailable": "The target Agent is unavailable in this Space. Choose an active or pending Agent you can use.",
+      "target_agent_not_found": "The target Agent was not found in this Space. Choose another Agent.",
+      "target_agent_not_owned": "Choose an Agent you own to import data into this Space.",
       "target_datasource_unavailable": "The target needs an enabled SigNoz traces data source with an agent_product_filter.",
       "space_import_already_active": "This Space already has an active or paused import. Finish or cancel that job first.",
       "multiple_backend_replicas": "This import worker requires a single backend replica.",
@@ -8134,6 +8238,7 @@
       "source_credentials_unavailable": "The backend could not load the job’s stored source credentials.",
       "telemetry_import_disabled": "Historical imports are disabled. Set AIVISION_TELEMETRY_IMPORT_ENABLED=true on the backend and restart it before running an import.",
       "telemetry_import_check_required": "Run a fresh check before starting this import.",
+      "telemetry_import_preflight_blocked": "The preflight check blocked this import. Review the import settings and try again.",
       "telemetry_import_changed_during_check": "The job changed during the check. Refresh the job and run the check again.",
       "telemetry_import_journal_expired": "The trace journal expired 30 days after job close.",
       "telemetry_import_bounds_unavailable": "Verified trace time bounds are unavailable.",
@@ -8151,5 +8256,18 @@
       "verify_mismatch_circuit_breaker": "Consecutive write verification mismatches automatically paused this import.",
       "consecutiveVerificationMismatches": "This import paused automatically after {{value}} consecutive write verification mismatches."
     }
+  },
+  "queryCapacity": {
+    "busy": "Query capacity is temporarily busy. Retry shortly.",
+    "pageEncodedLimit": "This page exceeds the response size limit. Reduce the page size or narrow the time range.",
+    "pageEncodedLimitNoPage": "This response exceeds the encoded size limit. Choose a shorter time range.",
+    "windowSourceLimit": "Data in this time range exceeds the query window budget. Narrow the time range (reducing page size alone may not help).",
+    "windowSourceLimitNoPage": "Data in this time range exceeds the query window budget. Choose a shorter time range.",
+    "singleTraceLimit": "A single Trace in this range exceeds the Trace payload limit. Narrowing the time range will still fail while that Trace is included; filter it out or inspect it individually.",
+    "singleTraceLimitDetail": "This Trace exceeds the single-Trace payload limit. Narrowing the time range will still fail while this Trace is included.",
+    "singleSpanLimit": "A single Span in this range exceeds the per-Span payload limit. Narrowing the time range will not reduce that Span’s size; inspect its metadata or filter to other Traces.",
+    "genericWindow": "Query data exceeds the capacity limit. Choose a shorter time range.",
+    "genericDetail": "This Trace exceeds the query size limit.",
+    "reducePageSize": "Switch to {{count}} per page"
   }
 }

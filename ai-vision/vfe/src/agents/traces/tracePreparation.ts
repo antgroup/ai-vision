@@ -6,6 +6,7 @@ const MAX_TIMER_DELAY = 2_147_483_647
 
 type TraceCapacityError = Error & {
   code?: number | string
+  status?: number
   statusCode?: number
   data?: unknown
 }
@@ -16,16 +17,26 @@ export function isTraceCapacityError(
   if (!(error instanceof Error)) return false
   const code = "code" in error ? Number(error.code) : Number.NaN
   const statusCode =
-    "statusCode" in error ? Number(error.statusCode) : Number.NaN
+    "statusCode" in error
+      ? Number(error.statusCode)
+      : "status" in error
+        ? Number(error.status)
+        : Number.NaN
   return code === 3036 || statusCode === 413
 }
 
 export function isTraceBusyError(error: unknown): boolean {
   if (error instanceof ApiBusinessError)
     return Number(error.code) === 3037 || error.statusCode === 429
-  return (
-    error instanceof Error && "statusCode" in error && error.statusCode === 429
-  )
+  if (!(error instanceof Error)) return false
+  const code = "code" in error ? Number(error.code) : Number.NaN
+  const statusCode =
+    "statusCode" in error
+      ? Number(error.statusCode)
+      : "status" in error
+        ? Number(error.status)
+        : Number.NaN
+  return code === 3037 || statusCode === 429
 }
 
 export function isTracePreparationError(

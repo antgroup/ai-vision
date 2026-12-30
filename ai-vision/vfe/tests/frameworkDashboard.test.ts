@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import test from "node:test"
 import ts from "typescript"
+import * as queryCapacityError from "../src/lib/queryCapacityError.ts"
+import * as traceRetryAfter from "../src/agents/traces/traceRetryAfter.ts"
 import * as metricsModel from "../src/agents/dashboards/framework/frameworkMetrics.ts"
 import * as nativeFormat from "../src/components/traces-otel/format.ts"
 import * as timeFilter from "../src/lib/timeFilter.ts"
@@ -310,6 +312,15 @@ function dashboardTree(
     if (name.endsWith("traces-otel/format")) return nativeFormat
     if (name.endsWith("lib/utils"))
       return { cn: (...items: unknown[]) => items.filter(Boolean).join(" ") }
+    if (name.endsWith("lib/queryCapacityError")) return queryCapacityError
+    if (name.endsWith("traces/traceRetryAfter")) return traceRetryAfter
+    if (name.endsWith("traces/tracePreparation"))
+      return {
+        isTraceCapacityError: (e: unknown) =>
+          queryCapacityError.classifyCapacityError(e)?.retryable === false,
+        isTraceBusyError: (e: unknown) =>
+          queryCapacityError.classifyCapacityError(e)?.category === "busy",
+      }
     if (name.endsWith("traces-otel/api")) return {}
     throw new Error(`Unexpected import ${name}`)
   }

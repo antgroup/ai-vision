@@ -87,7 +87,9 @@ interface V2Envelope<T> {
 }
 
 async function readJsonResponse<T>(response: Response): Promise<T> {
+  const observedAt = Date.now()
   if (!response.ok) {
+    const retryAfter = response.headers.get("Retry-After")
     const text = await response.text().catch(() => "")
     const trimmed = text.trim()
     if (trimmed.startsWith("{")) {
@@ -97,18 +99,42 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
           const error = new Error(body.message) as Error & {
             code?: unknown
             status?: number
+            statusCode?: number
+            data?: unknown
+            errorType?: string
+            retryAfter?: string | null
+            retryAfterObservedAt?: number
           }
           if (body.code !== undefined) error.code = body.code
           error.status = response.status
+          error.statusCode = response.status
+          const details =
+            body.data !== undefined ? body.data : body.error?.details
+          if (details !== undefined) error.data = details
+          if (typeof body.error?.type === "string") {
+            error.errorType = body.error.type
+          }
+          error.retryAfter = retryAfter
+          if (retryAfter) error.retryAfterObservedAt = observedAt
           throw error
         }
       } catch (e) {
         if (e instanceof Error && !e.message.startsWith("Unexpected")) throw e
       }
     }
-    throw new Error(
+    const error = new Error(
       `HTTP ${response.status}: ${trimmed.slice(0, 120) || response.statusText}`
-    )
+    ) as Error & {
+      status?: number
+      statusCode?: number
+      retryAfter?: string | null
+      retryAfterObservedAt?: number
+    }
+    error.status = response.status
+    error.statusCode = response.status
+    error.retryAfter = retryAfter
+    if (retryAfter) error.retryAfterObservedAt = observedAt
+    throw error
   }
 
   const envelope = (await response.json()) as V2Envelope<T>

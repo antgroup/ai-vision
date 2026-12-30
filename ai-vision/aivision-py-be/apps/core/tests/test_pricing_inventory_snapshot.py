@@ -329,6 +329,65 @@ class PricingInventorySnapshotTests(TestCase):
                     self.assertIn('retry', result.data['message'].lower())
         self.legacy.assert_not_called()
 
+    def test_inventory_propagates_structured_capacity_and_busy_reasons(self):
+        cases = (
+            (
+                413,
+                3036,
+                {
+                    'status': 'error',
+                    'error': {
+                        'message': 'complete recovery window exceeds resource bound (512 MiB source) https://secret@signoz.test',
+                    },
+                },
+                {'reason': 'window_source_limit', 'limit_bytes': 512 * 1024 * 1024},
+                None,
+            ),
+            (
+                413,
+                3036,
+                {
+                    'status': 'error',
+                    'error': {
+                        'reason': 'source_trace_payload_limit',
+                        'message': 'single trace exceeds 128 MiB payload limit',
+                    },
+                },
+                {'reason': 'single_trace_limit', 'limit_bytes': 128 * 1024 * 1024},
+                None,
+            ),
+            (
+                429,
+                3037,
+                {
+                    'status': 'error',
+                    'error': {
+                        'reason': 'query_capacity_busy',
+                        'message': 'query concurrency limit reached',
+                    },
+                },
+                {'reason': 'query_capacity_busy'},
+                '6',
+            ),
+        )
+        for status, code, payload, expected_data, retry_after in cases:
+            with self.subTest(status=status, reason=expected_data['reason']):
+                headers = {'Retry-After': retry_after} if retry_after else {}
+                self.get.side_effect = lambda *args, p=payload, h=headers, s=status, **kwargs: response(
+                    json.dumps(p).encode(), headers=h, status=s
+                )
+                result = self.client.get(self.base + '/inventory', self.params)
+                self.assertEqual(result.status_code, status, result.data)
+                self.assertEqual(result.data['code'], code)
+                self.assertEqual(result.data['data'], expected_data)
+                self.assertNotIn('secret', result.data['message'])
+                self.assertNotIn('signoz.test', result.data['message'])
+                if retry_after is None:
+                    self.assertIsNone(result.get('Retry-After'))
+                else:
+                    self.assertEqual(result['Retry-After'], retry_after)
+        self.legacy.assert_not_called()
+
     def test_busy_inventory_passes_through_upstream_retry_after(self):
         for retry_after in ('9', 'Tue, 15 Dec 2026 00:01:05 GMT'):
             with self.subTest(retry_after=retry_after):

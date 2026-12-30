@@ -14,7 +14,7 @@ from ..content import CONTENT_PARAMS, parse_content_filter
 from ..native_projection import PREVIEW_CHARS, PREVIEW_VERSION
 from ..native_query import (
     ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, TOTAL_TOKEN_FIELDS, TRACE_FIELDS,
-    NativeTraceWindow, _decode, requests_input_evidence, validate_params, normalized_agent_params,
+    NativeTraceWindow, _decode, requests_input_evidence, trace_filters, validate_params, normalized_agent_params,
 )
 from ..types import TraceListQuery, TraceQueryServiceError
 
@@ -27,10 +27,10 @@ MODEL_FIELD = "attributes.gen_ai.request.model"
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    # Previously truncated previews can lose the attachment descriptor needed
-    # for redaction. Regenerate them from source before they can be reused.
+    # Prepared queries can cache a nonmatch without a row. Invalidate those
+    # decisions too when changing how a user ID matches a filter.
     data = {
-        "semantics": "native-trace-summary-v31-responses-tool-call-output",
+        "semantics": "native-trace-summary-v33-user-id-text",
         "prices": prices,
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
@@ -162,12 +162,7 @@ def _prepared_params(query):
         raise TraceQueryServiceError("orderBy must be a string", 3027)
     if order.removeprefix("-").removesuffix(".desc").removesuffix(".asc") not in FIELDS:
         return None
-    filters = _decode(params.get("filters") or [])
-    if isinstance(filters, dict):
-        filters = [filters] if "field" in filters else [{"field": key, "op": "=", "value": value} for key, value in filters.items()]
-    if not isinstance(filters, list) or any(not isinstance(item, dict) for item in filters):
-        raise TraceQueryServiceError("filters must be an array of objects", 3027)
-    filters = fold_scene_equality(params, filters)
+    filters = fold_scene_equality(params, trace_filters(params))
     # Other any-observation predicates require the complete source.
     if any(not isinstance(item.get("field"), str)
            or item["field"] not in TRACE_FIELDS and item["field"] != MODEL_FIELD for item in filters):

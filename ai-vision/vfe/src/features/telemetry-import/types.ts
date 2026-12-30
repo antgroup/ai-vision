@@ -92,6 +92,7 @@ export type CreateJobPayload = SourceConnection & {
   window_from: string
   window_to: string
   rate_limit_rps?: number
+  replace_job_uuid?: string
 }
 
 export type ImportJobState =
@@ -147,6 +148,8 @@ export type ImportWarningKey = (typeof importWarningKeys)[number]
 
 export const importErrorKeys = [
   ...importPreflightErrors,
+  "target_agent_not_found",
+  "target_agent_not_owned",
   "source_unreachable",
   "source_rate_limited",
   "source_address_blocked",
@@ -184,6 +187,7 @@ export const importErrorKeys = [
   "telemetry_import_disabled",
   "telemetry_import_worker_error",
   "telemetry_import_check_required",
+  "telemetry_import_preflight_blocked",
   "telemetry_import_changed_during_check",
   "telemetry_import_journal_expired",
   "telemetry_import_bounds_unavailable",
