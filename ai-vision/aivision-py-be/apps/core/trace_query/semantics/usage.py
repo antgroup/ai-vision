@@ -365,10 +365,22 @@ def _official_base_estimate(usage, *, model, provider, prices, observed_at):
     return estimate
 
 
-def _record_estimate(result, amounts, *, reason):
+def _conflicting_cost_aliases(raw):
+    # Compare SDK amounts before rounding or folding cache and reasoning
+    # charges into the inclusive input/output directions.
+    for names in (("input", "input_cost"), ("output", "output_cost"),
+                  ALIASES["cacheReadInput"], ALIASES["cacheWriteInput"], ALIASES["reasoning"]):
+        if len({_decimal(raw[name]) for name in names if name in raw}) > 1:
+            return True
+    return False
+
+
+def _record_estimate(result, amounts, *, reason, sdk_costs):
     """Only complete, reconciled estimates populate the call's cost fields."""
     directions = {}
     evidence = result.get("reportedCost", {})
+    if evidence and _conflicting_cost_aliases(sdk_costs):
+        reason = reason or "price_bucket_missing"
     for direction, meters in (("input", ("input", "cacheReadInput", "cacheWriteInput")),
                               ("output", ("output", "reasoning"))):
         values = [amounts[key] for key in meters if key in amounts]
@@ -588,7 +600,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             result["reason"] = ("overlapping_usage_buckets" if str(exc) == "overlapping_usage_buckets"
                                 else "invalid_price_configuration")
             return result
-        _record_estimate(result, amounts, reason=reason)
+        _record_estimate(result, amounts, reason=reason, sdk_costs=raw)
         if result["total"] is not None:
             result.update(nativeCurrency=currency, nativeTotal=_text(native))
         return result
@@ -623,7 +635,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         amounts[key] = value * rate / unit
     if unpriced_usage and not any(parts.values()):
         amounts = {}
-    _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None)
+    _record_estimate(result, amounts, reason="price_bucket_missing" if unpriced_usage else None, sdk_costs=raw)
     return result
 
 

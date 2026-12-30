@@ -198,16 +198,22 @@ def parse_metered_usage(raw):
     return {key: decimal(value) for key, value in raw.items()}
 
 
-def _quantities(usage, other):
+def _quantities(usage, other, rates):
     quantities = {key: usage.get(key) for key in TOKEN_METERS}
-    # Token totals include measured cache and reasoning buckets.
+    # The ordinary token count is the remainder of an inclusive measurement.
+    unknown_bases = set()
     for key, base in (("cacheReadInput", "input"), ("cacheWriteInput", "input"), ("reasoning", "output")):
         value = quantities[key]
-        if value is not None and quantities[base] is not None:
+        if value is None and key in rates:
+            unknown_bases.add(base)
+        elif value is not None and quantities[base] is not None:
             quantities[base] -= value
     quantities.update({key: other.get(key) for key in OTHER_METERS})
     if any(v is not None and v < 0 for v in quantities.values()):
         raise TariffError("overlapping_usage_buckets")
+    # Check for overlap before excluding a remainder we cannot determine.
+    for base in unknown_bases:
+        quantities[base] = None
     return quantities
 
 
@@ -217,8 +223,8 @@ def calculate_tariff(tariff, usage, other, dims, observed_at: datetime | None):
     Missing rates leave the total unknown, but independently priced usage
     can still contribute to a subtotal. A zero rate is an explicit price.
     """
-    quantities = _quantities(usage, other)
     rates = dict(tariff["rates"])
+    quantities = _quantities(usage, other, rates)
     unresolved = set()
     for override in tariff["overrides"]:
         affected = {key for key in override["rates"] if quantities[key]}

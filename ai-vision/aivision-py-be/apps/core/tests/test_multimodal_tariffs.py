@@ -72,6 +72,46 @@ class MultimodalTariffTests(SimpleTestCase):
         missing = cost([price], **{"gen_ai.usage.output_tokens": 20})
         self.assertEqual((missing["reason"], missing.get("knownSubtotal")), ("usage_missing", "0.00008"))
 
+    def test_missing_token_bucket_excludes_only_its_dependent_base(self):
+        for base, bucket, field in (
+            ("input", "cacheReadInput", "cache_read_input_tokens"),
+            ("input", "cacheWriteInput", "cache_write_input_tokens"),
+            ("output", "reasoning", "reasoning_tokens"),
+        ):
+            price = tariff_price("supplier-a", currency="USD", rates={
+                base: {"price": "2"}, bucket: {"price": "0.1"}, "images": {"price": "1"},
+            })
+            attrs = {"aivision.billing.mode": "pay_as_you_go", "aivision.billing.usage": {"images": 2},
+                     f"gen_ai.usage.{base}_tokens": 100}
+            for count, total in ((None, None), (0, "2.0002"), (100, "2.00001")):
+                with self.subTest(bucket=bucket, count=count):
+                    measured = {} if count is None else {f"gen_ai.usage.{field}": count}
+                    call = media_call(price, **attrs, **measured)
+                    span = call["usage"]["cost"]
+                    trace = aggregate_usage([call])
+                    self.assertEqual((span["total"], trace["cost"]["total"]), (total, total))
+                    coverage = trace["costCoverage"]
+                    self.assertEqual(coverage["knownCostCalls"], int(count is not None))
+                    self.assertEqual(coverage["knownSubtotal"], total or "2")
+                    if count is None:
+                        self.assertEqual((span["reason"], span["knownSubtotal"], span["details"]),
+                                         ("usage_missing", "2", {"images": "2"}))
+                        inventory = project_pricing_groups([call])[0]["values"]
+                        self.assertEqual(inventory["knownSubtotal"], "2000000000000")
+
+    def test_missing_cache_read_preserves_measured_write_and_inclusive_context_tier(self):
+        price = tariff_price("supplier-a", currency="USD", rates={
+            "input": {"price": "2"}, "cacheReadInput": {"price": "0.1"}, "cacheWriteInput": {"price": "4"},
+            "output": {"price": "1"}, "images": {"price": "1"},
+        }, overrides=[{"when": {"aboveInputTokens": 99}, "rates": {"images": {"price": "3"}}}])
+        attrs = {"gen_ai.usage.input_tokens": 100, "gen_ai.usage.cache_write_input_tokens": 25,
+                 "gen_ai.usage.output_tokens": 30, "aivision.billing.usage": {"images": 2}}
+        partial = cost([price], **attrs)
+        self.assertEqual(partial["details"], {"cacheWriteInput": "0.0001", "output": "0.00003", "images": "6"})
+        self.assertEqual((partial["total"], partial["knownSubtotal"]), (None, "6.00013"))
+        attrs["gen_ai.usage.cache_write_input_tokens"] = 101
+        self.assertEqual(cost([price], **attrs)["reason"], "overlapping_usage_buckets")
+
     def test_image_quality_is_required_only_for_positive_image_usage(self):
         price = tariff_price("supplier-a", currency="USD",
                              rates={"input": {"price": "2"}, "images": {"price": "1"}},
@@ -299,6 +339,51 @@ class MultimodalTariffTests(SimpleTestCase):
                                  "langfuse.observation.cost_details": '{"request_fee":2}'})
         self.assertEqual((extra["total"], extra["knownSubtotal"]), (None, "0.25"))
         self.assertEqual(extra["reportedCost"]["details"], {"request_fee": "2"})
+
+    def test_sdk_cost_aliases_must_agree_before_reconciling_a_metered_call(self):
+        for direction in ("input", "output"):
+            price = tariff_price("supplier-a", currency="USD", rates={
+                direction: {"price": "2"}, "images": {"price": "1"},
+            })
+            attrs = {"aivision.billing.mode": "pay_as_you_go", "aivision.billing.usage": {"images": 2},
+                     f"gen_ai.usage.{direction}_tokens": 100}
+            for alias, total in ((5, None), (0, None), ("2.00e-4", "2.0002")):
+                with self.subTest(direction=direction, alias=alias):
+                    details = {direction: 0.0002, f"{direction}_cost": alias}
+                    call = media_call(price, **attrs, **{"langfuse.observation.cost_details": details})
+                    span = call["usage"]["cost"]
+                    trace = aggregate_usage([call])
+                    self.assertEqual((span["total"], trace["cost"]["total"]), (total, total))
+                    self.assertEqual(trace["costCoverage"]["knownCostCalls"], int(total is not None))
+                    if total is None:
+                        self.assertEqual(span["reason"], "price_bucket_missing")
+                        self.assertEqual(span["reportedCost"]["details"],
+                                         {direction: "0.0002", f"{direction}_cost": str(alias)})
+                        self.assertNotIn("knownCostCalls", project_pricing_groups([call])[0]["values"])
+            attrs["langfuse.observation.cost_details"] = {direction: 0.0002, f"{direction}_cost": 5}
+            for settlement in ({"aivision.billing.cost": {"currency": "USD", "total": 0}},
+                               {"gen_ai.usage.total_cost": 0}):
+                settled = media_call(price, **attrs, **settlement)
+                self.assertEqual(settled["usage"]["cost"]["total"], "0")
+                self.assertEqual(aggregate_usage([settled])["costCoverage"]["knownCostCalls"], 1)
+
+    def test_metered_sdk_aliases_are_compared_before_adding_token_subtotals(self):
+        for direction, bucket, field, aliases in (
+            ("input", "cacheReadInput", "cache_read_input_tokens", ("input_cache_read", "cached_tokens")),
+            ("input", "cacheWriteInput", "cache_write_input_tokens", ("input_cache_creation", "cache_write_input_tokens")),
+            ("output", "reasoning", "reasoning_tokens", ("output_reasoning", "output_reasoning_tokens")),
+        ):
+            with self.subTest(bucket=bucket):
+                price = tariff_price("supplier-a", currency="USD", rates={
+                    direction: {"price": "2"}, bucket: {"price": "0.1"}, "images": {"price": "1"},
+                })
+                details = {direction: "0.00012", f"{direction}_cost": "12e-5",
+                           aliases[0]: "0.000004", aliases[1]: "4e-6"}
+                attrs = {f"gen_ai.usage.{direction}_tokens": 100, f"gen_ai.usage.{field}": 40,
+                         "aivision.billing.usage": {"images": 2}, "langfuse.observation.cost_details": details}
+                self.assertEqual(cost([price], **attrs)["total"], "2.000124")
+                details[aliases[1]] = "5"
+                self.assertIsNone(cost([price], **attrs)["total"])
 
     def test_matching_reported_token_directions_still_include_image_charge(self):
         price = tariff_price("supplier-a", currency="USD", rates={

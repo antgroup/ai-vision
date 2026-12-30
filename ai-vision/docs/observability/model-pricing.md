@@ -28,9 +28,10 @@ and reasoning use a separate rate (including an explicit zero) only when both
 the rate and the token count are available. Measured optional tokens are
 removed from the base-rate calculation. If a measured bucket has no rate,
 the full call cost remains unknown and the priced usage, when present,
-contributes to the known subtotal. When a breakdown is not reported, there is no
-separate charge or deduction for it; the remaining observed input/output
-is still priced. Unreported breakdowns remain unknown in usage, not zero.
+contributes to the known subtotal. Legacy text-token rules still price the
+observed input or output when a breakdown is missing. Supplier tariffs require
+the quantities for every separately priced bucket. Usage preserves the
+difference between an unreported quantity and an explicit zero.
 Missing required base rates or inclusive counts, overlapping buckets, and
 unsupported legacy/catalog tariff conditions preserve a null cost with a reason.
 
@@ -202,9 +203,15 @@ names and finite, non-negative decimal quantities. Malformed or unsupported
 usage leaves the estimate unknown (`invalid_metered_usage`), even when
 token prices are available. A reported settlement still takes precedence.
 
-Missing required quantities, unreported cache buckets that have rates, and
-overlapping inclusive token counts leave the call cost unknown. An override
-requires its dimensions only when it affects a positive quantity. For example,
+When a tariff prices cache reads or writes separately, a missing count also
+leaves the ordinary input quantity unknown. The same applies to reasoning
+tokens within output. For example, if a call reports 100 input tokens and
+two images at USD 1 each but omits a required cache count, only the USD 2
+image charge contributes to the known subtotal. An explicit cache count of
+zero lets all 100 input tokens use the base rate. Overlapping token counts
+leave the call cost unknown.
+
+An override requires its dimensions only when it affects a positive quantity. For example,
 a missing image quality does not affect token costs when zero images were billed.
 AI Vision does not infer billed duration or image count
 from an attachment, and does not assume that a missing request count is one.
@@ -219,9 +226,11 @@ pricing condition. Only a complete estimate has a native total. An explicit
 zero price counts as a priced quantity. When the call reports metered usage
 or matches a tariff, SDK input and output charges alone cannot establish
 the final amount. AI Vision keeps these amounts in `reportedCost` and checks
-them against the estimate. For example, an unmatched USD 2 input charge
-leaves the total unknown, while an independent USD 0.25 image estimate
-contributes to the known subtotal.
+them against the estimate. Coexisting aliases for a charge, such as
+`input` and `input_cost`, must agree numerically before the estimate
+can count as complete. Conflicting values remain in `reportedCost.details`.
+For example, an unmatched USD 2 input charge leaves the total unknown,
+while an independent USD 0.25 image estimate contributes to the known subtotal.
 
 When the integration already knows the final settled cost, report it once
 on the billed call as `aivision.billing.cost`. For example:
