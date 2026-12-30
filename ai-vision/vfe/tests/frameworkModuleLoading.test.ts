@@ -21,7 +21,7 @@ type Request = {
   resolve: (data: unknown) => void
   reject: (error: Error) => void
 }
-async function setup() {
+async function setup(options: { queryRetry?: number | boolean } = {}) {
   const dom = new JSDOM("<div id='root'></div>")
   const originals = new Map<string, PropertyDescriptor | undefined>()
   for (const [key, value] of Object.entries({
@@ -130,7 +130,9 @@ async function setup() {
     FrameworkDashboard: ComponentType<Record<string, unknown>>
   }>("agents/dashboards/framework/FrameworkDashboard.tsx")
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    defaultOptions: {
+      queries: { retry: options.queryRetry ?? false, gcTime: 0 },
+    },
   })
   const element = dom.window.document.getElementById("root")!
   const root = createRoot(element)
@@ -566,6 +568,33 @@ test("Session errors stay local and a new open can recover without repeating rec
         .length,
       1
     )
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test("Framework capacity 413 errors fail immediately without retry even when QueryClient defaults to retry: 1", async () => {
+  const h = await setup({ queryRetry: 1 })
+  try {
+    await h.render()
+    await h.click("metrics.sessionStats")
+    const capacityError = Object.assign(new Error("trace too large"), {
+      code: 3036,
+      statusCode: 413,
+      data: { reason: "single_trace_limit" },
+    })
+    await settle(() => {
+      h.requests.find((r) => r.kind === "metrics")!.reject(capacityError)
+      h.requests.find((r) => r.kind === "sessions")!.reject(capacityError)
+    })
+    assert.equal(h.requests.filter((r) => r.kind === "metrics").length, 1)
+    assert.equal(h.requests.filter((r) => r.kind === "sessions").length, 1)
+    assert.match(h.element.textContent!, /queryCapacity\.singleTraceLimit/)
+    assert.match(
+      h.element.querySelector('[data-view="session-table"]')!.textContent!,
+      /queryCapacity\.singleTraceLimit/
+    )
+    assert.doesNotMatch(h.element.textContent!, /common\.retry/)
   } finally {
     await h.cleanup()
   }

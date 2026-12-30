@@ -949,7 +949,7 @@
           "invalid_input": "Attribution input is missing or invalid. Check the fields referenced in the attribution prompts.",
           "invalid_response": "The model returned an invalid attribution response.",
           "judge_unavailable": "The attribution model is unavailable.",
-          "budget_exhausted": "This trial reached the model request limit."
+          "budget_exhausted": "Attribution could not finish because the model request limit was reached."
         },
         "advanced": "Advanced settings",
         "attribution": "Enable attribution",
@@ -1664,6 +1664,7 @@
       "triggerNow": "Trigger Now",
       "builtin": "Platform built-in",
       "defaultReadonly": "Platform built-in jobs cannot be operated",
+      "latestExecutionLoadFailed": "Could not load latest execution",
       "pendingStart": "Pending",
       "covered": "covered",
       "uncovered": "not covered",
@@ -1678,6 +1679,7 @@
         "every3Hours": "Every 3 hours",
         "every6Hours": "Every 6 hours",
         "every12Hours": "Every 12 hours",
+        "weekdays": "Monday to Friday",
         "daily": "Daily",
         "every1Min": "Every minute",
         "every2Min": "Every 2 minutes",
@@ -1913,6 +1915,9 @@
       "metricBad": "Abnormal",
       "metricFailed": "Diagnosis Failed",
       "metricReason": "Decision Reason",
+      "attribution": "Issue attribution",
+      "attributionReason": "Attribution reason",
+      "probabilityHelp": "The raw probability the model assigned to this verdict label. It does not measure the accuracy of the verdict or attribution.",
       "title": "Diagnosis Details",
       "traceTime": "Trace Time",
       "triggerReasons": "Trigger Reasons",
@@ -2643,7 +2648,9 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "Renamed space from “{{from}}” to “{{to}}”",
         "removeMember": "Removed member",
+        "memberJoin": "Joined as {{role}} by invitation from {{inviter}}",
         "memberLeave": "Left the space",
         "updateSpace": "Updated space information",
         "copyKey": "Copied key",
@@ -4472,7 +4479,7 @@
     "language": "Development language",
     "nodeOnly": "JavaScript / TypeScript examples run on the Node.js server. Keep ingestion credentials on the server, outside browser applications.",
     "goScope": "Go currently supports Eino through its official Langfuse v2 callback. Use the project, credentials, and trace verification below. Examples for other Go frameworks are not yet available.",
-    "langfuseGoVersions": "Go 1.25+; the example pins Eino v0.9.22, the official Langfuse callback v2.0.2, and the OpenAI component v0.1.13. Run the install command in a new example directory; check dependency compatibility before adding it to an existing module.",
+    "langfuseGoVersions": "This example pins Eino v0.9.22, the official Langfuse callback v2.0.2, and the OpenAI component v0.1.13. Run the install command in a new example directory. Check compatibility before adding these dependencies to an existing module.",
     "existingGoVariables": "Create the callback once at startup, append it to your existing invocation options, preserve business callbacks and model configuration, and call Shutdown when the service stops. Use the complete example for a first run.",
     "langfuseJsVersions": "Node.js 22+; JS examples use @langfuse/* 6.0.0. If OpenTelemetry is already configured, add LangfuseSpanProcessor and the example protobuf exporter to that SDK.",
     "existingJsVariables": "Replace existing_* and session_id with your project variables. Run startup configuration once and place the request section in an async handler.",
@@ -4759,6 +4766,7 @@
   },
   "receipt": {
     "generating": "Generating receipt…",
+    "loadFailed": "Could not load token usage for the selected Agents.",
     "title": "Token usage receipt",
     "customer": "User",
     "period": "Period",
@@ -4768,12 +4776,22 @@
     "value": "Value",
     "inputTokens": "Input tokens (excluding cache)",
     "outputTokens": "Output tokens",
-    "cacheTokens": "Cached tokens",
+    "cacheReadTokens": "Cache read tokens",
+    "cacheWriteTokens": "Cache write tokens",
+    "cacheWriteScope": "Cache writes reported by {{agents}}",
     "cacheHitRate": "Cache hit rate",
     "totalTokens": "Total tokens",
     "agentShare": "Usage share by Agent",
     "tokens": "Tokens",
     "partialFailure": "Some Agent data could not be loaded. Only available data is shown.",
+    "partialResults": {
+      "knownTokens_one": "{{tokens}} known token",
+      "knownTokens_other": "{{tokens}} known tokens",
+      "loadedAgents": "{{loaded}} of {{total}} Agents loaded",
+      "share": "Share of known usage",
+      "unavailable": "Unavailable",
+      "retry": "Retry {{agent}}"
+    },
     "noAgents": "This space has no available Claude or Codex Agents to generate a token receipt.",
     "agents": "Select Agents",
     "selectAll": "Select all",
@@ -4782,6 +4800,8 @@
     "saved": "Receipt image saved",
     "saveFailed": "Failed to save receipt image",
     "saveFailedWithReason": "Failed to save receipt image: {{message}}",
+    "unavailableAgents": "Unavailable Agents: {{agents}}. Select another Agent to generate a receipt.",
+    "skippedAgents": "Skipped unavailable Agents: {{agents}}.",
     "selectOne": "Select at least one Agent"
   },
   "charts": {
@@ -4831,6 +4851,63 @@
       "30": "Last 30 days"
     },
     "allModes": "All modes",
+    "allVerdicts": "All model verdicts",
+    "verdict": {
+      "answered": "Model: Supported",
+      "insufficient": "Model: Insufficient",
+      "failed": "Model: Failed"
+    },
+    "verdictValue": {
+      "answered": "Supported",
+      "insufficient": "Insufficient",
+      "failed": "Failed"
+    },
+    "verdictPending": "Pending server verdict",
+    "verdictNotRequested": "Model not requested",
+    "modelVerdict": "Model verdict",
+    "modelVerdictCue": "{{verdict}}",
+    "displayedResult": "Displayed result",
+    "serverSummary": "Server summary",
+    "displayBadge": {
+      "verified_answer": "Verified answer",
+      "verified_withheld": "Sum withheld",
+      "verified_unavailable": "Usage unavailable",
+      "pending_corroboration": "Pending check",
+      "unverified_conflict": "Unverified"
+    },
+    "displayCue": {
+      "browser_unconfirmed": "Display unconfirmed"
+    },
+    "displayDetail": {
+      "verified_answer": "Verified numeric answer",
+      "verified_withheld": "Verified · sum withheld",
+      "verified_unavailable": "Verified · usage unavailable",
+      "pending_corroboration": "Pending server corroboration",
+      "unverified_conflict": "Not confirmed (evidence mismatch)",
+      "browser_unconfirmed": "Not confirmed (browser report missing)",
+      "legacy_unrecorded": "Not recorded (older client or trace)",
+      "answered": "Answered",
+      "insufficient": "Insufficient evidence",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "summaryState": {
+      "available": "Numeric summary available",
+      "withheld": "Sum withheld",
+      "unavailable": "Usage unavailable",
+      "none": "None",
+      "unrecorded": "Not recorded"
+    },
+    "counts": {
+      "answered": "Answered: {{count}}",
+      "insufficient": "Insufficient: {{count}}",
+      "failed": "Failed: {{count}}",
+      "stopped": "Stopped: {{count}}",
+      "modelInsufficient": "Model insufficient: {{count}}",
+      "verifiedWithNegativeVerdict": "Verified despite negative verdict: {{count}}",
+      "withheld": "Sum withheld: {{count}}",
+      "unavailable": "Usage unavailable: {{count}}"
+    },
     "mode": {
       "local": "Local analysis",
       "model": "Model",
@@ -4862,6 +4939,7 @@
     "rows": "Source records",
     "sample": "Sampled for model",
     "citations": "Citations",
+    "modelCitations": "Model response citations",
     "attached": "Excerpt attached",
     "yes": "Yes",
     "no": "No",
@@ -4893,6 +4971,26 @@
     "version": "Version"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · Recorded usage",
+      "subtotal": "Recorded model subtotal · {{value}}",
+      "models": "Identified model calls reporting usage · {{reported}}/{{total}}",
+      "missing": "Identified model calls without usage data · {{total}}",
+      "records": "Loaded records with usage · {{measured}}/{{total}}",
+      "unclassified": "Records with unknown call type · {{total}}",
+      "actual": "Actual consumption for the full trace is unknown.",
+      "sources": "Usage sources · {{refs}}",
+      "partialSources": "Showing {{shown}} of {{total}} reporting calls · {{refs}}",
+      "unreported": "No identified model call reported token usage.",
+      "overlap": "No subtotal. Nested calls may report the same tokens.",
+      "missing_parent": "No subtotal. Incomplete or conflicting parent links make double counting possible.",
+      "unknown": "The subtotal is outside the supported numeric range.",
+      "call": "Call [{{ref}}] recorded {{value}}.",
+      "noReport": "Call [{{ref}}] has no recorded token count.",
+      "absent": "Call [{{ref}}] is outside the submitted records. Its token count is unknown.",
+      "sample": "Only {{shown}}/{{total}} loaded records were submitted. This sample cannot establish the subtotal or coverage for all loaded records.",
+      "modelInsufficient": "Insufficient evidence for the model explanation"
+    },
     "clarify": {
       "model": "Which model did you mean by “{{model}}”?",
       "missing": "{{period}} · {{percentile}} was requested. Only P95 is available for this range.",
@@ -5645,6 +5743,12 @@
   "modelSpan": {
     "chat": "Model chat",
     "embedding": "Generate embeddings",
+    "imageGeneration": "Generate images",
+    "videoGeneration": "Generate video",
+    "audioGeneration": "Generate audio",
+    "speechSynthesis": "Synthesize speech",
+    "speechRecognition": "Recognize speech",
+    "modelRequest": "Model request",
     "originalName": "Original name: {{name}}"
   },
   "traceUserInput": {
@@ -6278,6 +6382,38 @@
     "refresh": "Refresh cost analysis"
   },
   "modelPricing": {
+    "import": {
+      "title": "Import price rules",
+      "description": "Preview a JSON or YAML document with up to 500 rules before saving. Import creates new effective-dated rules in this Space.",
+      "format": "Document format",
+      "document": "Rule document",
+      "file": "Upload JSON or YAML",
+      "fileLimit": "The document exceeds 1 MiB.",
+      "example": "Load example",
+      "validated": "Validated rules: {{count}}",
+      "preview": "Validate and preview",
+      "commit": "Import rules",
+      "error": "Could not import price rules."
+    },
+    "tariff": {
+      "discount": "Settlement multiplier {{value}}",
+      "conversion": "USD per currency unit: {{value}}",
+      "overrides": "Conditional overrides: {{count}}",
+      "nativeAmount": "Original amount: {{currency}} {{value}}",
+      "meters": {
+        "input": "Input tokens",
+        "output": "Output tokens",
+        "cacheReadInput": "Cache read tokens",
+        "cacheWriteInput": "Cache write tokens",
+        "reasoning": "Reasoning tokens",
+        "images": "Images",
+        "videoSeconds": "Video seconds",
+        "audioSeconds": "Audio seconds",
+        "characters": "Characters",
+        "requests": "Requests",
+        "embeddingTokens": "Embedding tokens"
+      }
+    },
     "observability": {
       "recordedCost": "Recorded cost",
       "sourceCostsHint": "This amount comes from your integration."
@@ -6372,6 +6508,7 @@
       "modelPlaceholder": "Model ID from telemetry",
       "identityHint": "Use the provider and model ID reported by the call. Do not use unknown. Sharing an API protocol does not mean the prices are the same.",
       "effectiveHint": "Required. Choose a past time deliberately for historical usage. Times use your device’s time zone.",
+      "conflict": "A rule with the same billing method already exists for this provider, model, and effective time. Go back to change the effective time or check the existing rule in the list.",
       "saveError": "Could not save the rule. Check the provider, model, rates, and effective time, then retry.",
       "back": "Back to edit",
       "saving": "Saving…",
@@ -6487,10 +6624,13 @@
           "reference": "Selected reference prices"
         },
         "reasons": {
+          "tariff_condition_missing": "Check that the call reports the usage and dimensions required by the pricing rule.",
+          "invalid_metered_usage": "Check the reported usage format, meter names and quantities. Each quantity must be a non-negative number.",
+          "invalid_reported_cost": "The reported cost could not be verified. Check the amount, currency and exchange rate.",
           "officialPrice": "No official rate is available for this model, so the estimate is unavailable.",
           "publisherExchangeRate": "The publisher lists a price in another currency. An exchange rate is needed to estimate the cost.",
-          "price": "A token rate is missing, so the full amount cannot be estimated.",
-          "usage": "Complete usage is missing, so an estimate is unavailable.",
+          "price": "A rate is missing, so the full amount cannot be estimated.",
+          "usage": "Some usage is missing, so the full cost cannot be estimated.",
           "identity": "Provider or model information is missing, so a price cannot be matched.",
           "time": "The call time is missing, so the applicable price is unknown.",
           "rules": "Price rules are invalid or conflicting. Review the price rules.",
@@ -6522,11 +6662,14 @@
       "publisher_exchange_rate_unavailable": "Exchange rate for publisher pricing unavailable",
       "price_not_configured": "No matching price configured",
       "pricing_time_missing": "Call timestamp unknown",
+      "tariff_condition_missing": "Missing usage or dimensions for conditional pricing",
+      "invalid_metered_usage": "Invalid or unsupported usage data",
+      "invalid_reported_cost": "Invalid reported cost or currency conversion",
       "price_not_effective": "No effective rule at this time",
       "usage_missing": "Usage not fully reported",
       "unsupported_pricing": "Unsupported pricing conditions",
       "overlapping_usage_buckets": "Token buckets overlap",
-      "price_bucket_missing": "Missing token bucket rate",
+      "price_bucket_missing": "Missing rate for a billing unit",
       "unsupported_currency": "Unsupported currency",
       "cost_missing": "Cost evidence missing",
       "ambiguous_nested_generations": "Ambiguous nested calls",
@@ -7078,7 +7221,8 @@
     "working": "Processing…",
     "testPassed": "Authenticated plugin readiness verified. This check does not execute a rule or validate workload cleanup.",
     "testFailed": "Readiness check failed. Check the service, token and provider configuration before retrying.",
-    "actionError": "The action failed. Refresh and try again. A connection referenced by a default binding or diagnoser cannot be deleted.",
+    "actionError": "The action failed. Refresh and try again.",
+    "deleteError": "Could not delete this connection. Check its default binding and diagnoser references, then try again.",
     "deleteTitle": "Delete “{{name}}”?",
     "deleteHelp": "This removes the saved connection. Remove its default binding and diagnoser references first. It does not uninstall the plugin service.",
     "spaceDefault": "Space execution default",
@@ -7272,8 +7416,10 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Send dashboard events over HTTP",
-    "supplementalHttpHelp": "Events may include file paths. Unchecking disables HTTP reporting for all apps in this Pilot instance.",
+    "supplementalHttp": "Enable dashboard statistics",
+    "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
+    "httpNoteLabel": "Note:",
+    "httpNote": "This setting applies to all apps in this Pilot instance. Events may include file paths.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
@@ -7546,7 +7692,19 @@
       "scenarios": {
         "guided": {
           "title": "Full walkthrough",
-          "description": "Follow Token trends from the dashboard, then run a rule and compare Traces."
+          "description": "Follow token trends, inspect MCP calls, run rule diagnosis, compare traces, and review the Quality Board."
+        },
+        "assistant": {
+          "title": "Local Trace Assistant & spend",
+          "description": "Compare two 24-hour windows by spend, growth rate, and 20% savings with no model key."
+        },
+        "subagent": {
+          "title": "Subagent, approval & previews",
+          "description": "Inspect Orion’s nested verifier, SKILL.md read, tool approval, second MCP server, and Markdown/HTML previews."
+        },
+        "unknownUsage": {
+          "title": "Unreported usage & pricing",
+          "description": "Open a legacy-gateway trace in 7d range to see omitted tokens and cost stay unknown, not zero."
         },
         "session": {
           "title": "Multi-turn session and cost",
@@ -7557,8 +7715,8 @@
           "description": "Open a failed MCP call to inspect arguments, the error, and the retry."
         },
         "skill": {
-          "title": "Skill calls and results",
-          "description": "Inspect the Skill’s inputs and result."
+          "title": "Skill calls and capacity check",
+          "description": "The Skill finishes, but its output flags an 18 GiB shortfall (168 required, 150 reserved)."
         },
         "decision": {
           "title": "Model routing and execution",
@@ -7638,7 +7796,26 @@
       "compare": "A ran successfully on the first attempt. B retried after a failure. Compare duration and token usage above, then inspect the MCP calls below.",
       "compareCalls": "Select MCP to show calls from both runs on the timeline and in the details.",
       "compareSelectCall": "B has an extra failed call. Select the highlighted row to inspect its arguments and duration.",
-      "compareEvidence": "These are the failed call’s arguments and duration in B. The timeline and details show the same call. You can replay the walkthrough from Help.",
+      "compareEvidence": "These are the failed call’s arguments and duration in B. Next, open the Quality Board to see the saved rule verdict, or finish here.",
+      "qualityBoard": "The Quality Board records your built-in rule check alongside trace verdicts. Continue to Orion release readiness next, or finish the walkthrough.",
+      "qualityLoading": "Loading the selected Quality Board batch…",
+      "qualityError": "The selected Quality Board batch could not be loaded. Retry or check access.",
+      "assistantOpen": "Open Trace Assistant to compare the two 24-hour demo windows locally.",
+      "assistantCostTab": "Switch back to the Range cost tab to continue the local cost walkthrough.",
+      "assistantTotals": "This active batch isolates two 24-hour windows (25 → 77 priced calls, simulated total spend down). Totals and model breakdown stay separate because a breakdown locates change without proving its cause.",
+      "assistantDrivers": "Select “{{driversAction}}” to see which model added the most simulated spend (gpt-4o-mini).",
+      "assistantGrowth": "Next, select “{{growthAction}}” to rank models by growth rate instead (gpt-4.1-mini).",
+      "assistantSavings": "Select “{{savingsAction}}” at this point on gpt-4.1-mini to estimate savings (gpt-4.1 has no current calls, so a usage cut does not apply there).",
+      "assistantCurrentPeriod": "You switched to the previous period. Select “{{currentAction}}” to return to the current period, then re-run the model ranking to continue.",
+      "assistantDone": "You completed the local cost sequence without a model key. Next, open the legacy-gateway trace separately to see how unreported usage stays unknown outside the priced scene.",
+      "skillShortfall": "The retention-audit Skill itself succeeded, so check the output below: the capacity check fails with an 18 GiB shortfall (168 GiB required, 150 GiB reserved).",
+      "demoSelectSkillSpan": "Select the retention-audit span to inspect its 18 GiB capacity shortfall.",
+      "subagentBranch": "Orion release readiness delegates to the nested policy-verifier subagent, which reads capacity-checklist/SKILL.md while the trace preview stays anchored to the primary Release reviewer.",
+      "subagentApproval": "Follow the tree to Tool authorization check (auto-approved tool_approval, 94% confidence) linked to the second MCP server, capacity_registry.reserve_quota.",
+      "subagentExpandCallList": "Expand the call list first to browse Orion’s tree and open Draft the release readiness report or publish_status_page.",
+      "subagentPreviews": "Open Draft the release readiness report for the concise Markdown handoff and publish_status_page for the offline static HTML status report. Next, try the local Trace Assistant.",
+      "unknownUsage": "This trace ran through the legacy gateway in a 7-day range outside the active priced scene. Because usage was omitted, tokens and cost remain unknown rather than zero.",
+      "demoSelectUnknownSpan": "Select the Legacy gateway completion span to verify that omitted usage stays unknown.",
       "mcpSearch": "Search MCP registries, for example fetch. Official registry entries can generate configuration; directory results link to the original project’s setup instructions.",
       "mcpRegistrySelect": "Choose a service from the official registry results and click Configure.",
       "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
@@ -7661,7 +7838,11 @@
       "continueToDiagnosis": "Continue to rule diagnosis",
       "backToCall": "Return to call",
       "viewComparison": "Compare the two runs",
-      "compareCalls": "Compare calls"
+      "compareCalls": "Compare calls",
+      "viewQualityBoard": "Open Quality Board",
+      "openReleaseReview": "Inspect Orion review",
+      "openTraceAssistant": "Open Trace Assistant",
+      "openUnknownUsage": "Inspect unreported usage"
     },
     "continue": "Continue walkthrough",
     "browse": "Explore existing data",
@@ -7669,7 +7850,12 @@
       "dashboard": "Explore the dashboard",
       "mcp": "Understand MCP calls",
       "diagnosis": "Run a rule diagnosis",
-      "compare": "Compare Traces"
+      "compare": "Compare Traces",
+      "quality": "Review Quality Board",
+      "assistant": "Local Trace Assistant",
+      "subagent": "Orion release readiness",
+      "skill": "Skill capacity check",
+      "unknownUsage": "Unreported usage"
     }
   },
   "telemetryImport": {
@@ -7761,7 +7947,7 @@
         "no_verified_writes": "This job ended without verified writes. Already present ({{unchanged}}) · Exceptions ({{exceptions}})."
       },
       "openNative": "Open native Trace",
-      "scopeUnavailable": "The target Agent for this Trace could not be resolved.",
+      "scopeUnavailable": "Target Agent unavailable",
       "boundsUnavailable": "The verified Trace time bounds are unavailable. Native Trace navigation is unavailable for this page.",
       "incompleteSource": "Incomplete source · {{reason}}",
       "observedRange": "Observed time range",
@@ -7956,8 +8142,8 @@
       "to": "To (exclusive)",
       "timezone": "Times are entered in {{zone}} and sent in UTC. End the window at least one hour ago so source ingestion can settle.",
       "testFirst": "Test the source connection and choose a project before creating a draft.",
-      "createCheck": "Create draft and check",
-      "checking": "Preparing and checking draft…"
+      "createCheck": "Check import scope",
+      "checking": "Checking import scope…"
     },
     "jobs": {
       "title": "View existing & running imports",
@@ -8062,6 +8248,8 @@
       "telemetry_import_worker_error": "The import worker stopped unexpectedly. Ask the deployment operator to check the backend logs for this job before retrying.",
       "unknownCode": "Import request failed ({{code}}).",
       "target_agent_unavailable": "The target Agent is unavailable in this Space. Choose an active or pending Agent you can use.",
+      "target_agent_not_found": "The target Agent was not found in this Space. Choose another Agent.",
+      "target_agent_not_owned": "Choose an Agent you own to import data into this Space.",
       "target_datasource_unavailable": "The target needs an enabled SigNoz traces data source with an agent_product_filter.",
       "space_import_already_active": "This Space already has an active or paused import. Finish or cancel that job first.",
       "multiple_backend_replicas": "This import worker requires a single backend replica.",
@@ -8094,6 +8282,7 @@
       "source_credentials_unavailable": "The backend could not load the job’s stored source credentials.",
       "telemetry_import_disabled": "Historical imports are disabled. Set AIVISION_TELEMETRY_IMPORT_ENABLED=true on the backend and restart it before running an import.",
       "telemetry_import_check_required": "Run a fresh check before starting this import.",
+      "telemetry_import_preflight_blocked": "The preflight check blocked this import. Review the import settings and try again.",
       "telemetry_import_changed_during_check": "The job changed during the check. Refresh the job and run the check again.",
       "telemetry_import_journal_expired": "The trace journal expired 30 days after job close.",
       "telemetry_import_bounds_unavailable": "Verified trace time bounds are unavailable.",
@@ -8111,5 +8300,18 @@
       "verify_mismatch_circuit_breaker": "Consecutive write verification mismatches automatically paused this import.",
       "consecutiveVerificationMismatches": "This import paused automatically after {{value}} consecutive write verification mismatches."
     }
+  },
+  "queryCapacity": {
+    "busy": "Query capacity is temporarily busy. Retry shortly.",
+    "pageEncodedLimit": "This page exceeds the response size limit. Reduce the page size or narrow the time range.",
+    "pageEncodedLimitNoPage": "This response exceeds the encoded size limit. Choose a shorter time range.",
+    "windowSourceLimit": "Data in this time range exceeds the query window budget. Narrow the time range (reducing page size alone may not help).",
+    "windowSourceLimitNoPage": "Data in this time range exceeds the query window budget. Choose a shorter time range.",
+    "singleTraceLimit": "A single Trace in this range exceeds the Trace payload limit. Narrowing the time range will still fail while that Trace is included; filter it out or inspect it individually.",
+    "singleTraceLimitDetail": "This Trace exceeds the single-Trace payload limit. Narrowing the time range will still fail while this Trace is included.",
+    "singleSpanLimit": "A single Span in this range exceeds the per-Span payload limit. Narrowing the time range will not reduce that Span’s size; inspect its metadata or filter to other Traces.",
+    "genericWindow": "Query data exceeds the capacity limit. Choose a shorter time range.",
+    "genericDetail": "This Trace exceeds the query size limit.",
+    "reducePageSize": "Switch to {{count}} per page"
   }
 }

@@ -208,6 +208,89 @@ class AgentLensProxyParameterTests(SimpleTestCase):
         self.assertEqual(forwarded_body["spec"]["query"]["table"], "trace_table")
         self.assertEqual(forwarded_body["spec"]["query"]["limit"], 500)
 
+    @patch("apps.core.views.agentlens_proxy._audit_log")
+    @patch("apps.core.views.agentlens_proxy._apply_update_audit_fields")
+    @patch("apps.core.views.agentlens_proxy._forward_patch")
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    @patch("apps.core.views.agentlens_proxy._check_space")
+    def test_dataset_update_rejects_null_and_non_object_spec_before_audit_or_forward(
+        self,
+        check_space,
+        forward_get,
+        forward_patch,
+        apply_audit_fields,
+        audit_log,
+    ):
+        check_space.return_value = (object(), None)
+        apply_audit_fields.side_effect = lambda body, _request: body
+        forward_get.return_value = Response(
+            {
+                "code": 0,
+                "message": "success",
+                "data": {
+                    "space_uuid": "space-1",
+                    "type": "signoz",
+                    "spec": {
+                        "runtime_type": "codex",
+                        "query": {"table": "trace_table", "limit": 1000},
+                    },
+                },
+            }
+        )
+        view = DiagnoseDatasetDetailView()
+
+        for bad_spec in (None, [], "invalid", 123):
+            request = view.initialize_request(
+                APIRequestFactory().patch("/", {"spec": bad_spec}, format="json")
+            )
+            response = view.patch(request, space_id="space-1", dataset_uuid="ds-1")
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.data["code"], 4220)
+
+        forward_patch.assert_not_called()
+        audit_log.assert_not_called()
+
+    @patch("apps.core.views.agentlens_proxy._audit_log")
+    @patch("apps.core.views.agentlens_proxy._apply_update_audit_fields")
+    @patch("apps.core.views.agentlens_proxy._forward_patch")
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    @patch("apps.core.views.agentlens_proxy._check_space")
+    def test_dataset_update_omitting_spec_still_forwards(
+        self,
+        check_space,
+        forward_get,
+        forward_patch,
+        apply_audit_fields,
+        audit_log,
+    ):
+        check_space.return_value = (object(), None)
+        apply_audit_fields.side_effect = lambda body, _request: body
+        forward_get.return_value = Response(
+            {
+                "code": 0,
+                "message": "success",
+                "data": {
+                    "space_uuid": "space-1",
+                    "type": "signoz",
+                    "spec": {"runtime_type": "codex", "query": {"table": "trace_table"}},
+                },
+            }
+        )
+        forwarded = object()
+        forward_patch.return_value = forwarded
+        view = DiagnoseDatasetDetailView()
+        request = view.initialize_request(
+            APIRequestFactory().patch("/", {"description": "updated"}, format="json")
+        )
+
+        response = view.patch(request, space_id="space-1", dataset_uuid="ds-1")
+
+        self.assertIs(response, forwarded)
+        forward_patch.assert_called_once_with(
+            "/api/v1/dataset/ds-1", {"description": "updated"}
+        )
+        audit_log.assert_called_once()
+
     @patch(
         "apps.core.views.agentlens_proxy._require_scoped_agent",
         return_value=("codex", None),

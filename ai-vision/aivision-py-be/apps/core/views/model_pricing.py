@@ -65,12 +65,24 @@ class ModelPricingRuleCreateView(APIView):
         ctx = _context(request, space_id, MODEL_PRICING_MANAGE)
         try:
             rule = pricing.create_rule(space=ctx.space, user=request.user, data=request.data)
+        except pricing.PricingRuleConflict as exc:
+            return error_response(exc.public_message, data={'error_key': 'PRICING_RULE_CONFLICT'})
         except pricing.PricingValidationError as exc:
             return error_response(exc.public_message)
         except pricing.PricingError as exc:
             logger.warning("Could not save pricing rule (%s)", type(exc).__name__)
             return error_response("Could not save the pricing rule. Try again later.")
         return success_response(pricing.serialize_rule(rule))
+
+
+class ModelPricingRuleImportView(APIView):
+    def post(self, request, space_id):
+        ctx = _context(request, space_id, MODEL_PRICING_MANAGE)
+        try:
+            result = pricing.import_rules(space=ctx.space, user=request.user, data=request.data)
+        except pricing.PricingValidationError as exc:
+            return error_response(exc.public_message)
+        return success_response(result)
 
 
 class ModelPricingRuleDetailView(APIView):
@@ -85,6 +97,31 @@ class ModelPricingRuleDetailView(APIView):
         rule.gmt_deleted = timezone.now()
         rule.save(update_fields=['gmt_deleted'])
         return success_response({'uuid': rule.uuid, 'deleted': True})
+
+
+_PRICING_CAPACITY_MESSAGES = {
+    "window_source_limit": (
+        "Pricing inventory exceeds the query window budget. Narrow the time range."
+    ),
+    "page_encoded_limit": (
+        "Pricing inventory exceeds the encoded response budget. Narrow the time range."
+    ),
+    "single_trace_limit": (
+        "Pricing inventory includes a Trace that exceeds the single-Trace payload budget."
+    ),
+    "source_trace_payload_limit": (
+        "Pricing inventory includes a Trace that exceeds the single-Trace payload budget."
+    ),
+    "single_span_limit": (
+        "Pricing inventory includes a Span that exceeds the single-Span payload budget."
+    ),
+    "span_payload_limit": (
+        "Pricing inventory includes a Span that exceeds the single-Span payload budget."
+    ),
+}
+_DEFAULT_PRICING_CAPACITY_MESSAGE = (
+    "Pricing inventory exceeds the query budget. Narrow the time range."
+)
 
 
 class ModelPricingInventoryView(APIView):
@@ -102,11 +139,20 @@ class ModelPricingInventoryView(APIView):
         except TraceQueryServiceError as exc:
             if exc.code == 3036:
                 return error_response(
-                    'Pricing inventory exceeds the query budget. Narrow the time range.',
-                    code=exc.code, status=413,
+                    _PRICING_CAPACITY_MESSAGES.get(
+                        exc.reason, _DEFAULT_PRICING_CAPACITY_MESSAGE
+                    ),
+                    code=exc.code,
+                    status=413,
+                    data=exc.public_data(),
                 )
             if exc.code == 3037:
-                response = error_response('Pricing inventory is busy. Retry shortly.', code=exc.code, status=429)
+                response = error_response(
+                    'Pricing inventory is busy. Retry shortly.',
+                    code=exc.code,
+                    status=429,
+                    data=exc.public_data(),
+                )
                 retry_after = exc.public_retry_after()
                 if retry_after is not None:
                     response['Retry-After'] = retry_after

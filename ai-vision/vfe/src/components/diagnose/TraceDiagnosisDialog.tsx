@@ -107,7 +107,21 @@ export function TraceDiagnosisDialog({
               userUuid={userUuid}
               traceIds={traceIds}
               taskUuid={accepted?.task_uuid}
-              onAccepted={setAccepted}
+              onSubmitStarted={(request) => {
+                guide?.registerGuidedDiagnosisRun(
+                  request.request_id,
+                  request.diagnoser_uuid,
+                  request.trace_ids
+                )
+              }}
+              onAccepted={(next) => {
+                setAccepted(next)
+                guide?.recordDiagnosisQualityUrl(
+                  traceIds,
+                  qualityResultsUrl(scope, next.job_uuid, next.task_uuid),
+                  next.request_id
+                )
+              }}
               authorizationRevoked={denied}
               onDenied={() => setDenied(true)}
               onOpenRecord={(record, spanId, target, completedRuleSource) => {
@@ -141,6 +155,7 @@ export function TraceDiagnosisDialog({
               <div className="mt-3 text-right">
                 <Link
                   className="text-xs text-primary underline underline-offset-4"
+                  data-product-guide="open-quality-results"
                   to={qualityResultsUrl(
                     scope,
                     accepted.job_uuid,

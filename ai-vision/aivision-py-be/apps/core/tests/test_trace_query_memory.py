@@ -85,8 +85,334 @@ class TraceResponseMemoryTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError) as raised:
             _SigNozClient._decode(capacity)
         self.assertEqual(raised.exception.code, 3036)
+        self.assertIsNone(raised.exception.reason)
+        self.assertEqual(raised.exception.details, {})
         self.assertIsNone(raised.exception.public_retry_after())
         self.assertTrue(capacity.raw.closed)
+
+    def test_413_extracts_safe_capacity_reasons_and_budget_details(self):
+        cases = (
+            (
+                {"status": "error", "error": {"code": "resource_exhausted", "message": "page and facets exceed 24 MiB encoded budget"}},
+                "page_encoded_limit",
+                {"limit_bytes": 24 * 1024 * 1024},
+            ),
+            (
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "resource_exhausted",
+                        "message": "complete recovery window exceeds resource bound (50000 Traces, 500000 spans, 512 MiB source, 16 MiB per span)",
+                    },
+                },
+                "window_source_limit",
+                {
+                    "limit_bytes": 512 * 1024 * 1024,
+                    "limit_traces": 50000,
+                    "limit_spans": 500000,
+                    "limit_span_bytes": 16 * 1024 * 1024,
+                },
+            ),
+            (
+                {
+                    "status": "error",
+                    "error": {
+                        "reason": "source_trace_payload_limit",
+                        "message": "single trace exceeds 128 MiB payload limit",
+                    },
+                },
+                "single_trace_limit",
+                {"limit_bytes": 128 * 1024 * 1024},
+            ),
+            (
+                {
+                    "status": "error",
+                    "error": {
+                        "reason": "span_payload_limit",
+                        "message": "single span exceeds 16 MiB payload limit",
+                    },
+                },
+                "single_span_limit",
+                {"limit_bytes": 16 * 1024 * 1024},
+            ),
+        )
+        for body, expected_reason, expected_details in cases:
+            with self.subTest(reason=expected_reason):
+                raw = response(json.dumps(body).encode(), status=413)
+                with self.assertRaises(TraceQueryServiceError) as raised:
+                    _SigNozClient._decode(raw)
+                self.assertEqual(raised.exception.code, 3036)
+                self.assertEqual(raised.exception.reason, expected_reason)
+                self.assertEqual(raised.exception.details, expected_details)
+                self.assertEqual(
+                    raised.exception.public_data(),
+                    {**expected_details, "reason": expected_reason},
+                )
+                self.assertTrue(raw.raw.closed)
+
+    def test_413_error_body_is_bounded_and_never_leaks_upstream_secrets(self):
+        sensitive = (
+            "https://admin:topsecret@signoz.internal:8080/query "
+            "SELECT * FROM signoz_traces WHERE space_id = 'secret-space'"
+        )
+        raw = response(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": f"complete recovery window exceeds resource bound (512 MiB source) {sensitive}",
+                        "details": {
+                            "limit_bytes": 536870912,
+                            "sql": sensitive,
+                            "url": sensitive,
+                            "invalid_bool": True,
+                        },
+                    },
+                }
+            ).encode(),
+            status=413,
+        )
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            _SigNozClient._decode(raw)
+        self.assertEqual(raised.exception.code, 3036)
+        self.assertEqual(raised.exception.reason, "window_source_limit")
+        self.assertEqual(raised.exception.details, {"limit_bytes": 536870912})
+        serialized = json.dumps(
+            {"message": raised.exception.message, "data": raised.exception.public_data()}
+        )
+        for leaked in ("topsecret", "signoz.internal", "SELECT", "secret-space"):
+            self.assertNotIn(leaked, serialized)
+        self.assertTrue(raw.raw.closed)
+
+        oversized = response(
+            json.dumps(
+                {
+                    "error": {
+                        "reason": "page_encoded_limit",
+                        "padding": "x" * 9000,
+                    }
+                }
+            ).encode(),
+            status=413,
+        )
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            _SigNozClient._decode(oversized)
+        self.assertEqual(raised.exception.code, 3036)
+        self.assertIsNone(raised.exception.reason)
+        self.assertEqual(raised.exception.details, {})
+        self.assertTrue(oversized.raw.closed)
+
+    def test_413_error_body_reader_strictly_caps_reads_at_8_kib(self):
+        class CountingBytesIO(io.BytesIO):
+            def __init__(self, data: bytes):
+                super().__init__(data)
+                self.bytes_read = 0
+
+            def read(self, size: int = -1) -> bytes:
+                chunk = super().read(size)
+                self.bytes_read += len(chunk)
+                return chunk
+
+        # 99,999-byte fixture without Content-Length: reads at most 8,192 bytes and skips parsing.
+        large_payload = json.dumps(
+            {"error": {"reason": "page_encoded_limit", "padding": "x" * 99940}}
+        ).encode()
+        self.assertGreater(len(large_payload), 99000)
+        buf = CountingBytesIO(large_payload)
+        raw = response(b"", status=413)
+        raw.raw = HTTPResponse(body=buf, preload_content=False)
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            _SigNozClient._decode(raw)
+        self.assertEqual(raised.exception.code, 3036)
+        self.assertIsNone(raised.exception.reason)
+        self.assertLessEqual(buf.bytes_read, 8192)
+        self.assertTrue(raw.raw.closed)
+
+        # Declared Content-Length > 8 KiB without Content-Encoding skips reading altogether.
+        buf_declared = CountingBytesIO(large_payload)
+        raw_declared = response(
+            b"",
+            headers={"Content-Length": str(len(large_payload))},
+            status=413,
+        )
+        raw_declared.raw = HTTPResponse(body=buf_declared, preload_content=False)
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            _SigNozClient._decode(raw_declared)
+        self.assertEqual(raised.exception.code, 3036)
+        self.assertIsNone(raised.exception.reason)
+        self.assertEqual(buf_declared.bytes_read, 0)
+        self.assertTrue(raw_declared.raw.closed)
+
+        # Exact 8,192-byte valid JSON error body parses cleanly.
+        prefix = b'{"error":{"reason":"page_encoded_limit","padding":"'
+        suffix = b'"}}'
+        exact_payload = prefix + (b"a" * (8192 - len(prefix) - len(suffix))) + suffix
+        self.assertEqual(len(exact_payload), 8192)
+        buf_exact = CountingBytesIO(exact_payload)
+        raw_exact = response(b"", status=413)
+        raw_exact.raw = HTTPResponse(body=buf_exact, preload_content=False)
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            _SigNozClient._decode(raw_exact)
+        self.assertEqual(raised.exception.code, 3036)
+        self.assertEqual(raised.exception.reason, "page_encoded_limit")
+        self.assertEqual(buf_exact.bytes_read, 8192)
+        self.assertTrue(raw_exact.raw.closed)
+
+    def test_413_distinguishes_metadata_window_encoded_page_and_single_trace_outline(self):
+        client = _SigNozClient({"endpoint": "https://fixture.invalid"})
+        cases = (
+            (
+                "/api/v1/ai-vision/traces/page",
+                {"page": 1, "limit": 20},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "trace page exceeds resource budget: metadata window exceeds 200000 spans, 16 MiB metadata or 64 KiB per span; narrow the time range",
+                    },
+                },
+                "window_source_limit",
+                {
+                    "limit_spans": 200000,
+                    "limit_bytes": 16 * 1024 * 1024,
+                    "limit_span_bytes": 64 * 1024,
+                },
+            ),
+            (
+                "/api/v1/ai-vision/traces/page",
+                {"page": 1, "limit": 20},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "trace page exceeds resource budget: page and facets exceed 24 MiB encoded budget; reduce page size or narrow the time range",
+                    },
+                },
+                "page_encoded_limit",
+                {"limit_bytes": 24 * 1024 * 1024},
+            ),
+            (
+                "/api/v1/ai-vision/traces/page",
+                {"page": 1, "limit": 20},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "trace page exceeds resource budget: decoded page exceeds 24 MiB encoded budget; reduce page size or narrow the time range",
+                    },
+                },
+                "page_encoded_limit",
+                {"limit_bytes": 24 * 1024 * 1024},
+            ),
+            (
+                "/api/v1/ai-vision/traces/00000000000000000000000000000027",
+                {"view": "outline"},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "complete recovery window exceeds response byte budget; narrow the time range",
+                    },
+                },
+                "single_trace_limit",
+                {},
+            ),
+            (
+                "/api/v1/ai-vision/traces/00000000000000000000000000000027",
+                {"view": "preview"},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "complete recovery window exceeds response byte budget; narrow the time range",
+                    },
+                },
+                "single_trace_limit",
+                {},
+            ),
+            (
+                "/api/v1/ai-vision/traces/00000000000000000000000000000027",
+                {"view": "outline"},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "single span exceeds 16 MiB payload limit",
+                    },
+                },
+                "single_span_limit",
+                {"limit_bytes": 16 * 1024 * 1024},
+            ),
+            (
+                "/api/v1/ai-vision/traces/read-model/window",
+                {"from": 1, "to": 2},
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "complete recovery window exceeds response byte budget; narrow the time range",
+                    },
+                },
+                "window_source_limit",
+                {},
+            ),
+        )
+        for path, params, body, expected_reason, expected_details in cases:
+            with self.subTest(path=path, view=params.get("view"), reason=expected_reason):
+                raw = response(json.dumps(body).encode(), status=413)
+                with patch(
+                    "apps.core.trace_query.signoz.provider.requests.get",
+                    return_value=raw,
+                ):
+                    with self.assertRaises(TraceQueryServiceError) as raised:
+                        client.get(path, params=params)
+                self.assertEqual(raised.exception.code, 3036)
+                self.assertEqual(raised.exception.reason, expected_reason)
+                self.assertEqual(raised.exception.details, expected_details)
+                self.assertTrue(raw.raw.closed)
+
+        # Legacy 400 recovery budget error on a single trace outline also attributes to single_trace_limit.
+        raw_400 = response(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error": {
+                        "code": "invalid_input",
+                        "message": "complete recovery window exceeds response byte budget; narrow the time range",
+                    },
+                }
+            ).encode(),
+            status=400,
+        )
+        with patch(
+            "apps.core.trace_query.signoz.provider.requests.get",
+            return_value=raw_400,
+        ):
+            with self.assertRaises(TraceQueryServiceError) as raised:
+                client.get(
+                    "/api/v1/ai-vision/traces/00000000000000000000000000000027",
+                    params={"view": "outline"},
+                )
+        self.assertEqual(raised.exception.code, 3036)
+        self.assertEqual(raised.exception.reason, "single_trace_limit")
+        self.assertTrue(raw_400.raw.closed)
+
+    def test_429_extracts_known_busy_reason_and_keeps_retry_after(self):
+        raw = response(
+            json.dumps(
+                {"error": {"reason": "concurrency_limit", "message": "query concurrency limit reached"}}
+            ).encode(),
+            {"Retry-After": "4"},
+            status=429,
+        )
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            _SigNozClient._decode(raw)
+        self.assertEqual(raised.exception.code, 3037)
+        self.assertEqual(raised.exception.reason, "query_capacity_busy")
+        self.assertEqual(raised.exception.public_data(), {"reason": "query_capacity_busy"})
+        self.assertEqual(raised.exception.public_retry_after(), "4")
+        self.assertTrue(raw.raw.closed)
 
 @override_settings(AIVISION_TRACE_QUERY_CONCURRENCY=1, AIVISION_TRACE_REQUEST_MAX_BYTES=100)
 class TraceAdmissionTests(SimpleTestCase):

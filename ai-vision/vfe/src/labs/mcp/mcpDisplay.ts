@@ -7,7 +7,7 @@ import {
   type StatTone,
 } from "@/components/labs/shared/labsFormat"
 import { nanoDurationMs } from "@/components/traces-otel/format"
-import { hasPilotToolError } from "@/components/traces-otel/spanStatus"
+import { hasExplicitErrorMarker } from "@/components/traces-otel/spanStatus"
 import type { OTelSpan } from "@/components/traces-otel/types"
 
 import type { McpDrawerTab, McpHealth, McpServerConfig } from "./types"
@@ -112,15 +112,8 @@ export function paramsFromInputSchema(
   )
 }
 
-/** Status codes arrive as 2, "2", "ERROR" or "STATUS_CODE_ERROR" depending on the provider. */
 export function isErrorSpan(span: OTelSpan): boolean {
-  const code = String(span.status?.code ?? "").toUpperCase()
-  return (
-    code === "2" ||
-    code.endsWith("ERROR") ||
-    hasPilotToolError(span) ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR"
-  )
+  return hasExplicitErrorMarker(span)
 }
 
 /** Argument attribute variants written by the plugins, in probe order. */

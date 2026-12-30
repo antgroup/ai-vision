@@ -1,6 +1,12 @@
 import type { OTelSpan } from "./types"
 import { getModelSpanPresentation } from "../traces/shared/modelSpanPresentation.ts"
-import { messageRole, messageText, resolveToolOutcome } from "./spanContent.ts"
+import {
+  messageRole,
+  messageText,
+  resolveToolOutcome,
+  resolveToolSpanOutcome,
+} from "./spanContent.ts"
+import { resolveMcpSpanInfo } from "../../labs/mcp/mcpSpanInfo.ts"
 import { nanoDurationMs } from "./format.ts"
 import { spanIO, type SpanIOValue } from "./spanIO.ts"
 import {
@@ -133,6 +139,13 @@ function body(value: ObjectValue): ObjectValue {
       : value
 }
 
+// A tool message can report a failure outside the body holding a partial result.
+function toolOutcomeSource(message: ObjectValue, payload = body(message)) {
+  return message !== payload && resolveToolOutcome(message) === "error"
+    ? message
+    : payload
+}
+
 const sequence = recordedMessageSequence
 
 interface ToolCall {
@@ -154,6 +167,7 @@ interface Message {
 
 function normalize(raw: ObjectValue): Message {
   const value = body(raw)
+  const role = messageRole(raw)!
   const additional = record(value.additional_kwargs)
     ? value.additional_kwargs
     : {}
@@ -175,7 +189,7 @@ function normalize(raw: ObjectValue): Message {
     value.content === "" ||
     (Array.isArray(value.content) && value.content.length === 0)
   return {
-    role: messageRole(raw)!,
+    role,
     content:
       emptyContent && contentParts.length
         ? contentParts
@@ -209,7 +223,7 @@ function normalize(raw: ObjectValue): Message {
         content: part.response,
         raw: part,
       })),
-    raw: value,
+    raw: role === "tool" ? toolOutcomeSource(raw, value) : value,
   }
 }
 
@@ -299,12 +313,23 @@ function reportedModelOutcome(span: OTelSpan): Outcome {
 function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
   if (span && error(span)) return "error"
   const protocol = raw ? resolveToolOutcome(raw) : "unknown"
+  if (protocol === "error") return "error"
+  if (span) {
+    const attrs = span.attributes ?? {}
+    const reported = resolveToolSpanOutcome(span, result)
+    if (reported === "error") return "error"
+    // As in the call card, a generic OK span alone cannot prove completion.
+    if (
+      result !== undefined &&
+      result !== null &&
+      reported === "ok" &&
+      (attrs["pilot.tool.outcome"] === "ok" || resolveMcpSpanInfo(attrs))
+    )
+      return "ok"
+  }
   const value = resolveToolOutcome(result)
-  return protocol === "error" || value === "error"
-    ? "error"
-    : value === "ok" || protocol === "ok"
-      ? "ok"
-      : "unknown"
+  if (value === "error") return "error"
+  return value === "ok" || protocol === "ok" ? "ok" : "unknown"
 }
 
 interface Observed {
@@ -959,10 +984,11 @@ export function buildTraceProcess(
         field: "input",
         attributeKey: input.attributeKey,
       })
-    const rawResult =
+    const toolMessage =
       output && record(output.value) && messageRole(output.value) === "tool"
-        ? body(output.value)
+        ? output.value
         : undefined
+    const rawResult = toolMessage && body(toolMessage)
     const result =
       rawResult && Object.hasOwn(rawResult, "content")
         ? rawResult.content
@@ -974,7 +1000,11 @@ export function buildTraceProcess(
         field: "output",
         attributeKey: output.attributeKey,
       })
-    const reported = outcome(result, rawResult, span)
+    const reported = outcome(
+      result,
+      toolMessage && toolOutcomeSource(toolMessage, rawResult),
+      span
+    )
     if (reported === "error" || entry.outcome !== "error")
       entry.outcome = reported
   }

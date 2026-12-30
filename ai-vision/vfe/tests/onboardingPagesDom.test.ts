@@ -11,8 +11,12 @@ import ts from "typescript"
 
 const require = createRequire(import.meta.url)
 const sourceRoot = fileURLToPath(new URL("../src", import.meta.url))
-const messages = JSON.parse(
-  readFileSync(path.join(sourceRoot, "i18n/locales/zh-CN.json"), "utf8")
+const locales = ["zh-CN", "en-US", "ja-JP"] as const
+const resources = Object.fromEntries(
+  locales.map((locale) => {
+    const file = path.join(sourceRoot, "i18n/locales", `${locale}.json`)
+    return [locale, { translation: JSON.parse(readFileSync(file, "utf8")) }]
+  })
 )
 const traceId = "a".repeat(32)
 const rootSpanId = "1".repeat(16)
@@ -91,7 +95,7 @@ const frameworks = [
     frameworkId: "eino",
     label: "Eino",
     language: "go",
-    runtime: "Go 1.25+",
+    runtime: "Go 1.26+",
     install:
       "go mod init eino-example\ngo get github.com/cloudwego/eino@v0.9.22",
     code: 'package main\nimport "fmt"\nfunc main() { fmt.Println("complete Eino example") }\n',
@@ -207,7 +211,7 @@ async function fixture(
   const i18n = createInstance()
   await i18n.init({
     lng: "zh-CN",
-    resources: { "zh-CN": { translation: messages } },
+    resources,
     initImmediate: false,
   })
   const requests: {
@@ -539,6 +543,10 @@ async function fixture(
     click,
     selectProject,
     enterInput,
+    async setLocale(locale: (typeof locales)[number]) {
+      await i18n.changeLanguage(locale)
+      await render()
+    },
     async setSpacePermissions(permissions: string[]) {
       spacePermissions = permissions
       await render()
@@ -1773,11 +1781,22 @@ test("Go selects Eino, preserves the project, and downloads the exact Go program
       page.button("Eino").querySelector("img")?.getAttribute("src"),
       "/assets/frameworks/eino.png"
     )
-    assert.match(
-      page.document.querySelector('pre[aria-label="安装依赖"]')!.textContent ||
-        "",
-      /go mod init/
-    )
+    for (const locale of locales) {
+      await page.setLocale(locale)
+      const label = page.text("langfuseOnboarding.installLabel")
+      const command = page.document.querySelector(`pre[aria-label="${label}"]`)
+      assert.match(command?.textContent ?? "", /go mod init/, locale)
+      const install = command?.closest("div:has(h3)")
+      assert.ok(install, `${locale} Eino install section`)
+      const badge = [...install.querySelectorAll("span")].find(
+        (span) =>
+          span.textContent?.includes("Go 1.26+") &&
+          !span.closest('[hidden], [aria-hidden="true"]')
+      )
+      assert.ok(badge, `${locale} Eino install badge should show Go 1.26+`)
+      assert.doesNotMatch(install.textContent ?? "", /Go\s*1\.25\b/, locale)
+    }
+    await page.setLocale("zh-CN")
     assert.doesNotMatch(
       page.document.body.textContent || "",
       /pip install|npm install|Node.js 22/

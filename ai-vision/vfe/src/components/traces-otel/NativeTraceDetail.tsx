@@ -28,6 +28,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
+import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
 import { isTraceBusyError } from "@/agents/traces/tracePreparation"
 import {
   parseTraceContentFilter,
@@ -1821,20 +1825,33 @@ export function NativeTraceDetail({
       outline && agentProduct && span.span_id === rootSpan?.span_id
         ? {
             ...span,
-            attributes: { "ant.agent.product": agentProduct, ...span.attributes },
+            attributes: {
+              "ant.agent.product": agentProduct,
+              ...span.attributes,
+            },
           }
         : span,
     [outline, agentProduct, rootSpan?.span_id]
   )
   const processModel = useMemo(
     () =>
-      buildTraceProcess((processQuery.data?.spans ?? spans).map(withRootProduct), {
-        output: semantics?.output,
-        outputSourceSpanId,
-        outputState: semantics?.outputState,
-        includeModelCallsWithoutMessages: codexEntry,
-      }),
-    [spans, processQuery.data, semantics, outputSourceSpanId, codexEntry, withRootProduct]
+      buildTraceProcess(
+        (processQuery.data?.spans ?? spans).map(withRootProduct),
+        {
+          output: semantics?.output,
+          outputSourceSpanId,
+          outputState: semantics?.outputState,
+          includeModelCallsWithoutMessages: codexEntry,
+        }
+      ),
+    [
+      spans,
+      processQuery.data,
+      semantics,
+      outputSourceSpanId,
+      codexEntry,
+      withRootProduct,
+    ]
   )
   const labsEnabled = labsApi
   const hasExplicitTraceInput = useMemo(
@@ -2718,7 +2735,18 @@ export function NativeTraceDetail({
                 {traceId}
                 {typeof statusCode === "number" && ` · HTTP ${statusCode}`}
               </p>
-              {!isError && (
+              {isError ? (
+                (() => {
+                  const detailCapacityError = classifyCapacityError(error)
+                  return detailCapacityError ? (
+                    <p className="max-w-md text-muted-foreground">
+                      {t(
+                        capacityErrorMessageKey(detailCapacityError, "detail")
+                      )}
+                    </p>
+                  ) : null
+                })()
+              ) : (
                 <p className="text-muted-foreground">
                   {t("traceLabels.loadFailureHelp")}
                 </p>
@@ -3611,8 +3639,8 @@ function TracePreview({
 
   const confirmedOutlineOutput = Boolean(
     outline &&
-      semantics?.ioSources &&
-      Object.hasOwn(semantics.ioSources, "output")
+    semantics?.ioSources &&
+    Object.hasOwn(semantics.ioSources, "output")
   )
   let inputData =
     semantics && contentMode !== "raw"

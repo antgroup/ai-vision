@@ -14,9 +14,21 @@ from agentlens.diagnoser.registry import ExecutorRegistry
 from agentlens.domain.diagnosis_record import DiagnosisResult, Execution
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxError as RemoteSandboxError
+from agentlens.service.datasource.projection.evidence import with_langfuse_message_aliases
 from agentlens.service.datasource.trace import Trace
 
 _DEFAULT_EXEC_TIMEOUT = 5.0
+
+
+def rule_trace_input(trace: Trace) -> dict[str, Any]:
+    """Build custom Python rule input with on-demand Langfuse message compatibility."""
+    trace_dict = trace.to_python_value()
+    spans = trace_dict.get("spans")
+    if isinstance(spans, list):
+        compat_spans = with_langfuse_message_aliases(spans)
+        if compat_spans is not spans:
+            trace_dict = {**trace_dict, "spans": compat_spans}
+    return trace_dict
 
 
 def _configured_exec_timeout(enhanced: bool = False) -> float:
@@ -59,7 +71,7 @@ class RuleCustomExecutor(Executor):
     def evaluate(self, trace: Trace) -> DiagnosisResult:
         if not isinstance(trace, Trace):
             raise TypeError(f"Custom Rule requires Trace, got {type(trace).__name__}")
-        trace_dict = trace.to_python_value()
+        trace_dict = rule_trace_input(trace)
         exec_timeout = _configured_exec_timeout(self._enhanced)
         started = _time.monotonic()
         cache_hit = False

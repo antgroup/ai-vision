@@ -1,6 +1,62 @@
 import type { Scope, Topic } from "@/components/traces/assistant/analysis"
+import type { DisplayResult } from "@/components/traces/assistant/execution"
 import type { RunState } from "@/components/traces/assistant/runs"
 import { api, throwOnApiError } from "@/lib/api"
+
+export type ModelVerdict = Exclude<RunState, "stopped">
+export type ServerSummary = "available" | "withheld" | "unavailable" | "none"
+
+export type DisplayKind =
+  | "verified_answer"
+  | "verified_withheld"
+  | "verified_unavailable"
+  | "pending_corroboration"
+  | "unverified_conflict"
+  | "browser_unconfirmed"
+  | "legacy_unrecorded"
+  | "answered"
+  | "insufficient"
+  | "failed"
+  | "stopped"
+
+export function resolveDisplayKind(trace: AssistantTrace): DisplayKind {
+  if (trace.mode === "model" && !trace.display_result) {
+    const hasBrowser = (trace.spans ?? []).some(
+      (span) => span.origin === "browser"
+    )
+    return hasBrowser ? "legacy_unrecorded" : "browser_unconfirmed"
+  }
+  if (trace.state === "failed" || trace.state === "stopped") return trace.state
+  if (trace.verified_answer) return "verified_answer"
+  if (
+    trace.display_result === "verified_withheld" &&
+    trace.server_summary === "withheld"
+  )
+    return "verified_withheld"
+  if (
+    trace.display_result === "verified_unavailable" &&
+    trace.server_summary === "unavailable"
+  )
+    return "verified_unavailable"
+  if (
+    trace.display_result === "verified_answer" ||
+    trace.display_result === "verified_withheld" ||
+    trace.display_result === "verified_unavailable"
+  ) {
+    return !trace.server_state ? "pending_corroboration" : "unverified_conflict"
+  }
+  return trace.state
+}
+
+export type AssistantVerdictSummary = {
+  answered: number
+  insufficient: number
+  failed: number
+  verified_answers: number
+  verified_with_negative_verdict: number
+  withheld: number
+  unavailable: number
+}
 
 export type AssistantSpan = {
   span_id: string
@@ -29,7 +85,10 @@ export type AssistantTrace = {
   scope: Scope
   topic: Topic | "other" | "period"
   state: RunState
-  server_state: Exclude<RunState, "stopped"> | null
+  server_state: ModelVerdict | null
+  server_summary?: ServerSummary | null
+  display_result?: DisplayResult | null
+  verified_answer?: boolean
   total_rows: number
   sample_rows: number | null
   citation_count: number
@@ -47,6 +106,7 @@ export type AssistantProject = {
   total: number
   items: AssistantTrace[]
   summary: Record<RunState, number>
+  verdicts?: AssistantVerdictSummary
 }
 
 type Response<T> = { code: number; message: string; data: T }

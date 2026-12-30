@@ -21,6 +21,7 @@ import {
   crossesStage,
   emptyList,
   entryPoints,
+  error,
   expiredAt,
   failing,
   failingId,
@@ -177,6 +178,81 @@ test("a new import starts without probes and a disabled deployment blocks setup"
   expect(unexpected).toEqual([])
 })
 
+test("a blocked start shows the specific reasons or the preflight message alone", async ({
+  page,
+}) => {
+  const { imports, native } = await fixture(page, { state: "ready" })
+  await page.goto(jobPath)
+  const key = "telemetry_import_preflight_blocked"
+  const reasons = page
+    .getByRole("alert")
+    .filter({ hasText: t("blocking") })
+    .getByRole("listitem")
+  const blockStart = async (blockers?: string[]) => {
+    await page.route(
+      `**${importApi}/${jobId}/start`,
+      (route) =>
+        error(route, 409, key, { error_key: key, blocking_errors: blockers }),
+      { times: 1 }
+    )
+    await importButton(page, "actions.start").click()
+  }
+
+  const agent = "target_agent_unavailable"
+  const active = "space_import_already_active"
+  await blockStart([agent, active, agent])
+  await expect(reasons).toHaveText([
+    t(`issues.${agent}`),
+    t(`issues.${active}`),
+  ])
+
+  await blockStart(["future_blocker"])
+  await expect(reasons).toHaveText([
+    t("issues.unknownCode").replace("{{code}}", "future_blocker"),
+  ])
+
+  await blockStart()
+  await expect(reasons).toHaveText([t(`issues.${key}`)])
+  expect(imports.some(({ url }) => url.pathname.endsWith("/readiness"))).toBe(
+    false
+  )
+  expect(native).toEqual([])
+})
+
+test("draft creation explains target Agent lookup and ownership errors", async ({
+  page,
+}) => {
+  const { native } = await fixture(page, { saved: false })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  const alert = page.getByRole("alert").filter({ hasText: t("blocking") })
+  for (const [status, key] of [
+    [404, "target_agent_not_found"],
+    [403, "target_agent_not_owned"],
+  ] as const) {
+    await page.route(
+      `**${importApi}`,
+      (route) => error(route, status, key, { error_key: key }),
+      { times: 1 }
+    )
+    await importButton(page, "target.createCheck").click()
+    await expect(alert.getByRole("listitem")).toHaveText([t(`issues.${key}`)])
+  }
+  expect(native).toEqual([])
+})
+
 test("a returning Admin lists and opens an existing import without checking readiness", async ({
   page,
 }) => {
@@ -197,6 +273,515 @@ test("a returning Admin lists and opens an existing import without checking read
   )
   expect(native).toEqual([])
 })
+
+test("browser Back returns from job detail to Import history instead of exiting the page", async ({
+  page,
+}) => {
+  await fixture(page, { state: "ready" })
+  await entryPoints(page, 1, false)
+  await page.goto(`/settings?spaceId=${spaceId}`)
+  const settingsLink = page.getByRole("link", { name: t("settingsOpen") })
+  await expect(settingsLink).toBeVisible()
+  await settingsLink.click()
+  await expect(
+    page.getByRole("heading", { name: t("title"), exact: true })
+  ).toBeVisible()
+
+  await importTab(page, "flow.history").click()
+  const inspect = inspectJob(page)
+  await expect(inspect).toBeVisible()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+  })
+
+  await inspect.click()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+
+  await page.goBack()
+  await expect(inspect).toBeVisible()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/settings/telemetry-import" &&
+      url.searchParams.get("view") === "history" &&
+      !url.searchParams.has("job")
+  )
+
+  await page.goBack()
+  await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/settings/telemetry-import" &&
+      !url.searchParams.has("view") &&
+      !url.searchParams.has("job")
+  )
+
+  await page.goBack()
+  await expectRoute(page, "/settings", { spaceId })
+})
+
+test("step 1 validates rate limit inline, step 2 preserves cutover milliseconds, and switching tabs clears secrets", async ({
+  page,
+}) => {
+  const { imports } = await fixture(page, { saved: false })
+  const cutoverId = "1c50e5c0c64f48609bf58d59ebbb4029"
+  const subsecondCutover = "2026-12-11T00:00:15.345Z"
+  await page.route(`**${nativeApi}/traces/list`, (route) =>
+    ok(route, {
+      ...emptyList,
+      data: [
+        {
+          trace_id: cutoverId,
+          start_time_unix_nano: String(
+            BigInt(Date.parse(subsecondCutover)) * 1_000_000n
+          ),
+        },
+      ],
+    })
+  )
+  await page.route(`**${nativeApi}/trace/${cutoverId}/detail?*`, (route) =>
+    ok(route, {
+      traceId: cutoverId,
+      meta: { complete: true },
+      spans: [
+        {
+          span_id: "a000000000000001",
+          resource: { "aivision.agent.id": agentUuid },
+        },
+      ],
+    })
+  )
+
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importTab(page, "flow.manual").click()
+  await field("connect.host").fill(host)
+  await field("connect.publicKey").fill("fixture-public")
+  await field("connect.secretKey").fill("fixture-secret")
+  await importButton(page, "connect.test").click()
+  const next = importButton(page, "flow.next")
+  await expect(next).toBeEnabled()
+
+  await importSummary(page, "connect.advanced").click()
+  const rateInput = field("connect.rate")
+  await rateInput.fill("0")
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+  await expect(rateInput).toHaveAttribute("aria-invalid", "true")
+  await expect(next).toBeDisabled()
+
+  await rateInput.fill("")
+  await expect(next).toBeDisabled()
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+
+  await rateInput.fill("1.5")
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toHaveCount(0)
+  await expect(rateInput).not.toHaveAttribute("aria-invalid", "true")
+  await expect(next).toBeEnabled()
+
+  // Switching to Import history unmounts setup and clears in-memory secrets.
+  await importTab(page, "flow.history").click()
+  await expect(field("connect.secretKey")).toHaveCount(0)
+  await importTab(page, "flow.new").click()
+  await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "1"),
+      exact: true,
+    })
+    .click()
+
+  const fromInput = field("target.from")
+  const toInput = field("target.to")
+  await expect(fromInput).not.toHaveAttribute("step")
+  await expect(toInput).not.toHaveAttribute("step")
+  await expect(fromInput).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
+  await expect(toInput).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
+
+  await importButton(page, "flow.cut").click()
+  await expect(toInput).toHaveValue("2026-12-11T00:00:15.345")
+  await expect(toInput).toHaveAttribute("step", "0.001")
+
+  await fromInput.fill("2026-12-10T00:00")
+  const submit = importButton(page, "target.createCheck")
+  await expect(submit).toHaveText("Check import scope")
+  await submit.click()
+  await expect
+    .poll(() =>
+      imports.find(
+        ({ method, url }) => method === "POST" && url.pathname === importApi
+      )
+    )
+    .toBeDefined()
+  const create = imports.find(
+    ({ method, url }) => method === "POST" && url.pathname === importApi
+  )
+  expect(create?.body).toMatchObject({
+    window_from: "2026-12-10T00:00:00.000Z",
+    window_to: subsecondCutover,
+  })
+})
+
+test("correcting request rate sequentially after attempting to collapse Advanced settings keeps focus and submits 1.5", async ({
+  page,
+}) => {
+  const { imports } = await fixture(page, { saved: false })
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  const next = importButton(page, "flow.next")
+  await expect(next).toBeEnabled()
+
+  const summary = importSummary(page, "connect.advanced")
+  const details = summary.locator("..")
+  await summary.click()
+  await expect(details).toHaveAttribute("open", "")
+
+  const rateInput = field("connect.rate")
+  await rateInput.fill("")
+  await expect(next).toBeDisabled()
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+
+  // Attempting to collapse while invalid must keep the panel open without recording closed state.
+  await summary.click()
+  await expect(details).toHaveAttribute("open", "")
+  await expect(next).toBeDisabled()
+
+  // Refocus and type "1.5" one key at a time: "1" must not collapse the panel or drop ".5".
+  await rateInput.focus()
+  await rateInput.pressSequentially("1.5")
+  await expect(details).toHaveAttribute("open", "")
+  await expect(rateInput).toBeFocused()
+  await expect(rateInput).toHaveValue("1.5")
+  await expect(next).toBeEnabled()
+
+  // Once valid, clicking summary collapses normally.
+  await summary.click()
+  await expect(details).not.toHaveAttribute("open", "")
+
+  await next.click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "1"),
+      exact: true,
+    })
+    .click()
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.find(
+        ({ method, url }) => method === "POST" && url.pathname === importApi
+      )
+    )
+    .toBeDefined()
+  const create = imports.find(
+    ({ method, url }) => method === "POST" && url.pathname === importApi
+  )
+  expect(create?.body).toMatchObject({ rate_limit_rps: 1.5 })
+})
+
+test("browser Back after switching from Edit scope to Import history renders ordinary job detail without Edit scope", async ({
+  page,
+}) => {
+  const { controls } = await fixture(page, { saved: false })
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importTab(page, "flow.manual").click()
+  await field("connect.host").fill(host)
+  await field("connect.publicKey").fill("fixture-public")
+  await field("connect.secretKey").fill("fixture-secret")
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  const originalFrom = await field("target.from").inputValue()
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  // Edit scope while setup is still mounted restores Step 2 with form values intact.
+  await importButton(page, "flow.editScope").click()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+
+  // Leaving setup for Import history unmounts setup, clears secrets, and drops confirmation state.
+  await importTab(page, "flow.history").click()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+  })
+  await expect(field("connect.secretKey")).toHaveCount(0)
+
+  // Back #1 returns to fresh Step 1 without secrets.
+  await page.goBack()
+  await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+  await expect(field("connect.secretKey")).toHaveCount(0)
+
+  // Back #2 returns to job detail as ordinary Import details without Edit scope or Step 3 stepper.
+  await page.goBack()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(
+    page.getByRole("heading", { name: t("flow.detail"), exact: true })
+  ).toBeVisible()
+  await expect(importButton(page, "flow.editScope")).toHaveCount(0)
+  await expect(page.locator('[aria-current="step"]')).toHaveCount(0)
+  await expect(importButton(page, "flow.new")).toBeVisible()
+  await expect(field("connect.secretKey")).toHaveCount(0)
+})
+
+test("Edit scope reopens Step 2 directly after Browser Back, Wizard Back to Step 1, and Browser Forward", async ({
+  page,
+}) => {
+  const { controls } = await fixture(page, { saved: false })
+  const field = (key: string) => page.getByLabel(t(key), { exact: true })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importTab(page, "flow.manual").click()
+  await field("connect.host").fill(host)
+  await field("connect.publicKey").fill("fixture-public")
+  await field("connect.secretKey").fill("fixture-secret")
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  const originalFrom = await field("target.from").inputValue()
+  const originalTo = await field("target.to").inputValue()
+  expect(originalFrom).toBeTruthy()
+  expect(originalTo).toBeTruthy()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  // Browser Back -> Step 2, then Wizard Back -> Step 1.
+  await page.goBack()
+  await expect(field("target.from")).toBeVisible()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+  await importButton(page, "flow.back").click()
+  await expect(field("connect.host")).toBeVisible()
+  await expect(field("target.from")).toBeHidden()
+  await expect(page.locator('[aria-current="step"]')).toContainText(
+    t("flow.connect")
+  )
+
+  // Browser Forward -> Step 3 without changing anything, then Edit scope -> Step 2 directly.
+  await page.goForward()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  await importButton(page, "flow.editScope").click()
+  await expect(field("target.from")).toBeVisible()
+  await expect(field("target.from")).toHaveValue(originalFrom)
+  await expect(field("target.to")).toHaveValue(originalTo)
+  await expect(field("connect.host")).toBeHidden()
+  await expect(page.locator('[aria-current="step"]')).toContainText(
+    t("flow.scope")
+  )
+
+  // If Step 1 rate is invalidated before returning to Step 3, Edit scope stays on Step 1.
+  await importButton(page, "flow.back").click()
+  await importSummary(page, "connect.advanced").click()
+  await field("connect.rate").fill("0")
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+  await expect(importButton(page, "flow.next")).toBeDisabled()
+
+  await page.goBack()
+  await expectRoute(page, "/settings/telemetry-import", {
+    spaceId,
+    view: "history",
+    job: jobId,
+  })
+  await importButton(page, "flow.editScope").click()
+  await expect(field("connect.host")).toBeVisible()
+  await expect(field("target.from")).toBeHidden()
+  await expect(page.locator('[aria-current="step"]')).toContainText(
+    t("flow.connect")
+  )
+  await expect(
+    page.getByRole("alert").filter({ hasText: t("issues.invalid_rate_limit") })
+  ).toBeVisible()
+})
+
+for (const {
+  label,
+  cutover,
+  expectedInitial,
+  expectedStep,
+  arrowRightCount,
+  digits,
+  expectedWindowTo,
+  viewport,
+} of [
+  {
+    label: "seconds 01:23:15 -> 05 at desktop width",
+    cutover: "2026-12-11T01:23:15.000Z",
+    expectedInitial: "2026-12-11T01:23:15",
+    expectedStep: "1",
+    arrowRightCount: 5,
+    digits: "05",
+    expectedWindowTo: "2026-12-11T01:23:05.000Z",
+    viewport: { width: 1366, height: 900 },
+  },
+  {
+    label: "milliseconds 01:23:15.345 -> 056 at mobile width",
+    cutover: "2026-12-11T01:23:15.345Z",
+    expectedInitial: "2026-12-11T01:23:15.345",
+    expectedStep: "0.001",
+    arrowRightCount: 6,
+    digits: "056",
+    expectedWindowTo: "2026-12-11T01:23:15.056Z",
+    viewport: { width: 390, height: 844 },
+  },
+] as const) {
+  test(`typing a leading zero after Find cutover preserves active segment (${label})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport)
+    const { imports } = await fixture(page, { saved: false })
+    const cutoverId = "1c50e5c0c64f48609bf58d59ebbb4029"
+    await page.route(`**${nativeApi}/traces/list`, (route) =>
+      ok(route, {
+        ...emptyList,
+        data: [
+          {
+            trace_id: cutoverId,
+            start_time_unix_nano: String(
+              BigInt(Date.parse(cutover)) * 1_000_000n
+            ),
+          },
+        ],
+      })
+    )
+    await page.route(`**${nativeApi}/trace/${cutoverId}/detail?*`, (route) =>
+      ok(route, {
+        traceId: cutoverId,
+        meta: { complete: true },
+        spans: [
+          {
+            span_id: "a000000000000001",
+            resource: { "aivision.agent.id": agentUuid },
+          },
+        ],
+      })
+    )
+
+    const field = (key: string) => page.getByLabel(t(key), { exact: true })
+    await page.goto(wizard)
+    await importButton(page, "flow.checkEnv").click()
+    await importButton(page, "connect.test").click()
+    await importButton(page, "flow.next").click()
+    await page
+      .getByRole("combobox", { name: t("target.agent"), exact: true })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+
+    const fromInput = field("target.from")
+    const toInput = field("target.to")
+    await fromInput.fill("2026-12-10T01:23")
+    await importButton(page, "flow.cut").click()
+    await expect(toInput).toHaveValue(expectedInitial)
+    await expect(toInput).toHaveAttribute("step", expectedStep)
+
+    // Focus the datetime input, navigate to the seconds/milliseconds segment, and type one key at a time.
+    await toInput.focus()
+    for (let i = 0; i < arrowRightCount; i++) {
+      await page.keyboard.press("ArrowRight")
+    }
+    for (const digit of digits) {
+      await page.keyboard.press(digit)
+    }
+    await expect(toInput).toHaveAttribute("step", expectedStep)
+
+    await importButton(page, "target.createCheck").click()
+    await expect
+      .poll(() =>
+        imports.find(
+          ({ method, url }) => method === "POST" && url.pathname === importApi
+        )
+      )
+      .toBeDefined()
+    const create = imports.find(
+      ({ method, url }) => method === "POST" && url.pathname === importApi
+    )
+    expect(create?.body).toMatchObject({
+      window_from: "2026-12-10T01:23:00.000Z",
+      window_to: expectedWindowTo,
+    })
+
+    // Preset selection after Find cutover resets inputs back to minute-level precision.
+    await importButton(page, "flow.editScope").click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days").replace("{{count}}", "1"),
+        exact: true,
+      })
+      .click()
+    await expect(fromInput).not.toHaveAttribute("step")
+    await expect(toInput).not.toHaveAttribute("step")
+  })
+}
 
 for (const { locale, dark } of [
   { locale: "en-US", dark: false },
@@ -377,6 +962,44 @@ for (const { locale, dark } of [
     if (locale !== "ja-JP")
       await capture(page, `agent-labels-detail-narrow-${screenshotSuffix}`)
   })
+
+  test(`${locale} hides native Trace links for a disabled target even with an active Agent of the same product`, async ({
+    page,
+  }) => {
+    const { controls, imports, native, unexpected } = await fixture(page, {
+      state: "completed",
+      journal: "verified_available",
+      locale,
+      dark,
+    })
+    const target = controls.eligibleAgents[0]
+    await page.route(`**/api/v2/spaces/${spaceId}/agents`, (route) =>
+      ok(route, {
+        agents: [{ ...target, uuid: "another-agent" }],
+        agent_types: [],
+        disabled_agents: [
+          { uuid: agentUuid, agent_product: target.agent_product },
+        ],
+      })
+    )
+    await openJournal(page)
+    const unavailable = importRow(page, failingId).getByText(
+      t("traces.scopeUnavailable", locale),
+      { exact: true }
+    )
+    await expectUnclippedText(unavailable)
+    await expect(
+      page.getByRole("link", { name: t("traces.openNative", locale) })
+    ).toHaveCount(0)
+    await capture(page, `disabled-target-traces-${locale}`)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expectUnclippedText(unavailable)
+    expect(imports.some(({ url }) => url.pathname.endsWith("/readiness"))).toBe(
+      false
+    )
+    expect(native).toEqual([])
+    expect(unexpected).toEqual([])
+  })
 }
 
 for (const { title, role, personal } of [
@@ -495,12 +1118,12 @@ test.describe("presets across a fall-back transition", () => {
         exact: true,
       })
       .click()
-    await expect(
-      page.getByLabel(t("target.from"), { exact: true })
-    ).toHaveValue("2026-10-06T01:00")
-    await expect(page.getByLabel(t("target.to"), { exact: true })).toHaveValue(
-      "2026-11-05T00:00"
-    )
+    const fromInput = page.getByLabel(t("target.from"), { exact: true })
+    const toInput = page.getByLabel(t("target.to"), { exact: true })
+    await expect(fromInput).toHaveValue("2026-10-06T01:00")
+    await expect(toInput).toHaveValue("2026-11-05T00:00")
+    await expect(fromInput).not.toHaveAttribute("step")
+    await expect(toInput).not.toHaveAttribute("step")
     await capture(page, "preset-fall-back-en")
 
     await importButton(page, "target.createCheck").click()
@@ -831,11 +1454,17 @@ test("editing a blocked review preserves manual connection and scope through a s
     ...(creates[0].body as Record<string, unknown>),
     window_from: new Date(`${shortened}Z`).toISOString(),
     rate_limit_rps: 1.5,
+    replace_job_uuid: jobId,
   })
   for (const suffix of ["readiness", "test-connection"])
     expect(
       imports.filter(({ url }) => url.pathname.endsWith(`/${suffix}`))
     ).toHaveLength(1)
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
+    )
+  ).toBe(false)
   expect(
     imports.some(
       ({ url }) => url.pathname === `${importApi}/revised-draft/start`
@@ -844,6 +1473,510 @@ test("editing a blocked review preserves manual connection and scope through a s
   expect(unexpected).toEqual([])
   await importButton(page, "flow.new").click()
   await expect(importButton(page, "flow.checkEnv")).toBeVisible()
+})
+
+test("edit scope retires unstarted drafts atomically via replace_job_uuid, preserves started jobs, and handles delayed check", async ({
+  page,
+}) => {
+  const { controls, imports, unexpected } = await fixture(page, {
+    saved: false,
+  })
+  const createRequests = () =>
+    imports.filter(
+      ({ method, url }) => method === "POST" && url.pathname === importApi
+    )
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  // Edit scope -> replacement sends replace_job_uuid and retires jobId without POST /cancel.
+  await importButton(page, "flow.editScope").click()
+  controls.jobId = "revised-draft"
+  controls.blocked = false
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  expect(createRequests().at(-1)?.body).toMatchObject({
+    replace_job_uuid: jobId,
+  })
+  expect(controls.createdJobs.get(jobId)?.state).toBe("cancelled")
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
+    )
+  ).toBe(false)
+
+  // Cross-tab started job (queued): submitting replacement with replace_job_uuid
+  // leaves the started job untouched, sends no POST /cancel, and preflight blocks
+  // with space_import_already_active while keeping the replacement in draft.
+  const startedJob = controls.createdJobs.get("revised-draft")
+  expect(startedJob).toBeTruthy()
+  if (startedJob) {
+    controls.createdJobs.set("revised-draft", {
+      ...startedJob,
+      state: "queued",
+    })
+  }
+  await importButton(page, "flow.editScope").click()
+  controls.jobId = "third-draft"
+  await importButton(page, "target.createCheck").click()
+  expect(createRequests().at(-1)?.body).toMatchObject({
+    replace_job_uuid: "revised-draft",
+  })
+  expect(controls.createdJobs.get("revised-draft")?.state).toBe("queued")
+  await expect(
+    page.getByText(t("issues.space_import_already_active"), { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText(t("status.draft"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(importButton(page, "actions.start")).toHaveCount(0)
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
+    )
+  ).toBe(false)
+
+  // Finish the cross-tab active job so subsequent preflight checks can pass.
+  if (startedJob) {
+    controls.createdJobs.set("revised-draft", {
+      ...startedJob,
+      state: "completed",
+      finished_at: "2026-12-13T12:00:00.000Z",
+    })
+  }
+
+  // Delayed /check (P2): navigate to Import history after 201 create but before /check resolves.
+  await importButton(page, "flow.editScope").click()
+  let releaseCheck: (() => void) | undefined
+  controls.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  controls.jobId = "delayed-check-draft"
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.some(
+        ({ method, url }) =>
+          method === "POST" &&
+          url.pathname === `${importApi}/delayed-check-draft/check`
+      )
+    )
+    .toBe(true)
+
+  await importTab(page, "flow.history").click()
+  const rows = page.locator("tbody tr")
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText(t("status.draft"))
+  await expect(rows.nth(1)).toContainText(t("status.cancelled"))
+  await expect(rows.nth(2)).toContainText(t("status.completed"))
+  await expect(rows.nth(3)).toContainText(t("status.cancelled"))
+
+  releaseCheck?.()
+  controls.checkGate = null
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+
+  // Immediately open the replacement from Import history (without manual refresh)
+  // and verify it shows Ready with Start import enabled rather than stale Draft.
+  await rows.nth(0).click()
+  await expect(page).toHaveURL(/job=delayed-check-draft/)
+  await expect(
+    page.getByText(t("status.ready"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+
+  // Leaving setup and starting a separate new import must not send replace_job_uuid.
+  await importButton(page, "flow.new").click()
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+  controls.jobId = "fresh-draft"
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  expect(
+    (createRequests().at(-1)?.body as Record<string, unknown> | undefined)
+      ?.replace_job_uuid
+  ).toBeUndefined()
+  expect(
+    imports.some(
+      ({ method, url }) => method === "POST" && url.pathname.endsWith("/cancel")
+    )
+  ).toBe(false)
+  expect(unexpected).toEqual([])
+})
+
+for (const [action, expectedState] of [
+  ["start", "queued"],
+  ["cancel", "cancelled"],
+] as const) {
+  test(`late /check response does not roll back ${expectedState} status in Import details`, async ({
+    page,
+  }) => {
+    const { controls, imports, unexpected } = await fixture(page, {
+      saved: false,
+    })
+    await page.goto(wizard)
+    await importButton(page, "flow.checkEnv").click()
+    await importButton(page, "connect.test").click()
+    await importButton(page, "flow.next").click()
+    await page
+      .getByRole("combobox", { name: t("target.agent"), exact: true })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days").replace("{{count}}", "7"),
+        exact: true,
+      })
+      .click()
+
+    controls.blocked = true
+    await importButton(page, "target.createCheck").click()
+    await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+    await importButton(page, "flow.editScope").click()
+    controls.blocked = false
+    let releaseCheckResponse: (() => void) | undefined
+    controls.checkResponseGate = new Promise<void>((resolve) => {
+      releaseCheckResponse = resolve
+    })
+    const draftId = `late-check-${expectedState}`
+    controls.jobId = draftId
+    await importButton(page, "target.createCheck").click()
+    await expect
+      .poll(() => controls.createdJobs.get(draftId)?.state)
+      .toBe("ready")
+
+    await importTab(page, "flow.history").click()
+    const rows = page.locator("tbody tr")
+    await expect(rows).toHaveCount(2)
+    await rows.nth(0).click()
+    await expect(page).toHaveURL(new RegExp(`job=${draftId}`))
+    await expect(importButton(page, "actions.start")).toBeEnabled()
+
+    if (action === "start") {
+      await importButton(page, "actions.start").click()
+    } else {
+      const cancel = importButton(page, "actions.cancel").and(
+        page.locator('[data-slot="alert-dialog-trigger"]')
+      )
+      await cancel.click()
+      const dialog = page.getByRole("alertdialog")
+      await dialog.getByRole("button", { name: t("actions.cancel") }).click()
+    }
+    await expect(
+      page.getByText(t(`status.${expectedState}`), { exact: true }).first()
+    ).toBeVisible()
+    await expect(importButton(page, "actions.start")).toHaveCount(0)
+
+    const detailGets = () =>
+      imports.filter(
+        ({ method, url }) =>
+          method === "GET" && url.pathname === `${importApi}/${draftId}`
+      ).length
+    const detailGetsBefore = detailGets()
+
+    controls.checkResponseGate = null
+    releaseCheckResponse?.()
+    await expect.poll(detailGets).toBeGreaterThan(detailGetsBefore)
+    await expect(
+      page.getByText(t(`status.${expectedState}`), { exact: true }).first()
+    ).toBeVisible()
+    await expect(
+      page.getByText(t("status.ready"), { exact: true })
+    ).toHaveCount(0)
+    await expect(importButton(page, "actions.start")).toHaveCount(0)
+    expect(unexpected).toEqual([])
+  })
+}
+
+test("late in-flight Draft detail GET released after /check does not overwrite Ready", async ({
+  page,
+}) => {
+  const { controls, imports, unexpected } = await fixture(page, {
+    saved: false,
+  })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  await importButton(page, "flow.editScope").click()
+  controls.blocked = false
+  let releaseCheck: (() => void) | undefined
+  controls.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  const draftId = "stale-detail-draft"
+  controls.jobId = draftId
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.some(
+        ({ method, url }) =>
+          method === "POST" && url.pathname === `${importApi}/${draftId}/check`
+      )
+    )
+    .toBe(true)
+
+  await importTab(page, "flow.history").click()
+  const rows = page.locator("tbody tr")
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText(t("status.draft"))
+
+  let releaseDetail: (() => void) | undefined
+  controls.detailResponseGate = new Promise<void>((resolve) => {
+    releaseDetail = resolve
+  })
+  await rows.nth(0).click()
+  await expect(page).toHaveURL(new RegExp(`job=${draftId}`))
+  await expect.poll(() => controls.detailResponseGate === null).toBe(true)
+
+  const detailGets = () =>
+    imports.filter(
+      ({ method, url }) =>
+        method === "GET" && url.pathname === `${importApi}/${draftId}`
+    ).length
+  expect(detailGets()).toBe(1)
+
+  // Deliver /check (Ready) first while the Draft GET is still held in flight.
+  controls.checkGate = null
+  releaseCheck?.()
+  await expect.poll(detailGets).toBe(2)
+  await expect(
+    page.getByText(t("status.ready"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+
+  // Release the held Draft GET response and verify Ready is preserved.
+  releaseDetail?.()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 50)
+      })
+  )
+  await expect(
+    page.getByText(t("status.ready"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(page.getByText(t("status.draft"), { exact: true })).toHaveCount(
+    0
+  )
+  await expect(importButton(page, "actions.start")).toBeVisible()
+  await expect(importButton(page, "actions.start")).toBeEnabled()
+  expect(unexpected).toEqual([])
+})
+
+for (const [action, expectedState] of [
+  ["start", "queued"],
+  ["cancel", "cancelled"],
+] as const) {
+  test(`detail GET triggered by late /check during ${action} does not overwrite ${expectedState}`, async ({
+    page,
+  }) => {
+    const { controls, unexpected } = await fixture(page, {
+      saved: false,
+    })
+    await page.goto(wizard)
+    await importButton(page, "flow.checkEnv").click()
+    await importButton(page, "connect.test").click()
+    await importButton(page, "flow.next").click()
+    await page
+      .getByRole("combobox", { name: t("target.agent"), exact: true })
+      .click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+    await page
+      .getByRole("button", {
+        name: t("flow.days").replace("{{count}}", "7"),
+        exact: true,
+      })
+      .click()
+
+    controls.blocked = true
+    await importButton(page, "target.createCheck").click()
+    await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+    await importButton(page, "flow.editScope").click()
+    controls.blocked = false
+    let releaseCheckResponse: (() => void) | undefined
+    controls.checkResponseGate = new Promise<void>((resolve) => {
+      releaseCheckResponse = resolve
+    })
+    const draftId = `inflight-check-during-${action}`
+    controls.jobId = draftId
+    await importButton(page, "target.createCheck").click()
+    await expect
+      .poll(() => controls.createdJobs.get(draftId)?.state)
+      .toBe("ready")
+
+    await importTab(page, "flow.history").click()
+    const rows = page.locator("tbody tr")
+    await expect(rows).toHaveCount(2)
+    await rows.nth(0).click()
+    await expect(page).toHaveURL(new RegExp(`job=${draftId}`))
+    await expect(importButton(page, "actions.start")).toBeEnabled()
+
+    let releaseAction: (() => void) | undefined
+    controls.actionGate = new Promise<void>((resolve) => {
+      releaseAction = resolve
+    })
+    if (action === "start") {
+      await importButton(page, "actions.start").click()
+    } else {
+      const cancel = importButton(page, "actions.cancel").and(
+        page.locator('[data-slot="alert-dialog-trigger"]')
+      )
+      await cancel.click()
+      const dialog = page.getByRole("alertdialog")
+      await dialog.getByRole("button", { name: t("actions.cancel") }).click()
+    }
+    await expect.poll(() => controls.actionGate === null).toBe(true)
+
+    let releaseDetail: (() => void) | undefined
+    controls.detailResponseGate = new Promise<void>((resolve) => {
+      releaseDetail = resolve
+    })
+    controls.checkResponseGate = null
+    releaseCheckResponse?.()
+    await expect.poll(() => controls.detailResponseGate === null).toBe(true)
+
+    releaseAction?.()
+    await expect(
+      page.getByText(t(`status.${expectedState}`), { exact: true }).first()
+    ).toBeVisible()
+    await expect(importButton(page, "actions.start")).toHaveCount(0)
+
+    releaseDetail?.()
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 50)
+        })
+    )
+    await expect(
+      page.getByText(t(`status.${expectedState}`), { exact: true }).first()
+    ).toBeVisible()
+    await expect(
+      page.getByText(t("status.ready"), { exact: true })
+    ).toHaveCount(0)
+    await expect(importButton(page, "actions.start")).toHaveCount(0)
+    expect(unexpected).toEqual([])
+  })
+}
+
+test("first-load Import history list GET held across /check updates to Ready automatically", async ({
+  page,
+}) => {
+  const { controls, imports, unexpected } = await fixture(page, {
+    saved: false,
+  })
+  await page.goto(wizard)
+  await importButton(page, "flow.checkEnv").click()
+  await importButton(page, "connect.test").click()
+  await importButton(page, "flow.next").click()
+  await page
+    .getByRole("combobox", { name: t("target.agent"), exact: true })
+    .click()
+  await page.getByRole("option", { name: "Codex", exact: true }).click()
+  await page
+    .getByRole("button", {
+      name: t("flow.days").replace("{{count}}", "7"),
+      exact: true,
+    })
+    .click()
+
+  controls.blocked = true
+  await importButton(page, "target.createCheck").click()
+  await expect(importButton(page, "flow.editScope")).toBeVisible()
+
+  await importButton(page, "flow.editScope").click()
+  controls.blocked = false
+  let releaseCheck: (() => void) | undefined
+  controls.checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve
+  })
+  const draftId = "first-load-history-draft"
+  controls.jobId = draftId
+  await importButton(page, "target.createCheck").click()
+  await expect
+    .poll(() =>
+      imports.some(
+        ({ method, url }) =>
+          method === "POST" && url.pathname === `${importApi}/${draftId}/check`
+      )
+    )
+    .toBe(true)
+
+  let releaseList: (() => void) | undefined
+  controls.listResponseGate = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  await importTab(page, "flow.history").click()
+  await expect.poll(() => controls.listResponseGate === null).toBe(true)
+  const listGets = () =>
+    imports.filter(
+      ({ method, url }) => method === "GET" && url.pathname === importApi
+    ).length
+  expect(listGets()).toBe(1)
+
+  controls.checkGate = null
+  releaseCheck?.()
+  await expect.poll(listGets).toBe(2)
+  const rows = page.locator("tbody tr")
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+
+  releaseList?.()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 50)
+      })
+  )
+  await expect(rows.nth(0)).toContainText(t("status.ready"))
+  await expect(rows.nth(0)).not.toContainText(t("status.draft"))
+  expect(unexpected).toEqual([])
 })
 
 function importRow(page: Page, id: string) {

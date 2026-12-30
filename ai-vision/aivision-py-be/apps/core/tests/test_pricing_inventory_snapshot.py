@@ -69,6 +69,51 @@ class PricingInventorySnapshotTests(TestCase):
         self.get.side_effect = lambda *args, **kwargs: response(json.dumps(payload).encode())
         return self.client.get(self.base + '/inventory', self.params)
 
+    def test_same_image_model_keeps_supplier_costs_across_detail_summary_and_inventory(self):
+        detail = self.detail(usage=False)
+        root = detail['spans'][0]
+        root['attributes'] = {'langfuse.observation.type': 'AGENT'}
+        rules = []
+        for supplier, currency, conversion, discount, amount in (
+            ('supplier-a', 'CNY', '0.125', '0.8', '1.25'), ('supplier-b', 'USD', '1', '1', '0.20'),
+        ):
+            rules.append({
+                'provider': supplier, 'model': 'illustration-v1', 'kind': 'manual',
+                'effectiveFrom': '2026-01-01T00:00:00Z',
+                'tariff': {'currency': currency, 'usdPerCurrencyUnit': conversion, 'discount': discount,
+                           'rates': {'images': {'price': amount}}},
+            })
+            detail['spans'].append({
+                **root, 'span_id': supplier, 'parent_span_id': root['span_id'],
+                'attributes': {'gen_ai.operation.name': 'image_generation', 'gen_ai.provider.name': supplier,
+                               'gen_ai.request.model': 'illustration-v1', 'aivision.billing.mode': 'pay_as_you_go',
+                               'aivision.billing.usage': '{"images":2}'},
+            })
+        imported = self.client.post(self.base + '/rules/import', {
+            'format': 'json', 'preview': False, 'document': json.dumps({'rules': rules}),
+        }, format='json')
+        self.assertEqual(imported.status_code, 200, imported.data)
+        for total, known, supplier_a in (('0.65', '0.65', '0.25'), (None, '0.4', None), ('0.4', '0.4', '0')):
+            attrs = detail['spans'][1]['attributes']
+            if supplier_a is None:
+                del attrs['aivision.billing.usage']
+            elif supplier_a == '0':
+                attrs.update({'aivision.billing.cost': '{"currency":"USD","total":"0"}',
+                              'gen_ai.usage.total_cost': '9'})
+            window = NativeTraceWindow([detail], project_id=str(self.space.uuid),
+                                       prices=pricing.get_space_model_prices(self.space))
+            self.assertEqual(window.rows[0]['usage']['cost']['total'], total)
+            calls = {item['id']: item['usage']['cost'] for item in window.traces[0]['observations']}
+            self.assertEqual(calls['supplier-a']['total'], supplier_a)
+            self.assertEqual(calls['supplier-b']['total'], '0.4')
+            result = self.serve(self.payload([detail]))
+            self.assertEqual(result.status_code, 200, result.data)
+            data = result.data['data']
+            self.assertEqual(data['costCoverage'], window.rows[0]['usage']['costCoverage'])
+            self.assertEqual(data['costCoverage']['knownSubtotal'], known)
+            self.assertEqual({row['provider']: row['costCoverage']['knownSubtotal'] for row in data['models']},
+                             {'supplier-a': supplier_a, 'supplier-b': '0.4'})
+
     def test_large_messages_do_not_enter_inventory_reads_and_model_costs_match_raw(self):
         details = [self.detail(), self.detail(2, model='unknown'), self.detail(3, model='not-priced'), self.detail(4, usage=False)]
         for detail in details:
@@ -124,6 +169,26 @@ class PricingInventorySnapshotTests(TestCase):
         self.assertEqual(result.data['data']['costCoverage']['billableCalls'], 1)
         self.get.assert_called_once()
         self.legacy.assert_not_called()
+
+    def test_raw_and_projected_inventory_keep_independently_priced_meters(self):
+        pricing.create_rule(space=self.space, user=self.users[0], data={
+            'provider': 'openai', 'model': 'mixed', 'kind': 'manual',
+            'effectiveFrom': '2026-01-01T00:00:00Z',
+            'tariff': {'currency': 'USD', 'rates': {'input': {'price': '2'}, 'images': {'price': '1'}},
+                       'overrides': [{'when': {'dimensions': {'quality': 'hd'}}, 'rates': {'images': {'price': '3'}}}]},
+        })
+        detail = self.detail(model='mixed', usage=False)
+        attrs = detail['spans'][0]['attributes']
+        attrs.update({'aivision.billing.mode': 'pay_as_you_go', 'gen_ai.usage.input_tokens': 100})
+        for reason, usage in (('usage_missing', '{}'), ('tariff_condition_missing', '{"images":1}')):
+            attrs['aivision.billing.usage'] = usage
+            for raw in (True, False):
+                with self.subTest(reason=reason, raw=raw):
+                    result = self.serve(self.payload([detail], raw=raw))
+                    self.assertEqual(result.status_code, 200, result.data)
+                    coverage = result.data['data']['costCoverage']
+                    self.assertEqual((coverage['knownCostCalls'], coverage['knownSubtotal']), (0, '0.0002'))
+                    self.assertEqual(coverage['unknownReasons'], {reason: 1})
 
     def test_cache_usage_without_separate_rate_keeps_native_inventory_estimate(self):
         pricing.create_rule(space=self.space, user=self.users[0], data={
@@ -327,6 +392,65 @@ class PricingInventorySnapshotTests(TestCase):
                 else:
                     self.assertIsNone(result.get('Retry-After'))
                     self.assertIn('retry', result.data['message'].lower())
+        self.legacy.assert_not_called()
+
+    def test_inventory_propagates_structured_capacity_and_busy_reasons(self):
+        cases = (
+            (
+                413,
+                3036,
+                {
+                    'status': 'error',
+                    'error': {
+                        'message': 'complete recovery window exceeds resource bound (512 MiB source) https://secret@signoz.test',
+                    },
+                },
+                {'reason': 'window_source_limit', 'limit_bytes': 512 * 1024 * 1024},
+                None,
+            ),
+            (
+                413,
+                3036,
+                {
+                    'status': 'error',
+                    'error': {
+                        'reason': 'source_trace_payload_limit',
+                        'message': 'single trace exceeds 128 MiB payload limit',
+                    },
+                },
+                {'reason': 'single_trace_limit', 'limit_bytes': 128 * 1024 * 1024},
+                None,
+            ),
+            (
+                429,
+                3037,
+                {
+                    'status': 'error',
+                    'error': {
+                        'reason': 'query_capacity_busy',
+                        'message': 'query concurrency limit reached',
+                    },
+                },
+                {'reason': 'query_capacity_busy'},
+                '6',
+            ),
+        )
+        for status, code, payload, expected_data, retry_after in cases:
+            with self.subTest(status=status, reason=expected_data['reason']):
+                headers = {'Retry-After': retry_after} if retry_after else {}
+                self.get.side_effect = lambda *args, p=payload, h=headers, s=status, **kwargs: response(
+                    json.dumps(p).encode(), headers=h, status=s
+                )
+                result = self.client.get(self.base + '/inventory', self.params)
+                self.assertEqual(result.status_code, status, result.data)
+                self.assertEqual(result.data['code'], code)
+                self.assertEqual(result.data['data'], expected_data)
+                self.assertNotIn('secret', result.data['message'])
+                self.assertNotIn('signoz.test', result.data['message'])
+                if retry_after is None:
+                    self.assertIsNone(result.get('Retry-After'))
+                else:
+                    self.assertEqual(result['Retry-After'], retry_after)
         self.legacy.assert_not_called()
 
     def test_busy_inventory_passes_through_upstream_retry_after(self):

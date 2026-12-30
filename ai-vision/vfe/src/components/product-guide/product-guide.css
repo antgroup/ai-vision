@@ -55,6 +55,14 @@
     right: 16px;
     bottom: 16px;
   }
+  .product-guide-card {
+    padding: 14px 16px;
+  }
+  .product-guide-card p {
+    margin-bottom: 12px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
 }
 
 @media (max-height: 480px) {

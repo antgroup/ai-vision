@@ -52,6 +52,7 @@ from ..services.personal_diagnosis import (
 )
 from ..services.trace_assistant import (
     build_trace_trial,
+    token_summary,
     trace_answer,
     trace_trial_metrics,
 )
@@ -1982,7 +1983,9 @@ class DiagnoseDatasetDetailView(QuickGuardedAPIView):
         if scope_error is not None:
             return scope_error
         body = _apply_update_audit_fields(dict(request.data or {}), request)
-        if isinstance(body.get("spec"), dict):
+        if "spec" in body:
+            if not isinstance(body["spec"], dict):
+                return error_response("dataset spec must be an object", 4220)
             current_dataset = current_response.data.get("data")
             if not isinstance(current_dataset, dict):
                 return error_response("AgentLens returned an invalid Dataset", 5001)
@@ -2179,6 +2182,9 @@ class TraceAssistantView(APIView):
                 metrics = trace_trial_metrics(response.json())
                 received = monotonic_ns()
                 answer = trace_answer(metrics, request.data["rows"])
+                summary = token_summary(body["test_input"]["spans"][0])
+                if summary is not None:
+                    answer["token_summary"] = summary
                 return success_response(answer)
         except http_requests.Timeout:
             timed_out = True

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from apps.core.services.model_pricing import get_space_model_prices
 from ..content import CONTENT_PARAMS, CONTENT_TYPES, FILE_TYPES, native_trace_content_types, parse_content_filter
 from ..native_query import (FIELDS, NativeTraceWindow, _decode, normalized_agent_params,
-                            requests_input_evidence, validate_params, TOTAL_TOKEN_FIELDS)
+                            requests_input_evidence, trace_filters, validate_params, TOTAL_TOKEN_FIELDS)
 from ..semantics.observations import observation_source, timestamp_ns
 from ..semantics.primary_agent_io import has_competing_primary_agents
 from ..types import TraceListQuery, TraceQueryServiceError
@@ -90,10 +90,7 @@ def summary_params(params):
 
 def _normalized_params(params):
     params = summary_params(params)
-    filters = _decode(params.get('filters') or [])
-    if isinstance(filters, dict):
-        filters = [filters] if 'field' in filters else [
-            {'field': field, 'op': '=', 'value': value} for field, value in filters.items()]
+    filters = trace_filters(params)
     aliases = {'eq': '=', 'neq': '!=', 'IN': 'in', 'NOT_IN': 'not_in', 'like': 'LIKE',
                'is_null': 'IS_NULL', 'is_not_null': 'IS_NOT_NULL'}
     params['filters'] = [{'field': item['field'],

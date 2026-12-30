@@ -1,0 +1,80 @@
+# Optional standalone profile. See the queue setup in antcollector/README.md.
+extensions:
+  file_storage:
+    directory: ${env:AIVISION_QUEUE_DIRECTORY}
+    fsync: true
+  pprof:
+    endpoint: 127.0.0.1:13133
+
+  aivisionauth:
+    secret: ${env:AIVISION_INGEST_SECRET}
+    header: authorization
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        max_recv_msg_size_mib: 64
+        auth:
+          authenticator: aivisionauth
+      http:
+        endpoint: 0.0.0.0:4318
+        max_request_body_size: 67108864
+        auth:
+          authenticator: aivisionauth
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+
+  spaceauth:
+    require_claims: true
+    trace_deletion_gate_endpoint: ${env:SIGNOZ_INGEST_ENDPOINT}/v1/trace-deletions/gate
+    trace_deletion_gate_key: ${env:SIGNOZ_INGEST_INTERNAL_KEY}
+    trace_deletion_gate_requires_epoch: true
+
+  modelbilling:
+
+  batch:
+    timeout: 1s
+    send_batch_size: 128
+    send_batch_max_size: 128
+
+exporters:
+  otlphttp/signoz: &ingest
+    traces_endpoint: ${env:SIGNOZ_INGEST_ENDPOINT}/v1/traces
+    logs_endpoint: ${env:SIGNOZ_INGEST_ENDPOINT}/v1/logs
+    metrics_endpoint: ${env:SIGNOZ_INGEST_ENDPOINT}/v1/metrics
+    compression: none
+    headers:
+      X-Signoz-Ingest-Key: ${env:SIGNOZ_INGEST_INTERNAL_KEY}
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 0s
+    sending_queue:
+      enabled: true
+      num_consumers: 1
+      storage: file_storage
+      queue_size: 10000
+  otlphttp/logs: *ingest
+  otlphttp/metrics: *ingest
+
+service:
+  extensions: [pprof, aivisionauth, file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, spaceauth, modelbilling, batch]
+      exporters: [otlphttp/signoz]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, spaceauth, batch]
+      exporters: [otlphttp/logs]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, spaceauth, batch]
+      exporters: [otlphttp/metrics]

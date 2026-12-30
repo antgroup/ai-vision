@@ -16,6 +16,11 @@ import { FeatureBetaBadge } from "@/components/FeatureBetaBadge"
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
+import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import {
   Table,
@@ -39,6 +44,7 @@ import {
   PricingModelResolver,
   type ModelIdentity,
 } from "./PricingModelResolver"
+import { PricingRuleImport, TariffSummary } from "./PricingRuleImport"
 import { PricingSettingsDialog } from "./PricingSettingsDialog"
 import { pricingModelState, pricingNeedsAttention } from "./presentation"
 import { isValidPricingWindow } from "./timeRange"
@@ -84,6 +90,7 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
   const [resolver, setResolver] = useState<
     (ModelIdentity & { coverage?: CostCoverage }) | null
   >(null)
+  const [importing, setImporting] = useState(false)
   const [deleting, setDeleting] = useState<PricingRule | null>(null)
   const [filter, setFilter] = useState<"all" | "attention">("all")
   const criteria = useMemo(
@@ -110,6 +117,20 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
     ...inventoryRetry,
   })
   const refetchInventory = inventory.refetch
+  const inventoryCapacityError = classifyCapacityError(inventory.error)
+  const inventoryErrorLabel = inventoryCapacityError
+    ? t(capacityErrorMessageKey(inventoryCapacityError, "pricing"))
+    : t("modelPricing.inventory.error")
+  const inventoryRetryAfter =
+    inventoryCapacityError?.category === "busy"
+      ? parseTraceErrorRetryAfter(inventory.error)
+      : null
+  const inventoryRetryHint = inventoryRetryAfter
+    ? t("traceLabels.retryAfterSeconds", {
+        seconds: Math.max(0, Math.ceil(inventoryRetryAfter.delayMs / 1_000)),
+      })
+    : undefined
+  const inventoryRetryable = inventoryCapacityError?.retryable !== false
   const previousCriteria = useRef(criteria)
   useEffect(() => {
     const previous = previousCriteria.current
@@ -295,16 +316,28 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
             </p>
           ) : inventory.isError && !inventory.data ? (
             <ErrorState
-              label={t("modelPricing.inventory.error")}
-              retry={() => void refetchInventory()}
+              label={inventoryErrorLabel}
+              hint={inventoryRetryHint}
+              retry={
+                inventoryRetryable ? () => void refetchInventory() : undefined
+              }
             />
           ) : (
             inventory.data && (
               <>
                 {inventory.isError && (
                   <ErrorState
-                    label={t("modelPricing.workspace.inventoryStale")}
-                    retry={() => void refetchInventory()}
+                    label={
+                      inventoryCapacityError
+                        ? inventoryErrorLabel
+                        : t("modelPricing.workspace.inventoryStale")
+                    }
+                    hint={inventoryRetryHint}
+                    retry={
+                      inventoryRetryable
+                        ? () => void refetchInventory()
+                        : undefined
+                    }
                   />
                 )}
                 {models.length > 0 ? (
@@ -570,6 +603,17 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
               </Button>
               <Button
                 size="sm"
+                variant="outline"
+                disabled={!canManage}
+                onClick={() => {
+                  rememberFocus()
+                  setImporting(true)
+                }}
+              >
+                {t("modelPricing.import.title")}
+              </Button>
+              <Button
+                size="sm"
                 disabled={!canManage}
                 onClick={() => {
                   rememberFocus()
@@ -581,6 +625,14 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
               </Button>
             </div>
           </div>
+          {importing && (
+            <PricingRuleImport
+              spaceId={spaceId}
+              onClose={() => setImporting(false)}
+              onSaved={refresh}
+              onReturnFocus={restoreFocus}
+            />
+          )}
           {summary.isLoading ? (
             <p role="status" className="py-8 text-sm text-muted-foreground">
               {t("common.loading")}
@@ -628,10 +680,15 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
                           {t(`modelPricing.kinds.${rule.kind}`)}
                         </TableCell>
                         <TableCell className="min-w-48">
-                          {rule.kind === "subscription" ? (
+                          {rule.tariff ? (
+                            <TariffSummary tariff={rule.tariff} />
+                          ) : rule.kind === "subscription" ? (
                             <span className="text-muted-foreground">—</span>
                           ) : (
-                            <RateSummary rates={rule.rates} />
+                            <RateSummary
+                              rates={rule.rates}
+                              preserveUsd={rule.kind === "manual"}
+                            />
                           )}
                         </TableCell>
                         <TableCell className="text-xs whitespace-nowrap">
@@ -775,17 +832,30 @@ function EmptyState({
     </div>
   )
 }
-function ErrorState({ label, retry }: { label: string; retry: () => void }) {
+function ErrorState({
+  label,
+  hint,
+  retry,
+}: {
+  label: string
+  hint?: string
+  retry?: () => void
+}) {
   const { t } = useTranslation()
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-4"
     >
-      <p className="text-sm">{label}</p>
-      <Button size="sm" variant="outline" onClick={retry}>
-        {t("common.retry")}
-      </Button>
+      <div className="space-y-1">
+        <p className="text-sm">{label}</p>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      </div>
+      {retry ? (
+        <Button size="sm" variant="outline" onClick={retry}>
+          {t("common.retry")}
+        </Button>
+      ) : null}
     </div>
   )
 }

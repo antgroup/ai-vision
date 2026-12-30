@@ -9,7 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import DEFAULT, Mock, patch
 
 import requests
 from django.core.management import call_command
@@ -59,6 +59,7 @@ from apps.core.telemetry_import.expectation import (
 )
 from apps.core.telemetry_import.fixtures import (
     PRIMARY_WINDOW_FROM,
+    PRIMARY_WINDOW_TO,
     SECONDARY_WINDOW_TO,
     FaultRule,
     LocalLangfuseV3Server,
@@ -942,8 +943,11 @@ class WorkerTests(JobFixtures, TestCase):
             next_cursor = str(offset + 100) if offset + 100 < len(child_ids) else None
             return DiscoveryPage(tuple(child_ids[offset : offset + 100]), next_cursor)
 
-        def mark_already_present(job, ctx, adapter, mapper, traces, summaries):
+        def mark_already_present(
+            job, ctx, adapter, mapper, traces, summaries, *, first_batch_flushed
+        ):
             traces.update(delivery_state=Delivery.ALREADY_PRESENT)
+            return first_batch_flushed
 
         engine = self.engine(adapter)
         with (
@@ -1911,6 +1915,297 @@ class WorkerTests(JobFixtures, TestCase):
 
 
 @job_settings
+class SubBatchWorkerTests(JobFixtures, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(
+            self.settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    self.job.window_from - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        self.adapter = MultiSpanAdapter(count=1)
+        self.adapter.trace_ids = tuple(f"trace-{i}" for i in range(1, 36))
+        self.fetch = self.enterContext(
+            patch.object(
+                self.adapter,
+                "fetch_and_build_trace",
+                wraps=self.adapter.fetch_and_build_trace,
+            )
+        )
+        self.provider = StoredTraceProvider(self.job, self.clock)
+        self.forward.side_effect = self.store_batch
+
+    def store_batch(self, upstream, payload, *args, **kwargs):
+        self.provider.store(payload)
+        return response()
+
+    def run_job(self, **options):
+        super().run_job(self.adapter, provider=self.provider, **options)
+
+    def assert_writes(self, *batch_sizes):
+        batches = [spans(call.args[1]) for call in self.forward.call_args_list]
+        self.assertEqual([len(batch) for batch in batches], list(batch_sizes))
+        mapper = make_mapper(self.job.source_namespace)
+        self.assertEqual(
+            [span.trace_id.hex() for batch in batches for span in batch],
+            [
+                mapper.map_trace_id(id_)
+                for id_ in self.adapter.trace_ids[: sum(batch_sizes)]
+            ],
+        )
+
+    def verified_ids(self):
+        return list(
+            self.job.traces.filter(delivery_state=Delivery.VERIFIED)
+            .order_by("pk")
+            .values_list("source_trace_id", flat=True)
+        )
+
+    def assert_verified_prefix(self, size):
+        self.assertEqual(
+            list(
+                self.job.traces.order_by("pk").values_list("delivery_state", flat=True)
+            ),
+            [Delivery.VERIFIED] * size
+            + [Delivery.DISCOVERED] * (len(self.adapter.trace_ids) - size),
+        )
+
+    def test_sub_batch_defaults(self):
+        self.assertEqual(worker.INITIAL_SUB_BATCH_TRACES, 5)
+        self.assertEqual(worker.SUB_BATCH_TRACES, 100)
+        self.assertEqual(worker.INITIAL_BATCH_WAIT_SECONDS, 5.0)
+        self.assertEqual(worker.STEADY_BATCH_WAIT_SECONDS, 30.0)
+
+    def test_single_stage_verifies_first_batch_before_fetching_later_traces(self):
+        self.adapter.trace_ids = tuple(f"trace-{i}" for i in range(1, 111))
+        verified_before_fetch = {}
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id in ("trace-5", "trace-6", "trace-106"):
+                verified_before_fetch[source_id] = self.verified_ids()
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+
+        self.assertEqual(self.job.stages.count(), 1)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_writes(5, 100, 5)
+        self.assert_verified_prefix(110)
+        self.assertEqual(
+            verified_before_fetch,
+            {
+                "trace-5": [],
+                "trace-6": list(self.adapter.trace_ids[:5]),
+                "trace-106": list(self.adapter.trace_ids[:105]),
+            },
+        )
+
+    def test_later_stage_uses_steady_state_limit(self):
+        self.job.window_to += timedelta(days=1)
+        self.job.save(update_fields=["window_to"])
+        self.adapter.trace_ids = self.adapter.trace_ids[:8]
+
+        def discover(ctx, stage_from, stage_to, cursor):
+            ids = self.adapter.trace_ids
+            return DiscoveryPage(
+                ids[:2] if stage_from == self.job.window_from else ids[2:], None
+            )
+
+        with patch.object(self.adapter, "discover_stage", side_effect=discover):
+            self.run_job(initial_sub_batch_traces=3, sub_batch_traces=4)
+
+        self.assertEqual(self.job.stages.count(), 2)
+        self.assert_writes(2, 4, 2)
+        self.assert_verified_prefix(8)
+
+    def test_batch_timeout_includes_first_trace_fetch(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:3]
+        verified_before_second_fetch = []
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-1":
+                self.clock.sleep(1.5)
+            elif source_id == "trace-2":
+                verified_before_second_fetch.extend(self.verified_ids())
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job(initial_batch_wait_seconds=1.0)
+
+        self.assertEqual(verified_before_second_fetch, ["trace-1"])
+        self.assert_writes(1, 2)
+        self.assert_verified_prefix(3)
+
+    def test_slow_source_uses_initial_and_steady_wait_limits(self):
+        fetch_delays = [2.0, 2.0, 1.0] + [1.0] * 31
+        self.adapter.trace_ids = tuple(
+            f"trace-{i}" for i in range(1, len(fetch_delays) + 1)
+        )
+        delays = iter(fetch_delays)
+        write_times = []
+
+        def fetch(*args, **kwargs):
+            self.clock.sleep(next(delays))
+            return DEFAULT
+
+        def forward(*args, **kwargs):
+            write_times.append(self.clock.now())
+            return self.store_batch(*args, **kwargs)
+
+        self.fetch.side_effect = fetch
+        self.forward.side_effect = forward
+        self.run_job()
+
+        self.assert_writes(3, 30, 1)
+        self.assertEqual(write_times, [5.0, 35.0, 36.0])
+        self.assert_verified_prefix(34)
+
+    def test_batch_timeout_flushes_during_skipped_traces(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:5]
+        verified_before_fourth_fetch = []
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id in ("trace-2", "trace-3", "trace-4"):
+                if source_id == "trace-4":
+                    verified_before_fourth_fetch.extend(self.verified_ids())
+                self.clock.sleep(3)
+                return MultiSpanAdapter(count=0).fetch_and_build_trace(
+                    ctx, source_id, *args, **kwargs
+                )
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+
+        self.assertEqual(verified_before_fourth_fetch, ["trace-1"])
+        self.assertEqual(self.verified_ids(), ["trace-1", "trace-5"])
+        self.assertEqual(self.forward.call_count, 2)
+        self.assertEqual(
+            self.job.traces.filter(
+                delivery_state=Delivery.TRACE_WITHOUT_OBSERVATIONS
+            ).count(),
+            3,
+        )
+
+    def test_span_limit_flushes_below_trace_limit(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:4]
+        self.adapter.count = batching.MAX_BATCH_SPANS // 2
+        self.forward.side_effect = None
+        super().run_job(self.adapter, verified)
+
+        self.assertEqual(
+            [len(spans(call.args[1])) for call in self.forward.call_args_list],
+            [batching.MAX_BATCH_SPANS] * 2,
+        )
+        self.assert_verified_prefix(4)
+
+    def test_byte_limit_flushes_below_trace_limit(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:3]
+        self.adapter.span_bytes = batching.MAX_BATCH_BYTES // 2
+        self.forward.side_effect = None
+        super().run_job(self.adapter, verified)
+
+        self.assert_writes(1, 1, 1)
+        for call in self.forward.call_args_list:
+            self.assertLessEqual(len(call.args[1]), batching.MAX_BATCH_BYTES)
+        self.assert_verified_prefix(3)
+
+    def test_overflow_flush_starts_a_fresh_batch_timer_after_slow_verification(self):
+        self.adapter.trace_ids = self.adapter.trace_ids[:4]
+
+        def slow_verify(*args, **kwargs):
+            self.clock.sleep(worker.STEADY_BATCH_WAIT_SECONDS)
+            return verified(*args, **kwargs)
+
+        with patch.object(worker, "MAX_BATCH_SPANS", 2):
+            super().run_job(self.adapter, slow_verify)
+
+        self.assert_writes(2, 2)
+        self.assert_verified_prefix(4)
+
+    def test_pause_and_resume_uses_steady_state_without_duplicate_writes(self):
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-6":
+                transition_job(self.space, self.user, self.job.uuid, "pause")
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+        self.assertEqual(self.job.state, State.PAUSED)
+        self.assert_writes(5)
+        self.assert_verified_prefix(5)
+        self.assertFalse(
+            self.job.traces.filter(
+                delivery_state=Delivery.DISCOVERED,
+                source_observation_count__isnull=False,
+            ).exists()
+        )
+
+        self.fetch.side_effect = None
+        transition_job(self.space, self.user, self.job.uuid, "resume")
+        self.run_job(sub_batch_traces=25)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_writes(5, 25, 5)
+        self.assert_verified_prefix(35)
+
+    def test_cancel_discards_buffered_sub_batch_and_preserves_verified_traces(self):
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-7":
+                transition_job(self.space, self.user, self.job.uuid, "cancel")
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        self.run_job()
+
+        self.assertEqual(self.job.state, State.CANCELLED)
+        self.assert_writes(5)
+        self.assert_verified_prefix(5)
+        self.assertEqual(self.fetch.call_count, 7)
+        buffered = self.job.traces.get(source_trace_id="trace-6")
+        self.assertEqual(buffered.source_observation_count, 1)
+        self.assertEqual(buffered.attempts, 0)
+
+    def test_expired_lease_recovers_mid_stage_and_replay_skips_writes(self):
+        class ProcessDied(BaseException):
+            pass
+
+        def fetch(ctx, source_id, *args, **kwargs):
+            if source_id == "trace-7":
+                raise ProcessDied
+            return DEFAULT
+
+        self.fetch.side_effect = fetch
+        with self.assertRaises(ProcessDied):
+            self.run_job()
+        self.assert_writes(5)
+        self.assert_verified_prefix(5)
+        self.assertEqual(self.job.stages.get().state, Stage.FETCHING)
+        TelemetryImportJob.objects.filter(pk=self.job.pk).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        self.fetch.side_effect = None
+        self.run_job(sub_batch_traces=25)
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assert_writes(5, 25, 5)
+        self.assert_verified_prefix(35)
+
+        self.job = self.create_job(
+            window_from=self.job.window_from, window_to=self.job.window_to
+        )
+        self.provider.job = self.job
+        self.run_job()
+        self.assertEqual(self.job.state, State.COMPLETED)
+        self.assertEqual(
+            self.job.traces.filter(delivery_state=Delivery.ALREADY_PRESENT).count(), 35
+        )
+        self.assert_writes(5, 25, 5)
+
+
+@job_settings
 class RetentionReportTests(JobFixtures, TestCase):
     def setUp(self):
         super().setUp()
@@ -2203,6 +2498,229 @@ class RetentionReportTests(JobFixtures, TestCase):
         self.assertIsNotNone(self.job.journal_pruned_at)
         self.assertEqual(self.job.report_summary, {})
         self.assertFalse(has_overlapping_peer(peer))
+
+    def test_idle_draft_and_ready_jobs_expire_and_erase_credentials_without_touching_recent_or_active(
+        self,
+    ):
+        now = timezone.now()
+        stale_draft = self.create_job(state=State.DRAFT)
+        stale_ready = self.create_job(
+            state=State.READY,
+            preflight_result={"passed": True, "blocking_errors": [], "warnings": []},
+        )
+        recent_draft = self.create_job(state=State.DRAFT)
+        recent_ready = self.create_job(state=State.READY)
+        checking_draft = self.create_job(
+            state=State.DRAFT,
+            source_request_not_before=now + timedelta(seconds=5),
+        )
+        other_window = {
+            "window_from": now - timedelta(days=20),
+            "window_to": now - timedelta(days=19),
+        }
+        old_paused = self.create_job(state=State.PAUSED, **other_window)
+        old_queued = self.job
+        TelemetryImportJob.objects.filter(pk=old_queued.pk).update(**other_window)
+
+        TelemetryImportJob.objects.filter(pk=stale_draft.pk).update(
+            gmt_modified=now - timedelta(days=7)
+        )
+        TelemetryImportJob.objects.filter(pk=stale_ready.pk).update(
+            gmt_modified=now - timedelta(days=8),
+            source_request_not_before=now - timedelta(days=8),
+        )
+        TelemetryImportJob.objects.filter(pk=recent_draft.pk).update(
+            gmt_modified=now - timedelta(days=7) + timedelta(seconds=1)
+        )
+        TelemetryImportJob.objects.filter(pk=recent_ready.pk).update(
+            gmt_modified=now - timedelta(days=6)
+        )
+        TelemetryImportJob.objects.filter(pk=checking_draft.pk).update(
+            gmt_modified=now - timedelta(days=8)
+        )
+        TelemetryImportJob.objects.filter(pk__in=(old_paused.pk, old_queued.pk)).update(
+            gmt_modified=now - timedelta(days=10)
+        )
+
+        # Bounded sweep expires at most JOURNAL_CHUNK_SIZE stale drafts per run.
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 1):
+            self.assertTrue(worker.sweep_retention(now))
+        stale_draft.refresh_from_db()
+        stale_ready.refresh_from_db()
+        self.assertEqual(stale_draft.state, State.CANCELLED)
+        self.assertEqual(stale_draft.credentials_ciphertext, "")
+        self.assertEqual(stale_draft.finished_at, now)
+        self.assertIsNone(stale_draft.closed_at)
+        self.assertEqual(stale_draft.report_summary, {})
+        self.assertEqual(stale_ready.state, State.READY)
+        self.assertNotEqual(stale_ready.credentials_ciphertext, "")
+
+        with patch.object(worker, "JOURNAL_CHUNK_SIZE", 1):
+            self.assertTrue(worker.sweep_retention(now))
+            self.assertFalse(worker.sweep_retention(now))
+
+        stale_ready.refresh_from_db()
+        self.assertEqual(stale_ready.state, State.CANCELLED)
+        self.assertEqual(stale_ready.credentials_ciphertext, "")
+        self.assertEqual(stale_ready.finished_at, now)
+        self.assertIsNone(stale_ready.closed_at)
+        self.assertEqual(stale_ready.report_summary, {})
+
+        for untouched, expected_state in (
+            (recent_draft, State.DRAFT),
+            (recent_ready, State.READY),
+            (checking_draft, State.DRAFT),
+            (old_paused, State.PAUSED),
+            (old_queued, State.QUEUED),
+        ):
+            untouched.refresh_from_db()
+            self.assertEqual(untouched.state, expected_state)
+            self.assertNotEqual(untouched.credentials_ciphertext, "")
+            self.assertIsNone(untouched.finished_at)
+
+        peer = self.create_job(
+            state=State.DRAFT,
+            window_from=stale_draft.window_from,
+            window_to=stale_draft.window_to,
+        )
+        self.assertFalse(has_overlapping_peer(peer))
+
+        # Seven days after cancellation, expired drafts auto-close without
+        # creating a report snapshot or replay evidence.
+        close_at = now + timedelta(days=7)
+        with (
+            patch.object(worker, "persist_closed_report") as persist,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.assertTrue(worker.sweep_retention(close_at))
+        persist.assert_not_called()
+        for expired in (stale_draft, stale_ready):
+            expired.refresh_from_db()
+            self.assertEqual(expired.state, State.CLOSED)
+            self.assertEqual(expired.closed_at, close_at)
+            self.assertEqual(expired.credentials_ciphertext, "")
+            self.assertEqual(expired.report_summary, {})
+        self.assertFalse(has_overlapping_peer(peer))
+
+    def test_retention_sweep_does_not_expire_draft_during_active_check(self):
+        alpha, _ = build_langfuse_v3_sample_dataset()
+        server = self.enterContext(LocalLangfuseV3Server([alpha]))
+        self.enterContext(
+            patch(
+                "apps.core.telemetry_import.registry.default_registry",
+                default_registry,
+            )
+        )
+        base_time = PRIMARY_WINDOW_TO + timedelta(days=2)
+        self.enterContext(
+            override_settings(
+                AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url],
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    PRIMARY_WINDOW_FROM - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        TelemetryImportJob.objects.filter(pk=self.job.pk).update(
+            state=State.CANCELLED, finished_at=None
+        )
+        adapter = default_registry.get("langfuse")
+        original_request_json = adapter._request_json
+
+        def run_active_check_case(sweep_offset_ms):
+            clock = base_time
+            draft = TelemetryImportJob.objects.create(
+                space=self.space,
+                target_agent=self.agent,
+                creator=self.user,
+                source_type="langfuse",
+                credential_source=TelemetryImportJob.CredentialSource.MANUAL,
+                source_host=server.base_url,
+                source_project_id=alpha.project_id,
+                source_project_name=alpha.project_name,
+                source_namespace={
+                    "source_type": "langfuse",
+                    "canonical_source_origin": server.base_url,
+                    "source_project_id": alpha.project_id,
+                    "target_agent_uuid": str(self.agent.uuid),
+                },
+                source_config={
+                    "api_generation": "legacy",
+                    "scores_api_generation": "v2",
+                },
+                credentials_ciphertext=encrypt_job_credentials(
+                    {
+                        "host": server.base_url,
+                        "public_key": alpha.public_key,
+                        "secret_key": alpha.secret_key,
+                    }
+                ),
+                window_from=PRIMARY_WINDOW_FROM,
+                window_to=PRIMARY_WINDOW_TO,
+                rate_limit_rps=5.0,
+                state=State.DRAFT,
+            )
+            TelemetryImportJob.objects.filter(pk=draft.pk).update(
+                gmt_modified=base_time - timedelta(days=7) + timedelta(milliseconds=100)
+            )
+            swept = False
+
+            def slow_first_sample(*args, **kwargs):
+                nonlocal clock, swept
+                response = original_request_json(*args, **kwargs)
+                if not swept:
+                    swept = True
+                    draft.refresh_from_db()
+                    self.assertEqual(
+                        draft.source_request_not_before,
+                        base_time + timedelta(milliseconds=200),
+                    )
+                    clock = base_time + timedelta(milliseconds=sweep_offset_ms)
+                    self.assertFalse(worker.sweep_retention(clock))
+                    draft.refresh_from_db()
+                    self.assertEqual(draft.state, State.DRAFT)
+                    self.assertNotEqual(draft.credentials_ciphertext, "")
+                    clock = base_time + timedelta(milliseconds=400)
+                return response
+
+            def advance_clock(seconds):
+                nonlocal clock
+                clock += timedelta(seconds=seconds)
+
+            with (
+                patch("django.utils.timezone.now", side_effect=lambda: clock),
+                patch(
+                    "apps.core.telemetry_import.preflight.source_request_now",
+                    side_effect=lambda: clock,
+                ),
+                patch(
+                    "apps.core.telemetry_import.preflight.sleep",
+                    side_effect=advance_clock,
+                ),
+                patch.object(adapter, "_request_json", side_effect=slow_first_sample),
+            ):
+                response = self.client.post(self.url(draft, "check"))
+
+            self.assertTrue(swept)
+            self.assertEqual(response.status_code, 200, response.data)
+            draft.refresh_from_db()
+            self.assertEqual(draft.state, State.READY)
+            self.assertTrue(draft.preflight_result["passed"])
+            self.assertNotEqual(draft.credentials_ciphertext, "")
+            self.assertIsNone(draft.finished_at)
+
+        for sweep_offset_ms in (150, 300):
+            with self.subTest(sweep_offset_ms=sweep_offset_ms):
+                run_active_check_case(sweep_offset_ms)
+
+        idle_draft = self.create_job(state=State.DRAFT)
+        TelemetryImportJob.objects.filter(pk=idle_draft.pk).update(
+            gmt_modified=base_time - timedelta(days=7)
+        )
+        self.assertTrue(worker.sweep_retention(base_time))
+        idle_draft.refresh_from_db()
+        self.assertEqual(idle_draft.state, State.CANCELLED)
+        self.assertEqual(idle_draft.credentials_ciphertext, "")
+        self.assertEqual(idle_draft.finished_at, base_time)
 
 
 @job_settings

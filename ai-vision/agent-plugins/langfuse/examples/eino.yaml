@@ -17,9 +17,9 @@ install: |-
     github.com/cloudwego/eino-ext/callbacks/langfuse/v2@v2.0.2 \
     github.com/cloudwego/eino-ext/components/model/openai@v0.1.13 \
     github.com/buger/jsonparser@v1.1.2 \
-    go.opentelemetry.io/otel/trace@v1.47.0 \
-    go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0 \
-    google.golang.org/grpc@v1.83.2
+    go.opentelemetry.io/otel/trace@v1.48.0 \
+    go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 \
+    google.golang.org/grpc@v1.85.0
 exampleFilename: main.go
 runCommand: go run main.go
 envShell:

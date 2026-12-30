@@ -4,6 +4,7 @@ The cache is a Python attribute, never a wire field or cross-request cache.
 Only the verified-detail reader creates it; arbitrary telemetry cannot inject it.
 """
 import json
+import math
 import re
 
 from .semantics.observations import project_native_trace
@@ -26,6 +27,16 @@ def canonical_trace(detail, *, project_id, prices=None):
             and detail.prices_fingerprint == model_prices_fingerprint(prices)):
         return detail.canonical
     return project_native_trace(detail, project_id=project_id, prices=prices)
+
+
+def user_id_text(value):
+    """Use the same scalar identity for detail, filters and session grouping."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bool, int)) or isinstance(value, float) and math.isfinite(value):
+        # Encode numbers before the browser parses JSON and rounds large IDs.
+        return json.dumps(value)
+    return None
 
 
 def io_text(value):

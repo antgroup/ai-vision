@@ -132,9 +132,87 @@ class LangfuseSdkEncodingTests(SimpleTestCase):
                 self.assertEqual(explicit["provider"], "direct-vendor")
                 self.assertEqual(explicit["usage"]["cost"]["total"], "0.125")
 
+    def test_model_billing_objects_survive_sdk_encoding_and_projection(self):
+        usage = '{"images":2}'
+        dimensions = '{"resolution":"2048x2048"}'
+        cost = '{"currency":"CNY","total":"10","usdPerCurrencyUnit":"0.125"}'
+        for language, version, encode in (
+            ("python", "4.16.0", str),
+            ("python", "5.0.2", json.dumps),
+            ("nodejs", "6.0.0", json.dumps),
+        ):
+            with self.subTest(language=language, version=version):
+                # New SDKs serialize both object metadata and user-provided JSON strings.
+                request = self.payload(language, version, metadata={
+                    "aivisionBillingMode": encode("pay_as_you_go"),
+                    "aivisionBillingProvider": encode("image-supplier"),
+                    "aivisionBillingUsage": usage,
+                    "aivisionBillingDimensions": encode(dimensions),
+                    "aivisionBillingCost": cost,
+                })
+                spans = request.resource_spans[0].scope_spans[0].spans
+                call = spans.add()
+                call.CopyFrom(spans[0])
+                call.span_id = bytes.fromhex("ef" * 8)
+                add_attribute(spans[0].attributes, "langfuse.observation.type", "agent")
+                add_attribute(call.attributes, "langfuse.observation.type", "generation")
+                add_attribute(call.attributes, "langfuse.observation.model.name", "gpt-image-1")
+                add_attribute(call.attributes, "gen_ai.operation.name", "image_generation")
+                parsed = self.normalize(request, "gzip")
+                parent, call = parsed.resource_spans[0].scope_spans[0].spans
+                self.assertFalse(
+                    any(k.startswith("aivision.billing.") for k in values(parent.attributes))
+                )
+                row = project_proto(call)
+                attrs = row["attributes"]
+                self.assertEqual(attrs["gen_ai.operation.name"], "image_generation")
+                self.assertEqual(attrs["gen_ai.provider.name"], "image-supplier")
+                self.assertEqual(attrs["aivision.billing.usage"], usage)
+                self.assertEqual(attrs["aivision.billing.dimensions"], dimensions)
+                self.assertEqual(attrs["aivision.billing.cost"], cost)
+                sources = json.loads(attrs["aivision.normalization.sources"])
+                self.assertEqual(
+                    sources["aivision.billing.cost"],
+                    "langfuse.observation.metadata.aivisionBillingCost",
+                )
+                result = project_observation(row, project_id="p")["usage"]["cost"]
+                self.assertEqual((result["nativeCurrency"], result["total"]), ("CNY", "1.25"))
+
+    def test_metered_usage_does_not_imply_supplier_or_billing_mode(self):
+        request = self.payload(metadata={"aivisionBillingUsage": '{"images":1}'})
+        attrs = request.resource_spans[0].scope_spans[0].spans[0].attributes
+        add_attribute(attrs, "langfuse.observation.type", "generation")
+        add_attribute(attrs, "langfuse.observation.model.name", "gpt-image-1")
+        row = project_proto(self.normalize(request).resource_spans[0].scope_spans[0].spans[0])
+        self.assertEqual(row["attributes"]["aivision.billing.usage"], '{"images":1}')
+        self.assertNotIn("gen_ai.provider.name", row["attributes"])
+        self.assertNotIn("aivision.billing.mode", row["attributes"])
+
+    def test_billing_objects_respect_direct_values_and_invalid_settled_cost(self):
+        request = self.payload(metadata={
+            "aivisionBillingUsage": '{"embeddingTokens":5}',
+            "aivisionBillingCost": '{"currency":"CNY","total":"10"}',
+        })
+        attrs = request.resource_spans[0].scope_spans[0].spans[0].attributes
+        add_attribute(attrs, "langfuse.observation.type", "embedding")
+        add_attribute(attrs, "langfuse.observation.model.name", "embedding-v1")
+        add_attribute(attrs, "aivision.billing.mode", "pay_as_you_go")
+        add_attribute(attrs, "aivision.billing.usage", '{"embeddingTokens":0}')
+        add_attribute(attrs, "langfuse.trace.metadata.aivisionBillingDimensions", '{"size":"large"}')
+        add_attribute(attrs, "langfuse.observation.cost_details", '{"total":42}')
+        row = project_proto(self.normalize(request).resource_spans[0].scope_spans[0].spans[0])
+        self.assertEqual(row["attributes"]["aivision.billing.usage"], '{"embeddingTokens":0}')
+        self.assertNotIn("aivision.billing.dimensions", row["attributes"])
+        result = project_observation(row, project_id="p")["usage"]["cost"]
+        self.assertIsNone(result["total"])
+        self.assertEqual(result["reason"], "invalid_reported_cost")
+
     def test_non_string_billing_metadata_does_not_reject_the_batch(self):
         nested = '[' * 1600 + '0' + ']' * 1600
-        request = self.payload(metadata={"aivisionBillingMode": nested})
+        request = self.payload(metadata={
+            "aivisionBillingMode": nested,
+            "aivisionBillingCost": json.dumps("\ud800"),
+        })
         spans = request.resource_spans[0].scope_spans[0].spans
         add_attribute(spans[0].attributes, "langfuse.observation.type", "generation")
         sibling = spans.add(span_id=bytes.fromhex("ef" * 8))

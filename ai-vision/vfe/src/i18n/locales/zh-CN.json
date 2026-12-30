@@ -951,7 +951,7 @@
           "invalid_input": "归因所需的输入缺失或无效，请检查归因提示词引用的字段。",
           "invalid_response": "模型返回的归因结果格式无效。",
           "judge_unavailable": "归因模型暂时不可用。",
-          "budget_exhausted": "本次试跑的模型请求次数已达上限。"
+          "budget_exhausted": "模型请求次数已达上限，归因未完成。"
         },
         "advanced": "高级设置",
         "attribution": "开启归因",
@@ -1656,6 +1656,7 @@
       "triggerNow": "立即触发",
       "builtin": "平台内置",
       "defaultReadonly": "平台内置任务不可操作",
+      "latestExecutionLoadFailed": "最近一次执行记录加载失败",
       "pendingStart": "待开始",
       "covered": "已覆盖",
       "uncovered": "未覆盖",
@@ -1670,6 +1671,7 @@
         "every3Hours": "每 3 小时",
         "every6Hours": "每 6 小时",
         "every12Hours": "每 12 小时",
+        "weekdays": "周一至周五",
         "daily": "每天",
         "every1Min": "每 1 分钟",
         "every2Min": "每 2 分钟",
@@ -1905,6 +1907,9 @@
       "metricBad": "异常",
       "metricFailed": "诊断失败",
       "metricReason": "判定原因",
+      "attribution": "问题归因",
+      "attributionReason": "归因理由",
+      "probabilityHelp": "模型生成本次判定标签时的原始概率。它不能说明判定或归因的准确率。",
       "title": "诊断详情",
       "traceTime": "轨迹时间",
       "triggerReasons": "触发依据",
@@ -2635,7 +2640,9 @@
       },
       "details": {
         "changeRole": "{{from}} -> {{to}}",
+        "renameSpace": "将空间名称从“{{from}}”改为“{{to}}”",
         "removeMember": "移除成员",
+        "memberJoin": "受 {{inviter}} 邀请加入空间，初始角色：{{role}}",
         "memberLeave": "主动退出空间",
         "updateSpace": "更新空间信息",
         "copyKey": "复制密钥",
@@ -4459,7 +4466,7 @@
     "language": "开发语言",
     "nodeOnly": "JavaScript / TypeScript 示例运行在 Node.js 服务端。上报凭证应保留在服务端，不放入浏览器应用。",
     "goScope": "Go 目前支持 Eino。通过 Eino 官方 Langfuse v2 回调接入，复用下方项目、凭据和轨迹验证流程；其他 Go 框架尚未提供接入示例。",
-    "langfuseGoVersions": "Go 1.25+；示例固定使用 Eino v0.9.22、官方 Langfuse 回调 v2.0.2 和 OpenAI 组件 v0.1.13。在新的示例目录中执行安装命令；接入现有模块时，请先检查依赖兼容性。",
+    "langfuseGoVersions": "示例固定使用 Eino v0.9.22、官方 Langfuse 回调 v2.0.2 和 OpenAI 组件 v0.1.13。请在新的示例目录中执行安装命令。接入现有模块时，请先检查依赖兼容性。",
     "existingGoVariables": "启动时创建一次回调，将其追加到现有调用选项，保留业务回调和模型配置，并在服务关闭时执行 Shutdown。首次试跑可切换到“运行完整示例”。",
     "langfuseJsVersions": "Node.js 22+；JavaScript 示例使用 @langfuse/* 6.0.0。已有 OpenTelemetry SDK 时，将 LangfuseSpanProcessor 和示例中的 protobuf 导出器加入原配置。",
     "existingJsVariables": "将 existing_* 和 session_id 替换为项目已有变量；启动配置执行一次，请求部分放在 async 处理函数中。",
@@ -4746,6 +4753,7 @@
   },
   "receipt": {
     "generating": "正在生成小票…",
+    "loadFailed": "无法加载所选 Agent 的 Token 用量。",
     "title": "Token 用量小票",
     "customer": "用户",
     "period": "统计期间",
@@ -4755,12 +4763,21 @@
     "value": "数值",
     "inputTokens": "输入 Token（不含缓存）",
     "outputTokens": "输出 Token",
-    "cacheTokens": "缓存 Token",
+    "cacheReadTokens": "缓存读取 Token",
+    "cacheWriteTokens": "缓存写入 Token",
+    "cacheWriteScope": "仅 {{agents}} 上报了缓存写入量",
     "cacheHitRate": "缓存命中率",
     "totalTokens": "Token 总计",
     "agentShare": "各 Agent 用量占比",
     "tokens": "Token 数量",
     "partialFailure": "部分 Agent 数据加载失败，仅显示已加载的数据。",
+    "partialResults": {
+      "knownTokens": "已知用量 {{tokens}} Token",
+      "loadedAgents": "已加载 {{loaded}} / {{total}} 个 Agent",
+      "share": "已知用量占比",
+      "unavailable": "暂不可用",
+      "retry": "重试 {{agent}}"
+    },
     "noAgents": "当前空间没有可用的 Claude / Codex 系列 Agent，无法生成 Token 小票。",
     "agents": "选择 Agent",
     "selectAll": "全选",
@@ -4769,6 +4786,8 @@
     "saved": "已保存小票图片",
     "saveFailed": "保存图片失败",
     "saveFailedWithReason": "保存图片失败：{{message}}",
+    "unavailableAgents": "以下 Agent 不可用：{{agents}}。请选择其他 Agent 生成小票。",
+    "skippedAgents": "已跳过不可用的 Agent：{{agents}}。",
     "selectOne": "请至少选择一个 Agent"
   },
   "charts": {
@@ -4818,6 +4837,63 @@
       "30": "最近 30 天"
     },
     "allModes": "全部模式",
+    "allVerdicts": "全部模型判定",
+    "verdict": {
+      "answered": "模型判定：支持",
+      "insufficient": "模型判定：证据不足",
+      "failed": "模型判定：失败"
+    },
+    "verdictValue": {
+      "answered": "支持",
+      "insufficient": "证据不足",
+      "failed": "失败"
+    },
+    "verdictPending": "等待服务端判定",
+    "verdictNotRequested": "未请求模型",
+    "modelVerdict": "模型判定",
+    "modelVerdictCue": "{{verdict}}",
+    "displayedResult": "实际展示结果",
+    "serverSummary": "服务端摘要",
+    "displayBadge": {
+      "verified_answer": "已验证回答",
+      "verified_withheld": "暂不合计",
+      "verified_unavailable": "用量不可用",
+      "pending_corroboration": "待服务端核验",
+      "unverified_conflict": "未通过核验"
+    },
+    "displayCue": {
+      "browser_unconfirmed": "未确认前端展示"
+    },
+    "displayDetail": {
+      "verified_answer": "已验证数值回答",
+      "verified_withheld": "已验证 · 暂不合计",
+      "verified_unavailable": "已验证 · 用量不可用",
+      "pending_corroboration": "待服务端证据佐证",
+      "unverified_conflict": "未确认（前后端证据不一致）",
+      "browser_unconfirmed": "未确认（缺少浏览器上报）",
+      "legacy_unrecorded": "未记录（旧客户端或历史轨迹）",
+      "answered": "已回答",
+      "insufficient": "证据不足",
+      "failed": "失败",
+      "stopped": "已停止"
+    },
+    "summaryState": {
+      "available": "已生成数值摘要",
+      "withheld": "暂不合计",
+      "unavailable": "用量不可用",
+      "none": "无",
+      "unrecorded": "未记录"
+    },
+    "counts": {
+      "answered": "已回答：{{count}}",
+      "insufficient": "证据不足：{{count}}",
+      "failed": "失败：{{count}}",
+      "stopped": "已停止：{{count}}",
+      "modelInsufficient": "模型判定证据不足：{{count}}",
+      "verifiedWithNegativeVerdict": "模型判定证据不足但已展示验证数值：{{count}}",
+      "withheld": "暂不合计：{{count}}",
+      "unavailable": "用量不可用：{{count}}"
+    },
     "mode": {
       "local": "本地分析",
       "model": "模型问答",
@@ -4849,6 +4925,7 @@
     "rows": "源记录数",
     "sample": "模型采样数",
     "citations": "引用数",
+    "modelCitations": "模型原回答引用数",
     "attached": "携带摘录",
     "yes": "是",
     "no": "否",
@@ -4880,6 +4957,26 @@
     "version": "版本"
   },
   "traceAssistant": {
+    "tokenSummary": {
+      "title": "AI Vision · 已记录用量",
+      "subtotal": "模型调用已记录小计 · {{value}}",
+      "models": "已上报用量的模型调用 / 已识别的模型调用 · {{reported}}/{{total}}",
+      "missing": "未上报用量的模型调用数 · {{total}}",
+      "records": "有用量数据的记录 / 已加载记录 · {{measured}}/{{total}}",
+      "unclassified": "调用类型未知的记录数 · {{total}}",
+      "actual": "整条 Trace 的实际总消耗未知。",
+      "sources": "用量来源 · {{refs}}",
+      "partialSources": "共 {{total}} 次调用上报用量，仅展示其中 {{shown}} 次 · {{refs}}",
+      "unreported": "已识别的模型调用均未上报 Token 用量。",
+      "overlap": "嵌套调用可能重复上报同一笔用量，暂不合计。",
+      "missing_parent": "父级关联缺失或冲突，无法排除重复统计，暂不合计。",
+      "unknown": "小计超出支持的数值范围。",
+      "call": "调用 [{{ref}}] 已记录 {{value}}。",
+      "noReport": "调用 [{{ref}}] 未记录 Token 用量。",
+      "absent": "本次提交的记录不含调用 [{{ref}}]，无法确定其 Token 用量。",
+      "sample": "本次仅提交了 {{shown}}/{{total}} 条已加载记录，无法从样本确定全部已加载记录的小计或覆盖率。",
+      "modelInsufficient": "模型解释的证据不足"
+    },
     "clarify": {
       "model": "「{{model}}」匹配到多个模型，请选择完整名称。",
       "missing": "{{period}} · 你询问了 {{percentile}}，该时段仅提供 P95。",
@@ -5632,6 +5729,12 @@
   "modelSpan": {
     "chat": "模型对话",
     "embedding": "向量化",
+    "imageGeneration": "图像生成",
+    "videoGeneration": "视频生成",
+    "audioGeneration": "音频生成",
+    "speechSynthesis": "语音合成",
+    "speechRecognition": "语音识别",
+    "modelRequest": "模型调用",
     "originalName": "原始名称：{{name}}"
   },
   "traceUserInput": {
@@ -6265,6 +6368,38 @@
     "refresh": "刷新费用分析"
   },
   "modelPricing": {
+    "import": {
+      "title": "导入价格规则",
+      "description": "支持 JSON 或 YAML，最多 500 条规则，保存前可先校验预览。导入会在当前空间创建有明确生效时间的新规则。",
+      "format": "文档格式",
+      "document": "规则文档",
+      "file": "上传 JSON 或 YAML",
+      "fileLimit": "文档不能超过 1 MiB。",
+      "example": "加载示例",
+      "validated": "已校验 {{count}} 条规则",
+      "preview": "校验并预览",
+      "commit": "导入规则",
+      "error": "价格规则导入失败。"
+    },
+    "tariff": {
+      "discount": "结算折扣系数 {{value}}",
+      "conversion": "每单位原币折合美元：{{value}}",
+      "overrides": "{{count}} 条条件定价",
+      "nativeAmount": "原币费用：{{currency}} {{value}}",
+      "meters": {
+        "input": "输入 Token",
+        "output": "输出 Token",
+        "cacheReadInput": "缓存读取 Token",
+        "cacheWriteInput": "缓存写入 Token",
+        "reasoning": "推理 Token",
+        "images": "图片张数",
+        "videoSeconds": "视频秒数",
+        "audioSeconds": "音频秒数",
+        "characters": "字符数",
+        "requests": "请求次数",
+        "embeddingTokens": "Embedding Token"
+      }
+    },
     "observability": {
       "recordedCost": "已记录费用",
       "sourceCostsHint": "金额由数据接入方提供。"
@@ -6359,6 +6494,7 @@
       "modelPlaceholder": "遥测中的模型 ID",
       "identityHint": "请填写调用上报的供应商和模型 ID，不能使用 unknown。兼容同一种 API 协议不代表价格相同。",
       "effectiveHint": "必须明确指定。可为历史记录设置过去的时间；时间使用当前设备时区。",
+      "conflict": "该提供方和模型在此生效时间已有相同计费方式的规则。请返回修改生效时间，或在价格规则列表中查看已有规则。",
       "saveError": "规则保存失败。请检查提供方、模型、价格和生效时间后重试。",
       "back": "返回修改",
       "saving": "保存中…",
@@ -6474,10 +6610,13 @@
           "reference": "所选参考价"
         },
         "reasons": {
+          "tariff_condition_missing": "请检查调用是否上报了价格规则所需的用量和规格。",
+          "invalid_metered_usage": "请检查上报的用量格式、计量项名称和数值。用量必须是非负数。",
+          "invalid_reported_cost": "无法确认上报费用，请检查金额、币种和汇率。",
           "officialPrice": "暂无可用的模型官方价，无法估算。",
           "publisherExchangeRate": "厂商以其他币种报价，缺少换算汇率，暂时无法估算。",
-          "price": "缺少适用的 Token 单价，无法计算完整费用。",
-          "usage": "缺少完整用量，暂时无法估算。",
+          "price": "缺少适用的单价，无法计算完整费用。",
+          "usage": "部分用量未上报，无法估算总费用。",
           "identity": "缺少供应商或模型信息，无法匹配单价。",
           "time": "调用时间缺失，无法确定应使用的单价。",
           "rules": "单价规则无效或存在冲突，请检查价格规则。",
@@ -6509,11 +6648,14 @@
       "publisher_exchange_rate_unavailable": "缺少厂商报价的换算汇率",
       "price_not_configured": "未配置匹配价格",
       "pricing_time_missing": "调用时间未知",
+      "tariff_condition_missing": "缺少条件定价所需的用量或规格",
+      "invalid_metered_usage": "上报的用量数据无效或不受支持",
+      "invalid_reported_cost": "上报费用或币种换算无效",
       "price_not_effective": "该时间没有生效的规则",
       "usage_missing": "用量未完整上报",
       "unsupported_pricing": "包含不支持的计费条件",
       "overlapping_usage_buckets": "Token 分类存在重叠",
-      "price_bucket_missing": "缺少对应 Token 价格",
+      "price_bucket_missing": "缺少对应计费单位的单价",
       "unsupported_currency": "不支持的币种",
       "cost_missing": "成本依据缺失",
       "ambiguous_nested_generations": "嵌套调用归属不明确",
@@ -7065,7 +7207,8 @@
     "working": "正在处理…",
     "testPassed": "已通过插件认证和就绪检查。本次检查不会执行规则，也不会验证工作负载清理。",
     "testFailed": "就绪检查失败，请检查服务、令牌和提供方配置后重试。",
-    "actionError": "操作失败，请刷新后重试。仍被默认绑定或诊断器引用的连接无法删除。",
+    "actionError": "操作失败，请刷新后重试。",
+    "deleteError": "删除失败，请检查默认绑定和诊断器引用后重试。",
     "deleteTitle": "删除“{{name}}”？",
     "deleteHelp": "这会删除已保存的连接。请先移除默认绑定和诊断器引用。插件服务需要单独卸载。",
     "spaceDefault": "空间默认执行环境",
@@ -7259,8 +7402,10 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "通过 HTTP 补充上报看板事件",
-    "supplementalHttpHelp": "事件可能包含文件路径。取消勾选会关闭当前 Pilot 实例中所有应用的 HTTP 上报。",
+    "supplementalHttp": "开启数据看板统计",
+    "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
+    "httpNoteLabel": "注意：",
+    "httpNote": "此设置对当前 Pilot 实例的所有应用生效，上报内容可能包含文件路径。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -7533,7 +7678,19 @@
       "scenarios": {
         "guided": {
           "title": "完整引导",
-          "description": "从看板查看 Token 趋势，再做规则诊断和 Trace 对比。"
+          "description": "从看板查看趋势，体验 MCP、规则诊断、Trace 对比与质量看板。"
+        },
+        "assistant": {
+          "title": "本地轨迹助手与费用",
+          "description": "免模型密钥对比两个 24 小时窗口的费用、增长率与 20% 节省估算。"
+        },
+        "subagent": {
+          "title": "子 Agent、审批与预览",
+          "description": "查看嵌套子 Agent、SKILL.md 读取、工具审批、第二个 MCP 服务及 Markdown/HTML 预览。"
+        },
+        "unknownUsage": {
+          "title": "未上报用量与未知费用",
+          "description": "在 7 天范围内打开旧网关轨迹，确认未上报用量保持未知而非归零。"
         },
         "session": {
           "title": "多轮会话与费用",
@@ -7541,11 +7698,11 @@
         },
         "mcp": {
           "title": "MCP 调用与重试",
-          "description": "直接打开失败的 MCP 调用，查看参数、错误和重试记录。"
+          "description": "查看参数、错误和重试结果。"
         },
         "skill": {
-          "title": "Skill 调用与结果",
-          "description": "查看 Skill 的调用参数和执行结果。"
+          "title": "Skill 调用与容量检查",
+          "description": "Skill 执行完成，但输出提示 18 GiB 缺口（需 168，已预留 150）。"
         },
         "decision": {
           "title": "模型路由与执行",
@@ -7625,7 +7782,26 @@
       "compare": "A 是正常运行，B 经历了一次失败后重试。上方可比较耗时和 Token 用量，下方可对照两次运行的 MCP 调用。",
       "compareCalls": "勾选 MCP，让两次运行的工具调用出现在同一时间轴和明细中。",
       "compareSelectCall": "B 多了一次失败调用。点击高亮行，展开这次调用的参数与耗时。",
-      "compareEvidence": "这里展开 B 中失败调用的参数和耗时。时间轴和明细定位到同一次调用。可从帮助菜单再次开始。",
+      "compareEvidence": "这里展开 B 中失败调用的参数和耗时。接下来可前往质量看板查看已保存的规则结论，或直接结束引导。",
+      "qualityBoard": "质量看板汇总了内置规则检查与轨迹结论。你可以从这里继续查看 Orion 发布评审，或直接结束引导。",
+      "qualityLoading": "正在加载所选质量看板批次结果…",
+      "qualityError": "所选质量看板批次加载失败，请点击重试或检查访问权限。",
+      "assistantOpen": "打开轨迹助手，在本地对比两个 24 小时演示窗口的费用与用量。",
+      "assistantCostTab": "切回「时段费用」标签页，继续本地费用引导。",
+      "assistantTotals": "当前按活跃批次隔离了两个 24 小时窗口（计价调用 25 → 77，模拟总费用下降）。总量与分模型拆解分开展示——拆解可定位变化来源，但不能直接断定原因。",
+      "assistantDrivers": "点击「{{driversAction}}」，查看增量花费最多的模型（gpt-4o-mini）。",
+      "assistantGrowth": "接着点击「{{growthAction}}」，按增长率重新排序（gpt-4.1-mini）。",
+      "assistantSavings": "此时在 gpt-4.1-mini 上点击「{{savingsAction}}」估算节省额（绝对变化最大的 gpt-4.1 当期调用为 0，因此不适用该追问）。",
+      "assistantCurrentPeriod": "当前已切换到上一时段。请先点击「{{currentAction}}」回到当前时段，再重新按模型排序继续引导。",
+      "assistantDone": "你已免模型密钥完成本地费用追问链路。下一步可单独打开旧网关轨迹，查看活跃计价场景按设计排除的未上报用量。",
+      "skillShortfall": "retention-audit Skill 本身执行成功，但请看下方输出：容量检查未通过，存在 18 GiB 缺口（需要 168 GiB，已预留 150 GiB）。",
+      "demoSelectSkillSpan": "选择 retention-audit 节点，查看其 18 GiB 容量缺口输出。",
+      "subagentBranch": "Orion 发布评审委派给了嵌套的 policy-verifier 子 Agent，它会读取 capacity-checklist/SKILL.md，而轨迹预览仍锚定在主 Agent（Release reviewer）。",
+      "subagentApproval": "沿调用树查看「工具授权判断」（自动审批 tool_approval，置信度 94%），它关联到第二个 MCP 服务 capacity_registry.reserve_quota。",
+      "subagentExpandCallList": "先展开上方调用列表，再在 Orion 调用树中打开 Draft the release readiness report 或 publish_status_page 预览报告。",
+      "subagentPreviews": "打开 Draft the release readiness report 可预览精简 Markdown 交接摘要，打开 publish_status_page 可预览离线静态 HTML 状态报告。接下来可体验本地轨迹助手。",
+      "unknownUsage": "这条旧网关轨迹在 7 天时间范围内单独打开，且未套用活跃计价 scene。因未上报用量，Token 与费用保持未知而非显示为 0。",
+      "demoSelectUnknownSpan": "选择 Legacy gateway completion 节点，确认未上报用量保持未知而非归零。",
       "mcpSearch": "搜索 MCP 仓库，例如 fetch。官方仓库支持选择服务并生成配置；目录结果可以打开原项目了解接入方式。",
       "mcpRegistrySelect": "从官方仓库的结果中选择一个服务，点击「配置」。",
       "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
@@ -7648,7 +7824,11 @@
       "continueToDiagnosis": "直接查看规则诊断",
       "backToCall": "返回调用",
       "viewComparison": "对比两次运行",
-      "compareCalls": "查看调用差异"
+      "compareCalls": "查看调用差异",
+      "viewQualityBoard": "查看质量看板",
+      "openReleaseReview": "查看 Orion 发布评审",
+      "openTraceAssistant": "打开轨迹助手",
+      "openUnknownUsage": "查看未上报用量"
     },
     "continue": "继续引导",
     "browse": "直接看数据",
@@ -7656,7 +7836,12 @@
       "dashboard": "浏览看板",
       "mcp": "理解 MCP 调用",
       "diagnosis": "规则诊断",
-      "compare": "Trace 对比"
+      "compare": "Trace 对比",
+      "quality": "质量看板",
+      "assistant": "本地轨迹助手",
+      "subagent": "Orion 发布评审",
+      "skill": "Skill 容量检查",
+      "unknownUsage": "未上报用量"
     }
   },
   "telemetryImport": {
@@ -7748,7 +7933,7 @@
         "no_verified_writes": "任务已结束，没有已验证的写入（{{unchanged}} 个原已存在，{{exceptions}} 个异常）。"
       },
       "openNative": "打开原生 Trace",
-      "scopeUnavailable": "无法确定此 Trace 的目标 Agent。",
+      "scopeUnavailable": "目标 Agent 不可用",
       "boundsUnavailable": "无法取得已验证的 Trace 时间范围，当前页无法跳转到原生 Trace。",
       "incompleteSource": "源数据不完整 · {{reason}}",
       "observedRange": "实际观测范围",
@@ -7943,8 +8128,8 @@
       "to": "结束时间（不含）",
       "timezone": "请输入 {{zone}} 时区的时间，系统会转换为 UTC 提交。结束时间必须至少早于当前时间 1 小时，以便数据源完成写入。",
       "testFirst": "创建草稿前，请测试数据源连接并选择项目。",
-      "createCheck": "创建草稿并检查",
-      "checking": "正在准备并检查草稿…"
+      "createCheck": "检查导入范围",
+      "checking": "正在检查导入范围…"
     },
     "jobs": {
       "title": "查看已有及进行中的导入",
@@ -8049,6 +8234,8 @@
       "telemetry_import_worker_error": "导入 Worker 意外停止。请联系部署运维人员检查此任务的后端日志后重试。",
       "unknownCode": "导入请求失败（{{code}}）。",
       "target_agent_unavailable": "目标 Agent 在此空间中不可用。请选择有权使用的活跃或待接入 Agent。",
+      "target_agent_not_found": "当前空间中找不到目标 Agent。请选择其他 Agent。",
+      "target_agent_not_owned": "请选择你在当前空间中拥有的 Agent 作为导入目标。",
       "target_datasource_unavailable": "目标 Agent 需要已启用且包含 agent_product_filter 的 SigNoz Trace 数据源。",
       "space_import_already_active": "此空间已有活动或暂停中的导入。请先完成或取消该任务。",
       "multiple_backend_replicas": "此导入 Worker 需要单个后端副本。",
@@ -8081,6 +8268,7 @@
       "source_credentials_unavailable": "后端无法读取任务保存的数据源凭据。",
       "telemetry_import_disabled": "历史导入已停用。请在后端设置 AIVISION_TELEMETRY_IMPORT_ENABLED=true 并重启，再运行导入。",
       "telemetry_import_check_required": "启动导入前请重新检查。",
+      "telemetry_import_preflight_blocked": "导入前检查未通过。请检查导入设置后重试。",
       "telemetry_import_changed_during_check": "检查期间任务状态发生变化。请刷新任务并重新检查。",
       "telemetry_import_journal_expired": "Trace 日志已在任务关闭 30 天后过期。",
       "telemetry_import_bounds_unavailable": "已验证 Trace 的时间边界不可用。",
@@ -8098,5 +8286,18 @@
       "verify_mismatch_circuit_breaker": "写入验证连续不匹配，导入已自动暂停。",
       "consecutiveVerificationMismatches": "写入验证连续 {{value}} 次不匹配，导入已自动暂停。"
     }
+  },
+  "queryCapacity": {
+    "busy": "当前查询并发已满，请稍后重试。",
+    "pageEncodedLimit": "当前分页结果超出响应大小上限。请调小每页条数或缩小时间范围。",
+    "pageEncodedLimitNoPage": "当前查询响应超出编码大小上限。请选择更短的时间范围。",
+    "windowSourceLimit": "当前时间范围的数据量超出查询窗口上限。请缩小时间范围（仅调小分页大小可能无法解决）。",
+    "windowSourceLimitNoPage": "当前时间范围的数据量超出查询窗口上限。请选择更短的时间范围。",
+    "singleTraceLimit": "当前范围内存在单条轨迹超出单轨迹负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败；请尝试筛选排除或单独排查该轨迹。",
+    "singleTraceLimitDetail": "当前轨迹超出单条轨迹的负载上限。只要时间范围仍包含该轨迹，缩小时间范围仍会失败。",
+    "singleSpanLimit": "当前范围内存在单个 Span 超出单 Span 负载上限。仅缩小时间范围无法减小该 Span 体积；请查看元数据或筛选其他轨迹。",
+    "genericWindow": "查询数据超出容量上限。请选择更短的时间范围。",
+    "genericDetail": "该轨迹超出查询大小上限。",
+    "reducePageSize": "切换为每页 {{count}} 条"
   }
 }

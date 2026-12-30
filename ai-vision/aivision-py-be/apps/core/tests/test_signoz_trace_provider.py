@@ -720,9 +720,11 @@ class SigNozTraceProviderTests(SimpleTestCase):
         outline = {"view": "outline", "traceId": "trace-1", "spans": [clipped_parent, child, separate]}
         count = {"view": "count", "traceId": "trace-1", "spanCount": 3}
         client.get.side_effect = [deepcopy(outline), count]
+        client.post.return_value = {"spans": deepcopy([child, separate])}
         preview = self.provider.get_trace_detail(TraceDetailQuery(
             self.space, self.user, {**params, "allow_outline": "1"}, "trace-1",
         ))
+        self.assertEqual(client.post.call_args.kwargs["payload"]["span_ids"], ["child", "separate"])
         self.assertIsNone(preview["semantics"]["reportedUsage"])
         self.assertIsNone(preview["semantics"]["coverage"])
         self.assertIsNone(preview["semantics"]["usage"]["total"])

@@ -6,9 +6,10 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 
 from apps.core.tests.test_model_pricing_semantics import official_price, price
+from apps.core.tests.test_multimodal_tariffs import tariff_price
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.semantics import usage as usage_semantics
-from apps.core.trace_query.types import ObservationDetailQuery, SpanBatchQuery, TraceDetailQuery
+from apps.core.trace_query.types import ObservationDetailQuery, SpanBatchQuery, TraceDetailQuery, TraceQueryServiceError
 
 
 class NativeSpanPricingTests(SimpleTestCase):
@@ -43,6 +44,162 @@ class NativeSpanPricingTests(SimpleTestCase):
             if mode == "observation":
                 return self.provider.get_observation_detail(ObservationDetailQuery(self.space, self.user, {}, "call", "trace"))
             return self.provider.get_trace_detail(TraceDetailQuery(self.space, self.user, {}, "trace"))
+
+    def image_outline(self, rows, *, prices=(), count=1, settled=True, attributes=None, revision="v1"):
+        client = Mock()
+        call = {
+            **self.call, "outline_pricing_evidence": "complete", "source_row_revision": revision,
+            "attributes": {"gen_ai.operation.name": "image_generation", "gen_ai.provider.name": "vendor",
+                           "gen_ai.request.model": "m", "aivision.billing.mode": "pay_as_you_go",
+                           "gen_ai.usage.total_cost": "9"},
+        }
+        if not settled:
+            del call["attributes"]["gen_ai.usage.total_cost"]
+        if attributes is not None:
+            call["attributes"] = attributes
+        others = [{**call, "span_id": f"other-{i}", "parent_span_id": "call", "attributes": {}}
+                  for i in range(128)]
+        charged = [call, *[{**call, "span_id": f"charged-{i}"} for i in range(1, count)]]
+        spans = charged + others
+        client.get.side_effect = [
+            {"view": "outline", "traceId": "trace", "spans": spans, "fullPreviewAvailable": False},
+            {"view": "count", "traceId": "trace", "spanCount": len(spans)},
+        ]
+        client.post.return_value = {"spans": rows}
+        with patch.object(self.provider, "_context", return_value=(client, {})):
+            query = TraceDetailQuery(self.space, self.user, {"from": 1000, "to": 2000, "allow_outline": "1"}, "trace")
+            detail = self.provider.get_trace_detail(query, _prices=prices)
+        return detail, client
+
+    def test_large_outline_uses_only_revision_matched_settlement_evidence(self):
+        raw = {**self.call, "source_row_revision": "v1", "attributes": {
+            "gen_ai.operation.name": "image_generation", "gen_ai.provider.name": "vendor",
+            "gen_ai.request.model": "m", "aivision.billing.mode": "pay_as_you_go",
+            "gen_ai.usage.total_cost": "9", "langfuse.observation.input": "private body",
+            "aivision.billing.cost": '{"currency":"CNY","total":"3.20","usdPerCurrencyUnit":"0.125"}',
+        }}
+        full = self.read([raw], [])
+        detail, client = self.image_outline([raw])
+        self.assertFalse(detail["meta"]["fullPreviewAvailable"])
+        self.assertEqual(detail["semantics"]["costCoverage"]["knownSubtotal"], "0.4")
+        self.assertEqual(detail["spans"][0]["usage"]["cost"], full["spans"][0]["usage"]["cost"])
+        self.assertNotIn("private body", str(detail))
+        client.post.assert_called_once()
+        self.assertEqual(client.post.call_args.kwargs["payload"]["span_ids"], ["call"])
+        for rows in ([], [{**raw, "source_row_revision": "v2"}], [{**raw, "name": "changed"}]):
+            coverage = self.image_outline(rows)[0]["semantics"]["costCoverage"]
+            self.assertFalse(coverage["additive"])
+            self.assertIsNone(coverage["knownSubtotal"])
+        oversized, client = self.image_outline([], count=25)
+        client.post.assert_not_called()
+        self.assertFalse(oversized["semantics"]["costCoverage"]["additive"])
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.image_outline([{**raw, "resource": {"aivision.space.id": "other-space"}}])
+        self.assertEqual(error.exception.code, 3019)
+
+    def test_large_outline_preserves_measured_usage_and_conditional_rates(self):
+        price = tariff_price("vendor", "m", currency="USD", rates={"images": {"price": "1"}},
+                             overrides=[{"when": {"dimensions": {"quality": "hd"}},
+                                         "rates": {"images": {"price": "2"}}}])
+        raw = {**self.call, "source_row_revision": "v1", "attributes": {
+            "gen_ai.operation.name": "image_generation", "gen_ai.provider.name": "vendor",
+            "gen_ai.request.model": "m", "aivision.billing.mode": "pay_as_you_go",
+        }, "payload": {"attributes": {"aivision.billing.usage": '{"images":2}',
+                                      "aivision.billing.dimensions": '{"quality":"hd"}'}}}
+        detail, _ = self.image_outline([raw], prices=[price], settled=False)
+        self.assertEqual(detail["semantics"]["costCoverage"]["knownSubtotal"], "4")
+        self.assertNotIn("payload", detail["spans"][0])
+
+    def test_outline_cannot_treat_unclassified_settlement_as_legacy_cost(self):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_cost": "9"}
+        legacy = {**self.call, "source_row_revision": "v1", "attributes": attrs}
+        metered = {**legacy, "attributes": {**attrs, "aivision.billing.cost": '{"currency":"USD","total":"0.25"}'}}
+        for raw, expected in ((legacy, "9"), (metered, None)):
+            with self.subTest(expected=expected):
+                detail, client = self.image_outline([raw], attributes=attrs)
+                client.post.assert_called_once()
+                self.assertEqual(detail["semantics"]["costCoverage"]["knownSubtotal"], expected)
+                self.assertEqual(detail["spans"][0]["usage"], self.read([raw], [])["spans"][0]["usage"])
+        inline, client = self.image_outline([], attributes=metered["attributes"])
+        client.post.assert_not_called()
+        self.assertIsNone(inline["semantics"]["costCoverage"]["knownSubtotal"])
+
+    def test_outline_usage_alone_does_not_disprove_a_settlement(self):
+        attrs = {"gen_ai.operation.name": "image_generation", "aivision.billing.mode": "pay_as_you_go",
+                 "gen_ai.usage.total_cost": "9", "aivision.billing.usage": '{"images":1}'}
+        raw = {**self.call, "source_row_revision": "v1", "attributes": {
+            **attrs, "aivision.billing.cost": '{"currency":"USD","total":"0"}',
+        }}
+        detail, client = self.image_outline([raw], attributes=attrs)
+        client.post.assert_called_once()
+        self.assertEqual(detail["semantics"]["usage"]["cost"]["total"], "0")
+
+    def test_selected_legacy_call_checks_its_billing_body_without_refetching(self):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_cost": "9"}
+        outline = {**self.call, "attributes": attrs, "source_row_revision": "v1", "outline_pricing_evidence": "complete"}
+        raw = {**self.call, "source_row_revision": "v1", "attributes": {**attrs, "aivision.billing.usage": '{"images":1}'}}
+        client = Mock()
+        client.post.return_value = {"spans": [raw]}
+        client.get.side_effect = [
+            {"view": "outline", "traceId": "trace", "spans": [outline]},
+            {"view": "count", "traceId": "trace", "spanCount": 1},
+        ]
+        with (
+            patch.object(self.provider, "_context", return_value=(client, {})),
+            patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[]),
+        ):
+            direct = self.provider.get_span_batch(SpanBatchQuery(
+                self.space, self.user, {"lookup": "direct", "from": 1000, "to": 2000}, "trace", ["call"],
+            ))["spans"][0]
+        client.post.assert_called_once()
+        self.assertIsNone(direct["usage"]["cost"]["total"])
+        self.assertEqual(direct["usage"]["cost"]["reportedCost"]["total"], "9")
+        self.assertIsNone(direct["costCoverage"]["knownSubtotal"])
+
+    def test_legacy_outline_verifies_token_estimates_but_never_fetches_plain_spans(self):
+        prices = [price(cacheReadInput="0.1")]
+        attrs = self.call["attributes"]
+        raw = {**self.call, "source_row_revision": "v1"}
+        detail, _ = self.image_outline([raw], attributes=attrs, prices=prices)
+        self.assertEqual(detail["semantics"]["usage"]["cost"]["total"], "0.000128")
+        unavailable, client = self.image_outline([], attributes=attrs, prices=prices, revision=None)
+        client.post.assert_not_called()
+        self.assertEqual(unavailable["semantics"]["usage"]["total"], 120)
+        self.assertIsNone(unavailable["semantics"]["costCoverage"]["knownSubtotal"])
+        for plain in ({"gen_ai.provider.name": "vendor"}, {"langfuse.observation.type": "GENERATION"}):
+            _, client = self.image_outline([], attributes=plain)
+            client.post.assert_not_called()
+
+    def test_outline_unverified_legacy_calls_keep_tokens_and_only_verified_costs(self):
+        attrs = {**self.call["attributes"], "gen_ai.usage.total_cost": "0.5"}
+        rows = [{**self.call, "span_id": "call" if i == 0 else f"charged-{i}",
+                 "source_row_revision": "v1", "attributes": attrs} for i in range(24)]
+        detail, client = self.image_outline(rows, count=25, attributes=attrs)
+        client.post.assert_called_once()
+        self.assertEqual(client.post.call_args.kwargs["payload"]["span_ids"], [row["span_id"] for row in rows])
+        summary = detail["semantics"]["usage"]
+        self.assertEqual(summary["total"], 3000)
+        self.assertIsNone(summary["cost"]["total"])
+        self.assertEqual(summary["costCoverage"]["knownSubtotal"], "12")
+        self.assertEqual(summary["costCoverage"]["knownCostCalls"], 24)
+        self.assertIsNone(detail["spans"][24]["usage"]["cost"]["total"])
+
+    def test_outline_supplements_reasoning_aliases_for_mixed_tariffs(self):
+        attrs = {"gen_ai.operation.name": "image_generation", "gen_ai.provider.name": "vendor",
+                 "gen_ai.request.model": "m", "aivision.billing.mode": "pay_as_you_go",
+                 "gen_ai.usage.output_tokens": 100}
+        for alias in ("gen_ai.usage.reasoning_tokens", "gen_ai.usage.reasoning_output_tokens"):
+            raw = {**self.call, "source_row_revision": "v1", "attributes": {
+                **attrs, "aivision.billing.usage": '{"images":1}', alias: 20,
+            }}
+            for extra, expected in (({}, None), ({"reasoning": {"price": "4"}}, "1.00024")):
+                with self.subTest(alias=alias, expected=expected):
+                    rates = {"images": {"price": "1"}, "output": {"price": "2"}, **extra}
+                    prices = [tariff_price("vendor", "m", currency="USD", rates=rates)]
+                    detail, _ = self.image_outline([raw], prices=prices, attributes=attrs)
+                    full = self.read([raw], prices)
+                    self.assertEqual(detail["semantics"]["usage"]["cost"]["total"], expected)
+                    self.assertEqual(detail["semantics"]["costCoverage"], full["semantics"]["costCoverage"])
 
     def test_cached_subscription_call_keeps_equivalent_and_source_in_detail_and_batch(self):
         self.call["attributes"]["aivision.billing.mode"] = "subscription"

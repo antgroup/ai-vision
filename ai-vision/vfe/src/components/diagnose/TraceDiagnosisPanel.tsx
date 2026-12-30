@@ -17,6 +17,7 @@ import {
 import { TraceDiagnosisResult } from "./TraceDiagnosisResult"
 import type {
   DiagnosisRecordDTO,
+  DiagnosisRunInput,
   QuickRunResponse,
   DiagnosisRunSelection,
 } from "./types"
@@ -93,6 +94,7 @@ function TraceDiagnosisPanelContent({
   userUuid,
   taskUuid,
   traceIds,
+  onSubmitStarted,
   onAccepted,
   onOpenRecord,
   onDenied,
@@ -105,6 +107,7 @@ function TraceDiagnosisPanelContent({
   userUuid: string
   taskUuid?: string
   traceIds: readonly string[]
+  onSubmitStarted?: (request: DiagnosisRunInput) => void
   onAccepted: (
     response: Extract<QuickRunResponse, { state: "accepted" }>
   ) => void
@@ -395,8 +398,10 @@ function TraceDiagnosisPanelContent({
     setBusy(true)
     setError(null)
     try {
-      const transport = (body: Parameters<typeof createDiagnosisRun>[2]) =>
-        createDiagnosisRun(spaceId, agentUuid, body)
+      const transport = (body: Parameters<typeof createDiagnosisRun>[2]) => {
+        onSubmitStarted?.(body)
+        return createDiagnosisRun(spaceId, agentUuid, body)
+      }
       // Refresh never changes an unresolved intent. Only an explicit selection
       // change or a new run after acceptance creates a new request identity.
       const response = await (intent.body

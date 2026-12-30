@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import ts from "typescript"
+import * as operationLogTime from "../src/pages/settings/operationLogTime.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -106,6 +107,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/features/telemetry-import/TelemetryImportShortcut": {
       ExternalLangfuseNotice: "ExternalLangfuseNotice",
     },
+    "./operationLogTime": operationLogTime,
     "radix-ui": require("radix-ui"),
     ...boundaries,
   }
@@ -128,6 +130,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceContentIndexData":
       "components/traces-otel/traceContentIndexData.ts",
     "@/labs/mcp/mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
+    "../../labs/mcp/mcpSpanInfo.ts": "labs/mcp/mcpSpanInfo.ts",
     "@/components/traces/shared/TraceDisplaySwitch":
       "components/traces/shared/TraceDisplaySwitch.tsx",
     "@/agents/traces/useTraceListRefresh":
@@ -276,7 +279,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./rootCompletion.ts": "components/traces-otel/rootCompletion.ts",
     "./spanStatus": "components/traces-otel/spanStatus.ts",
     "./spanStatus.ts": "components/traces-otel/spanStatus.ts",
-    "@/components/traces-otel/spanStatus": "components/traces-otel/spanStatus.ts",
+    "@/components/traces-otel/spanStatus":
+      "components/traces-otel/spanStatus.ts",
     "./toolSpanPresentation": "components/traces-otel/toolSpanPresentation.ts",
     "./toolSpanPresentation.ts":
       "components/traces-otel/toolSpanPresentation.ts",
@@ -296,6 +300,16 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces/shared/modelSpanPresentation":
       "components/traces/shared/modelSpanPresentation.ts",
     "./diagnosisScope": "components/diagnose/diagnosisScope.ts",
+    "../diagnosisEvidence": "components/diagnose/diagnosisEvidence.ts",
+    "./diagnosisEvidence": "components/diagnose/diagnosisEvidence.ts",
+    "./common/DiagnosisAttribution":
+      "components/diagnose/common/DiagnosisAttribution.tsx",
+    "../common/DiagnosisAttribution":
+      "components/diagnose/common/DiagnosisAttribution.tsx",
+    "./common/VerdictProbability":
+      "components/diagnose/common/VerdictProbability.tsx",
+    "../common/VerdictProbability":
+      "components/diagnose/common/VerdictProbability.tsx",
     "./ManagementFields": "components/diagnose/diagnoser/ManagementFields.tsx",
     "./management": "components/diagnose/diagnoser/management.ts",
     "./diagnoser/management": "components/diagnose/diagnoser/management.ts",
@@ -373,6 +387,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/traces/traceListThresholds":
       "agents/traces/traceListThresholds.ts",
     "@/agents/traces/tracePreparation": "agents/traces/tracePreparation.ts",
+    "@/agents/traces/traceRetryAfter": "agents/traces/traceRetryAfter.ts",
+    "@/lib/queryCapacityError": "lib/queryCapacityError.ts",
     "./traceListThresholds": "agents/traces/traceListThresholds.ts",
     "./traceToolbarStyles": "agents/traces/traceToolbarStyles.ts",
     "@/components/traces/shared/traceMediaOutput":

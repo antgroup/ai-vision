@@ -28,6 +28,20 @@ MySQL 探针使用现有驱动与连接配置创建独立连接，连接、读�
 不修改业务查询的超时。
 就绪不代表 SigNoz、网关和诊断全链路可用；需另用写入和回读验证。
 
+## Optional database and projection limits
+
+For MySQL Connector/Python and its OceanBase backend, set
+`AIVISION_DB_CONNECTION_TIMEOUT`, `AIVISION_DB_READ_TIMEOUT` and
+`AIVISION_DB_WRITE_TIMEOUT` independently in positive whole seconds.
+Unset values keep driver defaults. These socket limits also affect management
+commands. `AIVISION_DB_CONN_MAX_AGE` defaults to zero. A positive lifetime in
+seconds enables connection reuse with Django health checks.
+
+`AIVISION_PROJECTION_PUBLISH_LIMIT` caps traces per route for each managed
+backfill and dirty projection batch (1–500, default 500). A smaller
+`maintain_trace_read_model --limit` still applies. List preparation retains
+its own budget. Smaller batches can reduce contention and slow backlog recovery.
+
 ## 账号和数据源
 
 浏览器使用邮箱注册、密码登录和 HttpOnly 会话 Cookie。空间与用户通过 UUID 关联，团队成员通过邮箱邀请加入。

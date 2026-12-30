@@ -11,8 +11,15 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
-import { getPricingInventory, inventoryRetry } from "@/features/model-pricing/api"
+import {
+  getPricingInventory,
+  inventoryRetry,
+} from "@/features/model-pricing/api"
 import { PRICING_INVENTORY_QUERY } from "@/features/model-pricing/pricingQueryInvalidation"
 import { isValidPricingWindow } from "@/features/model-pricing/timeRange"
 import { useDashboardTraceSourceSystem } from "./DashboardTraceSourceContext"
@@ -91,13 +98,20 @@ export function DashboardCost({
   const coverage = inventory.data?.costCoverage
   const label = t("metrics.dashboardCost.label")
   const loading = validWindow && !coverage && !inventory.isError
+  const costCapacityError = inventory.isError
+    ? classifyCapacityError(inventory.error)
+    : null
   const status = !validWindow
     ? "metrics.dashboardCost.rangeLimit"
-    : inventory.isError
-      ? "metrics.dashboardCost.loadFailed"
-      : loading
-        ? "common.loading"
-        : "metrics.dashboardCost.empty"
+    : costCapacityError
+      ? capacityErrorMessageKey(costCapacityError, "pricing")
+      : inventory.isError
+        ? "metrics.dashboardCost.loadFailed"
+        : loading
+          ? "common.loading"
+          : "metrics.dashboardCost.empty"
+  const canRetryCost =
+    inventory.isError && costCapacityError?.retryable !== false
 
   return (
     <section
@@ -151,7 +165,7 @@ export function DashboardCost({
               >
                 {t("nav.modelPricing")}
               </Link>
-              {inventory.isError && (
+              {canRetryCost && (
                 <PopoverPrimitive.Close asChild>
                   <Button
                     variant="outline"

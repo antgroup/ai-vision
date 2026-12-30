@@ -61,12 +61,23 @@ export interface PricingCandidate {
   score: number
 }
 export type PricingRuleKind = "manual" | "alias" | "reference" | "subscription"
+export interface PricingTariff {
+  currency: string
+  usdPerCurrencyUnit: string
+  discount: string
+  rates: Record<string, { price: string; per: string }>
+  overrides: Array<{
+    when: Record<string, unknown>
+    rates: Record<string, { price: string; per: string }>
+  }>
+}
 export interface PricingRuleInput {
   provider: string
   model: string
   kind: PricingRuleKind
   effectiveFrom: string
   rates?: PricingRates
+  tariff?: PricingTariff
   estimateListPrice?: boolean
   catalogProvider?: string | null
   catalogModel?: string | null

@@ -31,6 +31,17 @@ _VALID_CATEGORIES = {
 
 _KEYWORD_MAX_LEN = 100
 
+# change_role stores Chinese labels, member_join stores SpaceMember role names.
+_ROLE_ALIASES = {
+    label.casefold(): (chinese, stored)
+    for chinese, stored, english, japanese in (
+        ("管理员", "Admin", "Administrator", "管理者"),
+        ("开发者", "Developer", "Developer", "開発者"),
+        ("成员", "Member", "Member", "メンバー"),
+    )
+    for label in (chinese, english, japanese)
+}
+
 
 def _parse_iso_datetime(value: str | None) -> datetime | None:
     if not value:
@@ -73,10 +84,21 @@ class SpaceOperationLogListView(APIView):
             :_KEYWORD_MAX_LEN
         ]
         if keyword:
-            queryset = queryset.filter(
-                Q(target_display__icontains=keyword)
-                | Q(detail__icontains=keyword)
-            )
+            matches = Q(target_display__icontains=keyword) | Q(detail__icontains=keyword)
+            joins = Q(category=SpaceOperationLog.CATEGORY_MEMBER_CHANGE, action="member_join")
+            matches |= joins & Q(operator__name__icontains=keyword)
+            roles = _ROLE_ALIASES.get(keyword.casefold())
+            if roles:
+                role, initial_role = roles
+                matches |= joins & Q(detail=initial_role)
+                matches |= Q(
+                    category=SpaceOperationLog.CATEGORY_MEMBER_CHANGE,
+                    action="change_role",
+                ) & (
+                    Q(detail__startswith=f"{role} -> ")
+                    | Q(detail__endswith=f" -> {role}")
+                )
+            queryset = queryset.filter(matches)
 
         from_dt = _parse_iso_datetime(request.query_params.get("from"))
         to_dt = _parse_iso_datetime(request.query_params.get("to"))

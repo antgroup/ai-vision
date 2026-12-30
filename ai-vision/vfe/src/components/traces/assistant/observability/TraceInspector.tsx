@@ -8,7 +8,13 @@ import { TraceBadge } from "@/components/traces-otel/shared/TraceBadge"
 import { formatNanoTimestamp } from "@/components/traces-otel/format"
 import { formatMs } from "@/components/labs/shared/labsFormat"
 import { cn } from "@/lib/utils"
-import { getTrace, type AssistantTrace, type AssistantSpan } from "./api"
+import {
+  getTrace,
+  resolveDisplayKind,
+  type AssistantTrace,
+  type AssistantSpan,
+  type ModelVerdict,
+} from "./api"
 
 export function Outcome({ state }: Pick<AssistantTrace, "state">) {
   const { t } = useTranslation()
@@ -24,6 +30,53 @@ export function Outcome({ state }: Pick<AssistantTrace, "state">) {
       className="h-auto max-w-full py-0.5 [&>span]:whitespace-normal"
     >
       {t("traceAssistant.journal." + state)}
+    </TraceBadge>
+  )
+}
+
+export function DisplayedOutcome({ trace }: { trace: AssistantTrace }) {
+  const { t } = useTranslation()
+  const kind = resolveDisplayKind(trace)
+  if (
+    kind === "answered" ||
+    kind === "insufficient" ||
+    kind === "failed" ||
+    kind === "stopped" ||
+    kind === "browser_unconfirmed" ||
+    kind === "legacy_unrecorded"
+  ) {
+    return <Outcome state={trace.state} />
+  }
+  const tone = {
+    verified_answer: "success",
+    verified_withheld: "warning",
+    verified_unavailable: "warning",
+    pending_corroboration: "default",
+    unverified_conflict: "warning",
+  } as const
+  return (
+    <TraceBadge
+      tone={tone[kind]}
+      className="h-auto max-w-full py-0.5 [&>span]:whitespace-normal"
+    >
+      {t("assistantTraces.displayBadge." + kind)}
+    </TraceBadge>
+  )
+}
+
+export function VerdictBadge({ verdict }: { verdict: ModelVerdict }) {
+  const { t } = useTranslation()
+  const tone = {
+    answered: "success",
+    insufficient: "warning",
+    failed: "error",
+  } as const
+  return (
+    <TraceBadge
+      tone={tone[verdict]}
+      className="h-auto max-w-full py-0.5 [&>span]:whitespace-normal"
+    >
+      {t("assistantTraces.verdict." + verdict)}
     </TraceBadge>
   )
 }
@@ -250,73 +303,134 @@ export function TraceInspector({
           </Button>
         </div>
       ) : (
-        trace && (
-          <>
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold">
-                  {t("assistantTraces.topic." + trace.topic)}
-                </h2>
-                <Outcome state={trace.state} />
-                {trace.server_state && trace.server_state !== trace.state && (
-                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                    {t("assistantTraces.serverResult")}{" "}
-                    <Outcome state={trace.server_state} />
+        trace &&
+        (() => {
+          const displayKind = resolveDisplayKind(trace)
+          const showModelSignals =
+            trace.mode === "model" ||
+            Boolean(trace.server_state) ||
+            Boolean(trace.server_summary)
+          const showHeaderVerdict =
+            Boolean(trace.server_state) &&
+            (Boolean(trace.verified_answer) ||
+              trace.server_state !== trace.state ||
+              displayKind === "verified_withheld" ||
+              displayKind === "verified_unavailable" ||
+              displayKind === "unverified_conflict")
+          const facts: [string, string | number][] = [
+            [t("assistantTraces.rows"), trace.total_rows],
+            [t("assistantTraces.sample"), trace.sample_rows ?? "—"],
+            [
+              t(
+                trace.mode === "model" && trace.server_state
+                  ? "assistantTraces.modelCitations"
+                  : "assistantTraces.citations"
+              ),
+              trace.citation_count,
+            ],
+            [
+              t("assistantTraces.attached"),
+              t(trace.attached ? "assistantTraces.yes" : "assistantTraces.no"),
+            ],
+          ]
+          if (showModelSignals) {
+            const spans = trace.spans ?? []
+            const endedBeforeModel =
+              !trace.server_state &&
+              (trace.state === "stopped" || trace.state === "failed") &&
+              spans.some((span) => span.origin === "browser") &&
+              !spans.some(
+                (span) =>
+                  span.name === "model.request" || span.origin === "server"
+              )
+            facts.push(
+              [
+                t("assistantTraces.displayedResult"),
+                t("assistantTraces.displayDetail." + displayKind),
+              ],
+              [
+                t("assistantTraces.modelVerdict"),
+                trace.server_state
+                  ? t("assistantTraces.verdictValue." + trace.server_state)
+                  : t(
+                      endedBeforeModel
+                        ? "assistantTraces.verdictNotRequested"
+                        : "assistantTraces.verdictPending"
+                    ),
+              ],
+              [
+                t("assistantTraces.serverSummary"),
+                t(
+                  "assistantTraces.summaryState." +
+                    (trace.server_summary ?? "unrecorded")
+                ),
+              ]
+            )
+          }
+          return (
+            <>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold">
+                    {t("assistantTraces.topic." + trace.topic)}
+                  </h2>
+                  <DisplayedOutcome trace={trace} />
+                  {showHeaderVerdict && trace.server_state && (
+                    <span
+                      data-testid="assistant-trace-model-verdict"
+                      className="inline-flex items-center"
+                    >
+                      <VerdictBadge verdict={trace.server_state} />
+                    </span>
+                  )}
+                  {displayKind === "browser_unconfirmed" && (
+                    <span
+                      data-testid="assistant-trace-unconfirmed"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {t("assistantTraces.displayCue.browser_unconfirmed")}
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1 text-xs tabular-nums">
+                    <Clock3 className="size-3.5" />
+                    {formatMs(trace.elapsed_ms)}
                   </span>
-                )}
-                <span className="flex items-center gap-1 text-xs tabular-nums">
-                  <Clock3 className="size-3.5" />
-                  {formatMs(trace.elapsed_ms)}
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <time dateTime={trace.created_at}>
+                    {formatNanoTimestamp(
+                      trace.created_at,
+                      i18n.language,
+                      "seconds-offset"
+                    )}
+                  </time>
+                  <span>{t("assistantTraces.mode." + trace.mode)}</span>
+                  <span>{t("traceAssistant.scope." + trace.scope)}</span>
+                  {trace.source && (
+                    <span>
+                      {trace.source === "signoz" ? "SigNoz" : "Langfuse"}
+                    </span>
+                  )}
+                  <span>{t("assistantTraces.turn", { turn: trace.turn })}</span>
+                </div>
+                <code className="block text-xs break-all text-muted-foreground">
+                  {trace.trace_id}
+                </code>
+              </div>
+              <Facts items={facts} />
+              <Timeline {...trace} />
+              <div className="flex flex-wrap justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+                <span>
+                  {t("assistantTraces.session")}{" "}
+                  <code className="break-all">{trace.session_id}</code>
+                </span>
+                <span>
+                  {t("assistantTraces.version")} <code>{trace.version}</code>
                 </span>
               </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <time dateTime={trace.created_at}>
-                  {formatNanoTimestamp(
-                    trace.created_at,
-                    i18n.language,
-                    "seconds-offset"
-                  )}
-                </time>
-                <span>{t("assistantTraces.mode." + trace.mode)}</span>
-                <span>{t("traceAssistant.scope." + trace.scope)}</span>
-                {trace.source && (
-                  <span>
-                    {trace.source === "signoz" ? "SigNoz" : "Langfuse"}
-                  </span>
-                )}
-                <span>{t("assistantTraces.turn", { turn: trace.turn })}</span>
-              </div>
-              <code className="block text-xs break-all text-muted-foreground">
-                {trace.trace_id}
-              </code>
-            </div>
-            <Facts
-              items={[
-                [t("assistantTraces.rows"), trace.total_rows],
-                [t("assistantTraces.sample"), trace.sample_rows ?? "—"],
-                [t("assistantTraces.citations"), trace.citation_count],
-                [
-                  t("assistantTraces.attached"),
-                  t(
-                    trace.attached
-                      ? "assistantTraces.yes"
-                      : "assistantTraces.no"
-                  ),
-                ],
-              ]}
-            />
-            <Timeline {...trace} />
-            <div className="flex flex-wrap justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
-              <span>
-                {t("assistantTraces.session")}{" "}
-                <code className="break-all">{trace.session_id}</code>
-              </span>
-              <span>
-                {t("assistantTraces.version")} <code>{trace.version}</code>
-              </span>
-            </div>
-          </>
-        )
+            </>
+          )
+        })()
       )}
     </article>
   )

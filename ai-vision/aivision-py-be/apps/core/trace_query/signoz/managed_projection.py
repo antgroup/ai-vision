@@ -16,6 +16,7 @@ import uuid
 
 import requests
 from apps.core.services.model_pricing import get_space_model_prices
+from django.conf import settings
 from django.db import close_old_connections
 
 from ..types import BaseTraceQuery, TraceQueryServiceError
@@ -127,7 +128,8 @@ class ManagedProjector:
         for target in targets:
             try:
                 result = project_batch(target.client, space_id=target.space_id,
-                                       prices=target.prices, limit=self.limit,
+                                       prices=target.prices,
+                                       limit=min(self.limit, settings.AIVISION_PROJECTION_PUBLISH_LIMIT),
                                        after_trace_id=self.cursors.get(target.key, ''), backfill=True)
                 self.cursors[target.key] = result['afterTraceId']
                 results.append({'space_id': target.space_id, 'state': 'ready', **result})
