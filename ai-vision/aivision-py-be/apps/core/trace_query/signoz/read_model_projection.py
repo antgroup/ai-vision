@@ -6,6 +6,7 @@ import json
 from contextlib import closing
 from heapq import nlargest
 from types import SimpleNamespace
+import requests
 
 from ..native_query import NativeTraceWindow, FIELDS
 from ..native_projection import _display_preview
@@ -353,8 +354,8 @@ def _publish_chunk(client, payloads, payload_sizes=None):
         return [client.post(PATH + "/publish", payload=payload) for payload in payloads]
     try:
         response = client.post(PATH + "/batch-publish", payload={"projections": payloads})
-    except TraceQueryServiceError as exc:
-        if exc.code == 3019:
+    except (TraceQueryServiceError, requests.HTTPError) as exc:
+        if isinstance(exc, TraceQueryServiceError) and exc.code == 3019:
             client._projection_batch_publish = False
             return _publish_chunk(client, payloads, payload_sizes)
         if any(isinstance(p.get('row'), dict) and '_operation_previews' in p['row'] for p in payloads):

@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 import unittest
+import requests
 
 from apps.core.trace_query.signoz.managed_projection import ManagedProjector, ProjectionTarget
 from apps.core.trace_query.signoz.read_model_projection import _publish_chunk
@@ -50,3 +51,24 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertNotIn("_operation_previews", calls[1]["projections"][0]["row"])
         self.assertEqual(res[0]["trace_id"], "t1")
+
+    def test_publish_chunk_retries_without_operation_previews_on_http_error(self):
+        client = MagicMock()
+        calls = []
+
+        def fake_post(path, payload=None):
+            calls.append(payload)
+            if len(calls) == 1:
+                raise requests.HTTPError("400 Client Error: Bad Request")
+            return {
+                "supported": True,
+                "contract": "native-trace-publish-batch-v1",
+                "data": [{"trace_id": "t2", "supported": True, "published": True, "source_revision": 2}],
+            }
+
+        client.post.side_effect = fake_post
+        payload = {"trace_id": "t2", "source_revision": 2, "row": {"_operation_previews": {"op": {"bad": True}}}}
+        res = _publish_chunk(client, [payload])
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("_operation_previews", calls[1]["projections"][0]["row"])
+        self.assertEqual(res[0]["trace_id"], "t2")
