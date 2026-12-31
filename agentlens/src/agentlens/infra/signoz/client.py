@@ -110,6 +110,9 @@ class InMemorySignozClient:
                 key=lambda r: (
                     int(r.get("attributes.attempt") or 0),
                     str(r.get("period") or ""),
+                    str(r.get("attributes.reviewed_at") or ""),
+                    r.get("attributes.review_status") != "pending",
+                    str(r.get("attributes.review_status") or ""),
                 ),
                 reverse=True,
             )

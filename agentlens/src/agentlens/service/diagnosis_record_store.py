@@ -840,8 +840,14 @@ class DiagnosisRecordStore:
                 parameters["after_uuid"] = after
             attempt = self._c("attributes.attempt")
             period = self._c("period")
+            # 写入时间可能相同。先选最近的审核，再用状态消除旧数据中缺少审核时间的歧义。
+            # 必须在 LIMIT 之前决定胜出版本，否则跨批次的 UUID 游标会跳过其余候选。
+            reviewed = self.dialect.nullable_text_col("attributes.reviewed_at")
+            status = self._c("attributes.review_status")
             sql += (
                 f" ORDER BY {identity} ASC, CAST({attempt} AS SIGNED) DESC, {period} DESC"
+                f", COALESCE({reviewed}, '') DESC"
+                f", CASE WHEN {status} = 'pending' THEN 0 ELSE 1 END DESC, {status} DESC"
                 f" LIMIT {_RECORD_LIST_QUERY_LIMIT}"
             )
             if parameters:

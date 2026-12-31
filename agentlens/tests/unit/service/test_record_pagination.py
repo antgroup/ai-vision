@@ -173,3 +173,67 @@ def test_batch_cursor_retains_tenant_filter(monkeypatch):
         )
         assert total == 7 and [x.uuid for x in items] == [f"R{n:05}" for n in range(1, 8)]
         assert reader.largest_read == 2
+
+
+@pytest.mark.parametrize("physical", [False, True], ids=["flat", "oceanbase"])
+@pytest.mark.parametrize("direction", ["ASC", "DESC"])
+def test_tied_versions_are_resolved_before_limit(monkeypatch, physical, direction):
+    import json
+
+    from agentlens.infra.signoz.dialect import FlatColumnDialect, SignozObDialect
+
+    monkeypatch.setattr(records, "_RECORD_LIST_QUERY_LIMIT", 1)
+    with closing(sqlite3.connect(":memory:")) as db:
+        seed(db, 3, 1)
+        db.execute("UPDATE spans SET period='2026-12-31 10:00:00'")
+        table = "spans"
+        dialect = FlatColumnDialect()
+        if physical:
+            db.execute(
+                "CREATE TABLE physical (org_id TEXT, span_name TEXT, "
+                "timestamp INT, attributes TEXT)"
+            )
+            db.create_function("JSON_UNQUOTE", 1, lambda x: x, deterministic=True)
+            db.create_function("JSON_VALUE", 2, lambda data, key: json.loads(data).get(key[3:-1]))
+            for row in db.execute("SELECT * FROM spans"):
+                attrs = {k.removeprefix("attributes."): row[k] for k in row.keys()[2:]}
+                db.execute(
+                    "INSERT INTO physical VALUES (?,?,?,?)",
+                    ("own", "diagnosis_record", 1, json.dumps(attrs)),
+                )
+            table = "physical"
+            dialect = SignozObDialect(org_id="own")
+        identity = dialect.col("attributes.uuid")
+        attempt = dialect.col("attributes.attempt")
+        period = dialect.col("period")
+        status = dialect.col("attributes.review_status")
+        db.execute(
+            f"CREATE INDEX tie ON {table} ({identity}, CAST({attempt} AS SIGNED) DESC, "
+            f"{period} DESC, {status} {direction})"
+        )
+
+        # 强制两次查询按相反的索引顺序取出同版本候选，避免依赖优化器选路。
+        class IndexReader(Database):
+            def query(self, sql, *, parameters=None):
+                sql = sql.replace(f"FROM {table} ", f"FROM {table} INDEXED BY tie ")
+                return super().query(sql, parameters=parameters)
+
+        reader = IndexReader(db)
+        store = records.DiagnosisRecordStore(
+            reader, InMemoryAntcollectorClient(), table=table, dialect=dialect
+        )
+        opts = dict(job_uuid=["ja", "jb"], task_uuid="t", sort_by="uuid", sort_order="asc")
+        items, total = store.query_record_list(**opts)
+        assert total == 3
+        assert [(x.uuid, x.review_status.value) for x in items] == [
+            ("R00001", "confirmed"),
+            ("R00002", "pending"),
+            ("R00003", "pending"),
+        ]
+        for offset, uuid in enumerate(("R00002", "R00003")):
+            page, total = store.query_record_list(
+                **opts, review_status="pending", offset=offset, limit=1
+            )
+            assert total == 2
+            assert [x.uuid for x in page] == [uuid]
+        assert reader.largest_read == 1

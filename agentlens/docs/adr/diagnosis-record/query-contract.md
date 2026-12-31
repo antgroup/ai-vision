@@ -411,7 +411,11 @@ Appending reviews makes the same number of logical records consume more of that 
   record identity before projecting its frozen definition, then sort the filtered logical records globally.
   Apply review status only to the selected version. Count all matches, even for an empty page.
   Read a bounded number of physical versions per query in ascending UUID order, with the largest
-  numeric attempt and newest write time first within each UUID. Continue strictly after the last
+  numeric attempt and newest write time first within each UUID. Resolve ties before the limit by
+  descending review timestamp (missing or empty last), then prefer a non-pending status, then
+  compare status names in descending order. This fallback stabilizes review state even for legacy
+  records without a review timestamp. It cannot reconstruct the actual order of simultaneous
+  reviews. Continue strictly after the last
   UUID, including when older versions of that UUID would cross a batch boundary.
   Break sort ties by ascending UUID and put missing timestamps last in either direction.
   Batches can observe later commits for UUIDs ahead of the cursor. Earlier UUIDs are reconsidered
