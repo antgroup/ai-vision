@@ -192,7 +192,10 @@ function McpFailureRankingCard({
                 </>
               )
               return (
-                <li key={row.serverId} data-mcp-failure-row={row.serverId}>
+                <li
+                  key={`server:${row.serverId}`}
+                  data-mcp-failure-row={`server:${row.serverId}`}
+                >
                   {onSelectServer ? (
                     <button
                       type="button"
@@ -213,7 +216,7 @@ function McpFailureRankingCard({
               )
             }
             return (
-              <li key="__other__" data-mcp-failure-row="other">
+              <li key="aggregate:other" data-mcp-failure-row="aggregate:other">
                 <div className="flex flex-col gap-1 px-1.5 py-1">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-xs font-medium text-[var(--color-text-secondary)]">

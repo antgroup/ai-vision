@@ -6967,7 +6967,7 @@ test("MCP overview ranks services by known failed calls and groups overflow into
     const abcRows = [...section.querySelectorAll("[data-mcp-failure-row]")]
     assert.deepEqual(
       abcRows.map((row) => row.getAttribute("data-mcp-failure-row")),
-      ["service-a", "service-b"]
+      ["server:service-a", "server:service-b"]
     )
     assert.match(abcRows[0].textContent ?? "", /service-a/)
     assert.match(abcRows[0].textContent ?? "", /8\/10/)
@@ -6987,7 +6987,12 @@ test("MCP overview ranks services by known failed calls and groups overflow into
     ]
     assert.deepEqual(
       abcdeRows.map((row) => row.getAttribute("data-mcp-failure-row")),
-      ["service-a", "service-d", "service-b", "other"]
+      [
+        "server:service-a",
+        "server:service-d",
+        "server:service-b",
+        "aggregate:other",
+      ]
     )
     assert.match(abcdeRows[0].textContent ?? "", /8\/16/)
     assert.match(abcdeRows[0].textContent ?? "", /50%/)
@@ -7329,7 +7334,7 @@ test("MCP failure ranking refreshes on time window change, navigates to failed c
     ]
     assert.deepEqual(
       initialRows.map((row) => row.getAttribute("data-mcp-failure-row")),
-      ["service-a", "service-b"]
+      ["server:service-a", "server:service-b"]
     )
 
     // Switch time window to 24h and verify ranking refreshes
@@ -7339,7 +7344,7 @@ test("MCP failure ranking refreshes on time window change, navigates to failed c
     ]
     assert.deepEqual(
       refreshedRows.map((row) => row.getAttribute("data-mcp-failure-row")),
-      ["service-d", "service-a"]
+      ["server:service-d", "server:service-a"]
     )
     assert.match(refreshedRows[0].textContent ?? "", /12\/20/)
     assert.match(refreshedRows[0].textContent ?? "", /60%/)
@@ -7381,6 +7386,103 @@ test("MCP failure ranking refreshes on time window change, navigates to failed c
     assert.ok(blankRefRow)
     assert.match(blankRefRow.textContent ?? "", /missing span id/)
     assert.equal(blankRefRow.querySelector("a"), null)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking keeps __other__ server keys distinct from the Other aggregate row across rerenders", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const serverRow = (serverId: string, calls: number, errors: number) => ({
+    serverId,
+    sourceAgents: ["ClaudeCode"],
+    stats: {
+      calls,
+      errors,
+      errorRate: calls ? errors / calls : 0,
+      reportedStatusCalls: calls,
+      unknownStatusCalls: 0,
+      measuredCalls: calls,
+      p50Ms: 10,
+      p95Ms: 20,
+    },
+    tools: [],
+    recentCalls: [],
+  })
+
+  let phase: "initial" | "rerender" = "initial"
+  ui.setResponder(async (path) => {
+    if (!path.includes("/observations?")) return []
+    const servers =
+      phase === "initial"
+        ? [
+            serverRow("__other__", 20, 8),
+            serverRow("B", 10, 3),
+            serverRow("C", 10, 2),
+            serverRow("D", 10, 1),
+          ]
+        : [serverRow("B", 15, 9)]
+    const totalCalls = servers.reduce((sum, s) => sum + s.stats.calls, 0)
+    const totalErrors = servers.reduce((sum, s) => sum + s.stats.errors, 0)
+    return {
+      overview: {
+        ...observation.overview,
+        serverCount: servers.length,
+        calls: totalCalls,
+        errors: totalErrors,
+        errorRate: totalErrors / totalCalls,
+        reportedStatusCalls: totalCalls,
+        unknownStatusCalls: 0,
+        measuredCalls: totalCalls,
+        p50Ms: 10,
+        p95Ms: 20,
+      },
+      servers,
+    }
+  })
+
+  try {
+    await ui.render(createElement(McpPage))
+    const initialRows = [
+      ...ui.document.querySelectorAll("[data-mcp-failure-row]"),
+    ]
+    assert.deepEqual(
+      initialRows.map((row) => row.getAttribute("data-mcp-failure-row")),
+      ["server:__other__", "server:B", "server:C", "aggregate:other"]
+    )
+    assert.match(initialRows[0].textContent ?? "", /__other__/)
+    assert.match(initialRows[0].textContent ?? "", /8\/14/)
+    assert.match(initialRows[3].textContent ?? "", /1\/14/)
+
+    phase = "rerender"
+    await act(async () =>
+      ui.client.invalidateQueries({ queryKey: ["labs", "mcp"] })
+    )
+    await ui.flush()
+
+    const rerenderedRows = [
+      ...ui.document.querySelectorAll("[data-mcp-failure-row]"),
+    ]
+    assert.deepEqual(
+      rerenderedRows.map((row) => row.getAttribute("data-mcp-failure-row")),
+      ["server:B"]
+    )
+    assert.match(rerenderedRows[0].textContent ?? "", /B/)
+    assert.match(rerenderedRows[0].textContent ?? "", /9\/9/)
+    assert.match(rerenderedRows[0].textContent ?? "", /100%/)
+    const buttons = [
+      ...ui.document.querySelectorAll("[data-mcp-failure-ranking] button"),
+    ]
+    assert.equal(buttons.length, 1)
+    assert.doesNotMatch(buttons[0].textContent ?? "", /__other__/)
+
+    await ui.click(buttons[0])
+    assert.equal(new URLSearchParams(ui.search()).get("server"), "B")
   } finally {
     await ui.cleanup()
   }
