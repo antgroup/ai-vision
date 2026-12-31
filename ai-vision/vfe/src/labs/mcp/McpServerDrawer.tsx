@@ -62,6 +62,18 @@ import type {
 const CALL_LINK_CLASS =
   "shrink-0 rounded-[6px] text-xs leading-5 text-[var(--color-labs)] underline decoration-[var(--color-border-labs)] underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
 
+function hasCallReference(
+  call?: Pick<McpCallRef, "traceId" | "spanId"> | null
+): call is McpCallRef {
+  return Boolean(
+    call &&
+    typeof call.traceId === "string" &&
+    call.traceId.trim() &&
+    typeof call.spanId === "string" &&
+    call.spanId.trim()
+  )
+}
+
 interface McpServerDrawerProps {
   queryParams?: McpQueryParams
   scan?: McpScanMeta
@@ -723,7 +735,7 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {hasCallReference(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -1035,9 +1047,9 @@ function RecentCalls({
       ) : null}
       {visible.length ? (
         <ul className="divide-y rounded-lg border border-[var(--color-border)]">
-          {visible.map((call) => (
+          {visible.map((call, index) => (
             <li
-              key={`${call.traceId}-${call.spanId}`}
+              key={`${call.traceId || "no-trace"}-${call.spanId || "no-span"}-${index}`}
               className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-2 sm:flex sm:items-center"
             >
               <span
@@ -1090,7 +1102,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasCallReference(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

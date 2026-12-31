@@ -6900,3 +6900,482 @@ test("MCP local import confirms stored spellings and retries only unconfirmed co
     await ui.cleanup()
   }
 })
+
+test("MCP overview ranks services by known failed calls and groups remaining services as Other", async () => {
+  const makeServer = (
+    serverId: string,
+    calls: number,
+    errors: number | undefined,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    serverId,
+    sourceAgents: ["ClaudeCode"],
+    stats: {
+      calls,
+      errors,
+      errorRate: errors === undefined ? null : calls ? errors / calls : 0,
+      measuredCalls: calls,
+      p50Ms: 10,
+      p95Ms: 20,
+      ...extra,
+    },
+    tools: [],
+    recentCalls: [],
+  })
+
+  // Case 1: A=8/100, B=2/2, C=0/200 -> A first at 80%, B second at 20%, C excluded.
+  {
+    const ui = await fixture(
+      "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h",
+      false,
+      1,
+      "stub",
+      "en-US"
+    )
+    const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+      "labs/mcp/McpPage.tsx"
+    )
+    ui.setResponder(async (path) =>
+      path.includes("/observations?")
+        ? {
+            overview: {
+              ...observation.overview,
+              serverCount: 3,
+              calls: 302,
+              errors: 10,
+              errorRate: 10 / 302,
+            },
+            servers: [
+              makeServer("service-b", 2, 2),
+              makeServer("service-c", 200, 0),
+              makeServer("service-a", 100, 8),
+            ],
+          }
+        : []
+    )
+    try {
+      await ui.render(createElement(McpPage))
+      const section = ui.document.querySelector(
+        "[data-mcp-failed-calls-ranking]"
+      )
+      assert.ok(section)
+      const items = [...section.querySelectorAll("[data-mcp-failed-rank-item]")]
+      assert.deepEqual(
+        items.map((el) => el.getAttribute("data-mcp-failed-rank-item")),
+        ["service-a", "service-b"]
+      )
+      assert.match(items[0].textContent ?? "", /service-a/)
+      assert.match(items[0].textContent ?? "", /8\/10 \(80%\)/)
+      assert.equal(
+        items[0].querySelector<HTMLElement>('[role="progressbar"]')?.style
+          .width,
+        "80%"
+      )
+      assert.match(items[1].textContent ?? "", /service-b/)
+      assert.match(items[1].textContent ?? "", /2\/10 \(20%\)/)
+      assert.equal(
+        items[1].querySelector<HTMLElement>('[role="progressbar"]')?.style
+          .width,
+        "20%"
+      )
+      assert.doesNotMatch(section.textContent ?? "", /service-c/)
+      assert.doesNotMatch(section.textContent ?? "", /\bOther\b/)
+    } finally {
+      await ui.cleanup()
+    }
+  }
+
+  // Case 2: Add D=5, E=1 -> top 3 (A=8, D=5, B=2) + Other (E=1, 1/16) plus
+  // incomplete scan, unknown status calls, and missing API failure counts.
+  {
+    const ui = await fixture(
+      "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h",
+      false,
+      1,
+      "stub",
+      "en-US"
+    )
+    const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+      "labs/mcp/McpPage.tsx"
+    )
+    ui.setResponder(async (path) =>
+      path.includes("/observations?")
+        ? {
+            overview: {
+              ...observation.overview,
+              serverCount: 6,
+              calls: 350,
+              errors: 16,
+              errorRate: null,
+              reportedStatusCalls: 346,
+              unknownStatusCalls: 4,
+              scanned: 350,
+              availableTraces: 500,
+              truncated: true,
+            },
+            servers: [
+              makeServer("service-b", 2, 2),
+              makeServer("service-c", 200, 0),
+              makeServer("service-a", 100, 8),
+              makeServer("service-d", 20, 5),
+              makeServer("service-e", 10, 1),
+              makeServer("service-missing", 18, undefined, {
+                unknownStatusCalls: 4,
+              }),
+            ],
+          }
+        : []
+    )
+    try {
+      await ui.render(createElement(McpPage))
+      const section = ui.document.querySelector(
+        "[data-mcp-failed-calls-ranking]"
+      )
+      assert.ok(section)
+      const items = [...section.querySelectorAll("[data-mcp-failed-rank-item]")]
+      assert.deepEqual(
+        items.map((el) => el.getAttribute("data-mcp-failed-rank-item")),
+        ["service-a", "service-d", "service-b", "other"]
+      )
+      assert.match(items[0].textContent ?? "", /8\/16 \(50%\)/)
+      assert.match(items[1].textContent ?? "", /5\/16 \(31\.3%\)/)
+      assert.match(items[2].textContent ?? "", /2\/16 \(12\.5%\)/)
+      assert.match(items[3].textContent ?? "", /Other/)
+      assert.match(items[3].textContent ?? "", /1\/16 \(6\.3%\)/)
+      assert.match(section.textContent ?? "", /Scan hit the span limit/)
+      assert.match(
+        section.textContent ?? "",
+        /4 calls have unknown status and are not counted as successes/
+      )
+      assert.match(
+        section.textContent ?? "",
+        /Some services are missing failure counts/
+      )
+    } finally {
+      await ui.cleanup()
+    }
+  }
+
+  // Case 3: No known failures hides proportions while preserving unknown-status disclosure.
+  {
+    const ui = await fixture(
+      "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h",
+      false,
+      1,
+      "stub",
+      "en-US"
+    )
+    const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+      "labs/mcp/McpPage.tsx"
+    )
+    ui.setResponder(async (path) =>
+      path.includes("/observations?")
+        ? {
+            overview: {
+              ...observation.overview,
+              serverCount: 2,
+              calls: 15,
+              errors: 0,
+              errorRate: null,
+              reportedStatusCalls: 10,
+              unknownStatusCalls: 5,
+            },
+            servers: [
+              makeServer("service-ok", 10, 0),
+              makeServer("service-unknown", 5, 0, {
+                errorRate: null,
+                reportedStatusCalls: 0,
+                unknownStatusCalls: 5,
+              }),
+            ],
+          }
+        : []
+    )
+    try {
+      await ui.render(createElement(McpPage))
+      const section = ui.document.querySelector(
+        "[data-mcp-failed-calls-ranking]"
+      )
+      assert.ok(section)
+      assert.equal(section.querySelectorAll('[role="progressbar"]').length, 0)
+      assert.equal(
+        section.querySelectorAll("[data-mcp-failed-rank-item]").length,
+        0
+      )
+      assert.match(
+        section.textContent ?? "",
+        /5 calls have unknown status and are not counted as successes/
+      )
+    } finally {
+      await ui.cleanup()
+    }
+  }
+})
+
+test("MCP failed-calls ranking refreshes on time window change and navigates to tool and call evidence", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h",
+    false,
+    1,
+    "real",
+    "en-US"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  let observationQueries = 0
+  ui.setResponder(async (path) => {
+    const url = new URL(path, "https://vision.example.test")
+    if (url.pathname.endsWith("/configs")) return []
+    if (url.pathname.endsWith("/observations")) {
+      if (url.searchParams.get("detailServer") === "service-a") {
+        return {
+          ...observation,
+          scope: {
+            from: "2026-10-28T00:00:00Z",
+            to: "2026-10-29T00:00:00Z",
+          },
+          servers: [
+            {
+              serverId: "service-a",
+              sourceAgents: ["ClaudeCode"],
+              stats: {
+                calls: 100,
+                errors: 8,
+                errorRate: 0.08,
+                measuredCalls: 100,
+                p50Ms: 12,
+                p95Ms: 40,
+              },
+              tools: [
+                {
+                  toolName: "failing-tool",
+                  rawName: "mcp__service-a__failing-tool",
+                  stats: {
+                    calls: 50,
+                    errors: 6,
+                    errorRate: 0.12,
+                    measuredCalls: 50,
+                    p50Ms: 12,
+                    p95Ms: 40,
+                    lastError: "Upstream timeout",
+                    lastErrorCall: {
+                      traceId: "trace-a-err",
+                      spanId: "span-a-err",
+                      toolName: "failing-tool",
+                      agentProduct: "ClaudeCode",
+                      status: "error",
+                      durationMs: 40,
+                      timestamp: "2026-10-29T00:00:00Z",
+                    },
+                  },
+                },
+                {
+                  toolName: "unlinked-tool",
+                  rawName: "mcp__service-a__unlinked-tool",
+                  stats: {
+                    calls: 50,
+                    errors: 2,
+                    errorRate: 0.04,
+                    measuredCalls: 50,
+                    p50Ms: 10,
+                    p95Ms: 20,
+                    lastError: "Missing trace reference",
+                    lastErrorCall: {
+                      traceId: "",
+                      spanId: "",
+                      toolName: "unlinked-tool",
+                      agentProduct: "ClaudeCode",
+                      status: "error",
+                      durationMs: 20,
+                      timestamp: "2026-10-29T00:00:00Z",
+                    },
+                  },
+                },
+              ],
+              recentCalls: [],
+            },
+          ],
+        }
+      }
+      if (url.searchParams.get("historyServer") === "service-a") {
+        return {
+          calls: [
+            {
+              traceId: "trace-a-err",
+              spanId: "span-a-err",
+              toolName: "failing-tool",
+              agentProduct: "ClaudeCode",
+              status: "error",
+              durationMs: 40,
+              timestamp: "2026-10-29T00:00:00Z",
+              lastError: "Upstream timeout",
+            },
+            {
+              traceId: "",
+              spanId: "",
+              toolName: "unlinked-tool",
+              agentProduct: "ClaudeCode",
+              status: "error",
+              durationMs: 20,
+              timestamp: "2026-10-28T23:00:00Z",
+              lastError: "Missing trace reference",
+            },
+          ],
+          page: 1,
+          pageSize: 5,
+          total: 2,
+          totalCalls: 100,
+          complete: true,
+          scan: { scanned: 100, availableTraces: 100, truncated: false },
+        }
+      }
+      observationQueries += 1
+      // First window (3h): service-b leads (4 vs 1).
+      // Second window (24h): service-a leads (8 vs 2).
+      const isSecondWindow = observationQueries >= 2
+      return {
+        overview: {
+          ...observation.overview,
+          serverCount: 2,
+          calls: isSecondWindow ? 102 : 20,
+          errors: isSecondWindow ? 10 : 5,
+          errorRate: isSecondWindow ? 10 / 102 : 5 / 20,
+        },
+        scope: {
+          from: isSecondWindow
+            ? "2026-10-28T00:00:00Z"
+            : "2026-10-28T21:00:00Z",
+          to: "2026-10-29T00:00:00Z",
+        },
+        servers: isSecondWindow
+          ? [
+              {
+                serverId: "service-a",
+                sourceAgents: ["ClaudeCode"],
+                stats: {
+                  calls: 100,
+                  errors: 8,
+                  errorRate: 0.08,
+                  measuredCalls: 100,
+                  p50Ms: 12,
+                  p95Ms: 40,
+                },
+              },
+              {
+                serverId: "service-b",
+                sourceAgents: ["ClaudeCode"],
+                stats: {
+                  calls: 2,
+                  errors: 2,
+                  errorRate: 1,
+                  measuredCalls: 2,
+                  p50Ms: 5,
+                  p95Ms: 10,
+                },
+              },
+            ]
+          : [
+              {
+                serverId: "service-b",
+                sourceAgents: ["ClaudeCode"],
+                stats: {
+                  calls: 10,
+                  errors: 4,
+                  errorRate: 0.4,
+                  measuredCalls: 10,
+                  p50Ms: 5,
+                  p95Ms: 10,
+                },
+              },
+              {
+                serverId: "service-a",
+                sourceAgents: ["ClaudeCode"],
+                stats: {
+                  calls: 10,
+                  errors: 1,
+                  errorRate: 0.1,
+                  measuredCalls: 10,
+                  p50Ms: 5,
+                  p95Ms: 10,
+                },
+              },
+            ],
+      }
+    }
+    return { tools: [], syncedAt: null }
+  })
+
+  try {
+    await ui.render(createElement(McpPage))
+    const rankedIds = () =>
+      [
+        ...ui.document.querySelectorAll(
+          "[data-mcp-failed-calls-ranking] [data-mcp-failed-rank-item]"
+        ),
+      ].map((el) => el.getAttribute("data-mcp-failed-rank-item"))
+    assert.deepEqual(rankedIds(), ["service-b", "service-a"])
+
+    // Change the time window via URL range parameter -> refreshes ranking.
+    await ui.navigate("/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=24h")
+    assert.deepEqual(rankedIds(), ["service-a", "service-b"])
+
+    // Click ranked service A to open its drawer and inspect its tools.
+    const serviceAButton = ui.document.querySelector<HTMLButtonElement>(
+      '[data-mcp-failed-rank-item="service-a"] button'
+    )
+    assert.ok(serviceAButton)
+    await ui.click(serviceAButton)
+
+    const dialog = ui.document.querySelector('[role="dialog"]')
+    assert.ok(dialog)
+    assert.match(dialog.textContent ?? "", /failing-tool/)
+    assert.match(dialog.textContent ?? "", /unlinked-tool/)
+
+    const rows = [...dialog.querySelectorAll("tbody tr")]
+    const failingRow = rows.find((row) =>
+      row.textContent?.includes("failing-tool")
+    )
+    const unlinkedRow = rows.find((row) =>
+      row.textContent?.includes("unlinked-tool")
+    )
+    assert.ok(failingRow)
+    assert.ok(unlinkedRow)
+
+    const traceLink =
+      failingRow.querySelector<HTMLAnchorElement>('a[href*="/trace?"]')
+    assert.ok(traceLink)
+    const traceUrl = new URL(traceLink.href)
+    assert.equal(traceUrl.searchParams.get("traceId"), "trace-a-err")
+    assert.equal(traceUrl.searchParams.get("focus_span"), "span-a-err")
+    // Link is hidden when trace/span references are absent.
+    assert.equal(unlinkedRow.querySelector('a[href*="/trace?"]'), null)
+
+    // Switch to Recent calls tab and verify call links follow reference presence.
+    const callsTab = button(ui.document, "Recent calls")
+    assert.ok(callsTab)
+    await act(async () => callsTab.focus())
+    await ui.flush()
+    await ui.click(callsTab)
+
+    const callItems = [...dialog.querySelectorAll("ul li")]
+    const linkedCall = callItems.find((item) =>
+      item.textContent?.includes("failing-tool")
+    )
+    const unlinkedCall = callItems.find((item) =>
+      item.textContent?.includes("unlinked-tool")
+    )
+    assert.ok(linkedCall)
+    assert.ok(unlinkedCall)
+    const callLink =
+      linkedCall.querySelector<HTMLAnchorElement>('a[href*="/trace?"]')
+    assert.ok(callLink)
+    assert.equal(
+      new URL(callLink.href).searchParams.get("focus_span"),
+      "span-a-err"
+    )
+    assert.equal(unlinkedCall.querySelector('a[href*="/trace?"]'), null)
+  } finally {
+    await ui.cleanup()
+  }
+})
