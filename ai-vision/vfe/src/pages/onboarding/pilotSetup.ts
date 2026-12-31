@@ -252,6 +252,27 @@ export function pilotConfiguration(options: PilotConfigurationOptions) {
   )
 }
 
+/** The generated configuration as shown before a real project key is available. */
+export function placeholderPilotConfiguration({
+  deploymentUrl,
+  ...options
+}: Omit<PilotConfigurationOptions, "deploymentUrl" | "projectKey"> & {
+  deploymentUrl?: string | null
+}) {
+  const origin = "https://example.invalid"
+  const projectKey = "<PROJECT_KEY>"
+  return pilotConfiguration({
+    ...options,
+    deploymentUrl: deploymentUrl || origin,
+    projectKey,
+  })
+    ?.replaceAll(
+      btoa(`${options.projectUuid}:${projectKey}`),
+      "<BASE64_AGENT_UUID_AND_PROJECT_KEY>"
+    )
+    .replaceAll(origin, "<AI_VISION_ORIGIN>")
+}
+
 export const pilotInstallCommands: Record<CodexPilotPlatform, string> = {
   unix: `curl -fsSL ${latestPilotRelease}/installer.sh -o /tmp/loongsuite-pilot-installer.sh && bash /tmp/loongsuite-pilot-installer.sh install --package-url ${latestPilotRelease}/loongsuite-pilot.tar.gz`,
   windows: [

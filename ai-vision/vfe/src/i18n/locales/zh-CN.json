@@ -3120,6 +3120,7 @@
     "projectCredentialFailed": "无法获取接入凭证。请联系空间管理员检查密钥状态、数量上限和查看权限。",
     "saveSetupHint": "更换框架后，请用新配置上报一条轨迹。验证成功后将保存所选框架。",
     "viewGuide": "查看接入说明",
+    "guideUnavailable": "当前空间没有这个接入说明。",
     "manualCli": "选择你使用的 Agent，按向导配置数据采集",
     "missingAgentId": "未获取到 Agent ID，请重试",
     "connectedTitle": "{{name}} 已接入",
@@ -7873,6 +7874,35 @@
           "title": "跨会话记忆",
           "description": "查看第二次会话如何读取先前保存的设置。"
         }
+      },
+      "capturePreview": {
+        "title": "预览正文采集",
+        "entryHelp": "了解 LoongSuite Pilot 中哪些字段和设置会变化。不会创建或导入任何内容。",
+        "open": "打开预览",
+        "simulated": "模拟数据",
+        "description": "对比关闭和开启正文采集时，同一个 {{client}} 任务通过 LoongSuite Pilot 上报的内容。任务和凭证均为占位数据，不会读取本地会话，也不会更改项目或设置。",
+        "reportedOff": "默认关闭。不上报问题、回答以及工具参数和结果，但仍可能上报 Token 用量、文件路径等其他元数据。",
+        "reportedOn": "新任务还会上报问题、回答以及工具参数和结果。",
+        "task": "模拟任务",
+        "fields": {
+          "tool": "工具",
+          "duration": "耗时",
+          "status": "状态",
+          "question": "问题",
+          "answer": "回答",
+          "arguments": "工具参数",
+          "result": "工具结果"
+        },
+        "exampleQuestion": "重试相关的测试通过了吗？",
+        "exampleAnswer": "通过了，3 个重试测试全部通过。",
+        "settings": "config.json 中会变化的设置",
+        "clientSetting": "{{client}} 客户端",
+        "otlpSetting": "OTLP 轨迹上报",
+        "settingsHelp": "两项设置会同时变化，生成的其余配置保持不变。",
+        "verifyTitle": "用新任务验证",
+        "verify": "应用配置并重启 Pilot 后，在 {{client}} 中运行一个会调用工具的新测试任务。打开它的轨迹，确认能看到问题、回答以及工具参数和结果。",
+        "limits": "模拟结果不能证明接入成功，也无法补回早期轨迹中缺失的正文。接入向导同样默认关闭正文采集，所有更改都由你在其中操作并确认。",
+        "setup": "打开 {{client}} 接入向导"
       },
       "reopenDescription": "选择要打开的场景。当前空间会复用已有的演示 Agent，场景中的 Token 和费用均为模拟数据。",
       "openScene": "打开场景",

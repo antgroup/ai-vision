@@ -832,6 +832,24 @@ function AgentMarketContent({
 }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkedPilot = searchParams.get("pilot")
+  const linkedGuide = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!linkedPilot || isLoading) return
+    // Use the card's own action so a linked guide gets the same project status
+    // and focus return as a click. Dropping the parameter keeps it closed later.
+    if (linkedGuide.current) linkedGuide.current.click()
+    else toast.error(t("agentAccess.guideUnavailable"), { id: "linked-guide" })
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete("pilot")
+        return next
+      },
+      { replace: true }
+    )
+  }, [linkedPilot, isLoading, setSearchParams, t])
   const { compare } = new Intl.Collator(i18n?.resolvedLanguage, {
     numeric: true,
     sensitivity: "base",
@@ -1113,6 +1131,12 @@ function AgentMarketContent({
           </div>
 
           <Button
+            ref={
+              isConfigGuideV2(agentType.config_guide) &&
+              agentType.config_guide.pilot?.agent_id === linkedPilot
+                ? linkedGuide
+                : undefined
+            }
             variant="outline"
             size="sm"
             className="mt-auto w-full bg-background font-normal"

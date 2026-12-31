@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { capturePreviewSettings } from "../src/components/product-guide/pilotCaptureFixture.ts"
 import {
   agentOnboardingMetadata,
   agentRemovalHints,
@@ -8,6 +9,7 @@ import {
   pilotConfiguration,
   pilotInstallCommands,
   pilotUsesCleartextHttp,
+  placeholderPilotConfiguration,
 } from "../src/pages/onboarding/pilotSetup.ts"
 import {
   mergePilotConfig,
@@ -20,6 +22,31 @@ const project = {
   projectUuid: "11111111-1111-4111-8111-111111111111",
   projectKey: "synthetic-project-key",
 }
+
+test("the capture preview shows every Codex setting that content capture changes", () => {
+  const [off, on] = [false, true].map((captureMessageContent) => {
+    const { agents, otlpTrace, ...rest } = JSON.parse(
+      placeholderPilotConfiguration({
+        agentId: "codex",
+        projectUuid: project.projectUuid,
+        captureMessageContent,
+      })!
+    )
+    const preview = capturePreviewSettings(captureMessageContent)
+    assert.deepEqual(preview, { client: { agents }, otlp: { otlpTrace } })
+    return { rest, preview }
+  })
+  assert.deepEqual(on.rest, off.rest)
+  assert.notDeepEqual(on.preview.client, off.preview.client)
+  assert.notDeepEqual(on.preview.otlp, off.preview.otlp)
+  assert.deepEqual(off.preview.otlp.otlpTrace, {
+    endpoint: "<AI_VISION_ORIGIN>/api/public/otel/v1/traces",
+    headers: {
+      "X-AIVision-Pilot-codex": "Basic <BASE64_AGENT_UUID_AND_PROJECT_KEY>",
+    },
+    captureMessageContent: false,
+  })
+})
 
 test("Cursor IDE and CLI share a route but keep separate content policies", () => {
   const options = {
