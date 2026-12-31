@@ -19,12 +19,15 @@ from .common import error_response, success_response
 
 
 def quick_error(exc):
-    return error_response(
+    response = error_response(
         exc.key,
         exc.status * 10,
         status=exc.status,
         data={"error_key": exc.key, "retryable": exc.retryable},
     )
+    if exc.retry_after is not None:
+        response["Retry-After"] = exc.retry_after
+    return response
 
 
 def _record_definition(row):
@@ -167,6 +170,7 @@ class QuickGuardedAPIView(QuickAPIView):
 
     quick_mutation_permission = DIAGNOSIS_MANAGE
     include_trace_job_labels = False
+    forward_context_retry_after = False
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -278,7 +282,12 @@ class QuickGuardedAPIView(QuickAPIView):
         if receipt.job_uuid in self.quick_receipts:
             return
         ctx, context = service.receipt_context(
-            request.user, self.quick_space_id, receipt
+            request.user,
+            self.quick_space_id,
+            receipt,
+            forward_retry_after=(
+                self.forward_context_retry_after and request.method == "GET"
+            ),
         )
         requested_agent = request.query_params.get("agent_uuid")
         if requested_agent and requested_agent != str(receipt.agent.uuid):

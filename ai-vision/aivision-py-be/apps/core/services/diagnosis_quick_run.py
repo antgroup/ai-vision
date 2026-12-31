@@ -20,6 +20,7 @@ from apps.core.services.observation_subject_service import (
     require_agent_subject,
 )
 from apps.core.trace_query.dataset_spec import build_default_dataset
+from apps.core.trace_query.rate_limit import retry_after_header
 
 from .diagnosis_authorization import authorize_diagnosis_agent, diagnosis_dataset_for
 from .diagnosis_quick_input import (
@@ -36,7 +37,7 @@ from .trace_deletion import (
 )
 
 
-def remote(method, path, **kwargs):
+def remote(method, path, *, forward_retry_after=False, **kwargs):
     try:
         response = requests.request(
             method,
@@ -45,6 +46,14 @@ def remote(method, path, **kwargs):
             timeout=15,
             **kwargs,
         )
+        # A gateway can throttle the context lookup before returning any JSON.
+        if forward_retry_after and response.status_code in (429, 503):
+            raise QuickRunError(
+                "QUICK_UPSTREAM_UNAVAILABLE",
+                response.status_code,
+                retryable=True,
+                retry_after=retry_after_header(getattr(response, "headers", None)),
+            )
         payload = response.json()
     except (requests.RequestException, ValueError):
         raise QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", 503, True) from None
@@ -214,9 +223,13 @@ def receipt_authorized(user, space_id, receipt):
     return ctx, agent
 
 
-def receipt_context(user, space_id, receipt):
+def receipt_context(user, space_id, receipt, *, forward_retry_after=False):
     ctx, agent = receipt_authorized(user, space_id, receipt)
-    context = remote("GET", f"quick-runs/tasks/{receipt.task_uuid}/context")
+    context = remote(
+        "GET",
+        f"quick-runs/tasks/{receipt.task_uuid}/context",
+        forward_retry_after=forward_retry_after,
+    )
     expected = {
         "space_uuid": str(ctx.space.uuid),
         "agent_uuid": str(agent.uuid),

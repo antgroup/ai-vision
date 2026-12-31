@@ -119,7 +119,7 @@ async function openTask(page: Page, task = running(), language = "en-US") {
       if (state.status !== 200) {
         return route.fulfill({
           status: state.status,
-          headers: state.status === 429 ? { "Retry-After": "12" } : {},
+          headers: state.status === 429 ? { "Retry-After": "30" } : {},
           json: {
             code: state.status === 400 ? 5001 : state.status,
             message: "AgentLens request failed",
@@ -342,9 +342,11 @@ test("polling respects Retry-After and backs off across a temporary session refr
   await expect(panel).toContainText("42 / 100")
   const reads = state.reads
   state.status = 401
-  await page.clock.fastForward(7000)
+  // Server hints can exceed the dialog's 24-second local backoff cap.
+  await page.clock.fastForward(27_000)
   expect(state.reads).toBe(reads)
-  await poll(5100)
+  await expect(panel).toContainText("Progress may be stale")
+  await poll(3100)
   await expect.poll(() => refreshes).toBe(1)
   await expect(panel).toContainText("42 / 100")
   state.status = 200

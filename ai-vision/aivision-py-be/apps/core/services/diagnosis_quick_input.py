@@ -7,8 +7,9 @@ from uuid import UUID
 
 
 class QuickRunError(Exception):
-    def __init__(self, key, status=422, retryable=False):
+    def __init__(self, key, status=422, retryable=False, *, retry_after=None):
         self.key, self.status, self.retryable = key, status, retryable
+        self.retry_after = retry_after
         super().__init__(key)
 
 

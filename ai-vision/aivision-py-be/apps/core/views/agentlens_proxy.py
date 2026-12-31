@@ -1794,6 +1794,7 @@ class DiagnoseTaskListView(QuickGuardedAPIView):
 
 class DiagnoseTaskDetailView(QuickGuardedAPIView):
     quick_mutation_permission = DIAGNOSIS_JOB_MANAGE
+    forward_context_retry_after = True
 
     def get(self, request, space_id, task_uuid):
         _, err = _check_space(request, space_id)

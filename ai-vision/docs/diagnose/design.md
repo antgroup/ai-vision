@@ -17,8 +17,10 @@ through the same space-scoped Task endpoint as the final result. Each poll reche
 Interrupted reads retain the last running observation with a reconnect notice. Transient
 failures, including a temporarily unavailable session refresh and a proxy connection
 failure, retry after 3, 6, 12 and then 24 seconds. A longer `Retry-After` on HTTP 429
-or 503 takes precedence. Denied reads and validation errors clear the cached details
-and stop polling. The dialog discards older attempts and replaces progress
+or 503 takes precedence. For Quick Tasks, the detail GET also preserves these statuses
+and the retry hint when the receipt context check is throttled or unavailable.
+Denied reads and validation errors clear the cached details and stop polling.
+The dialog discards older attempts and replaces progress
 with final statistics when execution ends. From `ai-vision/vfe/`, run
 `npm run test:e2e -- tests/e2e/taskProgress.spec.ts --workers=1` to exercise this flow
 with browser API fixtures.

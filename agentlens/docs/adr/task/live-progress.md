@@ -22,6 +22,7 @@ related_records:
   - task/attempt-ownership@20261009-1945
   - task-stats/persistence@20260823-0234
   - task-runner/execution-pipeline@20261009-1800
+  - task-runner/execution-result@20261231-2225
 affected_objects:
   - task-runner
   - http-api
@@ -79,3 +80,5 @@ timings, bounded writes, stale data, reconnect, rescue and identical terminal st
 
 Proposed for review with [issue #674](https://github.com/antgroup/ai-vision/issues/674).
 The accompanying implementation uses the existing Task table and polling endpoint.
+The [Runner result proposal](../task-runner/execution-result.md#task-runner-execution-result20261231-2225)
+defines which observations may be shown before terminal publication.
