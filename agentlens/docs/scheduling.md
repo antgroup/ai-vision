@@ -311,6 +311,36 @@ Worker 收到 `POST /internal/execute` 后：
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
 
+### Judge connection admission
+
+Tasks and Trials using the same ModelConnection UUID in one Worker process share a FIFO queue and
+a limit of four concurrent Judge attempts. A connection admits at most six calls including queued
+calls and retries in backoff, leaving room for other connections in the eight-thread diagnosis
+pool. Each attempt waits up to five seconds before claiming a ticket. A full queue, expiry or
+client close raises `JudgeUnavailable` without a claim for the waiting attempt. This wait is
+separate from `request_timeout_sec`, which still controls HTTP phases.
+
+HTTP 429 headers immediately pause new dispatches for that UUID, including on the last attempt
+or when the body subsequently times out. The Worker uses the longer
+of the current cooldown and the new `Retry-After` deadline (seconds or HTTP date, capped at one day,
+with a one-second fallback). One attempt can run after cooldown. Each window of successful Judge
+responses restores one slot, up to four. Earlier in-flight successes cannot undo a newer throttle.
+Idle recovery state is eligible for cleanup five minutes after the later of cooldown and last use.
+Each process starts fresh. Probes and explicit model validation use their own request policies.
+
+Retries re-enter admission after their usual backoff. Each bounded attempt commits its own claim
+and dispatch intent before POST. If another 429 arrives during those commits, the Worker suppresses
+the late POST and keeps the conservative reservation. Accounting failures stop execution without
+replaying HTTP. See the [admission proposal](adr/llm-judge/connection-admission.md#llm-judge-connection-admission20261231-1800)
+and the [request budget](#可信-core-请求预算与复测).
+
+From `agentlens/`, run the two local HTTP mocks and print their relative dispatch and response times
+with the following command. The test uses the shared Runner pool and in-memory ledger sessions.
+
+```bash
+.venv/bin/pytest -q -s tests/unit/kernel/worker/test_judge_connections.py
+```
+
 ### 手动触发流程
 
 ```

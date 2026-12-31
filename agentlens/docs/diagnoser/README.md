@@ -100,6 +100,9 @@ Custom 请求中携带的 `spec.executor` 不参与路由也不落库；Builtin 
 解析、图片附件解析、声明指标 key 注入、Judge 调用和结果解析；
 Judge 返回的 `metrics[].name` 必须与声明的 `metrics[].name` 完全一致，不能使用 `desc` 展示名。
 
+Formal evaluations and Trials share [Worker-local connection admission](../scheduling.md#judge-connection-admission).
+Queue waits precede request reservations, including for retries and optional attribution.
+
 Custom Rule 的常驻 Worker 池与一次性执行均通过 JSON 向子进程传递输入。源数据中的 `date` 和
 `datetime`（包括 Span 中嵌套的 `updated_at` 等字段）在传输时编码为 ISO-8601 字符串，保留原有
 精度和时区偏移。该编码不改写原始 Trace，也不会将其它不支持的类型自动转成字符串。

@@ -14,12 +14,20 @@ import json
 import math
 import re
 import time
+from contextlib import nullcontext
+from threading import Event
 from typing import Any
 
 import httpx
 
 from agentlens.domain.enums import ModelConnectionTestError
 from agentlens.domain.llm_options import llm_generation_options
+from agentlens.infra.llm_judge.admission import (
+    AdmissionError,
+    ConnectionGate,
+    connection_call,
+    wake_waiters,
+)
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
     AttemptHooks,
@@ -366,6 +374,17 @@ def _verdict_probability(choice: dict, root: int, verdict: str) -> float | None:
     return None
 
 
+def _authorize(attempts: AttemptHooks) -> str:
+    try:
+        ticket = attempts.claim()
+        attempts.dispatch(ticket)
+        return ticket
+    except AttemptRefused:
+        raise
+    except Exception:
+        raise AttemptAuditError("request permission persistence failed") from None
+
+
 class LLMJudge:
     """OpenAI 兼容 LLM judge。"""
 
@@ -375,6 +394,7 @@ class LLMJudge:
         api_key: str,
         model: str,
         *,
+        connection_uuid: str | None = None,
         timeout: float = 60.0,
         max_retries: int = 2,
         backoff_sec: float = 1.0,
@@ -390,6 +410,8 @@ class LLMJudge:
         self.base_url = normalized_endpoint if self._anthropic_compatible else base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
+        self._connection_uuid = connection_uuid
+        self._closed = Event()
         self.response_limit_bytes = response_limit_bytes
         self.timeout = timeout
         self.max_retries = max_retries
@@ -452,6 +474,32 @@ class LLMJudge:
             payload["chat_template_kwargs"] = {
                 "enable_thinking": self.enable_thinking,
             }
+        observations = []
+        try:
+            with connection_call(self._connection_uuid) as connection:
+                return self._request(
+                    payload,
+                    connection,
+                    attempts,
+                    observations,
+                    attribution=attribution,
+                    logprobs=logprobs,
+                )
+        except AdmissionError as exc:
+            error = JudgeUnavailable(str(exc))
+            error.observations = observations
+            raise error from None
+
+    def _request(
+        self,
+        payload: dict[str, Any],
+        connection: ConnectionGate | None,
+        attempts: AttemptHooks | None,
+        observations: list[dict],
+        *,
+        attribution: bool,
+        logprobs: bool | None,
+    ) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         url = f"{self.base_url}/chat/completions"
 
@@ -460,26 +508,25 @@ class LLMJudge:
         status_code: int | None = None
         upstream_error: dict[str, str] = {}
         count = 0
-        observations = []
-        retry_count = (
-            0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
-        )
+        retry_count = self.max_retries
+        if attribution:
+            retry_count = 0
+        elif attempts is not None:
+            retry_count = min(retry_count, 2)
         for attempt in range(retry_count + 1):
             ticket = None
-            if attempts is not None:
-                try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
             parsed = None
             stop_retry = False
             usage = TokenUsage()
             try:
-                resp = self._post(url, payload, headers)
+                slot = connection.attempt(self._closed) if connection else nullcontext(0)
+                with slot as generation:
+                    if attempts is not None:
+                        ticket = _authorize(attempts)
+                    if connection:
+                        connection.check_dispatch(generation, self._closed)
+                    count += 1
+                    resp = self._post(url, payload, headers, connection)
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
@@ -549,13 +596,15 @@ class LLMJudge:
                     # HTTP must never be repeated merely to repair accounting.
                     raise AttemptAuditError("request observation persistence failed") from None
             if parsed is not None:
+                if connection and resp.is_success and error_code is None:
+                    connection.succeeded(generation)
                 if attempts is not None:
                     parsed["judge_requests"] = observations
                 return parsed
             if stop_retry:
                 break
-            if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+            if attempt < retry_count and self._closed.wait(self.backoff_sec * (attempt + 1)):
+                raise AdmissionError("judge client closed")
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,
@@ -571,10 +620,16 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
-            return self._client.post(url, json=payload, headers=headers)
+    def _post(
+        self, url: str, payload: dict, headers: dict, connection: ConnectionGate | None
+    ) -> httpx.Response:
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
+            # Publish the throttle at header receipt, even if reading the body later fails.
+            if connection and response.status_code == 429:
+                connection.throttle(response.headers.get("Retry-After"))
+            if self.response_limit_bytes is None:
+                response.read()
+                return response
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
@@ -714,4 +769,6 @@ class LLMJudge:
         return result
 
     def close(self) -> None:
+        self._closed.set()
+        wake_waiters(self._connection_uuid)
         self._client.close()
