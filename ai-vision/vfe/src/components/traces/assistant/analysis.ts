@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { EvidenceRow } from "./evidence"
-import { groupRows, type GroupKind } from "./grouping.ts"
+import { groupRows, toolFailureRuns, type GroupKind } from "./grouping.ts"
 
 export type { GroupKind }
 
@@ -219,6 +219,7 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     return {
       ...stats,
       groups,
+      toolFailureRuns: toolFailureRuns(rows),
       profile: {
         missingDuration:
           field("durationMs", "null_count") ?? total - summary.duration_count,

@@ -160,3 +160,68 @@ test("the coverage question separates missing timings from unknown status on a n
   expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
   expect(fixture.unexpected).toEqual([])
 })
+
+test("consecutive tool failures keep totals and open every failed and subsequent successful span locally", async ({
+  page,
+}, info) => {
+  const calls = ["search", "search", "search", "lookup", "search"].map(
+    (name, index) => ({
+      ...tool(index + 2, 40, index === 2 ? "OK" : "ERROR"),
+      name,
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "agentic.tool.raw_name": "mcp__catalog__" + name,
+      },
+    })
+  )
+  const { detail, panel, requests, fixture } = await openAssistant(page, calls)
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  const groups = panel.getByTestId("assistant-group-row")
+  await expect(groups.filter({ hasText: "catalog.search" })).toContainText(
+    "3/4"
+  )
+  await expect(groups.filter({ hasText: "catalog.lookup" })).toContainText(
+    "1/1"
+  )
+  await panel.screenshot({
+    animations: "disabled",
+    path: info.outputPath("runs.png"),
+  })
+  const run = panel.getByTestId("tool-failure-run")
+  await expect(run).toHaveCount(1)
+  await expect(run).toContainText("1–2")
+  await expect(run).toContainText("Call 3 succeeded")
+  await expect(run.getByRole("button")).toHaveText(["[2]", "[3]", "[4]"])
+  for (const [index, ref] of [2, 3, 4].entries()) {
+    if (index > 0) await detail.getByTestId("trace-assistant-open").click()
+    await run.getByRole("button").nth(index).click()
+    await expect(detail).toHaveAttribute("data-guide-selected", "tool-" + ref)
+  }
+  // 这里只允许记录所查的项目，禁止发送模型分析请求。
+  expect(requests().map(({ path }) => path)).toEqual([
+    "/api/v1/spaces/space-a/trace-assistant/project/traces",
+  ])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("two failures separated by another tool have no consecutive range", async ({
+  page,
+}) => {
+  const { panel, requests, fixture } = await openAssistant(page, [
+    tool(2, 40, "ERROR"),
+    tool(3, 40, "ERROR"),
+    tool(4, 40, "ERROR"),
+  ])
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  await expect(
+    panel.getByTestId("assistant-group-row").filter({ hasText: "cache.lookup" })
+  ).toContainText("2/2")
+  await expect(
+    panel.getByText(/No consecutive failures could be confirmed/)
+  ).toBeVisible()
+  await expect(panel.getByTestId("tool-failure-run")).toHaveCount(0)
+  expect(requests().map(({ path }) => path)).toEqual([
+    "/api/v1/spaces/space-a/trace-assistant/project/traces",
+  ])
+  expect(fixture.unexpected).toEqual([])
+})

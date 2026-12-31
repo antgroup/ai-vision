@@ -69,3 +69,72 @@ export function groupRows(rows: EvidenceRow[]) {
     overlap: reporters.map((ids) => mayOverlap(ids, parents)),
   }
 }
+
+export type ToolFailureRun = {
+  first: number
+  refs: number[]
+  successRef?: number
+}
+
+export function toolFailureRuns(rows: EvidenceRow[]): ToolFailureRun[] {
+  // 先保留所有工具事件，再检查相邻关系。按工具或状态提前过滤会拼接不连续的失败。
+  const calls = rows.flatMap((row, index) =>
+    row.callType === "tool" ? [{ row, ref: index + 1 }] : []
+  )
+  const positions = new Map<string, number>()
+  const runs: ToolFailureRun[] = []
+  let pending: ToolFailureRun | undefined
+  let busyUntil = -Infinity
+  for (const [i, { row, ref }] of calls.entries()) {
+    const { startMs, durationMs, parentId, tool } = row
+    const position = parentId ? (positions.get(parentId) ?? 0) + 1 : 0
+    if (parentId) positions.set(parentId, position)
+    const previous = calls[i - 1]?.row
+    const next = calls[i + 1]?.row.startMs
+    if (
+      startMs === null ||
+      durationMs === null ||
+      durationMs < 0 ||
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(durationMs)
+    ) {
+      pending = undefined
+      continue
+    }
+    // 同时排除重叠区间的两端。长调用还可能覆盖后面的多个短调用。
+    const end = startMs + durationMs
+    const ambiguous =
+      startMs < busyUntil ||
+      previous?.startMs === startMs ||
+      (typeof next === "number" && (next <= startMs || next < end))
+    busyUntil = Math.max(busyUntil, end)
+    if (
+      ambiguous ||
+      !parentId ||
+      row.parentMissing ||
+      !tool?.trim() ||
+      /^(unknown|undefined|null|filtered|redacted)$/i.test(tool.trim()) ||
+      !row.id
+    ) {
+      pending = undefined
+      continue
+    }
+    if (
+      parentId !== previous?.parentId ||
+      tool !== previous?.tool ||
+      row.mcp !== previous?.mcp ||
+      row.service !== previous?.service
+    )
+      pending = undefined
+    if (row.status === "error") {
+      pending ??= { first: position, refs: [] }
+      pending.refs.push(ref)
+      if (pending.refs.length === 2) runs.push(pending)
+    } else {
+      if (row.status === "ok" && pending && pending.refs.length >= 2)
+        pending.successRef = ref
+      pending = undefined
+    }
+  }
+  return runs
+}

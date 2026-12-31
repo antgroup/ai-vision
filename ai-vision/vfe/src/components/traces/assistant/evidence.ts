@@ -42,6 +42,7 @@ export type EvidenceRow = {
   startMs: number | null
   tool?: string
   mcp?: string
+  service?: string
   skill?: string | null
   failedSkillRead?: boolean
   media?: ("image" | "audio" | "video" | "document")[]
@@ -88,7 +89,8 @@ function callEvidence(
   code: number | string | undefined,
   attrs: Record<string, unknown> = {},
   masked: boolean,
-  kind = resolveReportedInputKind(attrs)
+  kind = resolveReportedInputKind(attrs),
+  resource?: OTelSpan["resource"]
 ) {
   const type = callType(attrs, kind)
   // Match the detail card's IO selection. The resolver only uses explicit
@@ -97,6 +99,7 @@ function callEvidence(
     type === "tool" && !masked ? spanIO(attrs, "output")?.value : undefined
   const evidence = { callType: type, status: status(code, attrs, result) }
   if (type !== "tool" || masked) return evidence
+  const service = resource?.["service.name"] ?? attrs["service.name"]
   const mcp = resolveMcpSpanInfo(attrs)
   const tool =
     mcp?.serverId && mcp.toolName
@@ -107,6 +110,7 @@ function callEvidence(
   return {
     ...evidence,
     ...(tool ? { tool } : {}),
+    ...(typeof service === "string" && service.trim() ? { service } : {}),
     ...(mcp?.serverId ? { mcp: mcp.serverId } : {}),
   }
 }
@@ -149,7 +153,8 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         span.status?.code ?? span.status_code,
         attrs,
         masked,
-        decisionModel ? "GENERATION" : kind
+        decisionModel ? "GENERATION" : kind,
+        span.resource
       )
       const { model } = getModelSpanPresentation({
         attributes: attrs,
@@ -220,6 +225,7 @@ export function observationAttributes(
   if (masked || (type !== "TOOL" && type !== "SPAN")) return attrs
   for (const [key, value] of Object.entries(langfuseContentAttributes(item))) {
     if (
+      key === "service.name" ||
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
       /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(

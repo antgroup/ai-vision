@@ -17,6 +17,7 @@ export type Breakdown = {
   kind: GroupKind
   sort: Sort
   groups: GroupStats[]
+  runs?: Analysis["toolFailureRuns"]
 }
 const kinds = ["tool", "model", "mcp", "skill", "media"] as const
 const byKind: Record<GroupKind, RegExp> = {
@@ -27,7 +28,7 @@ const byKind: Record<GroupKind, RegExp> = {
   media: /\bmedia\b|附件|多媒体|媒体类型|添付|メディア/i,
 }
 const groupRequest =
-  /\b(?:by|each|per)\s+(?:tool|model|llm|mcp|skill|media)|\b(?:grouped|breakdown|break down|repeatedly|keep failing|repeated failures)\b|按\s*(工具|模型|技能|媒体|附件|MCP|Skill)|分组|分别|各个?|重复|反复|別|ごと|グループ|繰り返/i
+  /\b(?:by|each|per)\s+(?:tool|model|llm|mcp|skill|media)|\b(?:grouped|breakdown|break down|repeatedly|keep failing|repeated failures|consecutive failures|consecutive tool failures)\b|按\s*(工具|模型|技能|媒体|附件|MCP|Skill)|分组|分别|各个?|重复|反复|连续失败|連続失敗|別|ごと|グループ|繰り返/i
 const errorRate =
   /\b(?:failure|error|exception)[\s-]+rates?\b|(?:失败|错误|报错|出错|异常|失敗|エラー|例外)\s*率/i
 
@@ -162,7 +163,16 @@ export function insightAnswer(
     text,
     refs,
     supported: measured && !cause,
-    breakdown: { kind, sort, groups: selected },
+    breakdown: {
+      kind,
+      sort,
+      groups: selected,
+      ...(kind === "tool" &&
+      (sort === "errors" || sort === "rate") &&
+      groups.some((group) => group.errors >= 2)
+        ? { runs: stats.toolFailureRuns }
+        : {}),
+    },
   }
 }
 

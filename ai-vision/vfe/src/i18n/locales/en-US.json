@@ -5080,6 +5080,14 @@
       "noStatus": "Status unavailable",
       "subtotal": "Reported tokens {{value}} ({{n}}/{{total}})",
       "overlap": "Overlapping token counts excluded",
+      "runs": {
+        "title": "Consecutive tool failures",
+        "none": "No consecutive failures could be confirmed for the same tool and parent.",
+        "range": "Calls {{first}}–{{last}} under the same parent failed",
+        "success": "Call {{position}} succeeded",
+        "limit": "This success alone does not establish that the task recovered.",
+        "open": "Open record {{ref}} for {{tool}}"
+      },
       "repeated": "· {{n}}/{{total}} calls failed",
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}} missing · {{n}}/{{total}}",
