@@ -63,7 +63,7 @@ export function recordChart(
 }
 
 const comparison =
-  /\b(?:compar\w+|vs|versus|distributions?|histograms?|box\s*plots?|violin\s*plots?)\b|对比|比较|分布|直方图|箱线图|比較|比べ|ヒストグラム|箱ひげ/i
+  /\b(?:compar\w+|against|vs|versus|distributions?|histograms?|box\s*plots?|violin\s*plots?)\b|对比|比较|分布|直方图|箱线图|比較|比べ|ヒストグラム|箱ひげ/i
 const relationship =
   /\b(?:correlat\w+|relat(?:es?|ed|ion|ionship)|vary with|scatter\s*plots?|take longer)\b|相关|关联|关系|散点|相関|関係|散布図/i
 const aggregate =
@@ -73,9 +73,10 @@ type ChartEvidence = Pick<EvidenceRow, "tool" | "name"> &
   Partial<Pick<EvidenceRow, "parentId">>
 
 // Match complete identifiers literally. Quoted names can contain spaces.
-const identifier = /[`"'“「]([^`"'”」]+)[`"'”」]|\w+(?:[.:/-]+\w+)*/g
+const identifier =
+  /[`"'“「]([^`"'”」]+)[`"'”」]|\bcompared\s+(?:to|with)\b|\w+(?:[.:/-]+\w+)*/gi
 const join =
-  /^\s*(?:[,，、]\s*(?:and\b)?|and|or|with|vs\.?|versus|[&和与と])\s*$/i
+  /^\s*(?:[,，、]\s*(?:and\b)?|and|or|with|against|compared\s+(?:to|with)|vs\.?|versus|[&和与と])\s*$/i
 const exclude =
   /(?:\b(?:exclude|excluding|except(?: for)?|without|omit|but not)\b|排除|不含)\s*[:：]?\s*(?:the\s+)?(?:tools?\b\s*[:：]?\s*)?$/i
 const allTools = /\ball tools?\b|所有工具|全部工具|すべてのツール|全ツール/i
@@ -95,6 +96,7 @@ function toolLists(question: string, available: Set<string>) {
   })).filter((term) => term.marked || !join.test(term.name))
   let intent = ""
   let offset = 0
+  let unresolved = false
   for (let i = 0; i < terms.length; i++) {
     const first = terms[i]
     const prefix = question.slice(offset, first.start)
@@ -121,10 +123,23 @@ function toolLists(question: string, available: Set<string>) {
           /^\s*(?:only|tools?)\b/i.test(question.slice(first.end))))
     ) {
       for (const term of list) included.add(term.name)
+    } else if (known) {
+      // A measured name outside a recognized list can signal an unfamiliar
+      // connector. Do not silently turn that comparison into all calls.
+      unresolved = true
+    } else if (
+      list.length > 1 &&
+      (!prefix.trim() || /\b(?:compare|of|for)\s*$/i.test(prefix))
+    ) {
+      // Neither operand resolved. Keep comparisons of metrics or call
+      // types (e.g. tokens and latency, tools and models) available.
+      const operands = question.slice(first.start, terms[i].end)
+      if (!requestedCallType(operands) && !localTopic(operands, "spans"))
+        unresolved = true
     }
   }
   intent += question.slice(offset)
-  return { included, excluded, intent }
+  return { included, excluded, intent, unresolved }
 }
 
 function requestedTools(
@@ -141,12 +156,21 @@ function requestedTools(
   if (!tools.length)
     return { population: sample, intent: question, canRecommend: true }
   const available = new Set(tools.map(nameOf))
-  const { included, excluded, intent } = toolLists(question, available)
+  const { included, excluded, intent, unresolved } = toolLists(
+    question,
+    available
+  )
   const callType = requestedCallType(intent)
   const all = allTools.test(intent)
   const named = [...included].some((name) => available.has(name))
   const toolsOnly = callType === "tool" || (!callType && named)
+  const unresolvedNames =
+    !all &&
+    !named &&
+    (unresolved || included.size > 0) &&
+    comparison.test(intent)
   const uncertain =
+    unresolvedNames ||
     (!all && !named && subset.test(intent)) ||
     ((toolsOnly || named || excluded.size > 0) &&
       [...included, ...excluded].some((name) => !available.has(name)))

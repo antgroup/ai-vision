@@ -531,6 +531,9 @@ test("tool exclusions apply to recommendations, explicit plans and citation fall
       "Read and Bash only. Exclude the Write tool",
       "Read with Bash",
       "Read with Bash only",
+      "Read against Bash",
+      "Read compared to Bash",
+      '"Read" compared with Bash',
       'all tools except Write and "ReadFile"',
       "all tools excluding Write, ReadFile",
     ]) {
@@ -545,6 +548,7 @@ test("tool exclusions apply to recommendations, explicit plans and citation fall
     for (const query of [
       'Read with Missing only. Exclude "Write"',
       "Unknown and Missing tools. Exclude Write",
+      'Read against Missing. Exclude "Write"',
     ]) {
       const uncertain = compare(query)
       assert.equal(uncertain.analysis, undefined)
@@ -552,6 +556,50 @@ test("tool exclusions apply to recommendations, explicit plans and citation fall
     }
     assert.equal(compare("all tools").analysis?.covered, 5)
   }
+})
+
+test("unresolved comparisons never default to the entire tool sample", () => {
+  const sample = ["Read", "Bash", "Write"].map((name, i) =>
+    row(i + 1, {
+      name,
+      call_type: "tool",
+      duration_ms: [2000, 100, 9000][i],
+      tokens: 10,
+    })
+  )
+  for (const question of [
+    "Compare the latency of Read alongside Bash.",
+    "Compare the latency of Read against Missing.",
+    "Compare the latency of Unknown compared to Missing.",
+    "Compare the latency of Unknown against Missing.",
+    'Compare the latency of "Unknown" against "Missing".',
+    "Compare the latency of cache.lookup compared to github.search.",
+    "Compare the latency of Read compared to BashExtra.",
+    "Unknown compared to Missing latency",
+  ]) {
+    for (const plan of [
+      undefined,
+      { dimension: "record", metric: "durationMs" },
+    ]) {
+      const charts = buildModelCharts(question, sample, "spans", [1, 2], plan)
+      assert.equal(charts.analysis, undefined, question)
+    }
+  }
+  const pair = buildModelCharts(
+    "Read against Bash latency",
+    sample,
+    "spans",
+    []
+  )
+  assert.equal(pair.analysis?.covered, 2)
+  const metrics = buildModelCharts(
+    "Compare tokens against latency",
+    sample,
+    "spans",
+    []
+  )
+  assert.equal(metrics.analysis?.metric, "tokensDuration")
+  assert.equal(metrics.analysis?.covered, 3)
 })
 
 test("excluding a tool from a mixed comparison preserves the other span types", () => {

@@ -541,6 +541,8 @@ for (const [scenario, first, second, third, selection, type] of [
   barComparison("explicit exclusion", 'Read and Bash only. Exclude "Write"'),
   barComparison("with", "Read with Bash"),
   barComparison("with and only", "Read with Bash only"),
+  barComparison("against", "Read against Bash"),
+  barComparison("compared to", "Read compared to Bash"),
   barComparison("quoted names", '"Read" and "Bash" only'),
   [
     "mixed names",
@@ -604,6 +606,32 @@ for (const [scenario, first, second, third, selection, type] of [
     await expect(all).toContainText("3 of 3 records")
   })
 }
+
+test("an unresolved tool comparison skips AVA and keeps measured citations", async ({
+  page,
+}) => {
+  const tool = { "gen_ai.span.kind": "TOOL" }
+  const { panel, connection, ask } = await openAssistant(
+    page,
+    [
+      call("first", undefined, "Read", 0, 2000, tool),
+      call("second", undefined, "Read", 10, 110, tool),
+      call("third", undefined, "Write", 20, 9020, tool),
+    ],
+    "I only found Read calls [1] and [2].",
+    "en-US"
+  )
+  const prompts = await recommend(page, "bar", [2000, 100])
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  await ask("Compare the latency of Read against Missing.")
+  await expect(panel.locator("canvas")).toBeVisible()
+  expect(prompts).toEqual([])
+  const cited = panel.getByTestId("ava-plot-column")
+  await expect(cited.getByRole("listitem")).toHaveText([
+    "[1] Read · 2.00s",
+    "[2] Read · 100ms",
+  ])
+})
 
 for (const parent of ["parent", "missing-wrapper"]) {
   test(`a pie recommendation for overlapping span tokens shows columns with ${parent}`, async ({
