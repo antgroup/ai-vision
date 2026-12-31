@@ -100,7 +100,17 @@ test("the presenter can open each sample scene without a model connection", asyn
     .click()
   await expect(welcome).toHaveCount(0)
   await menu.click()
-  await expect(dialog.getByRole("radio")).toHaveCount(9)
+  await expect(dialog.getByRole("radio")).toHaveCount(10)
+  await expect(
+    dialog.getByRole("radio", {
+      name: label("productGuide.demo.scenarios.guided.title"),
+    })
+  ).toBeChecked()
+  await expect(
+    dialog.getByRole("radio", {
+      name: label("productGuide.demo.scenarios.pilotCapture.title"),
+    })
+  ).not.toBeChecked()
   await capture("01-showcase-picker")
   await dialog
     .getByRole("button", { name: label("common.cancel"), exact: true })

@@ -1,19 +1,14 @@
 import { useId, useState } from "react"
-import { ArrowRight, CheckCircle2, Eye, EyeOff, Info } from "lucide-react"
+import { CheckCircle2, Eye, EyeOff, Info } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import {
   buildPilotCapturePreviewConfig,
   PILOT_CAPTURE_PREVIEW_CLIENT,
   projectSimulatedTask,
 } from "./pilotCaptureFixture"
 
-export function PilotCapturePreview({
-  onOpenSetupWizard,
-}: {
-  onOpenSetupWizard?: () => void
-}) {
+export function PilotCapturePreview() {
   const { t } = useTranslation()
   const toggleId = useId()
   const [captureMessageContent, setCaptureMessageContent] = useState(false)
@@ -280,22 +275,6 @@ export function PilotCapturePreview({
         >
           {t("productGuide.demo.pilotCapture.verifyCaveat")}
         </p>
-        {onOpenSetupWizard && (
-          <div className="pt-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={onOpenSetupWizard}
-              data-testid="pilot-preview-open-wizard"
-            >
-              {t("productGuide.demo.pilotCapture.openSetupWizard", {
-                client: clientName,
-              })}
-              <ArrowRight className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-        )}
       </section>
     </div>
   )
