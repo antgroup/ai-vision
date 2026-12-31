@@ -64,6 +64,7 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
 | `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
 | `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
+| `runner.progress_unavailable` | `task_uuid`, `error` | Live observer startup or publication failed. Only the exception class is logged. |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
 | `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |
 | `rescue.check_dispatch_timeout` | `dispatch_timeout_sec`, `max_task_attempts`, `rescued_tasks`, `failed_tasks` | dispatch 超时扫描中回退 pending 与因 attempt 达到上限转 FAILED 的数量 |

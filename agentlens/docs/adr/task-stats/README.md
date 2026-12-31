@@ -68,4 +68,5 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | Task Runner ↔ Task Stats | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner ↔ Task Stats | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |
 | Task ↔ Task Stats | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
+| Task ↔ Task Stats | [task/live-progress@20261231-1820](../task/live-progress.md#task-live-progress20261231-1820) | Observe one running attempt from any API instance |
 <!-- adr-related:end -->

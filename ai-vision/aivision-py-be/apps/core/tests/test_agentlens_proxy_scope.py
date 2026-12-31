@@ -849,6 +849,67 @@ class AgentLensAuthorizationTests(TestCase):
         self.space.members.filter(user=self.developer).update(role=1)
         self.client.force_authenticate(user=self.developer)
 
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    def test_task_progress_polls_recheck_job_space_and_read_access(self, get):
+        self.client.force_authenticate(user=self.member)
+        url = f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/t-running"
+
+        def read(sequence, space):
+            task = {
+                "uuid": "t-running",
+                "job_uuid": "job",
+                "status": "running",
+                "attempt": 1,
+                "stats": None,
+                "progress": {"attempt": 1, "sequence": sequence},
+            }
+            get.side_effect = [
+                Response({"code": 0, "data": task}),
+                Response({"code": 0, "data": {"space_uuid": space.uuid}}),
+            ]
+            return self.client.get(url)
+
+        for sequence in (1, 2):
+            response = read(sequence, self.space)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["data"]["progress"]["sequence"], sequence)
+            self.assertIsNone(response.data["data"]["stats"])
+
+        foreign = read(3, self.other_space)
+        self.assertEqual(foreign.status_code, 404)
+        self.assertNotIn("progress", foreign.data["data"])
+        self.space.members.filter(user=self.member).delete()
+        get.reset_mock()
+        self.assertEqual(self.client.get(url).status_code, 404)
+        get.assert_not_called()
+
+    @patch("apps.core.views.agentlens_proxy.http_requests.get")
+    def test_task_progress_preserves_retry_hints_and_distinguishes_transport_failure(
+        self, get
+    ):
+        self.client.force_authenticate(user=self.member)
+        url = f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/t-running"
+        for status, hint in ((429, "12"), (503, "30"), (429, "1\r\nInvalid: extra")):
+            get.return_value = SimpleNamespace(
+                ok=False,
+                status_code=status,
+                headers={"retry-after": hint},
+                json=lambda: {"code": "busy"},
+                text="busy",
+            )
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(
+                response.get("Retry-After"), hint if hint.isdigit() else None
+            )
+        get.side_effect = requests.ConnectionError("local fixture")
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"code": 5001, "message": "AgentLens request failed", "data": None},
+        )
+
     @patch("apps.core.views.agentlens_proxy.http_requests.post")
     def test_member_write_is_rejected_before_agentlens_call(self, downstream_post):
         self.client.force_authenticate(user=self.member)

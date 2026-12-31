@@ -31,6 +31,7 @@ from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.signoz.client import InMemorySignozClient
+from agentlens.kernel.worker.progress import AttemptProgress
 from agentlens.kernel.worker.runner import (
     Runner,
     _EvaluationTarget,
@@ -1878,6 +1879,7 @@ def test_grouped_pre_evaluate_routes_each_executor_and_hydrates_trace_union_once
         limit=100,
     )
 
+    runner._progress = AttemptProgress()
     runner._run_signoz(
         task,
         SimpleNamespace(
@@ -1890,6 +1892,10 @@ def test_grouped_pre_evaluate_routes_each_executor_and_hydrates_trace_union_once
         "custom-runtime",
     )
 
+    observed = runner._progress.snapshot(task.attempt)
+    assert observed.completed_samples == observed.total_samples == 5
+    # Two skips, four pre-evaluation results and four full checks. Only four records persist.
+    assert observed.completed_checks == observed.total_checks == 10
     assert traces.target_calls == [({"signal_a", "signal_b"}, {"span-first", "span-second"})]
     assert traces.full_calls == [("`attributes.user` = 'u1'", ["trace-1", "trace-2", "trace-3"])]
     assert evaluated == {

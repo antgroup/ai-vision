@@ -1,4 +1,4 @@
-import { api } from "@/lib/api"
+import { api, throwOnApiError } from "@/lib/api"
 import type {
   CreateJobPayload,
   DatasetDTO,
@@ -147,7 +147,7 @@ export async function getTask(
       signal,
     }
   )
-  return res.data
+  return throwOnApiError(res).data
 }
 
 /* ── Job create + Dataset list (Admin 限定) ── */

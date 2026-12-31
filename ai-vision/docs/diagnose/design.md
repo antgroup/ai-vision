@@ -7,9 +7,21 @@
 
 让用户查看 agent 质量看板、下钻 BadCase、管理诊断器 / Job / Dataset。
 
-内置 Rule、Core、专项检查和 CUSTOM 使用同一套批次数据：Runner 将终态 TaskStats 通过 Antcollector 写入
-SigNoz，overview 和趋势只读 TaskStats；BadCase 下钻统一读取 DiagnosisRecord 列表。Task API
-继续读取 OB 中的执行期统计，两者允许短暂最终一致。
+Built-in Rule, Core, Specialist and CUSTOM checks share one batch. The Runner writes
+terminal TaskStats to SigNoz via Antcollector. Quality summaries and trends read those
+snapshots, while BadCase details read DiagnosisRecords. Task details read the final
+statistics from the control database. Both stores can converge asynchronously.
+
+The execution details dialog reads [live Task progress](../../../agentlens/docs/api.md#live-task-progress)
+through the same space-scoped Task endpoint as the final result. Each poll rechecks access.
+Interrupted reads retain the last running observation with a reconnect notice. Transient
+failures, including a temporarily unavailable session refresh and a proxy connection
+failure, retry after 3, 6, 12 and then 24 seconds. A longer `Retry-After` on HTTP 429
+or 503 takes precedence. Denied reads and validation errors clear the cached details
+and stop polling. The dialog discards older attempts and replaces progress
+with final statistics when execution ends. From `ai-vision/vfe/`, run
+`npm run test:e2e -- tests/e2e/taskProgress.spec.ts --workers=1` to exercise this flow
+with browser API fixtures.
 
 诊断 Metric 使用 `good` / `bad` / `failed`；不适用或缺材料只跳过当前 Trace 的当前诊断器（SKIP），
 不为该检查生成 Metric/Record，也不归一为 GOOD；其他检查仍可产出结果和记录。

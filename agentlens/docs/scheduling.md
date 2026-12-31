@@ -311,6 +311,24 @@ Worker 收到 `POST /internal/execute` 后：
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
 
+### Running Task observations
+
+An independent observer samples each active Runner at most once every two seconds,
+including during blocking Trace reads and parallel checks. One short transaction replaces
+`agentlens_task.progress` only for the current UUID, worker, running state, attempt and a
+newer sequence. It preserves `gmt_modified`, so observations cannot reorder history or
+extend scheduling timeouts. A rejected update stops the observer. A failed write can
+retry at the next tick without retrying a check. Finalization proceeds independently.
+Rescue, deferral, attempt start, source retirement and terminal writes clear the
+observation. [Task reads](api.md#live-task-progress) also enforce status and attempt.
+
+Apply [the additive migration](../obschema/migrations/versions/015_live_progress.py)
+with `.venv/bin/alembic -c obschema/alembic.ini upgrade head` before deploying the
+service. Existing rows start with SQL NULL. Older readers ignore the column and older
+workers can finish with no progress. To roll back, restore the old service first.
+The nullable column can stay in place. On this revision chain, downgrading to `014`
+discards only the live observations.
+
 ### 手动触发流程
 
 ```

@@ -1,11 +1,12 @@
 from datetime import datetime
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
+from agentlens.domain.task_progress import TaskProgress
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
@@ -29,6 +30,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        progress=m.progress,
     )
 
 
@@ -262,11 +264,33 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                progress=None,
                 gmt_modified=now,
             )
         )
         self.s.commit()
         return r.rowcount > 0
+
+    def write_progress(self, uuid: str, worker: str, progress: TaskProgress) -> bool:
+        """Replace the latest observation without changing list order or scheduler clocks."""
+        require_current_trace_writers(self.s)
+        result = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.attempt == progress.attempt,
+                TaskModel.execution_snapshot["source_data_deleted"].as_boolean().is_not(True),
+                or_(
+                    TaskModel.progress.is_(None),
+                    TaskModel.progress["sequence"].as_integer() < progress.sequence,
+                ),
+            )
+            .values(progress=progress.model_dump(mode="json"), gmt_modified=TaskModel.gmt_modified)
+        )
+        self.s.commit()
+        return result.rowcount > 0
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(
@@ -293,6 +317,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 started_at=None,
+                progress=None,
                 gmt_modified=datetime.now(),
             )
         )
@@ -311,6 +336,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.SUCCEEDED.value,
+            "progress": None,
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
@@ -343,6 +369,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.FAILED.value,
+            "progress": None,
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
@@ -417,6 +444,7 @@ class TaskTable:
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
                 stats=None,
+                progress=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
             )
@@ -432,6 +460,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 stats=None,
+                progress=None,
                 msg=_append_expr("rescue: worker restarted"),
                 gmt_modified=now,
             )
