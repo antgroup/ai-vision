@@ -41,9 +41,15 @@ import {
   listSkillStats,
 } from "@/labs/skill/skillApi"
 import {
+  hasAnySkillError,
+  hasSkillFailedReads,
+  hasSkillInvocationErrors,
   skillProvenanceCounts,
   skillQueryErrorCode,
   skillTraceHref,
+  summarizeSkillFailures,
+  type SkillErrorFilter,
+  type SkillFailureSummary,
 } from "@/labs/skill/skillDisplay"
 import type {
   SkillCallRef,
@@ -210,6 +216,10 @@ export function SkillPage() {
     ],
     [observedStats, configs]
   )
+  const failureSummary = useMemo(
+    () => summarizeSkillFailures(observedStats, data?.overview),
+    [observedStats, data?.overview]
+  )
   const matchesFilter = (name: string, value: string) => {
     const stat = statByName.get(name),
       config = configByName.get(name),
@@ -218,8 +228,11 @@ export function SkillPage() {
       value === "all" ||
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
+      (value === "error" && hasAnySkillError(stat)) ||
+      (value === "failedReads" && hasSkillFailedReads(stat)) ||
+      (value === "invocationError" && hasSkillInvocationErrors(stat)) ||
+      (value === "inferred" &&
+        !!(provenance?.inferred || hasSkillFailedReads(stat))) ||
       (value === "reported" && !!provenance?.reported)
     )
   }
@@ -228,9 +241,15 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "failedReads",
+    "invocationError",
     "inferred",
     "reported",
   ]
+  const toggleErrorFilter = (next: SkillErrorFilter) => {
+    setFilter((current) => (current === next ? "all" : next))
+    setVisible(24)
+  }
   const cards = (() => {
     const needle = keyword.trim().toLowerCase()
     return allNames
@@ -389,6 +408,13 @@ export function SkillPage() {
               />
             ) : null}
           </LabsCatalogueOverview>
+        ) : null}
+        {canQueryStats && data ? (
+          <SkillFailureBreakdown
+            summary={failureSummary}
+            activeFilter={filter}
+            onSelectFilter={toggleErrorFilter}
+          />
         ) : null}
         <section className="flex min-w-0 flex-col gap-3">
           <LabsCatalogueHeading
@@ -601,6 +627,118 @@ export function SkillPage() {
     </SpaceAgentGuard>
   )
 }
+function SkillFailureBreakdown({
+  summary,
+  activeFilter,
+  onSelectFilter,
+}: {
+  summary: SkillFailureSummary
+  activeFilter: string
+  onSelectFilter: (filter: SkillErrorFilter) => void
+}) {
+  const { t } = useTranslation()
+  const items: {
+    key: SkillErrorFilter
+    title: string
+    value: string
+    affected: string
+    hint: string
+    hasFailure: boolean
+  }[] = [
+    {
+      key: "failedReads",
+      title: t("labs.skill.failures.readTitle"),
+      value:
+        summary.failedReads !== null
+          ? summary.failedReads.toLocaleString()
+          : "—",
+      affected:
+        summary.failedReadSkills !== null
+          ? t("labs.skill.failures.affectedSkills", {
+              count: summary.failedReadSkills,
+            })
+          : t("spanContent.statusUnknown"),
+      hint: t("labs.skill.failures.readHint"),
+      hasFailure: (summary.failedReads ?? 0) > 0,
+    },
+    {
+      key: "invocationError",
+      title: t("labs.skill.failures.invocationTitle"),
+      value:
+        summary.invocationErrors !== null
+          ? summary.invocationErrors.toLocaleString()
+          : "—",
+      affected:
+        summary.invocationErrorSkills !== null
+          ? t("labs.skill.failures.affectedSkills", {
+              count: summary.invocationErrorSkills,
+            })
+          : t("spanContent.statusUnknown"),
+      hint: t("labs.skill.failures.invocationHint"),
+      hasFailure: (summary.invocationErrors ?? 0) > 0,
+    },
+    {
+      key: "error",
+      title: t("labs.skill.topic.filtererror"),
+      value:
+        summary.allErrorSkills !== null
+          ? t("labs.skill.failures.affectedSkills", {
+              count: summary.allErrorSkills,
+            })
+          : "—",
+      affected:
+        summary.allErrorSkills !== null
+          ? t("labs.skill.failures.allDistinctHint")
+          : t("spanContent.statusUnknown"),
+      hint: t("labs.skill.failures.allHint"),
+      hasFailure: (summary.allErrorSkills ?? 0) > 0,
+    },
+  ]
+
+  return (
+    <div
+      role="group"
+      aria-label={t("labs.skill.failures.summaryLabel")}
+      className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+    >
+      {items.map((item) => {
+        const active = activeFilter === item.key
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onSelectFilter(item.key)}
+            className={cn(
+              "flex min-w-0 flex-col gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-page)] px-4 py-3 text-left transition-colors hover:border-[var(--color-labs)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]",
+              active &&
+                "border-[var(--color-border-labs)] bg-[var(--color-bg-labs)]"
+            )}
+          >
+            <span className="flex items-center justify-between gap-2 text-xs leading-5 text-[var(--color-text-description)]">
+              <span className="font-medium text-[var(--color-text-primary)]">
+                {item.title}
+              </span>
+              <span>{item.affected}</span>
+            </span>
+            <span
+              className={cn(
+                "font-stats text-xl leading-7 font-semibold text-[var(--color-text-primary)]",
+                item.hasFailure && "text-[var(--color-error)]"
+              )}
+            >
+              {item.value}
+            </span>
+            <span className="text-xs leading-5 text-[var(--color-text-description)]">
+              {item.hint}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function slowestSkillBy(
   stats: SkillStat[],
   pick: (stat: SkillStat) => number | null

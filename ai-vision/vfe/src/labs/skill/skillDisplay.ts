@@ -608,8 +608,7 @@ function compoundSafeSegment(segment: string): boolean {
   if (
     !rawTokens.every(
       (token) =>
-        LITERAL_SHELL_WORD.test(token) ||
-        SHELL_OPTION_ASSIGNMENT.test(token)
+        LITERAL_SHELL_WORD.test(token) || SHELL_OPTION_ASSIGNMENT.test(token)
     )
   )
     return false
@@ -632,14 +631,8 @@ function compoundReadCommand(
 ): AttributedRead | null {
   const segments = commandSegments(command)
   if (!segments.length) return null
-  if (
-    segments.length === 1 &&
-    ["", ";", "\n"].includes(segments[0].operator)
-  ) {
-    const tokens = shellTokens(
-      withoutStderrDevNull(segments[0].segment),
-      true
-    )
+  if (segments.length === 1 && ["", ";", "\n"].includes(segments[0].operator)) {
+    const tokens = shellTokens(withoutStderrDevNull(segments[0].segment), true)
     const argv = tokens.map(unquote)
     if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
       if (tokens.every((token) => LITERAL_SHELL_WORD.test(token)))
@@ -1400,13 +1393,19 @@ export function resolveSkillDetailFields(
   return skillDetailFields(attrs, info, entryReadPath)
 }
 
-export function resolveSkillCardDetail(span: OTelSpan, traceSpans: OTelSpan[] = []) {
+export function resolveSkillCardDetail(
+  span: OTelSpan,
+  traceSpans: OTelSpan[] = []
+) {
   const detail = resolveSkillSpanDetail(span, traceSpans)
   if (detail) return { ...detail, association: false }
   const name = relatedSkillName(span)
   if (!name) return null
   const info = { name, id: null, derived: false }
-  return { ...skillDetailFields(span.attributes ?? {}, info, null), association: true }
+  return {
+    ...skillDetailFields(span.attributes ?? {}, info, null),
+    association: true,
+  }
 }
 
 function skillDetailFields(
@@ -2392,4 +2391,142 @@ export function skillQueryErrorCode(error: unknown): number | null {
   )
     return error.code
   return null
+}
+
+export type SkillErrorFilter = "error" | "failedReads" | "invocationError"
+
+export interface SkillFailureSummary {
+  /** Total failed SKILL.md reads in the selected period, or null when missing. */
+  failedReads: number | null
+  /** Distinct skills with at least one failed read, or null when missing. */
+  failedReadSkills: number | null
+  /** Total invocation errors in the selected period, or null when missing. */
+  invocationErrors: number | null
+  /** Distinct skills with at least one invocation error, or null when missing. */
+  invocationErrorSkills: number | null
+  /** Distinct skills with either a failed read or an invocation error, or null when either side is unknown. */
+  allErrorSkills: number | null
+}
+
+function nonNegativeFinite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null
+}
+
+export function hasSkillFailedReads(
+  stat?: { failedReads?: number } | null
+): boolean {
+  return (nonNegativeFinite(stat?.failedReads) ?? 0) > 0
+}
+
+export function hasSkillInvocationErrors(
+  stat?: { errors?: number } | null
+): boolean {
+  return (nonNegativeFinite(stat?.errors) ?? 0) > 0
+}
+
+export function hasAnySkillError(
+  stat?: { errors?: number; failedReads?: number } | null
+): boolean {
+  return hasSkillFailedReads(stat) || hasSkillInvocationErrors(stat)
+}
+
+export function hasSkillEventRef(
+  call?: { traceId?: string; spanId?: string } | null
+): boolean {
+  return (
+    typeof call?.traceId === "string" &&
+    call.traceId.trim().length > 0 &&
+    typeof call?.spanId === "string" &&
+    call.spanId.trim().length > 0
+  )
+}
+
+/**
+ * Aggregate separate file-read failure and invocation-error counts and
+ * deduplicated affected-skill counts from the selected period.
+ *
+ * Missing fields stay null (unknown) instead of fabricating 0, and failed
+ * reads remain separate from invocation calls and error rate.
+ */
+export function summarizeSkillFailures(
+  skills: readonly {
+    name: string
+    errors?: number
+    failedReads?: number
+  }[],
+  overview?: {
+    errors?: number
+    failedReads?: number
+  } | null
+): SkillFailureSummary {
+  const overviewFailedReads = nonNegativeFinite(overview?.failedReads)
+  const overviewErrors = nonNegativeFinite(overview?.errors)
+
+  const failedReadSkillNames = new Set<string>()
+  const invocationErrorSkillNames = new Set<string>()
+  let failedReadsSum = 0
+  let invocationErrorsSum = 0
+  let missingFailedReads = false
+  let missingInvocationErrors = false
+
+  for (const stat of skills) {
+    const readFailures = nonNegativeFinite(stat.failedReads)
+    if (readFailures === null) {
+      missingFailedReads = true
+    } else {
+      failedReadsSum += readFailures
+      if (readFailures > 0) failedReadSkillNames.add(stat.name)
+    }
+
+    const errors = nonNegativeFinite(stat.errors)
+    if (errors === null) {
+      missingInvocationErrors = true
+    } else {
+      invocationErrorsSum += errors
+      if (errors > 0) invocationErrorSkillNames.add(stat.name)
+    }
+  }
+
+  let failedReads: number | null
+  let failedReadSkills: number | null
+  if (skills.length === 0) {
+    failedReads =
+      overviewFailedReads !== null ? overviewFailedReads : overview ? null : 0
+    failedReadSkills = failedReads === null ? null : 0
+  } else if (!missingFailedReads) {
+    failedReads = overviewFailedReads ?? failedReadsSum
+    failedReadSkills = failedReadSkillNames.size
+  } else {
+    failedReads = overviewFailedReads
+    failedReadSkills = overviewFailedReads === 0 ? 0 : null
+  }
+
+  let invocationErrors: number | null
+  let invocationErrorSkills: number | null
+  if (skills.length === 0) {
+    invocationErrors =
+      overviewErrors !== null ? overviewErrors : overview ? null : 0
+    invocationErrorSkills = invocationErrors === null ? null : 0
+  } else if (!missingInvocationErrors) {
+    invocationErrors = overviewErrors ?? invocationErrorsSum
+    invocationErrorSkills = invocationErrorSkillNames.size
+  } else {
+    invocationErrors = overviewErrors
+    invocationErrorSkills = overviewErrors === 0 ? 0 : null
+  }
+
+  const allErrorSkills =
+    failedReadSkills !== null && invocationErrorSkills !== null
+      ? new Set([...failedReadSkillNames, ...invocationErrorSkillNames]).size
+      : null
+
+  return {
+    failedReads,
+    failedReadSkills,
+    invocationErrors,
+    invocationErrorSkills,
+    allErrorSkills,
+  }
 }
