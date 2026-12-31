@@ -723,7 +723,7 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {hasCallReference(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -820,6 +820,12 @@ function ToolTable({
       ) : null}
     </div>
   )
+}
+
+function hasCallReference(
+  call: McpCallRef | null | undefined
+): call is McpCallRef {
+  return Boolean(call?.traceId?.trim() && call.spanId?.trim())
 }
 
 function mcpTraceHref(
@@ -1090,7 +1096,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasCallReference(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

@@ -10,7 +10,12 @@ import { nanoDurationMs } from "@/components/traces-otel/format"
 import { hasExplicitErrorMarker } from "@/components/traces-otel/spanStatus"
 import type { OTelSpan } from "@/components/traces-otel/types"
 
-import type { McpDrawerTab, McpHealth, McpServerConfig } from "./types"
+import type {
+  McpDrawerTab,
+  McpHealth,
+  McpServerConfig,
+  McpServerListResult,
+} from "./types"
 
 const DRAWER_TABS: McpDrawerTab[] = ["tools", "calls", "config"]
 
@@ -256,4 +261,49 @@ export function mcpStatusCoverage(
   return (stats.errors ?? 0) > 0
     ? `${coverage} · ${t("labs.mcp.trace.failures", { count: stats.errors })}`
     : coverage
+}
+
+export function rankMcpFailures({ servers, overview }: McpServerListResult) {
+  // 只使用本次扫描报告的失败数。旧版响应里的错误率可能已舍入。
+  let partial = (overview.unknownStatusCalls ?? 0) > 0
+  const ranked: { serverId: string | null; errors: number }[] = []
+  let total = 0
+  for (const { serverId, stats } of servers) {
+    const { calls, errors, unknownStatusCalls, reportedStatusCalls } = stats
+    if (
+      typeof errors !== "number" ||
+      !Number.isSafeInteger(errors) ||
+      errors < 0
+    ) {
+      if (calls > 0) partial = true
+      continue
+    }
+    if (
+      (unknownStatusCalls ?? 0) > 0 ||
+      (typeof reportedStatusCalls === "number" &&
+        reportedStatusCalls < calls) ||
+      (calls > 0 && stats.errorRate === null)
+    )
+      partial = true
+    if (!errors) continue
+    ranked.push({ serverId, errors })
+    total += errors
+  }
+  ranked.sort(
+    (a, b) =>
+      b.errors - a.errors || (a.serverId ?? "").localeCompare(b.serverId ?? "")
+  )
+  const rows = ranked.slice(0, 3)
+  // 汇总中已知、但无法归到具体服务的失败也保留在分母中。
+  if (
+    typeof overview.errors === "number" &&
+    Number.isSafeInteger(overview.errors) &&
+    overview.errors !== total
+  ) {
+    partial = true
+    total = Math.max(total, overview.errors)
+  }
+  const other = total - rows.reduce((sum, row) => sum + row.errors, 0)
+  if (other > 0) rows.push({ serverId: null, errors: other })
+  return { rows, total, partial }
 }

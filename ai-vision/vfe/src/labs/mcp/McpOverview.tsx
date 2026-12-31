@@ -8,19 +8,23 @@ import {
   formatMcpDuration,
   mcpMeasurementCoverage,
   mcpStatusCoverage,
+  rankMcpFailures,
 } from "./mcpDisplay"
-import type { McpOverview as McpOverviewData } from "./types"
+import type { McpServerListResult } from "./types"
 
 export function McpOverview({
-  overview,
+  data,
+  onOpen,
   slowestServerId,
   slowestP50ServerId,
 }: {
-  overview: McpOverviewData
+  data: McpServerListResult
+  onOpen: (serverId: string) => void
   slowestServerId?: string
   slowestP50ServerId?: string
 }) {
   const { t } = useTranslation()
+  const { overview } = data
   const hasCalls = overview.calls > 0
   const coverage = mcpMeasurementCoverage(
     overview.measuredCalls,
@@ -79,6 +83,87 @@ export function McpOverview({
           {coverage}
         </p>
       ) : null}
+      {data.scan?.truncated ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("labs.mcp.scanTruncated")}
+        </p>
+      ) : null}
+      {hasCalls ? <FailureRanking data={data} onOpen={onOpen} /> : null}
     </div>
+  )
+}
+
+function FailureRanking({
+  data,
+  onOpen,
+}: {
+  data: McpServerListResult
+  onOpen: (id: string) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const { rows, total, partial } = rankMcpFailures(data)
+  const percent = new Intl.NumberFormat(i18n.language, {
+    style: "percent",
+    maximumFractionDigits: 2,
+  })
+  return (
+    <section
+      aria-label={t("labs.mcp.failures.title")}
+      className="mt-2 space-y-2 rounded-xl border px-4 py-3 text-xs"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <h3 className="text-sm font-medium">{t("labs.mcp.failures.title")}</h3>
+        <span className="text-muted-foreground">
+          {total
+            ? t("labs.mcp.failures.total", {
+                total: total.toLocaleString(i18n.language),
+              })
+            : t("labs.mcp.failures.empty")}
+        </span>
+      </div>
+      {rows.length ? (
+        <ol className="space-y-1">
+          {rows.map(({ serverId, errors }) => (
+            <li
+              key={serverId ? "server-" + serverId : "other"}
+              className="grid grid-cols-[minmax(0,24%)_1fr_3rem_4rem] items-center gap-3 tabular-nums"
+            >
+              {serverId ? (
+                <button
+                  type="button"
+                  title={serverId}
+                  onClick={() => onOpen(serverId)}
+                  className="min-h-6 truncate rounded text-left font-medium text-[var(--color-labs)] hover:underline focus-visible:outline-2"
+                >
+                  {serverId}
+                </button>
+              ) : (
+                <span>{t("labs.mcp.failures.other")}</span>
+              )}
+              <span
+                aria-hidden="true"
+                className="h-2 overflow-hidden rounded-full bg-muted"
+              >
+                <span
+                  className="block h-full rounded-full bg-[var(--color-error)]"
+                  style={{ width: `${(100 * errors) / total}%` }}
+                />
+              </span>
+              <span className="text-right font-medium">
+                {errors.toLocaleString(i18n.language)}
+              </span>
+              <span className="text-right text-muted-foreground">
+                {percent.format(errors / total)}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {partial ? (
+        <p className="text-muted-foreground">
+          {t("labs.mcp.failures.partial")}
+        </p>
+      ) : null}
+    </section>
   )
 }

@@ -114,6 +114,66 @@ test("MCP topic calls retain unknown measurements and explicit zero without fabr
   }
 })
 
+test("MCP failures rank exact counts, break ties by server and disclose partial coverage", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const counts = [
+    ["E", 1],
+    ["C", 0],
+    ["B", 2],
+    ["A", 8],
+    ["D", 2],
+    ["missing", undefined],
+  ] as const
+  ui.setResponder(async (path) =>
+    path.includes("/observations?")
+      ? {
+          overview: {
+            ...observation.overview,
+            calls: 60,
+            truncated: true,
+            errors: 13,
+            errorRate: null,
+            unknownStatusCalls: 1,
+          },
+          servers: counts.map(([serverId, errors]) => ({
+            serverId,
+            sourceAgents: [],
+            stats: {
+              calls: 10,
+              errors,
+              errorRate: errors === undefined ? 1 : errors / 10,
+            },
+            tools: [],
+            recentCalls: [],
+          })),
+        }
+      : []
+  )
+  try {
+    await ui.render(createElement(McpPage))
+    const ranking = ui.document.querySelector(
+      '[aria-label="labs.mcp.failures.title"]'
+    )
+    assert.ok(ranking)
+    assert.deepEqual(
+      [...ranking.querySelectorAll("button")].map(
+        (button) => button.textContent
+      ),
+      ["A", "B", "D"]
+    )
+    assert.match(ranking.textContent ?? "", /labs.mcp.failures.other17.69%/)
+    assert.match(ranking.textContent ?? "", /labs.mcp.failures.partial/)
+    assert.match(ui.document.body.textContent ?? "", /labs.mcp.scanTruncated/)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
 test("MCP overview excludes unmeasured servers from slowest ownership and discloses coverage", async () => {
   const ui = await fixture(
     "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
@@ -156,6 +216,12 @@ test("MCP overview excludes unmeasured servers from slowest ownership and disclo
       list.textContent?.includes("labs.mcp.overview.slowestP95")
     )
     assert.ok(overview)
+    const ranking = ui.document.querySelector(
+      '[aria-label="labs.mcp.failures.title"]'
+    )
+    assert.ok(ranking)
+    assert.match(ranking.textContent ?? "", /labs.mcp.failures.partial/)
+    assert.doesNotMatch(ranking.textContent ?? "", /%/)
     const p95 = overview.children[4]
     assert.match(p95.textContent ?? "", /0 ms/)
     assert.match(p95.textContent ?? "", /measured-zero/)
