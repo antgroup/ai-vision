@@ -208,6 +208,24 @@ Master 退位时先停止 ScheduleScanner、DispatchLoop、RescueLoop 和 TaskCl
 Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创建新的 Client，避免角色切换持续
 累积 exporter 线程和 HTTP Session。
 
+#### Live evaluation progress
+
+A separate publisher samples the Runner's monotonic timers immediately and then
+at intervals of at least two seconds. An in-flight Trace read or evaluator continues
+to accrue time between completions. Stage timers partition elapsed time. Parallel
+executor work excludes queueing and includes model waits and retries. Counts track
+selected samples and logical checks, including those without a saved record.
+
+The publisher uses a fresh session with the source writer lease and a running
+Task, Worker, attempt and sequence check. A tagged `_live_progress_v1` JSON envelope
+uses the otherwise empty Task statistics column until a terminal transition, rescue
+or deferral. The adapter always excludes this tag from `stats`. The snapshot has no
+role in scoring or recovery. Publication errors are isolated from evaluation.
+
+Upgrade Task readers before Workers and drain active evaluations before downgrading.
+Old readers could expose the envelope as statistics. Old Workers publish no progress.
+See the [API fields](api.md#5-任务执行-task) and [decision record](adr/task/live-progress.md).
+
 #### 3. RescueLoop（每 60 秒）
 
 > Runner 在内存累计 `task.stats`，只在成功或失败终态 CAS 中一次性写入 OB。结构为 `source` +
@@ -301,7 +319,7 @@ Worker 收到 `POST /internal/execute` 后：
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
+8. RUNNING Task 不接受取消。进度写入只校验发布权限，不控制 Runner 的执行；Rescue 后旧 attempt 可以自然
    跑完并继续写 DiagnosisRecord
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status

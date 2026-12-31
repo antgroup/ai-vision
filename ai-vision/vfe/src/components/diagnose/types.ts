@@ -127,7 +127,32 @@ export interface JobDTO {
   modifier: string | null
 }
 
+export interface TaskProgress {
+  attempt: number
+  sequence: number
+  updated_at: string
+  stage: string
+  elapsed_ms: number
+  stage_ms: Record<string, number>
+  completed_samples: number
+  total_samples: number | null
+  completed_checks: number
+  total_checks: number | null
+  samples_per_second: number
+  checks_per_second: number
+  cumulative_work_ms: number
+  evaluators: Array<{
+    uuid: string
+    name: string
+    mode: "llm" | "rule"
+    completed: number
+    active: boolean
+    work_ms: number
+  }>
+}
+
 export interface TaskDTO {
+  progress?: TaskProgress | null
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null

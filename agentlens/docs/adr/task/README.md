@@ -17,6 +17,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | [execution-snapshot](execution-snapshot.md) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) |
 | [judge-request-budget](judge-request-budget.md) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) |
 | [lifecycle](lifecycle.md) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) |
+| [live-progress](live-progress.md) | - | - |
 | [retention](retention.md) | [task/retention@20260823-0234](retention.md#task-retention20260823-0234) | [task/retention@20260823-0234](retention.md#task-retention20260823-0234) |
 <!-- adr-index:end -->
 
@@ -75,4 +76,5 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Security ↔ Task | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
 | Task Runner ↔ Task | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
 | Task Stats ↔ Task | [task-stats/aggregation-model@20261009-1800](../task-stats/aggregation-model.md#task-stats-aggregation-model20261009-1800) | 以 TaskStats v3 冻结定义和保守质量策略解释历史 |
+| Task Stats ↔ Task | [task-stats/persistence@20260823-0234](../task-stats/persistence.md#task-stats-persistence20260823-0234) | 只持久化赢得终态 fence 的完整统计快照 |
 <!-- adr-related:end -->

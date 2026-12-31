@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from agentlens.domain.enums import TaskStatus
+from agentlens.domain.task_progress import TaskProgress
 from agentlens.domain.task_stats import TaskStats
 
 
@@ -24,3 +25,4 @@ class Task:
     stats: TaskStats | None = None
     execution_snapshot: dict | None = None
     judge_request_ledger: dict | None = None
+    progress: TaskProgress | None = None

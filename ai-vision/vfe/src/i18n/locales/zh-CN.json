@@ -1534,6 +1534,31 @@
         "enabled": "运行中",
         "disabled": "已停用"
       },
+      "progress": {
+        "title": "实时执行进度",
+        "updated": "更新时间",
+        "waiting": "等待首次进度更新",
+        "stale": "进度更新已超时",
+        "reconnecting": "重新连接中",
+        "samples": "样本",
+        "checks": "检查项",
+        "recent": "近期速率",
+        "elapsed": "实际耗时",
+        "work": "诊断器累计耗时",
+        "parallel": "并行调用的耗时会重叠，累计值可能超过实际耗时。",
+        "llm": "模型",
+        "rule": "规则",
+        "active": "执行中",
+        "stages": {
+          "starting": "正在启动",
+          "retrieval": "查询轨迹",
+          "selection": "筛选",
+          "pre_evaluation": "预评估",
+          "hydration": "读取轨迹详情",
+          "evaluation": "评估",
+          "finalizing": "收尾"
+        }
+      },
       "taskStatus": {
         "pending": "排队中",
         "dispatched": "已派单",

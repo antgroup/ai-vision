@@ -5875,3 +5875,167 @@ test("switching away from a one-shot trace_run job and back preserves Quality Ov
     )
   })
 })
+
+const runningProgressTask = {
+  uuid: "task",
+  job_uuid: "job",
+  status: "running",
+  attempt: 2,
+  worker: "worker",
+  scheduled_at: "2026-12-01T12:00:00Z",
+  progress: {
+    attempt: 2,
+    sequence: 7,
+    updated_at: "2025-01-01T00:00:00Z",
+    stage: "evaluation",
+    stage_ms: { evaluation: 2000 },
+    elapsed_ms: 2000,
+    cumulative_work_ms: 6000,
+    completed_samples: 40,
+    total_samples: 100,
+    completed_checks: 122,
+    total_checks: 300,
+    samples_per_second: 2,
+    checks_per_second: 6,
+    evaluators: [
+      {
+        uuid: "policy",
+        name: "Policy",
+        mode: "llm",
+        active: true,
+        work_ms: 2000,
+      },
+    ],
+  },
+}
+
+test("live progress ignores delayed attempts, stale owners and reordered reads", () => {
+  const { newestTask, taskRetryDelay, retryTaskRead } = load(
+    "components/diagnose/job/taskProgress.ts"
+  ) as typeof import("../src/components/diagnose/job/taskProgress")
+  const latest =
+    runningProgressTask as unknown as import("../src/components/diagnose/types").TaskDTO
+  for (const older of [
+    { ...latest, attempt: 1, status: "failed" as const },
+    { ...latest, worker: "other" },
+    { ...latest, progress: { ...latest.progress!, sequence: 1 } },
+    { ...latest, progress: null },
+  ])
+    assert.equal(newestTask(latest, older), latest)
+  const next = newestTask(latest, { ...latest, attempt: 3 })
+  assert.equal(next.attempt, 3)
+  assert.equal(next.progress, null)
+  assert.equal(
+    newestTask(latest, { ...latest, source_data_deleted: true }).progress,
+    null
+  )
+  const terminal = newestTask(latest, { ...latest, status: "succeeded" })
+  assert.equal(terminal.progress, null)
+  assert.equal(newestTask(terminal, latest), terminal)
+  assert.equal(taskRetryDelay(20, new TypeError()), 30000)
+  assert.ok(taskRetryDelay(0, { retryAfter: "10" }) > 9000)
+  assert.ok(
+    taskRetryDelay(0, {
+      retryAfter: new Date(Date.now() + 10_000).toUTCString(),
+    }) > 8000
+  )
+  for (const error of [
+    Object.assign(new Error(), { code: 3002 }),
+    Object.assign(new Error(), { name: "ApiAuthRedirectError" }),
+    Object.assign(new Error(), { statusCode: 404 }),
+  ])
+    assert.equal(retryTaskRead(error), false)
+})
+
+for (const failure of [429, 503, "refresh", 403]) {
+  test(
+    "live progress handles " + failure + " without reopening the dialog",
+    async () => {
+      await withQuickDOM(async ({ dom, client, render, settle }) => {
+        let reads = 0
+        const { TaskDetailDialog } = load(
+          "components/diagnose/job/TaskDetailDialog.tsx",
+          new Map(),
+          {
+            "@/contexts/SpaceContext": {
+              useSpace: () => ({
+                currentSpace: { id: "space", permissions: [] },
+              }),
+            },
+            "@/contexts/UserContext": {
+              useUser: () => ({ user: { user_uuid: "user" } }),
+            },
+            "@/contexts/AgentContext": {
+              useAgent: () => ({ currentAgent: { uuid: "agent" } }),
+            },
+            "../diagnoseApi": {
+              getTask: async () => {
+                reads++
+                if (reads === 1) return runningProgressTask
+                if (reads === 2) {
+                  if (failure === "refresh")
+                    throw new Error("Token refresh unavailable")
+                  throw Object.assign(new Error("HTTP failure"), {
+                    statusCode: failure,
+                    retryAfter: failure === 429 ? "1" : null,
+                  })
+                }
+                return {
+                  ...runningProgressTask,
+                  status: "succeeded",
+                  stats: { source: { total: 100 } },
+                }
+              },
+            },
+            "../qualityResultsUrl": { qualityResultsUrl: () => "/quality" },
+            "../ExecutionTraceLinks": { ExecutionTraceLinks: () => null },
+            "./TaskOutcomeContent": {
+              TaskStatsContent: ({
+                stats,
+              }: {
+                stats: { source: { total: number } }
+              }) => "final stats " + stats.source.total,
+            },
+          }
+        )
+        await render(
+          createElement(TaskDetailDialog as React.ComponentType<object>, {
+            spaceId: "space",
+            job: { uuid: "job", agent_uuid: "agent" },
+            taskUuid: "task",
+            onClose: () => {},
+          })
+        )
+        const text = () => dom.window.document.body.textContent ?? ""
+        assert.match(text(), /40 \/ 100/)
+        assert.match(text(), /122 \/ 300/)
+        assert.match(text(), /Policy/)
+        assert.match(text(), /progress.stale/)
+        assert.doesNotMatch(text(), /final stats/)
+        await act(async () => {
+          void client.invalidateQueries({ queryKey: ["diagnose-task"] })
+          await tick()
+        })
+        await settle()
+        if (failure === 403) {
+          assert.match(text(), /task.loadFailed/)
+          assert.doesNotMatch(text(), /Policy/)
+          assert.equal(reads, 2)
+          return
+        }
+        assert.match(text(), /progress.reconnecting/)
+        assert.match(text(), /Policy/)
+        assert.equal(reads, 2)
+        await act(async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 1050)
+          })
+        })
+        await settle()
+        assert.equal(reads, 3)
+        assert.match(text(), /final stats 100/)
+        assert.doesNotMatch(text(), /Policy|progress.reconnecting/)
+      })
+    }
+  )
+}
