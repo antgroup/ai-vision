@@ -26,6 +26,7 @@ import {
 } from "./DemoConsentDialog"
 import {
   assistantSteps,
+  avaExerciseSteps,
   connectionSteps,
   dashboardSteps,
   dismissActiveGuideProgress,
@@ -273,6 +274,28 @@ function GuideSession({
     update({ step: "assistantTotals", status: "active", demo: demoState })
     navigate(`/trace?${params}`)
   }
+  const openDemoTraceDetail = (
+    demoState: NonNullable<GuideProgress["demo"]>,
+    traceId: string,
+    nextStep: GuideStep
+  ) => {
+    const range = "24h"
+    const { from, to } = getPresetTimeWindow(range)
+    setTimeRange(range)
+    const params = new URLSearchParams(
+      guideRoute("/trace", location.search).split("?")[1]
+    )
+    params.set("range", range)
+    params.delete("from")
+    params.delete("to")
+    params.set("source_system", "signoz")
+    params.set("traceId", traceId)
+    params.delete("focus_span")
+    params.set("trace_from", from)
+    params.set("trace_to", to)
+    update({ step: nextStep, status: "active", demo: demoState })
+    navigate(`/trace?${params}`)
+  }
   const openDemoSubagent = (
     demoState: NonNullable<GuideProgress["demo"]>,
     nextStep: GuideStep = "subagentBranch"
@@ -393,6 +416,18 @@ function GuideSession({
     if (resume && demo?.qualityUrl && next === "qualityBoard") {
       move("qualityBoard")
       navigate(demo.qualityUrl)
+      return
+    }
+    if (
+      resume &&
+      demo?.comparisonTraceId &&
+      avaExerciseSteps.includes(next as (typeof avaExerciseSteps)[number])
+    ) {
+      const targetTraceId =
+        next === "avaExerciseAskA" || next === "avaExerciseDone"
+          ? demo.comparisonTraceId
+          : demo.traceId
+      openDemoTraceDetail(demo, targetTraceId, next)
       return
     }
     if (
@@ -630,6 +665,10 @@ function GuideSession({
         "data-guide-diagnosis-source",
         "data-guide-turns",
         "data-guide-topic",
+        "data-guide-scope",
+        "data-guide-call-type",
+        "data-guide-refs",
+        "data-guide-error-count",
         "data-guide-rank-mode",
         "data-guide-model",
         "data-guide-period",
@@ -676,6 +715,17 @@ function GuideSession({
   const assistantRankMode = assistantCost?.dataset.guideRankMode ?? ""
   const assistantModel = assistantCost?.dataset.guideModel ?? ""
   const assistantPeriod = assistantCost?.dataset.guidePeriod ?? ""
+  const avaPanel =
+    active && demo ? visible('[data-testid="trace-assistant"]') : null
+  const avaScope = avaPanel?.dataset.guideScope ?? ""
+  const avaMode = avaPanel?.dataset.guideMode ?? ""
+  const avaTurns = Number(avaPanel?.dataset.guideTurns ?? "0")
+  const avaTopic = avaPanel?.dataset.guideTopic ?? ""
+  const avaCallType = avaPanel?.dataset.guideCallType ?? ""
+  const avaRefs = (avaPanel?.dataset.guideRefs ?? "")
+    .split(",")
+    .filter((id) => /^[0-9a-f]{16}$/.test(id))
+  const avaCitedSpanId = avaRefs[0]
   const comparison =
     active && demo ? visible('[data-product-guide="trace-comparison"]') : null
   const comparisonReady =
@@ -695,6 +745,10 @@ function GuideSession({
   const ruleSucceeded =
     ruleSelected && diagnosis?.dataset.guideState === "succeeded"
   const targetDetail = !demo || detail?.dataset.guideTrace === demo.traceId
+  const comparisonDetail =
+    !!demo?.comparisonTraceId &&
+    detail?.dataset.guideTrace === demo.comparisonTraceId
+  const userProjectAgent = agents.find((agent) => !isOnboardingDemoAgent(agent))
   const demoInRawMode = !!demo && detail?.dataset.guideContentMode === "raw"
   const demoEvidence =
     demo?.evidenceSpanId &&
@@ -734,10 +788,68 @@ function GuideSession({
       targetDetail &&
       detail?.dataset.guideState === "ready"
     ) {
-      // The demo Trace always has MCP evidence. The drawer can report ready
-      // before the enhanced summary is measurable, especially on replay.
-      next = demo ? "enhanced" : "check"
+      // The demo Trace always has MCP evidence. When a comparison trace is
+      // available, insert the skippable local AVA exercise before revealing it.
+      next = demo
+        ? demo.comparisonTraceId
+          ? "avaExerciseOpen"
+          : "enhanced"
+        : "check"
     }
+    if (
+      step === "avaExerciseOpen" &&
+      demo?.comparisonTraceId &&
+      targetDetail &&
+      avaPanel
+    )
+      next = "avaExerciseAskB"
+    if (
+      step === "avaExerciseAskB" &&
+      demo?.comparisonTraceId &&
+      targetDetail &&
+      avaPanel &&
+      avaScope === "spans" &&
+      avaMode === "local" &&
+      avaTurns >= 1 &&
+      avaTopic === "errors" &&
+      avaCallType === "tool" &&
+      avaCitedSpanId
+    )
+      next = "avaExerciseInspectB"
+    if (
+      step === "avaExerciseInspectB" &&
+      demo?.avaExerciseSpanId &&
+      targetDetail &&
+      !avaPanel &&
+      detail?.dataset.guideSelected === demo.avaExerciseSpanId
+    )
+      next = "avaExerciseSwitchA"
+    if (
+      step === "avaExerciseInspectB" &&
+      targetDetail &&
+      avaPanel &&
+      avaTurns === 0
+    )
+      next = "avaExerciseAskB"
+    if (
+      step === "avaExerciseSwitchA" &&
+      demo?.comparisonTraceId &&
+      comparisonDetail &&
+      detail?.dataset.guideState === "ready"
+    )
+      next = "avaExerciseAskA"
+    if (
+      step === "avaExerciseAskA" &&
+      demo?.comparisonTraceId &&
+      comparisonDetail &&
+      avaPanel &&
+      avaScope === "spans" &&
+      avaMode === "local" &&
+      avaTurns >= 1 &&
+      avaTopic === "errors" &&
+      avaCallType === "tool"
+    )
+      next = "avaExerciseDone"
     if (step === "enhanced" && targetDetail && mcpSpan) next = "enhancedCall"
     if (step === "enhancedCall" && targetDetail && mcpSummary) next = "enhanced"
     if (["mcpConfig", "mcpImport"].includes(step)) {
@@ -836,6 +948,9 @@ function GuideSession({
         ...(demo && next === "result" && evidence
           ? { demo: { ...demo, evidenceSpanId: evidence } }
           : {}),
+        ...(demo && next === "avaExerciseInspectB" && avaCitedSpanId
+          ? { demo: { ...demo, avaExerciseSpanId: avaCitedSpanId } }
+          : {}),
         ...(demo && next === "mcpConfigReady"
           ? { demo: { ...demo, mcpConfigSeen: true } }
           : {}),
@@ -863,6 +978,14 @@ function GuideSession({
     assistantRankMode,
     assistantModel,
     assistantPeriod,
+    avaPanel,
+    avaScope,
+    avaMode,
+    avaTurns,
+    avaTopic,
+    avaCallType,
+    avaCitedSpanId,
+    comparisonDetail,
     comparisonEvidence,
     comparisonReady,
     ruleSelected,
@@ -887,6 +1010,15 @@ function GuideSession({
     traces: demo
       ? `[data-product-guide="trace-row"][data-guide-trace="${demo.traceId}"]`
       : '[data-product-guide="trace-row"]',
+    avaExerciseOpen: '[data-testid="trace-assistant-open"]',
+    avaExerciseAskB: '[data-product-guide="ava-composer"]',
+    avaExerciseInspectB: demo?.avaExerciseSpanId
+      ? `[data-testid="trace-evidence"][data-guide-span="${demo.avaExerciseSpanId}"]`
+      : '[data-testid="trace-evidence"]',
+    avaExerciseSwitchA:
+      '[data-product-guide="mcp-span"], [data-product-guide="span-details"]',
+    avaExerciseAskA: '[data-product-guide="ava-composer"]',
+    avaExerciseDone: '[data-testid="trace-assistant"]',
     enhanced: '[data-product-guide="mcp-summary"]',
     enhancedCall: '[data-product-guide="mcp-span"]',
     mcpConfig: '[data-product-guide="mcp-config-open"]',
@@ -1003,6 +1135,93 @@ function GuideSession({
   if (step === "traces" && detail && !targetDetail) {
     message = "demoOtherTrace"
     target = detail
+  }
+  const isAvaExerciseStep = avaExerciseSteps.includes(
+    step as (typeof avaExerciseSteps)[number]
+  )
+  if (isAvaExerciseStep && demo) {
+    action = null
+    const expectsTraceA =
+      step === "avaExerciseAskA" || step === "avaExerciseDone"
+    if (!detail) {
+      if (expectsTraceA && demo.comparisonTraceId) {
+        message = "avaExerciseSwitchA"
+        target = visible(
+          `[data-product-guide="trace-row"][data-guide-trace="${demo.comparisonTraceId}"]`
+        )
+        action = "switchToTraceA"
+      } else {
+        message = "traces"
+        target = visible(selectors.traces)
+      }
+    } else if (detail.dataset.guideState !== "ready") {
+      message =
+        detail.dataset.guideState === "error" ? "detailError" : "loading"
+      target = detail
+    } else if (expectsTraceA && !comparisonDetail) {
+      message = "avaExerciseSwitchA"
+      target = detail
+      if (demo.comparisonTraceId) action = "switchToTraceA"
+    } else if (!expectsTraceA && !targetDetail) {
+      message = "demoOtherTrace"
+      target = detail
+    } else if (step === "avaExerciseOpen") {
+      target = visible('[data-testid="trace-assistant-open"]') ?? detail
+      message = "avaExerciseOpen"
+    } else if (step === "avaExerciseAskB") {
+      if (!avaPanel) {
+        target = visible('[data-testid="trace-assistant-open"]') ?? detail
+        message = "avaExerciseOpen"
+      } else if (avaMode !== "local") {
+        target = visible('[data-testid="trace-assistant-model"]') ?? avaPanel
+        message = "avaExerciseLocalOnly"
+      } else {
+        target = visible('[data-product-guide="ava-composer"]') ?? avaPanel
+        message = "avaExerciseAskB"
+      }
+    } else if (step === "avaExerciseInspectB") {
+      if (!avaPanel) {
+        target = visible('[data-testid="trace-assistant-open"]') ?? detail
+        message = "avaExerciseOpen"
+      } else {
+        target =
+          (demo.avaExerciseSpanId
+            ? visible(
+                `[data-testid="trace-evidence"][data-guide-span="${demo.avaExerciseSpanId}"]`
+              )
+            : null) ??
+          visible('[data-testid="trace-evidence"]') ??
+          avaPanel
+        message = "avaExerciseInspectB"
+      }
+    } else if (step === "avaExerciseSwitchA") {
+      target =
+        visible('[data-product-guide="mcp-span"]') ??
+        visible('[data-product-guide="span-details"]') ??
+        detail
+      message = "avaExerciseSwitchA"
+      if (demo.comparisonTraceId) action = "switchToTraceA"
+    } else if (step === "avaExerciseAskA") {
+      if (!avaPanel) {
+        target = visible('[data-testid="trace-assistant-open"]') ?? detail
+        message = "avaExerciseOpenA"
+      } else if (avaMode !== "local") {
+        target = visible('[data-testid="trace-assistant-model"]') ?? avaPanel
+        message = "avaExerciseLocalOnly"
+      } else {
+        target = visible('[data-product-guide="ava-composer"]') ?? avaPanel
+        message = "avaExerciseAskA"
+      }
+    } else if (step === "avaExerciseDone") {
+      target =
+        lastVisible(
+          '[data-testid="trace-assistant"] [role="log"] > :last-child'
+        ) ??
+        avaPanel ??
+        detail
+      message = "avaExerciseDone"
+      action = userProjectAgent ? "openYourProject" : "connectYourProject"
+    }
   }
   if ((step === "enhanced" || step === "enhancedCall") && demoInRawMode) {
     message = "enhancedMode"
@@ -1384,6 +1603,16 @@ function GuideSession({
   if (step === "evidence" && demoEvidence && target)
     action = demo?.comparisonTraceId ? "viewComparison" : "finish"
 
+  const skipAvaExercise = () => {
+    if (!demo) return
+    if (detail?.dataset.guideTrace === demo.traceId) {
+      if (avaPanel) visible('[data-testid="trace-assistant-close"]')?.click()
+      move("enhanced")
+    } else {
+      openDemoTraceDetail(demo, demo.traceId, "enhanced")
+    }
+  }
+
   const onAction = () => {
     if (action === "openAccess") {
       move("chooseAgent")
@@ -1448,6 +1677,22 @@ function GuideSession({
     if (action === "openReleaseReview" && demo) openDemoSubagent(demo)
     if (action === "openTraceAssistant" && demo) openDemoAssistant(demo)
     if (action === "openUnknownUsage" && demo) openDemoUnknownUsage(demo)
+    if (action === "switchToTraceA" && demo?.comparisonTraceId)
+      openDemoTraceDetail(demo, demo.comparisonTraceId, "avaExerciseAskA")
+    if (action === "openYourProject" && currentSpace && userProjectAgent) {
+      update({ ...progress, step, status: "completed" })
+      const params = new URLSearchParams({
+        spaceId: currentSpace.id,
+        agent: userProjectAgent.agent_product,
+        range: "24h",
+      })
+      if (userProjectAgent.uuid) params.set("agent_uuid", userProjectAgent.uuid)
+      navigate(`/trace?${params}`)
+    }
+    if (action === "connectYourProject" && currentSpace) {
+      update({ ...progress, step, status: "completed" })
+      navigate(`/access?spaceId=${encodeURIComponent(currentSpace.id)}`)
+    }
     if (action === "viewTraces") {
       move("traces")
       navigate(guideRoute("/trace", location.search))
@@ -1607,6 +1852,7 @@ function GuideSession({
             growthAction: t("traceAssistant.costQA.askByGrowth"),
             savingsAction: t("traceAssistant.costQA.askSavings"),
             currentAction: t("traceAssistant.costQA.askTotal"),
+            question: t("productGuide.avaExerciseQuestion"),
           })}
           title={t("productGuide.title")}
           phase={
@@ -1615,37 +1861,39 @@ function GuideSession({
                   `productGuide.phases.${
                     step === "qualityBoard"
                       ? "quality"
-                      : assistantSteps.includes(
-                            step as (typeof assistantSteps)[number]
-                          )
-                        ? "assistant"
-                        : subagentSteps.includes(
-                              step as (typeof subagentSteps)[number]
+                      : isAvaExerciseStep
+                        ? "avaExercise"
+                        : assistantSteps.includes(
+                              step as (typeof assistantSteps)[number]
                             )
-                          ? "subagent"
-                          : step === "skillShortfall"
-                            ? "skill"
-                            : step === "unknownUsage"
-                              ? "unknownUsage"
-                              : step.startsWith("compare")
-                                ? "compare"
-                                : [
-                                      "enhanced",
-                                      "enhancedCall",
-                                      "mcpConfig",
-                                      "mcpImport",
-                                      "mcpConfigReady",
-                                    ].includes(step)
-                                  ? "mcp"
+                          ? "assistant"
+                          : subagentSteps.includes(
+                                step as (typeof subagentSteps)[number]
+                              )
+                            ? "subagent"
+                            : step === "skillShortfall"
+                              ? "skill"
+                              : step === "unknownUsage"
+                                ? "unknownUsage"
+                                : step.startsWith("compare")
+                                  ? "compare"
                                   : [
-                                        "check",
-                                        "chooseDiagnoser",
-                                        "run",
-                                        "result",
-                                        "evidence",
+                                        "enhanced",
+                                        "enhancedCall",
+                                        "mcpConfig",
+                                        "mcpImport",
+                                        "mcpConfigReady",
                                       ].includes(step)
-                                    ? "diagnosis"
-                                    : "dashboard"
+                                    ? "mcp"
+                                    : [
+                                          "check",
+                                          "chooseDiagnoser",
+                                          "run",
+                                          "result",
+                                          "evidence",
+                                        ].includes(step)
+                                      ? "diagnosis"
+                                      : "dashboard"
                   }`
                 )
               : undefined
@@ -1659,34 +1907,45 @@ function GuideSession({
           actionLabel={action ? t(`productGuide.actions.${action}`) : null}
           onAction={onAction}
           secondaryActionLabel={
-            (action === "importConfig" ||
-              (step === "mcpConfig" && !mcpImport)) &&
-            visible(selectors.check)
-              ? t("productGuide.actions.continueToDiagnosis")
-              : (step === "compareEvidence" && action === "viewQualityBoard") ||
-                  (step === "qualityBoard" &&
-                    message === "qualityBoard" &&
-                    action !== null &&
-                    action !== "finish") ||
-                  (step === "assistantDone" &&
-                    message === "assistantDone" &&
-                    action === "openUnknownUsage") ||
-                  (step === "subagentPreviews" &&
-                    (message === "subagentPreviews" ||
-                      message === "subagentExpandCallList") &&
-                    action === "openTraceAssistant")
-                ? t("productGuide.actions.finish")
-                : step === "skillShortfall" &&
-                    message === "skillShortfall" &&
-                    demo?.subagentTraceId
-                  ? t("productGuide.actions.openReleaseReview")
-                  : step === "unknownUsage" &&
-                      message === "unknownUsage" &&
-                      demo?.costScene
-                    ? t("productGuide.actions.openTraceAssistant")
-                    : undefined
+            isAvaExerciseStep
+              ? t(
+                  step === "avaExerciseDone"
+                    ? "productGuide.actions.continueOriginalGuide"
+                    : "productGuide.actions.skipExercise"
+                )
+              : (action === "importConfig" ||
+                    (step === "mcpConfig" && !mcpImport)) &&
+                  visible(selectors.check)
+                ? t("productGuide.actions.continueToDiagnosis")
+                : (step === "compareEvidence" &&
+                      action === "viewQualityBoard") ||
+                    (step === "qualityBoard" &&
+                      message === "qualityBoard" &&
+                      action !== null &&
+                      action !== "finish") ||
+                    (step === "assistantDone" &&
+                      message === "assistantDone" &&
+                      action === "openUnknownUsage") ||
+                    (step === "subagentPreviews" &&
+                      (message === "subagentPreviews" ||
+                        message === "subagentExpandCallList") &&
+                      action === "openTraceAssistant")
+                  ? t("productGuide.actions.finish")
+                  : step === "skillShortfall" &&
+                      message === "skillShortfall" &&
+                      demo?.subagentTraceId
+                    ? t("productGuide.actions.openReleaseReview")
+                    : step === "unknownUsage" &&
+                        message === "unknownUsage" &&
+                        demo?.costScene
+                      ? t("productGuide.actions.openTraceAssistant")
+                      : undefined
           }
           onSecondaryAction={() => {
+            if (isAvaExerciseStep) {
+              skipAvaExercise()
+              return
+            }
             if (
               (action === "importConfig" ||
                 (step === "mcpConfig" && !mcpImport)) &&

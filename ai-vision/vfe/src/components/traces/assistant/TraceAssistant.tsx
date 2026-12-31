@@ -50,6 +50,7 @@ import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
 import {
   analyze,
   localTopic,
+  requestedCallType,
   type Analysis,
   assistantTopics,
   type Topic,
@@ -969,9 +970,30 @@ function Conversation({
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
+  const lastAnswer = answers.at(-1)
+  const lastCallType = lastAnswer
+    ? (requestedCallType(lastAnswer.question) ?? "")
+    : ""
+  const lastRefs = lastAnswer
+    ? lastAnswer.refs
+        .map((ref) => rows[ref - 1]?.id ?? "")
+        .filter(Boolean)
+        .join(",")
+    : ""
+  const lastErrorCount =
+    lastAnswer?.selection?.filters.outcome === "error"
+      ? String(lastAnswer.selection.total)
+      : ""
   return (
     <section
       data-testid="trace-assistant"
+      data-guide-scope={scope}
+      data-guide-mode={connection ? "model" : "local"}
+      data-guide-turns={String(answers.length)}
+      data-guide-topic={lastAnswer?.topic ?? ""}
+      data-guide-call-type={lastCallType}
+      data-guide-refs={lastRefs}
+      data-guide-error-count={lastErrorCount}
       aria-label={t("traceAssistant.title")}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-col bg-background",
@@ -1037,6 +1059,7 @@ function Conversation({
             type="button"
             size="icon-sm"
             variant="ghost"
+            data-testid="trace-assistant-close"
             onClick={onClose}
             title={t("common.close")}
             aria-label={t("common.close")}
@@ -1429,7 +1452,10 @@ function Conversation({
               {t("traceAssistant.setup")}
             </Link>
           )}
-          <div className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <div
+            data-product-guide="ava-composer"
+            className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10"
+          >
             <textarea
               ref={input}
               disabled={!rows.length}

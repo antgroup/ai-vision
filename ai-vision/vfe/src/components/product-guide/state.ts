@@ -31,10 +31,20 @@ export const subagentSteps = [
   "subagentPreviews",
 ] as const
 
+export const avaExerciseSteps = [
+  "avaExerciseOpen",
+  "avaExerciseAskB",
+  "avaExerciseInspectB",
+  "avaExerciseSwitchA",
+  "avaExerciseAskA",
+  "avaExerciseDone",
+] as const
+
 export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  ...avaExerciseSteps,
   "enhanced",
   "enhancedCall",
   "mcpConfig",
@@ -66,6 +76,7 @@ export interface GuideProgress {
     comparisonTraceId?: string
     mcpConfigSeen?: boolean
     evidenceSpanId?: string
+    avaExerciseSpanId?: string
     subagentTraceId?: string
     subagentSpanId?: string
     skillTraceId?: string
@@ -104,6 +115,8 @@ export function readGuideProgress(key: string): GuideProgress | null {
             value.demo.comparisonTraceId === value.demo.traceId)) ||
         (value.demo.evidenceSpanId !== undefined &&
           !/^[0-9a-f]{16}$/.test(value.demo.evidenceSpanId)) ||
+        (value.demo.avaExerciseSpanId !== undefined &&
+          !/^[0-9a-f]{16}$/.test(value.demo.avaExerciseSpanId)) ||
         (value.demo.subagentTraceId !== undefined &&
           !/^[0-9a-f]{32}$/.test(value.demo.subagentTraceId)) ||
         (value.demo.subagentSpanId !== undefined &&

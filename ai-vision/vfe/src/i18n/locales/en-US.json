@@ -583,6 +583,7 @@
     "selectEventType": "Select event type",
     "viewHelp": "View help",
     "granularity": "Interval:",
+    "avaExerciseQuestion": "Which tools failed?",
     "steps": {
       "PT5M": "5 minutes",
       "PT10M": "10 minutes",
@@ -4952,6 +4953,7 @@
     "result": "Status",
     "parent": "Parent",
     "timing": "Server steps use a separate clock. Their position within the request is approximate. They can continue after the browser stops waiting.",
+    "avaExerciseQuestion": "Which tools failed?",
     "steps": {
       "turn": "Assistant turn",
       "analyze": "AVA analysis",
@@ -7180,6 +7182,7 @@
       "totalElapsed": "Total elapsed: {{duration}}",
       "completedStages": "{{count}} of {{total}} stages complete",
       "stepsLabel": "Installation actions",
+      "avaExerciseQuestion": "Which tools failed?",
       "steps": {
         "copy": "Copy the install command",
         "run": "Run it on the AI Vision deployment host and follow progress here",
@@ -7904,6 +7907,7 @@
     "saveChoiceError": "Couldn't save your walkthrough choice. Try again.",
     "pause": "Pause walkthrough",
     "restart": "Start over",
+    "avaExerciseQuestion": "Which tools failed?",
     "steps": {
       "demoOtherTrace": "Close this trace and open the example trace.",
       "enhancedMode": "Select “{{enhancedAction}}” to see the MCP server and its calls.",
@@ -7979,7 +7983,15 @@
       "demoSelectUnknownSpan": "Select the Legacy gateway completion span to verify that omitted usage stays unknown.",
       "mcpSearch": "Search MCP registries, for example fetch. Official registry entries can generate configuration; directory results link to the original project’s setup instructions.",
       "mcpRegistrySelect": "Choose a service from the official registry results and click Configure.",
-      "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
+      "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call.",
+      "avaExerciseOpen": "Before revealing the timeout, try investigating this trace locally in AVA without configuring a model. Open Trace Assistant to start, or skip to the original guide.",
+      "avaExerciseAskB": "Ask “{{question}}” in AVA using Local analysis. No model key or inference request is needed.",
+      "avaExerciseInspectB": "AVA cited only the first failed retrieve_policy call (excluding the successful retry). Select the cited call to open the original span.",
+      "avaExerciseSwitchA": "The original span shows 504 Gateway Timeout. Next, switch to trace A and ask “{{question}}” independently.",
+      "avaExerciseOpenA": "Open Trace Assistant (AVA) on trace A to check it independently.",
+      "avaExerciseAskA": "Ask “{{question}}” on trace A. AVA analyzes trace A independently with no results carried over from trace B.",
+      "avaExerciseLocalOnly": "Switch back to Local analysis so AVA answers directly from this trace without making model inference requests.",
+      "avaExerciseDone": "You investigated both traces independently in local AVA without configuring a model. Apply this method to your own project, or continue the demo walkthrough."
     },
     "actions": {
       "retryDashboard": "Refresh dashboard",
@@ -8003,7 +8015,12 @@
       "viewQualityBoard": "Open Quality Board",
       "openReleaseReview": "Inspect Orion review",
       "openTraceAssistant": "Open Trace Assistant",
-      "openUnknownUsage": "Inspect unreported usage"
+      "openUnknownUsage": "Inspect unreported usage",
+      "skipExercise": "Skip exercise",
+      "switchToTraceA": "Switch to trace A",
+      "openYourProject": "Open your project",
+      "connectYourProject": "Connect your project",
+      "continueOriginalGuide": "Continue original guide"
     },
     "continue": "Continue walkthrough",
     "browse": "Explore existing data",
@@ -8016,7 +8033,8 @@
       "assistant": "Local Trace Assistant",
       "subagent": "Orion release readiness",
       "skill": "Skill capacity check",
-      "unknownUsage": "Unreported usage"
+      "unknownUsage": "Unreported usage",
+      "avaExercise": "Local AVA exercise"
     }
   },
   "telemetryImport": {
