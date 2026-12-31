@@ -95,6 +95,7 @@ class RescueLoop:
             values = {
                 "status": (TaskStatus.FAILED.value if limit_reached else TaskStatus.PENDING.value),
                 "stats": None,
+                "live_progress": None,
                 "gmt_modified": now,
                 "msg": (m.msg or "")
                 + f"\n[{now.isoformat()}] "

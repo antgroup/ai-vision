@@ -127,6 +127,53 @@ export interface JobDTO {
   modifier: string | null
 }
 
+export type TaskProgressStage =
+  | "preparing"
+  | "trace_query"
+  | "selection"
+  | "pre_evaluation"
+  | "trace_loading"
+  | "evaluation"
+  | "saving"
+
+export interface TaskEvaluatorProgress {
+  uuid: string
+  name: string
+  mode: DiagnoserEngine
+  completed: number
+  skipped: number
+  work_ms: number
+  current_call_ms: number | null
+}
+
+/** Operational progress of the running attempt; it never carries results. */
+export interface TaskProgress {
+  attempt: number
+  sequence: number
+  updated_at: string
+  age_ms: number
+  stale_after_ms: number
+  stage: TaskProgressStage
+  stage_ms: number
+  elapsed_ms: number
+  samples: { completed: number; total: number | null }
+  checks: { completed: number; skipped: number; total: number | null }
+  throughput: {
+    window_ms: number
+    samples_per_minute: number
+    checks_per_minute: number
+  }
+  stages: { stage: TaskProgressStage; wall_ms: number }[]
+  cumulative_check_ms: number
+  evaluators: TaskEvaluatorProgress[]
+  evaluator_count: number
+  slowest: {
+    stage: TaskProgressStage
+    evaluator_uuid: string | null
+    spent_ms: number
+  } | null
+}
+
 export interface TaskDTO {
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
@@ -142,6 +189,7 @@ export interface TaskDTO {
   attempt: number
   msg: string
   stats: TaskStats | null
+  progress?: TaskProgress | null
   definition_source?: DiagnosisDefinitionSource
   diagnoser_definitions?: Record<string, DiagnosisDefinition>
   gmt_create: string

@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        live_progress=m.live_progress,
     )
 
 
@@ -262,10 +263,32 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                live_progress=None,
                 gmt_modified=now,
             )
         )
         self.s.commit()
+        return r.rowcount > 0
+
+    def save_live_progress(self, uuid: str, worker: str, attempt: int, progress: dict) -> bool:
+        """Fence: uuid + worker + attempt + RUNNING. Requires an unused session.
+
+        Autocommit keeps the Task row lock inside this one statement, so a publisher that
+        stalls between statements cannot block the terminal CAS or the request ledger.
+        """
+        self.s.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
+        r = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+            )
+            # Keep the modification time: it orders the execution history.
+            .values(live_progress=progress, gmt_modified=TaskModel.gmt_modified)
+            .execution_options(synchronize_session=False)
+        )
         return r.rowcount > 0
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
@@ -293,6 +316,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 started_at=None,
+                live_progress=None,
                 gmt_modified=datetime.now(),
             )
         )
@@ -314,6 +338,7 @@ class TaskTable:
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
+            "live_progress": None,
         }
         if stats is not None:
             values["stats"] = stats
@@ -346,6 +371,7 @@ class TaskTable:
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
+            "live_progress": None,
         }
         if stats is not None:
             values["stats"] = stats
@@ -417,6 +443,7 @@ class TaskTable:
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
                 stats=None,
+                live_progress=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
             )
@@ -432,6 +459,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 stats=None,
+                live_progress=None,
                 msg=_append_expr("rescue: worker restarted"),
                 gmt_modified=now,
             )

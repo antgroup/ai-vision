@@ -298,7 +298,7 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
+7. 全程在内存累计嵌套 stats，不周期写入 OB；实时进度由独立线程写入单独的列，见下文。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
 8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
@@ -307,6 +307,22 @@ Worker 收到 `POST /internal/execute` 后：
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
 ```
+
+### 实时进度
+
+Runner 只更新内存中的计数和单调计时。独立的守护线程立即写入一次快照，此后每 2 秒最多写入一次
+`agentlens_task.live_progress`；读取 Trace 或调用模型被阻塞时也继续写入，因此读取方可以区分“正在
+等待”和“Worker 已停止”。字段说明见 [Live progress](api.md#live-progress)。
+
+- 写入条件与终态 CAS 相同：uuid、worker、attempt 和 RUNNING。条件不满足时该线程停止，Runner 不受
+  影响。写入保留 `gmt_modified`，不改变执行历史的排序。
+- 写入使用独立会话中的单条自动提交语句，不会在语句之间持有 Task 行锁。同一进程同时最多有一次进度
+  写入占用数据库连接，避免数据库无响应时耗尽评估使用的连接池。
+- 写入失败时按退避间隔重试，最长 30 秒，仅在首次失败时记录 `runner.progress_unavailable`。失败或
+  阻塞都不会使评估失败或变慢。
+- 开始新 attempt、进入终态、回退和救援时清空该列。读取时还会核对 attempt，旧 attempt 的快照不会
+  返回。
+- 进度不参与 TaskStats、评分或恢复，也不是断点。
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。

@@ -75,6 +75,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.live_progress import LiveProgress
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -465,6 +466,8 @@ class Runner:
         self._request_ledger = (
             TaskJudgeRequestLedger(session_factory) if session_factory is not None else None
         )
+        self._session_factory = session_factory
+        self._progress = LiveProgress()
         self._log = get_logger("runner")
         self._executor_cache: dict[str, Executor] = {}
         self._active_acc: _RunAcc | None = None
@@ -519,6 +522,11 @@ class Runner:
             if task is None:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
+            self._progress = LiveProgress()
+            if self._session_factory is not None:
+                self._progress.publish(
+                    self._session_factory, task.uuid, self.self_uuid, task.attempt
+                )
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -589,6 +597,7 @@ class Runner:
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
+            self._progress.close()
             self._active_acc = None
             self._execution_snapshot = None
             self._native_sources = {}
@@ -957,6 +966,7 @@ class Runner:
         )
 
         prepared = self._prepare_executors(diagnosers, task=task)
+        self._progress.set_evaluators(item["diagnoser"] for item in prepared)
         selector_config = dataset.spec.get("selector")
         selector = None
         if selector_config is not None:
@@ -976,6 +986,7 @@ class Runner:
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
+        self._progress.enter("trace_query")
         explicit_rows = None
         stamps = {}
         if explicit is not None:
@@ -1037,6 +1048,7 @@ class Runner:
         selector_metadata = {}
         scanned_trace_ids = len(keys)
         if selector is not None:
+            self._progress.enter("selection")
             selector_visible = tuple(
                 dict.fromkeys(
                     ("trace_id", "start_time_unix_nano", "name", *sorted(selector_fields))
@@ -1068,6 +1080,7 @@ class Runner:
             selector_metadata = selection.target_metadata
             acc.set_selector(selection.stats)
         acc.record_source("total", len(keys))
+        self._progress.set_total_samples(len(keys))
         self._log.info(
             "runner.phase1_done",
             task_uuid=task.uuid,
@@ -1099,6 +1112,7 @@ class Runner:
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
+            self._progress.enter("pre_evaluation")
             pre_evaluate_started = time.perf_counter()
             plans = self._pre_evaluate_batch(task, prepared, batch, pre_evaluate_rows)
             pre_evaluate_elapsed_ms = round((time.perf_counter() - pre_evaluate_started) * 1000)
@@ -1107,6 +1121,7 @@ class Runner:
                 str(key) for key in batch if plans[str(key)]["evaluate_diagnoser_uuids"]
             ]
             stats_only_batch = not evaluate_target_ids
+            self._progress.enter("trace_loading")
             hydrate_started = time.perf_counter()
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
@@ -1247,6 +1262,7 @@ class Runner:
         for value in eval_items:
             target = _coerce_evaluation_target(value)
             trace = target.trace
+            self._progress.enter("evaluation")
             source_missing = target.source_missing
             source_missing_reason = ExecutorFailure(
                 "source_unavailable",
@@ -1259,6 +1275,12 @@ class Runner:
                 else [item for item in prepared if item["diagnoser"].uuid in evaluate_ids]
             )
             pre_evaluate_results = dict(target.pre_evaluate_results)
+            for item in prepared:
+                diagnoser_uuid = item["diagnoser"].uuid
+                if evaluate_ids is not None and diagnoser_uuid not in evaluate_ids:
+                    self._progress.check_resolved(
+                        diagnoser_uuid, skipped=diagnoser_uuid in target.skipped_diagnosers
+                    )
             full_trace_skips: dict[str, ApplicabilitySkipped] = {}
             if active and not source_missing:
                 trace = project_trace(trace)
@@ -1288,6 +1310,7 @@ class Runner:
                         "自定义规则连续失败，熔断器已打开",
                     )
                     pending.append((item, _completed_result_future(_failed_result(d, cb_reason))))
+                    self._progress.check_resolved(d.uuid)
                     self._log.info(
                         "runner.circuit_breaker_skip", task_uuid=task.uuid, diagnoser=d.name
                     )
@@ -1299,9 +1322,19 @@ class Runner:
                             _completed_result_future(_failed_result(d, source_missing_reason)),
                         )
                     )
+                    self._progress.check_resolved(d.uuid)
                     continue
                 pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                    (
+                        item,
+                        _DIAGNOSIS_POOL.submit(
+                            self._progress.run_check,
+                            d.uuid,
+                            execute_with_applicability,
+                            executor,
+                            trace,
+                        ),
+                    )
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
@@ -1323,6 +1356,7 @@ class Runner:
                     result = _failed_result(d, exc)
                 results_by_diagnoser[d.uuid] = result
 
+            self._progress.enter("saving")
             for item in prepared:
                 d = item["diagnoser"]
                 skip = full_trace_skips.get(d.uuid)
@@ -1461,4 +1495,5 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
+            self._progress.sample_done()
         return saved_records

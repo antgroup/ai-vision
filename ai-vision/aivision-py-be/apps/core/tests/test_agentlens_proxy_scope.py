@@ -785,7 +785,7 @@ class ModelConnectionTimeoutTests(SimpleTestCase):
                 self.assertNotIn("fixture-secret", str(result.data))
 
 
-class AgentLensAuthorizationTests(TestCase):
+class AgentLensSpaceTestCase(TestCase):
     def setUp(self):
         self.developer = self._user("developer@example.com")
         self.member = self._user("member@example.com")
@@ -849,6 +849,8 @@ class AgentLensAuthorizationTests(TestCase):
         self.space.members.filter(user=self.developer).update(role=1)
         self.client.force_authenticate(user=self.developer)
 
+
+class AgentLensAuthorizationTests(AgentLensSpaceTestCase):
     @patch("apps.core.views.agentlens_proxy.http_requests.post")
     def test_member_write_is_rejected_before_agentlens_call(self, downstream_post):
         self.client.force_authenticate(user=self.member)
@@ -1143,6 +1145,69 @@ class AgentLensAuthorizationTests(TestCase):
         )
         self.assertEqual(response.status_code, 404)
         downstream_patch.assert_not_called()
+
+
+class LiveProgressAuthorizationTests(AgentLensSpaceTestCase):
+    """Live progress is part of the task, so it follows the task's Space."""
+
+    progress = {"attempt": 2, "samples": {"completed": 40, "total": 100}}
+
+    def _read_task(self, job_space):
+        def upstream(url, **_kwargs):
+            body = (
+                {"uuid": "job", "space_uuid": str(job_space.uuid)}
+                if "/job/" in url
+                else {
+                    "uuid": "task",
+                    "job_uuid": "job",
+                    "status": "running",
+                    "attempt": 2,
+                    "progress": self.progress,
+                }
+            )
+            return SimpleNamespace(ok=True, status_code=200, json=lambda: body)
+
+        with patch(
+            "apps.core.views.agentlens_proxy.http_requests.get", side_effect=upstream
+        ) as get:
+            response = self.client.get(
+                f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/task"
+            )
+        return response, get
+
+    def test_space_member_reads_live_progress(self):
+        self.client.force_authenticate(user=self.member)
+        response, _ = self._read_task(self.space)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["progress"], self.progress)
+
+    def test_live_progress_is_denied_outside_the_space(self):
+        self.client.force_authenticate(user=self._user("outsider@example.com"))
+        response, get = self._read_task(self.space)
+        # A non-member learns neither the progress nor that the Space exists.
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("progress", response.content.decode())
+        get.assert_not_called()
+
+    def test_live_progress_of_another_space_is_not_returned(self):
+        self.client.force_authenticate(user=self.member)
+        response, _ = self._read_task(self.other_space)
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("progress", response.content.decode())
+
+    @patch(
+        "apps.core.views.agentlens_proxy.http_requests.get",
+        side_effect=requests.ConnectionError("unreachable"),
+    )
+    def test_unreachable_agentlens_is_distinguishable_from_a_rejected_read(self, _get):
+        # The task dialog keeps polling on exactly this response.
+        self.client.force_authenticate(user=self.member)
+        response = self.client.get(
+            f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/task"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], 5001)
+        self.assertIsNone(response.json()["data"])
 
 
 class TraceProjectionScopeTests(SimpleTestCase):

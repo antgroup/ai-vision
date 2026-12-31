@@ -24,3 +24,5 @@ class Task:
     stats: TaskStats | None = None
     execution_snapshot: dict | None = None
     judge_request_ledger: dict | None = None
+    # Latest snapshot written by a running attempt; never an input to results.
+    live_progress: dict | None = None
