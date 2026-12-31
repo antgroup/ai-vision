@@ -49,6 +49,7 @@ class JudgeUnavailable(RuntimeError):
     ) -> None:
         super().__init__(message)
         self.code = code
+        self.observations: list[dict[str, Any]] = []
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -474,7 +475,7 @@ class LLMJudge:
             payload["chat_template_kwargs"] = {
                 "enable_thinking": self.enable_thinking,
             }
-        observations = []
+        observations: list[dict[str, Any]] = []
         try:
             with connection_call(self._connection_uuid) as connection:
                 return self._request(
@@ -495,7 +496,7 @@ class LLMJudge:
         payload: dict[str, Any],
         connection: ConnectionGate | None,
         attempts: AttemptHooks | None,
-        observations: list[dict],
+        observations: list[dict[str, Any]],
         *,
         attribution: bool,
         logprobs: bool | None,
