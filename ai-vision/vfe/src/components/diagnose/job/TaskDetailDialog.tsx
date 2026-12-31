@@ -37,7 +37,6 @@ import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
 import type { JobDTO, TaskDTO } from "../types"
-import { ApiBusinessError } from "@/lib/api"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
@@ -47,7 +46,9 @@ import { TaskStatsContent } from "./TaskOutcomeContent"
 import { TaskLiveProgress } from "./TaskLiveProgress"
 import {
   isTaskUnfinished,
+  isTransientTaskReadError,
   newestTaskResponse,
+  taskReadRetryDelay,
   TASK_POLL_INTERVAL_MS,
 } from "./liveTaskProgress"
 
@@ -93,13 +94,19 @@ export function TaskDetailDialog({
         task
       )
     },
-    enabled: !!taskUuid && !!user?.user_uuid,
+    enabled: open && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
-    retry: false,
+    // Let the retryer keep failure counts and cached data across transient reads.
+    retry: (_failures, error) => isTransientTaskReadError(error),
+    retryDelay: taskReadRetryDelay,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     refetchInterval: ({ state }) =>
-      (state.error === null || canReconnect(state.error)) &&
-      (!state.data || isTaskUnfinished(state.data.status))
+      state.fetchStatus === "idle" &&
+      state.error === null &&
+      state.data &&
+      isTaskUnfinished(state.data.status)
         ? TASK_POLL_INTERVAL_MS
         : false,
   })
@@ -127,10 +134,7 @@ export function TaskDetailDialog({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const task =
-    taskQuery.error && !canReconnect(taskQuery.error)
-      ? undefined
-      : taskQuery.data
+  const task = taskQuery.isError ? undefined : taskQuery.data
   const scope =
     currentSpace?.id === spaceId &&
     job &&
@@ -390,14 +394,6 @@ export function TaskDetailDialog({
         </AlertDialogContent>
       </AlertDialog>
     </Dialog>
-  )
-}
-
-function canReconnect(error: Error) {
-  return (
-    error instanceof TypeError ||
-    ("statusCode" in error && Number(error.statusCode) >= 500) ||
-    (error instanceof ApiBusinessError && Number(error.code) === 5001)
   )
 }
 

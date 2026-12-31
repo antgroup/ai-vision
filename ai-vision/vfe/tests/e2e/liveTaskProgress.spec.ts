@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import type { TaskDTO } from "../../src/components/diagnose/types"
 import { fixtureTime, liveTask } from "../liveTaskProgress.fixtures"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
@@ -22,13 +22,15 @@ async function openExecution(
   page: Page,
   initial: TaskDTO,
   language = "en-US",
-  response: () => TaskDTO | null = () => initial
+  response: (route: Route) => Promise<void> = (route) =>
+    taskResponse(route, initial)
 ) {
   await prepare(page, language)
   await mcpPage(page, {
     navigate: false,
     spacePermissions: ["diagnosis.read", "diagnosis.job.manage"],
   })
+  await page.clock.install({ time: new Date(fixtureTime) })
   await page.clock.setFixedTime(new Date(fixtureTime))
   await page.route("**/spaces/space-a/agents", (route) =>
     route.fulfill({
@@ -58,13 +60,7 @@ async function openExecution(
     if (path.startsWith("jobs/")) return ok(job)
     if (path === `tasks/${initial.uuid}`) {
       reads += 1
-      const next = response()
-      return next
-        ? ok(next)
-        : route.fulfill({
-            status: 503,
-            json: { code: 5001, message: "Unavailable" },
-          })
+      return response(route)
     }
     return ok({ items: [], total: 0 })
   })
@@ -91,6 +87,32 @@ async function openExecution(
   })
   await expect(dialog.getByText(job.uuid, { exact: true })).toBeVisible()
   return { dialog, reads: () => reads }
+}
+
+function taskResponse(route: Route, task: TaskDTO | null) {
+  return task
+    ? route.fulfill({ json: { code: 0, data: task } })
+    : route.fulfill({
+        status: 503,
+        json: { code: 5001, message: "Unavailable" },
+      })
+}
+
+function finishedTask(
+  task: TaskDTO,
+  status: TaskDTO["status"] = "succeeded"
+): TaskDTO {
+  return {
+    ...task,
+    status,
+    finished_at: fixtureTime,
+    stats: {
+      source: { total: 77 },
+      diagnosers: {
+        "judge-1": { grounding: { total: 77, good: 77, bad: 0, failed: 0 } },
+      },
+    },
+  }
 }
 
 for (const kind of ["retrieval", "judge"] as const) {
@@ -156,7 +178,7 @@ test("retains its latest attempt after disconnect, flags stale progress, and use
     page,
     current,
     "en-US",
-    () => payload
+    (route) => taskResponse(route, payload)
   )
   await expect(
     dialog.getByRole("status").getByText("Stale update")
@@ -176,25 +198,172 @@ test("retains its latest attempt after disconnect, flags stale progress, and use
   )
   await expect(dialog.getByText("Attempt #2")).toBeVisible()
   await expect(dialog.getByText("122 / 300")).toBeVisible()
-  payload = {
-    ...current,
-    status: "succeeded",
-    finished_at: fixtureTime,
-    stats: {
-      source: { total: 77 },
-      diagnosers: {
-        "judge-1": { grounding: { total: 77, good: 77, bad: 0, failed: 0 } },
-      },
-    },
-  }
+  payload = finishedTask(current)
   await expect(dialog.getByText("Selected 77 Traces")).toBeVisible()
   await expect(
     dialog.getByRole("region", { name: "Live evaluation progress" })
   ).toHaveCount(0)
   const completedReads = reads()
-  await page.clock.install({ time: new Date(fixtureTime) })
   await page.clock.fastForward(5_100)
   expect(reads()).toBe(completedReads)
+})
+
+for (const failure of ["rate limit", "refresh unavailable"] as const) {
+  test(`recovers in the open dialog after ${failure}`, async ({ page }) => {
+    const current = liveTask("judge")
+    const rateLimited = failure === "rate limit"
+    const responseTimes: number[] = []
+    let refreshReads = 0
+    const { dialog, reads } = await openExecution(
+      page,
+      current,
+      "en-US",
+      (route) => {
+        responseTimes.push(performance.now())
+        if (responseTimes.length === 1) return taskResponse(route, current)
+        if (responseTimes.length === 2) {
+          return route.fulfill({
+            status: rateLimited ? 429 : 401,
+            headers: rateLimited ? { "Retry-After": "1" } : {},
+            json: { code: rateLimited ? 429 : 401, message: failure },
+          })
+        }
+        return taskResponse(route, finishedTask(current))
+      }
+    )
+    await page.route("**/api/v1/auth/refresh", (route) => {
+      refreshReads += 1
+      return route.fulfill({
+        status: 503,
+        json: { code: 5001, message: "Unavailable" },
+      })
+    })
+    const interrupted = await page.waitForResponse((response) =>
+      rateLimited
+        ? response.status() === 429 &&
+          response.url().endsWith(`/tasks/${current.uuid}`)
+        : response.status() === 503 && response.url().endsWith("/auth/refresh")
+    )
+    await interrupted.finished()
+    // Let the failed fetch update the query observer before checking the rendered snapshot.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        })
+    )
+    expect(reads()).toBe(2)
+    await expect(dialog.getByText("Attempt #2")).toBeVisible({ timeout: 650 })
+    await expect(dialog.getByText("122 / 300")).toBeVisible()
+    await expect(dialog.getByText("Selected 77 Traces")).toBeVisible({
+      timeout: 5_000,
+    })
+    await expect(
+      dialog.getByRole("progressbar", { name: "Checks" })
+    ).toHaveCount(0)
+    expect(reads()).toBe(3)
+    expect(refreshReads).toBe(rateLimited ? 0 : 1)
+    const retryWait = responseTimes[2] - responseTimes[1]
+    expect(retryWait).toBeGreaterThanOrEqual(rateLimited ? 1_000 : 2_500)
+    if (rateLimited) expect(retryWait).toBeLessThan(2_500)
+    await page.clock.fastForward(5_100)
+    expect(reads()).toBe(3)
+  })
+}
+
+for (const status of [401, 403, 404]) {
+  test(`stops polling after HTTP ${status}`, async ({ page }) => {
+    const current = liveTask("judge")
+    let successful = false
+    const { dialog, reads } = await openExecution(
+      page,
+      current,
+      "en-US",
+      (route) => {
+        if (successful)
+          return route.fulfill({
+            status,
+            json: { code: 5001, message: "Task unavailable" },
+          })
+        successful = true
+        return taskResponse(route, current)
+      }
+    )
+    await page.route("**/api/v1/auth/refresh", (route) =>
+      route.fulfill({
+        status: 401,
+        json: { code: 401, message: "Session expired" },
+      })
+    )
+    if (status === 401) {
+      await expect(page).toHaveURL(/\/login\?redirect=/)
+    } else {
+      await expect(
+        dialog.getByText(uiText("en-US", "diagnose.job.task.loadFailed"))
+      ).toBeVisible()
+      await expect(dialog.getByText("Attempt #2")).toHaveCount(0)
+    }
+    await page.clock.fastForward(5_100)
+    expect(reads()).toBe(2)
+  })
+}
+
+for (const status of ["failed", "canceled"] as const) {
+  test(`stops polling when a live execution becomes ${status}`, async ({
+    page,
+  }) => {
+    const current = liveTask("judge")
+    let firstRead = true
+    const { dialog, reads } = await openExecution(
+      page,
+      current,
+      "en-US",
+      (route) => {
+        const next = firstRead ? current : finishedTask(current, status)
+        firstRead = false
+        return taskResponse(route, next)
+      }
+    )
+    await expect(
+      dialog.getByText(uiText("en-US", `diagnose.job.taskStatus.${status}`), {
+        exact: true,
+      })
+    ).toBeVisible()
+    await expect(
+      dialog.getByRole("progressbar", { name: "Checks" })
+    ).toHaveCount(0)
+    await page.clock.fastForward(5_100)
+    expect(reads()).toBe(2)
+  })
+}
+
+test("closing the dialog stops retrying a transient failure", async ({
+  page,
+}) => {
+  const current = liveTask("judge")
+  let firstRead = true
+  const { dialog, reads } = await openExecution(
+    page,
+    current,
+    "en-US",
+    (route) => {
+      const next = firstRead ? current : null
+      firstRead = false
+      return taskResponse(route, next)
+    }
+  )
+  await page.waitForResponse(
+    (response) =>
+      response.status() === 503 &&
+      response.url().endsWith(`/tasks/${current.uuid}`)
+  )
+  await dialog
+    .getByRole("button", { name: "Close", exact: true })
+    .last()
+    .click()
+  await expect(dialog).toHaveCount(0)
+  await page.clock.fastForward(5_100)
+  expect(reads()).toBe(2)
 })
 
 for (const language of ["zh-CN", "ja-JP"]) {

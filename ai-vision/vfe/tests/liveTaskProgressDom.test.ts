@@ -8,10 +8,22 @@ import { createElement, type ComponentType } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import * as reactI18next from "react-i18next"
 import ts from "typescript"
-import * as liveProgress from "../src/components/diagnose/job/liveTaskProgress.ts"
+import type * as apiTypes from "../src/lib/api"
+import type * as progressTypes from "../src/components/diagnose/job/liveTaskProgress"
 import type { TaskDTO } from "../src/components/diagnose/types"
 import { fixtureTime, liveTask } from "./liveTaskProgress.fixtures.ts"
+import { nativeUiHarness } from "./nativeUiHarness.ts"
 
+const apiModule = nativeUiHarness().load<typeof apiTypes>("lib/api.ts")
+const {
+  ApiBusinessError,
+  ApiAuthRedirectError,
+  ApiTokenRefreshUnavailableError,
+  api,
+} = apiModule
+const liveProgress = nativeUiHarness({ "@/lib/api": apiModule }).load<
+  typeof progressTypes
+>("components/diagnose/job/liveTaskProgress.ts")
 const require = createRequire(import.meta.url)
 const path = new URL(
   "../src/components/diagnose/job/TaskLiveProgress.tsx",
@@ -70,6 +82,112 @@ test("progress becomes stale at 15 seconds", () => {
     true
   )
 })
+
+test("task reads retry transient errors and stop on access and validation errors", () => {
+  for (const error of [
+    new TypeError("Failed to fetch"),
+    new ApiTokenRefreshUnavailableError(),
+    new ApiBusinessError(5001, "AgentLens request failed", 400),
+    ...[429, 502, 503, 504].map(
+      (status) => new ApiBusinessError(status, "Temporary", status)
+    ),
+  ]) {
+    assert.equal(liveProgress.isTransientTaskReadError(error), true)
+  }
+  for (const error of [
+    new ApiAuthRedirectError(),
+    new ApiBusinessError(3002, "Space denied"),
+    new ApiBusinessError(4220, "Invalid task", 400),
+    new ApiTokenRefreshUnavailableError(new Response(null, { status: 404 })),
+    ...[401, 403, 404].map(
+      (status) => new ApiBusinessError(5001, "Task unavailable", status)
+    ),
+  ]) {
+    assert.equal(liveProgress.isTransientTaskReadError(error), false)
+  }
+})
+
+test("task retry delay respects both Retry-After formats and caps exponential backoff", () => {
+  const now = Date.parse(fixtureTime)
+  const error = new ApiBusinessError(429, "Rate limited", 429)
+  const delay = (failures: number, header: string, observedAt = now) =>
+    liveProgress.taskReadRetryDelay(
+      failures,
+      new ApiBusinessError(
+        429,
+        "Rate limited",
+        429,
+        undefined,
+        header,
+        observedAt
+      ),
+      now
+    )
+  assert.equal(delay(2, "1"), 1_000)
+  assert.equal(delay(2, "10", now - 3_000), 7_000)
+  assert.equal(delay(2, new Date(now + 4_000).toUTCString()), 4_000)
+  assert.equal(delay(2, new Date(now - 4_000).toUTCString()), 1_000)
+  assert.equal(delay(0, "600"), 60_000)
+  assert.equal(delay(0, "0"), 1_000)
+  assert.equal(delay(0, "-2"), 2_500)
+  assert.equal(delay(0, "December 1, 2026"), 2_500)
+  const refreshError = new ApiTokenRefreshUnavailableError(
+    new Response(null, { status: 429, headers: { "Retry-After": "4" } })
+  )
+  assert.equal(liveProgress.isTransientTaskReadError(refreshError), true)
+  assert.equal(
+    liveProgress.taskReadRetryDelay(
+      0,
+      refreshError,
+      refreshError.retryAfterObservedAt
+    ),
+    4_000
+  )
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 30].map((failures) =>
+      liveProgress.taskReadRetryDelay(failures, error, now)
+    ),
+    [2_500, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000]
+  )
+})
+
+for (const isJson of [true, false]) {
+  test(`task HTTP errors preserve Retry-After from ${isJson ? "JSON" : "plain-text"} responses`, async (t) => {
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async () =>
+        new Response(
+          isJson
+            ? JSON.stringify({ code: 429, message: "Rate limited" })
+            : "Rate limited",
+          {
+            status: 429,
+            headers: { "Retry-After": "1" },
+          }
+        )
+    )
+    await assert.rejects(
+      api.get("/spaces/space-a/diagnose/tasks/task-a"),
+      (
+        error: Error & {
+          statusCode?: number
+          retryAfter?: string
+          retryAfterObservedAt?: number
+        }
+      ) => {
+        assert.equal(error.statusCode, 429)
+        assert.equal(error.retryAfter, "1")
+        assert.equal(liveProgress.isTransientTaskReadError(error), true)
+        assert.equal(
+          liveProgress.taskReadRetryDelay(0, error, error.retryAfterObservedAt),
+          1_000
+        )
+        return true
+      }
+    )
+  })
+}
 
 for (const [locale, samples, checks, work, wall, slow] of [
   [

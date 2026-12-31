@@ -67,7 +67,7 @@ async function fetchWithAuth(
         credentials: "include",
       })
     } else if (refreshResult.status === "unavailable") {
-      throw new Error("Token refresh unavailable")
+      throw refreshResult.error
     }
   }
 
