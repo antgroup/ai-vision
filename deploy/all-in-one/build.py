@@ -18,8 +18,8 @@ from slim import POLICY as DEBUG_STRIP_POLICY, slim_rootfs
 DEFAULT_ARCHITECTURE = "amd64"
 BUNDLE_SHA256 = "039f7b4c23c25c12cd248e46a9d885e59c0bfc593d24cfcda4d8dfe99ade986e"
 WHEELS = {
-    "pylibseekdb-1.4.0.post2-cp311-cp311-manylinux_2_28_x86_64.whl":
-        "3f46d826badf0635cc729d6fc8826799ed2e1db07214430853c53d1422a90a21",
+    "pylibseekdb-1.4.1.post3-cp311-cp311-manylinux_2_28_x86_64.whl":
+        "8725a0ebb139a89c184340c84f79f210c9a7c4b32e4daa676129a42ee8b09335",
     "pymysql-1.1.2-py3-none-any.whl":
         "e6b1d89711dd51f8f74b1631fe08f039e7d76cf67a42a323d3178f0f25762ed9",
 }
@@ -41,8 +41,8 @@ CONFIGS = {
 }
 ARM64_BUNDLE_SHA256 = "1c85af3596781157136e249851c7a00ba708976b300b33a140848d7da34ad5cd"
 ARM64_WHEELS = {
-    "pylibseekdb-1.4.0.post2-cp311-cp311-manylinux_2_28_aarch64.whl":
-        "f688bbe6a6c2157492a8c269a6adb30324f6d0cd416567068cfee02b5669541e",
+    "pylibseekdb-1.4.1.post3-cp311-cp311-manylinux_2_28_aarch64.whl":
+        "9401aaa9b20b2cbb51736afa4ebe0b79372a97350330a39d8dd1d37d5490d36f",
     "pymysql-1.1.2-py3-none-any.whl": WHEELS["pymysql-1.1.2-py3-none-any.whl"],
 }
 ARM64_BASE_REFERENCE = (

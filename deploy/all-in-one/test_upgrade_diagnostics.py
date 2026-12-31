@@ -23,7 +23,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         self.directory = stack.enter_context(patch.object(Path, "home", return_value=self.home))
         self.helper = {
             "Id": "stage",
-            "Config": {"Labels": aio.upgrade_labels("personal", "original"), "Env": ["PASSWORD=private"]},
+            "Config": {"Labels": aio.upgrade_labels("personal", "original", "v0.8.1"), "Env": ["PASSWORD=private"]},
             "State": {"Status": "exited", "ExitCode": 1, "OOMKilled": False, "Error": "private",
                       "Health": {"Status": "unhealthy", "Log": [{"Output": "private"}]}},
         }
@@ -82,7 +82,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         with patch.object(aio, "upgrade_origin", return_value="original"), \
                 patch.object(aio, "launch", return_value="stage"), \
                 self.assertRaisesRegex(ValueError, "during migration") as error:
-            aio.migrate_copy("personal", "original", "image", "linux/arm64", (), 0)
+            aio.check_migrated_instance("personal", "original", "image", "linux/arm64", (), 0)
         self.assertNotIn("docker logs", str(error.exception))
         self.recover()
         self.assertIsNone(self.report()["exit_code"])

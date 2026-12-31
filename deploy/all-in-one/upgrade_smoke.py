@@ -28,6 +28,7 @@ TELEMETRY = {"AIVISION_NATIVE_TRACE_MAX_WINDOWS": "133", "AIVISION_NATIVE_TRACE_
 SOURCE_SUMS = {
     "v0.7.1": "0f142f5bc9fd55640554a8de19c6c946457b91ae6db8bb2642b73b4bdd40cb58",
     "v0.8.0": "6b4b03a4445a3653b88a54b1ad9caeb563ec63773cef78a32bf61f738f9c5120",
+    "v0.8.1": "c92054c283530afe7aa39e5a02eb2b4d8f152e4f6e5621b55dee0092a21589df",
 }
 
 
@@ -116,6 +117,7 @@ def install(installer, directory, name, *options, env):
     result = subprocess.run([*installer, "--from-dir", str(directory), "--name", name,
                              "--timeout", "600", *options], env=env, timeout=2400, capture_output=True)
     require(result.returncode == 0, f"Personal Edition installer exited with status {result.returncode}.")
+    return result.stdout.decode()
 
 
 def verify_telemetry(container, expected):
@@ -143,7 +145,7 @@ def artifact(directory, architecture, installer):
 
 def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutover):
     name = "aiv-upgrade-" + secrets.token_hex(8)
-    volume, backup = name + "-data-v0-8-1", name + "-before-upgrade"
+    volume, backup = name + "-data-seekdb-1-4-1", name + "-before-upgrade"
     for kind, resource in (("container", name), ("container", backup), ("volume", name + "-data"),
                            ("volume", volume), ("network", name + "-network")):
         require(inspect(kind, resource, ".", missing_ok=True) is None, "Smoke resource already exists.")
@@ -156,7 +158,7 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
     env = {key: value for key, value in os.environ.items() if key not in forwarded}
     # v0.7.1 does not forward telemetry overrides. Upgrade must use the installed
     # values (including absence), even with conflicting host settings.
-    expected = TELEMETRY if source["release_tag"] == "v0.8.0" else {}
+    expected = TELEMETRY if source["release_tag"] != "v0.7.1" else {}
     upgrade_env = {**env, "AIVISION_NATIVE_TRACE_MAX_WINDOWS": "42"}
     install(source_cmd, source_dir, name, *ports, env={**env, **TELEMETRY})
     original = verify_running(name, source, web, otlp)
@@ -229,7 +231,7 @@ def qualify(source_dir, target_dir, architecture):
     target_installer = file_at(target_dir, INSTALLER.name)
     target, after = artifact(target_dir, architecture, target_installer)
     require(after["installer_sha256"] == digest_file(INSTALLER), "The bundled upgrade installer differs from source.")
-    require(source["release_tag"] in ("v0.7.1", "v0.8.0") and target["release_tag"] == "v0.8.1"
+    require(source["release_tag"] in SOURCE_SUMS
             and source["image_id"] != target["image_id"], "Expected distinct supported release images.")
     ensure_native(architecture)
     # After the rename we must recover forward. Use another instance so the
