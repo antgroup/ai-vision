@@ -1,0 +1,133 @@
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_c29f6dfe7e8e50::t_09b3750266ee51 204
+  s_c29f6dfe7e8e50::t_099aab66286497 6055,6057,6216,6219-6220,6225
+ai-vision/aivision-py-be/apps/core/views/insights.py
+  s_c29f6dfe7e8e50::t_13abfea03d10ba 12,230,232-233
+ai-vision/aivision-py-be/apps/core/tests/test_insight_visible_evidence.py
+  s_c29f6dfe7e8e50::t_83e16600bfbf76 84-93,95-97,100-104,108-122,210-214,219-221,227-232
+  s_c29f6dfe7e8e50::t_a132dda77faefa 13,16-17,233-235,239-241,246-249,251-258,264-268,274-283,285-289
+  s_c29f6dfe7e8e50::t_a97641f437432e 94,98-99,123-128,132-133,306-312,316
+  s_c29f6dfe7e8e50::t_ab314917639034 242-245,250,284,290-301
+  s_c29f6dfe7e8e50::t_fbc767d49f2762 105-107,129-131,215-218,222-226,236-238,259-263,269-273,313-315
+  s_c29f6dfe7e8e50::t_848c3d72066a9d 302
+ai-vision/vfe/tests/e2e/insights.spec.ts
+  s_c29f6dfe7e8e50::t_f0dcc6d942009c 278-279,531,754-808,810,812,818-826,828-832,835-892
+  s_c29f6dfe7e8e50::t_ea03f6714ca7a0 743,745-746,894,909-912
+  s_c29f6dfe7e8e50::t_66ff98763cc1ba 893
+ai-vision/aivision-py-be/apps/core/tests/test_insight_agent.py
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 66-70
+ai-vision/aivision-py-be/apps/core/tests/test_insight_decisions.py
+  s_c29f6dfe7e8e50::t_4941b350dee3ca 15-16
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 5,14,23-24,77,79
+  s_c29f6dfe7e8e50::t_13abfea03d10ba 18,156
+ai-vision/vfe/tests/e2e/dialogSizing.spec.ts
+  s_c29f6dfe7e8e50::t_624281c9068e5e 80-81,83-88,136-151
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_c29f6dfe7e8e50::t_591b13f4405045 24
+ai-vision/aivision-py-be/apps/core/tests/test_insight_scenarios.py
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 86-90
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_c29f6dfe7e8e50::t_099aab66286497 6055,6057,6216,6219-6220,6225
+  s_c29f6dfe7e8e50::t_09b3750266ee51 204
+ai-vision/vfe/tests/modelConnectionFormDom.test.ts
+  s_c29f6dfe7e8e50::t_099aab66286497 741-742,756,758,772-783
+  s_c29f6dfe7e8e50::t_65ba1328bca24a 221,785,789-793
+  s_c29f6dfe7e8e50::t_3f3d04c3881e7b 317,736,784,786-788,794-798
+ai-vision/aivision-py-be/apps/core/views/agentlens_proxy.py
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 27,1317-1331,1365,1368,1373-1383,1617,1620,1625-1636
+ai-vision/vfe/src/features/insights/AnalysisDialog.tsx
+  s_c29f6dfe7e8e50::t_09b3750266ee51 31,70-74,121-122,124-134,411,477-488,490-497,552-555
+ai-vision/aivision-py-be/apps/core/tests/test_insight_history.py
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 36-40
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_c29f6dfe7e8e50::t_6f4368018d5de7 378-402
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_c29f6dfe7e8e50::t_099aab66286497 6041,6043,6202,6205-6206,6211
+  s_c29f6dfe7e8e50::t_09b3750266ee51 204
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/hermes.py
+  s_c29f6dfe7e8e50::t_43951f5a89c8a4 56,92-102,145-148,151-152
+ai-vision/vfe/src/features/insights/TopicAnalysis.tsx
+  s_c29f6dfe7e8e50::t_09b3750266ee51 111-112,134-140,165,264,278
+ai-vision/vfe/src/features/model-connections/api.ts
+  s_c29f6dfe7e8e50::t_099aab66286497 185-188,190-192,197-199,202-206
+ai-vision/aivision-py-be/apps/core/trace_query/native_projection.py
+  s_c29f6dfe7e8e50::t_43951f5a89c8a4 216-231,233,238-241,266,273,275-277,324
+  s_c29f6dfe7e8e50::t_a97641f437432e 104-106,121-122,125,140-141,259
+  s_c29f6dfe7e8e50::t_ab314917639034 232,234-237,255-258,278-280
+  s_c29f6dfe7e8e50::t_591b13f4405045 110-111,114-115,119-120,126,133,135,142-147,242-254,260-262,274,284-293,303
+ai-vision/vfe/src/features/model-connections/ModelConnectionsSection.tsx
+  s_c29f6dfe7e8e50::t_099aab66286497 74
+ai-vision/vfe/src/features/model-connections/ModelConnectionDetail.tsx
+  s_c29f6dfe7e8e50::t_099aab66286497 347,349-359
+ai-vision/vfe/src/features/model-connections/ModelConnectionForm.tsx
+  s_c29f6dfe7e8e50::t_099aab66286497 510,512-519
+ai-vision/aivision-py-be/apps/core/tests/test_insights.py
+  s_c29f6dfe7e8e50::t_d4adbc2c40397c 7,83-91,148-181,506,521,534
+  s_c29f6dfe7e8e50::t_4941b350dee3ca 502,540-555
+  s_c29f6dfe7e8e50::t_29fb6c60df105b 182,495-501,503-505,507-520,522-533,535-539,556-580
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_c29f6dfe7e8e50::t_965b23140ff533 903-931
+  s_c29f6dfe7e8e50::t_591b13f4405045 638
+ai-vision/aivision-py-be/apps/core/tests/test_insight_packs.py
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 119-123
+ai-vision/docs/insights.md
+  s_c29f6dfe7e8e50::t_a7e386b2b514fb 63-64,70-74,169-171,181-188,193,198-203,216-223,649-657,663-664
+  s_c29f6dfe7e8e50::t_6f5f3cb6e6a354 65-66,172,189-192,658-662
+  s_c29f6dfe7e8e50::t_944de546afa17c 665
+ai-vision/aivision-py-be/apps/core/services/insights.py
+  s_c29f6dfe7e8e50::t_fa6b16a8a02837 444,467,480
+  s_c29f6dfe7e8e50::t_13abfea03d10ba 5,9,43,439-443,445-466,468-479,481-500
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 39-42,44-45,199,248-252,288-291
+ai-vision/aivision-py-be/apps/core/tests/test_insight_publication.py
+  s_c29f6dfe7e8e50::t_0460f0fa3a5634 1-41,52-67,69-73,86,88-92,94-102,109-150,157-160,162-178,182
+  s_c29f6dfe7e8e50::t_13abfea03d10ba 68,87,93
+  s_c29f6dfe7e8e50::t_fa6b16a8a02837 42-51,74-85,103-108,151-156,161,179-181,183-186
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_previews.py
+  s_c29f6dfe7e8e50::t_a97641f437432e 353-354,368,391
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_c29f6dfe7e8e50::t_a97641f437432e 107-111,349,648-657
+ai-vision/aivision-py-be/apps/core/tests/test_model_connection_discovery.py
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 191,200-268
+  s_c29f6dfe7e8e50::t_2b7a4e25fee2c0 10-11,182,269-289
+ai-vision/aivision-py-be/apps/core/services/insight_decisions.py
+  s_c29f6dfe7e8e50::t_4941b350dee3ca 20-21,129-130
+  s_c29f6dfe7e8e50::t_b2f7a6007dcb0c 6-7,15-19,22-50,57,65
+  s_c29f6dfe7e8e50::t_13abfea03d10ba 71-73,98-101,115-123,125
+ai-vision/aivision-py-be/apps/core/services/insight_source.py
+  s_c29f6dfe7e8e50::t_fbc767d49f2762 40-42
+  s_c29f6dfe7e8e50::t_a97641f437432e 43
+  s_c29f6dfe7e8e50::t_591b13f4405045 3-4,36-39,44-47,57
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/primary_agent_io.py
+  s_c29f6dfe7e8e50::t_ab314917639034 604-606,610,613-615,617-618
+  s_c29f6dfe7e8e50::t_43951f5a89c8a4 517-521,524,526,529,543,547,551-553,609
+  s_c29f6dfe7e8e50::t_c16ab8f12b3fae 554-555
+ai-vision/vfe/src/features/model-connections/ConnectionActions.tsx
+  s_c29f6dfe7e8e50::t_099aab66286497 375,385,394,396-406,430
+ai-vision/vfe/tests/modelConnectionApi.test.ts
+  s_c29f6dfe7e8e50::t_ac11356cc9be87 27,174-176,186-198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e3dc4160db59b1544ed8eb35839b5c2efaff84ab",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0460f0fa3a5634": 3,
+    "t_13abfea03d10ba": 3,
+    "t_4941b350dee3ca": 3,
+    "t_6f5f3cb6e6a354": 3,
+    "t_a7e386b2b514fb": 3,
+    "t_d4adbc2c40397c": 3,
+    "t_fa6b16a8a02837": 3
+  }
+}
