@@ -50,3 +50,73 @@ stale attempt 不发布统计，保证统一分析每个逻辑 Task 只有权威
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/architecture.md` 核对为已实施行为。
+
+## task-stats-persistence@20261231-2225
+
+**Keep recovery counters private until the winning attempt publishes TaskStats**
+
+```yaml
+record_id: task-stats/persistence@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-stats/persistence@20260823-0234
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task/attempt-ownership@20261231-2225
+  - task-runner/execution-result@20261231-2225
+  - task-stats/aggregation-model@20261009-1800
+  - task-stats/business-time@20261009-2240
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+A recovered attempt needs the counters for every committed target. Sparse records omit
+skips, lightweight final results and details excluded by the Job's save policy.
+
+### Decision
+
+- Accumulate statistics in memory before filtering details. For eligible Rule windows,
+  persist private recovery state every ten completed targets. Include source and
+  Selector facts, metric counters, skip reasons, source completeness and bounded example
+  positions. Other executions accumulate only in memory while RUNNING.
+- Restore a verified prefix once. Rebuild definitions from the frozen snapshot, check
+  the selected source total and require each metric's `total + skipped` to equal the
+  committed target count. Continue the accumulator with the remaining targets.
+- Keep `Task.stats` for the complete terminal snapshot. A CAS conditioned on Worker,
+  attempt and RUNNING status writes it to OceanBase together with SUCCEEDED or FAILED
+  and clears the checkpoint. Preserve partial observations and incomplete source status
+  on Runner failure.
+- Only the winner may report `name=task_stats` through Antcollector for that Task and
+  attempt. Use the same accumulated facts for global and applicable owner snapshots.
+  If business time could not be resolved, persist the failure in OceanBase and omit
+  the telemetry snapshot.
+
+### Unchanged
+
+Task GET and List keep the checkpoint private. Analytics use terminal telemetry.
+DiagnosisRecord retention, business time, score policy and counter definitions stay
+independent of recovery.
+
+### Impact and risks
+
+A crash after the final checkpoint still requires a winning terminal CAS. Publishing
+a partial accumulator would expose incomplete coverage or count a Task twice.
+
+### Validation
+
+Compare all counters, skip reasons, example order and source completeness against a
+clean execution with dense, sparse and empty record batches. Check missing business
+time, stale completion and recovery immediately before terminal CAS.
+
+### Implementation notes
+
+`EvaluationCheckpoints` restores the Runner accumulator. The terminal snapshot writer
+continues to receive the winning attempt's business time and accumulated facts.

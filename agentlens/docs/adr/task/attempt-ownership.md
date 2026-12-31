@@ -105,3 +105,80 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+## task-attempt-ownership@20261231-2225
+
+**Fence Rule batch writes, Judge reservations and terminal results by attempt**
+
+```yaml
+record_id: task/attempt-ownership@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task/judge-request-budget@20261028-1611
+  - task-runner/execution-result@20261231-2225
+  - scheduler/task-recovery@20261231-2225
+affected_objects:
+  - task-runner
+  - task-stats
+  - diagnosis-record
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+Rescue may overlap an older attempt, even on the same Worker. A terminal CAS alone cannot
+protect a checkpoint written earlier in the run.
+
+### Decision
+
+- A Worker rejects remote dispatch tokens older than the Master lease token it has
+  observed. Claim the assigned DISPATCHED Task and read the incremented attempt, snapshot
+  and checkpoint under the same lock. The Task UUID, Worker, attempt and RUNNING status
+  identify the current writer.
+- For a checkpointed evaluation, verify source writer authority and lock the Task before
+  exporting a nonempty batch. Check the writer, Job, schedule, snapshot and exact previous
+  checkpoint. Release the lock for export and readback. Check ownership and the predecessor
+  in the transaction that advances each full batch by ten. A batch with zero records only
+  needs this commit check. Reject a stale writer or a changed predecessor. A short tail
+  goes directly to terminal CAS after any required record confirmation.
+- For bounded Judge calls, reserve a durable ticket in an independent short transaction
+  after checking the locked Task, current writer, frozen policy and ledger. Only committed
+  reservations authorize HTTP. A former owner can finish a reserved request and record
+  actual usage idempotently by ticket. This cannot change Task state, stats or snapshot.
+  Accounting failure never triggers a repeat HTTP call. Reservations consume the
+  conservative budget across attempts.
+- Use the current writer conditions for the SUCCEEDED or FAILED CAS and write the complete
+  OceanBase stats in the same update. Only the winner may publish terminal TaskStats.
+  Stale attempts discard local results.
+- In-flight DiagnosisRecord exports can finish after rescue. Resolve physical versions
+  by logical UUID, highest attempt and then latest period. Explicit Trace history still
+  requires the exact Task attempt for a record link.
+
+### Unchanged
+
+Execution is non-preemptive. Ordinary legacy runs have no per-target ownership poll.
+Judge accounting remains independent of quality, metric counters and Trace identity.
+
+### Impact and risks
+
+No Task lock spans a network call. Rescue can race with export or a reserved request,
+so physical duplicates and late accounting remain possible. An outdated Worker cannot
+advance the replacement's checkpoint.
+
+### Validation
+
+Race rescue against export, checkpoint commit and terminal CAS with both reused and
+different Worker IDs. Check stale Judge claims, completion of reserved requests, usage
+caps, record version selection and a single terminal publisher.
+
+### Implementation notes
+
+`TaskTable.claim_running` captures the attempt. `fence_evaluation_batch` validates batch
+writes independently of the Judge ledger and the Master dispatch token.

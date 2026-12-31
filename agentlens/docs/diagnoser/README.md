@@ -321,11 +321,16 @@ expanded full Trace window. No matching IDs skips that query. Fixed explicit Tra
 bypasses this sampling path. See the
 [candidate retrieval decision](../adr/trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20261028-1728).
 
-Selector 只看到身份字段和自己的字段；
-每个 Executor 只看到自己声明的 exact span 行和字段。多个 Executor 分别过滤后，Runner
-对所有待 `evaluate()` 的 target ID 取并集，完整 Trace
-只查询、清洗和投影一次，再按 target-diagnoser 路由。phase1 任一查询失败会直接让 Task
-FAILED，不再降级查询 target key；单个 pre_evaluate 抛异常时仍回退该诊断器的完整 `evaluate()`。
+The Selector sees identity and its requested fields. Each Executor sees identity and only
+its declared fields on matching Spans. The Runner hydrates the union of targets requiring
+`evaluate()` and shares each target's Trace and projection across Diagnosers. Checkpointed
+Rule windows also read the required spans in bounded batches to verify the entire input.
+This pass performs no projection or evaluation. See the
+[proposed hydration contract](../adr/trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20261231-2225).
+
+A phase1 query failure fails the Task. A single `pre_evaluate()` exception falls back to
+full evaluation for that Diagnoser.
+
 Executor 不能把缺材料静默判 GOOD。专项在完整 Trace 补拉和投影后按有限政策检查：
 合法缺失、遮蔽、不支持或超界材料零 Judge SKIP；结构、来源查询、配置和协议故障 FAILED。
 

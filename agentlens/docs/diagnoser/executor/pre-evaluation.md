@@ -127,8 +127,15 @@ trace-2 -> diagnoser A: skip
            diagnoser B: continue
 ```
 
-完整 Trace target 集合是所有 `continue` 决策的并集。每个 target 的完整 rows 只查询、清洗和投影
-一次，再只调用该 target 下需要继续的 Executor。若所有诊断器都已 final 或 skip，则不补拉、不投影。
+The Runner hydrates the union of targets with a `continue` decision. For each such target,
+the relevant Executors share the execution read, cleaning and projection. If every
+Diagnoser returns a final result or skip, the target needs only its lightweight rows.
+
+For [deterministic Rule checkpoints](../../scheduling.md#deterministic-rule-checkpoints),
+the Worker also fingerprints the required full spans in a separate bounded pass. On
+recovery it uses the saved positions of lightweight-only targets to verify the entire
+selection before pre-evaluating the suffix. The committed prefix skips pre-evaluation,
+projection and Rule execution. Explicit selections of 1–10 Traces always replay in full.
 
 `skip` 只排除当前 target 的当前 Diagnoser，不改变 Dataset Selector，也不影响同一 Job 中其他诊断器。
 因此同一 Task 的不同诊断器可以有不同的适用样本数。TaskStats 对每个声明指标分别记录：

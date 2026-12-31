@@ -239,3 +239,80 @@ Runner 冻结定义、retry、skip、failed、stale attempt、稀疏记录与原
 ### 实施说明
 
 Runner 快照入口和 metadata 传播已实现，原终态 fence 与 Record 选择路径保留。
+
+## task-runner-execution-pipeline@20261231-2225
+
+**Verify the selected input before evaluating the remaining targets**
+
+```yaml
+record_id: task-runner/execution-pipeline@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-runner/execution-pipeline@20261009-1800
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task/execution-snapshot@20261103-1505
+  - trace-retrieval/candidate-hydration@20261231-2225
+  - task-runner/execution-result@20261231-2225
+affected_objects:
+  - trace-retrieval
+  - task-stats
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+Rules can reuse a completed prefix only if the remaining input belongs to the same
+evaluation. A repeated window query can return different targets or different spans.
+
+### Decision
+
+- After claiming RUNNING, validate the Task binding and restore its frozen Job, Dataset
+  and Diagnosers. Reject unsupported schemas, execution revisions and score policies
+  before source reads. Use safe empty counters on rejection without reparsing rejected
+  definitions. Resolve current credentials only for the frozen model identity and
+  parameters. Legacy Tasks load and validate current definitions.
+- Reuse Executors across the attempt and close them at exit. Share phase1 reads and apply
+  the Dataset Selector before counting the selected targets. Explicit selections of
+  1–10 Traces use their exact scoped input and always execute in full.
+- For an eligible Rule window with no checkpoint, pre-evaluate the selection once and
+  use those plans to fingerprint the required input. On recovery, use the saved positions
+  of lightweight-only targets to verify the entire input and retained record versions
+  before restoring the accumulator. Run pre-evaluation, projection and Rules only for the
+  remaining targets. Verify each batch's input again before projection.
+- Process targets in order. For each Diagnoser, route to a pre-evaluation final, a
+  local skip or full evaluation. Share one runtime projection for the Diagnosers that
+  require it and run their checks concurrently. A skip increments all declared skipped
+  counters and the reason count, produces no Metric or Record and leaves other checks eligible.
+- Validate results and accumulate both finals and full evaluations. Only full evaluations
+  can produce records under the frozen save policy. The Runner supplies record identity,
+  target time and the redacted definition.
+- Represent individual execution failures as failed results. A Task-level read, validation
+  or execution failure preserves available counters with incomplete source status.
+  Write success or failure and OceanBase stats in one CAS conditioned on Worker, attempt
+  and RUNNING status. Only the winner may publish terminal TaskStats.
+
+### Unchanged
+
+Executor inputs, applicability rules, runtime routing, cancellation and logical record
+deduplication retain their contracts.
+
+### Impact and risks
+
+Verifying inputs adds source reads. Rejecting drift prevents combining results across
+different samples. The Worker pool must support the frozen execution revision.
+
+### Validation
+
+Exercise legacy and unsupported snapshots, mixed final, skip and evaluate outcomes,
+changed prefix and suffix data, and a fully committed prefix. Verify that after loss at
+67 the replacement pre-evaluates and executes only targets 61–100.
+
+### Implementation notes
+
+Both Worker dispatch paths use `Runner._run_signoz`. The Runner separates validation of
+the ordered input from routing each uncommitted target to its Executors.

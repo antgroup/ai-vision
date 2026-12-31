@@ -128,3 +128,74 @@ The current user approved distinct Trace selection followed by field retrieval i
 Implemented in `TraceStore.read_trace_targets`; the in-memory query adapter supports distinct
 Trace IDs and ordering. SQL behavior is also exercised against SQLite with both column dialects.
 The existing date-normalization patch remains independent and unchanged.
+
+## trace-retrieval-candidate-hydration@20261231-2225
+
+**Share Trace hydration and verify checkpoint inputs in a separate bounded pass**
+
+```yaml
+record_id: trace-retrieval/candidate-hydration@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - trace-retrieval/candidate-hydration@20261028-1728
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task-runner/execution-pipeline@20261231-2225
+  - trace-retrieval/query-window@20260916-1130
+  - dataset/target-selection@20261009-2200
+affected_objects:
+  - task-runner
+canonical_doc: docs/diagnoser/README.md
+```
+
+### Background
+
+A Trace ID can still identify different material after late ingestion or deletion.
+Reusing results requires checking the selected spans, including those in the suffix,
+while keeping full Trace bodies out of the Task row.
+
+### Decision
+
+- For SigNoz windows, select distinct nonempty Trace IDs in ascending ID order and apply
+  `query.limit` to IDs. Skip the second query if there are no IDs. Otherwise read every
+  matching lightweight row for those IDs, without a Span-row limit, using identity fields
+  and the union of Selector and Executor fields. Both queries share rendered time bounds,
+  tenant and Dataset predicates and applicable exact Span names. Propagate phase1 failures
+  without falling back to keys alone.
+- Give the Selector identity and its requested fields before counting `source.total`.
+  Each Executor sees only its declared exact Span rows and fields plus identity. Hydrate
+  the union of targets needing full evaluation within the scoped, expanded context window.
+  Share that read, cleaning and projection across Diagnosers for each evaluated target.
+- For checkpointed Rule windows, make an additional bounded pass over all required full
+  inputs. Fingerprint the multiset of spans per ordered target. Distinguish a target that
+  needs only lightweight rows from a requested Trace with no returned spans. On recovery
+  use the recorded lightweight-only positions to repeat this pass, including the prefix.
+  Verify each execution read against the corresponding batch fingerprint. Fail on drift.
+- Explicit selections of 1–10 Traces bypass window sampling and checkpoint verification.
+  Read all retained spans for the exact authorized IDs on every attempt and require the
+  complete selection.
+
+### Unchanged
+
+The distinct Trace budget, scope, window boundaries, Selector placement, Executor field
+visibility and result policy retain their contracts.
+
+### Impact and risks
+
+The extra read costs I/O and detects changes between observed inputs. Separate source
+queries provide no transactional snapshot. Only execution constructs the shared projection.
+
+### Validation
+
+Check uneven Span counts, empty selections, exact field visibility, scope and ordering,
+query failures, lightweight-only targets and explicit selections. Change a span in the
+prefix, in the suffix and between verification and execution and check rejection.
+
+### Implementation notes
+
+`TraceStore.read_trace_targets` selects the candidates. The Runner uses the same scoped
+`read_trace_spans_batch_range` for fingerprinting and execution.

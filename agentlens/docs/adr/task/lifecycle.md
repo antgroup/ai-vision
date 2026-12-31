@@ -51,3 +51,74 @@ RUNNING 非抢占保证执行路径简单，但 Rescue 后旧 attempt 可能继�
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## task-lifecycle@20261231-2225
+
+**Keep recovery state on the same Task across attempts**
+
+```yaml
+record_id: task/lifecycle@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/lifecycle@20260823-0234
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task/execution-snapshot@20261103-1505
+  - task/attempt-ownership@20261231-2225
+  - scheduler/task-recovery@20261231-2225
+affected_objects:
+  - scheduler
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+A Task can outlive its Worker. Reusing a committed batch requires a stable execution
+definition and an explicit lifetime for the recovery state.
+
+### Decision
+
+- Create a PENDING Task for each manual or scheduled execution. Use compare-and-set
+  (CAS) transitions to assign it as DISPATCHED and let the assigned Worker claim it as
+  RUNNING. Increment the attempt only on that claim.
+- Bind all attempts to the same Task, Job, schedule and frozen execution snapshot.
+  Legacy Tasks without a snapshot resolve the current definitions at each start and
+  replay in full.
+- A deferred dispatch or a retryable rescue returns the Task to PENDING with its
+  private checkpoint, if any. A busy source can also defer execution to PENDING.
+  Only an eligible deterministic Rule window can reuse a verified prefix. Explicit
+  selections of 1–10 Traces always restart from the first Trace so the successful attempt
+  owns the evidence used by Trace history.
+- Accept cancellation only from PENDING or DISPATCHED. RUNNING execution is
+  non-preemptive. Checks at publication boundaries enforce ownership.
+- The current Runner ends a RUNNING Task as SUCCEEDED or FAILED. Recovery at the attempt
+  limit ends it as FAILED. All terminal transitions, including CANCELED, clear the
+  checkpoint. Source withdrawal also clears it. Deleting the Task removes its checkpoint
+  with the row. A new trigger after failure creates a new Task with its own attempt budget
+  and no inherited progress.
+
+### Unchanged
+
+The public Task states and transitions stay the same. Task GET and List expose
+terminal statistics only.
+
+### Impact and risks
+
+The previous Worker may finish work already in flight. A new attempt must verify the
+saved state before using it, even if the Worker ID matches.
+
+### Validation
+
+Cover duplicate claims, recovery, cancellation before execution and after rescue, attempt
+exhaustion, source withdrawal and terminal cleanup. Compare explicit Trace history after
+a restart with an uninterrupted run.
+
+### Implementation notes
+
+The nullable `evaluation_checkpoint` column is separate from `execution_snapshot` and
+`stats`. Existing rows start with an empty checkpoint.

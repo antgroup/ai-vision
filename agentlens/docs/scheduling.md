@@ -316,15 +316,19 @@ Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流
 
 The Worker handles recovery for both `POST /internal/execute` and in-process Master execution.
 The [checkpoint proposal](adr/task/evaluation-checkpoint.md#task-evaluation-checkpoint20261231-1826)
-describes the ownership contract.
+and the [scheduler recovery proposal](adr/scheduler/task-recovery.md#scheduler-task-recovery20261231-2225)
+describe how a replacement inherits a committed prefix.
 
 **Eligibility and identity.** Checkpoints apply to window Tasks with a frozen execution
 snapshot, at least ten selected targets, a live record store and distinct bindings to
 code-owned Rules. These include managed Rule copies and Rule-mode Specialists. Legacy
 Tasks, dry runs, Python Rules, unknown extensions and Tasks containing an LLM restart at
-the first target. Explicit selections of 1–10 Traces also replay in full. Their
-[Trace history](api.md#resolve-a-page-of-explicit-trace-history) requires evidence from
-the successful attempt for every check.
+the first target.
+
+**Explicit selections of 1–10 Traces always replay in full**, including a selection of
+exactly ten interrupted after all checks but before terminal success. For a successful
+Task, [Trace history](api.md#resolve-a-page-of-explicit-trace-history) requires record
+evidence from the winning attempt. Reusing earlier records could lose verdicts and links.
 
 The original `scheduled_at` anchors the query window. The Worker binds the source
 organization, ordered target IDs, lightweight rows, selector facts and native source

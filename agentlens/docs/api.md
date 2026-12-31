@@ -1747,8 +1747,11 @@ One telemetry query finds candidate Record UUIDs for the exact trace and Tasks.
 For those UUIDs it resolves the same tenant, Record type, 90-day window and
 descending attempt/period order as standard Record detail. Only a unique latest
 version with a readable canonical detail, consistent envelope, matching Space
-and exact check identity supplies a verdict and link. A tied latest version or
-mismatched detail leaves the check without Record evidence.
+and exact check identity supplies a verdict and link. The identity includes the Task
+attempt. A tied latest version or mismatched detail leaves the check without Record evidence.
+For a successful Task, the history reader accepts only Records from the winning attempt.
+[Worker recovery](scheduling.md#deterministic-rule-checkpoints) replays all 1–10 explicitly
+selected Traces, even when exactly ten Traces would fill a batch.
 A recorded single-trace check skip remains visible when another projection was
 incomplete. Multi-trace selections require complete all-skipped coverage to
 prove a skip without a Record. Mixed counters leave the outcome unknown.

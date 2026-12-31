@@ -50,3 +50,68 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20261231-2225
+
+**Preserve committed Rule batches when reassigning a recoverable Task**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task/lifecycle@20261231-2225
+  - task/attempt-ownership@20261231-2225
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md#deterministic-rule-checkpoints
+```
+
+### Background
+
+A lost dispatch, expired heartbeat or Worker restart can leave a Task assigned to an
+unavailable Worker. A long evaluation may already have committed several batches.
+
+### Decision
+
+- The Master's RescueLoop checks dispatch timeouts and RUNNING Tasks assigned to Workers
+  with expired heartbeats. A starting Worker also recovers its own DISPATCHED and RUNNING
+  Tasks. Match the current assignment and attempt when rescuing a dead Worker.
+- Below `MAX_TASK_ATTEMPTS`, return the Task to PENDING. Clear the Worker and old Task
+  stats. Preserve the Task identity, `scheduled_at`, frozen snapshot, Judge ledger and any
+  committed checkpoint. Only a successful DISPATCHED → RUNNING claim consumes an attempt.
+- The replacement starts at the first target when there is no checkpoint. This includes
+  explicit selections of 1–10 Traces. A retained checkpoint permits resuming an eligible
+  Rule window only after the Worker verifies the prefix and the entire input. Failed
+  verification fails the Task. A fully committed selection still needs terminal publication.
+- At the limit (two starts by default), mark the stranded Task FAILED, record its finish
+  time and clear both stats and checkpoint. A terminal failure, including a failure written
+  by the Runner, requires a new trigger to run again.
+
+### Unchanged
+
+Recovery is non-preemptive. Dispatch capacity, Master election and telemetry retention
+follow their existing contracts.
+
+### Impact and risks
+
+The previous Worker may still be running. Attempt checks protect durable progress and
+terminal state even when a replacement uses the same Worker ID.
+
+### Validation
+
+Exercise dispatch timeout, heartbeat expiry and restart on both sides of the attempt limit.
+Interrupt after target 67 of 100, preserve 60 through reassignment and resume at 61.
+Verify that repeated dispatch timeouts before a start consume no attempts.
+
+### Implementation notes
+
+`RescueLoop` and `TaskTable.reset_orphaned_by_worker` apply the retry budget. The Worker
+validates the saved state after claiming the new attempt.
