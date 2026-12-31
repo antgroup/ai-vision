@@ -433,3 +433,29 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
         self.assertEqual(published_seq, [id_a, id_b])
         self.assertEqual(counts["seen"], 2)
         self.assertEqual(counts["published"], 2)
+
+    def test_pending_guard_survives_batch_splits_preview_retries_and_legacy_publish(self):
+        payloads = [{"trace_id": tid, "row": {"_operation_previews": {"op": {}}}} for tid in ("a", "b")]
+        for mode, expected_calls in (("batch", 1), ("size", 2), ("preview", 4), ("legacy", 4)):
+            with self.subTest(mode=mode):
+                client = MagicMock()
+
+                def post(path, *, payload, headers):
+                    self.assertEqual(headers, {"X-AIVision-Require-Dirty": "1"})
+                    batch = path.endswith("/batch-publish")
+                    if batch and mode == "legacy":
+                        raise TraceQueryServiceError("missing", 3019)
+                    items = payload["projections"] if batch else [payload]
+                    if mode in ("preview", "legacy") and any(
+                            p["trace_id"] == "a" and "_operation_previews" in p["row"] for p in items):
+                        raise TraceQueryServiceError("preview", 3035, reason="invalid_projection_operation_preview")
+                    receipts = [{"trace_id": p["trace_id"]} for p in items]
+                    if not batch:
+                        return receipts[0]
+                    return {"supported": True, "contract": "native-trace-publish-batch-v1", "data": receipts}
+
+                client.post.side_effect = post
+                sizes = [9 * 1024 * 1024] * 2 if mode == "size" else None
+                receipts = _publish_chunk(client, payloads, sizes, pending_only=True)
+                self.assertEqual([item["trace_id"] for item in receipts], ["a", "b"])
+                self.assertEqual(client.post.call_count, expected_calls)

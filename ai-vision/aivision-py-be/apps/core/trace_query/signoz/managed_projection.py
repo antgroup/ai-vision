@@ -78,6 +78,11 @@ def _env_int(name, default, *, minimum=1, maximum=8):
     return max(minimum, min(value, maximum))
 
 
+# Reserve one ordinary sweep page after at most three pending attempts.
+# Both use the same per-route publication cap, including when it is one.
+_MAX_PENDING_ATTEMPTS = 3
+
+
 class ManagedProjector:
     def __init__(self, *, limit=500, min_workers=None, max_workers=None, scale_up_threshold=None):
         self.limit = limit
@@ -143,6 +148,7 @@ class ManagedProjector:
         targets = [target for target in targets if target.key not in self._retry_at]
         self.cursors = {key: cursor for key, cursor in self.cursors.items() if key in active}
         self._route_errors = {key: count for key, count in self._route_errors.items() if key in active}
+        self._pending_pages = {key: state for key, state in self._pending_pages.items() if key in active}
         pending = deque()
         # Give every route one list batch before any optional supplements.
         for target in targets:
@@ -159,10 +165,25 @@ class ManagedProjector:
             self._pending_pages[target.key] = (cursor, attempts + 1 if prefer_pending else 0)
             try:
                 result = project_batch(target.client, space_id=target.space_id,
-                                       prices=target.prices, limit=self.limit,
+                                       prices=target.prices,
+                                       limit=min(self.limit, settings.AIVISION_PROJECTION_PUBLISH_LIMIT),
                                        after_trace_id=self.cursors.get(target.key, ''), backfill=True,
-                                       workers=self.current_workers)
-                self.cursors[target.key] = result['afterTraceId']
+                                       workers=self.current_workers,
+                                       pending_after_trace_id=cursor if prefer_pending else None)
+                if result.get('pendingOnly'):
+                    after = result['afterTraceId']
+                    # If a peer won the entire page, continuing in lockstep
+                    # repeats the same snapshot work. Spread the next pending
+                    # scan forward. The ordinary sweep still covers every ID.
+                    if (after and result.get('pendingHasMore')
+                            and result['alreadyProjected'] == result['seen']):
+                        after = max(after, self.worker_id)
+                    self._pending_pages[target.key] = (after, attempts + 1)
+                else:
+                    self.cursors[target.key] = result['afterTraceId']
+                    if prefer_pending:
+                        # Pending sweep exhausted or an older server handled this request.
+                        self._pending_pages.pop(target.key, None)
                 published = result.get('published', 0)
                 seen = result.get('seen', 0)
                 is_non_error_skip = (

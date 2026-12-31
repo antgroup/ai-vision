@@ -348,18 +348,18 @@ def _strip_operation_previews(payload):
     return {**payload, 'row': cleaned}
 
 
-def _publish_single_with_fallback(client, payload):
+def _publish_single_with_fallback(client, payload, **options):
     try:
-        return client.post(PATH + "/publish", payload=payload)
+        return client.post(PATH + "/publish", payload=payload, **options)
     except TraceQueryServiceError as exc:
         if (exc.reason == "invalid_projection_operation_preview"
                 and isinstance(payload.get('row'), dict)
                 and '_operation_previews' in payload['row']):
-            return client.post(PATH + "/publish", payload=_strip_operation_previews(payload))
+            return client.post(PATH + "/publish", payload=_strip_operation_previews(payload), **options)
         raise
 
 
-def _publish_chunk(client, payloads, payload_sizes=None):
+def _publish_chunk(client, payloads, payload_sizes=None, *, pending_only=False):
     if not payloads:
         return []
     stored = [_storage_projection(payload) for payload in payloads]
@@ -383,23 +383,23 @@ def _publish_chunk(client, payloads, payload_sizes=None):
     # Ordinary repairs may legitimately replace a clean projection.
     options = {"headers": {"X-AIVision-Require-Dirty": "1"}} if pending_only else {}
     if client.__dict__.get("_projection_batch_publish") is False:
-        return [_publish_single_with_fallback(client, payload) for payload in payloads]
+        return [_publish_single_with_fallback(client, payload, **options) for payload in payloads]
     try:
-        response = client.post(PATH + "/batch-publish", payload={"projections": payloads})
+        response = client.post(PATH + "/batch-publish", payload={"projections": payloads}, **options)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
             client._projection_batch_publish = False
-            return _publish_chunk(client, payloads, payload_sizes)
+            return _publish_chunk(client, payloads, payload_sizes, pending_only=pending_only)
         if (exc.reason == "invalid_projection_operation_preview"
                 and any(isinstance(p.get('row'), dict) and '_operation_previews' in p['row'] for p in payloads)):
             # Validation precedes publication. Isolate the rejected Trace so
             # valid neighbours retain their previews and ordered receipts.
             if len(payloads) > 1:
                 middle = len(payloads) // 2
-                return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle])
-                        + _publish_chunk(client, payloads[middle:], payload_sizes[middle:]))
+                return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle], pending_only=pending_only)
+                        + _publish_chunk(client, payloads[middle:], payload_sizes[middle:], pending_only=pending_only))
             stripped = [_strip_operation_previews(payloads[0])]
-            response = client.post(PATH + "/batch-publish", payload={"projections": stripped})
+            response = client.post(PATH + "/batch-publish", payload={"projections": stripped}, **options)
         else:
             raise
     data = response.get("data")
@@ -411,7 +411,8 @@ def _publish_chunk(client, payloads, payload_sizes=None):
     return data
 
 
-def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False, workers=1):
+def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False,
+                  pending_after_trace_id=None, workers=1):
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500")
     workers = max(1, min(int(workers or 1), 8))
@@ -463,6 +464,8 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
 
     def _process_slice(slice_ids, *, defer_budget_retry=False):
         local_counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "capacity_busy": 0}
+        if pending:
+            local_counts["alreadyProjected"] = 0
         budget_deferred = []
         completed_ids = set()
         seen_ids = set()
@@ -470,11 +473,14 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         def local_publish(payloads, payload_sizes):
             if not payloads:
                 return
-            receipts = _publish_chunk(client, payloads, payload_sizes)
+            receipts = (_publish_chunk(client, payloads, payload_sizes, pending_only=True)
+                        if pending else _publish_chunk(client, payloads, payload_sizes))
             for payload, published in zip(payloads, receipts):
                 tid = payload["trace_id"]
-                if published.get("supported") is False and published.get("reason") in {"source_revision_changed", "maintenance_generation_changed"}:
+                if published.get("supported") is False and published.get("reason") in {"source_revision_changed", "maintenance_generation_changed", "source_already_projected"}:
                     local_counts["conflicts"] += 1
+                    if pending and published["reason"] == "source_already_projected":
+                        local_counts["alreadyProjected"] += 1
                     completed_ids.add(tid)
                 elif published.get("supported") is not True:
                     raise ProjectionDeferred(published.get("reason", "publication_unavailable"))
@@ -563,7 +569,7 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                     futures = [pool.submit(copy_context().run, _process_slice, sl, defer_budget_retry=True) for sl in slices]
                     for fut in futures:
                         local_counts, deferred_ids = fut.result()
-                        for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
+                        for k in local_counts:
                             counts[k] += local_counts[k]
                         budget_retry_ids.extend(deferred_ids)
             finally:
@@ -572,12 +578,12 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         # that only deferred because the parallel per-worker slice budget was smaller.
         for tid in budget_retry_ids:
             local_counts, _ = _process_slice([tid], defer_budget_retry=False)
-            for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
+            for k in local_counts:
                 counts[k] += local_counts[k]
     else:
         for sl in slices:
             local_counts, _ = _process_slice(sl, defer_budget_retry=False)
-            for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
+            for k in local_counts:
                 counts[k] += local_counts[k]
-    counts["afterTraceId"] = previous if len(rows) == limit else ""
+    counts["afterTraceId"] = previous if (len(rows) == limit and dirty.get("has_more") is not False) else ""
     return counts
