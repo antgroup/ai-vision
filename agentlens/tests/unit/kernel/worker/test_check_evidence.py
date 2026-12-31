@@ -658,7 +658,7 @@ def test_native_window_binds_only_observed_ids_to_business_source(
             uuid="t", job_uuid=job.uuid, attempt=2, scheduled_at=now, execution_snapshot=frozen
         )
         tasks = Mock()
-        tasks.get_by_uuid.return_value = task
+        tasks.claim_running.return_value = task
         runner = Runner(
             task_table=tasks,
             job_table=None,

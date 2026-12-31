@@ -16,10 +16,12 @@ from sqlalchemy import event
 
 from agentlens.diagnoser.executors.llm import base
 from agentlens.domain.enums import DiagnoserType, ModelConnectionStatus
+from agentlens.domain.errors import Conflict
 from agentlens.infra.llm_judge import LLMJudge
 from agentlens.infra.ob.engine import make_engine, make_session_factory
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.kernel.master.rescue_loop import RescueLoop
 from agentlens.kernel.worker import progress
 from agentlens.kernel.worker.progress import AttemptProgress
 from agentlens.kernel.worker.runner import Runner
@@ -158,6 +160,134 @@ def test_task_api_hides_malformed_foreign_and_retired_progress(task_sessions, ta
         assert "private" not in response.text
     with task_sessions() as session:
         assert not TaskTable(session).write_progress("t", "w", observer.snapshot(1))
+
+
+def test_claim_rolls_back_on_read_error_and_refreshes_cached_rows(task_sessions, monkeypatch):
+    with task_sessions() as session:
+        table = TaskTable(session)
+        assert table.claim_running("t", "wrong-worker") is None
+        assert table.cas_start_running("t", "wrong-worker") is False
+
+        def unavailable(*args):
+            raise RuntimeError("read failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(session, "scalars", unavailable)
+            with pytest.raises(RuntimeError, match="read failed"):
+                table.claim_running("t", "w")
+        cached = session.get(TaskModel, 1)
+        assert cached.status == "dispatched" and cached.attempt == 0
+        session.commit()
+        with task_sessions.begin() as other:
+            other.get(TaskModel, 1).execution_snapshot = {"schema_version": 1}
+        claimed = table.claim_running("t", "w")
+        assert claimed.attempt == 1 and claimed.execution_snapshot == {"schema_version": 1}
+        assert table.claim_running("t", "w") is None
+
+
+def test_late_rescue_decision_keeps_same_worker_new_attempt(task_sessions, task_api, monkeypatch):
+    with task_sessions() as session, task_sessions() as rescuer:
+        tasks = TaskTable(session)
+        assert tasks.cas_start_running("t", "w")
+        rescue = RescueLoop(
+            task_table=TaskTable(rescuer),
+            heartbeat_table=SimpleNamespace(list_alive=lambda _: []),
+            dispatch_timeout_sec=60,
+            alive_threshold_sec=30,
+        )
+        execute = rescuer.execute
+
+        def race(statement, *args, **kwargs):
+            if statement.is_update:
+                assert tasks.reset_orphaned_by_worker("w") == (1, 0)
+                assert tasks.cas_dispatch("t", "w")
+                assert tasks.claim_running("t", "w").attempt == 2
+                assert tasks.write_progress("t", "w", AttemptProgress().snapshot(2))
+            return execute(statement, *args, **kwargs)
+
+        monkeypatch.setattr(rescuer, "execute", race)
+        rescue._rescue_running_dead_worker()
+        current = task_api.get("/api/v1/task/t").json()
+        assert current["status"] == "running"
+        assert current["attempt"] == current["progress"]["attempt"] == 2
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "defer", "source_deleted"])
+def test_rescue_after_start_commit_cannot_lend_the_new_attempt_to_the_old_runner(
+    monkeypatch, task_sessions, task_api, outcome
+):
+    _, job, dataset, _ = inputs()
+    job.diagnoser_uuids = []
+    dataset.spec["query"]["table"] = "signoz_traces"
+    owner = AttemptProgress()
+    owner.stage("hydration")
+    current = owner.snapshot(2)
+    attempted = Event()
+    writes = []
+    original_write = TaskTable.write_progress
+
+    def observe(table, uuid, worker, observation):
+        # A failed first tick lets the old observer send a higher sequence than the new one.
+        if observation.sequence == 1:
+            raise RuntimeError("delayed first publication")
+        accepted = original_write(table, uuid, worker, observation)
+        writes.append((observation.attempt, accepted))
+        attempted.set()
+        return accepted
+
+    def read(*args):
+        assert attempted.wait(5)
+        if outcome == "failure":
+            raise RuntimeError("late read failed")
+        if outcome == "defer":
+            raise Conflict("source_busy")
+        return [], []
+
+    def deleted(*args):
+        raise Conflict("source_data_deleted")
+
+    with task_sessions() as old, task_sessions() as new:
+        tasks = TaskTable(new)
+        commit = old.commit
+
+        def rescue_after_commit():
+            # Pause the first Runner exactly as its start transaction returns.
+            commit()
+            monkeypatch.setattr(old, "commit", commit)
+            assert tasks.reset_orphaned_by_worker("w") == (1, 0)
+            assert tasks.cas_dispatch("t", "w")
+            assert tasks.cas_start_running("t", "w") is True
+            assert tasks.write_progress("t", "w", current)
+            monkeypatch.setattr(TaskTable, "write_progress", observe)
+
+        monkeypatch.setattr(old, "commit", rescue_after_commit)
+        monkeypatch.setattr(progress, "PUBLISH_INTERVAL_SECONDS", 0.02)
+        runner = Runner(
+            task_table=TaskTable(old),
+            job_table=SimpleNamespace(get_by_uuid=lambda _: job),
+            dataset_table=SimpleNamespace(get_by_uuid=lambda _: dataset),
+            diagnoser_table=None,
+            trace_store=SimpleNamespace(read_trace_targets=read),
+            record_store=None,
+            self_uuid="w",
+            session_factory=task_sessions,
+            trace_deletion=(
+                SimpleNamespace(writers=deleted) if outcome == "source_deleted" else None
+            ),
+        )
+        runner._run_sync("t")
+        during = task_api.get("/api/v1/task/t").json()
+        if outcome == "source_deleted":
+            assert not writes
+        else:
+            assert writes == [(1, False)]
+        assert (during["status"], during["attempt"]) == ("running", 2)
+        assert during["progress"] == current.model_dump(mode="json")
+        assert during["finished_at"] is None and during["stats"] is None
+        final = {"source": {"total": 100}, "diagnosers": {}}
+        assert tasks.mark_succeeded("t", "w", 2, stats=final)
+        assert not tasks.mark_failed("t", "w", 1)
+        assert task_api.get("/api/v1/task/t").json()["stats"] == final
 
 
 def test_same_traces_slow_retrieval_and_slow_judge_have_identical_results(

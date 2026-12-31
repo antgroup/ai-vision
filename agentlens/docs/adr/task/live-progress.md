@@ -36,6 +36,10 @@ After rescue an old worker may still be running, and the next read may reach ano
 
 ### Decision
 
+Read the claimed Task within the transaction that increments its attempt. A worker ID
+can be reused after rescue, so a separate read after commit could give an older process
+the next attempt's identity. Match the observed attempt when rescuing a running Task.
+
 Keep one nullable, replaceable progress snapshot on the Task. A periodic observer samples
 the Runner at most once every two seconds, in an independent transaction fenced by Task
 UUID, running status, worker, attempt and increasing sequence. Preserve the Task list sort

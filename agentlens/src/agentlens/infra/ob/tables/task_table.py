@@ -250,9 +250,13 @@ class TaskTable:
         return r.rowcount > 0
 
     def cas_start_running(self, uuid: str, worker: str) -> bool:
-        """status=DISPATCHED → RUNNING; attempt+=1; 不动 msg (msg 由 worker 异步追加)."""
+        """Compatibility entry point for callers that only need the CAS result."""
+        return self.claim_running(uuid, worker) is not None
+
+    def claim_running(self, uuid: str, worker: str) -> Task | None:
+        """Capture this attempt while the start update still owns the row lock."""
         now = datetime.now()
-        r = self.s.execute(
+        start = (
             update(TaskModel)
             .where(
                 TaskModel.uuid == uuid,
@@ -268,8 +272,23 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
-        self.s.commit()
-        return r.rowcount > 0
+        try:
+            task = None
+            if self.s.execute(start).rowcount > 0:
+                # The worker ID can be reused immediately after commit. Refresh even
+                # a previously loaded ORM instance and detach the facts before then.
+                row = self.s.scalars(
+                    select(TaskModel)
+                    .where(TaskModel.uuid == uuid)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                ).one()
+                task = _to_domain(row)
+            self.s.commit()
+            return task
+        except Exception:
+            self.s.rollback()
+            raise
 
     def write_progress(self, uuid: str, worker: str, progress: TaskProgress) -> bool:
         """Replace the latest observation without changing list order or scheduler clocks."""

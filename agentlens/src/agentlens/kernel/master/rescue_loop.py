@@ -114,6 +114,7 @@ class RescueLoop:
                 .where(
                     TaskModel.uuid == m.uuid,
                     TaskModel.worker == dead_worker_uuid,
+                    TaskModel.attempt == attempt,
                     TaskModel.status == TaskStatus.RUNNING.value,
                 )
                 .values(**values)
