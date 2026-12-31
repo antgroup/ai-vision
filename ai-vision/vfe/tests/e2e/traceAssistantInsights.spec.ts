@@ -2,8 +2,12 @@ import { expect, test, type Page } from "@playwright/test"
 import type { OTelSpan } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
 
-function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
-  const name = ref % 2 ? "github.search" : "cache.lookup"
+function tool(
+  ref: number,
+  duration: number | null,
+  code = "OK",
+  name = ref % 2 ? "github.search" : "cache.lookup"
+): OTelSpan {
   const start = Date.UTC(2026, 9, 16) + ref * 80
   return {
     trace_id: trace.traceId,
@@ -159,4 +163,121 @@ test("the coverage question separates missing timings from unknown status on a n
   })
   expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
   expect(fixture.unexpected).toEqual([])
+})
+
+// The root is [1], so the first tool call is [2].
+function sequence(outcomes: string[]) {
+  return outcomes.map((outcome, i) => {
+    const [name, code] = outcome.split(" ")
+    return {
+      ...tool(i + 2, 60, code, name),
+      resource: { "service.name": "sync-worker" },
+    }
+  })
+}
+
+test("consecutive failures link every call and separate the next success", async ({
+  page,
+}, info) => {
+  const { detail, panel, requests, fixture } = await openAssistant(
+    page,
+    sequence([
+      "github.search ERROR",
+      "github.search ERROR",
+      "github.search OK",
+      "cache.lookup ERROR",
+      "github.search ERROR",
+    ])
+  )
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  await expect(
+    panel
+      .getByTestId("assistant-group-row")
+      .filter({ hasText: "github.search" })
+  ).toContainText("3/4")
+  const run = panel.getByTestId("failure-run")
+  await expect(run).toHaveCount(1)
+  await expect(run).toContainText("github.search")
+  await expect(run).toContainText("sync-worker")
+  await expect(run).toContainText("Tool calls 1–2 failed")
+  await expect(run.getByTestId("failure-run-success")).toContainText(
+    "Next call (3) succeeded"
+  )
+  await expect(panel.getByTestId("failure-runs")).toContainText(
+    "It does not show that the whole task recovered."
+  )
+  const calls = run.getByTestId("failure-run-call")
+  await expect(calls).toHaveText(["[2]", "[3]", "[4]"])
+  await page.screenshot({
+    path: info.outputPath("failure-runs.png"),
+    animations: "disabled",
+  })
+  for (const [index, id] of ["tool-2", "tool-3", "tool-4"].entries()) {
+    await calls.nth(index).click()
+    await expect(detail).toHaveAttribute("data-guide-selected", id)
+    // Inspecting a call swaps the assistant for the call's detail.
+    await detail.getByTestId("trace-assistant-open").click()
+  }
+  await calls.first().press("Enter")
+  await expect(detail).toHaveAttribute("data-guide-selected", "tool-2")
+  expect(requests().map(({ path }) => path)).toEqual([
+    "/api/v1/spaces/space-a/trace-assistant/project/traces",
+  ])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("the same failure count split by another tool shows no run", async ({
+  page,
+}, info) => {
+  const { panel, requests } = await openAssistant(
+    page,
+    sequence([
+      "github.search ERROR",
+      "cache.lookup ERROR",
+      "github.search ERROR",
+      "github.search OK",
+      "github.search ERROR",
+    ])
+  )
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  await expect(
+    panel
+      .getByTestId("assistant-group-row")
+      .filter({ hasText: "github.search" })
+  ).toContainText("3/4")
+  await expect(panel).toContainText(
+    "No consecutive failures of one tool were confirmed."
+  )
+  await expect(panel.getByTestId("failure-runs")).toHaveCount(0)
+  await page.screenshot({
+    path: info.outputPath("interrupted-failures.png"),
+    animations: "disabled",
+  })
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+})
+
+test("a long run expands to every call on a narrow screen", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { panel } = await openAssistant(
+    page,
+    sequence(Array.from({ length: 8 }, () => "github.search ERROR"))
+  )
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  const run = panel.getByTestId("failure-run")
+  await expect(run).toContainText("Tool calls 1–8 failed")
+  await expect(run.getByTestId("failure-run-success")).toHaveCount(0)
+  const calls = run.getByTestId("failure-run-call")
+  await expect(calls).toHaveCount(5)
+  await run.getByRole("button", { name: "Show all" }).click()
+  await expect(calls.last()).toHaveText("[9]")
+  await expect(calls).toHaveCount(8)
+  expect(await run.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true
+  )
+  await page.screenshot({
+    path: info.outputPath("long-failure-run.png"),
+    animations: "disabled",
+  })
 })

@@ -5072,7 +5072,18 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{n}}/{{total}} 条记录未上报 {{field}}",
       "reads": "· 出现在 {{n}} 次调用中",
-      "reported": "{{n}}/{{total}} 次模型调用上报了 Token"
+      "reported": "{{n}}/{{total}} 次模型调用上报了 Token",
+      "runs": {
+        "title": "连续失败",
+        "found": "共有 {{n}} 段连续失败。",
+        "none": "未确认同一工具出现连续失败。",
+        "range": "第 {{first}}–{{last}} 次工具调用失败",
+        "next": "紧接着的第 {{n}} 次调用成功",
+        "open": "打开调用 [{{ref}}] {{name}}",
+        "noService": "未上报服务名称",
+        "order": "调用序号按同一父级下工具调用的开始时间排列。",
+        "limit": "成功仅指该次调用，不代表整个任务已恢复。"
+      }
     },
     "starters": {
       "errors": "哪些调用出错了？",
