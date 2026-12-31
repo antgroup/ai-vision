@@ -25,11 +25,16 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
         target = ProjectionTarget(key="k1", space_id="space-1", client=MagicMock(), prices=[])
         projector = ManagedProjector(limit=100, min_workers=1, max_workers=3, scale_up_threshold=10)
         seen_workers = []
+        cursors = []
+        projector.cursors[target.key] = "repair"
 
-        def fake_project_batch(client, *, space_id, prices, limit, after_trace_id, backfill, workers=1):
+        def fake_project_batch(client, *, space_id, prices, limit, after_trace_id, backfill,
+                               pending_after_trace_id, workers=1):
+            cursors.append((after_trace_id, pending_after_trace_id))
             seen_workers.append(workers)
             if len(seen_workers) <= 3:
-                return {"published": 50, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 50, "afterTraceId": "t50"}
+                return {"published": 50, "seen": 50, "pendingOnly": True, "pendingHasMore": True,
+                        "alreadyProjected": 0, "afterTraceId": f"t{len(seen_workers)}"}
             return {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "afterTraceId": ""}
 
         with patch("apps.core.trace_query.signoz.managed_projection.discover_targets", return_value=[target]), \
@@ -40,6 +45,8 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
                 projector.iteration()
 
         self.assertEqual(seen_workers, [1, 2, 3, 3, 2, 1])
+        self.assertEqual(cursors, [("repair", ""), ("repair", "t1"), ("repair", "t2"),
+                                   ("repair", None), ("", "t3"), ("", "")])
         self.assertEqual(projector.current_workers, 1)
         self.assertFalse(projector._has_backlog)
 
