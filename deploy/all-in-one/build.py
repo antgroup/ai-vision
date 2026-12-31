@@ -388,6 +388,11 @@ def package_daily(args):
     package(args.daily_assets, manifest, acceptance, args.archive, receipt, args.output)
 
 
+def candidate_tag(version, architecture, *, seekdb_141=False):
+    suffix = "-seekdb141" if seekdb_141 else ""
+    return f"aiv-all-in-one:{version.lower()}-{architecture}{suffix}"
+
+
 def canonical_tag(reference):
     # Docker drops the default registry and library namespace in RepoTags.
     if reference.startswith(("docker.io/", "index.docker.io/")):
@@ -487,6 +492,10 @@ def build(args):
         raise ValueError(f"use a fresh archive path outside the context: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     tag = canonical_tag(args.tag)
+    if prepared.get("wheel_sha256") == CANDIDATE_WHEELS:
+        required = candidate_tag(prepared["source_candidate"]["product_version"], architecture, seekdb_141=True)
+        if tag != required:
+            raise ValueError(f"Use {required} for the seekdb migration candidate.")
     command = ["docker", "build", "--platform", f"linux/{architecture}", "--tag", args.tag]
     if daily_base:
         reference = args.base or daily_base["reference"]

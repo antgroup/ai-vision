@@ -128,6 +128,21 @@ class UpgradeSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(smoke.QualificationError, "volume"):
                 smoke.verify_running("smoke", {}, 5174, 4318, volume="smoke-data-v0-8-1")
 
+    def test_logical_drill_requires_and_records_the_dedicated_image_tag(self):
+        source = {"release_tag": "v0.7.1", "image_id": "old", "platform": "linux/amd64"}
+        target = {"release_tag": "v0.8.1", "image_id": "new", "image_tag": "aiv-all-in-one:0.8.1-amd64"}
+        receipt = {"installer_sha256": smoke.digest_file(smoke.INSTALLER)}
+        with patch.object(smoke, "file_at"), patch.object(smoke, "ensure_native"), \
+                patch.object(smoke, "qualify_instance", return_value=[]) as deploy, \
+                patch.object(smoke, "artifact", side_effect=[(source, {}), (target, receipt)] * 2):
+            with self.assertRaisesRegex(smoke.QualificationError, "seekdb141"):
+                smoke.qualify("old", "new", "amd64", logical=True)
+            deploy.assert_not_called()
+            target["image_tag"] += "-seekdb141"
+            result = smoke.qualify("old", "new", "amd64", logical=True)
+            self.assertEqual(result["target"]["image_tag"], target["image_tag"])
+            deploy.assert_called_once()
+
     def test_existing_receipt_blocks_installation(self):
         with TemporaryDirectory() as tmp, patch.object(smoke, "qualify") as qualify:
             path = Path(tmp) / "result.json"

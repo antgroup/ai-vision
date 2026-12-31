@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from build import CANDIDATE_WHEELS, PLATFORMS, preparation_source
+from build import CANDIDATE_WHEELS, PLATFORMS, candidate_tag, preparation_source
 from daily import BASE, ROOT, candidate
 
 MACHINES = {"amd64": "x86_64", "arm64": "aarch64"}
@@ -70,7 +70,7 @@ def build(architecture, assets, acceptance, output, *, seekdb_141=False):
             "--wheel", str(work / wheel), "--pymysql-wheel", str(work / pymysql),
             "--supervisor", str(supervisor), "--db-owner", str(work / "aivision-seekdb"),
             "--context", str(context))
-        image_tag = f"aiv-all-in-one:{manifest['product_version'].lower()}-{architecture}"
+        image_tag = candidate_tag(manifest["product_version"], architecture, seekdb_141=seekdb_141)
         archive = work / "image.tar.gz"
         run(*command, "build", "--context", str(context), "--tag", image_tag, "--archive", str(archive))
         run(*command, "package-daily", *frozen, "--archive", str(archive), "--output", str(output))

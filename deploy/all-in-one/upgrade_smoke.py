@@ -291,6 +291,9 @@ def qualify(source_dir, target_dir, architecture, *, logical=False):
     # original end-to-end upgrade still has to finish without interruption.
     if logical:
         require(architecture == "amd64", "Use a native Linux amd64 migration host.")
+        require(target["image_tag"] == "aiv-all-in-one:0.8.1-amd64-seekdb141",
+                "Rebuild the migration candidate with its dedicated -seekdb141 image tag.")
+        after["image_tag"] = target["image_tag"]
         events = qualify_instance(source_dir, target_dir, source, target, interrupt_cutover=False, logical=True)
         return {"status": "passed", "platform": source["platform"], "source": before, "target": after,
                 "logical_migration": events}

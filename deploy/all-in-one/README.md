@@ -150,8 +150,11 @@ requires a logical migration. Use a dedicated host and an offline candidate
 directory. The released images and default build pins remain unchanged.
 For a compatible v0.8.1 source candidate, add `--seekdb-141` to
 `build_candidate.py` with `--architecture amd64`. The builder verifies the
-1.4.1.post3 wheel against its SHA-256. Keep the candidate bundle separate
-from the published bundle. Never mix their images or installers.
+1.4.1.post3 wheel against its SHA-256. The image archive and manifest use
+`aiv-all-in-one:0.8.1-amd64-seekdb141`, so the default
+`aiv-all-in-one:0.8.1-amd64` can coexist on the same daemon. Rebuild any
+earlier migration candidate that shares the default tag. Keep the two
+bundles in separate directories because their filenames still match.
 
 Run the bundled installer with `--upgrade --from-dir "$candidate_dir" --name "$instance"`
 on a supported v0.7.1 or v0.8.0 source. Keep a separate backup and reserve
