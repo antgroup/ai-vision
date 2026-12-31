@@ -52,6 +52,8 @@ def store(snapshot=None):
             events.append("closed")
 
         def scalar(self, statement):
+            if statement.selected_columns.keys() == ["cancel_requested_at"]:
+                return self.local.cancel_requested_at
             assert "FOR UPDATE" in str(statement.compile(dialect=mysql.dialect()))
             assert statement.get_execution_options()["populate_existing"]
             return self.local
@@ -135,7 +137,16 @@ def test_current_snapshot_runner_bound_judge_reserves_dispatches_and_finishes():
         except ExecutorFailure as exc:
             pytest.fail(f"current snapshot cannot reach bounded Judge: {exc.code}")
         assert result.metrics[0].verdict.value == "good"
-        assert events == ["commit", "closed", "commit", "closed", "post", "commit", "closed"]
+        assert events == [
+            "closed",
+            "commit",
+            "closed",
+            "commit",
+            "closed",
+            "post",
+            "commit",
+            "closed",
+        ]
         assert len(posts) == 1
         summary = ledger.summary("task")
         assert summary.reserved_slots == summary.response_confirmed_attempts == 1
@@ -143,6 +154,42 @@ def test_current_snapshot_runner_bound_judge_reserves_dispatches_and_finishes():
         assert row.execution_snapshot == original
     finally:
         runner._close_executors()
+
+
+def test_running_cancel_request_closes_bounded_admission_and_accepts_inflight_usage():
+    from agentlens.domain.errors import TaskCancellationRequested
+
+    ledger, row, _ = store()
+    started = ledger.reserve("task", "w", 1, "already-dispatched")
+    ledger.dispatch("task", started)
+    reserved = ledger.reserve("task", "w", 1, "not-dispatched")
+    row.cancel_requested_at = datetime.now()
+
+    with pytest.raises(TaskCancellationRequested):
+        ledger.reserve("task", "w", 1, "no-new-attempt")
+    with pytest.raises(TaskCancellationRequested):
+        ledger.dispatch("task", reserved)
+
+    ledger.finish(
+        "task",
+        started,
+        AttemptObservation(
+            "response",
+            200,
+            usage=TokenUsage.from_response(
+                {
+                    "usage": {"prompt_tokens": 0, "total_tokens": 7},
+                }
+            ),
+        ),
+    )
+    summary = ledger.summary("task")
+    assert summary.reserved_slots == 2
+    assert summary.response_confirmed_attempts == 1
+    assert summary.total_tokens is None
+    assert summary.known_token_totals["total_tokens"] == 7
+    assert summary.usage_known_attempts["input_tokens"] == 1
+    assert summary.known_token_totals["input_tokens"] == 0
 
 
 @pytest.mark.parametrize("revision", ["1.3.0", "1.2.0", "2.0.0", " 1.4.0", None, True, 1.4])

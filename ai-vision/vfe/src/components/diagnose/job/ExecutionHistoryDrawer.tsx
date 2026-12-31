@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 
 import { listTasks, toTaskRecord } from "../diagnoseApi"
 import type { JobDTO, TaskRecord, TaskStats, TaskStatus } from "../types"
+import { isUnfinished, taskDisplayStatus } from "./taskCancellation"
 import { TaskDetailDialog } from "./TaskDetailDialog"
 import { TaskOutcomeContent } from "./TaskOutcomeContent"
 
@@ -117,6 +118,15 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
+      if (
+        items.some(
+          (task) =>
+            taskDisplayStatus(task.status, task.cancel_requested_at) ===
+            "canceling"
+        )
+      ) {
+        return 2_000
+      }
       return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
     },
   })
@@ -324,6 +334,7 @@ export function ExecutionHistoryDrawer({
                           <td className="px-3 py-2 whitespace-nowrap">
                             <TaskStatusText
                               status={task.status}
+                              cancelRequestedAt={task.cancelRequestedAt}
                               message={
                                 tasksQuery.isFetching ? undefined : task.msg
                               }
@@ -393,12 +404,14 @@ export function TaskStatusText({
   stats,
   metadata,
   sourceDataDeleted,
+  cancelRequestedAt,
 }: {
   status: TaskStatus
   message?: string | null
   stats?: TaskStats | null
   metadata?: TaskRecord["definitionMetadata"]
   sourceDataDeleted?: boolean
+  cancelRequestedAt?: string | null
 }) {
   const { t } = useTranslation()
   const config = {
@@ -414,6 +427,10 @@ export function TaskStatusText({
       label: t("diagnose.job.taskStatus.running"),
       cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
     },
+    canceling: {
+      label: t("diagnose.job.taskStatus.canceling"),
+      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+    },
     succeeded: {
       label: t("diagnose.scope.executionEnded"),
       cls: "bg-[var(--color-bg-success)] text-[var(--color-success)]",
@@ -426,7 +443,7 @@ export function TaskStatusText({
       label: t("diagnose.job.taskStatus.canceled"),
       cls: "bg-muted text-muted-foreground",
     },
-  }[status]
+  }[taskDisplayStatus(status, cancelRequestedAt)]
 
   const content = (
     <span
@@ -482,10 +499,6 @@ function historyWindow(timeRange: TimeRange) {
     startTime: start.toISOString(),
     endTime: now.toISOString(),
   }
-}
-
-function isUnfinished(status: TaskStatus): boolean {
-  return status === "pending" || status === "dispatched" || status === "running"
 }
 
 function formatAbsoluteTime(iso: string): string {

@@ -12,8 +12,8 @@ title: Scheduler 任务恢复
 
 ```yaml
 record_id: scheduler/task-recovery@20260823-0234
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-08-23T02:34+08:00
 decided_at: 2026-08-23T02:34+08:00
 implemented_at: 2026-08-23T02:34+08:00
@@ -50,3 +50,61 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+
+## scheduler-task-recovery@20261231-1801
+
+**Finalize accepted cancellations during recovery**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-1801
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-31T18:01+08:00
+decided_at: 2026-12-31T18:01+08:00
+implemented_at: 2026-12-31T18:06+08:00
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/lifecycle@20261231-1801
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+A Worker can disappear after accepting a stop request and before writing the CANCELED terminal
+state. Requeueing that Task would resume model calls the user requested to stop.
+
+### Decision
+
+- The rescue loop checks DISPATCHED timeouts and RUNNING Tasks with expired Worker heartbeats.
+  Worker startup also recovers tasks assigned to that Worker.
+- Recovery finalizes RUNNING Tasks with an accepted stop request as CANCELED at every attempt
+  count. The rescue CAS checks the Worker and attempt from the scan. Startup recovery checks
+  the Worker assignment and includes all of its orphaned accepted requests.
+- Other eligible Tasks return to PENDING below the attempt limit, preserving `scheduled_at` and
+  clearing the assignment and obsolete Stats. At the limit, they go directly to FAILED and
+  obsolete Stats are cleared. The default limit allows two actual starts.
+- Tasks already finalized by a Runner are excluded from recovery.
+
+### Unchanged
+
+A restarted evaluation starts at the beginning. Recovery does not forcibly terminate a live
+process.
+
+### Impact and risks
+
+Recovery and normal completion must both respect the persisted stop request. An already admitted
+call on an old Worker can still complete and record usage.
+
+### Validation
+
+Exercise Master rescue and Worker startup at and below the limit. Verify that cancellation wins
+over requeueing and that no replacement Worker can start the same Task.
+
+### Implementation notes
+
+Both recovery paths use the Task row's cancellation fence at write time.

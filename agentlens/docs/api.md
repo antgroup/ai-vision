@@ -1136,13 +1136,27 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+Accept a Task cancellation request. Send an empty request body.
 
-**请求体**：无
+| Current state | HTTP 200 response |
+|---|---|
+| `pending` or `dispatched` | `status=canceled` with `cancel_requested_at` and `finished_at` set |
+| `running` | `status=running` with `cancel_requested_at` set and `finished_at=null` |
+| Cancellation already accepted or Task already canceled | The current Task state, with the original request timestamp when available |
 
-**响应 200**：TaskOut（状态变为 canceled）
+The response uses `TaskOut`, with the same `TaskStatus` values as the GET and list endpoints.
+Poll `GET /api/v1/task/{uuid}` or the Task list until `status=canceled` and `finished_at` is set.
+A Worker stops admitting new samples and Judge attempts once it sees the request. An admitted HTTP
+call may finish within its existing timeouts. The Worker drains in-flight work and closes resources
+before finalizing cancellation. Recovery finalizes accepted cancellations if the Worker dies.
 
-**错误**：`404` 不存在；`409` 当前状态不可取消
+For unbounded Judge runs, `judge_usage` is null until a request observation is recorded. Its
+`attempts` count covers recorded observations. Individual token totals are null if any recorded
+observation lacks that field. `usage_known_attempts` and `known_token_totals` give the observed
+coverage and partial total. Bounded runs continue to use `judge_request_summary`. Canceled Tasks
+do not contribute successful quality trend points.
+
+**Errors**. `404` if the Task does not exist. `409` if the Task has already succeeded or failed.
 
 ---
 

@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import { expect, test, type Page } from "@playwright/test"
 import { mcpPage, prepare } from "./traceLabs.fixtures"
 
@@ -33,9 +34,12 @@ function run(job: (typeof jobs)[number], uuid: string, scheduledAt: string) {
     uuid,
     job_uuid: job.uuid,
     status: "succeeded",
+    cancel_requested_at: null as string | null,
     scheduled_at: scheduledAt,
     started_at: scheduledAt,
-    finished_at: new Date(Date.parse(scheduledAt) + 1200).toISOString(),
+    finished_at: new Date(Date.parse(scheduledAt) + 1200).toISOString() as
+      | string
+      | null,
     attempt: 1,
     msg: "",
     gmt_create: scheduledAt,
@@ -43,12 +47,19 @@ function run(job: (typeof jobs)[number], uuid: string, scheduledAt: string) {
   }
 }
 
-async function setup(page: Page, weeklyCount = 51) {
+async function setup(
+  page: Page,
+  weeklyCount = 51,
+  cancellation?: { canManage: boolean; accepted: Promise<void> }
+) {
   await page.clock.setFixedTime(new Date(now))
   await prepare(page)
   await mcpPage(page, {
     navigate: false,
-    spacePermissions: ["diagnosis.read", "diagnosis.job.manage"],
+    spacePermissions: [
+      "diagnosis.read",
+      ...(cancellation?.canManage === false ? [] : ["diagnosis.job.manage"]),
+    ],
   })
   const weekly = Array.from({ length: weeklyCount }, (_, index) =>
     run(
@@ -57,6 +68,11 @@ async function setup(page: Page, weeklyCount = 51) {
       beforeNow(index + 1)
     )
   )
+  if (cancellation) {
+    weekly[0].status = "running"
+    weekly[0].finished_at = null
+  }
+  let cancelCount = 0
   const recent = run(jobs[1], "backfill-new", beforeNow(2))
   const backlog = Array.from({ length: 50 }, (_, index) => ({
     ...run(
@@ -112,6 +128,13 @@ async function setup(page: Page, weeklyCount = 51) {
         total: matching.length,
       })
     }
+    if (cancellation && pathname.endsWith("/tasks/weekly-001/cancel")) {
+      expect(route.request().method()).toBe("POST")
+      cancelCount++
+      await cancellation.accepted
+      weekly[0].cancel_requested_at = now
+      return ok(weekly[0])
+    }
     const taskIndex = tasks.findIndex((task) =>
       pathname.endsWith("/tasks/" + task.uuid)
     )
@@ -127,6 +150,11 @@ async function setup(page: Page, weeklyCount = 51) {
   await page.goto("/diagnose-jobs?spaceId=space-a&agent=Codex&agent_uuid=agent")
   return {
     addTask: (task: ReturnType<typeof run>) => tasks.push(task),
+    cancelCount: () => cancelCount,
+    finishCancellation: () => {
+      weekly[0].status = "canceled"
+      weekly[0].finished_at = now
+    },
     history: page.getByRole("dialog", {
       name: "Execution History",
       exact: true,
@@ -351,4 +379,84 @@ test("returning to a cached page after deletion waits for current rows and total
   await expect(history.getByText("100 total", { exact: true })).toBeVisible()
   await expect(history.getByText("weekly-052", { exact: true })).toBeVisible()
   await expect(next).toBeDisabled()
+})
+
+test("a manager cancels a running evaluation from execution history", async ({
+  page,
+}, info) => {
+  const response = Promise.withResolvers<void>()
+  const { history, open, cancelCount, finishCancellation } = await setup(
+    page,
+    1,
+    {
+      canManage: true,
+      accepted: response.promise,
+    }
+  )
+  const screenshot = (name: string) =>
+    page.screenshot({
+      animations: "disabled",
+      path: process.env.AIVISION_CANCELLATION_SCREENSHOTS
+        ? join(process.env.AIVISION_CANCELLATION_SCREENSHOTS, name)
+        : info.outputPath(name),
+    })
+  await open(jobs[0])
+  const row = history.getByRole("row").filter({ hasText: "weekly-001" })
+  await expect(row.getByText("Running", { exact: true })).toBeVisible()
+  await screenshot("01-running-history.png")
+  await row.getByRole("button").click()
+  const detail = page.getByRole("dialog", { name: "Task Detail", exact: true })
+  const cancel = detail.getByRole("button", {
+    name: "Cancel Task",
+    exact: true,
+  })
+  await expect(cancel).toBeEnabled()
+  await screenshot("02-running-detail.png")
+  await cancel.click()
+  try {
+    await expect(cancel).toBeDisabled()
+    await expect.poll(cancelCount).toBe(1)
+  } finally {
+    response.resolve()
+  }
+  await expect(detail.getByText("Canceling", { exact: true })).toBeVisible()
+  await expect(cancel).toHaveCount(0)
+  await screenshot("03-canceling-detail.png")
+
+  await detail
+    .getByRole("button", { name: "Close", exact: true })
+    .last()
+    .click()
+  await expect(row.getByText("Canceling", { exact: true })).toBeVisible()
+  await screenshot("04-canceling-history.png")
+  await row.getByRole("button").click()
+  await expect(detail.getByText("Canceling", { exact: true })).toBeVisible()
+
+  finishCancellation()
+  await expect(detail.getByText("Canceled", { exact: true })).toBeVisible()
+  await screenshot("05-canceled-detail.png")
+  await detail
+    .getByRole("button", { name: "Close", exact: true })
+    .last()
+    .click()
+  await expect(row.getByText("Canceled", { exact: true })).toBeVisible()
+  await screenshot("06-canceled-history.png")
+  expect(cancelCount()).toBe(1)
+})
+
+test("a viewer cannot cancel a running evaluation", async ({ page }) => {
+  const { history, open, cancelCount } = await setup(page, 1, {
+    canManage: false,
+    accepted: Promise.resolve(),
+  })
+  await open(jobs[0])
+  await history
+    .getByRole("button", { name: "Open execution weekly-001" })
+    .click()
+  const detail = page.getByRole("dialog", { name: "Task Detail", exact: true })
+  await expect(detail.getByText("Running", { exact: true })).toBeVisible()
+  await expect(
+    detail.getByRole("button", { name: "Cancel Task", exact: true })
+  ).toHaveCount(0)
+  expect(cancelCount()).toBe(0)
 })

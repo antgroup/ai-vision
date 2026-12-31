@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from agentlens.domain.enums import TaskStatus
-from agentlens.domain.judge_usage import JudgeRequestSummary
+from agentlens.domain.judge_usage import JudgeRequestSummary, RecordedJudgeUsage
 from agentlens.domain.task_stats import TaskStats
 from agentlens.web.schemas.common import LocalDateTime
 
@@ -16,6 +16,8 @@ class TaskOut(BaseModel):
     scheduled_at: LocalDateTime
     started_at: LocalDateTime | None
     finished_at: LocalDateTime | None
+    cancel_requested_at: LocalDateTime | None = None
+    judge_usage: RecordedJudgeUsage | None = None
     attempt: int
     msg: str
     stats: TaskStats | None = None

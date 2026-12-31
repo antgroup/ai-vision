@@ -20,7 +20,7 @@
     "test:model-connections-navigation": "node --experimental-strip-types --test tests/modelConnectionNavigationDom.test.ts",
     "test:model-pricing": "node --experimental-strip-types --test tests/modelPricing.test.ts tests/modelPricingCurrency.test.ts tests/reportedCostDom.test.ts tests/modelPricingExplain.test.ts",
     "test:llm-diagnoser-spec": "node --experimental-strip-types --test tests/llmDiagnoserSpec.test.ts",
-    "test:diagnosis-time": "node --experimental-strip-types --test tests/diagnosisTime.test.ts tests/badCaseTaskScope.test.ts",
+    "test:diagnosis-time": "node --experimental-strip-types --test tests/diagnosisTime.test.ts tests/badCaseTaskScope.test.ts tests/taskCancellation.test.ts",
     "test:session-io": "node --experimental-strip-types --test tests/sessionIO.test.ts tests/sessionPanel.test.ts tests/sessionMessages.test.ts tests/sessionContentDom.test.ts tests/sessionSources.test.ts tests/sessionViewMode.test.ts",
     "test:framework-metrics": "node --experimental-strip-types --test tests/frameworkMetrics.test.ts tests/frameworkMetricsApi.test.ts tests/nativeQueryApi.test.ts tests/nativeQueryTransport.test.ts tests/frameworkDashboard.test.ts tests/frameworkQueries.test.ts tests/dataTablePaginationDom.test.ts",
     "test:relay-onboarding": "node --experimental-strip-types tests/relayOnboarding.test.ts",

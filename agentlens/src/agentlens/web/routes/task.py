@@ -54,6 +54,8 @@ def _out(t: Task) -> TaskOut:
         scheduled_at=t.scheduled_at,
         started_at=t.started_at,
         finished_at=t.finished_at,
+        cancel_requested_at=getattr(t, "cancel_requested_at", None),
+        judge_usage=getattr(t, "judge_usage", None),
         attempt=t.attempt,
         msg=t.msg,
         stats=stats,
@@ -134,11 +136,10 @@ def cancel_task(
     uuid: str,
     table: TasksDep,
 ) -> TaskOut:
+    table.cas_cancel(uuid)
     t = table.get_by_uuid(uuid)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
-    if t.status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED):
+    if t.status != TaskStatus.CANCELED and t.cancel_requested_at is None:
         raise Conflict(f"task in {t.status.value} cannot be canceled")
-    if not table.cas_cancel(uuid):
-        raise Conflict("task status changed before cancellation")
-    return _out(table.get_by_uuid(uuid))
+    return _out(t)
