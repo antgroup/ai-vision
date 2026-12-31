@@ -45,7 +45,7 @@ class InstallerTelemetryEnvironmentTests(unittest.TestCase):
             "AIVISION_NATIVE_TRACE_MAX_WINDOWS": "150",
             "AIVISION_TELEMETRY_IMPORT_ENABLED": "true",
             "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": "2",
-        }, clear=True), patch.object(installer, "prepare_resource"), \
+        }, clear=True), patch.object(installer, "prepare_resource"), patch.object(installer, "seekdb_version"), \
              patch.object(installer, "output", side_effect=["container-id", healthy]) as docker, \
              redirect_stdout(StringIO()):
             installer.install(args, manifest, None, ({}, {}, "candidate-data"), image="sha256:fixture")

@@ -81,6 +81,25 @@ class UpgradeSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(DemoError, "Lost a persisted Trace"):
             self.data.read()
 
+    def test_readback_requires_both_the_original_operation_and_status(self):
+        self.data.ingest(self.client)
+        self.data.ingest(self.client, failed=True)
+        self.assertEqual(self.request.call_args.kwargs["body"]["resourceSpans"][0]["scopeSpans"][0]
+                         ["spans"][0]["status"]["code"], 2)
+        details = {}
+        for trace in self.data.traces:
+            trace_id = trace["trace_id"]
+            details[trace_id] = {"traceId": trace_id, "spans": [{
+                "trace_id": trace_id, "span_id": trace["root"], "name": "prepare_context",
+                "status": {"code": trace["expected"]},
+            }]}
+        self.client.api.side_effect = lambda path, **kwargs: details[path.split("/")[-2]]
+        self.assertEqual([row["status"] for row in self.data.evidence(self.client)], ["OK", "ERROR"])
+        root = details[self.data.traces[-1]["trace_id"]]["spans"][0]
+        for field, value in (("name", "different"), ("status", {"code": "OK"})):
+            with patch.dict(root, {field: value}), self.assertRaisesRegex(smoke.QualificationError, "status"):
+                self.data.evidence(self.client)
+
     def test_misdirected_credential_never_reaches_the_gateway(self):
         self.request.side_effect = None
         self.request.return_value = 200, {"code": 0, "data": {

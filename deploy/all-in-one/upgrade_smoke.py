@@ -11,6 +11,7 @@ from runpy import run_path
 import secrets
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 from sample_trace import DemoError, Platform, prepare_demo, resource_id, wait_for_trace
@@ -75,7 +76,7 @@ class PersonalData:
         self.traces = []
         self.ingest(client)
 
-    def ingest(self, client):
+    def ingest(self, client, *, failed=False):
         # No session cookies. The original SpaceKey must still authorize this same Agent.
         agent_id = self.agent["agent_uuid"]
         status, reply = memory_request(
@@ -86,13 +87,35 @@ class PersonalData:
         require(status == 200 and reply.get("code") == 0 and minted.get("space_id") == self.space
                 and minted.get("agent_uuid") == agent_id and minted.get("agent_product") == "langfuse"
                 and minted.get("token"), "The original SpaceKey did not authorize the original Agent.")
-        probe = NativeMemoryCanary(partial(memory_request, client), space_id=self.space,
+        def submit(path, **options):
+            if failed:
+                root = options["body"]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+                root["status"] = {"code": 2, "message": "simulated failure"}
+            return memory_request(client, path, **options)
+
+        probe = NativeMemoryCanary(submit, space_id=self.space,
                                    agent_product="langfuse", agent_uuid=agent_id)
         probe.ingest(f"http://127.0.0.1:{self.otlp}", minted["token"])
         trace = {**self.agent, "trace_id": probe.trace_id, "span_count": 2}
         require(all(row["trace_id"] != probe.trace_id for row in self.traces), "Trace identity reused.")
         wait_for_trace(client, self.space, trace)
+        trace.update(root=probe.span_id, expected="ERROR" if failed else "OK")
         self.traces.append(trace)
+
+    def evidence(self, client):
+        result = []
+        for trace in self.traces:
+            params = {key: self.agent[key] for key in ("agent_product", "agent_uuid")}
+            trace_id = trace["trace_id"]
+            detail = client.api(f"{self.scope}/signoz/trace/{trace_id}/detail", params={**params, "detail": "1"})
+            root, = [s for s in detail["spans"] if s["span_id"] == trace["root"]]
+            expected = trace["expected"]
+            codes = ("2", "ERROR", "STATUS_CODE_ERROR") if expected == "ERROR" else ("1", "OK", "STATUS_CODE_OK")
+            require(detail["traceId"] == trace_id and root["trace_id"] == trace_id
+                    and root["name"] == "prepare_context" and str(root["status"]["code"]).upper() in codes,
+                    "Trace identity, operation or status changed.")
+            result.append({"trace_id": trace_id, "operation": "prepare_context", "status": expected})
+        return result
 
     def read(self):
         client = Platform(self.web)
@@ -141,7 +164,9 @@ def artifact(directory, architecture, installer):
     }
 
 
-def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutover):
+def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutover, logical=False):
+    start = time.monotonic()
+    events = []
     name = "aiv-upgrade-" + secrets.token_hex(8)
     volume, backup = name + "-data-v0-8-1", name + "-before-upgrade"
     for kind, resource in (("container", name), ("container", backup), ("volume", name + "-data"),
@@ -164,7 +189,15 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
     settings = settings_checksum(original)
     print("Seeding the original account, pricing, diagnosis and authenticated Trace.", flush=True)
     data = PersonalData(name, web, otlp)
-    data.read()
+    client = data.read()
+
+    def capture(phase, client):
+        events.append({"phase": phase, "elapsed_seconds": round(time.monotonic() - start, 2),
+                       "traces": data.evidence(client)})
+
+    if logical:
+        data.ingest(client, failed=True)
+        capture("source", client)
 
     fail = partial(fail_upgrade, target_cmd, target_dir, env=upgrade_env)
     if interrupt_cutover:
@@ -172,7 +205,7 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
     else:
         print("Rejecting wrong ownership, shared data and insufficient space before stopping.", flush=True)
         verify_preflight(name, original, source["platform"], fail)
-        faults = ("migration_failure", "health_failure", "interruption")
+        faults = ("import_failure",) if logical else ("migration_failure", "health_failure", "interruption")
     for fault in faults:
         print(f"Checking original instance recovery after {fault}.", flush=True)
         fail(name, original, fault)
@@ -181,9 +214,19 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
         verify_telemetry(original, expected)
         require(all(inspect(kind, resource, ".", missing_ok=True) is None for kind, resource in (
             ("container", name + "-upgrade-check"), ("container", name + "-upgrade-copy"),
+            ("container", name + "-upgrade-import"), ("volume", name + "-upgrade-export"),
             ("container", backup), ("network", name + "-upgrade-network"), ("volume", volume))),
             "Recovery left an unpublished upgrade resource behind.")
-        data.ingest(data.read())
+        client = data.read()
+        if logical:
+            rule = client.api(data.scope + "/model-pricing/rules", body={
+                "kind": "manual", "provider": "recovery-smoke", "model": name,
+                "effectiveFrom": "2026-01-01T00:00:00Z", "rates": {"input": "3", "output": "5"},
+            })
+            require(rule in client.api(data.scope + "/model-pricing")["rules"], "Recovery write was lost.")
+            capture("recovered", client)
+        else:
+            data.ingest(client)
 
     if interrupt_cutover:
         print("Interrupting immediately after cutover and resuming the committed copy.", flush=True)
@@ -200,18 +243,29 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
             and inspect("volume", name + "-data", ".Labels").get(RELEASE) == source["release_tag"],
             "The source instance was not preserved as a stopped backup.")
     client = data.read()
+    if logical:
+        labels = inspect("volume", volume, ".Labels")
+        require(labels.get("io.aivision.all-in-one.seekdb") == "1.4.1.post3", "Wrong target engine.")
+        capture("cutover", client)
     print("Ingesting and reading a new Trace with the original SpaceKey.", flush=True)
     data.ingest(client)
 
     print("Recreating the upgraded container and testing retained and new Traces.", flush=True)
-    stop_container(upgraded)
+    if logical:
+        capture("new_write", client)
+        docker("kill", upgraded, name="Interrupt the disposable upgraded instance")
+    else:
+        stop_container(upgraded)
     docker("container", "rm", upgraded, name="Remove stopped upgrade container")
     install(target_cmd, target_dir, name, *ports, env={**env, **expected})
     recreated = verify_running(name, target, web, otlp, volume=volume)
     verify_telemetry(recreated, expected)
     require(recreated != upgraded, "The upgraded container was not recreated.")
     require(settings_checksum(recreated) == settings, "Recreation changed the persistent settings.")
-    data.ingest(data.read())
+    client = data.read()
+    if logical:
+        capture("recreated", client)
+    data.ingest(client)
 
     stop_container(recreated)
     require(inspect("container", original, ".Config.Labels").get(OWNER) == name
@@ -221,9 +275,10 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
     docker("container", "rm", original, recreated, name="Remove stopped smoke containers")
     docker("volume", "rm", volume, name="Remove owned upgraded smoke volume")
     cleanup(name)
+    return events
 
 
-def qualify(source_dir, target_dir, architecture):
+def qualify(source_dir, target_dir, architecture, *, logical=False):
     source_installer = file_at(source_dir, INSTALLER.name)
     source, before = artifact(source_dir, architecture, source_installer)
     target_installer = file_at(target_dir, INSTALLER.name)
@@ -234,6 +289,11 @@ def qualify(source_dir, target_dir, architecture):
     ensure_native(architecture)
     # After the rename we must recover forward. Use another instance so the
     # original end-to-end upgrade still has to finish without interruption.
+    if logical:
+        require(architecture == "amd64", "Use a native Linux amd64 migration host.")
+        events = qualify_instance(source_dir, target_dir, source, target, interrupt_cutover=False, logical=True)
+        return {"status": "passed", "platform": source["platform"], "source": before, "target": after,
+                "logical_migration": events}
     qualify_instance(source_dir, target_dir, source, target, interrupt_cutover=False)
     qualify_instance(source_dir, target_dir, source, target, interrupt_cutover=True)
     return {
@@ -255,6 +315,7 @@ def main(argv=None):
     parser.add_argument("--target-dir", type=Path, required=True)
     parser.add_argument("--architecture", choices=MANIFESTS, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--seekdb-141", action="store_true", help="Run the amd64 logical migration drill.")
     args = parser.parse_args(argv)
     try:
         require(not args.receipt.exists() and not args.receipt.is_symlink(), "Choose a new receipt path.")
@@ -262,7 +323,7 @@ def main(argv=None):
             source_dir = Path(directory).resolve()
             if args.source_tag:
                 fetch_source(source_dir, args.source_tag, args.architecture)
-            result = qualify(source_dir, args.target_dir.resolve(), args.architecture)
+            result = qualify(source_dir, args.target_dir.resolve(), args.architecture, logical=args.seekdb_141)
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
         with args.receipt.open("x", encoding="utf-8") as stream:
             json.dump(result, stream, indent=2, sort_keys=True)

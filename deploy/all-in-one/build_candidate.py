@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from build import PLATFORMS, preparation_source
+from build import CANDIDATE_WHEELS, PLATFORMS, preparation_source
 from daily import BASE, ROOT, candidate
 
 MACHINES = {"amd64": "x86_64", "arm64": "aarch64"}
@@ -27,7 +27,7 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def build(architecture, assets, acceptance, output):
+def build(architecture, assets, acceptance, output, *, seekdb_141=False):
     if platform.system() != "Linux" or platform.machine() != MACHINES[architecture]:
         raise ValueError(f"Personal Edition requires a native Linux {architecture} runner")
     target = f"linux/{architecture}"
@@ -38,7 +38,9 @@ def build(architecture, assets, acceptance, output):
         raise ValueError("Docker daemon architecture differs from the host")
     manifest, _ = candidate(assets, acceptance, expected_source=preparation_source())
     wheel_platform = "manylinux_2_28_" + MACHINES[architecture]
-    wheels = PLATFORMS[architecture]["wheels"]
+    if seekdb_141 and architecture != "amd64":
+        raise ValueError("The logical migration candidate requires Linux amd64")
+    wheels = CANDIDATE_WHEELS if seekdb_141 else PLATFORMS[architecture]["wheels"]
     source = Path(__file__).resolve().parent
     with TemporaryDirectory(prefix="aiv-personal-build-", dir=output.parent) as temp:
         work = Path(temp)
@@ -80,8 +82,10 @@ def main():
     parser.add_argument("--daily-assets", type=Path, required=True)
     parser.add_argument("--acceptance", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--seekdb-141", action="store_true", help="Build the Linux amd64 migration candidate.")
     args = parser.parse_args()
-    build(args.architecture, args.daily_assets.resolve(), args.acceptance.resolve(), args.output.resolve())
+    build(args.architecture, args.daily_assets.resolve(), args.acceptance.resolve(), args.output.resolve(),
+          seekdb_141=args.seekdb_141)
 
 
 if __name__ == "__main__":

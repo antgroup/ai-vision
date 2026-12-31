@@ -23,6 +23,11 @@ WHEELS = {
     "pymysql-1.1.2-py3-none-any.whl":
         "e6b1d89711dd51f8f74b1631fe08f039e7d76cf67a42a323d3178f0f25762ed9",
 }
+CANDIDATE_WHEELS = {
+    "pylibseekdb-1.4.1.post3-cp311-cp311-manylinux_2_28_x86_64.whl":
+        "8725a0ebb139a89c184340c84f79f210c9a7c4b32e4daa676129a42ee8b09335",
+    "pymysql-1.1.2-py3-none-any.whl": WHEELS["pymysql-1.1.2-py3-none-any.whl"],
+}
 BASE_CONFIG = "sha256:44d8f4434bcb025b8cb5c3151be689a906223e47cc3146971feccda936d2e82b"
 BASE_LAYERS = (
     "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
@@ -317,6 +322,8 @@ def prepare_daily(args):
     if context.exists():
         raise ValueError(f"build context already exists: {context}")
     wheels = {wheel.name: wheel for wheel in (args.wheel, args.pymysql_wheel)}
+    if architecture == "amd64" and wheels.keys() == CANDIDATE_WHEELS.keys():
+        platform = {**platform, "wheels": CANDIDATE_WHEELS}
     if wheels.keys() != platform["wheels"].keys():
         raise ValueError("the two wheels must retain their pinned PyPI filenames")
     for name, digest in platform["wheels"].items():
@@ -430,6 +437,9 @@ def verify_context(context):
     if architecture not in PLATFORMS or receipt.get("platform") != f"linux/{architecture}":
         raise ValueError(f"unexpected platform in the prepared context: {context}")
     platform = PLATFORMS[architecture]
+    if (architecture == "amd64" and receipt.get("source_profile") == "daily-source"
+            and receipt.get("wheel_sha256") == CANDIDATE_WHEELS):
+        platform = {**platform, "wheels": CANDIDATE_WHEELS}
     if receipt.get("wheel_sha256") != platform["wheels"]:
         raise ValueError(f"unexpected database wheels in the prepared context: {context}")
     if receipt.get("source_profile") == "daily-source":

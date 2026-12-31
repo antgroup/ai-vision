@@ -143,6 +143,68 @@ telemetry and retained Traces, and use the original SpaceKey to ingest and read
 a new Trace after recovery, upgrade and recreation. A successful run removes
 its resources. A failed run leaves its uniquely named resources for inspection.
 
+## Rehearse the seekdb 1.4.1 candidate on Linux amd64
+
+[The storage change in seekdb 1.4.1](https://docs.seekdb.ai/seekdb/releasenote-v1.4.1/)
+requires a logical migration. Use a dedicated host and an offline candidate
+directory. The released images and default build pins remain unchanged.
+For a compatible v0.8.1 source candidate, add `--seekdb-141` to
+`build_candidate.py` with `--architecture amd64`. The builder verifies the
+1.4.1.post3 wheel against its SHA-256. Keep the candidate bundle separate
+from the published bundle. Never mix their images or installers.
+
+Run the bundled installer with `--upgrade --from-dir "$candidate_dir" --name "$instance"`
+on a supported v0.7.1 or v0.8.0 source. Keep a separate backup and reserve
+exclusive access through recovery. The installer probes the pinned source
+and target images before downtime. Budget three times the current data
+size plus the larger of 20% or 1 GiB. The Docker writable layer must also
+accommodate a physical working copy. Allow enough time for export and
+import by setting `--timeout` in seconds.
+
+1. Stop the entire source container cleanly. The old engine opens a working
+   copy inside its own writable layer. The original volume stays read-only.
+2. A private exchange volume holds settings, the SigNoz metastore and a
+   compressed logical stream for the `aivision`, `signoz` and `agentlens`
+   databases. It contains credentials and must be protected like the source.
+   The importer sees only that exchange and an empty target. The old
+   compression name is mapped to the new engine's `zstd` table option.
+3. Check engine identity, base table definitions and row counts before
+   application migrations. The format covers the product's base tables.
+   Views are rejected. Custom routines, triggers and grants are outside
+   this migration's scope.
+4. Apply the same isolated startup and recovery boundaries described above.
+   Before the source is renamed to `<name>-before-upgrade`, failures remove
+   owned staging resources and restore the old container. After the rename
+   only the target may resume. Recreate with the same candidate bundle.
+   The installer checks the volume engine label even when release tags match.
+
+### Separate checks for the engine and the application
+
+For an engine-only check, use two Python 3.11 environments with PyMySQL 1.1.2
+and pylibseekdb 1.4.0.post2 and 1.4.1.post3 respectively. Set `TMPDIR` to a
+private directory. The [Linux amd64 receipt](seekdb-rehearsal-amd64.json)
+records synthetic database rows, a truncated import, a successful recovery
+write, rejection of a nonempty target and target-only restart after an
+unclean process exit. The temporary directories survive until all checks
+finish. This drill does not exercise application authentication or Docker.
+
+```sh
+python3 deploy/all-in-one/seekdb_rehearsal.py --old-python "$old_python" \
+  --new-python "$new_python" --receipt "$new_receipt"
+```
+
+The separate end-to-end drill requires a native Docker host and both verified
+bundles. It truncates the export before import, checks original account reads
+and a pricing write on recovery, then upgrades, records both Trace IDs,
+operations and statuses, ingests another Trace using the original SpaceKey,
+kills the upgraded smoke container and recreates it on the committed volume.
+Use a fresh receipt path for each run.
+
+```sh
+python3 deploy/all-in-one/upgrade_smoke.py --source-dir "$source_dir" \
+  --target-dir "$candidate_dir" --architecture amd64 --seekdb-141 --receipt "$receipt"
+```
+
 ## Prepare an offline candidate from a qualified release build
 
 Use the exact source checkout, `release-assets-<attempt>` directory, and `candidate-acceptance.json` from a successful product workflow. Keep the assets as downloaded. The preparation command checks the frozen acceptance, resolves each of the five image indexes to its target Linux manifest and config digest, and stages files from the exact locally loaded images. The backend and diagnosis images must share the pinned Python 3.11 Bookworm base. Preload that base and the accepted images for the selected architecture.
