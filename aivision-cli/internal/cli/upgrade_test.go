@@ -338,6 +338,84 @@ func TestOfflineUpgradeRejectsDriftBeforeDeployment(t *testing.T) {
 	}
 }
 
+func TestOfflineUpgradeTraceHistoryStart(t *testing.T) {
+	const key = "AIVISION_NATIVE_TRACE_HISTORY_START"
+	const start = "2026-10-01T00:00:00Z"
+	const later = "2026-12-01T00:00:00Z"
+	for _, tc := range []struct {
+		name, saved, readback string
+	}{
+		{"matching", start, start},
+		{"changed saved start", later, start},
+		{"missing saved start", "", start},
+		{"changed on readback", start, later},
+		{"missing on readback", start, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, kit, path := managedFixture(t)
+			vars, err := s.LoadVars()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.saved != "" {
+				vars[key] = tc.saved
+			}
+			if err := s.SaveVars(vars); err != nil {
+				t.Fatal(err)
+			}
+			var deployments, installs int
+			ops := upgradeOperations{
+				check:  func(*runtime.App) error { return nil },
+				verify: func(*runtime.App, upgradeRelease) error { return nil },
+				inspect: func(app *runtime.App) inspectObject {
+					// 模拟独立于本地配置的运行中容器，避免把本地漂移也写进预期值。
+					live := *app
+					live.Vars = maps.Clone(app.Vars)
+					live.Vars[key] = start
+					if deployments > 0 {
+						live.Vars[key] = tc.readback
+					}
+					return validInspect(t, &live, "running")
+				},
+				deploy: func(app *runtime.App) error {
+					deployments++
+					return s.SaveVars(app.Overrides)
+				},
+				replace: func(string) error { installs++; return nil },
+			}
+			for _, dry := range []bool{true, false} {
+				err := executeUpgrade(s, kit, path, dry, ops)
+				failed := tc.saved != start || (!dry && tc.readback != start)
+				if (err != nil) != failed {
+					t.Errorf("dry=%t: expected rejection=%t, got %v", dry, failed, err)
+				}
+				if err != nil && (!strings.Contains(err.Error(), "mismatch for be") ||
+					strings.Contains(err.Error(), "private-setting") || strings.Contains(err.Error(), start) || strings.Contains(err.Error(), later)) {
+					t.Errorf("unexpected or unredacted error: %v", err)
+				}
+				record, err := s.LoadUpgrade()
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case dry || tc.saved != start:
+					if deployments != 0 || installs != 0 || record != nil {
+						t.Error("preflight mutated the deployment, CLI or journal")
+					}
+				case tc.readback != start:
+					if deployments != 1 || installs != 0 || record == nil || record.Phase != "deploying" {
+						t.Error("readback drift did not stop CLI replacement")
+					}
+				default:
+					if deployments != 1 || installs != 1 || record == nil || record.Phase != "completed" {
+						t.Error("matching history start did not complete the upgrade")
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestOfflineUpgradeReleaseIdentity(t *testing.T) {
 	r, _ := upgradeFixture(t, "0.9.0", "b")
 	old, _ := upgradeFixture(t, "0.7.1", "a")

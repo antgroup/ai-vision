@@ -234,7 +234,7 @@ func matchesSettings(app *runtime.App, c blueprint.Component, live inspectedCont
 	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "SECRET_KEY",
 		"AGENTLENS_OB_URL", "SIGNOZ_OB_URL", "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN", "OB_TENANT_PASSWORD",
 		"OB_SYS_PASSWORD", "SIGNOZ_INGEST_INTERNAL_KEY", "AIVISION_INGEST_SECRET", "SIGNOZ_USER_ROOT_PASSWORD",
-		"AGENTLENS_TOKEN", releaseManifestVar} {
+		"AGENTLENS_TOKEN", "AIVISION_NATIVE_TRACE_HISTORY_START", releaseManifestVar} {
 		if value, ok := env[key]; ok && !slices.Contains(live.Config.Env, key+"="+value) {
 			return false
 		}
