@@ -1,10 +1,11 @@
 import json
 import re
 import time
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from agentlens.domain.diagnosis_record import (
     DiagnosisRecord,
@@ -467,7 +468,10 @@ _LIST_DATETIME_SORT_FIELDS = {
     "diagnosed_at",
     "target_created_at",
 }
-_RECORD_LIST_QUERY_LIMIT = 50_000
+# Rows held at once while reading a list. Category checks also load this many bodies.
+_RECORD_LIST_BATCH_ROWS = 500
+# The physical primary key of one version inside an organization.
+_VERSION_KEY_COLUMNS = ("space_id", "trace_id", "span_id")
 
 
 def _datetime_rank(value: Any) -> float:
@@ -486,24 +490,27 @@ def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
     return normalized
 
 
-def _dedup_list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    best: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        d = _strip_prefix(row)
-        uuid = str(d["uuid"])
-        candidate = (int(d.get("attempt") or 0), _datetime_rank(d.get("period")))
-        current = best.get(uuid)
-        if current is None:
-            best[uuid] = row
-            continue
-        current_d = _strip_prefix(current)
-        current_rank = (
-            int(current_d.get("attempt") or 0),
-            _datetime_rank(current_d.get("period")),
-        )
-        if candidate > current_rank:
-            best[uuid] = row
-    return list(best.values())
+class _ListCandidate(NamedTuple):
+    """The authoritative version of one record, without its display fields."""
+
+    uuid: str
+    sort_value: Any
+    version_key: tuple[Any, ...]
+
+
+def _version_key(row: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(row.get(column) for column in _VERSION_KEY_COLUMNS)
+
+
+def _latest_versions(batches: Iterator[list[dict[str, Any]]]) -> Iterator[dict[str, Any]]:
+    """Keep the first row of each UUID from rows ordered by UUID and newest version."""
+    current: str | None = None
+    for rows in batches:
+        for row in rows:
+            uuid = str(row["attributes.uuid"])
+            if uuid != current:
+                current = uuid
+                yield row
 
 
 def _matches_record_category(
@@ -548,24 +555,36 @@ def _matches_record_category(
     return d["diagnoser_uuid"] in legacy_diagnoser_uuids
 
 
-def _sort_list_items(
-    items: list[DiagnosisRecordListItem], sort_by: str, sort_order: str
-) -> list[DiagnosisRecordListItem]:
-    if sort_by not in _LIST_SORT_FIELDS:
-        raise ValueError(f"unsupported record list sort field: {sort_by!r}")
-    if sort_order not in {"asc", "desc"}:
-        raise ValueError(f"unsupported record list sort order: {sort_order!r}")
-    items = sorted(items, key=lambda item: item.uuid)
-    with_value = [item for item in items if getattr(item, sort_by) is not None]
-    without_value = [item for item in items if getattr(item, sort_by) is None]
+def _read_optional_columns(
+    columns: list[str], read: Callable[[list[str]], Any], *, required: set[str] | None = None
+) -> Any:
+    """Read again without each optional column that the stored records do not have."""
+    columns = list(columns)
+    while True:
+        try:
+            return read(columns)
+        except SignozQueryError as error:
+            missing = _missing_optional_column(error)
+            if missing is None or missing in (required or ()) or missing not in columns:
+                raise
+            columns.remove(missing)
+
+
+def _list_sort_value(row: dict[str, Any], sort_by: str) -> Any:
+    value = row.get(f"attributes.{sort_by}")
     if sort_by in _LIST_DATETIME_SORT_FIELDS:
-        with_value.sort(
-            key=lambda item: _datetime_rank(getattr(item, sort_by)),
-            reverse=sort_order == "desc",
-        )
-    else:
-        with_value.sort(key=lambda item: getattr(item, sort_by), reverse=sort_order == "desc")
-    return with_value + without_value
+        normalized = normalize_record_datetime(value)
+        return normalized.timestamp() if normalized is not None else None
+    return value
+
+
+def _sort_candidates(candidates: list[_ListCandidate], sort_order: str) -> list[_ListCandidate]:
+    """Sort by value, then ascending UUID. Missing values are last in both directions."""
+    ordered = sorted(candidates, key=lambda candidate: candidate.uuid)
+    present = [candidate for candidate in ordered if candidate.sort_value is not None]
+    missing = [candidate for candidate in ordered if candidate.sort_value is None]
+    present.sort(key=lambda candidate: candidate.sort_value, reverse=sort_order == "desc")
+    return present + missing
 
 
 class DiagnosisRecordStore:
@@ -639,9 +658,11 @@ class DiagnosisRecordStore:
         # An exact Task identifies its retained batch, including old source Traces.
         if task_uuid and start_time is None and end_time is None:
             return []
-        # Windowed reads also bound the physical scan. Use now as its upper bound
-        # so delayed writes and later feedback versions remain visible.
-        return self._time_where(start_time, None, default_days) + self._target_time_where(
+        # Windowed reads also bound the physical scan. The upper bound is ahead of now
+        # so delayed writes and a review saved in the current second remain visible.
+        # Without it, a list could still return the version that the review replaced.
+        scan_end = (datetime.now() + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+        return self._time_where(start_time, scan_end, default_days) + self._target_time_where(
             start_time, end_time, default_days
         )
 
@@ -763,6 +784,10 @@ class DiagnosisRecordStore:
         category: str | None = None,
         legacy_diagnoser_uuids: list[str] | None = None,
     ) -> tuple[list[DiagnosisRecordListItem], int]:
+        if sort_by not in _LIST_SORT_FIELDS:
+            raise ValueError(f"unsupported record list sort field: {sort_by!r}")
+        if sort_order not in {"asc", "desc"}:
+            raise ValueError(f"unsupported record list sort order: {sort_order!r}")
         job_uuids = [job_uuid] if isinstance(job_uuid, str) else list(dict.fromkeys(job_uuid))
         if not job_uuids:
             return [], 0
@@ -814,85 +839,185 @@ class DiagnosisRecordStore:
             models.add("")
         where += self._record_time_where(start_time, end_time, task_uuid=task_uuid)
 
-        def _query(columns: tuple[str, ...]) -> list[dict[str, Any]]:
-            # Preserve SQL NULL and JSON null until list items normalize both to "".
-            model_col = self.dialect.nullable_text_col("attributes.model")
-            selected = ", ".join(
-                f"{model_col} AS `attributes.model`"
-                if column == "attributes.model"
-                else self.dialect.select_col(column)
-                for column in columns
-            )
-            sql = f"SELECT {selected} FROM {self.table} WHERE " + " AND ".join(where)
-            parameters = {}
+        normalized_keyword = keyword.casefold() if keyword else ""
+
+        def _matches(row: dict[str, Any]) -> bool:
+            d = _strip_prefix(row)
+            if owner_id and str(d.get("owner_id") or "") != owner_id:
+                return False
+            if review_status is not None and d.get("review_status") != review_status:
+                return False
+            if normalized_keyword and not any(
+                normalized_keyword in str(d.get(key) or "").casefold()
+                for key in ("target_id", "summary")
+            ):
+                return False
+            if exp_ver_ids and not any(
+                f"|{value}|" in str(d.get("exp_ver_id") or "") for value in exp_ver_ids
+            ):
+                return False
+            if models and str(d.get("model") or "") not in models:
+                return False
+            if category is None and frozen_diagnoser_by_task is not None:
+                return d["diagnoser_uuid"] in frozen_diagnoser_by_task.get(d["task_uuid"], [])
+            return True
+
+        # Order versions by a few columns only. Bodies and display fields are read later
+        # by primary key, so the database never sorts or resends them for the whole list.
+        columns = list(dict.fromkeys(["attributes.uuid", f"attributes.{sort_by}"]))
+        if owner_id:
+            columns.append("attributes.owner_id")
+        if review_status is not None:
+            columns.append("attributes.review_status")
+        if normalized_keyword:
+            columns += ["attributes.target_id", "attributes.summary"]
+        if exp_ver_ids:
+            columns.append("attributes.exp_ver_id")
+        if models:
+            columns.append("attributes.model")
+        if category is None and frozen_diagnoser_by_task is not None:
+            columns += ["attributes.task_uuid", "attributes.diagnoser_uuid"]
+        page_end = offset + limit
+
+        def _scan(columns: list[str]) -> tuple[list[_ListCandidate], int]:
+            predicates = list(where)
+            parameters: dict[str, Any] = {}
             if models and "attributes.model" in columns:
+                model_col = self.dialect.nullable_text_col("attributes.model")
                 parameters = {f"model_{i}": value for i, value in enumerate(sorted(models))}
                 placeholders = ", ".join(f":{key}" for key in parameters)
                 predicate = f"{model_col} IN ({placeholders})"
                 if "" in models:
                     predicate = f"({predicate} OR {model_col} IS NULL)"
-                sql += f" AND {predicate}"
-            sql += f" LIMIT {_RECORD_LIST_QUERY_LIMIT}"
-            if parameters:
-                return self.reader.query(sql, parameters=parameters)
-            return self.reader.query(sql)
-
-        columns = list(_LIST_COLUMNS)
-        columns.append("attributes.record.body")
-        while True:
-            try:
-                rows = _query(tuple(columns))
-                break
-            except SignozQueryError as error:
-                missing = _missing_optional_column(error)
-                if missing is None:
-                    raise
-                if exp_ver_ids and missing == "attributes.exp_ver_id":
-                    return [], 0
-                if models and "" not in models and missing == "attributes.model":
-                    return [], 0
-                if missing not in columns:
-                    raise
-                columns.remove(missing)
-        rows = _dedup_list_rows(rows)
-        if category is not None:
-            rows = [
-                row
-                for row in rows
-                if _matches_record_category(
-                    row, category, frozen_diagnoser_by_task or {}, legacy_diagnoser_uuids or []
+                predicates.append(predicate)
+            sql = (
+                f"SELECT {self._select_list([*columns, *_VERSION_KEY_COLUMNS])} "
+                f"FROM {self.table} WHERE {' AND '.join(predicates)} "
+                f"ORDER BY {self._c('attributes.uuid')} ASC, {self._version_order()}"
+            )
+            batches = self.reader.query_batches(
+                sql, batch_size=_RECORD_LIST_BATCH_ROWS, parameters=parameters
+            )
+            candidates: list[_ListCandidate] = []
+            total = 0
+            for row in _latest_versions(batches):
+                if not _matches(row):
+                    continue
+                total += 1
+                candidates.append(
+                    _ListCandidate(
+                        str(row["attributes.uuid"]),
+                        _list_sort_value(row, sort_by),
+                        _version_key(row),
+                    )
                 )
-            ]
-        items = [_list_item_from_row(row) for row in rows]
-        if owner_id:
-            items = [item for item in items if item.owner_id == owner_id]
-        if review_status is not None:
-            items = [item for item in items if item.review_status.value == review_status]
-        if keyword:
-            normalized_keyword = keyword.casefold()
-            items = [
-                item
-                for item in items
-                if normalized_keyword in item.target_id.casefold()
-                or normalized_keyword in item.summary.casefold()
-            ]
+                # Later rows cannot move a candidate forward, so drop those past the page.
+                if category is None and len(candidates) >= 2 * page_end + _RECORD_LIST_BATCH_ROWS:
+                    candidates = _sort_candidates(candidates, sort_order)[:page_end]
+            return _sort_candidates(candidates, sort_order), total
+
+        # A filter on a column that no stored record has can match nothing.
+        required = set()
         if exp_ver_ids:
-            items = [
-                item
-                for item in items
-                if any(f"|{value}|" in item.exp_ver_id for value in exp_ver_ids)
+            required.add("attributes.exp_ver_id")
+        if models and "" not in models:
+            required.add("attributes.model")
+        try:
+            candidates, total = _read_optional_columns(columns, _scan, required=required)
+        except SignozQueryError as error:
+            if _missing_optional_column(error) in required:
+                return [], 0
+            raise
+        if category is not None:
+            candidates = self._filter_category(
+                candidates, category, frozen_diagnoser_by_task or {}, legacy_diagnoser_uuids or []
+            )
+            total = len(candidates)
+        page = candidates[offset:page_end]
+        rows = self._read_versions(page, [*_LIST_COLUMNS, "attributes.record.body"])
+        return [_list_item_from_row(row) for row in rows], total
+
+    def _select_list(self, columns: list[str]) -> str:
+        # Preserve SQL NULL and JSON null until list items normalize both to "".
+        return ", ".join(
+            f"{self.dialect.nullable_text_col(column)} AS `{column}`"
+            if column == "attributes.model"
+            else self.dialect.select_col(column)
+            for column in dict.fromkeys(columns)
+        )
+
+    def _version_order(self) -> str:
+        """Newest version first. Ties end at the primary key, so the order is total."""
+        return ", ".join(
+            [
+                f"COALESCE(CAST({self._c('attributes.attempt')} AS SIGNED), 0) DESC",
+                f"{self._c('period')} DESC",
+                f"{self.dialect.nullable_text_col('attributes.reviewed_at')} DESC",
+                *(self._c(column) for column in _VERSION_KEY_COLUMNS),
             ]
-        if models:
-            items = [item for item in items if item.model in models]
-        if category is None and frozen_diagnoser_by_task is not None:
-            items = [
-                item
-                for item in items
-                if item.diagnoser_uuid in frozen_diagnoser_by_task.get(item.task_uuid, [])
-            ]
-        items = _sort_list_items(items, sort_by, sort_order)
-        total = len(items)
-        return items[offset : offset + limit], total
+        )
+
+    def _read_versions(
+        self, candidates: list[_ListCandidate], columns: list[str]
+    ) -> list[dict[str, Any]]:
+        """Load exactly the selected physical versions, in the given order."""
+        rows: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for start in range(0, len(candidates), _RECORD_LIST_BATCH_ROWS):
+            parameters: dict[str, Any] = {}
+            versions = []
+            # Match whole keys. With one IN list per column, the database scans every span.
+            for i, candidate in enumerate(candidates[start : start + _RECORD_LIST_BATCH_ROWS]):
+                names = [f"{column}_{i}" for column in _VERSION_KEY_COLUMNS]
+                parameters.update(zip(names, candidate.version_key, strict=True))
+                key = " AND ".join(
+                    f"{self._c(column)} = :{name}"
+                    for column, name in zip(_VERSION_KEY_COLUMNS, names, strict=True)
+                )
+                versions.append(f"({key})")
+            where = " AND ".join(
+                [*self._base_where(parameters=parameters), f"({' OR '.join(versions)})"]
+            )
+
+            def _query(
+                columns: list[str], where: str = where, parameters: dict[str, Any] = parameters
+            ) -> list[dict[str, Any]]:
+                return self.reader.query(
+                    f"SELECT {self._select_list([*columns, *_VERSION_KEY_COLUMNS])} "
+                    f"FROM {self.table} WHERE {where}",
+                    parameters=parameters,
+                )
+
+            rows.update((_version_key(row), row) for row in _read_optional_columns(columns, _query))
+        # Retention or Trace deletion can remove a version after it was selected.
+        return [
+            rows[candidate.version_key] for candidate in candidates if candidate.version_key in rows
+        ]
+
+    def _filter_category(
+        self,
+        candidates: list[_ListCandidate],
+        category: str,
+        frozen_diagnoser_by_task: dict[str, list[str]],
+        legacy_diagnoser_uuids: list[str],
+    ) -> list[_ListCandidate]:
+        matched: set[tuple[Any, ...]] = set()
+        columns = [
+            "attributes.uuid",
+            "attributes.job_uuid",
+            "attributes.task_uuid",
+            "attributes.diagnoser_uuid",
+            "attributes.record.body",
+        ]
+        for start in range(0, len(candidates), _RECORD_LIST_BATCH_ROWS):
+            batch = candidates[start : start + _RECORD_LIST_BATCH_ROWS]
+            matched.update(
+                _version_key(row)
+                for row in self._read_versions(batch, columns)
+                if _matches_record_category(
+                    row, category, frozen_diagnoser_by_task, legacy_diagnoser_uuids
+                )
+            )
+        return [candidate for candidate in candidates if candidate.version_key in matched]
 
     def query_records_multi(
         self,

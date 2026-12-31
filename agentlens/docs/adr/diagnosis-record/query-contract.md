@@ -367,3 +367,112 @@ Implemented under the current user authorization after review of this decision. 
 limited to record time predicates, proxy defaults and the fixed-Task frontend request. No artificial
 wide dates, collector limits, TaskStats semantics or source Trace data are changed. Targeted tests
 first reproduced the implicit-window and overwritten-endpoint failures, then passed after the fix.
+
+## diagnosis-record-query-contract@20261231-2228
+
+**List every retained logical record**
+
+```yaml
+record_id: diagnosis-record/query-contract@20261231-2228
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:28+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - diagnosis-record/query-contract@20261028-1518
+related_records:
+  - diagnosis-record/verdict-derivation@20260823-1933
+  - metric-result/evidence@20260823-1933
+  - executor/result-parsing@20260823-1933
+affected_objects:
+  - http-api
+  - security
+  - trace-retrieval
+canonical_doc: docs/api.md
+```
+
+### Background
+
+Each review appends a physical version of its record. Lists read at most 50,000 physical versions
+before they select the authoritative one, so a batch with many reviews reports an incomplete total,
+omits records, and can show a version that a review has already replaced.
+
+### Decision
+
+- Record queries require one or more Job UUIDs. A nonempty `task_uuid` with both `start_time` and
+  `end_time` omitted selects that batch without an implicit object-time or write-period predicate.
+  Django forwards this request without injecting dates. The fixed-Task UI omits its global time filter.
+- Other record queries retain the seven-day default start and current-time default end. Explicit
+  endpoints are preserved, including requests supplying only one endpoint. The effective half-open
+  interval filters `attributes.target_created_at`; its start also bounds the write `period`, whose
+  upper bound is one minute ahead of now, so delayed writes and feedback saved in the current second
+  are included. An empty Task ID does not opt out.
+- List reads filter verdict before selecting one authoritative version per logical record UUID: the
+  highest attempt, then the newest write `period`, then the latest review time, then the lowest
+  physical key. Review status and all other list filters apply to the selected version only.
+- Lists have no physical-candidate cap. `total` counts every matching logical record. Items sort by
+  the requested field, then by ascending UUID, with missing timestamps last in both directions.
+- One statement orders the matching versions without `record.body` and is read in batches of at most
+  500 rows. Display fields and `record.body` are then read by physical key for the requested page.
+  Category checks need the body and read it for every candidate, also in batches of at most 500.
+  Record identity is validated before a frozen definition is projected. Lists expose compact fields,
+  not Trace, Prompt, spec or private policy.
+- A request selects versions from one statement snapshot. Separate page requests share no snapshot: a
+  review becomes visible to the first request that starts after it is stored, and can shift later
+  pages when it changes filter membership or the sort value.
+- Lists and details expose `space_uuid` and an allowlisted `diagnoser_definition`. A definition requires
+  Record snapshot schema 3, score `lightweight-v1`, matching UUID/version, and bounded public fields.
+  Invalid or mismatched bodies have no definition; current catalog data cannot replace it.
+- Django may use a Record's valid frozen definition only after a non-Quick Task context has expired and
+  Record Space, Job Space/Agent and user permissions are rechecked. It marks `definition_source` as
+  `record_snapshot`. Quick receipt expiry, permission denial and cross-scope requests remain denied;
+  missing frozen definitions remain unsupported. Frontend names and metric labels accept this source
+  without recomputing historic values, quality or feedback.
+- New bodies store `execution`, `metrics`, `trace_snapshot`, feedback and non-derived metadata.
+  Verdict and summary are derived at write time for promoted fields and at detail read time from the
+  body; detail reads do not validate those derived fields against promoted values. Removed score,
+  threshold, raw value, passed, confidence and top-level evidence fields are not restored.
+- The existing temporary legacy-body adapter remains: when `metrics` and `execution` are both absent,
+  old `results` become good/bad/failed Metrics, preserving reasons and Metric evidence. An all-failed
+  legacy result produces `legacy_execution_failed`; otherwise Execution succeeds, retaining local
+  failed Metrics. Old top-level evidence becomes execution evidence. Feedback writes the new body.
+  Remove this adapter only after the old production records have expired, not solely by calendar date.
+- Feedback supports `pending`, `confirmed`, `falsePositive`, `skipped` and `cannotJudge`; its optional
+  body field is `remark`. Owner filtering remains exact and optional, experiment tokens use OR
+  semantics, and the existing model, category and keyword filters remain available.
+
+### Unchanged
+
+AgentLens does not authorize end users via Space/Agent query parameters; Django must enforce the
+existing boundary before forwarding. TaskStats remains independent of record queries. Record writes,
+retention, detail lookups, verdict derivation, frozen definitions and feedback semantics do not change.
+
+### Impact and risks
+
+Every page scans all matching versions, so its cost grows with their number and hardly depends on
+the offset. Application memory holds one batch and compact keys: at most twice the page end plus 500,
+or one for each candidate when a category is given. Clients should narrow broad queries with a Task
+or a time window. The scan may run for `SIGNOZ_QUERY_TIMEOUT_SEC`. A scan that takes longer fails
+instead of returning a partial result. Rolling back restores the truncation without changing stored data.
+
+### Alternatives
+
+- Raising the cap moves the truncation point and loads more bodies into memory.
+- Several keyset scans bound each statement, but they read different snapshots within one request and
+  repeat the sort for every batch.
+- A stored projection of current versions would make pages cheaper. It needs a schema, a backfill and
+  its own consistency rules, which this decision does not require.
+
+### Validation
+
+Read all pages of 60,000 logical records with 40,000 appended reviews and compare them with an
+independently ordered list. Cover pending-to-confirmed transitions, tied and missing timestamps,
+every sort field across Jobs, organization isolation, records without later fields, deletion between
+the two reads, and category filters that span batches. Run the same statements on a supported
+OceanBase or seekdb engine.
+
+### Implementation notes
+
+Proposed together with the implementation for issue #675. It needs no schema change, migration or new
+HTTP parameter.

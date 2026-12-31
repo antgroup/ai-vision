@@ -1,5 +1,6 @@
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -28,6 +29,16 @@ class SignozClient(Protocol):
         parameters: dict[str, Any] | None = None,
         preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]: ...
+
+    def query_batches(
+        self,
+        sql: str,
+        *,
+        batch_size: int,
+        log_sql: bool = True,
+        parameters: dict[str, Any] | None = None,
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Run one statement and hold at most ``batch_size`` of its rows at a time."""
 
     def query_select(
         self,
@@ -110,6 +121,16 @@ class InMemorySignozClient:
                 ),
                 reverse=True,
             )
+        elif "ORDER BY attributes.uuid ASC, COALESCE(CAST(attributes.attempt" in order_sql:
+            result.sort(
+                key=lambda row: (
+                    int(row.get("attributes.attempt") or 0),
+                    str(row.get("period") or ""),
+                    str(row.get("attributes.reviewed_at") or ""),
+                ),
+                reverse=True,
+            )
+            result.sort(key=lambda row: str(row["attributes.uuid"]))
         elif "ORDER BY attributes.attempt DESC, period DESC" in order_sql:
             result.sort(
                 key=lambda row: (
@@ -134,6 +155,18 @@ class InMemorySignozClient:
         if limit_match:
             result = result[: int(limit_match.group(1))]
         return result
+
+    def query_batches(
+        self,
+        sql: str,
+        *,
+        batch_size: int,
+        log_sql: bool = True,
+        parameters: dict[str, Any] | None = None,
+    ) -> Iterator[list[dict[str, Any]]]:
+        rows = self.query(sql, log_sql=log_sql, parameters=parameters)
+        for start in range(0, len(rows), batch_size):
+            yield rows[start : start + batch_size]
 
     def seed(self, table: str, records: list[dict]) -> None:
         self._tables[table].extend(records)
@@ -186,6 +219,8 @@ def _parse_simple_sql(
         order = re.search(r"(?<=\s)ORDER\s+BY(?=\s)", where_clause, re.IGNORECASE)
         if order is not None:
             where_clause = where_clause[: order.start()]
+        # Leave out a final list of alternative row keys and return more rows than asked.
+        where_clause = re.sub(r" AND \(\(.* OR .*\)\)$", "", where_clause)
         # Flatten conjunction groups without altering quoted literals or IN lists.
         where_clause = _CONJUNCTION_GROUPING.sub(lambda match: match.group(1) or "", where_clause)
         for token in where_clause.split(" AND "):
