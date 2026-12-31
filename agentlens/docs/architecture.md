@@ -174,6 +174,10 @@ Rescue 后旧 attempt 仍可写物理记录，查询按逻辑 UUID 选择最高 
 起点到当前时间的 `period` 物理扫描边界，用于查询规划并覆盖延迟写入和反馈版本，不改变业务过滤口径。
 查询使用固定的 Span name 和提升属性区分记录类型。
 
+For resumed explicit selections, the SUCCEEDED Task row stores verified inherited attempts in
+frozen Trace order. Trace history uses that provenance to authorize one exact attempt for each
+Trace. Links still resolve the canonical record version used by standard detail reads.
+
 旧 `attributes.record.body.context` JSON 仍恢复到 `trace_snapshot.context`，按原权限读取已保存事实。
 历史读取不依赖退役 Projector 或旧 Worker，不重新判定、补造或回填旧结果。
 

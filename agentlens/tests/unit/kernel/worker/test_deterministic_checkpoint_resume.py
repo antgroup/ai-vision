@@ -5,7 +5,17 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import Integer, MetaData, create_engine, event, update
+from sqlalchemy import (
+    Column,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    delete,
+    event,
+    update,
+)
 from sqlalchemy.orm import sessionmaker
 
 from agentlens.diagnoser.base import Executor, PreEvaluateDecision
@@ -22,15 +32,19 @@ from agentlens.domain.enums import (
 )
 from agentlens.domain.execution_policy import bounded_core_execution_policy
 from agentlens.infra.antcollector import InMemoryAntcollectorClient
-from agentlens.infra.ob.models import TaskCheckpointModel, TaskModel
+from agentlens.infra.ob.models import JobModel, TaskCheckpointModel, TaskModel
 from agentlens.infra.ob.tables.task_checkpoint_table import TaskCheckpointTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.signoz.client import InMemorySignozClient
+from agentlens.infra.signoz.ob_client import SignozObClient
 from agentlens.kernel.worker.runner import Runner, _RunAcc
 from agentlens.service import diagnosis_record_store
 from agentlens.service.datasource.signoz import TraceStore
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.execution_snapshot import build_execution_snapshot
+from agentlens.service.quick_runs import MANAGED_BY
+from agentlens.service.trace_run_history import trace_run_history
+from agentlens.web.schemas.diagnosis_record import record_detail_out
 
 TASK = "task"
 NOW = datetime(2026, 12, 30, 12)
@@ -82,7 +96,7 @@ def sessions(tmp_path, request):
         connection.create_function("concat", -1, lambda *parts: "".join(parts))
 
     metadata = MetaData()
-    for model in (TaskModel, TaskCheckpointModel):
+    for model in (JobModel, TaskModel, TaskCheckpointModel):
         table = model.__table__.to_metadata(metadata)
         table.c.id.type = Integer()
     metadata.create_all(engine)
@@ -374,6 +388,162 @@ def test_explicit_resume_only_reads_uncommitted_ids_in_frozen_order(sessions, mo
     assert evaluation.run("worker-2").status == TaskStatus.SUCCEEDED
     assert evaluation.traces.explicit == explicit[2:]
     assert evaluation.evaluated == [5, 4, 3]
+
+
+def test_explicit_resume_preserves_trace_history_after_checkpoint_deletion(sessions, monkeypatch):
+    evaluation = Evaluation(sessions, monkeypatch)
+    keys = [KEYS[i - 1] for i in (21, 1, 23, 2)]
+    frozen = snapshot(explicit=keys)
+    frozen["job"]["spec"]["save_badcase_only"] = False
+    frozen["dataset"]["spec"].update(
+        space_column="space_id",
+        space_filter="space",
+        username_column="owner",
+        username="user",
+        agent_product_column="product",
+        agent_product_filter="agent",
+    )
+    receipt = {
+        "receipt_uuid": "receipt",
+        "task_uuid": TASK,
+        "job_uuid": "job",
+        "dataset_uuid": "dataset",
+    }
+    with sessions.begin() as session:
+        session.add(
+            JobModel(
+                uuid="job",
+                space_uuid="space",
+                agent_uuid="agent",
+                name="Job",
+                dataset_uuid="dataset",
+                trigger_type="manual",
+                status="enabled",
+                spec={"managed_by": MANAGED_BY, "quick_receipt": receipt},
+            )
+        )
+    receipt |= {"trace_ids": keys, "dataset_spec": frozen["dataset"]["spec"]}
+
+    seed(sessions, frozen)
+    evaluation.stop_at = 23
+    evaluation.run("worker-1", interval=2, expect_loss=True)
+    assert evaluation.committed == [(2, 2)]
+    evaluation.rescue()
+    evaluation.evaluated.clear()
+    evaluation.stop_at = None
+    assert evaluation.run("worker-2").status == TaskStatus.SUCCEEDED
+    assert evaluation.evaluated == [23, 2]
+    assert evaluation.checkpoints.load_checkpoint(TASK) is None
+    rows = evaluation.telemetry.records["diagnoses"]
+    assert [row["attributes.attempt"] for row in rows] == [1, 1, 2, 2]
+
+    # Execute the real windowed record query using the actual rows written by both workers.
+    engine = create_engine("sqlite://")
+    table = Table(
+        "diagnoses",
+        MetaData(),
+        *(Column(key, Integer if key == "attributes.attempt" else String) for key in rows[0]),
+        Column("space_id", String),
+    )
+    table.create(engine)
+    records = DiagnosisRecordStore(SignozObClient("", engine=engine), None, table=table.name)
+
+    def replace_records(rows):
+        with engine.begin() as connection:
+            connection.execute(delete(table))
+            connection.execute(table.insert(), [row | {"space_id": "space"} for row in rows])
+
+    def history():
+        with sessions() as session:
+            return [
+                trace_run_history(
+                    session,
+                    records,
+                    record_detail=record_detail_out,
+                    space_uuid="space",
+                    agent_uuid="agent",
+                    trace_id=key,
+                    receipts=[receipt],
+                )[TASK]
+                for key in keys
+            ]
+
+    # Give the stale tail record a separate UUID so the exact attempt check, rather
+    # than logical UUID deduplication, is what rejects it.
+    stale = deepcopy(rows[2])
+    body = json.loads(stale["attributes.record.body"])
+    body.update(uuid="uncommitted", attempt=1)
+    stale.update(
+        {
+            "attributes.uuid": body["uuid"],
+            "attributes.attempt": 1,
+            "attributes.record.body": json.dumps(body),
+        }
+    )
+    replace_records([*rows[:2], rows[3], stale])
+    assert history()[2]["checks"][0] == {
+        "diagnoser_uuid": "rule",
+        "name": "Rule",
+        "outcome": "unknown",
+        "record_uuid": None,
+    }
+    replace_records([*rows, stale])
+    recovered_history = history()
+    assert [item["checks"][0]["outcome"] for item in recovered_history] == [
+        "bad",
+        "good",
+        "bad",
+        "good",
+    ]
+    for key, item in zip(keys, recovered_history, strict=True):
+        assert item["status"] == "succeeded"
+        detail = records.get_record(item["checks"][0]["record_uuid"])
+        assert detail.target_id == key
+        assert detail.verdict.value == item["checks"][0]["outcome"]
+
+    # A provenance map whose digest no longer binds the authorized order cannot
+    # supply an attempt for any check.
+    with sessions.begin() as session:
+        task = session.query(TaskModel).one()
+        assert task.verified_prefix_attempts["attempts"] == [1, 1]
+        task.verified_prefix_attempts = task.verified_prefix_attempts | {"inputs_digest": "0" * 64}
+    assert all(item["checks"][0]["outcome"] == "unknown" for item in history())
+
+    with sessions.begin() as session:
+        session.execute(delete(TaskModel).where(TaskModel.uuid == TASK))
+    baseline = Evaluation(sessions, monkeypatch)
+    seed(sessions, frozen)
+    assert baseline.run("worker-1", interval=2).status == TaskStatus.SUCCEEDED
+    replace_records(baseline.telemetry.records["diagnoses"])
+    assert recovered_history == history()
+    engine.dispose()
+
+
+def test_explicit_checkpoint_without_attempt_provenance_replays_full_selection(
+    sessions, monkeypatch
+):
+    evaluation = Evaluation(sessions, monkeypatch)
+    keys = KEYS[:4]
+    frozen = snapshot(explicit=keys)
+    frozen["job"]["spec"]["save_badcase_only"] = False
+    seed(sessions, frozen)
+    evaluation.stop_at = 3
+    evaluation.run("worker-1", interval=2, expect_loss=True)
+    with sessions.begin() as session:
+        checkpoint = session.query(TaskCheckpointModel).one()
+        state = dict(checkpoint.accumulator)
+        del state["input_attempts"]
+        checkpoint.accumulator = state
+
+    evaluation.rescue()
+    evaluation.evaluated.clear()
+    evaluation.stop_at = None
+    assert evaluation.run("worker-2").status == TaskStatus.SUCCEEDED
+    assert evaluation.evaluated == [1, 2, 3, 4]
+    assert evaluation.traces.explicit == keys
+    assert evaluation.checkpoints.load_checkpoint(TASK) is None
+    with sessions() as session:
+        assert session.query(TaskModel).one().verified_prefix_attempts is None
 
 
 def test_batch_does_not_commit_when_records_are_missing(sessions, monkeypatch):

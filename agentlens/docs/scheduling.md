@@ -256,6 +256,14 @@ native source identities for validation. Span reads, pre-evaluation, evaluation 
 writes start after the committed prefix. Replay of any later inputs uses the same logical
 record UUIDs. SigNoz keeps the existing physical attempt and publication timestamps.
 
+Explicit selections track the attempt that completed each input. The SUCCEEDED CAS saves the
+inherited prefix attempts on the Task row with a digest of the frozen Trace order. Trace history
+uses the saved attempt for an inherited input and the successful attempt for the tail. This evidence
+survives checkpoint cleanup. A legacy explicit checkpoint without attempt provenance triggers a full
+replay under the replacement attempt. Apply migration `016` before starting upgraded Workers,
+and use upgraded Workers for explicit checkpoint recovery. Tasks finalized before provenance was
+available retain their existing history behavior.
+
 Each successful save sets `expires_at` to local time plus `TASK_RETENTION_DAYS`. The Worker's
 success or failure CAS and the cancellation CAS delete the row in the same transaction. The Master's
 TaskCleanupLoop also removes a bounded batch of expired rows and rows whose Tasks are terminal

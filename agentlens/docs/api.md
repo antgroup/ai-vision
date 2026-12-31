@@ -1749,6 +1749,9 @@ descending attempt/period order as standard Record detail. Only a unique latest
 version with a readable canonical detail, consistent envelope, matching Space
 and exact check identity supplies a verdict and link. A tied latest version or
 mismatched detail leaves the check without Record evidence.
+A succeeded deterministic Task that reused explicit inputs authorizes each inherited Trace
+against its verified committed attempt. Other inputs use the Task attempt. If stored provenance
+fails validation against the frozen Trace order, the check has no Record link.
 A recorded single-trace check skip remains visible when another projection was
 incomplete. Multi-trace selections require complete all-skipped coverage to
 prove a skip without a Record. Mixed counters leave the outcome unknown.

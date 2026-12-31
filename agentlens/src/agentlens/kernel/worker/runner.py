@@ -55,7 +55,7 @@ from agentlens.domain.enums import (
     Verdict,
 )
 from agentlens.domain.errors import Conflict
-from agentlens.domain.execution_policy import validate_execution_policy
+from agentlens.domain.execution_policy import validate_execution_policy, validate_prefix_attempts
 from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxExecutionContext
@@ -497,6 +497,27 @@ def _validate_checkpoint(
         )
     ):
         raise _CheckpointRejected("invalid progress")
+
+
+def _checkpoint_prefix_attempts(checkpoint: TaskCheckpointModel) -> list[int] | None:
+    """Return None for a legacy explicit checkpoint without provenance."""
+    count = checkpoint.completed_count
+    if not count:
+        return []
+    state = checkpoint.accumulator
+    if not isinstance(state, dict):
+        raise _CheckpointRejected("invalid accumulator state")
+    if "input_attempts" not in state:
+        return None
+    try:
+        attempts = validate_prefix_attempts(
+            state["input_attempts"], max_inputs=count, max_attempt=checkpoint.attempt
+        )
+    except ValueError:
+        raise _CheckpointRejected("invalid input attempt provenance") from None
+    if len(attempts) != count or attempts[-1] != checkpoint.attempt:
+        raise _CheckpointRejected("invalid input attempt provenance")
+    return attempts
 
 
 def _resolve_time_range(
@@ -1212,6 +1233,7 @@ class Runner:
             ).strftime("%Y-%m-%d %H:%M:%S")
 
         completed_count = saved_records = 0
+        prefix_attempts: list[int] = []
         inputs_digest = snapshot_digest = ""
         if checkpoint_enabled:
             keys = [str(key) for key in keys]
@@ -1227,7 +1249,6 @@ class Runner:
                     },
                 }
             )
-            pre_evaluate_batch_size = self._checkpoint_interval
             if checkpoint is not None:
                 _validate_checkpoint(
                     checkpoint,
@@ -1238,15 +1259,26 @@ class Runner:
                     attempt=task.attempt,
                     worker_uuid=self.self_uuid,
                 )
-                acc.restore_checkpoint(checkpoint.accumulator, len(keys))
-                completed_count = checkpoint.completed_count
-                saved_records = checkpoint.saved_records
-                pre_evaluate_batch_size = checkpoint.checkpoint_interval
-                self._log.info(
-                    "runner.checkpoint_resumed",
-                    task_uuid=task.uuid,
-                    attempt=task.attempt,
-                    completed_count=completed_count,
+                attempts = _checkpoint_prefix_attempts(checkpoint) if explicit is not None else []
+                if attempts is None:
+                    # Re-evaluate the full selection so every record belongs to this attempt.
+                    checkpoint_enabled = False
+                    explicit_rows = self._read_explicit_rows(dataset, explicit["trace_ids"])
+                    phase1_rows_by_target = _rows_by_trace(explicit_rows)
+                else:
+                    prefix_attempts = attempts
+                    acc.restore_checkpoint(checkpoint.accumulator, len(keys))
+                    completed_count = checkpoint.completed_count
+                    saved_records = checkpoint.saved_records
+                    self._log.info(
+                        "runner.checkpoint_resumed",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        completed_count=completed_count,
+                    )
+            if checkpoint_enabled:
+                pre_evaluate_batch_size = (
+                    checkpoint.checkpoint_interval if checkpoint else self._checkpoint_interval
                 )
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
@@ -1376,6 +1408,11 @@ class Runner:
                     batch_record_uuids, attempt=task.attempt, batch_started_at=batch_started_at
                 )
                 completed_count = batch_idx + len(batch)
+                state = acc.checkpoint_state()
+                if explicit is not None:
+                    state["input_attempts"] = prefix_attempts + [task.attempt] * (
+                        completed_count - len(prefix_attempts)
+                    )
                 try:
                     committed = self._checkpoints.save_checkpoint(
                         task.uuid,
@@ -1386,7 +1423,7 @@ class Runner:
                         checkpoint_interval=pre_evaluate_batch_size,
                         completed_count=completed_count,
                         saved_records=saved_records,
-                        accumulator=acc.checkpoint_state(),
+                        accumulator=state,
                     )
                 except SQLAlchemyError:
                     raise RuntimeError("could not save deterministic checkpoint") from None
@@ -1406,12 +1443,18 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        prior_attempts = [attempt for attempt in prefix_attempts if attempt < task.attempt]
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
             attempt=task.attempt,
             msg_append=f"saved_records={saved_records}",
             stats=acc.stats,
+            verified_prefix_attempts=(
+                {"inputs_digest": _digest(explicit["trace_ids"]), "attempts": prior_attempts}
+                if prior_attempts
+                else None
+            ),
         ):
             self._log.info(
                 "runner.stale_attempt_discard",

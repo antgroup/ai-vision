@@ -5,9 +5,9 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
-from agentlens.infra.ob.models import TaskCheckpointModel
+from agentlens.infra.ob.models import TaskCheckpointModel, TaskModel
 
 _path = Path(__file__).resolve().parents[4] / "native" / "migrations.py"
 _spec = importlib.util.spec_from_file_location("agentlens_migrations", _path)
@@ -22,7 +22,7 @@ def test_source_revision_graph_matches_standard_alembic():
     native = NativeScriptDirectory(str(migrations))
     expected = [(item.revision, item.down_revision) for item in standard.walk_revisions()]
     assert [(item.revision, item.down_revision) for item in native.walk_revisions()] == expected
-    assert native.get_heads() == ["015"]
+    assert native.get_heads() == ["016"]
 
 
 def test_duplicate_revision_source_and_native_are_rejected(tmp_path):
@@ -44,7 +44,7 @@ def test_config_factory_preserves_native_revision_loader():
     config.set_main_option("script_location", str(migrations))
     directory = NativeScriptDirectory.from_config(config)
     assert isinstance(directory, NativeScriptDirectory)
-    assert directory.get_heads() == ["015"]
+    assert directory.get_heads() == ["016"]
 
 
 def test_checkpoint_migration_and_bootstrap_match_orm():
@@ -73,4 +73,32 @@ def test_checkpoint_migration_and_bootstrap_match_orm():
     assert "PRIMARY KEY (`id`)" in checkpoint
     assert "UNIQUE KEY `uk_task_checkpoint_task` (`task_uuid`)" in checkpoint
     assert "KEY `idx_task_checkpoint_expiry` (`expires_at`, `id`)" in checkpoint
+
+
+def test_verified_prefix_migration_preserves_existing_tasks():
+    schema = Path(__file__).resolve().parents[4] / "obschema"
+    migration = ScriptDirectory(str(schema / "migrations")).get_revision("016")
+    column = TaskModel.__table__.c.verified_prefix_attempts
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE agentlens_task (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO agentlens_task (id) VALUES (1)"))
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.module.upgrade()
+            migrated = inspect(connection).get_columns("agentlens_task")[1]
+            assert (migrated["name"], migrated["nullable"], str(migrated["type"])) == (
+                column.name,
+                column.nullable,
+                str(column.type),
+            )
+            assert connection.execute(
+                text("SELECT verified_prefix_attempts FROM agentlens_task WHERE id = 1")
+            ).one() == (None,)
+            migration.module.downgrade()
+            assert [col["name"] for col in inspect(connection).get_columns("agentlens_task")] == [
+                "id"
+            ]
+    engine.dispose()
+    ddl = (schema / "ddl.sql").read_text()
+    assert "`verified_prefix_attempts` json DEFAULT NULL" in ddl
     assert f"VALUES ('{migration.revision}')" in ddl

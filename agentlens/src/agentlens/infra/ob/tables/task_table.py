@@ -305,6 +305,8 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        *,
+        verified_prefix_attempts: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → SUCCEEDED."""
         require_current_trace_writers(self.s)
@@ -317,6 +319,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if verified_prefix_attempts is not None:
+            values["verified_prefix_attempts"] = verified_prefix_attempts
         r = self.s.execute(
             update(TaskModel)
             .where(

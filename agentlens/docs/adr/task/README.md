@@ -13,7 +13,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 <!-- adr-index:start -->
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
-| [attempt-ownership](attempt-ownership.md) | [task/attempt-ownership@20261231-1800](attempt-ownership.md#task-attempt-ownership20261231-1800) | [task/attempt-ownership@20261231-1800](attempt-ownership.md#task-attempt-ownership20261231-1800) |
+| [attempt-ownership](attempt-ownership.md) | [task/attempt-ownership@20261231-2122](attempt-ownership.md#task-attempt-ownership20261231-2122) | [task/attempt-ownership@20261231-2122](attempt-ownership.md#task-attempt-ownership20261231-2122) |
 | [execution-snapshot](execution-snapshot.md) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) |
 | [judge-request-budget](judge-request-budget.md) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) |
 | [lifecycle](lifecycle.md) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) |
@@ -68,6 +68,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Diagnoser ↔ Task | [diagnoser/type-and-mode@20261117-1056](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261117-1056) | Preserve builtin Rule execution when creating a custom copy |
 | Diagnoser ↔ Task | [diagnoser/type-and-mode@20261210-1427](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1427) | Limit copying to user-authored diagnosers |
 | Diagnoser ↔ Task | [diagnoser/type-and-mode@20261210-1457](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1457) | Retain the managed Rule copy API for existing clients |
+| Diagnosis Record ↔ Task | [diagnosis-record/query-contract@20261028-1518](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261028-1518) | Read an exact Task batch without an implicit source-time window |
 | Executor ↔ Task | [executor/sandbox-backend@20261103-1505](../executor/sandbox-backend.md#executor-sandbox-backend20261103-1505) | Enhanced Python runtime on the existing sandbox backend |
 | Job ↔ Task | [job/quick-request-receipt@20261009-2200](../job/quick-request-receipt.md#job-quick-request-receipt20261009-2200) | 可信 quick Job 永久保留原 Task 身份 |
 | Job ↔ Task | [job/retirement-migration@20261010-0350](../job/retirement-migration.md#job-retirement-migration20261010-0350) | 退役资源迁移遵守授权、排空与回读边界 |
