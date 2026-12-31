@@ -42,12 +42,18 @@ export interface ArchitectureInsightsTraceInput {
   errorMessage?: string | null
 }
 
+export function dependencyKey(service: string, tool: string): string {
+  return JSON.stringify([service, tool])
+}
+
 export interface ArchitectureInsightsCallRef {
   traceId: string
   spanId: string
+  /** Unambiguous tuple identity key for `(service, tool)`. */
+  key: string
   service: string
   tool: string
-  /** Canonical `<service>.<tool>` dependency path. */
+  /** Canonical `<service>.<tool>` display path. */
   path: string
   spanName: string
   offsetMs: number | null
@@ -79,9 +85,13 @@ export interface ArchitectureInsightsTraceCell {
 }
 
 export interface ArchitectureInsightsPathRow {
+  /** Unambiguous tuple identity key for `(service, tool)`. */
+  key: string
   service: string
   tool: string
   path: string
+  /** True when another distinct `(service, tool)` pair shares the same dotted `path`. */
+  hasPathCollision: boolean
   totalCalls: number
   baselineCalls: number
   tracePresenceCount: number
@@ -105,11 +115,14 @@ export interface ArchitectureInsightsServiceRow {
 
 export interface ArchitectureInsightsChange {
   id: string
+  /** Unambiguous tuple identity key for `(service, tool)`. */
+  key: string
   kind: ArchitectureInsightsDiffKind
   traceId: string
   service: string
   tool: string
   path: string
+  hasPathCollision: boolean
   baselineCount: number
   traceCount: number
   delta: number
@@ -134,6 +147,7 @@ export interface ArchitectureInsightsTraceSummary {
 export type ArchitectureInsightsComparisonState =
   | "loading"
   | "paused_missing_baseline"
+  | "insufficient_peers"
   | "ready"
 
 export type ArchitectureInsightsBaselineIssue =
@@ -212,6 +226,7 @@ export function extractTraceMcpCalls(
     calls.push({
       traceId: detail.traceId,
       spanId: span.span_id,
+      key: dependencyKey(service, tool),
       service,
       tool,
       path,
@@ -350,6 +365,8 @@ export function buildArchitectureInsightsModel(params: {
   } else if (!callsByTrace.has(baselineTraceId)) {
     comparisonState = "paused_missing_baseline"
     baselineIssue = "failed_to_load"
+  } else if (loadedTraceIds.length < 2 && loadingTraceIds.length === 0) {
+    comparisonState = "insufficient_peers"
   }
 
   if (comparisonState !== "ready" || !baselineTraceId) {
@@ -372,34 +389,48 @@ export function buildArchitectureInsightsModel(params: {
   const baselineCalls = callsByTrace.get(baselineTraceId) ?? []
   const baselineServices = new Set(baselineCalls.map((c) => c.service))
 
-  // Index calls by traceId -> path -> call refs.
-  const callsByTraceAndPath = new Map<
+  // Index calls by traceId -> tuple key -> call refs so dotted service/tool names never collide.
+  const callsByTraceAndKey = new Map<
     string,
     Map<string, ArchitectureInsightsCallRef[]>
   >()
-  const pathMeta = new Map<string, { service: string; tool: string }>()
+  const keyMeta = new Map<
+    string,
+    { service: string; tool: string; path: string }
+  >()
 
   for (const traceId of loadedTraceIds) {
-    const byPath = new Map<string, ArchitectureInsightsCallRef[]>()
+    const byKey = new Map<string, ArchitectureInsightsCallRef[]>()
     const traceCalls = callsByTrace.get(traceId) ?? []
     for (const call of traceCalls) {
-      if (!pathMeta.has(call.path)) {
-        pathMeta.set(call.path, { service: call.service, tool: call.tool })
+      if (!keyMeta.has(call.key)) {
+        keyMeta.set(call.key, {
+          service: call.service,
+          tool: call.tool,
+          path: call.path,
+        })
       }
-      const list = byPath.get(call.path)
+      const list = byKey.get(call.key)
       if (list) list.push(call)
-      else byPath.set(call.path, [call])
+      else byKey.set(call.key, [call])
     }
-    callsByTraceAndPath.set(traceId, byPath)
+    callsByTraceAndKey.set(traceId, byKey)
   }
 
-  const baselineByPath = callsByTraceAndPath.get(baselineTraceId) ?? new Map()
+  // Detect distinct (service, tool) tuples that share the same dotted display string.
+  const dottedPathCounts = new Map<string, number>()
+  for (const meta of keyMeta.values()) {
+    dottedPathCounts.set(meta.path, (dottedPathCounts.get(meta.path) ?? 0) + 1)
+  }
+
+  const baselineByKey = callsByTraceAndKey.get(baselineTraceId) ?? new Map()
   const paths: ArchitectureInsightsPathRow[] = []
   const changes: ArchitectureInsightsChange[] = []
 
-  for (const [path, meta] of pathMeta.entries()) {
-    const baseSpans = baselineByPath.get(path) ?? []
+  for (const [key, meta] of keyMeta.entries()) {
+    const baseSpans = baselineByKey.get(key) ?? []
     const baselineCount = baseSpans.length
+    const hasPathCollision = (dottedPathCounts.get(meta.path) ?? 0) > 1
     const baselineStatus: ArchitectureInsightsPathRow["baselineStatus"] =
       baselineCount > 0
         ? "in_baseline"
@@ -416,7 +447,7 @@ export function buildArchitectureInsightsModel(params: {
     const perTrace: ArchitectureInsightsTraceCell[] = []
 
     for (const traceId of loadedTraceIds) {
-      const spans = callsByTraceAndPath.get(traceId)?.get(path) ?? []
+      const spans = callsByTraceAndKey.get(traceId)?.get(key) ?? []
       const count = spans.length
       totalCalls += count
       if (count > 0) tracePresenceCount += 1
@@ -460,12 +491,14 @@ export function buildArchitectureInsightsModel(params: {
         changeKind !== "absent"
       ) {
         changes.push({
-          id: `${traceId}:${path}:${changeKind}`,
+          id: `${traceId}:${key}:${changeKind}`,
+          key,
           kind: changeKind,
           traceId,
           service: meta.service,
           tool: meta.tool,
-          path,
+          path: meta.path,
+          hasPathCollision,
           baselineCount,
           traceCount: count,
           delta,
@@ -475,9 +508,11 @@ export function buildArchitectureInsightsModel(params: {
     }
 
     paths.push({
+      key,
       service: meta.service,
       tool: meta.tool,
-      path,
+      path: meta.path,
+      hasPathCollision,
       totalCalls,
       baselineCalls: baselineCount,
       tracePresenceCount,
@@ -494,14 +529,18 @@ export function buildArchitectureInsightsModel(params: {
     if (b.totalCalls !== a.totalCalls) return b.totalCalls - a.totalCalls
     if (b.baselineCalls !== a.baselineCalls)
       return b.baselineCalls - a.baselineCalls
-    return a.path.localeCompare(b.path)
+    const serviceDiff = a.service.localeCompare(b.service)
+    if (serviceDiff !== 0) return serviceDiff
+    return a.tool.localeCompare(b.tool)
   })
 
   changes.sort((a, b) => {
     const kindDiff = CHANGE_KIND_ORDER[a.kind] - CHANGE_KIND_ORDER[b.kind]
     if (kindDiff !== 0) return kindDiff
-    const pathDiff = a.path.localeCompare(b.path)
-    if (pathDiff !== 0) return pathDiff
+    const serviceDiff = a.service.localeCompare(b.service)
+    if (serviceDiff !== 0) return serviceDiff
+    const toolDiff = a.tool.localeCompare(b.tool)
+    if (toolDiff !== 0) return toolDiff
     return a.traceId.localeCompare(b.traceId)
   })
 

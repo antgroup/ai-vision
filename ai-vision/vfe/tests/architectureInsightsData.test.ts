@@ -42,9 +42,14 @@ function load<T>(file: string, cache = new Map<string, unknown>()): T {
   return exports as T
 }
 
-const { buildArchitectureInsightsModel, isValidInsightsSelectionCount } = load<
-  typeof import("../src/pages/traces-otel/architectureInsightsData.ts")
->("pages/traces-otel/architectureInsightsData.ts")
+const {
+  buildArchitectureInsightsModel,
+  dependencyKey,
+  extractTraceMcpCalls,
+  isValidInsightsSelectionCount,
+} = load<typeof import("../src/pages/traces-otel/architectureInsightsData.ts")>(
+  "pages/traces-otel/architectureInsightsData.ts"
+)
 
 const EPOCH_MS = 1_700_000_000_000
 const ns = (ms: number) => String((EPOCH_MS + ms) * 1_000_000)
@@ -340,13 +345,96 @@ test("decision spans take priority over MCP attributes just like traceCompareDat
     }),
     mkMcpSpan("trace-a", "m-1", "docs", "search", 200),
   ])
-  const model = buildArchitectureInsightsModel({
-    selectedTraceIds: ["trace-a"],
-    traces: [{ traceId: "trace-a", status: "loaded", detail }],
-    baselineTraceId: "trace-a",
-  })
+  const calls = extractTraceMcpCalls(detail)
   assert.deepEqual(
-    model.paths.map((row) => [row.path, row.totalCalls]),
-    [["docs.search", 1]]
+    calls.map((c) => [c.spanId, c.path]),
+    [["m-1", "docs.search"]]
   )
+})
+
+test("regression: dotted service/tool names do not collide when sharing the same dotted path", () => {
+  // B and baseline C call mcp__docs.v2__search -> ("docs.v2", "search")
+  // A calls mcp__docs__v2.search -> ("docs", "v2.search")
+  const traceA = mkDetail("trace-a", [
+    mkMcpSpan("trace-a", "a-s1", "docs", "v2.search", 100),
+  ])
+  const traceB = mkDetail("trace-b", [
+    mkMcpSpan("trace-b", "b-s1", "docs.v2", "search", 100),
+  ])
+  const traceC = mkDetail("trace-c", [
+    mkMcpSpan("trace-c", "c-s1", "docs.v2", "search", 100),
+  ])
+
+  const model = buildArchitectureInsightsModel({
+    selectedTraceIds: ["trace-a", "trace-b", "trace-c"],
+    traces: [
+      { traceId: "trace-a", status: "loaded", detail: traceA },
+      { traceId: "trace-b", status: "loaded", detail: traceB },
+      { traceId: "trace-c", status: "loaded", detail: traceC },
+    ],
+    baselineTraceId: "trace-c",
+  })
+
+  assert.equal(model.comparisonState, "ready")
+  assert.equal(model.paths.length, 2)
+
+  const docsV2Row = model.paths.find(
+    (r) => r.key === dependencyKey("docs.v2", "search")
+  )
+  const docsRow = model.paths.find(
+    (r) => r.key === dependencyKey("docs", "v2.search")
+  )
+  assert.ok(docsV2Row, "should have distinct row for (docs.v2, search)")
+  assert.ok(docsRow, "should have distinct row for (docs, v2.search)")
+  assert.equal(docsV2Row.totalCalls, 2)
+  assert.equal(docsV2Row.baselineCalls, 1)
+  assert.equal(docsV2Row.hasPathCollision, true)
+  assert.equal(docsRow.totalCalls, 1)
+  assert.equal(docsRow.baselineCalls, 0)
+  assert.equal(docsRow.hasPathCollision, true)
+
+  assert.deepEqual(
+    model.changes.map((c) => ({
+      kind: c.kind,
+      traceId: c.traceId,
+      service: c.service,
+      tool: c.tool,
+      key: c.key,
+    })),
+    [
+      {
+        kind: "added_service",
+        traceId: "trace-a",
+        service: "docs",
+        tool: "v2.search",
+        key: dependencyKey("docs", "v2.search"),
+      },
+      {
+        kind: "missing_dependency",
+        traceId: "trace-a",
+        service: "docs.v2",
+        tool: "search",
+        key: dependencyKey("docs.v2", "search"),
+      },
+    ]
+  )
+})
+
+test("regression: 1/3 coverage when only baseline loads enters insufficient_peers instead of ready", () => {
+  const { traceC } = makeScenarioTraces()
+  const model = buildArchitectureInsightsModel({
+    selectedTraceIds: ["trace-a", "trace-b", "trace-c"],
+    traces: [
+      { traceId: "trace-a", status: "error", errorMessage: "timeout" },
+      { traceId: "trace-b", status: "error", errorMessage: "timeout" },
+      { traceId: "trace-c", status: "loaded", detail: traceC },
+    ],
+    baselineTraceId: "trace-c",
+  })
+
+  assert.equal(model.comparisonState, "insufficient_peers")
+  assert.deepEqual(model.coverage, { loaded: 1, total: 3 })
+  assert.deepEqual(model.failedTraceIds, ["trace-a", "trace-b"])
+  assert.deepEqual(model.paths, [])
+  assert.deepEqual(model.changes, [])
 })

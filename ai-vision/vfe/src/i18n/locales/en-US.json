@@ -6969,6 +6969,8 @@
     "selectNewBaselinePrompt": "Select a new baseline:",
     "useAsBaseline": "Use {{traceId}} as baseline",
     "noLoadedTracesForBaseline": "No selected traces could be loaded.",
+    "insufficientPeersTitle": "Comparison unavailable — insufficient loaded traces ({{loaded}}/{{total}})",
+    "insufficientPeersDescription": "Only the baseline trace loaded; peer traces failed to load ({{failedIds}}). At least one peer trace is required to compare dependencies.",
     "changesTitle": "Observed dependency differences",
     "changesCount": "{{count}} differences",
     "noMcpCalls": "No MCP service or tool calls recorded in the loaded traces.",
@@ -6983,6 +6985,7 @@
     "colTotalCalls": "Total calls",
     "colBaselineCalls": "Baseline",
     "serviceLabel": "Service: {{service}}",
+    "serviceToolLabel": "Service: {{service}} · Tool: {{tool}}",
     "openSourceSpanTitle": "Open span {{spanId}} in trace {{traceId}}"
   },
   "traceCompare": {

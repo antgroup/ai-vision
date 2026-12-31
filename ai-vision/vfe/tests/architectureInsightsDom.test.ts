@@ -128,6 +128,9 @@ function load<T>(
 const { TraceArchitectureInsightsDialog } = load<
   typeof import("../src/pages/traces-otel/TraceArchitectureInsightsDialog.tsx")
 >("pages/traces-otel/TraceArchitectureInsightsDialog.tsx")
+const { dependencyKey } = load<
+  typeof import("../src/pages/traces-otel/architectureInsightsData.ts")
+>("pages/traces-otel/architectureInsightsData.ts")
 
 const EPOCH_MS = 1_700_000_000_000
 const ns = (ms: number) => String((EPOCH_MS + ms) * 1_000_000)
@@ -299,27 +302,29 @@ test("DOM AC1-AC3: renders counts, distinguishes repeated call vs added service,
     await flushMicrotasks()
 
     // AC1: 4 calls to docs.search, 1 to crm.search, 3/3 coverage.
+    const docsKey = dependencyKey("docs", "search")
+    const crmKey = dependencyKey("crm", "search")
     assert.equal(
       doc.querySelector('[data-testid="insights-coverage"]')?.textContent,
       "Coverage: 3/3"
     )
     assert.equal(
-      doc.querySelector('[data-testid="insights-total-docs.search"]')
+      doc.querySelector(`[data-testid='insights-total-${docsKey}']`)
         ?.textContent,
       "4"
     )
     assert.equal(
-      doc.querySelector('[data-testid="insights-total-crm.search"]')
+      doc.querySelector(`[data-testid='insights-total-${crmKey}']`)
         ?.textContent,
       "1"
     )
 
     // AC2: distinguishes repeated call vs added service without inferring retries/success.
     const addedServiceItem = doc.querySelector(
-      '[data-testid="insights-change-added_service-trace-b-crm.search"]'
+      `[data-testid='insights-change-added_service-trace-b-${crmKey}']`
     )
     const repeatedCallItem = doc.querySelector(
-      '[data-testid="insights-change-repeated_call-trace-a-docs.search"]'
+      `[data-testid='insights-change-repeated_call-trace-a-${docsKey}']`
     )
     assert.ok(addedServiceItem, "should render added_service change row")
     assert.ok(repeatedCallItem, "should render repeated_call change row")
@@ -337,13 +342,13 @@ test("DOM AC1-AC3: renders counts, distinguishes repeated call vs added service,
     })
     assert.ok(
       doc.querySelector(
-        '[data-testid="insights-change-missing_dependency-trace-a-crm.search"]'
+        `[data-testid='insights-change-missing_dependency-trace-a-${crmKey}']`
       ),
       "switching baseline to B should mark crm.search missing in trace-a"
     )
     assert.ok(
       doc.querySelector(
-        '[data-testid="insights-change-missing_dependency-trace-c-crm.search"]'
+        `[data-testid='insights-change-missing_dependency-trace-c-${crmKey}']`
       ),
       "switching baseline to B should mark crm.search missing in trace-c"
     )
@@ -447,13 +452,140 @@ test("DOM AC2: shows 2/3 coverage on partial load and pauses when baseline fails
       doc.querySelector('[data-testid="insights-missing-baseline-alert"]'),
       null
     )
+    const crmKey = dependencyKey("crm", "search")
     assert.ok(
       doc.querySelector(
-        '[data-testid="insights-change-missing_dependency-trace-a-crm.search"]'
+        `[data-testid='insights-change-missing_dependency-trace-a-${crmKey}']`
       ),
       "resuming with trace-b as baseline should compute differences across loaded traces"
     )
     assert.match(container.textContent ?? "", /Partial trace coverage \(2\/3\)/)
+
+    await act(async () => {
+      root.unmount()
+    })
+    queryClient.clear()
+  })
+})
+
+test("DOM regression: colliding dotted (service, tool) tuples render two distinct rows and distinguishable labels", async () => {
+  await withDom(async (container, doc) => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const details: Record<string, NativeTraceDetailResponse> = {
+      "trace-a": mkDetail("trace-a", [
+        mkMcpSpan("trace-a", "span-a-1", "docs", "v2.search", 100),
+      ]),
+      "trace-b": mkDetail("trace-b", [
+        mkMcpSpan("trace-b", "span-b-1", "docs.v2", "search", 100),
+      ]),
+      "trace-c": mkDetail("trace-c", [
+        mkMcpSpan("trace-c", "span-c-1", "docs.v2", "search", 100),
+      ]),
+    }
+
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(TraceArchitectureInsightsDialog, {
+            spaceId: "space-1",
+            traceIds: ["trace-a", "trace-b", "trace-c"],
+            baselineTraceId: "trace-c",
+            onBaselineChange: () => {},
+            onOpenSourceSpan: () => {},
+            onClose: () => {},
+            loadTraceDetail: async (traceId: string) => details[traceId],
+          })
+        )
+      )
+    })
+    await flushMicrotasks()
+
+    const docsV2Key = dependencyKey("docs.v2", "search")
+    const docsKey = dependencyKey("docs", "v2.search")
+
+    const rowDocsV2 = doc.querySelector(
+      `[data-testid='insights-path-row-${docsV2Key}']`
+    )
+    const rowDocs = doc.querySelector(
+      `[data-testid='insights-path-row-${docsKey}']`
+    )
+    assert.ok(rowDocsV2, "should render row for (docs.v2, search)")
+    assert.ok(rowDocs, "should render row for (docs, v2.search)")
+    assert.match(rowDocsV2.textContent ?? "", /docs\.v2 \/ search/)
+    assert.match(
+      rowDocsV2.textContent ?? "",
+      /Service: docs\.v2 · Tool: search/
+    )
+    assert.match(rowDocs.textContent ?? "", /docs \/ v2\.search/)
+    assert.match(rowDocs.textContent ?? "", /Service: docs · Tool: v2\.search/)
+
+    assert.ok(
+      doc.querySelector(
+        `[data-testid='insights-change-added_service-trace-a-${docsKey}']`
+      ),
+      "should render added_service change for trace-a"
+    )
+    assert.ok(
+      doc.querySelector(
+        `[data-testid='insights-change-missing_dependency-trace-a-${docsV2Key}']`
+      ),
+      "should render missing_dependency change for trace-a"
+    )
+
+    await act(async () => {
+      root.unmount()
+    })
+    queryClient.clear()
+  })
+})
+
+test("DOM regression: 1/3 coverage with only baseline loaded shows insufficient-peers alert instead of 'No dependency differences'", async () => {
+  await withDom(async (container, doc) => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(TraceArchitectureInsightsDialog, {
+            spaceId: "space-1",
+            traceIds: ["trace-a", "trace-b", "trace-c"],
+            baselineTraceId: "trace-c",
+            onBaselineChange: () => {},
+            onOpenSourceSpan: () => {},
+            onClose: () => {},
+            loadTraceDetail: async (traceId: string) => {
+              if (traceId !== "trace-c") throw new Error("peer failed")
+              return SCENARIO_DETAILS[traceId]
+            },
+          })
+        )
+      )
+    })
+    await flushMicrotasks()
+
+    assert.equal(
+      doc.querySelector('[data-testid="insights-coverage"]')?.textContent,
+      "Coverage: 1/3"
+    )
+    const alert = doc.querySelector(
+      '[data-testid="insights-insufficient-peers-alert"]'
+    )
+    assert.ok(alert, "should render insufficient-peers alert at 1/3 coverage")
+    assert.match(alert.textContent ?? "", /Comparison unavailable/)
+    assert.equal(
+      /No dependency differences/i.test(container.textContent ?? ""),
+      false
+    )
 
     await act(async () => {
       root.unmount()

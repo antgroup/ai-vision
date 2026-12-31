@@ -6969,6 +6969,8 @@
     "selectNewBaselinePrompt": "新しいベースラインを選択:",
     "useAsBaseline": "{{traceId}} をベースラインに設定",
     "noLoadedTracesForBaseline": "読み込みに成功したトレースがありません。",
+    "insufficientPeersTitle": "比較できません — 読み込み済みトレースが不足しています ({{loaded}}/{{total}})",
+    "insufficientPeersDescription": "ベースライントレースのみ読み込みに成功し、他の比較対象トレースの読み込みに失敗しました（{{failedIds}}）。依存関係を比較するには、少なくとも1件の比較対象トレースが必要です。",
     "changesTitle": "観測された依存関係の差分",
     "changesCount": "{{count}}件の差分",
     "noMcpCalls": "読み込み済みトレースに MCP サービスまたはツール呼び出しが記録されていません。",
@@ -6983,6 +6985,7 @@
     "colTotalCalls": "合計呼び出し数",
     "colBaselineCalls": "ベースライン",
     "serviceLabel": "サービス: {{service}}",
+    "serviceToolLabel": "サービス: {{service}} · ツール: {{tool}}",
     "openSourceSpanTitle": "トレース {{traceId}} の Span {{spanId}} を開く"
   },
   "traceCompare": {

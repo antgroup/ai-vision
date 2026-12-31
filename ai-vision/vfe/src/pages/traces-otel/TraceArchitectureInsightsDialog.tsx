@@ -61,6 +61,15 @@ function shortSpanId(spanId: string): string {
     : spanId
 }
 
+function displayDependencyLabel(
+  service: string,
+  tool: string,
+  path: string,
+  hasPathCollision: boolean
+): string {
+  return hasPathCollision ? `${service} / ${tool}` : path
+}
+
 function changeTone(
   kind: ArchitectureInsightsChangeKind
 ): keyof typeof TONE_TAG_CLASS {
@@ -159,13 +168,19 @@ function ChangeKindBadge({
 
 function ChangeSummaryLine({ change }: { change: ArchitectureInsightsChange }) {
   const { t } = useTranslation()
+  const label = displayDependencyLabel(
+    change.service,
+    change.tool,
+    change.path,
+    change.hasPathCollision
+  )
   switch (change.kind) {
     case "added_service":
       return (
         <>
           {t("architectureInsights.changeDescAddedService", {
             service: change.service,
-            path: change.path,
+            path: label,
             count: change.traceCount,
           })}
         </>
@@ -175,7 +190,7 @@ function ChangeSummaryLine({ change }: { change: ArchitectureInsightsChange }) {
         <>
           {t("architectureInsights.changeDescAddedTool", {
             service: change.service,
-            path: change.path,
+            path: label,
             count: change.traceCount,
           })}
         </>
@@ -184,7 +199,7 @@ function ChangeSummaryLine({ change }: { change: ArchitectureInsightsChange }) {
       return (
         <>
           {t("architectureInsights.changeDescRepeatedCall", {
-            path: change.path,
+            path: label,
             count: change.traceCount,
             baselineCount: change.baselineCount,
             extra: change.delta,
@@ -195,7 +210,7 @@ function ChangeSummaryLine({ change }: { change: ArchitectureInsightsChange }) {
       return (
         <>
           {t("architectureInsights.changeDescMissing", {
-            path: change.path,
+            path: label,
             baselineCount: change.baselineCount,
           })}
         </>
@@ -204,7 +219,7 @@ function ChangeSummaryLine({ change }: { change: ArchitectureInsightsChange }) {
       return (
         <>
           {t("architectureInsights.changeDescFewerCalls", {
-            path: change.path,
+            path: label,
             count: change.traceCount,
             baselineCount: change.baselineCount,
           })}
@@ -398,6 +413,33 @@ export function TraceArchitectureInsightsView({
         </div>
       ) : null}
 
+      {/* Insufficient peers: only baseline loaded, all peer traces failed */}
+      {model.comparisonState === "insufficient_peers" ? (
+        <div
+          role="alert"
+          data-testid="insights-insufficient-peers-alert"
+          className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4"
+        >
+          <AlertTriangle
+            className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <h3 className="text-sm font-medium text-foreground">
+              {t("architectureInsights.insufficientPeersTitle", {
+                loaded: model.coverage.loaded,
+                total: model.coverage.total,
+              })}
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("architectureInsights.insufficientPeersDescription", {
+                failedIds: model.failedTraceIds.join(", "),
+              })}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {/* Ready comparison view */}
       {model.comparisonState === "ready" ? (
         <>
@@ -435,7 +477,7 @@ export function TraceArchitectureInsightsView({
                 {model.changes.map((change) => (
                   <li
                     key={change.id}
-                    data-testid={`insights-change-${change.kind}-${change.traceId}-${change.path}`}
+                    data-testid={`insights-change-${change.kind}-${change.traceId}-${change.key}`}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs"
                   >
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -450,7 +492,12 @@ export function TraceArchitectureInsightsView({
                         {shortTraceId(change.traceId)}
                       </span>
                       <span className="font-mono font-medium text-foreground">
-                        {change.path}
+                        {displayDependencyLabel(
+                          change.service,
+                          change.tool,
+                          change.path,
+                          change.hasPathCollision
+                        )}
                       </span>
                       <span className="text-muted-foreground">
                         <ChangeSummaryLine change={change} />
@@ -515,24 +562,34 @@ export function TraceArchitectureInsightsView({
                   <tbody>
                     {model.paths.map((row) => (
                       <tr
-                        key={row.path}
-                        data-testid={`insights-path-row-${row.path}`}
+                        key={row.key}
+                        data-testid={`insights-path-row-${row.key}`}
                         className="border-b border-border last:border-b-0"
                       >
                         <td className="px-3 py-2.5 align-top">
                           <div className="flex flex-col gap-0.5">
                             <span className="font-mono font-medium text-foreground">
-                              {row.path}
+                              {displayDependencyLabel(
+                                row.service,
+                                row.tool,
+                                row.path,
+                                row.hasPathCollision
+                              )}
                             </span>
                             <span className="text-[11px] text-muted-foreground">
-                              {t("architectureInsights.serviceLabel", {
-                                service: row.service,
-                              })}
+                              {row.hasPathCollision
+                                ? t("architectureInsights.serviceToolLabel", {
+                                    service: row.service,
+                                    tool: row.tool,
+                                  })
+                                : t("architectureInsights.serviceLabel", {
+                                    service: row.service,
+                                  })}
                             </span>
                           </div>
                         </td>
                         <td
-                          data-testid={`insights-total-${row.path}`}
+                          data-testid={`insights-total-${row.key}`}
                           className="px-3 py-2.5 align-top font-mono font-medium text-foreground"
                         >
                           {row.totalCalls}

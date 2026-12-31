@@ -6955,6 +6955,8 @@
     "selectNewBaselinePrompt": "选择新的基线：",
     "useAsBaseline": "将 {{traceId}} 设为基线",
     "noLoadedTracesForBaseline": "所选轨迹均加载失败，无法进行对比。",
+    "insufficientPeersTitle": "无法对比 — 已加载轨迹不足 ({{loaded}}/{{total}})",
+    "insufficientPeersDescription": "仅基线轨迹加载成功，其余对比轨迹加载失败（{{failedIds}}）。至少需要一条对比轨迹才能分析依赖差异。",
     "changesTitle": "观测到的依赖差异",
     "changesCount": "共 {{count}} 项差异",
     "noMcpCalls": "已加载轨迹中未记录 MCP 服务或工具调用。",
@@ -6969,6 +6971,7 @@
     "colTotalCalls": "总调用数",
     "colBaselineCalls": "基线调用",
     "serviceLabel": "服务：{{service}}",
+    "serviceToolLabel": "服务：{{service}} · 工具：{{tool}}",
     "openSourceSpanTitle": "打开轨迹 {{traceId}} 中的 Span {{spanId}}"
   },
   "traceCompare": {
