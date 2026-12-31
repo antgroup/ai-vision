@@ -100,6 +100,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/diagnose/TraceDiagnosisDialog": {
       TraceDiagnosisDialog: "TraceDiagnosisDialog",
     },
+    "@/pages/traces-otel/TraceArchitectureInsightsDialog": {
+      TraceArchitectureInsightsDialog: "TraceArchitectureInsightsDialog",
+    },
     "@/components/traces/shared/TraceDocumentPreviews": {
       TraceDocumentPreviews: ({ children }: { children?: unknown }) =>
         children ?? null,
@@ -440,6 +443,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "../diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
+    "@/pages/traces-otel/architectureInsightsData":
+      "pages/traces-otel/architectureInsightsData.ts",
   }
   const shells = new Set([
     "lucide-react",
