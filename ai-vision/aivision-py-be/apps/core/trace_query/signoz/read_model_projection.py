@@ -461,23 +461,35 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         identifiers.append(identifier)
     snapshot_gate = threading.BoundedSemaphore(_snapshot_concurrency_limit())
 
-    def _process_slice(slice_ids):
+    def _process_slice(slice_ids, *, defer_budget_retry=False):
         local_counts = {"published": 0, "deferred": 0, "conflicts": 0, "errors": 0, "seen": 0, "capacity_busy": 0}
+        budget_deferred = []
+        completed_ids = set()
+        seen_ids = set()
+
         def local_publish(payloads, payload_sizes):
+            if not payloads:
+                return
             receipts = _publish_chunk(client, payloads, payload_sizes)
             for payload, published in zip(payloads, receipts):
+                tid = payload["trace_id"]
                 if published.get("supported") is False and published.get("reason") in {"source_revision_changed", "maintenance_generation_changed"}:
                     local_counts["conflicts"] += 1
+                    completed_ids.add(tid)
                 elif published.get("supported") is not True:
                     raise ProjectionDeferred(published.get("reason", "publication_unavailable"))
                 elif published.get("published") is not True or published.get("source_revision") != payload["source_revision"]:
                     raise TraceQueryServiceError("Invalid projection publication receipt", 3035)
                 else:
                     local_counts["published"] += 1
+                    completed_ids.add(tid)
 
         for attempt in range(3):
+            remaining_ids = [tid for tid in slice_ids if tid not in completed_ids]
+            if not remaining_ids:
+                return local_counts, budget_deferred
             try:
-                with closing(_bounded_snapshot_chunks(client, space_id, slice_ids)) as batches:
+                with closing(_bounded_snapshot_chunks(client, space_id, remaining_ids)) as batches:
                     for chunk, snapshots in batches:
                         payloads = []
                         payload_sizes = []
@@ -485,7 +497,19 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                         payload = snapshot = None
                         try:
                             for index, (identifier, snapshot) in enumerate(zip(chunk, snapshots)):
-                                local_counts["seen"] += 1
+                                if identifier in completed_ids:
+                                    snapshots[index] = None
+                                    continue
+                                if (defer_budget_retry
+                                        and snapshot.get("supported") is False
+                                        and snapshot.get("reason") == "source_memory_budget"):
+                                    budget_deferred.append(identifier)
+                                    completed_ids.add(identifier)
+                                    snapshots[index] = None
+                                    continue
+                                if identifier not in seen_ids:
+                                    seen_ids.add(identifier)
+                                    local_counts["seen"] += 1
                                 if snapshot.get("trace_id", identifier) != identifier:
                                     raise TraceQueryServiceError("Projection snapshot belongs to another Trace", 3035)
                                 try:
@@ -504,6 +528,7 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                                     payload_bytes += size
                                 except ProjectionDeferred:
                                     local_counts["deferred"] += 1
+                                    completed_ids.add(identifier)
                                 finally:
                                     snapshots[index] = None
                                     snapshot = payload = None
@@ -512,7 +537,7 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                             snapshots.clear()
                             payloads.clear()
                             snapshot = payload = snapshots = payloads = None
-                return local_counts
+                return local_counts, budget_deferred
             except TraceQueryServiceError as exc:
                 if exc.code != 3037:
                     raise
@@ -520,8 +545,8 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 local_counts["capacity_busy"] += 1
-                return local_counts
-        return local_counts
+                return local_counts, budget_deferred
+        return local_counts, budget_deferred
 
     slices = [identifiers[offset:offset+100] for offset in range(0, len(identifiers), 100)]
     if workers > 1 and len(identifiers) > 1:
@@ -530,20 +555,28 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
         active_workers = min(workers, len(slices))
         total_max_bytes = positive_setting('AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 * 1024 * 1024)
         slice_max_bytes = max(1, total_max_bytes // active_workers)
+        budget_retry_ids = []
         with query_memory_scope(max_bytes=slice_max_bytes, allow_child_budgets=True):
             gate_token = _snapshot_gate.set(snapshot_gate)
             try:
                 with ThreadPoolExecutor(max_workers=active_workers) as pool:
-                    futures = [pool.submit(copy_context().run, _process_slice, sl) for sl in slices]
+                    futures = [pool.submit(copy_context().run, _process_slice, sl, defer_budget_retry=True) for sl in slices]
                     for fut in futures:
-                        local_counts = fut.result()
+                        local_counts, deferred_ids = fut.result()
                         for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
                             counts[k] += local_counts[k]
+                        budget_retry_ids.extend(deferred_ids)
             finally:
                 _snapshot_gate.reset(gate_token)
+        # Bounded serial retry under the full total_max_bytes cap for traces
+        # that only deferred because the parallel per-worker slice budget was smaller.
+        for tid in budget_retry_ids:
+            local_counts, _ = _process_slice([tid], defer_budget_retry=False)
+            for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
+                counts[k] += local_counts[k]
     else:
         for sl in slices:
-            local_counts = _process_slice(sl)
+            local_counts, _ = _process_slice(sl, defer_budget_retry=False)
             for k in ("published", "deferred", "conflicts", "errors", "seen", "capacity_busy"):
                 counts[k] += local_counts[k]
     counts["afterTraceId"] = previous if len(rows) == limit else ""

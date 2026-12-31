@@ -367,3 +367,69 @@ class AdaptiveProjectionScalingTests(unittest.TestCase):
                     side_effect=TraceQueryServiceError("Trace query capacity is busy; retry shortly", 3037))):
             worker.iteration()
         self.assertNotIn("cap", worker._route_errors)
+
+    @override_settings(AIVISION_TRACE_PROJECTION_MAX_BYTES=1000, AIVISION_SIGNOZ_TRACE_QUERY_CAPACITY=5)
+    def test_large_trace_completes_via_serial_retry_under_total_cap_with_sustained_small_traces(self):
+        from apps.core.trace_query.memory_budget import consume_bytes
+
+        client = MagicMock()
+        small_ids = [f"{i:032x}" for i in range(1, 26)]
+        large_id = f"{26:032x}"
+        all_ids = small_ids + [large_id]
+        client.get.return_value = {"supported": True, "data": [{"trace_id": tid} for tid in all_ids]}
+
+        def fake_snapshot_chunk(_client, _space_id, ids, recover=True):
+            # Large trace needs 600 bytes (> 250B per-worker cap at workers=4, <= 1000B total cap)
+            for tid in ids:
+                consume_bytes(600 if tid == large_id else 10)
+            return [{"trace_id": tid, "source_revision": 1, "spans": []} for tid in ids]
+
+        published_ids = []
+
+        def fake_publish_chunk(_client, payloads, payload_sizes=None):
+            published_ids.extend(p["trace_id"] for p in payloads)
+            return [{"supported": True, "published": True, "source_revision": p["source_revision"], "trace_id": p["trace_id"]}
+                    for p in payloads]
+
+        with (patch("apps.core.trace_query.signoz.read_model_projection._snapshot_chunk", side_effect=fake_snapshot_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection._publish_chunk", side_effect=fake_publish_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection.build_projection",
+                    side_effect=lambda snap, **kw: {"trace_id": snap["trace_id"], "source_revision": 1, "row": {}})):
+            counts = project_batch(client, space_id="space-1", prices=[], limit=26, workers=4)
+
+        self.assertEqual(counts["published"], 26)
+        self.assertEqual(counts["seen"], 26)
+        self.assertEqual(counts["deferred"], 0)
+        self.assertEqual(sorted(published_ids), all_ids)
+
+    def test_429_retry_skips_already_confirmed_ids_across_split_and_fallback(self):
+        client = MagicMock()
+        id_a, id_b = f"{1:032x}", f"{2:032x}"
+        client.get.return_value = {"supported": True, "data": [{"trace_id": id_a}, {"trace_id": id_b}]}
+
+        b_failed_once = [False]
+        published_seq = []
+
+        def fake_bounded_chunks(_client, _space_id, ids):
+            # Yield A first, then B (simulating split batch or paged source where A publishes before B hits 429)
+            for tid in ids:
+                if tid == id_b and not b_failed_once[0]:
+                    b_failed_once[0] = True
+                    raise TraceQueryServiceError("Trace query capacity is busy; retry shortly", 3037)
+                yield [tid], [{"trace_id": tid, "source_revision": 1, "spans": []}]
+
+        def fake_publish_chunk(_client, payloads, payload_sizes=None):
+            published_seq.extend(p["trace_id"] for p in payloads)
+            return [{"supported": True, "published": True, "source_revision": p["source_revision"], "trace_id": p["trace_id"]}
+                    for p in payloads]
+
+        with (patch("apps.core.trace_query.signoz.read_model_projection._bounded_snapshot_chunks", side_effect=fake_bounded_chunks),
+              patch("apps.core.trace_query.signoz.read_model_projection._publish_chunk", side_effect=fake_publish_chunk),
+              patch("apps.core.trace_query.signoz.read_model_projection.build_projection",
+                    side_effect=lambda snap, **kw: {"trace_id": snap["trace_id"], "source_revision": 1, "row": {}}),
+              patch("apps.core.trace_query.signoz.read_model_projection.time.sleep")):
+            counts = project_batch(client, space_id="space-1", prices=[], limit=2, workers=1)
+
+        self.assertEqual(published_seq, [id_a, id_b])
+        self.assertEqual(counts["seen"], 2)
+        self.assertEqual(counts["published"], 2)
