@@ -81,7 +81,7 @@ async function setup(source: "signoz" | "langfuse", search: string) {
       }),
     },
     "@/lib/timeFilter": {
-      getPresetTimeWindow: () => ({
+      getTracePresetTimeWindow: () => ({
         from: "2026-10-21T00:00:00Z",
         to: "2026-10-24T00:00:00Z",
       }),

@@ -36,7 +36,7 @@ import type {
   TraceListFilters,
   TraceQueryTimeRange,
 } from "@/agents/types/langfuse"
-import { getPresetTimeWindow } from "@/lib/timeFilter"
+import { getTracePresetTimeWindow } from "@/lib/timeFilter"
 import { resolveRuntimeType, resolveTraceConfig } from "@/agents/registry"
 import { resolveCapabilities } from "@/agents/registry/capabilities"
 import {
@@ -127,7 +127,7 @@ function TraceContent() {
 
   // The active list admits refreshes before rolling bounds move forward.
   const { fromTimestamp, toTimestamp, refreshTick } = useMemo(() => {
-    const { from, to } = getPresetTimeWindow(timeRange)
+    const { from, to } = getTracePresetTimeWindow(timeRange)
     return {
       fromTimestamp: isCustom && customFrom ? customFrom : from,
       toTimestamp: isCustom && customTo ? customTo : to,

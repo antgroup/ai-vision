@@ -73,7 +73,7 @@ import {
 import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
-import { getPresetTimeWindow } from "@/lib/timeFilter"
+import { getTracePresetTimeWindow } from "@/lib/timeFilter"
 import { listMcpConfigs } from "@/labs/mcp/mcpApi"
 import { listSkillConfigs } from "@/labs/skill/skillApi"
 import {
@@ -1576,7 +1576,7 @@ export function TraceComparePage() {
     () => ({
       window: isCustom
         ? { from: fromTimestamp, to: toTimestamp }
-        : getPresetTimeWindow(timeRange),
+        : getTracePresetTimeWindow(timeRange),
       refreshTick: queryRefreshTick,
     }),
     [timeRange, isCustom, fromTimestamp, toTimestamp, queryRefreshTick]
