@@ -138,6 +138,7 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         base_url,
         api_key,
         model_id,
+        connection_uuid=spec.get("model_connection_uuid"),
         enable_thinking=enable_thinking,
         temperature=float(temperature),
         **runtime_options,

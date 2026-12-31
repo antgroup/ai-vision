@@ -401,6 +401,25 @@ Common/Coding 八 Rule 的受管定义版本与 score_role 在新 Task 冻结和
 metadata 保留原版本/名称/角色，读取历史不表示当前 Worker 可以执行旧 ABI。
 
 
+## Worker-local Judge concurrency
+
+Executors using the same saved model connection UUID in one process share a FIFO queue.
+A connection can have four admitted attempts and six calls overall, including queued calls,
+accounting and retry sleeps. This leaves room for other connections in the eight-thread
+diagnosis pool. Separate processes do not coordinate. Connectivity probes are unchanged.
+
+Admission precedes the budget claim on every attempt. The wait is limited to 30 seconds,
+separate from the HTTP timeout. Queue overflow, wait expiry and closing a queued client use
+the existing unavailable path without reserving a request. Existing tickets and observations
+from earlier attempts remain valid. No gate lock spans a ledger operation or a network call.
+
+HTTP 429 pauses new admissions on that connection for the longest outstanding `Retry-After`
+deadline. Delay seconds and HTTP dates are supported, with a one-second minimum and fallback.
+Already admitted attempts may finish. Capacity restarts at one and increases by one after
+each window of successful HTTP responses at the current limit. Responses from before the
+latest throttle cannot restore capacity. Idle recovery state may be reclaimed a minute after
+cooldown ends. Restarting a Worker clears local admission state and preserves the durable budget.
+
 ## 可信 Core 请求预算与复测
 
 bounded_core_v1 由服务端 snapshot builder 的 execution_policy 参数冻结，含 1–10 fixed_trace_ids、total=30、
