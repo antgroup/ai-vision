@@ -72,6 +72,57 @@ test("only selected traces contribute to MCP totals, differences and source iden
   )
 })
 
+const discovery = {
+  "gen_ai.span.kind": "MCP",
+  "mcp.server_id": "docs",
+  "mcp.request_type": "tools/list",
+}
+
+test("a discovery-only trace is loaded with no calls", () => {
+  const trace = detail("C", "tools/list", "resources/list")
+  trace.spans[0].attributes = discovery
+  trace.spans[1].attributes = {
+    ...discovery,
+    "mcp.request_type": "resources/list",
+    "gen_ai.tool.name": "list",
+  }
+  const results = new Map(calls)
+  results.set("C", matrix.dependencyCalls("C", trace))
+  const model = matrix.dependencyMatrix(ids, results, "C")
+  assert.equal(model.loaded, 3)
+  assert.deepEqual(results.get("C"), [])
+  assert.deepEqual(model.rows[0].cells[2].spans, [])
+})
+
+test("discovery in the baseline neither pauses comparison nor adds a source", () => {
+  const trace = detail("C", "tools/list", "tools/call")
+  trace.spans[0].attributes = discovery
+  trace.spans[1].attributes = {
+    ...discovery,
+    "mcp.request_type": "tools/call",
+    "mcp.tool_name": "search",
+  }
+  const results = new Map(calls)
+  results.set("C", matrix.dependencyCalls("C", trace))
+  const model = matrix.dependencyMatrix(ids, results, "C")
+  assert.equal(model.loaded, 3)
+  assert.equal(model.comparing, true)
+  assert.deepEqual(
+    model.rows.map((r) => r.total),
+    [4, 1]
+  )
+  assert.deepEqual(model.rows[0].cells[2].spans, ["C-2"])
+})
+
+test("an explicit tool call still requires an identifiable service and tool", () => {
+  const trace = detail("C", "tools/call")
+  trace.spans[0].attributes = { ...discovery, "mcp.request_type": "tools/call" }
+  assert.throws(
+    () => matrix.dependencyCalls("C", trace),
+    /Incomplete MCP identity/
+  )
+})
+
 test("service and tool remain distinct even with dots or a second tool on the same service", () => {
   const data = new Map([
     ["A", matrix.dependencyCalls("A", detail("A", "mcp__docs__v2.search"))],

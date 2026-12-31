@@ -32,6 +32,10 @@ export function dependencyCalls(
     )
       throw new Error("Ambiguous span")
     seen.add(span.span_id)
+    // 发现服务等请求不调用工具。未上报请求类型的旧版埋点仍按已有属性解析。
+    const request = span.attributes?.["mcp.request_type"]
+    const method = typeof request === "string" ? request.trim() : ""
+    if (method && method !== "tools/call") continue
     const info = resolveMcpSpanInfo(span.attributes ?? {})
     if (!info) continue
     if (!info.serverId || !info.toolName)
