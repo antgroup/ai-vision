@@ -695,6 +695,16 @@ function GuideSession({
   const ruleSucceeded =
     ruleSelected && diagnosis?.dataset.guideState === "succeeded"
   const targetDetail = !demo || detail?.dataset.guideTrace === demo.traceId
+  const exerciseEnabled =
+    active &&
+    step === "traces" &&
+    location.pathname === "/trace" &&
+    isOnboardingDemoAgent(currentAgent) &&
+    !!demo?.comparisonTraceId
+  const exerciseVisible =
+    exerciseEnabled &&
+    detail?.dataset.guideState === "ready" &&
+    (targetDetail || detail.dataset.guideTrace === demo?.comparisonTraceId)
   const demoInRawMode = !!demo && detail?.dataset.guideContentMode === "raw"
   const demoEvidence =
     demo?.evidenceSpanId &&
@@ -731,6 +741,7 @@ function GuideSession({
       next = "check"
     if (
       step === "traces" &&
+      !exerciseEnabled &&
       targetDetail &&
       detail?.dataset.guideState === "ready"
     ) {
@@ -868,6 +879,7 @@ function GuideSession({
     ruleSelected,
     ruleSucceeded,
     targetDetail,
+    exerciseEnabled,
     demoInRawMode,
     demoEvidence,
     demo,
@@ -1499,6 +1511,12 @@ function GuideSession({
     topDialog !== parent &&
     !topDialog.contains(target)
 
+  const showSpotlight =
+    active &&
+    !exerciseVisible &&
+    !demoOpen &&
+    !sidebarCoversTarget &&
+    !modalCoversTarget
   return (
     <ProductGuideContext.Provider
       value={{
@@ -1510,6 +1528,28 @@ function GuideSession({
         restart: () => void start(true),
         browse: () => void browse(),
         openDemo,
+        investigation:
+          exerciseEnabled && demo?.comparisonTraceId && currentSpace
+            ? {
+                traceB: demo.traceId,
+                traceA: demo.comparisonTraceId,
+                resume: () => move("enhanced"),
+                project: () => {
+                  update({ ...progress, step, status: "completed" })
+                  const agent = agents.find(
+                    (item) => !isOnboardingDemoAgent(item)
+                  )
+                  const params = new URLSearchParams({
+                    spaceId: currentSpace.id,
+                  })
+                  if (agent) {
+                    params.set("agent", agent.agent_product)
+                    if (agent.uuid) params.set("agent_uuid", agent.uuid)
+                  } else params.set("tab", "market")
+                  navigate((agent ? "/trace?" : "/access?") + params)
+                },
+              }
+            : undefined,
         openRuleEvidence,
         registerGuidedDiagnosisRun,
         recordDiagnosisQualityUrl,
@@ -1590,7 +1630,7 @@ function GuideSession({
           onReady={enterDemo}
         />
       )}
-      {active && !demoOpen && !sidebarCoversTarget && !modalCoversTarget && (
+      {showSpotlight && (
         <Spotlight
           key={`${step}:${parent.dataset.slot ?? "page"}`}
           target={target}

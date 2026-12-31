@@ -7,6 +7,7 @@ import {
   isSpaceAccessDenied,
   throwOnApiError,
 } from "@/lib/api"
+import { useProductGuide } from "@/components/product-guide/useProductGuide"
 import { writeClipboardText } from "@/lib/clipboard"
 import { parseStructuredTraceJson } from "@/components/traces/shared/traceJson"
 import {
@@ -763,6 +764,13 @@ export function NativeTraceDetail({
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
   const [searchParams] = useSearchParams()
+  const exercise = useProductGuide()?.investigation
+  const investigating =
+    exercise &&
+    !!onNavigateToTrace &&
+    (traceId === exercise.traceB || traceId === exercise.traceA) &&
+    showHeaderActions &&
+    !externalTraceData
   const pricingCurrency = usePricingCurrency()
   const sheetRef = useRef<HTMLDivElement>(null)
   const [viewMode, setViewMode] = useState<ViewMode>("tree")
@@ -2857,7 +2865,7 @@ export function NativeTraceDetail({
                           trace={traceId}
                         />
                       )}
-                    {!externalTraceData && (
+                    {!externalTraceData && !investigating && (
                       <TraceAssistantButton
                         open={!!assistantOpen}
                         onClick={() => {
@@ -3359,11 +3367,28 @@ export function NativeTraceDetail({
                   </div>
                 }
               >
-                {assistantOpen !== null &&
+                {(investigating || assistantOpen !== null) &&
                   !externalTraceData &&
                   showHeaderActions && (
                     <TraceAssistant
                       hidden={!assistantOpen}
+                      investigation={
+                        investigating
+                          ? {
+                              ...exercise,
+                              side: traceId === exercise.traceB ? "B" : "A",
+                              compare: () => onNavigateToTrace(exercise.traceA),
+                              resume: () => {
+                                if (traceId !== exercise.traceB)
+                                  onNavigateToTrace(exercise.traceB)
+                                else openTraceTab("preview")
+                                exercise.resume()
+                              },
+                              selected: selectedSpanId,
+                              detail: selectedSpanId && renderSpanPanel(),
+                            }
+                          : undefined
+                      }
                       masked={
                         !allowAssistantEvidence ||
                         traceDetail.meta?.canReadSensitiveContent === false
@@ -3408,7 +3433,7 @@ export function NativeTraceDetail({
                       }}
                     />
                   )}
-                {!assistantOpen && renderRightPanel()}
+                {!investigating && !assistantOpen && renderRightPanel()}
               </TraceDetailLayout>
             </div>
           </div>

@@ -88,6 +88,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       TooltipContent: () => null,
     },
     "@/lib/api": { api: {}, ApiBusinessError: class extends Error {} },
+    "@/components/product-guide/useProductGuide": {
+      useProductGuide: () => null,
+    },
     "@/contexts/UserContext": { useUser: () => ({ user: null }) },
     "@/components/traces/assistant/RunScope": {
       RunScope: ({ children }: { children: unknown }) => children,

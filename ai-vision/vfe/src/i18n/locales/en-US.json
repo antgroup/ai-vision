@@ -7842,6 +7842,22 @@
     }
   },
   "productGuide": {
+    "investigation": {
+      "title": "Investigate with AVA",
+      "side": "Trace {{side}}",
+      "askB": "Ask AVA about this trace. The answer uses only the loaded calls and requires no model connection.",
+      "askA": "Ask the same question again. AVA will use only the calls in trace A.",
+      "ask": "Which tools failed?",
+      "open": "Open a cited call to inspect its status and result.",
+      "inspect": "Check the original result, then ask the same question on trace A.",
+      "compare": "Compare this answer with trace A.",
+      "repeat": "Compare the answers. You can repeat this check in your own project using local analysis in the trace assistant.",
+      "switch": "Switch to trace A",
+      "skip": "Skip exercise",
+      "continue": "Continue walkthrough",
+      "project": "Try in my project",
+      "retry": "Local analysis failed. Ask again or skip this exercise."
+    },
     "demo": {
       "entry": "Try an example",
       "headerEntry": "Demo examples",
