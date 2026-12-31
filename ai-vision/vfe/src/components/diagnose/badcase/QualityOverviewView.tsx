@@ -27,6 +27,7 @@ import { ApiBusinessError, ApiAuthRedirectError } from "@/lib/api"
 import { isTimeRangeLongerThanDays } from "@/lib/timeFilter"
 import { QUALITY_STATS_MAX_RANGE_DAYS } from "../qualityApi"
 import { getTask } from "../jobApi"
+import { isActiveTask, isCanceling } from "../taskStatus"
 import type { QuickInvalidatedScope } from "../TraceDiagnosisPanel"
 
 import { fetchDiagnosisStats, listJobs } from "../diagnoseApi"
@@ -311,13 +312,7 @@ export function QualityOverviewView({
     staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
-      q.state.error
-        ? false
-        : ["pending", "dispatched", "running"].includes(
-              q.state.data?.status ?? ""
-            )
-          ? 2000
-          : false,
+      !q.state.error && isActiveTask(q.state.data?.status) ? 2000 : false,
   })
   const task = taskQuery.data
   const taskMatchesScope =
@@ -840,11 +835,13 @@ export function QualityOverviewView({
                     ? "diagnose.overview.batchLoadError"
                     : "diagnose.overview.loadError"
                 )
-              : task?.status === "failed" || task?.status === "canceled"
-                ? t("diagnose.quick.states.failed")
-                : pointReadExhausted
-                  ? t("diagnose.quick.states.unknown")
-                  : t("common.loading")}
+              : task?.status === "canceled" || isCanceling(task?.status)
+                ? t(`diagnose.job.taskStatus.${task?.status}`)
+                : task?.status === "failed"
+                  ? t("diagnose.quick.states.failed")
+                  : pointReadExhausted
+                    ? t("diagnose.quick.states.unknown")
+                    : t("common.loading")}
           </span>
           {!pointRevoked &&
           !denied &&

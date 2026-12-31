@@ -4180,6 +4180,8 @@ test("a changed principal/Agent cannot consume another Agent's Task point or a l
 
 for (const current of [
   "running",
+  "cancel_requested",
+  "canceling",
   "failed",
   "canceled",
   "sourceDeleted",
@@ -4278,15 +4280,17 @@ for (const current of [
       }
       assert.match(
         status,
-        current === "running"
-          ? /common.loading/
-          : current === "sourceDeleted"
-            ? /overview.sourceDataDeleted/
-            : current === "metadata503"
-              ? /overview.batchLoadError/
-              : current.startsWith("metadata")
-                ? /overview.loadError/
-                : /states.failed/
+        current.startsWith("cancel")
+          ? new RegExp(`taskStatus\\.${current}$`)
+          : current === "running"
+            ? /common.loading/
+            : current === "sourceDeleted"
+              ? /overview.sourceDataDeleted/
+              : current === "metadata503"
+                ? /overview.batchLoadError/
+                : current.startsWith("metadata")
+                  ? /overview.loadError/
+                  : /states.failed/
       )
       assert.equal(
         pointReads,

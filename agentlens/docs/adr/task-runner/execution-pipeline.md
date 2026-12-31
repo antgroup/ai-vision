@@ -239,3 +239,65 @@ Runner 冻结定义、retry、skip、failed、stale attempt、稀疏记录与原
 ### 实施说明
 
 Runner 快照入口和 metadata 传播已实现，原终态 fence 与 Record 选择路径保留。
+
+## task-runner-execution-pipeline@20261231-1810
+
+**Stop sample admission and drain in-flight evaluations**
+
+```yaml
+record_id: task-runner/execution-pipeline@20261231-1810
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:10+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-runner/execution-pipeline@20261009-1800
+related_records:
+  - task/lifecycle@20261231-1810
+  - task/attempt-ownership@20261231-1810
+  - task/judge-request-budget@20261231-1810
+affected_objects:
+  - executor
+  - diagnosis-record
+  - task-stats
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+The Worker can wait inside an executor while another thread requests a retry or attribution.
+
+### Decision
+
+- After taking ownership restore the immutable execution snapshot, validating its revision
+  before reading source data. Legacy Tasks load current definitions. Resolve only credentials
+  for a matching frozen model identity. Reject unsupported metadata using safe failure counters.
+- Reuse one executor per check and share candidate selection, pre-evaluation, hydration and
+  projection. For each target and check choose a final result, skip or full evaluation.
+  Skips count declared metrics and reasons without records. Validate results and accumulate
+  before applying the frozen bad-case policy to full evaluations.
+- Poll at work boundaries and while waiting on concurrent evaluations. On acknowledgment
+  admit no further samples. Withdraw queued work, drain admitted calls under existing
+  timeouts, prevent new model attempts and close executors before finishing cancellation.
+  Discard interrupted results and publish no TaskStats for the incomplete batch.
+- For an ordinary pipeline failure preserve partial statistics with incomplete source coverage.
+  Success and failure write the authoritative snapshot only through the winning attempt CAS.
+
+### Unchanged
+
+Trace identity, result validation, per-target parallelism and completed Record retention remain.
+
+### Impact and risks
+
+A blocking source read or an admitted executor can delay the stop. A request may already
+be billable. The cancellation endpoint does not terminate threads or interrupt other Tasks.
+
+### Validation
+
+Run a slow synthetic model over 100 candidates. Observe acknowledgment during a blocked
+call, suppress retries and later samples, verify executor closure and check trend exclusion.
+
+### Implementation notes
+
+The proposed stop boundary applies to scheduled and manual executions, including legacy Tasks.

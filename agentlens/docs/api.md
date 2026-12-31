@@ -37,7 +37,7 @@ x-antmonitor-token: <your-token>
 | DiagnoserMode | `rule`, `llm` |
 | JobTriggerType | `schedule`, `manual` |
 | JobStatus | `enabled`, `disabled` |
-| TaskStatus | `pending`, `dispatched`, `running`, `succeeded`, `failed`, `canceled` |
+| TaskStatus | `pending`, `dispatched`, `running`, `cancel_requested`, `canceling`, `succeeded`, `failed`, `canceled` |
 | Verdict | `good`, `bad`, `failed` |
 | ExecutionStatus | `succeeded`, `failed` |
 | ReviewStatus | `pending`, `skipped`, `confirmed`, `falsePositive`, `cannotJudge` |
@@ -952,7 +952,7 @@ Task 和 DiagnosisRecord。
 ### PATCH /api/v1/job/{uuid}
 
 按 Job UUID 更新 Job（部分更新），不需要 `space_uuid`、`agent_uuid` 查询参数。
-即使 Job 存在 `pending`、`dispatched` 或 `running` Task，也允许更新全部字段。
+Job updates remain available while a Task is queued, running or stopping.
 Task 执行配置：手动/调度创建 Task 时冻结有效 Job/Dataset/Diagnoser 定义、语义 revision、生成参数
 与非敏感模型身份，重试保留原快照。凭证运行时解析，但当前连接 endpoint/model_name 必须匹配冻结身份
 （仅归一化尾斜杠），身份改变则模型不可用。Task GET/List 返回 `definition_source` 与
@@ -1024,6 +1024,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后,每 3s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
+> - Keep polling through `cancel_requested` and `canceling`. Stop at `canceled`.
 >
 > 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
 
@@ -1042,7 +1043,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| status | string | 否 | 按状态过滤（pending/dispatched/running/succeeded/failed/canceled） |
+| status | string | 否 | Exact TaskStatus filter, including `cancel_requested` and `canceling` |
 | job_uuid | string | 是 | Job UUID |
 | start_time | datetime | 否 | `scheduled_at` 下界（含） |
 | end_time | datetime | 否 | `scheduled_at` 上界（含） |
@@ -1132,17 +1133,36 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 **响应 204**：空
 
-**错误**：`404` 不存在
+Returns `404` for an unknown Task and `409` while a Worker is running or stopping.
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+Send an empty POST. In AI Vision use **Execution History → Task Detail → Cancel Task** or
+`POST /api/v1/spaces/{space_id}/diagnose/tasks/{uuid}/cancel` with the session and CSRF
+token. Django requires `diagnosis.job.manage` and checks the Task's Job against the Space.
+Existing personal Space and managed quick-run write restrictions apply. AgentLens authenticates
+the service. Django returns the Task in the usual `data` envelope.
 
-**请求体**：无
+| HTTP | TaskOut status | Meaning |
+|---|---|---|
+| 202 | `cancel_requested` | The request is durable. Worker acknowledgment is pending. |
+| 202 | `canceling` | The Worker has closed admission and is draining. |
+| 200 | `canceled` | The Task is terminal. Pending and dispatched Tasks reach this state immediately. |
+| 403 | Error | Django denied the operation or rejected CSRF validation. |
+| 409 | Error | Normal success or failure won. Refresh the Task. |
+| 404 | Error | The Task is missing or outside the requested Space. |
 
-**响应 200**：TaskOut（状态变为 canceled）
+Repeat the same POST after a lost response. It returns the current phase without restarting
+work or changing a completed cancellation. GET and list expose the same status. Both 202
+phases have a null `finished_at`. Poll until terminal. Lost-owner recovery can move directly
+from the accepted phase to canceled. See [Worker behavior](scheduling.md#cooperative-cancellation).
 
-**错误**：`404` 不存在；`409` 当前状态不可取消
+For a canceled run use `judge_request_summary` independently of `stats`. Window evaluations
+return null `total_cap` and `per_case_cap`. Their `reserved_slots` count admitted dispatches,
+including unconfirmed ones. A missing usage field leaves the corresponding total null. For
+example, one input count of 7 and one omitted input count yield `input_tokens: null`,
+`known_token_totals.input_tokens: 7` and `usage_known_attempts.input_tokens: 1` across two
+attempts. Two reported zeros yield zero. A late receipt can improve coverage after recovery.
 
 ---
 
@@ -1662,7 +1682,7 @@ READ。空的精确点响应不缓存，非空点可沿用 30 秒缓存；省略
 | GET | `/api/v1/tasks` | 200 | 是 | 列出指定 Job 的 Task（job_uuid 必填） |
 | GET | `/api/v1/task/{uuid}` | 200 | 是 | 获取 Task |
 | DELETE | `/api/v1/task/{uuid}` | 204 | 是 | 删除 Task |
-| POST | `/api/v1/task/{uuid}/cancel` | 200 | 是 | 取消 Task |
+| POST | `/api/v1/task/{uuid}/cancel` | 200 / 202 | 是 | Cancel or request cancellation |
 | GET | `/api/v1/diagnosis-records` | 200 | 是 | 查询诊断记录 |
 | GET | `/api/v1/diagnosis-record/{uuid}` | 200 | 是 | 获取诊断记录 |
 | POST | `/api/v1/diagnosis-record/{uuid}/feedback` | 200 | 是 | 提交反馈 |

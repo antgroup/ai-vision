@@ -48,7 +48,11 @@ def _task(status="pending"):
     )
 
 
-def test_seal_counts_live_states_and_blocks_until_cleared(session):
+@pytest.mark.parametrize(
+    "active, terminal",
+    [("running", "succeeded"), ("cancel_requested", "canceled"), ("canceling", "canceled")],
+)
+def test_seal_counts_live_states_and_blocks_until_cleared(session, active, terminal):
     session.add(_job())
     task = _task()
     session.add(task)
@@ -70,13 +74,13 @@ def test_seal_counts_live_states_and_blocks_until_cleared(session):
     session.commit()
     assert seal_space(session, "admission-space")["queued"] == 1
 
-    task.status = "running"
+    task.status = active
     session.commit()
     running = seal_space(session, "admission-space")
     assert running["sealed"] is False
     assert running["running"] == 1
 
-    task.status = "succeeded"
+    task.status = terminal
     session.commit()
     assert seal_space(session, "admission-space")["sealed"] is True
     with pytest.raises(Conflict):

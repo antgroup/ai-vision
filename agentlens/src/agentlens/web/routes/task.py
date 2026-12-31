@@ -1,10 +1,10 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from agentlens.domain.check_evidence import public_skip_reasons
-from agentlens.domain.enums import TaskStatus
+from agentlens.domain.enums import CANCELING_TASK_STATUSES, EXECUTING_TASK_STATUSES
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
 from agentlens.domain.task import Task
@@ -125,20 +125,26 @@ def delete_task(
     t = table.get_by_uuid(uuid)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
+    if t.status in EXECUTING_TASK_STATUSES:
+        raise Conflict("cannot delete an executing task")
     if not table.delete_by_uuid(uuid):
+        if table.get_by_uuid(uuid) is not None:
+            raise Conflict("task started before deletion")
         raise NotFound(f"task {uuid!r} not found")
 
 
-@router.post("/task/{uuid}/cancel", response_model=TaskOut)
+@router.post("/task/{uuid}/cancel", response_model=TaskOut, responses={202: {"model": TaskOut}})
 def cancel_task(
     uuid: str,
     table: TasksDep,
+    response: Response,
 ) -> TaskOut:
+    accepted = table.cas_cancel(uuid)
     t = table.get_by_uuid(uuid)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
-    if t.status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED):
+    if not accepted:
         raise Conflict(f"task in {t.status.value} cannot be canceled")
-    if not table.cas_cancel(uuid):
-        raise Conflict("task status changed before cancellation")
-    return _out(table.get_by_uuid(uuid))
+    if t.status in CANCELING_TASK_STATUSES:
+        response.status_code = 202
+    return _out(t)

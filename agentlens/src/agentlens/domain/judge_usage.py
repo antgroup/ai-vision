@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, model_validator
+
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
 
 
 @dataclass(frozen=True)
@@ -11,13 +16,65 @@ class JudgeRequestSummary:
     response_confirmed_attempts: int = 0
     unknown_attempts: int = 0
     request_error_attempts: int = 0
-    total_cap: int = 30
-    per_case_cap: int = 3
+    total_cap: int | None = 30
+    per_case_cap: int | None = 3
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
     usage_known_attempts: dict[str, int] = field(default_factory=dict)
     known_token_totals: dict[str, int] = field(default_factory=dict)
+
+
+class WindowJudgeUsage(BaseModel):
+    """Window Tasks keep outstanding tickets and fold completed requests into counters."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal[2]
+    outstanding: list[str]
+    responses: NonNegativeInt
+    request_errors: NonNegativeInt
+    coverage: dict[str, NonNegativeInt]
+    totals: dict[str, NonNegativeInt]
+
+    @classmethod
+    def empty(cls) -> WindowJudgeUsage:
+        return cls(
+            schema_version=2,
+            outstanding=[],
+            responses=0,
+            request_errors=0,
+            coverage=dict.fromkeys(TOKEN_FIELDS, 0),
+            totals=dict.fromkeys(TOKEN_FIELDS, 0),
+        )
+
+    @model_validator(mode="after")
+    def check_counts(self) -> WindowJudgeUsage:
+        if (
+            len(set(self.outstanding)) != len(self.outstanding)
+            or set(self.coverage) != set(TOKEN_FIELDS)
+            or set(self.totals) != set(TOKEN_FIELDS)
+            or any(self.coverage[k] > self.responses for k in TOKEN_FIELDS)
+            or any(self.totals[k] > self.coverage[k] * (2**63 - 1) for k in TOKEN_FIELDS)
+        ):
+            raise ValueError("invalid window request accounting")
+        return self
+
+    def summary(self) -> JudgeRequestSummary:
+        attempts = self.responses + self.request_errors + len(self.outstanding)
+        return JudgeRequestSummary(
+            reserved_slots=attempts,
+            response_confirmed_attempts=self.responses,
+            unknown_attempts=attempts - self.responses,
+            request_error_attempts=self.request_errors,
+            total_cap=None,
+            per_case_cap=None,
+            usage_known_attempts=self.coverage,
+            known_token_totals=self.totals,
+            **{
+                k: self.totals[k] if attempts and self.coverage[k] == attempts else None
+                for k in TOKEN_FIELDS
+            },
+        )
 
 
 def validate_ledger(ledger: dict | None) -> dict:
@@ -51,7 +108,7 @@ def validate_ledger(ledger: dict | None) -> dict:
         if (
             not isinstance(fields, list)
             or len(fields) != len(set(fields))
-            or any(k not in {"input_tokens", "output_tokens", "total_tokens"} for k in fields)
+            or any(k not in TOKEN_FIELDS for k in fields)
         ):
             raise ValueError("invalid Judge usage coverage")
         for key in fields:
@@ -62,9 +119,11 @@ def validate_ledger(ledger: dict | None) -> dict:
 
 
 def judge_request_summary(ledger: dict | None) -> JudgeRequestSummary:
+    if isinstance(ledger, dict) and ledger.get("schema_version") == 2:
+        return WindowJudgeUsage.model_validate(ledger).summary()
     entries = validate_ledger(ledger)["entries"]
     counts, known_totals, aggregate = {}, {}, {}
-    for key in ("input_tokens", "output_tokens", "total_tokens"):
+    for key in TOKEN_FIELDS:
         known = [
             e["usage"][key] for e in entries if key in e.get("usage", {}).get("known_fields", [])
         ]

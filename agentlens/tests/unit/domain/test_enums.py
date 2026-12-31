@@ -27,6 +27,8 @@ def test_task_status_full_set():
         "pending",
         "dispatched",
         "running",
+        "cancel_requested",
+        "canceling",
         "succeeded",
         "failed",
         "canceled",

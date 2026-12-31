@@ -3,9 +3,10 @@ import copy
 import hashlib
 import time
 from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import MappingProxyType
 from typing import cast
 
@@ -67,6 +68,7 @@ from agentlens.domain.task_stats import (
 )
 from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
+from agentlens.infra.ob.engine import make_session_factory
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -107,6 +109,11 @@ DEFAULT_GROUP_BATCH_SIZE = 10
 DEFAULT_PRE_EVALUATE_BATCH_SIZE = 100
 _DIAGNOSIS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="diagnosis")
 _ANSWER_PREVIEW = 500
+_CONTROL_INTERVAL_SEC = 0.25
+
+
+class _AttemptStopped(Exception):
+    """Cancellation or loss of ownership. Neither is an execution failure."""
 
 
 @dataclass
@@ -459,11 +466,18 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        if session_factory is None and isinstance(task_table, TaskTable):
+            session_factory = make_session_factory(task_table.s.get_bind())
+        self._session_factory = session_factory
+        self._stopping = Event()
+        self._next_control_check = 0.0
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
         self._request_ledger = (
-            TaskJudgeRequestLedger(session_factory) if session_factory is not None else None
+            TaskJudgeRequestLedger(session_factory, stop_event=self._stopping)
+            if session_factory is not None
+            else None
         )
         self._log = get_logger("runner")
         self._executor_cache: dict[str, Executor] = {}
@@ -473,6 +487,40 @@ class Runner:
 
     async def run(self, task_uuid: str) -> None:
         await asyncio.to_thread(self._run_sync, task_uuid)
+
+    def _check_running(self, task, *, force: bool = False) -> None:
+        # Keep fast rule-only loops from doing one database round trip per sample.
+        if self._session_factory is None or (
+            not force and time.monotonic() < self._next_control_check
+        ):
+            return
+        with self._session_factory() as session:
+            table = TaskTable(session)
+            status = table.attempt_status(task.uuid, self.self_uuid, task.attempt)
+            if status != TaskStatus.RUNNING.value:
+                # Close local retry and transport admission before publishing acknowledgment.
+                self._stopping.set()
+                if status == TaskStatus.CANCEL_REQUESTED.value:
+                    table.acknowledge_cancellation(task.uuid, self.self_uuid, task.attempt)
+                raise _AttemptStopped
+        self._next_control_check = time.monotonic() + _CONTROL_INTERVAL_SEC
+
+    def _wait_for_evaluations(self, task, pending) -> None:
+        if not pending or self._session_factory is None:
+            return
+        futures = [future for _, future in pending]
+        try:
+            while wait(futures, timeout=_CONTROL_INTERVAL_SEC).not_done:
+                self._check_running(task, force=True)
+            # A retry or a second model stage may already have seen the cancellation fence.
+            model_work = any(isinstance(item["executor"], LlmMetricExecutor) for item, _ in pending)
+            self._check_running(task, force=model_work)
+        except BaseException:
+            # Withdraw queued work. Closing an executor while its transport is active
+            # would lose the response and could interrupt another check on this sample.
+            self._stopping.set()
+            wait([future for future in futures if not future.cancel()])
+            raise
 
     def _run_sync(self, task_uuid: str) -> None:
         if self.trace_deletion is None:
@@ -498,12 +546,16 @@ class Runner:
                 if self.tasks.cas_start_running(task_uuid, self.self_uuid):
                     admitted = self.tasks.get_by_uuid(task_uuid)
                     if admitted is not None:
-                        self.tasks.mark_failed(
+                        marked = self.tasks.mark_failed(
                             task_uuid,
                             worker=self.self_uuid,
                             attempt=admitted.attempt,
                             msg_append="diagnosis source deleted",
                         )
+                        if not marked:
+                            self.tasks.finish_cancellation(
+                                task_uuid, self.self_uuid, admitted.attempt
+                            )
             else:
                 raise
 
@@ -513,12 +565,15 @@ class Runner:
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
             return
         task = None
+        self._stopping.clear()
+        finalized = False
         job_space_uuid = ""
         try:
             task = self.tasks.get_by_uuid(task_uuid)
             if task is None:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
+            self._check_running(task, force=True)
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -551,10 +606,12 @@ class Runner:
                 if spec.where:
                     predicates.insert(0, f"({spec.where})")
                 spec.where = " AND ".join(predicates)
-                self._run_signoz(task, job, dataset, diagnosers, spec, runtime_type)
+                finalized = self._run_signoz(task, job, dataset, diagnosers, spec, runtime_type)
             else:
                 raise ValueError(f"unsupported dataset type: {dataset.type}")
 
+        except _AttemptStopped:
+            self._log.info("runner.attempt_stopped", task_uuid=task_uuid)
         except Exception as e:  # noqa: BLE001
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
@@ -565,14 +622,14 @@ class Runner:
             acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
             acc.mark_source_incomplete()
             if task is not None:
-                marked = self.tasks.mark_failed(
+                finalized = self.tasks.mark_failed(
                     task_uuid,
                     worker=self.self_uuid,
                     attempt=task.attempt,
                     msg_append=f"err={type(e).__name__}: {e}",
                     stats=acc.stats,
                 )
-                if marked:
+                if finalized:
                     self._write_terminal_stats(
                         task=task,
                         job_uuid=task.job_uuid,
@@ -593,6 +650,9 @@ class Runner:
             self._execution_snapshot = None
             self._native_sources = {}
             self._close_executors()
+            # A request can win after the last poll but before success, failure or deferral.
+            if not finalized and task is not None and self._session_factory is not None:
+                self.tasks.finish_cancellation(task.uuid, self.self_uuid, task.attempt)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():
@@ -802,6 +862,9 @@ class Runner:
                     )
 
                 executor.attempt_hooks_for = hooks_for
+            elif isinstance(executor, LlmMetricExecutor) and self._request_ledger and task:
+                hooks = self._request_ledger.bind_window(task.uuid, self.self_uuid, task.attempt)
+                executor.attempt_hooks_for = lambda _trace_id, hooks=hooks: hooks
             declared = executor.pre_evaluate_span_fields()
             if not isinstance(declared, tuple):
                 raise ValueError(f"diagnoser {d.uuid!r} returned invalid pre_evaluate span fields")
@@ -850,6 +913,7 @@ class Runner:
         plans: dict[str, dict] = {}
         identity_fields = ("trace_id", "start_time_unix_nano", "name")
         for target_id in batch:
+            self._check_running(task)
             target_rows = grouped.get(str(target_id), [])
             final_results: dict[str, DiagnosisResult] = {}
             skipped_diagnosers: dict[str, str] = {}
@@ -903,7 +967,7 @@ class Runner:
             }
         return plans
 
-    def _run_signoz(self, task, job, dataset, diagnosers, spec, runtime_type: str):
+    def _run_signoz(self, task, job, dataset, diagnosers, spec, runtime_type: str) -> bool:
         bind_native = bool(
             self.trace_deletion
             and self.trace_deletion.is_native_dataset(dataset.spec, job.space_uuid)
@@ -976,6 +1040,7 @@ class Runner:
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
+        self._check_running(task)
         explicit_rows = None
         stamps = {}
         if explicit is not None:
@@ -1094,6 +1159,7 @@ class Runner:
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
         for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+            self._check_running(task)
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1110,6 +1176,7 @@ class Runner:
             hydrate_started = time.perf_counter()
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
+                self._check_running(task)
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
                 spans.extend(
                     [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
@@ -1215,7 +1282,7 @@ class Runner:
                 task_uuid=task.uuid,
                 attempt=task.attempt,
             )
-            return
+            return False
         self._write_terminal_stats(
             task=task,
             job_uuid=job.uuid,
@@ -1229,6 +1296,7 @@ class Runner:
             saved_records=saved_records,
             total_batches=total_batches,
         )
+        return True
 
     def _evaluate_all(
         self,
@@ -1245,6 +1313,7 @@ class Runner:
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            self._check_running(task)
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1274,6 +1343,7 @@ class Runner:
                         error=trace.projection_error or "",
                     )
 
+            self._check_running(task)
             pending = []
             for item in active:
                 d = item["diagnoser"]
@@ -1304,6 +1374,7 @@ class Runner:
                     (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
                 )
 
+            self._wait_for_evaluations(task, pending)
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:
                 d = item["diagnoser"]

@@ -1522,6 +1522,8 @@
         "pending": "待機中",
         "dispatched": "割り当て済み",
         "running": "実行中",
+        "cancel_requested": "キャンセル要求済み",
+        "canceling": "停止処理中",
         "succeeded": "実行終了",
         "failed": "診断の実行失敗",
         "canceled": "キャンセル済み"
@@ -1572,6 +1574,14 @@
         "delete": "タスクを削除",
         "msg": "メッセージ",
         "cancelSuccess": "タスクをキャンセルしました",
+        "cancelAccepted": "キャンセル要求を受け付けました",
+        "cancelConflict": "このタスクはすでに終了しています。",
+        "cancelFailed": "キャンセル結果を確認できません。状態を確認してから再試行してください。",
+        "stopHint": {
+          "cancel_requested": "ワーカーがキャンセル要求を確認するまでお待ちください。",
+          "canceling": "新しいサンプルの処理とモデルへのリクエストを停止しました。送信済みのリクエストの応答またはタイムアウトを待っています。",
+          "canceled": "この実行は品質の推移から除外されます。報告済みのモデル使用量は保持されます。"
+        },
         "deleteTitle": "タスクの削除を確認",
         "deleteIrreversible": "この操作は元に戻せません。関連する実行記録と診断結果を表示できなくなります。",
         "deleteConfirm": "タスク「{{uuid}}」を削除しますか？",
@@ -2049,6 +2059,8 @@
       "budget": {
         "title": "モデルリクエストの観測状況",
         "reserved_slots": "予約済みの枠",
+        "attempts": "リクエスト試行回数",
+        "windowMeaning": "送信が許可された時点で試行回数に含めます。応答未確認の件数にはリクエストエラーも含まれます。",
         "response_confirmed_attempts": "応答確認済み",
         "unknown_attempts": "応答未確認",
         "request_error_attempts": "うちリクエストエラー",

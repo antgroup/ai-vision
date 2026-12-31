@@ -51,3 +51,73 @@ RUNNING 非抢占保证执行路径简单，但 Rescue 后旧 attempt 可能继�
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## task-lifecycle@20261231-1810
+
+**Accept cooperative cancellation from execution history**
+
+```yaml
+record_id: task/lifecycle@20261231-1810
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:10+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/lifecycle@20260823-0234
+related_records:
+  - task/attempt-ownership@20261231-1810
+  - scheduler/task-recovery@20261231-1810
+  - task-runner/execution-pipeline@20261231-1810
+affected_objects:
+  - scheduler
+  - task-runner
+  - http-api
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+A mistaken selection can keep consuming model requests for an entire window. The user needs
+a durable receipt before the Worker finishes the calls it has already admitted.
+
+### Decision
+
+- Dispatch moves pending to dispatched. Only the assigned Worker starts a dispatched Task,
+  increments its attempt and enters running. Completion and failure require that running owner.
+- The existing cancel command serializes with start, completion and recovery on the Task row.
+  Pending and dispatched stop immediately. Running enters `cancel_requested`. The owner
+  acknowledges with `canceling` while it drains. Both phases occupy capacity and keep the Job active.
+- Return HTTP 202 with the current active cancellation phase or HTTP 200 with `canceled`.
+  Repeat requests return the current cancellation state. An earlier success or failure wins
+  and returns a conflict. Neither cancellation phase permits success, failure or redispatch.
+- Only the owner after cleanup or recovery of a lost owner may finalize the request as
+  `canceled`. At a terminal boundary the owner may acknowledge and finish together.
+  No canceled Task publishes a quality snapshot. Failed and canceled Tasks stay terminal.
+  A later manual run creates a new Task.
+
+### Unchanged
+
+Django checks Job management permission, the Task's Space and managed-run restrictions.
+Existing snapshot, schedule identity and terminal retention policies apply.
+
+### Impact and risks
+
+The new values fit the current status column. Upgrade readers and drain older Workers before
+allowing running cancellation. Before rollback stop new requests and drain both phases with
+compatible Workers and recovery. Old readers cannot decode active cancellation phases.
+
+### Alternatives
+
+Immediately marking a live Worker canceled would release its slot before cleanup and hide
+in-flight work. An in-process flag alone would lose accepted requests on restart.
+
+### Validation
+
+Exercise the history action and task list/detail APIs, role and Space boundaries, repeated
+POSTs, both completion orderings, owner loss and the last sample.
+
+### Implementation notes
+
+Proposed for [issue #673](https://github.com/antgroup/ai-vision/issues/673). The accompanying
+implementation is for review. Adoption and deployment are pending.

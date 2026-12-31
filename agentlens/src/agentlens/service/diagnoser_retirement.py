@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy import select, text
 
 from agentlens.diagnoser.lifecycle import has_unsupported_projection_identity, is_retired_builtin
+from agentlens.domain.enums import ACTIVE_TASK_STATUSES
 from agentlens.infra.ob.models import (
     DatasetModel,
     DiagnoserModel,
@@ -33,7 +34,7 @@ SCHEMA_VERSION = 1
 # New plans use TOOL_VERSION. Existing version-one retirement plans remain readable.
 # Preview copies the plan value so a stored journal digest does not change.
 TOOL_VERSION = "retired-diagnosis-v1"
-ACTIVE_STATUSES = {"pending", "dispatched", "running"}
+ACTIVE_STATUSES = set(ACTIVE_TASK_STATUSES)
 TERMINAL_STATUSES = {"succeeded", "failed", "canceled"}
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 BusinessUUID = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]
@@ -683,7 +684,7 @@ class RetirementMigration:
         activities = self._activities(state)
         if phase in {"ready", "remap", "resume", "rollback_restore"} and activities:
             raise RetirementError(
-                "all pending/dispatched/running Tasks must drain; Jobs remain disabled"
+                "all pending/dispatched/running/stopping Tasks must drain; Jobs remain disabled"
             )
         if phase not in {"pause", "rollback_pause"} and any(
             row["status"] != "disabled" for row in state["jobs"].values()

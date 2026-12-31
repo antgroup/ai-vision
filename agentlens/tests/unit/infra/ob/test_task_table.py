@@ -1,9 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import pytest
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
+from agentlens.infra.ob.engine import make_session_factory
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.utils.uuid_gen import new_task_uuid
 
@@ -160,7 +163,7 @@ def test_latest_scheduled_by_jobs_uses_upper_bound(session):
     }
 
 
-def test_cas_cancel_only_from_pending_and_dispatched(session):
+def test_cas_cancel_queued_or_running(session):
     t = TaskTable(session)
     # PENDING → CANCELED OK
     x = _make()
@@ -175,22 +178,70 @@ def test_cas_cancel_only_from_pending_and_dispatched(session):
     t.cas_dispatch(y.uuid, "h/i")
     assert t.cas_cancel(y.uuid) is True
 
-    # RUNNING is non-preemptive and cannot be canceled.
+    # A running Task retains capacity until its current owner has stopped.
     z = _make()
     t.insert(z)
     t.cas_dispatch(z.uuid, "h/i")
     t.cas_start_running(z.uuid, "h/i")
-    assert t.cas_cancel(z.uuid) is False
-    assert t.get_by_uuid(z.uuid).status == TaskStatus.RUNNING
+    assert t.cas_cancel(z.uuid) is True
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCEL_REQUESTED
     assert t.get_by_uuid(z.uuid).finished_at is None
+    assert not t.mark_succeeded(z.uuid, "h/i", 1)
+    assert not t.mark_failed(z.uuid, "h/i", 1)
+    t.defer_running(z.uuid, "h/i", 1)
+    assert not t.acknowledge_cancellation(z.uuid, "other", 1)
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCEL_REQUESTED
+    assert t.find_active_by_job(z.job_uuid).uuid == z.uuid
+    assert t.count_assigned_by_workers(["h/i"]) == {"h/i": 1}
+    assert t.acknowledge_cancellation(z.uuid, "h/i", 1)
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCELING
+    assert t.count_assigned_by_workers(["h/i"]) == {"h/i": 1}
+    assert not t.finish_cancellation(z.uuid, "h/i", 2)
+    assert not t.finish_cancellation(z.uuid, "other", 1)
+    assert t.finish_cancellation(z.uuid, "h/i", 1)
+    assert not t.finish_cancellation(z.uuid, "h/i", 1)
+    assert t.count_assigned_by_workers(["h/i"]) == {"h/i": 0}
+    assert t.find_active_by_job(z.job_uuid) is None
+    assert not t.cas_dispatch(z.uuid, "h/i")
+    assert not t.cas_start_running(z.uuid, "h/i")
 
-    # Terminal statuses → not cancelable
+    # Normal completion wins if it commits first.
     s = _make(status=TaskStatus.SUCCEEDED)
     t.insert(s)
     assert t.cas_cancel(s.uuid) is False
 
     # Unknown uuid → False
     assert t.cas_cancel("t-deadbeef") is False
+
+
+@pytest.mark.parametrize("result", ["succeeded", "failed"])
+def test_repeated_cancellation_and_completion_serialize_across_connections(session, result):
+    table = TaskTable(session)
+    task = _make()
+    table.insert(task)
+    assert table.cas_dispatch(task.uuid, "worker")
+    assert table.cas_start_running(task.uuid, "worker")
+    factory = make_session_factory(session.get_bind())
+    barrier = Barrier(4)
+
+    def compete(i):
+        with factory() as session:
+            actor = TaskTable(session)
+            barrier.wait(timeout=10)
+            if i:
+                return actor.cas_cancel(task.uuid)
+            complete = actor.mark_succeeded if result == "succeeded" else actor.mark_failed
+            return complete(task.uuid, "worker", 1)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        completed, *canceled = pool.map(compete, range(4))
+    assert canceled == [not completed] * 3
+    assert table.finish_cancellation(task.uuid, "worker", 1) == (not completed)
+    final = table.get_by_uuid(task.uuid)
+    assert final.status.value == (result if completed else "canceled")
+    assert final.msg.count("cancellation requested") == int(not completed)
+    assert final.finished_at is not None
+    assert not table.cas_dispatch(task.uuid, "other")
 
 
 def test_mark_succeeded_fails_if_not_running(session):

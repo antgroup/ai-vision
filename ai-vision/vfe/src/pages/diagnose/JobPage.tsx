@@ -93,12 +93,12 @@ import {
   parseJobSchedule,
 } from "@/components/diagnose/job/jobSchedulePreview"
 import { JobDrawer } from "@/components/diagnose/job/JobDrawer"
+import { isActiveTask, isCanceling } from "@/components/diagnose/taskStatus"
 import type {
   CreateJobPayload,
   Diagnoser,
   JobDTO,
   JobStatus,
-  TaskRecord,
 } from "@/components/diagnose/types"
 
 const PAGE_SIZES = [10, 20, 50] as const
@@ -250,7 +250,7 @@ export function JobPage() {
         job_uuid: job.uuid,
         limit: 100,
       })
-      if (tasks.items.some((task) => isUnfinished(task.status))) {
+      if (tasks.items.some((task) => isActiveTask(task.status))) {
         throw new Error(t("diagnose.job.unfinishedTask"))
       }
       await deleteJob(spaceId, job.uuid)
@@ -764,7 +764,8 @@ function JobTableRow({
     queryFn: () => listTasks(spaceId, { job_uuid: job.uuid, limit: 10 }),
     refetchInterval: (q) => {
       const items = q.state.data?.items ?? []
-      return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
+      if (items.some((task) => isCanceling(task.status))) return 2000
+      return items.some((task) => isActiveTask(task.status)) ? 10_000 : false
     },
   })
   const latestTask = useMemo(() => {
@@ -773,10 +774,10 @@ function JobTableRow({
       .sort((a, b) => getTimeValue(b.gmtCreate) - getTimeValue(a.gmtCreate))[0]
   }, [tasksQuery.data])
   const hasUnfinishedTask = (tasksQuery.data?.items ?? []).some((task) =>
-    isUnfinished(task.status)
+    isActiveTask(task.status)
   )
   const coveredDimensions = getCoveredDimensions(job, diagnoserMap)
-  const isRunningTask = latestTask ? isUnfinished(latestTask.status) : false
+  const isRunningTask = isActiveTask(latestTask?.status)
   const canManualTrigger = job.trigger_type === "manual"
   const schedule =
     job.trigger_type === "schedule"
@@ -1235,10 +1236,6 @@ function resolveJobActorName(
 ): string {
   if (isPlatformManagedJob(job)) return PLATFORM_MANAGED_ACTOR_NAME
   return resolveCreatorName(job[field], creatorNameMap)
-}
-
-function isUnfinished(status: TaskRecord["status"]): boolean {
-  return status !== "succeeded" && status !== "failed" && status !== "canceled"
 }
 
 function formatNullableAbsoluteTime(iso: string | null | undefined): string {

@@ -1,0 +1,224 @@
+"""Exercise the public Task API and real /internal/execute Worker on an isolated SQL store."""
+
+import asyncio
+import json
+from threading import Event
+
+import httpx
+import pytest
+
+from agentlens.diagnoser.executors.llm import base
+from agentlens.infra.llm_judge import LLMJudge
+from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
+from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
+from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.kernel.master.rescue_loop import RescueLoop
+from agentlens.kernel.worker import runner
+from agentlens.web import deps
+from agentlens.web.routes import internal
+
+
+def _window_job(client, session):
+    scope = {"space_uuid": "s", "agent_uuid": "a"}
+
+    def create(resource, **body):
+        response = client.post(f"/api/v1/{resource}", json=body)
+        assert response.status_code == 201, response.text
+        return response.json()["uuid"]
+
+    model = create(
+        "model-connection",
+        space_uuid="s",
+        name="slow",
+        endpoint="https://judge.invalid/v1",
+        model_name="fixture",
+        api_key="fixture-only",
+    )
+    ModelConnectionTable(session).update_by_uuid(model, {"status": "available"})
+    dataset = create(
+        "dataset",
+        **scope,
+        name="synthetic",
+        type="signoz",
+        spec={
+            "runtime_type": "codex",
+            "query": {"table": "sample_trace", "limit": 100, "time_range": "1h"},
+        },
+    )
+    check = create(
+        "diagnoser",
+        **scope,
+        name="review",
+        type="custom",
+        mode="llm",
+        version="v1",
+        spec={
+            "prompt": "Check {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+            "model_connection_uuid": model,
+            "classification_enabled": True,
+            "classification_user_prompt": "Classify {{trace_id}}",
+        },
+    )
+    return create(
+        "job",
+        **scope,
+        name="review",
+        trigger_type="manual",
+        status="enabled",
+        dataset_uuid=dataset,
+        diagnoser_uuids=[check],
+    )
+
+
+def _reply(verdict, usage):
+    metric = {"name": "quality", "verdict": verdict, "reason": "fixture"}
+    message = {"content": json.dumps({"metrics": [metric]})}
+    return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
+
+
+@pytest.mark.parametrize("scenario", ["retry", "timeout", "attribution", "takeover"])
+async def test_cancel_during_slow_window_model(
+    app, client, session, signoz_inmem, api_token, monkeypatch, scenario
+):
+    # Each API read and Worker operation needs a fresh transaction while the call is blocked.
+    app.dependency_overrides.pop(deps.get_session)
+    settings = deps.get_settings()
+    monkeypatch.setattr(settings, "worker_execute_concurrency", 1)
+    monkeypatch.setattr(internal, "_EXECUTION_SEMAPHORE", None)
+    monkeypatch.setattr(internal, "_EXECUTION_LIMIT", None)
+    worker = settings.instance_uuid
+    tasks = TaskTable(session)
+    job = _window_job(client, session)
+    samples = [f"sample-{i:03d}" for i in range(100)]
+    signoz_inmem.seed(
+        "sample_trace",
+        [
+            {"trace_id": key, "span_id": "turn", "name": "Turn", "kind": "SPAN_KIND_SERVER"}
+            for key in samples
+        ],
+    )
+    trigger = f"/api/v1/job/{job}/trigger"
+    uid = client.post(trigger).json()["task_uuid"]
+    assert tasks.cas_dispatch(uid, worker)
+    path = f"/api/v1/task/{uid}"
+    slow, release = Event(), Event()
+    calls, projected, judges = [], [], []
+    project = runner.project_trace
+
+    def observe_sample(trace):
+        projected.append(trace.trace_id)
+        return project(trace)
+
+    def slow_model(request):
+        calls.append(request.url.path)
+        if len(calls) == 2:
+            slow.set()
+            assert release.wait(30)
+            if scenario == "timeout":
+                raise httpx.ReadTimeout("slow model timed out", request=request)
+            if scenario == "retry":
+                return httpx.Response(503, json={"usage": {"completion_tokens": 0}})
+            return _reply("bad", {"completion_tokens": 0})
+        return _reply("good", {"prompt_tokens": 7, "completion_tokens": 0})
+
+    def judge(*args, **kwargs):
+        instance = LLMJudge(*args, **kwargs, transport=httpx.MockTransport(slow_model))
+        judges.append(instance)
+        return instance
+
+    monkeypatch.setattr(runner, "project_trace", observe_sample)
+    monkeypatch.setattr(base, "LLMJudge", judge)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://worker",
+        headers={"x-antmonitor-token": api_token},
+    ) as api:
+
+        async def dispatch(task_uuid):
+            response = await api.post(
+                "/internal/execute", json={"task_uuid": task_uuid, "fenced_token": 1}
+            )
+            return response.status_code
+
+        assert await dispatch(uid) == 202
+        try:
+            assert await asyncio.to_thread(slow.wait, 10), client.get(path).text
+            assert (await api.get(path)).json()["status"] == "running"
+            accepted = await api.post(path + "/cancel")
+            assert accepted.status_code == 202
+            assert accepted.json()["status"] in {"cancel_requested", "canceling"}
+            assert accepted.json()["finished_at"] is None
+            async with asyncio.timeout(10):
+                while (await api.get(path)).json()["status"] != "canceling":
+                    await asyncio.sleep(0.05)
+            replay = await api.post(path + "/cancel")
+            assert replay.status_code == 202
+            draining = replay.json()
+            assert draining["status"] == "canceling"
+            assert draining["judge_request_summary"]["unknown_attempts"] == 1
+            assert tasks.count_assigned_by_workers([worker]) == {worker: 1}
+            assert client.post(trigger).json()["task_uuid"] == uid
+            assert await dispatch(uid) == 429
+            assert not judges[0]._client.is_closed
+            assert projected == samples[:2] and len(calls) == 2
+            if scenario == "takeover":
+                await RescueLoop(
+                    task_table=tasks,
+                    heartbeat_table=HeartbeatTable(session),
+                    dispatch_timeout_sec=60,
+                    alive_threshold_sec=30,
+                ).tick()
+                recovered = (await api.get(path)).json()
+                assert recovered["status"] == "canceled"
+                assert recovered["judge_request_summary"]["unknown_attempts"] == 1
+                assert not tasks.cas_dispatch(uid, "other")
+        finally:
+            release.set()
+            await asyncio.wait_for(internal.drain_execute_tasks(), 10)
+
+        assert projected == samples[:2] and len(calls) == 2
+        assert judges[0]._client.is_closed
+        assert not tasks.count_assigned_by_workers([worker])[worker]
+        final = (await api.get(path)).json()
+        assert final["status"] == "canceled" and final["finished_at"]
+        assert final["stats"] is None and final["attempt"] == 1
+        assert "judge_request_ledger" not in final
+        summary = final["judge_request_summary"]
+        assert summary["reserved_slots"] == 2
+        if scenario == "timeout":
+            assert summary["response_confirmed_attempts"] == 1
+            assert summary["unknown_attempts"] == summary["request_error_attempts"] == 1
+            assert summary["output_tokens"] is None
+            assert summary["usage_known_attempts"]["output_tokens"] == 1
+        else:
+            assert summary["response_confirmed_attempts"] == 2
+            assert summary["output_tokens"] == 0
+        assert summary["input_tokens"] is None
+        assert summary["total_tokens"] is None
+        assert summary["usage_known_attempts"]["input_tokens"] == 1
+        assert summary["known_token_totals"]["input_tokens"] == 7
+        assert (await api.post(path + "/cancel")).json() == final
+        assert await dispatch(uid) == 202
+        await internal.drain_execute_tasks()
+        assert len(calls) == 2 and (await api.get(path)).json() == final
+        assert not any(
+            row["name"] == "task_stats"
+            for row in signoz_inmem._tables[settings.diagnosis_record_table]
+        )
+        trend = "/api/v1/diagnosis-stats"
+        assert (await api.get(trend, params={"job_uuid": job})).json()["tasks"] == []
+        if scenario == "retry":
+            # A fresh Task proves the slot is reusable and a complete batch can publish.
+            next_uid = client.post(trigger).json()["task_uuid"]
+            assert next_uid != uid and tasks.cas_dispatch(next_uid, worker)
+            assert await dispatch(next_uid) == 202
+            await asyncio.wait_for(internal.drain_execute_tasks(), 60)
+            complete = (await api.get(f"/api/v1/task/{next_uid}")).json()
+            assert complete["status"] == "succeeded" and projected[2:] == samples
+            assert complete["judge_request_summary"]["response_confirmed_attempts"] == 100
+            points = (await api.get(trend, params={"job_uuid": job})).json()["tasks"]
+            assert [point["task_uuid"] for point in points] == [next_uid]
+            assert points[0]["target_count"] == 100 and points[0]["global"]["score"] == 100
+            params = {"job_uuid": job, "task_uuid": uid}
+            assert (await api.get(trend, params=params)).json()["tasks"] == []

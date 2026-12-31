@@ -1,9 +1,13 @@
 """Actual transport attempts, durable-before-post ordering and safe usage observations."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import httpx
 import pytest
 
 from agentlens.infra.llm_judge import LLMJudge
+from agentlens.infra.llm_judge.attempts import AttemptAuditError
 
 
 class Hooks:
@@ -66,6 +70,58 @@ def test_post_is_claimed_first_and_missing_usage_is_unknown():
         assert obs.usage.total_tokens is None and obs.usage.known_fields == ()
     finally:
         with_judge.close()
+
+
+def test_stop_between_dispatch_commit_and_transport_never_sends():
+    hooks = Hooks()
+    hooks.stop_event = Event()
+    hooks.dispatch = lambda ticket: hooks.stop_event.set()
+    posts = []
+    judge = LLMJudge(
+        "https://judge.invalid",
+        "",
+        "fixture",
+        transport=httpx.MockTransport(lambda request: posts.append(request) or response()),
+    )
+    try:
+        with pytest.raises(AttemptAuditError, match="before transport"):
+            judge.judge("fixture", attempts=hooks)
+        assert hooks.claims == 1 and posts == []
+    finally:
+        judge.close()
+
+
+def test_stop_wakes_a_waiting_retry_without_another_claim():
+    sleeping = Event()
+
+    class Backoff(Event):
+        def wait(self, timeout=None):
+            sleeping.set()
+            return super().wait(timeout)
+
+    hooks = Hooks()
+    hooks.stop_event = Backoff()
+    judge = LLMJudge(
+        "https://judge.invalid",
+        "",
+        "fixture",
+        backoff_sec=30,
+        transport=httpx.MockTransport(
+            lambda request: response(status=503, usage={"total_tokens": 8})
+        ),
+    )
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(judge.judge, "fixture", attempts=hooks)
+            try:
+                assert sleeping.wait(3)
+            finally:
+                hooks.stop_event.set()
+            with pytest.raises(AttemptAuditError, match="backoff"):
+                result.result(timeout=3)
+        assert hooks.claims == 1 and hooks.events[-1].usage.total_tokens == 8
+    finally:
+        judge.close()
 
 
 @pytest.mark.parametrize("status", [200, 403, 429, 500])

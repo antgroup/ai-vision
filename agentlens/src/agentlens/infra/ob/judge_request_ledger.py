@@ -1,4 +1,4 @@
-"""Bounded, Task-row-locked request claims; each operation owns a fresh session."""
+"""Task-row-locked Judge admission and usage. Each operation owns a fresh session."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ import hashlib
 import json
 from copy import deepcopy
 from datetime import datetime
+from threading import Event
 from uuid import uuid4
 
 from sqlalchemy import select
 
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import SUPPORTED_EXECUTOR_REVISIONS
-from agentlens.domain.judge_usage import judge_request_summary, validate_ledger
+from agentlens.domain.judge_usage import WindowJudgeUsage, judge_request_summary, validate_ledger
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptObservation, AttemptRefused
 from agentlens.infra.ob.models import TaskModel
 
@@ -28,8 +29,9 @@ def logical_case_key(
 
 
 class TaskJudgeRequestLedger:
-    def __init__(self, session_factory):
+    def __init__(self, session_factory, *, stop_event: Event | None = None):
         self._sf = session_factory
+        self._stop_event = stop_event
 
     @staticmethod
     def _row(session, task_uuid):
@@ -92,11 +94,17 @@ class TaskJudgeRequestLedger:
                 entry = next((e for e in ledger["entries"] if e["request_uuid"] == ticket), None)
                 if entry is None:
                     raise AttemptAuditError("request ticket not found")
+                if updates["outcome"] == "dispatch_unknown":
+                    # A cancellation or takeover can win between claim and dispatch.
+                    if entry["outcome"] != "reserved" or (row.status, row.worker, row.attempt) != (
+                        "running",
+                        entry["worker_uuid"],
+                        entry["task_attempt"],
+                    ):
+                        raise AttemptAuditError("Task dispatch fence rejected")
                 if entry["outcome"] in {"response", "request_error"}:
                     # A completed observation is immutable; repeat completion is idempotent.
                     if all(entry.get(k) == v for k, v in updates.items() if k != "finished_at"):
-                        return
-                    if updates["outcome"] == "dispatch_unknown":
                         return
                     raise AttemptAuditError("conflicting request completion")
                 entry.update(updates)
@@ -141,10 +149,61 @@ class TaskJudgeRequestLedger:
         except Exception:
             raise AttemptAuditError("Task request summary unavailable") from None
 
+    def bind_window(self, task_uuid: str, worker_uuid: str, task_attempt: int):
+        """Use one short dispatch transaction per attempt without imposing a window cap."""
+        ledger = self
+
+        class WindowHooks:
+            stop_event = ledger._stop_event
+
+            def claim(self):
+                return uuid4().hex
+
+            def dispatch(self, ticket):
+                with ledger._sf() as session:
+                    row = ledger._row(session, task_uuid)
+                    if (row.status, row.worker, row.attempt) != (
+                        "running",
+                        worker_uuid,
+                        task_attempt,
+                    ) or (row.execution_snapshot or {}).get("execution_policy") is not None:
+                        raise AttemptAuditError("Task dispatch fence rejected")
+                    usage = (
+                        WindowJudgeUsage.empty()
+                        if row.judge_request_ledger is None
+                        else WindowJudgeUsage.model_validate(row.judge_request_ledger)
+                    )
+                    usage.outstanding.append(ticket)
+                    row.judge_request_ledger = usage.model_dump()
+                    session.commit()
+
+            def finish(self, ticket, observation: AttemptObservation):
+                with ledger._sf() as session:
+                    row = ledger._row(session, task_uuid)
+                    usage = WindowJudgeUsage.model_validate(row.judge_request_ledger)
+                    if ticket not in usage.outstanding:
+                        return  # A late/replayed finish must count at most once.
+                    usage.outstanding.remove(ticket)
+                    if observation.outcome == "response":
+                        usage.responses += 1
+                        for key in observation.usage.known_fields:
+                            usage.coverage[key] += 1
+                            usage.totals[key] += getattr(observation.usage, key)
+                    elif observation.outcome == "request_error":
+                        usage.request_errors += 1
+                    else:
+                        raise AttemptAuditError("invalid request observation")
+                    row.judge_request_ledger = usage.model_dump()
+                    session.commit()
+
+        return WindowHooks()
+
     def bind(self, task_uuid: str, worker_uuid: str, task_attempt: int, case_key: str):
         ledger = self
 
         class BoundHooks:
+            stop_event = ledger._stop_event
+
             def claim(self):
                 return ledger.reserve(task_uuid, worker_uuid, task_attempt, case_key)
 

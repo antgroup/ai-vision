@@ -248,19 +248,44 @@ def test_cancel_pending_task(client, session):
     assert r.status_code == 200
     assert r.json()["status"] == "canceled"
     assert r.json()["stats"] == stats
+    assert client.post(f"/api/v1/task/{uid}/cancel").json() == r.json()
 
 
-def test_cancel_running_returns_409(client, session):
-    uid = _seed(session, status=TaskStatus.RUNNING)
+def test_cancel_running_returns_current_phase_on_every_read_and_replay(client, session):
+    uid = _seed(session)
+    tasks = TaskTable(session)
+    assert tasks.cas_dispatch(uid, "worker")
+    assert tasks.cas_start_running(uid, "worker")
+    path = f"/api/v1/task/{uid}"
+    denied = client.post(path + "/cancel", headers={"x-antmonitor-token": "wrong"})
+    assert denied.status_code == 403
+    assert client.get(path).json()["status"] == "running"
+    for phase in ("cancel_requested", "canceling", "canceled"):
+        result = client.post(path + "/cancel")
+        assert result.status_code == (200 if phase == "canceled" else 202)
+        task = result.json()
+        assert task["status"] == phase
+        assert bool(task["finished_at"]) == (phase == "canceled")
+        assert client.post(path + "/cancel").json() == task
+        assert client.get(path).json() == task
+        assert client.get("/api/v1/tasks", params={"job_uuid": task["job_uuid"]}).json()[
+            "items"
+        ] == [task]
+        if phase == "cancel_requested":
+            assert client.delete(path).status_code == 409
+            assert tasks.acknowledge_cancellation(uid, "worker", 1)
+        elif phase == "canceling":
+            assert client.delete(path).status_code == 409
+            assert tasks.finish_cancellation(uid, "worker", 1)
+    assert client.post("/api/v1/task/t-missing/cancel").status_code == 404
+
+
+@pytest.mark.parametrize("status", [TaskStatus.SUCCEEDED, TaskStatus.FAILED])
+def test_cancel_terminal_status_returns_409(client, session, status):
+    uid = _seed(session, status=status)
     r = client.post(f"/api/v1/task/{uid}/cancel")
     assert r.status_code == 409
-    assert TaskTable(session).get_by_uuid(uid).status == TaskStatus.RUNNING
-
-
-def test_cancel_terminal_status_returns_409(client, session):
-    uid = _seed(session, status=TaskStatus.SUCCEEDED)
-    r = client.post(f"/api/v1/task/{uid}/cancel")
-    assert r.status_code == 409
+    assert TaskTable(session).get_by_uuid(uid).status == status
 
 
 def test_list_tasks_requires_job_uuid(client):

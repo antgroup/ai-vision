@@ -850,6 +850,50 @@ class AgentLensAuthorizationTests(TestCase):
         self.client.force_authenticate(user=self.developer)
 
     @patch("apps.core.views.agentlens_proxy.http_requests.post")
+    @patch("apps.core.views.agentlens_proxy.http_requests.get")
+    def test_cancel_running_task_checks_permission_and_job_scope(self, get, post):
+        url = f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/t-1/cancel"
+        self.client.force_authenticate(user=self.member)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        get.assert_not_called()
+        post.assert_not_called()
+
+        self.client.force_authenticate(user=self.developer)
+        task = {"uuid": "t-1", "job_uuid": "j-1", "status": "running"}
+        get.side_effect = [
+            SimpleNamespace(ok=True, json=lambda: task),
+            SimpleNamespace(ok=True, json=lambda: {"space_uuid": self.other_space.uuid}),
+        ]
+        self.assertEqual(self.client.post(url).status_code, 404)
+        post.assert_not_called()
+
+        for status, code in [
+            ("cancel_requested", 202),
+            ("canceling", 202),
+            ("canceled", 200),
+        ]:
+            get.side_effect = [
+                SimpleNamespace(ok=True, json=lambda: task),
+                SimpleNamespace(ok=True, json=lambda: {"space_uuid": self.space.uuid}),
+            ]
+            post.return_value = SimpleNamespace(
+                status_code=code, ok=True, json=lambda: {**task, "status": status}
+            )
+            response = self.client.post(url, {"worker": "ignored"}, format="json")
+            self.assertEqual(response.status_code, code)
+            self.assertEqual(response.data["data"]["status"], status)
+            self.assertNotIn("meta", response.data)
+            self.assertTrue(post.call_args.args[0].endswith("/api/v1/task/t-1/cancel"))
+            self.assertEqual(post.call_args.kwargs["json"], {})
+
+        self._sign_in_personal_admin()
+        get.reset_mock()
+        post.reset_mock()
+        self.assertEqual(self.client.post(url).status_code, 403)
+        get.assert_not_called()
+        post.assert_not_called()
+
+    @patch("apps.core.views.agentlens_proxy.http_requests.post")
     def test_member_write_is_rejected_before_agentlens_call(self, downstream_post):
         self.client.force_authenticate(user=self.member)
         response = self.client.post(

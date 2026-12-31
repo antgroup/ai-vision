@@ -5,6 +5,7 @@ from sqlalchemy import text
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
+from agentlens.infra.ob.engine import make_session_factory
 from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.kernel.master.rescue_loop import RescueLoop
@@ -204,3 +205,72 @@ async def test_failed_task_stays_failed(session):
     t = TaskTable(session).get_by_uuid(uid)
     assert t.status == TaskStatus.FAILED
     assert t.attempt == 1
+
+
+@pytest.mark.parametrize("acknowledged", [False, True])
+@pytest.mark.parametrize("attempt", [1, 2])
+@pytest.mark.parametrize("startup", [False, True])
+async def test_lost_worker_finishes_cancel_without_another_dispatch(
+    session, acknowledged, attempt, startup
+):
+    tasks = TaskTable(session)
+    worker = "worker/127.0.0.1"
+    uid = _insert_task(session, TaskStatus.RUNNING, worker=worker, attempt=attempt)
+    assert tasks.cas_cancel(uid)
+    if acknowledged:
+        assert tasks.acknowledge_cancellation(uid, worker, attempt)
+    loop = RescueLoop(
+        task_table=tasks,
+        heartbeat_table=HeartbeatTable(session),
+        dispatch_timeout_sec=60,
+        alive_threshold_sec=30,
+    )
+    if startup:
+        assert tasks.reset_orphaned_by_worker(worker) == (0, 0)
+    else:
+        await loop.tick()
+    canceled = tasks.get_by_uuid(uid)
+    assert canceled.status == TaskStatus.CANCELED
+    assert canceled.finished_at and canceled.attempt == attempt
+    assert canceled.stats is None
+    await loop.tick()
+    assert tasks.reset_orphaned_by_worker(worker) == (0, 0)
+    assert not tasks.cas_dispatch(uid, "other")
+    assert not tasks.cas_start_running(uid, worker)
+    assert not tasks.mark_succeeded(uid, worker, attempt)
+    assert not tasks.mark_failed(uid, worker, attempt)
+    assert tasks.get_by_uuid(uid) == canceled
+
+
+@pytest.mark.parametrize("reassigned", [False, True])
+def test_rescue_rechecks_cancellation_and_attempt_after_scanning(session, monkeypatch, reassigned):
+    worker = "worker/127.0.0.1"
+    uid = _insert_task(session, TaskStatus.RUNNING, worker=worker, attempt=1)
+    sessions = make_session_factory(session.get_bind())
+    execute = session.execute
+
+    def cancel_before_recovery(statement, *args, **kwargs):
+        if getattr(statement, "is_update", False):
+            monkeypatch.setattr(session, "execute", execute)
+            with sessions() as concurrent:
+                tasks = TaskTable(concurrent)
+                if reassigned:
+                    assert tasks.reset_orphaned_by_worker(worker) == (1, 0)
+                    assert tasks.cas_dispatch(uid, worker)
+                    assert tasks.cas_start_running(uid, worker)
+                assert tasks.cas_cancel(uid)
+        return execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", cancel_before_recovery)
+    RescueLoop(
+        task_table=TaskTable(session),
+        heartbeat_table=HeartbeatTable(session),
+        dispatch_timeout_sec=60,
+        alive_threshold_sec=30,
+    )._rescue_running_dead_worker()
+    with sessions() as current:
+        task = TaskTable(current).get_by_uuid(uid)
+        if reassigned:
+            assert task.attempt == 2 and task.status == TaskStatus.CANCEL_REQUESTED
+        else:
+            assert task.attempt == 1 and task.status == TaskStatus.CANCELED

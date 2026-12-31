@@ -133,3 +133,69 @@ real-provider LLM validation; database-fixture skips must remain explicit in the
 
 Implemented under the user's approved single-saved-diagnoser scope. The existing schema and cap are
 reused without a migration; no Task ledger or historical snapshot is rewritten.
+
+## task-judge-request-budget@20261231-1810
+
+**Keep per-field usage when a window evaluation stops**
+
+```yaml
+record_id: task/judge-request-budget@20261231-1810
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:10+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/judge-request-budget@20261028-1611
+related_records:
+  - task/attempt-ownership@20261231-1810
+  - llm-judge/request-attempt-hooks@20261021-0500
+affected_objects:
+  - task-runner
+  - llm-judge
+  - executor
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+Window jobs can span hundreds of samples. Keeping every completed request indefinitely
+in a Task row would make its size grow with the sample count.
+
+### Decision
+
+- Keep the independent schema-1 ledger for trusted bounded Core and saved-check policies.
+  Preserve the 30 total and three per logical case limits across attempts. A case hashes
+  Task, Trace, Diagnoser and frozen definition digest. The saved-check policy selects one
+  saved check on one to ten fixed Traces with an available same-Space model.
+- A claim locks the current running owner, checks revision, policy and history, and commits
+  a ticket. Exhaustion with no prior case request is a skip. Further refusals, stale ownership
+  and accounting errors are failures unless the Task has stopped. A reservation consumes
+  capacity even if dispatch is refused. Recheck ownership before committing dispatch intent.
+- Window requests use schema 2 in the same nullable JSON column. Track outstanding ticket
+  IDs and fold completed tickets into response, error, coverage and token counters. Both
+  caps are null. Each dispatch must commit under the current running owner before transport.
+- Every operation uses a fresh row transaction. Release locks before HTTP. A late finish
+  may account once for its own ticket even after cancellation or takeover. Never resend to
+  repair accounting. Keep the ledger across start, recovery and all terminal writes.
+- Expose only a typed summary. The denominator includes unknown reservations and transport
+  errors. Return a token field only with complete coverage. Show partial sums with coverage,
+  including reported zeros. Keep credentials, bodies, Prompts and raw inputs out of accounting.
+
+### Unchanged
+
+Trial limits, provider rate limits, selection policy, metric verdicts and scoring are independent.
+
+### Impact and risks
+
+Window model attempts add short database transactions. An interrupted dispatch can remain
+unknown. Old readers treat schema 2 as unavailable. Preserve stored observations on rollback.
+
+### Validation
+
+Exercise known zero, missing fields, errors, retries, dispatch after ownership loss, duplicate
+and late finishes, more than 30 window calls and the bounded caps.
+
+### Implementation notes
+
+The proposed schema reuses the existing nullable column. Historical rows need no rewrite.

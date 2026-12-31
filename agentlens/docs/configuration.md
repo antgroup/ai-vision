@@ -231,17 +231,18 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 - Master 租约 **120s** 过期，即 master 挂掉后最多 **120s** 另一个节点能抢主
 - 任务分发每 **10s** 扫一次 pending 任务
 - 救援每 **60s** 扫一次：dispatched 超过 **300s** 未开始执行，或 RUNNING worker 失联时尝试恢复
-- dispatch 超时、worker 失联和进程启动恢复统一比较当前 attempt 与执行次数上限
+- Dispatch timeout, Worker loss and startup recovery use the attempt limit for ordinary work.
+  Recovery finalizes `cancel_requested` and `canceling` as `canceled` at any attempt.
 - 默认最多开始执行 **2** 次；第二次运行后再次需要恢复时直接 FAILED
 - 未进入 RUNNING 的 dispatch 超时不增加 attempt，可能被多次回退 pending
 - FAILED Task 为终态，不自动重试
 - Master 当选后立即清理一批 30 天前的终态 Task，之后默认每 10 分钟最多清理 1000 条
 - 清理只匹配 `succeeded`、`failed`、`canceled` 且 `finished_at` 超过保留周期的 Task
-- `pending`、`dispatched`、`running` 不清理；关闭 `TASK_CLEANUP_ENABLED` 只停止后续删除
+- Cleanup skips active Tasks, including both cancellation phases. Disabling `TASK_CLEANUP_ENABLED` stops future deletions.
 - Master 自执行时默认一次最多拉起 **10** 个本地 runner；需要提高吞吐可调大 `MASTER_EXECUTE_CONCURRENCY`
 - 普通 Worker 默认最多同时执行 **10** 个 Task，满载时 Master 停止派单，入口同时返回 429 作为兜底
-- Master 按 `RUNNING + DISPATCHED` 统计普通 Worker 已占容量，每次派单前检查批内预计负载，
-  满额则跳过；同负载时仍非 Master 优先、再按 Worker UUID 排序，不使用轮询
+- The Master counts dispatched, running and stopping Tasks toward Worker capacity. It skips
+  full Workers before each dispatch, preferring a non-Master and then Worker UUID on ties.
 
 ## 日志参数
 
