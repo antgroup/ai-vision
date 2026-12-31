@@ -467,6 +467,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/labs/skill/SkillTraceSummary",
     "@/labs/skill/SkillSpanCard",
     "@/components/error/ErrorPage",
+    "@/pages/traces-otel/TraceInsightsDialog",
+    "@/pages/traces-otel/traceDependencies",
   ])
   const shell = new Proxy({}, { get: (_, key) => String(key) })
   function importModule(name: string): unknown {

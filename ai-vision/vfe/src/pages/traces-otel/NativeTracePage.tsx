@@ -16,6 +16,7 @@ import {
   useQueryClient,
   type FetchStatus,
 } from "@tanstack/react-query"
+import type { TFunction } from "i18next"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import {
@@ -26,6 +27,7 @@ import {
   GitCompareArrows,
   Info,
   LoaderCircle,
+  Network,
   OctagonAlert,
   SearchX,
   Play,
@@ -37,6 +39,14 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { useUser } from "@/contexts/UserContext"
 import { TraceDiagnosisDialog } from "@/components/diagnose/TraceDiagnosisDialog"
+import {
+  TraceInsightsDialog,
+  type InsightTrace,
+} from "@/pages/traces-otel/TraceInsightsDialog"
+import {
+  MAX_INSIGHT_TRACES,
+  MIN_INSIGHT_TRACES,
+} from "@/pages/traces-otel/traceDependencies"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -1454,27 +1464,32 @@ export default function NativeTracePage({
     [rawSessions, sessionIoMap]
   )
 
-  const openListTrace = (
-    trace: NativeTraceListItem,
-    focusSpanId?: string | null
-  ) => {
-    setFocusSpanId(focusSpanId ?? null)
-    // Pin the window that produced this row, even during a rolling refresh.
-    const bounds = { from: rowWindowFrom, to: rowWindowTo }
+  // Pin the window that produced this row, even during a rolling refresh.
+  const rowWindows = (trace: NativeTraceListItem) => {
+    const listRange = { from: rowWindowFrom, to: rowWindowTo }
     const start = parseNanoToMs(trace.start_time_unix_nano)
     const timeRange =
       start === null
-        ? bounds
+        ? listRange
         : computeTraceDetailTimeWindow(
             start,
             parseNanoToMs(trace.end_time_unix_nano),
-            bounds
+            listRange
           )
+    return { timeRange, listRange }
+  }
+
+  const openListTrace = (
+    trace: NativeTraceListItem,
+    focusSpanId?: string | null,
+    { timeRange, listRange } = rowWindows(trace)
+  ) => {
+    setFocusSpanId(focusSpanId ?? null)
     const navigationKey = detailNavigation.openFromList({
       kind: "trace",
       id: trace.trace_id,
       timeRange,
-      sessionTimeRange: bounds,
+      sessionTimeRange: listRange,
       focusSpanId: focusSpanId ?? null,
     })
     setOpenedContentMatches({
@@ -1489,7 +1504,7 @@ export default function NativeTracePage({
       undefined,
       focusSpanId ?? undefined,
       undefined,
-      bounds
+      listRange
     )
   }
 
@@ -1742,8 +1757,8 @@ export default function NativeTracePage({
   ])
   const [checkedTraces, setCheckedTraces] = useState<{
     scope: string
-    ids: string[]
-  }>({ scope: diagnosisScope, ids: [] })
+    traces: InsightTrace[]
+  }>({ scope: diagnosisScope, traces: [] })
   const [diagnosisRun, setDiagnosisRun] = useState<{
     scope: string
     ids: string[]
@@ -1753,32 +1768,50 @@ export default function NativeTracePage({
     traceId: string
     spanId: string
   } | null>(null)
+  const [insightTraces, setInsightTraces] = useState<InsightTrace[] | null>(
+    null
+  )
   if (checkedTraces.scope !== diagnosisScope) {
-    setCheckedTraces({ scope: diagnosisScope, ids: [] })
+    setCheckedTraces({ scope: diagnosisScope, traces: [] })
     setDiagnosisRun(null)
+    setInsightTraces(null)
   }
   const diagnosisEnabled =
     sourceSystem === "signoz" && !!agentUuid && !!user?.user_uuid
   const checkedIds =
-    checkedTraces.scope === diagnosisScope ? checkedTraces.ids : []
+    checkedTraces.scope === diagnosisScope
+      ? checkedTraces.traces.map((trace) => trace.id)
+      : []
+  const canOpenInsights =
+    checkedIds.length >= MIN_INSIGHT_TRACES &&
+    checkedIds.length <= MAX_INSIGHT_TRACES
   const openDiagnosis = (ids: string[]) => {
     if (diagnosisEnabled && ids.length > 0 && ids.length <= 10) {
       setDiagnosisSource(null)
       setDiagnosisRun({ scope: diagnosisScope, ids: [...ids] })
     }
   }
-  const toggleDiagnosisTrace = (id: string, checked: boolean) =>
+  const toggleDiagnosisTrace = (
+    trace: NativeTraceListItem,
+    checked: boolean
+  ) => {
+    // The row may leave the page before the selection is used.
+    const selected: InsightTrace = {
+      id: trace.trace_id,
+      name: traceRowName(trace, agentProduct, t),
+      startedAt: trace.start_time_unix_nano,
+      ...rowWindows(trace),
+    }
     setCheckedTraces((current) => {
-      const ids = current.scope === diagnosisScope ? current.ids : []
+      const others = (
+        current.scope === diagnosisScope ? current.traces : []
+      ).filter(({ id }) => id !== selected.id)
       return {
         scope: diagnosisScope,
-        ids: checked
-          ? ids.includes(id) || ids.length >= 10
-            ? ids
-            : [...ids, id]
-          : ids.filter((value) => value !== id),
+        traces: checked && others.length < 10 ? [...others, selected] : others,
       }
     })
+  }
 
   return (
     <TraceListWorkspace
@@ -2589,7 +2622,7 @@ export default function NativeTracePage({
                                       checkedIds.length >= 10 &&
                                       !checkedIds.includes(traceId),
                                     onChange: (checked) =>
-                                      toggleDiagnosisTrace(traceId, checked),
+                                      toggleDiagnosisTrace(trace, checked),
                                   }
                                 : undefined
                             }
@@ -2836,13 +2869,31 @@ export default function NativeTracePage({
               {t("traceCompare.compare")}
             </Button>
             <Button
+              size="sm"
+              variant="outline"
+              className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)] hover:bg-[var(--color-bg-labs-tag)] hover:text-[var(--color-labs)] focus-visible:ring-[var(--color-border-labs)] dark:hover:bg-[var(--color-bg-labs-tag)]"
+              disabled={!canOpenInsights}
+              title={
+                canOpenInsights
+                  ? undefined
+                  : t("architectureInsights.needTraces", {
+                      min: MIN_INSIGHT_TRACES,
+                      max: MAX_INSIGHT_TRACES,
+                    })
+              }
+              onClick={() => setInsightTraces(checkedTraces.traces)}
+            >
+              <Network className="size-3.5" aria-hidden="true" />
+              {t("architectureInsights.title")}
+            </Button>
+            <Button
               variant="ghost"
               size="icon"
               className="size-8"
               aria-label={t("diagnose.quick.clearSelection")}
               title={t("diagnose.quick.clearSelection")}
               onClick={() =>
-                setCheckedTraces({ scope: diagnosisScope, ids: [] })
+                setCheckedTraces({ scope: diagnosisScope, traces: [] })
               }
             >
               <X className="size-4" aria-hidden="true" />
@@ -2930,6 +2981,21 @@ export default function NativeTracePage({
               setDiagnosisSource({ scope: diagnosisScope, traceId, spanId })
             navigateToTrace(traceId, spanId, createdAt)
           }}
+        />
+      ) : null}
+
+      {diagnosisEnabled && insightTraces ? (
+        <TraceInsightsDialog
+          traces={insightTraces}
+          userUuid={user!.user_uuid}
+          spaceId={spaceId}
+          agentUuid={agentUuid!}
+          agentProduct={agentProduct}
+          suspended={currentDetail !== null}
+          onOpenCall={(trace, spanId) =>
+            openListTrace({ trace_id: trace.id }, spanId, trace)
+          }
+          onClose={() => setInsightTraces(null)}
         />
       ) : null}
 
@@ -3062,6 +3128,20 @@ function IOSourceLink({
   )
 }
 
+function traceRowName(
+  trace: NativeTraceListItem,
+  agentProduct: string | undefined,
+  t: TFunction
+): string {
+  const traceId = trace.trace_id
+  return agentProduct && traceId && isGenericAgentEntry(trace.name)
+    ? t("traceLabels.agentTask", {
+        agent: agentProduct,
+        id: traceId.slice(0, 8),
+      })
+    : trace.name || traceId?.slice(0, 16) || "-"
+}
+
 function TraceRow({
   trace,
   io,
@@ -3173,12 +3253,7 @@ function TraceRow({
             )}
             title={trace.name || traceId}
           >
-            {agentProduct && traceId && isGenericAgentEntry(trace.name)
-              ? t("traceLabels.agentTask", {
-                  agent: agentProduct,
-                  id: traceId.slice(0, 8),
-                })
-              : trace.name || traceId?.slice(0, 16) || "-"}
+            {traceRowName(trace, agentProduct, t)}
           </span>
           {isError && (
             <span className="shrink-0 rounded bg-destructive/10 px-1 text-xs font-medium text-destructive">
