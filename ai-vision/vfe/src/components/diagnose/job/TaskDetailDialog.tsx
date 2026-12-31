@@ -218,13 +218,11 @@ export function TaskDetailDialog({
                 {t("diagnose.job.task.status")}
               </dt>
               <dd>
-                <span role="status">
-                  <Badge variant="outline" className="text-xs">
-                    {t(
-                      `diagnose.job.taskStatus.${taskDisplayStatus(task.status, task.cancel_requested_at)}`
-                    )}
-                  </Badge>
-                </span>
+                <Badge variant="outline" className="text-xs">
+                  {t(
+                    `diagnose.job.taskStatus.${taskDisplayStatus(task.status, task.cancel_requested_at)}`
+                  )}
+                </Badge>
                 {!taskQuery.isFetching && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
                     {t("diagnose.overview.sourceDataDeleted")}
