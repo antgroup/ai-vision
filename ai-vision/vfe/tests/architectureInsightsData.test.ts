@@ -438,3 +438,22 @@ test("regression: 1/3 coverage when only baseline loads enters insufficient_peer
   assert.deepEqual(model.paths, [])
   assert.deepEqual(model.changes, [])
 })
+
+test("regression: 1/3 coverage while peer traces are still loading stays in loading state instead of ready", () => {
+  const { traceC } = makeScenarioTraces()
+  const model = buildArchitectureInsightsModel({
+    selectedTraceIds: ["trace-a", "trace-b", "trace-c"],
+    traces: [
+      { traceId: "trace-a", status: "loading" },
+      { traceId: "trace-b", status: "loading" },
+      { traceId: "trace-c", status: "loaded", detail: traceC },
+    ],
+    baselineTraceId: "trace-c",
+  })
+
+  assert.equal(model.comparisonState, "loading")
+  assert.deepEqual(model.coverage, { loaded: 1, total: 3 })
+  assert.deepEqual(model.loadingTraceIds, ["trace-a", "trace-b"])
+  assert.deepEqual(model.paths, [])
+  assert.deepEqual(model.changes, [])
+})

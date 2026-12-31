@@ -365,8 +365,9 @@ export function buildArchitectureInsightsModel(params: {
   } else if (!callsByTrace.has(baselineTraceId)) {
     comparisonState = "paused_missing_baseline"
     baselineIssue = "failed_to_load"
-  } else if (loadedTraceIds.length < 2 && loadingTraceIds.length === 0) {
-    comparisonState = "insufficient_peers"
+  } else if (loadedTraceIds.length < 2) {
+    comparisonState =
+      loadingTraceIds.length > 0 ? "loading" : "insufficient_peers"
   }
 
   if (comparisonState !== "ready" || !baselineTraceId) {
