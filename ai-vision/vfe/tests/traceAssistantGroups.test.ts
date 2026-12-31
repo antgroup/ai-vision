@@ -188,6 +188,27 @@ test("each maximal run retains every source beyond the five-reference ranking", 
   ])
 })
 
+test("AVA keeps all 500 runs and the first and last source references across 1,500 sibling tools", async () => {
+  const calls = Array.from({ length: 1500 }, (_, i) =>
+    failure(i + 1, { durationMs: 1, status: i % 3 === 2 ? "ok" : "error" })
+  )
+  const stats = await analyze([parent, ...calls], new AbortController().signal)
+  assert.equal(stats.total, 1501)
+  assert.equal(stats.byType.tool.total, 1500)
+  assert.equal(stats.groups[0].errors, 1000)
+  assert.equal(stats.toolFailureRuns.length, 500)
+  assert.deepEqual(stats.toolFailureRuns[0], {
+    first: 1,
+    refs: [2, 3],
+    successRef: 4,
+  })
+  assert.deepEqual(stats.toolFailureRuns.at(-1), {
+    first: 1498,
+    refs: [1499, 1500],
+    successRef: 1501,
+  })
+})
+
 test("AVA profiles missing observations separately from zero and ranks over the entire tool group", async () => {
   const rows: EvidenceRow[] = [
     { ...empty, callType: "other", model: "not-a-model-call" },

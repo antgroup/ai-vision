@@ -254,6 +254,10 @@ export function observationAttributes(
     if (
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
+      key === "mcp.server_id" ||
+      key === "mcp.server.name" ||
+      key === "gen_ai.mcp.server.name" ||
+      key === "mcp.tool_name" ||
       /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(
         key
       )
