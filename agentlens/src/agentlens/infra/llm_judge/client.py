@@ -14,6 +14,7 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from threading import Event
 from typing import Any
@@ -505,7 +506,12 @@ class LLMJudge:
                 stop_retry = False
                 usage = TokenUsage()
                 try:
-                    resp = self._post(url, payload, headers)
+                    resp = self._post(
+                        url,
+                        payload,
+                        headers,
+                        on_rate_limit=slot.rate_limited if slot is not None else None,
+                    )
                 except (httpx.HTTPError, httpx.InvalidURL) as exc:
                     last_err = "request error: " + type(exc).__name__
                     failure_kind = "request_error"
@@ -525,8 +531,6 @@ class LLMJudge:
                     )
                 else:
                     status_code = resp.status_code
-                    if slot is not None and status_code == 429:
-                        slot.rate_limited(resp.headers.get("Retry-After"))
                     try:
                         usage = TokenUsage.from_response(resp.json())
                     except (ValueError, json.JSONDecodeError, UnicodeError, RecursionError):
@@ -612,13 +616,20 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
-            return self._client.post(url, json=payload, headers=headers)
+    def _post(
+        self,
+        url: str,
+        payload: dict,
+        headers: dict,
+        *,
+        on_rate_limit: Callable[[str | None], None] | None,
+    ) -> httpx.Response:
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
-            response_headers = {}
-            if response.status_code == 429 and "Retry-After" in response.headers:
-                response_headers["Retry-After"] = response.headers["Retry-After"]
+            if on_rate_limit is not None and response.status_code == 429:
+                on_rate_limit(response.headers.get("Retry-After"))
+            if self.response_limit_bytes is None:
+                response.read()
+                return response
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
@@ -626,7 +637,6 @@ class LLMJudge:
                     return httpx.Response(
                         response.status_code,
                         content=b"{}",
-                        headers=response_headers,
                         request=response.request,
                         extensions={"response_limit_reached": True},
                     )
@@ -634,7 +644,6 @@ class LLMJudge:
             return httpx.Response(
                 response.status_code,
                 content=bytes(chunks),
-                headers=response_headers,
                 request=response.request,
             )
 

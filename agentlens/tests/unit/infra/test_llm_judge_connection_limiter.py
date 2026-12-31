@@ -10,6 +10,7 @@ from email.utils import format_datetime
 import httpx
 import pytest
 
+from agentlens.domain.enums import ModelConnectionTestError
 from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
 from agentlens.infra.llm_judge import connection_limiter as admission
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptRefused
@@ -281,6 +282,93 @@ def test_slot_is_released_before_retry_backoff(judge_for, monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _: healthy.judge("interleaved"))
     assert judge.judge("retry")["metrics"][0]["verdict"] == "good"
     assert calls == 2
+
+
+@pytest.mark.parametrize("response_limit_bytes", [None, 1024], ids=["unbounded", "bounded"])
+@pytest.mark.parametrize("body_times_out", [False, True], ids=["held-body", "read-timeout"])
+def test_429_cools_connection_from_headers_before_reading_body(
+    judge_for, monkeypatch, response_limit_bytes, body_times_out
+):
+    now = 1000
+    monkeypatch.setattr(admission, "monotonic", lambda: now)
+    limiter = admission.ConnectionLimiter(max_concurrency=2, max_queue=0)
+    key_a = ("connection", "a")
+    body_started = threading.Event()
+    release_body = threading.Event()
+    body_closed = threading.Event()
+    a1_calls, a2_calls, b_calls = [], [], []
+    a1_hooks, a2_hooks = Hooks(), Hooks()
+
+    class RateLimitedBody(httpx.SyncByteStream):
+        def __iter__(self):
+            body_started.set()
+            assert release_body.wait(5)
+            if body_times_out:
+                raise httpx.ReadTimeout("fixture body timed out")
+            yield b"{}"
+
+        def close(self):
+            body_closed.set()
+
+    def post_a1(request):
+        a1_calls.append(request)
+        return httpx.Response(429, headers={"Retry-After": "15"}, stream=RateLimitedBody())
+
+    a1 = judge_for(
+        post_a1,
+        limiter,
+        connection_uuid="a",
+        response_limit_bytes=response_limit_bytes,
+        max_retries=1,
+        backoff_sec=0,
+    )
+    a2 = judge_for(
+        lambda request: a2_calls.append(request) or response(), limiter, connection_uuid="a"
+    )
+    b = judge_for(
+        lambda request: b_calls.append(request) or response(), limiter, connection_uuid="b"
+    )
+
+    def assert_only_b_can_send():
+        with pytest.raises(JudgeUnavailable, match="queue full"):
+            a2.judge("same connection", attempts=a2_hooks)
+        assert a2_hooks.claims == 0 and a2_calls == []
+        assert b.judge("healthy connection")["metrics"][0]["verdict"] == "good"
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(a1.judge, "rate limited", attempts=a1_hooks)
+        try:
+            assert body_started.wait(2)
+            assert_only_b_can_send()
+            assert not first.done() and not body_closed.is_set()
+            with limiter._changed:
+                state = limiter._connections[key_a]
+                assert state.in_flight == 1
+                assert state.generation == 1 and state.cooldown_until == 1015
+            now += 4
+        finally:
+            release_body.set()
+        with pytest.raises(JudgeUnavailable, match="queue full") as error:
+            first.result(timeout=2)
+
+    assert body_closed.is_set()
+    assert a1_hooks.claims == len(a1_calls) == 1
+    assert len(error.value.observations) == 1
+    observation = a1_hooks.events[-1]
+    if body_times_out:
+        assert observation.outcome == observation.failure_kind == "request_error"
+        assert observation.http_status is None
+        assert observation.error_code == ModelConnectionTestError.TIMEOUT
+    else:
+        assert observation.outcome == "response" and observation.http_status == 429
+    assert state.in_flight == 0
+    assert state.generation == 1 and state.cooldown_until == 1015
+    assert_only_b_can_send()
+    assert len(b_calls) == 2
+
+    now = 1015
+    assert a2.judge("recovery probe", attempts=a2_hooks)["metrics"][0]["verdict"] == "good"
+    assert a2_hooks.claims == len(a2_calls) == 1
 
 
 def test_truncated_429_preserves_retry_after_even_when_accounting_fails(judge_for, monkeypatch):
