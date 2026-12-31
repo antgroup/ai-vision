@@ -1,6 +1,7 @@
 import json
 import re
 import time
+from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -825,7 +826,9 @@ class DiagnosisRecordStore:
         if "missing_model" in models:
             models.remove("missing_model")
             models.add("")
-        where += self._record_time_where(start_time, end_time, task_uuid=task_uuid)
+        time_where = self._record_time_where(start_time, end_time, task_uuid=task_uuid)
+        uuid = self.dialect.nullable_text_col("attributes.uuid")
+        where += [*time_where, f"{uuid} IS NOT NULL", f"{uuid} != ''"]
 
         direct_page = (
             sort_by == "uuid"
@@ -851,7 +854,9 @@ class DiagnosisRecordStore:
                 if direct_page:
                     rows, total = self._query_uuid_page(columns, where, limit, offset, sort_order)
                     return [_list_item_from_row(row) for row in rows], total
-                rows = self._scan_record_list(columns, where, parameters)
+                rows = self._scan_record_list(
+                    columns, where, parameters, include_null_period=not time_where
+                )
                 break
             except SignozQueryError as error:
                 missing = _missing_optional_column(error)
@@ -925,34 +930,69 @@ class DiagnosisRecordStore:
         )
 
     def _scan_record_list(
-        self, columns: list[str], where: list[str], parameters: dict[str, str]
+        self,
+        columns: list[str],
+        where: list[str],
+        parameters: dict[str, str],
+        *,
+        include_null_period: bool,
     ) -> list[dict[str, Any]]:
         period = self._c("period")
         uuid = self._c("attributes.uuid")
-        version_attempt = self._list_attempt(columns)
         span_identity = self.dialect.span_identity_columns()
         flat_key = f"HEX({uuid})"
-        cursor_columns = (period, *(span_identity or (flat_key,)))
-        aliases = (
-            "record_write_period",
-            *(f"record_key_{i}" for i in range(len(cursor_columns) - 1)),
-        )
+        span_keys = span_identity or (flat_key,)
+        span_aliases = tuple(f"record_key_{i}" for i in range(len(span_keys)))
         cursor_projection = ", ".join(
-            f"{column} AS {alias}" for column, alias in zip(cursor_columns, aliases, strict=True)
+            f"{column} AS {alias}" for column, alias in zip(span_keys, span_aliases, strict=True)
         )
         tie_order = self._list_tie_order(columns)
-        order = f"{period} DESC, {tie_order}"
         if not span_identity:
-            order = f"{period} DESC, {flat_key} DESC, {version_attempt} DESC, {tie_order}"
+            tie_order = f"{flat_key} DESC, {self._list_attempt(columns)} DESC, {tie_order}"
         query = (
-            f"SELECT {self._list_select(columns)}, {cursor_projection} "
+            f"SELECT {self._list_select(columns)}, {period} AS record_write_period, "
+            f"{cursor_projection} "
             f"FROM {self.table} WHERE " + " AND ".join(where)
         )
         winners = {}
+        for rows in self._scan_record_batches(
+            f"{query} AND {period} IS NOT NULL",
+            f"{period} DESC, {tie_order}",
+            (period, *span_keys),
+            ("record_write_period", *span_aliases),
+            parameters,
+            unique_cursor=bool(span_identity),
+        ):
+            _dedup_list_rows(winners, rows)
+        if include_null_period:
+            # Ordinary write-time bounds already exclude this tail. Exact
+            # Task reads also need rows whose write time cannot be compared.
+            for rows in self._scan_record_batches(
+                f"{query} AND {period} IS NULL",
+                tie_order,
+                span_keys,
+                span_aliases,
+                parameters,
+                unique_cursor=bool(span_identity),
+            ):
+                _dedup_list_rows(winners, rows)
+        return [row for _, row in winners.values()]
+
+    def _scan_record_batches(
+        self,
+        query: str,
+        order: str,
+        cursor_columns: tuple[str, ...],
+        aliases: tuple[str, ...],
+        parameters: dict[str, str],
+        *,
+        unique_cursor: bool,
+    ) -> Iterator[list[dict[str, Any]]]:
         cursor_condition = ""
         query_parameters = dict(parameters)
         previous_cursor = ()
         boundary_offset = 0
+        operator = "<" if unique_cursor else "<="
         while True:
             offset = f" OFFSET {boundary_offset}" if boundary_offset else ""
             sql = (
@@ -964,18 +1004,17 @@ class DiagnosisRecordStore:
                 if query_parameters
                 else self.reader.query(sql)
             )
-            _dedup_list_rows(winners, rows)
+            yield rows
             if len(rows) < _RECORD_LIST_BATCH_SIZE:
                 break
             cursor = tuple(rows[-1][alias] for alias in aliases)
             after = {f"after_{i}": value for i, value in enumerate(cursor)}
             # Flat schemas may have no physical span identity. Seek to the
-            # last (period, UUID) and skip only its already consumed versions.
-            operator = "<" if span_identity else "<="
+            # last key and skip only its already consumed versions.
             cursor_names = ", ".join(":" + key for key in after)
             cursor_condition = f" AND ({', '.join(cursor_columns)}) {operator} ({cursor_names})"
             query_parameters.update(after)
-            if not span_identity:
+            if not unique_cursor:
                 if cursor != previous_cursor:
                     boundary_offset = 0
                 for row in reversed(rows):
@@ -983,7 +1022,6 @@ class DiagnosisRecordStore:
                         break
                     boundary_offset += 1
             previous_cursor = cursor
-        return [row for _, row in winners.values()]
 
     def _query_uuid_page(
         self, columns: list[str], where: list[str], limit: int, offset: int, sort_order: str
@@ -992,7 +1030,7 @@ class DiagnosisRecordStore:
         # this page's keys before ranking versions or retrieving their bodies.
         uuid = self._c("attributes.uuid")
         uuid_key = f"HEX({uuid})"
-        scope = " AND ".join([*where, f"{uuid} IS NOT NULL", f"{uuid} != ''"])
+        scope = " AND ".join(where)
         attempt = self._list_attempt(columns)
         direction = sort_order.upper()
         period = self._c("period")
@@ -1007,7 +1045,8 @@ class DiagnosisRecordStore:
                 f"record_versions AS (SELECT {self._list_select(columns)}, "
                 f"{uuid_key} AS record_key, "
                 f"ROW_NUMBER() OVER (PARTITION BY {uuid_key} ORDER BY {attempt} DESC, "
-                f"{period} DESC, {self._list_tie_order(columns)}) AS version_rank "
+                f"({period} IS NULL) ASC, {period} DESC, "
+                f"{self._list_tie_order(columns)}) AS version_rank "
                 f"FROM {self.table} WHERE {scope} AND {uuid_key} IN "
                 "(SELECT record_key FROM record_page_keys)), "
                 f"record_count AS (SELECT COUNT(DISTINCT {uuid_key}) AS record_total "

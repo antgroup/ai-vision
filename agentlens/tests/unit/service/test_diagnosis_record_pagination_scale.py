@@ -66,7 +66,11 @@ class _SQLReader:
             self.db.execute(f"CREATE TABLE spans (name TEXT, period TEXT, {columns})")
 
     def seed(self, records):
-        stamp_nanos = {_STAMP: period_to_unix_nano(_STAMP), _LATER: period_to_unix_nano(_LATER)}
+        stamp_nanos = {
+            None: None,
+            _STAMP: period_to_unix_nano(_STAMP),
+            _LATER: period_to_unix_nano(_LATER),
+        }
         if self.json_store:
             self.db.executemany(
                 "INSERT INTO spans VALUES (?, ?, ?, ?, ?, ?)",
@@ -75,7 +79,7 @@ class _SQLReader:
                         "diagnosis_record",
                         stamp_nanos[period],
                         org,
-                        record["uuid"],
+                        record["uuid"] or f"trace-{i}",
                         f"{i:016x}",
                         json.dumps({key: record[key] for key in self.fields if key in record}),
                     )
@@ -215,6 +219,72 @@ def test_complete_traversal_of_100k_physical_rows(sql_reader):
     assert confirmed_total == 40_000
     assert [(item.uuid, item.review_status) for item in confirmed] == [("R59999", "confirmed")]
     assert sql_reader.reads - reads > 2
+
+
+def test_null_write_period_at_batch_boundary(sql_reader):
+    stamped = [f"R{i:05}" for i in range(_RECORD_LIST_BATCH_SIZE)]
+    expected = [*stamped, "null-period"]
+    sql_reader.seed((_STAMP, "org", _record(uuid)) for uuid in stamped)
+    sql_reader.seed(
+        [
+            (None, "org", _record("null-period")),
+            (None, "org", _record(None)),
+            (_LATER, "org", _record("")),
+        ]
+    )
+    sql_reader.index_uuid()
+    store = sql_reader.store()
+    page_size = 2_500
+    for field in (
+        "diagnosed_at",
+        "uuid",
+        "target_created_at",
+        "target_id",
+        "review_status",
+        "reviewed_at",
+        "verdict",
+    ):
+        for order in ("asc", "desc"):
+            seen = []
+            for offset in range(0, len(expected), page_size):
+                page, total = store.query_record_list(
+                    "job-a",
+                    task_uuid="task-1",
+                    sort_by=field,
+                    sort_order=order,
+                    limit=page_size,
+                    offset=offset,
+                )
+                assert total == 5_001, (field, order)
+                assert len(page) == min(page_size, total - offset)
+                seen.extend(item.uuid for item in page)
+            assert sorted(seen) == expected, (field, order)
+    assert sql_reader.max_rows == _RECORD_LIST_BATCH_SIZE
+
+
+def test_null_write_period_tail_and_version_ranking(sql_reader, monkeypatch):
+    monkeypatch.setattr("agentlens.service.diagnosis_record_store._RECORD_LIST_BATCH_SIZE", 2)
+    sql_reader.seed(
+        [
+            (None, "org", _record("only-null")),
+            (None, "org", _record("same-attempt", summary="missing timestamp")),
+            (None, "org", _record("same-attempt", summary="another missing timestamp")),
+            (None, "org", _record("same-attempt", summary="third missing timestamp")),
+            (_STAMP, "org", _record("same-attempt", summary="known timestamp")),
+            (None, "org", _record("higher-attempt", attempt=2, summary="higher attempt")),
+            (_LATER, "org", _record("higher-attempt", summary="known timestamp")),
+        ]
+    )
+    store = sql_reader.store()
+    for sort_by in ("diagnosed_at", "uuid"):
+        page, total = store.query_record_list("job-a", task_uuid="task-1", sort_by=sort_by)
+        assert total == 3
+        assert {item.uuid: item.summary for item in page} == {
+            "higher-attempt": "higher attempt",
+            "only-null": "old",
+            "same-attempt": "known timestamp",
+        }
+    assert sql_reader.max_rows == 2
 
 
 def test_append_review_between_offset_requests(sql_reader, monkeypatch):

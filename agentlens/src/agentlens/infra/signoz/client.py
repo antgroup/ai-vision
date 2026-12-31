@@ -60,11 +60,12 @@ class InMemorySignozClient:
         if sql.startswith("WITH record_page_keys AS"):
             return self._query_record_page(sql)
         record_scan = "AS record_write_period" in sql
-        record_cursor = (
-            (parameters["after_0"], parameters["after_1"])
-            if record_scan and parameters and "after_0" in parameters
-            else None
-        )
+        null_period_scan = record_scan and "`period` IS NULL" in sql
+        record_cursor = None
+        if record_scan and parameters and "after_0" in parameters:
+            record_cursor = (parameters["after_0"],)
+            if not null_period_scan:
+                record_cursor += (parameters["after_1"],)
         if parameters is not None:
             # Test adapter only; production uses SQLAlchemy bound parameters.
             from agentlens.infra.signoz.dialect import quote_literal
@@ -89,6 +90,8 @@ class InMemorySignozClient:
             if not all(r.get(k) != v for k, v in where_not.items()):
                 continue
             if not all(r.get(k) is not None for k in where_not_null):
+                continue
+            if null_period_scan and r.get("period") is not None:
                 continue
             # Existing record-store tests treat this client as a predicate
             # stub. TaskStats specifically depends on period ranges, so only
@@ -117,13 +120,13 @@ class InMemorySignozClient:
 
             def record_key(row):
                 uuid_key = str(row.get("attributes.uuid") or "").encode().hex().upper()
-                return row.get("period", ""), uuid_key
+                return (uuid_key,) if null_period_scan else (row["period"], uuid_key)
 
             result = [
                 {
                     **row,
-                    "record_write_period": record_key(row)[0],
-                    "record_key_0": record_key(row)[1],
+                    "record_write_period": row.get("period"),
+                    "record_key_0": record_key(row)[-1],
                 }
                 for row in result
                 if record_cursor is None or record_key(row) <= record_cursor
