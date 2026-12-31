@@ -59,6 +59,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Task Stats → Task Runner | [task-stats/persistence@20260823-0234](../task-stats/persistence.md#task-stats-persistence20260823-0234) | 只持久化赢得终态 fence 的完整统计快照 |
 | Task → Task Runner | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Task Runner | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → Task Runner | [task/attempt-ownership@20261231-1825](../task/attempt-ownership.md#task-attempt-ownership20261231-1825) | Check Task ownership before each sample and physical model dispatch |
 | Task → Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
 | Task → Task Runner | [task/execution-snapshot@20261009-1945](../task/execution-snapshot.md#task-execution-snapshot20261009-1945) | 创建 Task 时冻结有效执行定义与语义版本：通用 Core 与可信有界执行 |
 | Task → Task Runner | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
@@ -67,6 +68,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Task → Task Runner | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → Task Runner | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
 | Task → Task Runner | [task/lifecycle@20260823-0234](../task/lifecycle.md#task-lifecycle20260823-0234) | Task 使用明确状态机和非抢占式执行 |
+| Task → Task Runner | [task/lifecycle@20261231-1825](../task/lifecycle.md#task-lifecycle20261231-1825) | Separate acceptance of a cancellation from completion |
 | Trace Retrieval → Task Runner | [trace-retrieval/candidate-hydration@20260823-0234](../trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20260823-0234) | 按 pre-evaluate 候选并集补拉完整 Trace |
 | Trace Retrieval → Task Runner | [trace-retrieval/candidate-hydration@20261028-1728](../trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20261028-1728) | Limit diagnosis candidates by distinct Trace count before reading lightweight fields |
 | Trace Retrieval → Task Runner | [trace-retrieval/detail-replay@20260916-1130](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260916-1130) | 通过 Job 保存的 SigNoz 数据集回放详情 |

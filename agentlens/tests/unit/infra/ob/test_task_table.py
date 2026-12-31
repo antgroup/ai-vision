@@ -160,7 +160,7 @@ def test_latest_scheduled_by_jobs_uses_upper_bound(session):
     }
 
 
-def test_cas_cancel_only_from_pending_and_dispatched(session):
+def test_cas_cancel_requires_worker_drain_for_running(session):
     t = TaskTable(session)
     # PENDING → CANCELED OK
     x = _make()
@@ -175,14 +175,18 @@ def test_cas_cancel_only_from_pending_and_dispatched(session):
     t.cas_dispatch(y.uuid, "h/i")
     assert t.cas_cancel(y.uuid) is True
 
-    # RUNNING is non-preemptive and cannot be canceled.
+    # 运行中任务必须等待 Worker 完成清理。
     z = _make()
     t.insert(z)
     t.cas_dispatch(z.uuid, "h/i")
     t.cas_start_running(z.uuid, "h/i")
-    assert t.cas_cancel(z.uuid) is False
-    assert t.get_by_uuid(z.uuid).status == TaskStatus.RUNNING
+    assert t.cas_cancel(z.uuid)
+    assert t.cas_cancel(z.uuid)
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCELING
     assert t.get_by_uuid(z.uuid).finished_at is None
+    assert t.finish_cancellation(z.uuid, "h/i", 1)
+    assert t.cas_cancel(z.uuid)
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCELED
 
     # Terminal statuses → not cancelable
     s = _make(status=TaskStatus.SUCCEEDED)

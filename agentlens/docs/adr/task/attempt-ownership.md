@@ -105,3 +105,68 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+## task-attempt-ownership@20261231-1825
+
+**Check Task ownership before each sample and physical model dispatch**
+
+```yaml
+record_id: task/attempt-ownership@20261231-1825
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task/lifecycle@20261231-1825
+  - llm-judge/request-attempt-hooks@20261021-0500
+affected_objects:
+  - task-runner
+  - llm-judge
+  - task-stats
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+A final ownership check prevents duplicate statistics but cannot prevent later
+requests by a canceled Worker.
+
+### Decision
+
+Check RUNNING, Worker identity and attempt in independent transactions at sample
+boundaries. Verify the same tuple under the Task lock immediately before every model
+dispatch, including retries and classification. A committed dispatch intent admits
+the attempt. Never hold a database lock across HTTP.
+
+Bounded policies retain their durable claims and conservative caps. Ordinary Tasks
+store counters and outstanding ticket IDs separately from the immutable snapshot and
+TaskStats. A response can settle its own ticket once even after ownership changes.
+Missing usage stays unknown. A failed accounting write never causes a replacement
+HTTP request.
+
+Only the current RUNNING owner can atomically publish SUCCEEDED or FAILED and its
+statistics. Only the matching CANCELING owner or recovery can finish cancellation.
+The master lease still fences delivery. Logical records still select the highest
+attempt and newest version of a given UUID.
+
+### Unchanged
+
+Trace identity, metric verdicts, retention, scoring, model availability checks and
+authorization stay unchanged.
+
+### Impact and risks
+
+Independent reads and dispatch writes add database work. Provider receipt remains
+unknown after Worker loss until a response is observed. No general budget is imposed.
+
+### Validation
+
+Verify stale attempts, cancellation between reservation and dispatch, delayed usage,
+reported zeroes, absent token counts and a blocked retryable response.
+
+### Implementation notes
+
+This proposal accompanies the patch for maintainer review.

@@ -313,7 +313,7 @@ export function QualityOverviewView({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : ["pending", "dispatched", "running"].includes(
+        : ["pending", "dispatched", "running", "canceling"].includes(
               q.state.data?.status ?? ""
             )
           ? 2000

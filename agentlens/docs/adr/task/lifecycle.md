@@ -51,3 +51,63 @@ RUNNING 非抢占保证执行路径简单，但 Rescue 后旧 attempt 可能继�
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## task-lifecycle@20261231-1825
+
+**Separate acceptance of a cancellation from completion**
+
+```yaml
+record_id: task/lifecycle@20261231-1825
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/lifecycle@20260823-0234
+related_records:
+  - task/attempt-ownership@20261231-1825
+affected_objects:
+  - scheduler
+  - task-runner
+  - http-api
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+An operator who selects the wrong scope needs to stop further work without implying
+that an already dispatched model request was recalled.
+
+### Decision
+
+Dispatch moves PENDING to DISPATCHED. Starting a Task atomically increments its attempt
+and moves it to RUNNING. Normal completion or failure requires ownership of RUNNING.
+Before execution, cancellation immediately sets CANCELED. During execution, a locked
+transition to CANCELING prevents further dispatch and preserves the assignment while
+the Worker drains in-flight requests. Repeating either cancellation returns the current
+state. Completion and failure that win the race reject cancellation.
+
+The owner closes executors before finalizing CANCELED. Dead-worker recovery and local
+restart finalize abandoned cancellations without requeueing them. Ordinary recovery
+keeps its existing attempt cap. Terminal states are immutable. A fresh run creates a new
+Task. A canceled Task publishes no quality snapshots.
+
+### Unchanged
+
+The existing scoped management permission, quick-run restrictions, retention rules
+and Task identity still apply.
+
+### Impact and risks
+
+In-flight work can run to its existing timeout. Upgrade all readers, Workers and
+recovery loops before enabling cancellation. Drain pending cancellations before rollback.
+
+### Validation
+
+Exercise repeated requests, simultaneous completion, Worker loss and restart, active
+capacity, execution history and a blocked model request in a 100-sample run.
+
+### Implementation notes
+
+This proposal accompanies the patch for maintainer review.

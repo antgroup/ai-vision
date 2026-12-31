@@ -3,7 +3,7 @@ import copy
 import hashlib
 import time
 from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -75,6 +75,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.cancellation import EvaluationStopped, TaskControl
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -459,6 +460,8 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._session_factory = session_factory
+        self._control: TaskControl | None = None
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -498,12 +501,15 @@ class Runner:
                 if self.tasks.cas_start_running(task_uuid, self.self_uuid):
                     admitted = self.tasks.get_by_uuid(task_uuid)
                     if admitted is not None:
-                        self.tasks.mark_failed(
+                        if not self.tasks.mark_failed(
                             task_uuid,
                             worker=self.self_uuid,
                             attempt=admitted.attempt,
                             msg_append="diagnosis source deleted",
-                        )
+                        ):
+                            self.tasks.finish_cancellation(
+                                task_uuid, self.self_uuid, admitted.attempt
+                            )
             else:
                 raise
 
@@ -519,6 +525,11 @@ class Runner:
             if task is None:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
+            if self._session_factory is not None:
+                self._control = TaskControl(
+                    self._session_factory, task_uuid, self.self_uuid, task.attempt
+                )
+                self._control.check()
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -555,6 +566,8 @@ class Runner:
             else:
                 raise ValueError(f"unsupported dataset type: {dataset.type}")
 
+        except EvaluationStopped:
+            self._log.info("runner.evaluation_stopped", task_uuid=task_uuid)
         except Exception as e:  # noqa: BLE001
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
@@ -593,6 +606,10 @@ class Runner:
             self._execution_snapshot = None
             self._native_sources = {}
             self._close_executors()
+            # 成功、失败和取消共用同一所有权条件。最后一次检查后仍可能有取消请求。
+            if self._control is not None and task is not None:
+                self._control = None
+                self.tasks.finish_cancellation(task_uuid, self.self_uuid, task.attempt)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():
@@ -802,6 +819,11 @@ class Runner:
                     )
 
                 executor.attempt_hooks_for = hooks_for
+            elif self._control is not None and isinstance(executor, LlmMetricExecutor):
+                # 普通窗口没有请求预算，但每次物理派发也必须校验所有权并保留用量。
+                executor.attempt_hooks_for = self._request_ledger.window_hooks(
+                    task.uuid, self.self_uuid, task.attempt
+                )
             declared = executor.pre_evaluate_span_fields()
             if not isinstance(declared, tuple):
                 raise ValueError(f"diagnoser {d.uuid!r} returned invalid pre_evaluate span fields")
@@ -850,6 +872,8 @@ class Runner:
         plans: dict[str, dict] = {}
         identity_fields = ("trace_id", "start_time_unix_nano", "name")
         for target_id in batch:
+            if self._control is not None:
+                self._control.check()
             target_rows = grouped.get(str(target_id), [])
             final_results: dict[str, DiagnosisResult] = {}
             skipped_diagnosers: dict[str, str] = {}
@@ -1245,6 +1269,8 @@ class Runner:
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            if self._control is not None:
+                self._control.check()
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1304,6 +1330,10 @@ class Runner:
                     (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
                 )
 
+            # 收齐同一样本的所有在途调用，再检查取消，避免把已拒绝的重试记成诊断失败。
+            if self._control is not None:
+                wait(future for _, future in pending)
+                self._control.check()
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:
                 d = item["diagnoser"]

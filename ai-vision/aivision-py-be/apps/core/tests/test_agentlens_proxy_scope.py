@@ -17,6 +17,7 @@ from apps.core.models import (
 from apps.core.tests.helpers import create_test_agent
 from apps.core.trace_query.dataset_spec import UnsupportedDataSourceError
 from apps.core.views.agentlens_proxy import (
+    DIAGNOSIS_JOB_MANAGE,
     _FEEDBACK_FORWARD_TIMEOUT,
     DiagnoseDatasetDefaultSpecView,
     DiagnoseDatasetDetailView,
@@ -24,6 +25,7 @@ from apps.core.views.agentlens_proxy import (
     DiagnoseRecordDetailView,
     DiagnoseRecordFeedbackView,
     DiagnoseRecordListView,
+    DiagnoseTaskCancelView,
     DiagnoserListView,
     DiagnosisStatsView,
     RuleTrialView,
@@ -1171,6 +1173,37 @@ class DiagnosisResultScopeTests(SimpleTestCase):
     @staticmethod
     def response(resource, status=200):
         return Response({"code": 0, "data": resource}, status=status)
+
+    @patch("apps.core.views.agentlens_proxy._forward_post")
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    def test_cancel_requires_management_permission_before_remote_read(self, get, post):
+        self.check_space.return_value = (None, self.response(None, status=403))
+        request = self.factory.post("/")
+        response = DiagnoseTaskCancelView().post(request, "my-space", "t")
+        self.check_space.assert_called_once_with(
+            request, "my-space", DIAGNOSIS_JOB_MANAGE
+        )
+        self.assertEqual(response.status_code, 403)
+        get.assert_not_called()
+        post.assert_not_called()
+
+    @patch("apps.core.views.agentlens_proxy._forward_post")
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    def test_running_cancel_checks_job_space_and_forwards_accepted_state(self, get, post):
+        task = self.response({"job_uuid": "j", "status": "running"})
+        get.side_effect = [
+            task,
+            self.response({"space_uuid": "other-space"}),
+            task,
+            self.response({"space_uuid": "my-space"}),
+        ]
+        post.return_value = self.response({"status": "canceling", "finished_at": None})
+        view = DiagnoseTaskCancelView()
+        request = self.factory.post("/")
+        self.assertEqual(view.post(request, "my-space", "t").status_code, 404)
+        post.assert_not_called()
+        self.assertIs(view.post(request, "my-space", "t"), post.return_value)
+        post.assert_called_once_with("/api/v1/task/t/cancel")
 
     @patch("apps.core.views.agentlens_proxy._forward_get")
     def test_record_without_space_field_uses_its_job_scope(self, get):

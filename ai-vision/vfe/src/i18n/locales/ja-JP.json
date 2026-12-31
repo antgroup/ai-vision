@@ -1524,6 +1524,7 @@
         "running": "実行中",
         "succeeded": "実行終了",
         "failed": "診断の実行失敗",
+        "canceling": "キャンセル中",
         "canceled": "キャンセル済み"
       },
       "form": {
@@ -1571,6 +1572,7 @@
         "cancel": "タスクをキャンセル",
         "delete": "タスクを削除",
         "msg": "メッセージ",
+        "cancelAccepted": "キャンセルを受け付けました。送信済みのリクエストが終了するのを待っています。",
         "cancelSuccess": "タスクをキャンセルしました",
         "deleteTitle": "タスクの削除を確認",
         "deleteIrreversible": "この操作は元に戻せません。関連する実行記録と診断結果を表示できなくなります。",
@@ -2048,6 +2050,7 @@
       "permissionLost": "このチェックにアクセスできません。権限またはご本人の紐付けが変更されたため、以前の結果をクリアしました。",
       "budget": {
         "title": "モデルリクエストの観測状況",
+        "dispatches": "開始したリクエスト",
         "reserved_slots": "予約済みの枠",
         "response_confirmed_attempts": "応答確認済み",
         "unknown_attempts": "応答未確認",

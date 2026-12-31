@@ -170,7 +170,7 @@ function TraceDiagnosisPanelContent({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : ["pending", "dispatched", "running"].includes(
+        : ["pending", "dispatched", "running", "canceling"].includes(
               q.state.data?.status ?? ""
             )
           ? 2000
@@ -252,7 +252,9 @@ function TraceDiagnosisPanelContent({
       q.state.error
         ? false
         : (task &&
-              ["pending", "dispatched", "running"].includes(task.status)) ||
+              ["pending", "dispatched", "running", "canceling"].includes(
+                task.status
+              )) ||
             (recordsTerminal &&
               !recordsComplete(q.state.data) &&
               (q.state.data?.terminalReads ?? 0) < 10)
@@ -570,7 +572,7 @@ function TraceDiagnosisPanelContent({
                 data-guide-state={
                   busy ||
                   provisioning ||
-                  ["pending", "dispatched", "running"].includes(
+                  ["pending", "dispatched", "running", "canceling"].includes(
                     task?.status ?? ""
                   )
                     ? "running"

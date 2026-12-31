@@ -117,6 +117,7 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
+      if (items.some((task) => task.status === "canceling")) return 2000
       return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
     },
   })
@@ -421,6 +422,10 @@ export function TaskStatusText({
     failed: {
       label: t("diagnose.scope.executionFailed"),
       cls: "bg-[var(--color-bg-error)] text-[var(--color-error)]",
+    },
+    canceling: {
+      label: t("diagnose.job.taskStatus.canceling"),
+      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
     },
     canceled: {
       label: t("diagnose.job.taskStatus.canceled"),
