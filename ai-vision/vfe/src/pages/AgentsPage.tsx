@@ -2192,6 +2192,44 @@ function SpaceAgentsPage() {
     disabledAgentMap.set(da.agent_product, da.uuid)
   }
 
+  const pilotFromUrl = searchParams.get("pilot")
+  const urlModalAgent: ModalAgent | null = (() => {
+    if (agentTypesLoading || !pilotFromUrl || modalAgent) return null
+    const normalized = pilotFromUrl.trim().toLowerCase()
+    if (!normalized) return null
+    const target = agentTypes.find(
+      (entry) =>
+        entry.display_scope !== "HIDDEN" &&
+        isConfigGuideV2(entry.config_guide) &&
+        Boolean(entry.config_guide.pilot) &&
+        (entry.agent_product.toLowerCase() === normalized ||
+          entry.config_guide.pilot?.agent_id?.toLowerCase() === normalized)
+    )
+    if (!target) return null
+    const status = connectedAgentMap.get(target.agent_product)
+    const disabledAgentUuid = disabledAgentMap.get(target.agent_product)
+    return {
+      name: resolveAgentDisplayName(target.agent_product, [target]),
+      product: target.agent_product,
+      setupMode: target.setup_mode || "AUTO",
+      status: disabledAgentUuid
+        ? "disabled"
+        : status === 1
+          ? "connected"
+          : status === 2
+            ? "pending"
+            : "available",
+      desc: target.description,
+      cliCommand: target.cli_command || undefined,
+      disabledAgentUuid,
+      agentUuid: connectedAgentUuidMap.get(target.agent_product),
+      configGuide: target.config_guide || undefined,
+      capabilities: target.capabilities,
+      fromMarket: true,
+    }
+  })()
+  const activeModalAgent = modalAgent ?? urlModalAgent
+
   const handleRefresh = useCallback(
     (inventory?: V2SpaceAgentsResponse) =>
       refreshAgents({ silent: true, inventory }),
@@ -2280,10 +2318,22 @@ function SpaceAgentsPage() {
         )}
 
         {/* Onboarding guide dialog */}
-        {modalAgent && (
+        {activeModalAgent && (
           <OnboardingDialog
-            modalAgent={modalAgent}
-            onClose={() => setModalAgent(null)}
+            modalAgent={activeModalAgent}
+            onClose={() => {
+              setModalAgent(null)
+              if (pilotFromUrl) {
+                setSearchParams(
+                  (prev) => {
+                    const next = new URLSearchParams(prev)
+                    next.delete("pilot")
+                    return next
+                  },
+                  { replace: true }
+                )
+              }
+            }}
             onReturnFocus={() => guideTrigger.current?.focus()}
             onRefresh={handleRefresh}
           />

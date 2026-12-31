@@ -1588,6 +1588,10 @@ function GuideSession({
           hasDemoAgent={agents.some(isOnboardingDemoAgent)}
           onClose={closeDemo}
           onReady={enterDemo}
+          onOpenSetupWizard={(path) => {
+            closeDemo()
+            navigate(path)
+          }}
         />
       )}
       {active && !demoOpen && !sidebarCoversTarget && !modalCoversTarget && (
