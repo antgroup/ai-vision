@@ -12,11 +12,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import date
 from typing import Any
 
-from sqlalchemy import Connection, CursorResult, Engine, Select, text
+from sqlalchemy import Connection, CursorResult, Engine, RowMapping, Select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from agentlens.infra.ob.engine import make_engine
@@ -77,7 +78,7 @@ def _period_text(value: Any) -> Any:
 
 
 def flatten_signoz_row(
-    row: Mapping[str, Any], *, preserve_attribute_types: tuple[str, ...] = ()
+    row: Mapping[str, Any] | RowMapping, *, preserve_attribute_types: tuple[str, ...] = ()
 ) -> dict[str, Any]:
     """Flatten one ``signoz_traces`` row into the SigNoz-shaped logical row."""
     flat: dict[str, Any] = {}
@@ -164,11 +165,30 @@ class SignozObClient:
         visible_sql: str | None,
         preserve_attribute_types: tuple[str, ...],
     ) -> list[dict[str, Any]]:
+        with self._connection(visible_sql) as conn:
+            rows = execute(conn).mappings().all()
+        return [
+            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
+            for row in rows
+        ]
+
+    def iter_query(
+        self, sql: str, *, parameters: dict[str, Any], batch_size: int
+    ) -> Iterator[dict[str, Any]]:
+        """Keep one statement snapshot and bound both driver and application buffers."""
+        with self._connection(None) as conn:
+            stream = conn.execution_options(yield_per=batch_size)
+            with stream.execute(text(sql), parameters) as result:
+                for row in result.mappings():
+                    yield flatten_signoz_row(row)
+
+    @contextmanager
+    def _connection(self, visible_sql: str | None) -> Iterator[Connection]:
         logged_sql = visible_sql if visible_sql is not None else "<redacted>"
         self._log.info("signoz.query", sql=logged_sql)
         try:
             with self._engine.connect() as conn:
-                rows = execute(conn).mappings().all()
+                yield conn
         except DBAPIError as exc:
             message = str(exc.orig) if exc.orig is not None else str(exc)
             self._log.warning(
@@ -179,10 +199,6 @@ class SignozObClient:
             raise SignozQueryError(message) from exc
         except SQLAlchemyError as exc:
             raise SignozQueryError(str(exc)) from exc
-        return [
-            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
-            for row in rows
-        ]
 
     def close(self) -> None:
         self._engine.dispose()

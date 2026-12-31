@@ -1171,7 +1171,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 | task_uuid | string | 否 | 按某次触发的批次精确过滤；同时省略 start_time 和 end_time 时不加默认时间窗 |
 | start_time | string | 否 | 对象生成时间开始值，支持带时区 ISO-8601（如 `YYYY-MM-DDTHH:MM:SS+08:00` / `Z`）或无时区 `YYYY-MM-DD HH:MM:SS`；除固定批次无时间查询外，不传默认最近 7 天 |
 | end_time | string | 否 | 对象生成时间结束值，支持带时区 ISO-8601（如 `YYYY-MM-DDTHH:MM:SS+08:00` / `Z`）或无时区 `YYYY-MM-DD HH:MM:SS`；除固定批次无时间查询外，不传默认当前时间 |
-| limit / offset | integer | 否 | 服务端分页，默认 50 / 0 |
+| limit / offset | integer | 否 | Page size 1–200 and zero-based offset, default 50 / 0 |
 | sort_by | string | 否 | `uuid` / `target_id` / `verdict` / `review_status` / `reviewed_at` / `diagnosed_at` / `target_created_at` |
 | sort_order | string | 否 | `asc` / `desc`，默认 `desc` |
 
@@ -1179,13 +1179,43 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 当前任务明细持久化 `good`、`bad`、`failed`；`failed` 不进入质量分母，但会落库供
 问题排查。`verdict` 查询参数只接受 `good`、`bad`、`failed`。
 
-列表响应是紧凑读模型，不包含 `metrics`、`execution`、snapshot、Prompt 或反馈正文；这些字段只在
-`GET /api/v1/diagnosis-record/{uuid}` 中返回。列表读取提升后的 Antcollector 属性，并从 `record.body`
-校验记录身份并投影冻结定义，`category` 同时用冻结定义筛选，不返回 body。列表按逻辑
-record UUID 在 SigNoz 已按 `verdict` 过滤后的候选中选最新 attempt/反馈版本，再稳定排序和分页。
-因此指定 `verdict` 时会直接下推到 SigNoz 以缩小扫描范围；同一逻辑记录的新 attempt 改判为其他
-verdict 后，旧 attempt 仍可能作为该 verdict 的列表项返回。反馈不修改 verdict，仍按最新反馈版本展示。
-列表 SQL 固定最多读取 50,000 条物理候选；去重、内存过滤、排序和 HTTP 分页均在该上限内执行。
+**Logical pages and review visibility**
+
+Django checks Space access and every requested Job before forwarding the list. SigNoz selects
+physical candidates within the configured organization, Jobs, Task, time and optional owner,
+Diagnoser, experiment, model and verdict filters. An explicit `verdict` can therefore select
+an earlier attempt with that verdict. Within this set, each Record UUID contributes one winner,
+ordered by highest numeric attempt and latest write `period` at native nanosecond precision.
+Equal versions prefer a reviewed row, then the later promoted `reviewed_at`, then the physical
+Space, Trace and Span IDs. The `review_status`, keyword and historical category filters apply
+to the winning version. A confirmed Record's previous pending version cannot reappear under
+`review_status=pending`.
+
+`total` counts all matching logical UUIDs, including on a page past the end. The default sort
+is `diagnosed_at desc`. All requested Jobs share a single order, with missing times last in
+both directions and UUID ascending for ties. The same filters and fixed data yield exactly
+one occurrence of each UUID when stepping through offsets by `limit`.
+
+Each request selects winners from a fresh SigNoz read. A review visible after that selection
+can appear on the next request. Reviews that change membership or order can shift offsets
+between requests. Restart at offset zero to refresh a changing list. Feedback returning HTTP
+202 can take additional time to reach the reader.
+
+**Query cost and projection**
+
+An exact total requires ranking the eligible physical spans and sorting the logical matches
+on each request. Ordinary pages return at most `limit` rows from one SQL statement. An
+out-of-range offset uses one count row when matches exist. Unicode keyword and historical
+category filters stream just the required winner fields in batches of 64. Category validation
+also needs the saved body. On hosts with daylight saving time, timestamp ordering streams
+the time field and physical keys so the service can use the local offset at each Record's date.
+This path keeps up to `offset + limit` keys. A nonempty streamed page uses one further
+scoped lookup by exact physical keys, so an append cannot replace a selected version. If a selected span
+disappears before this lookup, the request fails with HTTP 503.
+
+The compact response projects promoted attributes and a validated frozen definition from the
+same version's `record.body`. Use `GET /api/v1/diagnosis-record/{uuid}` for metrics, execution,
+Trace snapshot and feedback details.
 
 非空 `task_uuid` 且同时省略 `start_time/end_time` 时，按 Job 和 Task 读取保留的整批记录，
 不添加默认对象时间或写入 `period` 边界；Django 代理也不补时间。空 Task ID 不适用此例外。
@@ -1199,8 +1229,6 @@ Runner 优先保存 Trace 的精确对象时间，无法提取时回退到所属
 数据窗口中点。指定 `task_uuid` 和时间时同时按批次和对象时间范围过滤。窗口查询的底层 SQL 另附加从
 `start_time` 到当前时间的写入 `period` 扫描边界，仅用于物理查询规划并覆盖延迟写入和反馈版本，不作为
 业务时间口径。
-
-写入端始终提升固定列表字段；列表读取固定摘要列及 `attributes.record.body` 以提取安全定义，详情读取完整 body。
 
 列表和详情返回 `space_uuid` 与可空的 `diagnoser_definition` 公开投影。Task 清理后，Django 复核非 Quick
 记录的 Space、Job、Agent 权限，再使用记录自身的有效冻结定义，标记 `definition_source=record_snapshot`。

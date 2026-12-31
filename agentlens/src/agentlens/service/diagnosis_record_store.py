@@ -1,10 +1,13 @@
 import json
 import re
 import time
+from collections.abc import Iterator
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from heapq import nlargest, nsmallest
+from itertools import groupby
+from typing import Any, TypeVar
 
 from agentlens.domain.diagnosis_record import (
     DiagnosisRecord,
@@ -22,7 +25,8 @@ from agentlens.domain.trace_source import (
 )
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
-from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
+from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect, SignozObDialect
+from agentlens.service.diagnosis_record_query import RecordPage, record_page_sql
 from agentlens.service.trace_deletion import NativeTraceDeletion
 
 
@@ -294,7 +298,7 @@ def _list_item_from_row(row: dict[str, Any]) -> DiagnosisRecordListItem:
     ):
         body = {}
     definition = record_snapshot_definition(
-        body.get("trace_snapshot"), d["diagnoser_uuid"], d["diagnoser_version"]
+        body.get("trace_snapshot", {}), d["diagnoser_uuid"], d["diagnoser_version"]
     )
     return DiagnosisRecordListItem(
         space_uuid=str(body.get("space_uuid") or ""),
@@ -421,9 +425,6 @@ _LIST_COLUMNS = (
 )
 
 _OPTIONAL_LIST_COLUMNS = ("attributes.owner_id", "attributes.exp_ver_id", "attributes.model")
-_LIST_REQUIRED_COLUMNS = tuple(
-    column for column in _LIST_COLUMNS if column not in _OPTIONAL_LIST_COLUMNS
-)
 _MISSING_FIELD_PATTERNS = (
     re.compile(r'no field named\s+["`]([^"`]+)["`]', re.IGNORECASE),
     re.compile(r'unknown column\s+["`]?([a-zA-Z0-9_.]+)["`]?', re.IGNORECASE),
@@ -453,21 +454,9 @@ def _missing_optional_column(error: SignozQueryError) -> str | None:
     return None
 
 
-_LIST_SORT_FIELDS = {
-    "uuid",
-    "target_id",
-    "verdict",
-    "review_status",
-    "reviewed_at",
-    "diagnosed_at",
-    "target_created_at",
-}
-_LIST_DATETIME_SORT_FIELDS = {
-    "reviewed_at",
-    "diagnosed_at",
-    "target_created_at",
-}
-_RECORD_LIST_QUERY_LIMIT = 50_000
+_FLAT_RECORD_BATCH_SIZE = 2_048
+_RECORD_FILTER_BATCH_SIZE = 64
+_PageValue = TypeVar("_PageValue")
 
 
 def _datetime_rank(value: Any) -> float:
@@ -486,24 +475,90 @@ def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
     return normalized
 
 
-def _dedup_list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    best: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        d = _strip_prefix(row)
-        uuid = str(d["uuid"])
-        candidate = (int(d.get("attempt") or 0), _datetime_rank(d.get("period")))
-        current = best.get(uuid)
-        if current is None:
-            best[uuid] = row
-            continue
-        current_d = _strip_prefix(current)
-        current_rank = (
-            int(current_d.get("attempt") or 0),
-            _datetime_rank(current_d.get("period")),
-        )
-        if candidate > current_rank:
-            best[uuid] = row
-    return list(best.values())
+def _flat_version_rank(row: dict[str, Any]) -> tuple:
+    return (
+        int(row.get("attributes.attempt") or 0),
+        _datetime_rank(row.get("period")),
+        row.get("attributes.review_status") != "pending",
+        _datetime_rank(row.get("attributes.reviewed_at")),
+        str(row.get("attributes.review_status") or ""),
+        str(row.get("attributes.record.body") or ""),
+    )
+
+
+def _flat_winners(
+    reader: SignozClient, sql: str, parameters: dict[str, Any]
+) -> Iterator[dict[str, Any]]:
+    # Flat/local readers have no native span key. Keep a UUID group open across
+    # batch boundaries, including when one Record has more versions than a batch.
+    def batches() -> Iterator[dict[str, Any]]:
+        start = 0
+        while True:
+            query = (
+                f"{sql} ORDER BY `attributes.uuid` ASC, `attributes.attempt` DESC, `period` DESC, "
+                "`attributes.review_status`, `attributes.reviewed_at`, `attributes.record.body` "
+                f"LIMIT {_FLAT_RECORD_BATCH_SIZE} OFFSET {start}"
+            )
+            rows = reader.query(query, parameters=parameters) if parameters else reader.query(query)
+            yield from rows
+            if len(rows) < _FLAT_RECORD_BATCH_SIZE:
+                return
+            start += len(rows)
+
+    for _, versions in groupby(batches(), key=lambda row: row["attributes.uuid"]):
+        yield max(versions, key=_flat_version_rank)
+
+
+def _span_key(row: dict[str, Any]) -> tuple[str, str, str]:
+    return row["space_id"], row["trace_id"], row["span_id"]
+
+
+def _list_column(dialect: ColumnDialect, name: str) -> str:
+    if name == "attributes.exp_ver_id":
+        # JSON_UNQUOTE returns text for a JSON null. Canonical experiment strings
+        # may exceed JSON_VALUE's default 512-character return width.
+        return f"NULLIF({dialect.col(name)}, 'null') AS `{name}`"
+    if name in ("attributes.model", "attributes.owner_id"):
+        return f"{dialect.nullable_text_col(name)} AS `{name}`"
+    return dialect.select_col(name)
+
+
+@dataclass(frozen=True)
+class _RecordFilters:
+    """Predicates requiring Python case folding or historical definition validation."""
+
+    keyword: str
+    category: str | None
+    frozen_by_task: dict[str, list[str]] | None
+    legacy_diagnosers: list[str]
+
+    def columns(self, page: RecordPage) -> list[str]:
+        columns = []
+        if page.local_time_sort:
+            columns.append(f"attributes.{page.sort_by}")
+        if self.keyword:
+            columns.extend(["attributes.target_id", "attributes.summary"])
+        if self.category is not None or self.frozen_by_task is not None:
+            columns.extend(["attributes.task_uuid", "attributes.diagnoser_uuid"])
+        if self.category is not None:
+            columns.extend(["attributes.uuid", "attributes.job_uuid", "attributes.record.body"])
+        return columns
+
+    def matches(self, row: dict[str, Any]) -> bool:
+        if self.keyword and not any(
+            self.keyword in str(row.get(key) or "").casefold()
+            for key in ("attributes.target_id", "attributes.summary")
+        ):
+            return False
+        if self.category is not None:
+            return _matches_record_category(
+                row, self.category, self.frozen_by_task or {}, self.legacy_diagnosers
+            )
+        if self.frozen_by_task is not None:
+            return row["attributes.diagnoser_uuid"] in self.frozen_by_task.get(
+                row["attributes.task_uuid"], []
+            )
+        return True
 
 
 def _matches_record_category(
@@ -548,24 +603,31 @@ def _matches_record_category(
     return d["diagnoser_uuid"] in legacy_diagnoser_uuids
 
 
-def _sort_list_items(
-    items: list[DiagnosisRecordListItem], sort_by: str, sort_order: str
-) -> list[DiagnosisRecordListItem]:
-    if sort_by not in _LIST_SORT_FIELDS:
-        raise ValueError(f"unsupported record list sort field: {sort_by!r}")
-    if sort_order not in {"asc", "desc"}:
-        raise ValueError(f"unsupported record list sort order: {sort_order!r}")
-    items = sorted(items, key=lambda item: item.uuid)
-    with_value = [item for item in items if getattr(item, sort_by) is not None]
-    without_value = [item for item in items if getattr(item, sort_by) is None]
-    if sort_by in _LIST_DATETIME_SORT_FIELDS:
-        with_value.sort(
-            key=lambda item: _datetime_rank(getattr(item, sort_by)),
-            reverse=sort_order == "desc",
-        )
-    else:
-        with_value.sort(key=lambda item: getattr(item, sort_by), reverse=sort_order == "desc")
-    return with_value + without_value
+def _local_page(
+    entries: Iterator[tuple[Any, _PageValue]],
+    page: RecordPage,
+) -> tuple[list[_PageValue], int]:
+    # Winners arrive in UUID order. Stable heap selection preserves that order
+    # for ties and retains only the requested prefix of keys or compact items.
+    descending = page.sort_order == "desc"
+    total = 0
+
+    def counted() -> Iterator[tuple[Any, _PageValue]]:
+        nonlocal total
+        for entry in entries:
+            total += 1
+            yield entry
+
+    def rank(entry: tuple[Any, _PageValue]) -> tuple:
+        value = entry[0]
+        if page.time_sort:
+            instant = normalize_record_datetime(value)
+            return (instant is not None if descending else instant is None, _datetime_rank(instant))
+        return (value,)
+
+    select = nlargest if descending else nsmallest
+    prefix = select(page.offset + page.limit, counted(), key=rank)
+    return [item for _, item in prefix[page.offset :]], total
 
 
 class DiagnosisRecordStore:
@@ -598,7 +660,7 @@ class DiagnosisRecordStore:
         self, start_time: str | None, end_time: str | None, default_days: int = 7
     ) -> list[str]:
         if not end_time:
-            end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            end_time = datetime.now().isoformat(sep=" ", timespec="microseconds")
         if not start_time:
             start_time = (datetime.now() - timedelta(days=default_days)).strftime(
                 "%Y-%m-%d %H:%M:%S"
@@ -711,7 +773,7 @@ class DiagnosisRecordStore:
             "AND (span_space = :space_uuid OR span_space IS NULL OR span_space = '')",
             parameters=parameters,
         )
-        matches = {}
+        matches: dict[tuple[str, str, int, str], tuple[tuple[float, str], DiagnosisRecord]] = {}
         for row in rows:
             match = _history_record(row, check_identities, trace_id, space_uuid)
             if match is None:
@@ -742,6 +804,52 @@ class DiagnosisRecordStore:
         rows = self.reader.query(sql)
         return _dedup_latest([_record_from_row(row) for row in rows])
 
+    def _filtered_record_page(
+        self,
+        sql: str,
+        bindings: dict[str, Any],
+        conditions: list[str],
+        selected: str,
+        filters: _RecordFilters,
+        page: RecordPage,
+    ) -> tuple[list[DiagnosisRecordListItem], int]:
+        # Count and collect keys from one ordered snapshot. Appended reviews get
+        # their own span IDs and cannot replace the selected bodies on hydration.
+        rows = self.reader.iter_query(
+            sql, parameters=bindings, batch_size=_RECORD_FILTER_BATCH_SIZE
+        )
+        matching = (row for row in rows if filters.matches(row))
+        if page.local_time_sort:
+            entries = ((row[f"attributes.{page.sort_by}"], _span_key(row)) for row in matching)
+            keys, total = _local_page(entries, page)
+        else:
+            keys = []
+            total = 0
+            for row in matching:
+                if page.offset <= total < page.offset + page.limit:
+                    keys.append(_span_key(row))
+                total += 1
+        if not keys:
+            return [], total
+
+        placeholders = []
+        for index, (space, trace, span) in enumerate(keys):
+            placeholders.append(f"(:space{index}, :trace{index}, :span{index})")
+            bindings[f"space{index}"] = space
+            bindings[f"trace{index}"] = trace
+            bindings[f"span{index}"] = span
+        by_key = self.reader.query(
+            f"SELECT space_id, trace_id, span_id, {selected} FROM {self.table} "
+            f"WHERE {' AND '.join(conditions)} "
+            f"AND (space_id, trace_id, span_id) IN ({', '.join(placeholders)})",
+            parameters=bindings,
+            log_sql=False,
+        )
+        records = {_span_key(row): row for row in by_key}
+        if records.keys() != set(keys):
+            raise SignozQueryError("Diagnosis record page changed during the read")
+        return [_list_item_from_row(records[key]) for key in keys], total
+
     def query_record_list(
         self,
         job_uuid: str | list[str],
@@ -766,17 +874,20 @@ class DiagnosisRecordStore:
         job_uuids = [job_uuid] if isinstance(job_uuid, str) else list(dict.fromkeys(job_uuid))
         if not job_uuids:
             return [], 0
+        page = RecordPage(sort_by, sort_order, offset, limit)
+        native = isinstance(self.dialect, SignozObDialect)
+        parameters: dict[str, Any] = {}
         job_col = self._c("attributes.job_uuid")
         verdict_col = self._c("attributes.verdict")
-        owner_col = self._c("attributes.owner_id")
         diagnoser_col = self._c("attributes.diagnoser_uuid")
         task_col = self._c("attributes.task_uuid")
         exp_ver_col = self._c("attributes.exp_ver_id")
+        where = self._base_where(parameters=parameters)
         if len(job_uuids) == 1:
-            where = [*self._base_where(), f"{job_col} = '{_esc(job_uuids[0])}'"]
+            where.append(f"{job_col} = '{_esc(job_uuids[0])}'")
         else:
             values = ",".join(f"'{_esc(value)}'" for value in job_uuids)
-            where = [*self._base_where(), f"{job_col} IN ({values})"]
+            where.append(f"{job_col} IN ({values})")
         verdicts: set[str] | None = None
         if isinstance(verdict, list):
             verdicts = {_esc(value) for value in verdict}
@@ -789,6 +900,9 @@ class DiagnosisRecordStore:
             where.append(f"{verdict_col} IN ({values})")
         if owner_id:
             owner_id = _esc(owner_id)
+            owner_col = self.dialect.nullable_text_col("attributes.owner_id")
+            if native:
+                owner_col = f"CAST({owner_col} AS BINARY)"
             where.append(f"{owner_col} = '{owner_id}'")
         if isinstance(diagnoser_uuid, list):
             diagnoser_uuids = list(dict.fromkeys(diagnoser_uuid))
@@ -814,85 +928,90 @@ class DiagnosisRecordStore:
             models.add("")
         where += self._record_time_where(start_time, end_time, task_uuid=task_uuid)
 
-        def _query(columns: tuple[str, ...]) -> list[dict[str, Any]]:
-            # Preserve SQL NULL and JSON null until list items normalize both to "".
-            model_col = self.dialect.nullable_text_col("attributes.model")
-            selected = ", ".join(
-                f"{model_col} AS `attributes.model`"
-                if column == "attributes.model"
-                else self.dialect.select_col(column)
-                for column in columns
-            )
-            sql = f"SELECT {selected} FROM {self.table} WHERE " + " AND ".join(where)
-            parameters = {}
+        filters = _RecordFilters(
+            (keyword or "").casefold(),
+            category,
+            frozen_diagnoser_by_task,
+            legacy_diagnoser_uuids or [],
+        )
+
+        def matches_flat_row(row: dict[str, Any]) -> bool:
+            # The local flat adapter only implements simple predicates.
+            if owner_id and row.get("attributes.owner_id") != owner_id:
+                return False
+            if review_status is not None and row["attributes.review_status"] != review_status:
+                return False
+            if models and (row.get("attributes.model") or "") not in models:
+                return False
+            if exp_ver_ids and not any(
+                f"|{value}|" in (row.get("attributes.exp_ver_id") or "") for value in exp_ver_ids
+            ):
+                return False
+            return filters.matches(row)
+
+        def read_page(columns: list[str]) -> tuple[list[DiagnosisRecordListItem], int]:
+            conditions = where.copy()
+            bindings = parameters.copy()
             if models and "attributes.model" in columns:
-                parameters = {f"model_{i}": value for i, value in enumerate(sorted(models))}
-                placeholders = ", ".join(f":{key}" for key in parameters)
+                model_col = self.dialect.nullable_text_col("attributes.model")
+                if native:
+                    # JSON_VALUE inherits the connection collation. Model IDs are exact.
+                    model_col = f"CAST({model_col} AS BINARY)"
+                model_params = {f"model_{i}": value for i, value in enumerate(sorted(models))}
+                placeholders = ", ".join(f":{key}" for key in model_params)
                 predicate = f"{model_col} IN ({placeholders})"
                 if "" in models:
                     predicate = f"({predicate} OR {model_col} IS NULL)"
-                sql += f" AND {predicate}"
-            sql += f" LIMIT {_RECORD_LIST_QUERY_LIMIT}"
-            if parameters:
-                return self.reader.query(sql, parameters=parameters)
-            return self.reader.query(sql)
+                conditions.append(predicate)
+                bindings.update(model_params)
+            selected = ", ".join(_list_column(self.dialect, column) for column in columns)
+            if isinstance(self.dialect, SignozObDialect):
+                projection = ", ".join(
+                    self.dialect.select_col(key) for key in filters.columns(page)
+                )
+                sql = record_page_sql(
+                    self.dialect,
+                    self.table,
+                    conditions,
+                    projection or selected,
+                    page,
+                    filter_review=review_status is not None,
+                    paginate=not projection,
+                )
+                if review_status is not None:
+                    bindings["review_status"] = review_status
+                if projection:
+                    return self._filtered_record_page(
+                        sql, bindings, conditions, selected, filters, page
+                    )
+                bindings.update(page_start=offset, page_end=offset + limit, page_size=limit)
+                rows = self.reader.query(sql, parameters=bindings, log_sql=False)
+                total = int(rows[0]["record_count"]) if rows else 0
+                if offset >= total:
+                    return [], total
+                return [_list_item_from_row(row) for row in rows], total
 
-        columns = list(_LIST_COLUMNS)
-        columns.append("attributes.record.body")
+            sql = f"SELECT {selected} FROM {self.table} WHERE " + " AND ".join(conditions)
+            winners = _flat_winners(self.reader, sql, bindings)
+            items = (_list_item_from_row(row) for row in winners if matches_flat_row(row))
+            entries = ((getattr(item, sort_by), item) for item in items)
+            return _local_page(entries, page)
+
+        columns = [*_LIST_COLUMNS, "attributes.record.body"]
         while True:
             try:
-                rows = _query(tuple(columns))
-                break
+                return read_page(columns)
             except SignozQueryError as error:
                 missing = _missing_optional_column(error)
-                if missing is None:
+                if missing is None or missing not in columns:
                     raise
+                if owner_id and missing == "attributes.owner_id":
+                    return [], 0
                 if exp_ver_ids and missing == "attributes.exp_ver_id":
                     return [], 0
                 if models and "" not in models and missing == "attributes.model":
                     return [], 0
-                if missing not in columns:
-                    raise
                 columns.remove(missing)
-        rows = _dedup_list_rows(rows)
-        if category is not None:
-            rows = [
-                row
-                for row in rows
-                if _matches_record_category(
-                    row, category, frozen_diagnoser_by_task or {}, legacy_diagnoser_uuids or []
-                )
-            ]
-        items = [_list_item_from_row(row) for row in rows]
-        if owner_id:
-            items = [item for item in items if item.owner_id == owner_id]
-        if review_status is not None:
-            items = [item for item in items if item.review_status.value == review_status]
-        if keyword:
-            normalized_keyword = keyword.casefold()
-            items = [
-                item
-                for item in items
-                if normalized_keyword in item.target_id.casefold()
-                or normalized_keyword in item.summary.casefold()
-            ]
-        if exp_ver_ids:
-            items = [
-                item
-                for item in items
-                if any(f"|{value}|" in item.exp_ver_id for value in exp_ver_ids)
-            ]
-        if models:
-            items = [item for item in items if item.model in models]
-        if category is None and frozen_diagnoser_by_task is not None:
-            items = [
-                item
-                for item in items
-                if item.diagnoser_uuid in frozen_diagnoser_by_task.get(item.task_uuid, [])
-            ]
-        items = _sort_list_items(items, sort_by, sort_order)
-        total = len(items)
-        return items[offset : offset + limit], total
 
     def query_records_multi(
         self,

@@ -1024,7 +1024,41 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
     assert "record.body" in reader.sql
     assert "attributes.review_status" in reader.sql
     assert "`attributes.verdict` IN ('bad')" in reader.sql
-    assert "LIMIT 50000" in reader.sql
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_flat_list_keeps_a_record_group_open_across_physical_batches(monkeypatch, reverse):
+    monkeypatch.setattr("agentlens.service.diagnosis_record_store._FLAT_RECORD_BATCH_SIZE", 2)
+    store = _make_store()
+    record = _make(uuid="R001")
+    store.write_record(record, attempt=2)
+    store.write_record(_make(uuid="R002", job_uuid="j-2"))
+    store.write_record(record, attempt=2)
+    record.review_status = ReviewStatus.CONFIRMED
+    store.write_record(record, attempt=2)
+    store.write_record(_make(uuid="R001"), attempt=1)
+    rows = store.reader._tables[store.table]
+    for row in rows:
+        row["period"] = rows[0]["period"]
+    if reverse:
+        rows.reverse()
+
+    items, total = store.query_record_list(
+        job_uuid=["j-1", "j-2"], review_status="pending", limit=1
+    )
+    assert total == 1
+    assert [item.uuid for item in items] == ["R002"]
+    items, total = store.query_record_list(job_uuid=["j-1", "j-2"], offset=2, limit=1)
+    assert items == [] and total == 2
+
+
+def test_legacy_missing_owner_does_not_broaden_an_owner_query():
+    class Reader:
+        def query(self, sql):
+            raise SignozQueryError("unknown column attributes.owner_id")
+
+    store = DiagnosisRecordStore(Reader(), InMemoryAntcollectorClient(), table="records")
+    assert store.query_record_list(job_uuid="j-1", owner_id="owner") == ([], 0)
 
 
 def test_query_record_list_filters_verdict_before_attempt_dedup():

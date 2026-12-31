@@ -59,8 +59,10 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Trace Retrieval → Diagnosis Record | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
 | Executor ↔ Diagnosis Record | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
 | Executor ↔ Diagnosis Record | [executor/result-parsing@20260823-1933](../executor/result-parsing.md#executor-result-parsing20260823-1933) | 直接解析 Metric verdict 并统一 Trial 合同 |
+| Executor ↔ Diagnosis Record | [executor/result-parsing@20261009-1345](../executor/result-parsing.md#executor-result-parsing20261009-1345) | Executor 结果解析：完整材料与独立跳过 |
 | Metric Result ↔ Diagnosis Record | [metric-result/evaluation-status@20260823-1933](../metric-result/evaluation-status.md#metric-result-evaluation-status20260823-1933) | 以 Metric verdict 统一表达单指标结论 |
 | Metric Result ↔ Diagnosis Record | [metric-result/evidence@20260823-1933](../metric-result/evidence.md#metric-result-evidence20260823-1933) | 分离 Metric 判定证据与 Execution 执行观测 |
 | Metric Result ↔ Diagnosis Record | [metric-result/fact-model@20260823-1933](../metric-result/fact-model.md#metric-result-fact-model20260823-1933) | 以 Metric 保存最小单指标诊断事实 |
 | Task Runner ↔ Diagnosis Record | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
+| Task ↔ Diagnosis Record | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
 <!-- adr-related:end -->
