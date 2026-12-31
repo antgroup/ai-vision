@@ -223,6 +223,7 @@ test("compares three selected traces, switches the baseline and returns from a s
   await docs.getByRole("button", { name: /^Trace A/ }).click()
   const call = ui.dialog.getByRole("button", { name: /A-call-2/ })
   const content = page.locator('[data-slot="dialog-content"]')
+  const overlay = page.locator('[data-slot="dialog-overlay"]')
   // Return once the dialog is gone, then while it is still fading out.
   for (const returnsEarly of [false, true]) {
     if (returnsEarly)
@@ -239,6 +240,7 @@ test("compares three selected traces, switches the baseline and returns from a s
       page.getByRole("heading", { name: "mcp__docs__search" })
     ).toBeVisible()
     await expect(content).toHaveCount(returnsEarly ? 1 : 0)
+    await expect(overlay).toHaveCount(0)
     await page.keyboard.press("Escape")
     await expect(ui.dialog).toBeVisible()
     await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0)

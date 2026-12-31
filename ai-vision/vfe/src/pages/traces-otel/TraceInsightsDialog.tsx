@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react"
+import { Fragment, useId, useRef, useState } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { ArrowUpRight, LoaderCircle, TriangleAlert, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -79,16 +79,11 @@ export function TraceInsightsDialog({
   const openedCall = useRef<string | null>(null)
   // The dialog reopens after a source call, when its opener is out of focus.
   const [opener] = useState(() => document.activeElement)
-  const focusOpenedCall = () => {
-    const link =
-      openedCall.current && document.getElementById(openedCall.current)
-    if (link) link.focus()
-    return !!link
-  }
-  useEffect(() => {
-    // A quick return reuses the closing content, which skips onOpenAutoFocus.
-    if (!suspended) focusOpenedCall()
-  }, [suspended])
+  // Reopening content that is still fading out would skip onOpenAutoFocus and
+  // could put its new overlay on top, so every opening mounts its own content.
+  const [opening, setOpening] = useState({ suspended, count: 0 })
+  if (opening.suspended !== suspended)
+    setOpening({ suspended, count: opening.count + (suspended ? 0 : 1) })
   const queries = useQueries({
     queries: traces.map((trace) => ({
       queryKey: [
@@ -152,11 +147,16 @@ export function TraceInsightsDialog({
       }}
     >
       <DialogContent
+        key={opening.count}
         size="workspace"
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
           // Coming back from a source call continues from its link.
-          if (focusOpenedCall()) event.preventDefault()
+          const link =
+            openedCall.current && document.getElementById(openedCall.current)
+          if (!link) return
+          event.preventDefault()
+          link.focus()
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
