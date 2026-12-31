@@ -30,6 +30,10 @@ the AVA browser engine with fixture API responses.
 
 ## Trace Labs regression tests
 
+[Architecture Insights](../docs/traces/architecture-insights.md) covers manual
+MCP dependency comparison from the native trace list, including the design
+sketch, coverage rules and focused regression commands.
+
 Run from `ai-vision/vfe` with the Node version in `../.nvmrc` and the locked
 dependencies (`pnpm install --frozen-lockfile`):
 

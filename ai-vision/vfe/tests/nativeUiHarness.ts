@@ -116,6 +116,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   modules["./TraceDocumentPreviews"] =
     modules["@/components/traces/shared/TraceDocumentPreviews"]
   const actualModules: Record<string, string> = {
+    "./TraceDependencyInsights":
+      "pages/traces-otel/TraceDependencyInsights.tsx",
+    "./traceDependencies": "pages/traces-otel/traceDependencies.ts",
     "@/agents/traces/traceContentFilter": "agents/traces/traceContentFilter.ts",
     "./traceContentFilter": "agents/traces/traceContentFilter.ts",
     "./traceContentFilter.ts": "agents/traces/traceContentFilter.ts",
