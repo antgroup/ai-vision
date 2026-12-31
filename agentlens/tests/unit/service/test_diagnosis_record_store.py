@@ -1043,6 +1043,7 @@ def test_flat_list_keeps_a_record_group_open_across_physical_batches(monkeypatch
     if reverse:
         rows.reverse()
 
+    assert store.get_record("R001").review_status == ReviewStatus.CONFIRMED
     items, total = store.query_record_list(
         job_uuid=["j-1", "j-2"], review_status="pending", limit=1
     )

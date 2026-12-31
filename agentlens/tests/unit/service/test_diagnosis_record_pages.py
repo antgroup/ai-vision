@@ -10,8 +10,13 @@ from sqlalchemy import text
 from agentlens.infra.antcollector import InMemoryAntcollectorClient
 from agentlens.infra.signoz.dialect import SignozObDialect, period_to_unix_nano
 from agentlens.infra.signoz.ob_client import SignozObClient
-from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
+from agentlens.service.diagnosis_record_store import (
+    DiagnosisRecordStore,
+    _dict_from_record,
+    _promoted_attributes,
+)
 from agentlens.web.deps import get_record_store
+from tests.unit.service.test_diagnosis_record_store import _make, _make_store
 from tests.unit.web.routes.test_record_category_retention import _definition
 
 _CREATE_TABLE = """
@@ -73,7 +78,7 @@ def _insert(engine, rows):
 
 
 @pytest.fixture
-def list_records(client, engine, monkeypatch):
+def native_store(client, engine):
     with engine.begin() as conn:
         conn.execute(text(_CREATE_TABLE))
     reader = SignozObClient("", engine=engine)
@@ -84,6 +89,16 @@ def list_records(client, engine, monkeypatch):
         dialect=SignozObDialect(org_id="org"),
     )
     client.app.dependency_overrides[get_record_store] = lambda: store
+    try:
+        yield store
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DROP TABLE record_pages"))
+
+
+@pytest.fixture
+def list_records(client, native_store, monkeypatch):
+    reader = native_store.reader
     query = reader.query
     iter_query = reader.iter_query
     reads = []
@@ -111,8 +126,7 @@ def list_records(client, engine, monkeypatch):
         assert response.status_code == 200, response.text
         data = response.json()
         assert len(data["items"]) <= params.get("limit", 50)
-        local_sort = time.daylight and params.get("sort_by", "diagnosed_at").endswith("_at")
-        if params.get("category") or params.get("keyword") or local_sort:
+        if params.get("category") or params.get("keyword") or time.daylight:
             assert len(streams) == 1 and streams[0][1] <= 200
             if not params.get("category"):
                 assert "record.body" not in streams[0][0]
@@ -122,11 +136,117 @@ def list_records(client, engine, monkeypatch):
             assert len(reads) == 1 and reads[0] <= params.get("limit", 50), reads
         return data
 
+    return fetch
+
+
+@pytest.fixture(params=["native", "flat"])
+def review_store(request, client, engine, native_store, monkeypatch):
+    if request.param == "flat":
+        store = _make_store()
+        client.app.dependency_overrides[get_record_store] = lambda: store
+        return store
+
+    # Flush each synthetic append into the same SQL table the HTTP reader sees.
+    writer = native_store.writer
+    write_span = writer.write_span
+
+    def append(table, name, attributes, body, *, start_time=None):
+        write_span(table, name, attributes, body, start_time=start_time)
+        row = _span(1, start_time or datetime.now())
+        row["span"] = str(len(writer.records[table]))
+        row["attrs"] = json.dumps({**attributes, "record.body": json.dumps(body)})
+        _insert(engine, [row])
+
+    monkeypatch.setattr(writer, "write_span", append)
+    return native_store
+
+
+def _write_review(store, written, status, reviewed_at, *, attempt=10):
+    record = _make(uuid="R001", job_uuid="job-1")
+    record.target_created_at = written
+    body = _dict_from_record(record)
+    body.update(attempt=attempt, review_status=status, reviewed_at=reviewed_at)
+    # Keep the original Z, offset, empty string and JSON null representations.
+    attrs = {**_promoted_attributes(body), "reviewed_at": reviewed_at}
+    store.writer.write_span(store.table, "diagnosis_record", attrs, body, start_time=written)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("other", "winner", "expected_code"),
+    [
+        (("pending", None), ("confirmed", None), 409),
+        (("skipped", "2026-12-01T10:00:00+08:00"), ("confirmed", "2026-12-01T03:00:00Z"), 409),
+        (("skipped", "2026-11-30T18:59:59-08:00"), ("confirmed", "2026-12-01T03:00:00Z"), 409),
+        (("skipped", "2026-12-01T10:00:00+08:00"), ("falsePositive", "2026-12-01T02:00:00Z"), 409),
+        (("cannotJudge", ""), ("confirmed", None), 409),
+        (("confirmed", None), ("falsePositive", None), 409),
+        (("confirmed", None), ("skipped", "2026-12-01T03:00:00Z"), 200),
+        (("skipped", "2026-12-01T03:00:00Z"), ("cannotJudge", "2026-12-01T03:00:00.000001Z"), 200),
+    ],
+)
+def test_tied_review_versions(client, review_store, reverse, other, winner, expected_code):
+    written = datetime.now() - timedelta(hours=1)
+    versions = [winner, other] if reverse else [other, winner]
+    for status, reviewed_at in versions:
+        _write_review(review_store, written, status, reviewed_at)
+
+    def listed(**filters):
+        res = client.get(
+            "/api/v1/diagnosis-records", params={"job_uuid": ["job-0", "job-1"], **filters}
+        )
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    page = listed()
+    assert page["total"] == 1
+    assert [row["review_status"] for row in page["items"]] == [winner[0]]
+    assert listed(review_status=other[0]) == {"items": [], "total": 0}
+    assert listed(review_status=winner[0], keyword="trace") == page
+    path = "/api/v1/diagnosis-record/R001"
+    detail = client.get(path)
+    assert detail.status_code == 200, detail.text
+    feedback = client.post(path + "/feedback", json={"review_status": "confirmed"})
+    assert (detail.json()["review_status"], feedback.status_code) == (winner[0], expected_code)
+    assert detail.json()["reviewed_at"] == page["items"][0]["reviewed_at"]
+    if expected_code == 200:
+        assert feedback.json()["review_status"] == "confirmed"
+        assert listed(review_status="confirmed")["total"] == 1
+        assert (
+            client.post(path + "/feedback", json={"review_status": "confirmed"}).status_code == 409
+        )
+    writes = review_store.writer.records[review_store.table]
+    assert len(writes) == (2 if expected_code == 409 else 3)
+    assert writes[-1]["attributes.attempt"] == 10
+
+
+def test_review_ties_use_the_local_offset_at_review_time(review_store, monkeypatch):
     try:
-        yield fetch
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "America/New_York")
+            time.tzset()
+            written = datetime.now() - timedelta(hours=1)
+            # Noon in New York in July is 16:00Z, even in a winter process.
+            _write_review(review_store, written, "skipped", "2026-07-15T12:00:00")
+            _write_review(review_store, written, "confirmed", "2026-07-15T16:30:00Z")
+            for sort_by in ("uuid", "reviewed_at"):
+                items, total = review_store.query_record_list(
+                    "job-1", review_status="confirmed", sort_by=sort_by
+                )
+                assert total == 1 and items[0].uuid == "R001"
+            assert review_store.get_record("R001").review_status == "confirmed"
     finally:
-        with engine.begin() as conn:
-            conn.execute(text("DROP TABLE record_pages"))
+        time.tzset()
+
+
+def test_attempt_and_write_precede_review_state(review_store):
+    written = datetime.now() - timedelta(hours=1)
+    _write_review(review_store, written + timedelta(seconds=1), "confirmed", None, attempt=2)
+    _write_review(review_store, written, "falsePositive", None)
+    _write_review(review_store, written + timedelta(microseconds=1), "pending", None)
+    items, total = review_store.query_record_list("job-1", review_status="pending")
+    assert total == 1 and items[0].uuid == "R001"
+    assert review_store.get_record("R001").review_status == "pending"
 
 
 @pytest.mark.parametrize("review_first", [True, False])

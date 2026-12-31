@@ -26,7 +26,7 @@ from agentlens.domain.trace_source import (
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
 from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect, SignozObDialect
-from agentlens.service.diagnosis_record_query import RecordPage, record_page_sql
+from agentlens.service.diagnosis_record_query import RecordPage, record_detail_sql, record_page_sql
 from agentlens.service.trace_deletion import NativeTraceDeletion
 
 
@@ -475,13 +475,21 @@ def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
     return normalized
 
 
+def _review_rank(row: dict[str, Any]) -> tuple:
+    status = row.get("attributes.review_status") or "pending"
+    return (
+        status != ReviewStatus.PENDING,
+        _datetime_rank(row.get("attributes.reviewed_at")),
+        status in (ReviewStatus.CONFIRMED, ReviewStatus.FALSE_POSITIVE),
+        status,
+    )
+
+
 def _flat_version_rank(row: dict[str, Any]) -> tuple:
     return (
         int(row.get("attributes.attempt") or 0),
         _datetime_rank(row.get("period")),
-        row.get("attributes.review_status") != "pending",
-        _datetime_rank(row.get("attributes.reviewed_at")),
-        str(row.get("attributes.review_status") or ""),
+        *_review_rank(row),
         str(row.get("attributes.record.body") or ""),
     )
 
@@ -534,15 +542,22 @@ class _RecordFilters:
 
     def columns(self, page: RecordPage) -> list[str]:
         columns = []
-        if page.local_time_sort:
-            columns.append(f"attributes.{page.sort_by}")
+        if time.daylight:
+            columns.extend(
+                [
+                    "attributes.uuid",
+                    "attributes.review_status",
+                    "attributes.reviewed_at",
+                    f"attributes.{page.sort_by}",
+                ]
+            )
         if self.keyword:
             columns.extend(["attributes.target_id", "attributes.summary"])
         if self.category is not None or self.frozen_by_task is not None:
             columns.extend(["attributes.task_uuid", "attributes.diagnoser_uuid"])
         if self.category is not None:
             columns.extend(["attributes.uuid", "attributes.job_uuid", "attributes.record.body"])
-        return columns
+        return list(dict.fromkeys(columns))
 
     def matches(self, row: dict[str, Any]) -> bool:
         if self.keyword and not any(
@@ -818,14 +833,24 @@ class DiagnosisRecordStore:
         rows = self.reader.iter_query(
             sql, parameters=bindings, batch_size=_RECORD_FILTER_BATCH_SIZE
         )
-        matching = (row for row in rows if filters.matches(row))
-        if page.local_time_sort:
-            entries = ((row[f"attributes.{page.sort_by}"], _span_key(row)) for row in matching)
+        if time.daylight:
+            # RANK retains exact write ties in ascending physical key order.
+            groups = groupby(rows, key=lambda row: row["attributes.uuid"])
+            winners = (max(group, key=_review_rank) for _, group in groups)
+            review = bindings.get("review_status")
+            entries = (
+                (row[f"attributes.{page.sort_by}"], _span_key(row))
+                for row in winners
+                if (review is None or row["attributes.review_status"] == review)
+                and filters.matches(row)
+            )
             keys, total = _local_page(entries, page)
         else:
             keys = []
             total = 0
-            for row in matching:
+            for row in rows:
+                if not filters.matches(row):
+                    continue
                 if page.offset <= total < page.offset + page.limit:
                     keys.append(_span_key(row))
                 total += 1
@@ -1059,12 +1084,19 @@ class DiagnosisRecordStore:
     def get_record(self, uuid: str) -> DiagnosisRecord | None:
         parameters = {"record_uuid": _esc(uuid)}
         where = [self._detail_where(parameters), f"{self._c('attributes.uuid')} = :record_uuid"]
-        sql = self._select_all(where) + f" ORDER BY {self._detail_order()} LIMIT 1"
-        rows = self.reader.query(sql, parameters=parameters)
-        if not rows:
-            return None
-        records = _dedup_latest([_record_from_row(row) for row in rows])
-        return records[0]
+        if isinstance(self.dialect, SignozObDialect):
+            sql = record_detail_sql(self.dialect, self.table, where)
+            if time.daylight:
+                ties = self.reader.iter_query(
+                    sql, parameters=parameters, batch_size=_RECORD_FILTER_BATCH_SIZE
+                )
+                row = max(ties, key=_review_rank, default=None)
+            else:
+                rows = self.reader.query(sql, parameters=parameters)
+                row = rows[0] if rows else None
+        else:
+            row = next(_flat_winners(self.reader, self._select_all(where), parameters), None)
+        return _record_from_row(row) if row is not None else None
 
     def get_record_version(
         self,

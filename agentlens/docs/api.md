@@ -1186,10 +1186,17 @@ physical candidates within the configured organization, Jobs, Task, time and opt
 Diagnoser, experiment, model and verdict filters. An explicit `verdict` can therefore select
 an earlier attempt with that verdict. Within this set, each Record UUID contributes one winner,
 ordered by highest numeric attempt and latest write `period` at native nanosecond precision.
-Equal versions prefer a reviewed row, then the later promoted `reviewed_at`, then the physical
-Space, Trace and Span IDs. The `review_status`, keyword and historical category filters apply
-to the winning version. A confirmed Record's previous pending version cannot reappear under
-`review_status=pending`.
+When both keys tie, prefer a reviewed row over `pending`, then the latest `reviewed_at`
+instant. Honor explicit offsets and interpret naive times in the service's local timezone.
+Missing and empty review times sort last. For equal instants or two missing times, prefer a
+terminal status (`confirmed` or `falsePositive`), then status descending. Remaining ties use
+Space, Trace and Span IDs ascending in SigNoz and serialized body descending in flat stores
+without span keys. The `review_status`, keyword and historical category filters apply to the
+winner. A confirmed Record's previous pending version cannot reappear under `review_status=pending`.
+
+Record detail and the feedback pre-check use the same version order within their 90-day
+UUID lookup. A visible terminal winner rejects another review with HTTP 409. A winner marked
+`skipped` or `cannotJudge` can still receive feedback.
 
 `total` counts all matching logical UUIDs, including on a page past the end. The default sort
 is `diagnosed_at desc`. All requested Jobs share a single order, with missing times last in
@@ -1207,9 +1214,10 @@ An exact total requires ranking the eligible physical spans and sorting the logi
 on each request. Ordinary pages return at most `limit` rows from one SQL statement. An
 out-of-range offset uses one count row when matches exist. Unicode keyword and historical
 category filters stream just the required winner fields in batches of 64. Category validation
-also needs the saved body. On hosts with daylight saving time, timestamp ordering streams
-the time field and physical keys so the service can use the local offset at each Record's date.
-This path keeps up to `offset + limit` keys. A nonempty streamed page uses one further
+also needs the saved body. On hosts with daylight saving time, every sort can require a
+historical local offset to break review ties. SigNoz streams the top attempt/write ties per
+UUID in physical key order. AgentLens resolves review times before filtering and keeps up
+to `offset + limit` keys for display ordering. A nonempty streamed page uses one further
 scoped lookup by exact physical keys, so an append cannot replace a selected version. If a selected span
 disappears before this lookup, the request fails with HTTP 503.
 

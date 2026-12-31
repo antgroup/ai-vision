@@ -5,6 +5,7 @@ from time import perf_counter
 
 from tests.unit.service.test_diagnosis_record_pages import _insert, _span
 from tests.unit.service.test_diagnosis_record_pages import list_records as list_records
+from tests.unit.service.test_diagnosis_record_pages import native_store as native_store
 
 
 def test_null_write_time_does_not_change_exact_task_membership(engine, list_records):

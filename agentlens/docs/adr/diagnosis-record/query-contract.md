@@ -408,8 +408,12 @@ latest review, so even the first page can report a stale status or a partial tot
   exact owner, experiment-token OR and model filters. Keep the explicit verdict predicate here,
   including its ability to select a prior attempt with that verdict.
 - For each logical UUID, select the highest numeric attempt and then the latest write period.
-  Break equal versions deterministically. Apply review state, keyword and historical category
-  tests to the winner. Count every match, order across Jobs with missing times last and UUID
+  On a tie, prefer a reviewed version and then the latest review instant, with missing times
+  last. Break equal review times by terminal status first, then status descending and stable
+  physical identity. Use the same order for UUID detail and the feedback pre-check so a
+  pending span cannot reopen a terminal review. Trace history still requires a unique latest
+  attempt/write pair. Apply review state, keyword and historical category tests to the list
+  winner. Count every match, order across Jobs with missing times last and UUID
   ascending for ties, then apply the requested offset and limit. An empty deep page retains the
   exact total. Bound reader batches independently of the number of matching physical spans.
 - A page observes a fresh SigNoz statement snapshot. Subsequent requests can see newly visible
@@ -434,7 +438,7 @@ latest review, so even the first page can report a stale status or a partial tot
 ### Unchanged
 
 Job authorization belongs to Django. AgentLens uses service authentication and the configured
-SigNoz reader. Record persistence, detail reads, TaskStats, retention and the HTTP fields keep
+SigNoz reader. Record persistence, detail scope, TaskStats, retention and the HTTP fields keep
 their existing contracts.
 
 ### Impact and risks
@@ -454,6 +458,8 @@ multiple requests would require a new client contract and retention policy.
 Traverse 60,000 logical Records and 40,000 reviews through the list endpoint. Verify page size,
 unique coverage, totals, the pending-to-confirmed transition, mixed attempts, tied and missing
 times, legacy fields, owner and Space isolation, and reviews appended between requests.
+Reverse the insertion order of tied versions and check offset-aware reviews, detail identity,
+terminal HTTP 409 responses and the ability to review skipped or inconclusive Records again.
 
 ### Implementation notes
 

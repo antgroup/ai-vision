@@ -26,33 +26,64 @@ class RecordPage:
     def time_sort(self) -> bool:
         return self.sort_by in _TIME_FIELDS
 
-    @property
-    def local_time_sort(self) -> bool:
-        # On DST hosts a single UTC offset cannot interpret historic local
-        # timestamps. Stream keys in UUID order and use the domain parser.
-        return bool(time.daylight) and self.time_sort
 
-
-def _time_key() -> str:
+def _time_key(value: str) -> str:
     # The writer uses local ISO timestamps. Older attributes can contain an explicit
-    # offset or Unix seconds, milliseconds, microseconds or nanoseconds. Do not use
-    # the database session timezone to interpret the service's local wall clock.
+    # offset or Unix seconds, milliseconds, microseconds or nanoseconds. Strip the
+    # suffix before CAST so the database cannot also apply a session timezone.
     local_offset = -time.timezone
+    wall_time = f"""CASE
+        WHEN RIGHT({value}, 1) = 'Z' THEN LEFT({value}, CHAR_LENGTH({value}) - 1)
+        WHEN SUBSTR({value}, -6, 1) IN ('+', '-') THEN LEFT({value}, CHAR_LENGTH({value}) - 6)
+        ELSE {value} END"""
     return f"""CASE
-        WHEN sort_value IS NULL OR sort_value = '' THEN NULL
-        WHEN SUBSTR(sort_value, 5, 1) <> '-' AND sort_value REGEXP '^[0-9]+$' THEN
-            CAST(sort_value AS DECIMAL(24, 0)) * CASE
-                WHEN CHAR_LENGTH(sort_value) >= 18 THEN 0.001
-                WHEN CHAR_LENGTH(sort_value) >= 15 THEN 1
-                WHEN CHAR_LENGTH(sort_value) >= 12 THEN 1000
+        WHEN {value} IS NULL OR {value} = '' THEN NULL
+        WHEN SUBSTR({value}, 5, 1) <> '-' AND {value} REGEXP '^[0-9]+$' THEN
+            CAST({value} AS DECIMAL(24, 0)) * CASE
+                WHEN CHAR_LENGTH({value}) >= 18 THEN 0.001
+                WHEN CHAR_LENGTH({value}) >= 15 THEN 1
+                WHEN CHAR_LENGTH({value}) >= 12 THEN 1000
                 ELSE 1000000 END
-        ELSE TIMESTAMPDIFF(MICROSECOND, '1970-01-01', CAST(sort_value AS DATETIME(6)))
+        ELSE TIMESTAMPDIFF(MICROSECOND, '1970-01-01', CAST({wall_time} AS DATETIME(6)))
             - 1000000 * CASE
-                WHEN RIGHT(sort_value, 1) = 'Z' THEN 0
-                WHEN SUBSTR(sort_value, -6, 1) = '+' THEN TIME_TO_SEC(RIGHT(sort_value, 5))
-                WHEN SUBSTR(sort_value, -6, 1) = '-' THEN -TIME_TO_SEC(RIGHT(sort_value, 5))
+                WHEN RIGHT({value}, 1) = 'Z' THEN 0
+                WHEN SUBSTR({value}, -6, 1) = '+' THEN TIME_TO_SEC(RIGHT({value}, 5))
+                WHEN SUBSTR({value}, -6, 1) = '-' THEN -TIME_TO_SEC(RIGHT({value}, 5))
                 ELSE {local_offset} END
         END"""
+
+
+def _record_versions(dialect: SignozObDialect, table: str, where: list[str], fields: str) -> str:
+    # A fixed UTC offset cannot interpret historical local reviews on DST hosts.
+    # Keep only top attempt/write ties there, in physical key order for Python.
+    rank = "RANK()" if time.daylight else "ROW_NUMBER()"
+    order = "attempt_number DESC, write_time DESC"
+    if not time.daylight:
+        order += f""", (review_state <> 'pending') DESC, {_time_key("review_time")} DESC,
+                     (review_state IN ('confirmed', 'falsePositive')) DESC, review_state DESC,
+                     space_id, trace_id, span_id"""
+    # The projection boundary keeps the Trace JSON out of the list's partition sort.
+    return f"""
+        WITH candidates AS (
+            SELECT /*+ NO_MERGE NO_PULLUP_EXPR */ {fields},
+                   {dialect.col("attributes.uuid")} AS record_uuid,
+                   {dialect.col("attributes.review_status")} AS review_state,
+                   {dialect.nullable_text_col("attributes.reviewed_at")} AS review_time,
+                   COALESCE({dialect.int_col("attributes.attempt")}, 0) AS attempt_number,
+                   {dialect.col("period")} AS write_time
+            FROM {table}
+            WHERE {" AND ".join(where)}
+        ), versions AS (
+            SELECT candidates.*,
+                   {rank} OVER (PARTITION BY record_uuid ORDER BY {order}) AS version_number
+            FROM candidates
+        )"""
+
+
+def record_detail_sql(dialect: SignozObDialect, table: str, where: list[str]) -> str:
+    versions = _record_versions(dialect, table, where, "*")
+    suffix = "ORDER BY space_id, trace_id, span_id" if time.daylight else "LIMIT 1"
+    return f"{versions} SELECT * FROM versions WHERE version_number = 1 {suffix}"
 
 
 def record_page_sql(
@@ -66,19 +97,24 @@ def record_page_sql(
     paginate: bool,
 ) -> str:
     """Order a single snapshot of winners, projecting only the required fields."""
-    uuid = dialect.col("attributes.uuid")
-    attempt = dialect.int_col("attributes.attempt")
-    period = dialect.col("period")
-    review = dialect.col("attributes.review_status")
-    reviewed = dialect.nullable_text_col("attributes.reviewed_at")
+    keys = "org_id, space_id, trace_id, span_id"
+    join = f"""JOIN {table} AS s
+          ON s.org_id = p.org_id AND s.space_id = p.space_id
+         AND s.trace_id = p.trace_id AND s.span_id = p.span_id"""
+    if time.daylight:
+        versions = _record_versions(dialect, table, where, keys)
+        return f"""{versions}
+            SELECT p.space_id, p.trace_id, p.span_id, {selected}
+            FROM versions AS p {join}
+            WHERE p.version_number = 1
+            ORDER BY p.record_uuid, p.space_id, p.trace_id, p.span_id"""
     sort_column = f"attributes.{page.sort_by}"
     sort_order = page.sort_order
-    if page.local_time_sort:
-        sort_value, sort_key, sort_order = uuid, "record_uuid", "asc"
-    elif page.time_sort:
-        sort_value, sort_key = dialect.nullable_text_col(sort_column), _time_key()
+    if page.time_sort:
+        sort_value, sort_key = dialect.nullable_text_col(sort_column), _time_key("sort_value")
     else:
         sort_value, sort_key = dialect.col(sort_column), "CAST(sort_value AS BINARY)"
+    versions = _record_versions(dialect, table, where, f"{keys}, {sort_value} AS sort_value")
     review_filter = "AND review_state = :review_status" if filter_review else ""
     # A deep empty page needs one count carrier. It cannot coincide with a nonempty
     # page, so the database always returns at most the requested limit.
@@ -90,27 +126,7 @@ def record_page_sql(
             WHERE (page_position > :page_start AND page_position <= :page_end)
                OR (page_position = 1 AND record_count <= :page_start)
             LIMIT :page_size"""
-    # Without an explicit projection boundary, OceanBase can carry the entire
-    # attributes JSON (including the Trace snapshot) through the partition sort.
-    return f"""
-        WITH candidates AS (
-            SELECT /*+ NO_MERGE NO_PULLUP_EXPR */
-                   org_id, space_id, trace_id, span_id,
-                   {uuid} AS record_uuid, {sort_value} AS sort_value,
-                   {review} AS review_state, {reviewed} AS review_time,
-                   COALESCE({attempt}, 0) AS attempt_number, {period} AS write_time
-            FROM {table}
-            WHERE {" AND ".join(where)}
-        ), versions AS (
-            SELECT org_id, space_id, trace_id, span_id, record_uuid, sort_value, review_state,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY record_uuid
-                       ORDER BY attempt_number DESC, write_time DESC,
-                                (review_state <> 'pending') DESC, review_time DESC,
-                                space_id, trace_id, span_id
-                   ) AS version_number
-            FROM candidates
-        ), winners AS (
+    return f"""{versions}, winners AS (
             SELECT org_id, space_id, trace_id, span_id, record_uuid, {sort_key} AS sort_key
             FROM versions
             WHERE version_number = 1 {review_filter}
@@ -124,8 +140,6 @@ def record_page_sql(
             SELECT * FROM numbered {page_filter}
         )
         SELECT {result_fields}, {selected}
-        FROM page_keys AS p JOIN {table} AS s
-          ON s.org_id = p.org_id AND s.space_id = p.space_id
-         AND s.trace_id = p.trace_id AND s.span_id = p.span_id
+        FROM page_keys AS p {join}
         ORDER BY page_position
     """

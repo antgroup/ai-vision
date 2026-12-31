@@ -236,6 +236,9 @@ def _compare_value(left: Any, right: str) -> int:
     try:
         left_value: Any = datetime.fromisoformat(left_text)
         right_value: Any = datetime.fromisoformat(right)
+        if (left_value.tzinfo is None) != (right_value.tzinfo is None):
+            # A local feedback lookup can also encounter older offset-bearing values.
+            return (left_text > right) - (left_text < right)
     except ValueError:
         left_value = left_text
         right_value = right
