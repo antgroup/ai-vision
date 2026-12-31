@@ -350,7 +350,9 @@ def _process_worker(path, traces, marker):
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
+    # A disabled SDK exports nothing, so no record could be confirmed.
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
     worlds = []
 
     def make(**kwargs):
