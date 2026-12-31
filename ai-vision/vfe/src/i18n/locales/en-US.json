@@ -3962,6 +3962,15 @@
         "readDuration": "Read duration",
         "nodeDuration": "Node duration"
       },
+      "failures": {
+        "title": "Skill errors",
+        "affected": "{{count}} Skills affected",
+        "hint": "Failed reads are excluded from invocation counts and error rates.",
+        "partial": "Some counts or outcomes are missing. Only known failures are shown.",
+        "unavailable": "Event details unavailable",
+        "affected_one": "{{count}} Skill affected",
+        "affected_other": "{{count}} Skills affected"
+      },
       "topic": {
         "removed": "Imported config removed; observations retained",
         "removeFailed": "Could not remove config",
@@ -3974,7 +3983,9 @@
         "filterall": "All",
         "filterobserved": "Observed",
         "filterimported": "Imported only",
-        "filtererror": "Has failed nodes",
+        "filtererror": "All errors",
+        "filterread": "Failed reads",
+        "filterinvocation": "Invocation errors",
         "filterinferred": "Includes inferred reads",
         "filterreported": "Includes reported nodes",
         "sort": "Sort Skills",

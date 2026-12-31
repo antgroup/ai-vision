@@ -608,8 +608,7 @@ function compoundSafeSegment(segment: string): boolean {
   if (
     !rawTokens.every(
       (token) =>
-        LITERAL_SHELL_WORD.test(token) ||
-        SHELL_OPTION_ASSIGNMENT.test(token)
+        LITERAL_SHELL_WORD.test(token) || SHELL_OPTION_ASSIGNMENT.test(token)
     )
   )
     return false
@@ -632,14 +631,8 @@ function compoundReadCommand(
 ): AttributedRead | null {
   const segments = commandSegments(command)
   if (!segments.length) return null
-  if (
-    segments.length === 1 &&
-    ["", ";", "\n"].includes(segments[0].operator)
-  ) {
-    const tokens = shellTokens(
-      withoutStderrDevNull(segments[0].segment),
-      true
-    )
+  if (segments.length === 1 && ["", ";", "\n"].includes(segments[0].operator)) {
+    const tokens = shellTokens(withoutStderrDevNull(segments[0].segment), true)
     const argv = tokens.map(unquote)
     if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
       if (tokens.every((token) => LITERAL_SHELL_WORD.test(token)))
@@ -1400,13 +1393,19 @@ export function resolveSkillDetailFields(
   return skillDetailFields(attrs, info, entryReadPath)
 }
 
-export function resolveSkillCardDetail(span: OTelSpan, traceSpans: OTelSpan[] = []) {
+export function resolveSkillCardDetail(
+  span: OTelSpan,
+  traceSpans: OTelSpan[] = []
+) {
   const detail = resolveSkillSpanDetail(span, traceSpans)
   if (detail) return { ...detail, association: false }
   const name = relatedSkillName(span)
   if (!name) return null
   const info = { name, id: null, derived: false }
-  return { ...skillDetailFields(span.attributes ?? {}, info, null), association: true }
+  return {
+    ...skillDetailFields(span.attributes ?? {}, info, null),
+    association: true,
+  }
 }
 
 function skillDetailFields(
@@ -2316,6 +2315,47 @@ export function stripRepeatedTitleHeading(body: string, name: string): string {
   const match = /^#[ \t]+([^\r\n]*)(?:\r?\n|$)/.exec(body)
   if (!match || match[1].trim().toLowerCase() !== target) return body
   return body.slice(match[0].length).trimStart()
+}
+
+// 汇总每个 Skill 在所选时段的统计值，避免从有限的最近调用列表推断总数。
+export function skillFailuresByName(
+  stats: ReadonlyMap<
+    string,
+    {
+      failedReads?: number
+      errors?: number
+      unknownStatusCalls?: number
+    }
+  >
+) {
+  function category(field: "failedReads" | "errors") {
+    const names = new Set<string>()
+    let count = 0
+    let partial = false
+    for (const [name, stat] of stats) {
+      const value = stat[field]
+      if (field === "errors" && (stat.unknownStatusCalls ?? 0) > 0)
+        partial = true
+      if (
+        typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < 0
+      ) {
+        partial = true
+        continue
+      }
+      if (value > 0) names.add(name)
+      count += value
+    }
+    return { names, count: partial && count === 0 ? null : count, partial }
+  }
+  const read = category("failedReads")
+  const invocation = category("errors")
+  return {
+    read,
+    invocation,
+    error: new Set([...read.names, ...invocation.names]),
+  }
 }
 
 /** Only complete counters establish the source split; recentCalls is bounded. */

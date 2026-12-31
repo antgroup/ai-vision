@@ -109,6 +109,10 @@ export function SkillDrawer({
   const open = !!skillName
   const provenance = stat ? skillProvenanceCounts(stat) : null
   const failedReads = stat?.failedReads ?? 0
+  const missingEvidence =
+    failedReads > 0 || (stat?.errors ?? 0) > 0
+      ? t("labs.skill.failures.unavailable")
+      : undefined
   // Same four-state health as the MCP server drawer; unknown stays hidden.
   const health =
     !stat || stat.calls === 0
@@ -342,6 +346,7 @@ export function SkillDrawer({
                   key={`${skillName}:${JSON.stringify(history.params)}`}
                   name={skillName}
                   history={history}
+                  emptyMessage={missingEvidence}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
                   onNavigateToTrace={onNavigateToTrace}
@@ -358,6 +363,7 @@ export function SkillDrawer({
               ) : (
                 <RecentCalls
                   calls={stat?.recentCalls ?? []}
+                  emptyMessage={missingEvidence}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
                   onNavigateToTrace={onNavigateToTrace}
@@ -785,6 +791,12 @@ function CallExit({
   traceHref?: (traceId: string, spanId: string, call?: SkillCallRef) => string
 }) {
   const { t } = useTranslation()
+  if (!call.traceId?.trim() || !call.spanId?.trim())
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("labs.skill.failures.unavailable")}
+      </span>
+    )
   if (onSelectSpan && call.traceId === currentTraceId) {
     return (
       <button
@@ -869,10 +881,12 @@ function RawSkillDefinition({ raw }: { raw: unknown }) {
 
 function SkillCallHistory({
   name,
+  emptyMessage,
   history,
   ...exits
 }: {
   name: string
+  emptyMessage?: string
   history: NonNullable<SkillDrawerProps["history"]>
   currentTraceId?: string
   onSelectSpan?: (id: string) => void
@@ -1016,7 +1030,7 @@ function SkillCallHistory({
             emptyMessage={
               result.total === 0 && result.unfilteredTotal > 0
                 ? t("labs.skill.drawer.noMatchingCalls")
-                : undefined
+                : emptyMessage
             }
             {...exits}
           />
