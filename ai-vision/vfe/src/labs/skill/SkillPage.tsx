@@ -219,6 +219,8 @@ export function SkillPage() {
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
       (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
+      (value === "failedRead" && !!stat?.failedReads) ||
+      (value === "invocationError" && !!stat?.errors) ||
       (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
       (value === "reported" && !!provenance?.reported)
     )
@@ -228,6 +230,8 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "failedRead",
+    "invocationError",
     "inferred",
     "reported",
   ]
@@ -384,6 +388,7 @@ export function SkillPage() {
             {data ? (
               <SkillOverview
                 overview={data.overview}
+                skills={observedStats}
                 slowestSkillName={slowest((stat) => stat.p95Ms)}
                 slowestP50SkillName={slowest((stat) => stat.p50Ms)}
               />

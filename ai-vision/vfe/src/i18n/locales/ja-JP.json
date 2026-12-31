@@ -3962,6 +3962,18 @@
         "readDuration": "読み取り時間",
         "nodeDuration": "ノード所要時間"
       },
+      "failures": {
+        "affected": "{{failures}}（対象 Skill {{count}} 件）",
+        "affected_one": "{{failures}}（対象 Skill {{count}} 件）",
+        "affected_other": "{{failures}}（対象 Skill {{count}} 件）",
+        "errors": "呼び出しエラー {{count}} 回",
+        "errors_one": "呼び出しエラー {{count}} 回",
+        "errors_other": "呼び出しエラー {{count}} 回",
+        "failedReadsUnknown": "ファイル読み取り失敗の件数が一部未報告です",
+        "errorsUnknown": "呼び出しエラーの件数が一部未報告です",
+        "help": "呼び出しエラーは失敗ノードを指します。SKILL.md の読み取り失敗は別に集計され、この失敗率には影響しません。",
+        "unavailable": "イベントの詳細は利用できません"
+      },
       "topic": {
         "removed": "インポート設定を削除しました。観測記録は保持されます",
         "removeFailed": "設定を削除できませんでした",
@@ -3974,7 +3986,9 @@
         "filterall": "すべて",
         "filterobserved": "観測あり",
         "filterimported": "設定のみ",
-        "filtererror": "失敗ノードあり",
+        "filtererror": "すべてのエラー",
+        "filterfailedRead": "ファイル読み取り失敗",
+        "filterinvocationError": "呼び出しエラー",
         "filterinferred": "読み取り推定を含む",
         "filterreported": "報告ノードを含む",
         "sort": "Skill の並べ替え",

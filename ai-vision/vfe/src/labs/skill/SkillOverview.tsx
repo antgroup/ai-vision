@@ -4,30 +4,49 @@ import { LabsStatStrip } from "@/components/labs/shared/LabsStatStrip"
 import { formatMs, formatPercent } from "@/components/labs/shared/labsFormat"
 import { errorRateTone, mcpStatusCoverage } from "@/labs/mcp/mcpDisplay"
 
-import { skillProvenanceCounts } from "@/labs/skill/skillDisplay"
+import {
+  skillFailureTotals,
+  skillProvenanceCounts,
+} from "@/labs/skill/skillDisplay"
 
-import type { SkillOverview as SkillOverviewData } from "./types"
+import type { SkillOverview as SkillOverviewData, SkillStat } from "./types"
 
 export function SkillOverview({
   overview,
+  skills,
   slowestSkillName,
   slowestP50SkillName,
 }: {
   overview: SkillOverviewData
+  skills: SkillStat[]
   slowestSkillName?: string
   slowestP50SkillName?: string
 }) {
   const { t } = useTranslation()
   const hasCalls = overview.calls > 0
   const provenance = skillProvenanceCounts(overview)
-  const failedReads = overview.failedReads ?? 0
+  const failureSummary = (field: "failedReads" | "errors") => {
+    const totals = skillFailureTotals(skills, field)
+    if (!totals) return t(`labs.skill.failures.${field}Unknown`)
+    return (
+      totals.failures > 0 &&
+      t("labs.skill.failures.affected", {
+        failures: t(
+          field === "errors"
+            ? "labs.skill.failures.errors"
+            : "labs.skill.provenance.failedReads",
+          { count: totals.failures }
+        ),
+        count: totals.skills,
+      })
+    )
+  }
   const recordSummary = [
     hasCalls &&
       (provenance
         ? t("labs.skill.provenance.counts", provenance)
         : t("labs.skill.provenance.unknownTotals")),
-    failedReads > 0 &&
-      t("labs.skill.provenance.failedReads", { count: failedReads }),
+    failureSummary("failedReads"),
   ]
     .filter(Boolean)
     .join(" · ")
@@ -45,7 +64,15 @@ export function SkillOverview({
         {
           label: t("labs.skill.provenance.errorRate"),
           value: hasCalls ? formatPercent(overview.errorRate) : "—",
-          hint: mcpStatusCoverage(overview, t),
+          // The summary carries the error count, so coverage omits it.
+          hint:
+            [
+              failureSummary("errors"),
+              mcpStatusCoverage({ ...overview, errors: undefined }, t),
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined,
+          help: t("labs.skill.failures.help"),
           tone: hasCalls ? errorRateTone(overview.errorRate) : "default",
         },
         {
