@@ -1,0 +1,27 @@
+scripts/ci/test_workflow_contracts.py
+  s_c29f6dfe7e8e50::t_99aa469b8b1835 1165-1169
+.github/workflows/framework-e2e.yml
+  s_c29f6dfe7e8e50::t_6b1c0c449b5f4c 166,176,212
+scripts/ci/README.md
+  s_c29f6dfe7e8e50::t_6b1c0c449b5f4c 90,201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8ff74d44a134cd7bd006677b1a924cefbcfa3383",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6b1c0c449b5f4c": 3,
+    "t_99aa469b8b1835": 3
+  }
+}
