@@ -69,6 +69,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Executor ↔ Task | [executor/sandbox-backend@20261103-1505](../executor/sandbox-backend.md#executor-sandbox-backend20261103-1505) | Enhanced Python runtime on the existing sandbox backend |
 | Job ↔ Task | [job/quick-request-receipt@20261009-2200](../job/quick-request-receipt.md#job-quick-request-receipt20261009-2200) | 可信 quick Job 永久保留原 Task 身份 |
 | Job ↔ Task | [job/retirement-migration@20261010-0350](../job/retirement-migration.md#job-retirement-migration20261010-0350) | 退役资源迁移遵守授权、排空与回读边界 |
+| LLM Judge ↔ Task | [llm-judge/connection-admission@20261231-2110](../llm-judge/connection-admission.md#llm-judge-connection-admission20261231-2110) | Pace Judge attempts per model connection within one process |
 | Projection ↔ Task | [projection/projector-architecture@20261010-0350](../projection/projector-architecture.md#projection-projector-architecture20261010-0350) | 保留现役通用投影与原始 CUSTOM 路径 |
 | Projection ↔ Task | [projection/projector-architecture@20261010-1409](../projection/projector-architecture.md#projection-projector-architecture20261010-1409) | 显式接通 Langfuse SDK runtime 与既有 Framework 事实映射 |
 | Sandbox Execution ↔ Task | [sandbox-execution/lifecycle@20261103-1505](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261103-1505) | Qualify enhanced image identity before admission |

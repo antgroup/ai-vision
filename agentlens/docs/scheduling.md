@@ -311,6 +311,33 @@ Worker 收到 `POST /internal/execute` 后：
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
 
+### Judge pacing per model connection
+
+Judge calls that use the same saved ModelConnection in one process share a FIFO gate. Task calls
+also run on up to eight threads reserved for that connection, so a throttled connection does not
+hold the shared diagnosis threads used by Rules or delay other connections. Processes do not
+coordinate, and a restart forgets the state. Connection probes and model validation are not paced.
+
+| Limit | Value | When it is exceeded |
+|---|---|---|
+| Attempts in flight per connection | 8, or fewer while recovering | The attempt waits |
+| Total wait of one call, all attempts | 120 s in a Task, 10 s in a Trial | `judge_unavailable` |
+| Calls waiting at the gate | 32 | `judge_unavailable` |
+| Task calls outstanding per connection | 1024 | `judge_unavailable` |
+| Time before a Task call gets a thread | 600 s, checked when a thread is free | `judge_unavailable` |
+
+An HTTP 429 pauses new attempts on that connection as soon as its headers arrive. The pause follows
+`Retry-After` in seconds or as an HTTP date, clamped to 1–300 seconds, or lasts one second when the
+header is missing or malformed. Requests already sent may finish. If the pause exceeds the remaining
+wait of a queued call, the call fails immediately. After the pause one attempt runs, and each full
+window of successful responses adds one slot until eight are available again.
+
+Waiting happens before the request budget is claimed, so a queued or refused attempt reserves
+nothing. An attempt whose claim was being stored when a 429 arrived keeps that one reservation and
+is sent after the pause; it stays reserved if the wait runs out first. Retry counts, backoff and the
+rule that accounting failures never resend HTTP are unchanged. See the
+[proposed decision](adr/llm-judge/connection-admission.md#llm-judge-connection-admission20261231-2110).
+
 ### 手动触发流程
 
 ```

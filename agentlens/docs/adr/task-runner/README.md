@@ -40,6 +40,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor → Task Runner | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |
 | Executor → Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
 | Executor → Task Runner | [executor/sandbox-backend@20261102-1700](../executor/sandbox-backend.md#executor-sandbox-backend20261102-1700) | Custom Rule Sandbox Backend contract |
+| LLM Judge → Task Runner | [llm-judge/connection-admission@20261231-2110](../llm-judge/connection-admission.md#llm-judge-connection-admission20261231-2110) | Pace Judge attempts per model connection within one process |
 | LLM Judge → Task Runner | [llm-judge/request-attempt-hooks@20261009-1945](../llm-judge/request-attempt-hooks.md#llm-judge-request-attempt-hooks20261009-1945) | LLM Judge 请求尝试 hooks：通用 Core 与可信有界执行 |
 | Sandbox Execution → Task Runner | [sandbox-execution/lifecycle@20261102-1700](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261102-1700) | Sandbox Execution contract |
 | Sandbox Execution → Task Runner | [sandbox-execution/lifecycle@20261102-1833](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261102-1833) | Clarify OpenShell workspace ownership and delete preconditions |
