@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -84,12 +85,17 @@ func (a *App) productContainerExists(ctx context.Context, name string) (bool, er
 	return false, nil
 }
 
+type productStopRecord struct {
+	Component string `json:"component"`
+	ID        string `json:"container_id"`
+}
+
 func (a *App) recordProductStop(c Component, id string) error {
 	path := a.stopRecord(c)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(map[string]string{"component": components.Canonical(c.Name), "container_id": id})
+	data, err := json.Marshal(productStopRecord{Component: components.Canonical(c.Name), ID: id})
 	if err != nil {
 		return err
 	}
@@ -116,9 +122,7 @@ func (a *App) pendingProductStop(c Component, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var record struct {
-		ID string `json:"container_id"`
-	}
+	var record productStopRecord
 	if err := json.Unmarshal(data, &record); err != nil || record.ID == "" {
 		return false, fmt.Errorf("invalid pending stop record for %s; inspect %s", components.Canonical(c.Name), a.stopRecord(c))
 	}
@@ -128,6 +132,36 @@ func (a *App) pendingProductStop(c Component, id string) (bool, error) {
 		return false, os.Remove(a.stopRecord(c))
 	}
 	return true, nil
+}
+
+// VerifyRemovedConsumer is read-only. A missing name alone could also mean
+// the operator renamed a container that still has access to the database.
+func (a *App) VerifyRemovedConsumer(c Component, sourceID string) error {
+	role := components.Canonical(c.Name)
+	if _, _, consumer := a.productContainerStop(c); !consumer {
+		return fmt.Errorf("cannot resume shutdown with missing %s", role)
+	}
+	path := a.stopRecord(c)
+	dir, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("missing or unsafe stop directory for %s", role)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return fmt.Errorf("missing or unsafe pending stop record for %s", role)
+	}
+	data, err := os.ReadFile(path)
+	var pending productStopRecord
+	_, idErr := hex.DecodeString(sourceID)
+	if err != nil || len(sourceID) != 64 || idErr != nil || json.Unmarshal(data, &pending) != nil ||
+		pending.Component != role || pending.ID != sourceID {
+		return fmt.Errorf("pending stop record does not identify the original %s container", role)
+	}
+	exists, err := a.checkPhysicalOwner("container", sourceID)
+	if err != nil || exists {
+		return fmt.Errorf("cannot confirm removal of the original %s container", role)
+	}
+	return nil
 }
 
 // Only the historical image entrypoint runs Django directly as PID 1. That
@@ -165,7 +199,16 @@ func (a *App) stopProductContainer(c Component, strictStopped bool) error {
 	if err != nil {
 		return err
 	}
+	var sourceID string
+	if a.upgrade != nil {
+		sourceID = a.upgrade.SourceIDs[c.Name]
+	}
 	if !exists {
+		if sourceID != "" {
+			// Keep the gate if a later consumer fails to stop. The normal
+			// replacement pass clears it after applying is durable.
+			return a.VerifyRemovedConsumer(c, sourceID)
+		}
 		if err := os.Remove(a.stopRecord(c)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -179,6 +222,12 @@ func (a *App) stopProductContainer(c Component, strictStopped bool) error {
 	}
 	if state.Restarting || state.Dead {
 		return fmt.Errorf("%s is restarting or dead; inspect its state before replacement", components.Canonical(c.Name))
+	}
+	if sourceID != "" {
+		if state.ID != sourceID {
+			return fmt.Errorf("%s container changed during shutdown", components.Canonical(c.Name))
+		}
+		strictStopped = true
 	}
 	pending, err := a.pendingProductStop(c, state.ID)
 	if err != nil {

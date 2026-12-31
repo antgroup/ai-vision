@@ -19,6 +19,8 @@ import (
 
 const (
 	historyStartKey   = "AIVISION_NATIVE_TRACE_HISTORY_START"
+	maxWindowsKey     = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
+	futureSkewKey     = "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS"
 	fixedHistoryStart = "2026-10-01T00:00:00Z"
 	laterHistoryStart = "2026-12-01T00:00:00Z"
 )
@@ -132,29 +134,47 @@ func TestConnectionAndResourceDrift(t *testing.T) {
 }
 
 func TestNativeTraceHistoryStart(t *testing.T) {
+	checkHistorySetting(t, historyStartKey, "", fixedHistoryStart, laterHistoryStart)
+}
+
+func TestNativeTraceHistoryLimits(t *testing.T) {
+	t.Run("max-windows", func(t *testing.T) {
+		checkHistorySetting(t, maxWindowsKey, "120", "137", "2")
+	})
+	t.Run("future-skew", func(t *testing.T) {
+		checkHistorySetting(t, futureSkewKey, "300", "917", "0")
+	})
+}
+
+func checkHistorySetting(t *testing.T, key, fallback, fixed, changed string) {
+	t.Helper()
 	s, meta, embedded := testInstance(t)
 	for _, tc := range []struct {
 		name, saved, live string
-		match             bool
+		match, missing    bool
 	}{
-		{"matching", fixedHistoryStart, fixedHistoryStart, true},
-		{"saved-later", laterHistoryStart, fixedHistoryStart, false},
-		{"saved-missing", "", fixedHistoryStart, false},
-		{"readback-later", fixedHistoryStart, laterHistoryStart, false},
-		{"readback-missing", fixedHistoryStart, "", false},
+		{name: "matching", saved: fixed, live: fixed, match: true},
+		{name: "default", live: fallback, match: true},
+		{name: "saved-changed", saved: changed, live: fixed},
+		{name: "saved-missing", live: fixed},
+		{name: "readback-changed", saved: fixed, live: changed},
+		{name: "readback-missing", saved: fixed, missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vars := map[string]string{}
+			if key != historyStartKey {
+				vars[historyStartKey] = fixedHistoryStart
+			}
 			if tc.saved != "" {
-				vars[historyStartKey] = tc.saved
+				vars[key] = tc.saved
 			}
 			app, err := targetApp(t.Context(), s, embedded, meta, vars)
 			must(t, err)
 			c := *app.BP.Component("be")
 			env := app.ResolveEnv(c, app.ComponentVars(c))
-			delete(env, historyStartKey)
-			if tc.live != "" {
-				env[historyStartKey] = tc.live
+			delete(env, key)
+			if !tc.missing {
+				env[key] = tc.live
 			}
 			cfg := *fakeImage("repo/backend@digest").Config
 			for key, value := range env {
@@ -163,9 +183,8 @@ func TestNativeTraceHistoryStart(t *testing.T) {
 			err = (&operation{app: app}).checkConfig(c, cfg, false)
 			if tc.match {
 				must(t, err)
-			} else if err == nil || !strings.Contains(err.Error(), historyStartKey) ||
-				strings.Contains(err.Error(), fixedHistoryStart) || strings.Contains(err.Error(), laterHistoryStart) {
-				t.Fatal("expected a redacted trace history start mismatch")
+			} else if err == nil || err.Error() != "private setting "+key+" differs from the deployment" {
+				t.Fatal("expected a redacted trace history mismatch")
 			}
 		})
 	}

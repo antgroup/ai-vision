@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 import uuid
 
-from release_upgrade_smoke import diagnosis_record
+from release_upgrade_smoke import diagnosis_record as diagnosis_sql_canary
 from seekdb_deploy_smoke import (
     CANDIDATE_PLATFORM, COMPONENTS, CONTAINER_VARS, IMAGE_VARS, Smoke, TraceCanary,
     database_config, deployment_values, handle_termination, private_vars,
@@ -111,6 +111,10 @@ class DrillSmoke(Smoke):
         self.events = evidence / 'events.jsonl'
 
     def run(self, label, command, **options):
+        # The shared probe writes a row to aiv_upgrade_probe in the AgentLens
+        # database. Use that scope for the exported event and private log.
+        if label in ('diagnosis-record-write', 'diagnosis-record-read'):
+            label = label.replace('diagnosis-record-', 'diagnosis-database-sql-canary-')
         event = {'at': datetime.now(timezone.utc).isoformat(), 'step': label}
         try:
             result = super().run(label, command, **options)
@@ -273,7 +277,7 @@ def run(args, runtime, summary):
         trace.ingest()
         user = trace.management('/api/v1/auth/me')['user']['user_uuid']
         summary['original_trace'] = trace.read()
-        diagnosis_record(smoke, write=True)
+        diagnosis_sql_canary(smoke, write=True)
         old_kit = [target, 'upgrade', '--from-dir', args.baseline_dir, *selectors]
         summary['old_kit'] = check_read_only(smoke, 'old-kit', old_kit, state, host, args.baseline_dir,
                                              ['predates aiv upgrade'], summary['before'], False)
@@ -316,11 +320,12 @@ def run(args, runtime, summary):
         summary['target_builds'] = service_versions(smoke, 'target')
         summary['target_version'] = trace.version()
         summary['target_health'] = smoke.healthy([target, 'status', *selectors], 'target-health')
-        diagnosis_record(smoke)
         summary['retention'] = readback(smoke, trace, user)
         if summary['retention']['old_trace'] != summary['original_trace']:
             raise AssertionError('historical trace mismatch')
-        summary['preserved'] = ['private settings', 'ports', 'database image and volumes', 'organization', 'diagnosis record']
+        summary['preserved'] = ['private settings', 'ports', 'database image and volumes', 'organization']
+        diagnosis_sql_canary(smoke)
+        summary['preserved'].append('diagnosis database SQL canary')
         summary['pending_dry_run'] = check_read_only(smoke, 'pending-plan', command, state, host, args.target_dir,
                                                      ['replacement pending'], summary['upgraded'])
         host.unlink()

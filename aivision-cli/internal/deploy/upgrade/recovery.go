@@ -36,6 +36,7 @@ type record struct {
 	Namespace    string               `json:"namespace"`
 	StateDir     string               `json:"state_dir"`
 	Source       *releasekit.Manifest `json:"source"`
+	SourceIDs    map[string]string    `json:"source_container_ids,omitempty"`
 	Target       *releasekit.Manifest `json:"target"`
 	Database     string               `json:"database_image"`
 	DatabaseID   string               `json:"database_image_id"`

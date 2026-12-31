@@ -89,6 +89,18 @@ class DockerUpgradeDrillTest(unittest.TestCase):
         self.assertEqual(event['exit_code'], 0)
         self.assertEqual(event['output'], ['Permanent CLI: [REDACTED] <private-runtime>'])
 
+    def test_diagnosis_evidence_identifies_the_sql_canary(self):
+        values = drill.deployment_values('example', 'oceanbase', {})
+        smoke = drill.DrillSmoke(self.root / 'private', self.root, values, self.root)
+        with patch.object(drill.Smoke, 'run', return_value=SimpleNamespace(returncode=0)) as run:
+            drill.diagnosis_sql_canary(smoke, write=True)
+            drill.diagnosis_sql_canary(smoke)
+        for call, write in zip(run.call_args_list, (True, False), strict=True):
+            self.assertIn('aiv_upgrade_probe', call.args[1][-1])
+            self.assertEqual(json.loads(call.kwargs['stdin'])['write'], write)
+        events = [json.loads(line)['step'] for line in smoke.events.read_text().splitlines()]
+        self.assertEqual(events, ['diagnosis-database-sql-canary-write', 'diagnosis-database-sql-canary-read'])
+
     def test_account_check_uses_a_fresh_session_and_original_ingestion_credentials(self):
         original = Mock()
         original.name = 'fixture'

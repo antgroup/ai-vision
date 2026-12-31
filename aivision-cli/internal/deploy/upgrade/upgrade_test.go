@@ -228,6 +228,22 @@ func (f deploymentFixture) dryRun(t *testing.T, want string) {
 	}
 }
 
+func (f deploymentFixture) unchanged(t *testing.T, ok bool, want, flag string) {
+	t.Helper()
+	// The deployment directory includes the fake Docker inventory and
+	// event log. The tools root includes the writable host CLI and kit.
+	base := filepath.Dir(f.docker)
+	deployment, binaries := snapshot(t, base), snapshot(t, filepath.Dir(f.kit))
+	output := f.run(t, ok, want, flag)
+	if strings.Contains(output, fixedHistoryStart) || strings.Contains(output, laterHistoryStart) {
+		t.Fatal("trace history start values leaked to the CLI")
+	}
+	if !maps.Equal(snapshot(t, base), deployment) || !maps.Equal(snapshot(t, filepath.Dir(f.kit)), binaries) {
+		t.Fatal("upgrade changed containers, state, host CLI or release kit")
+	}
+	t.Logf("%s matched %q with identical Docker, deployment, CLI and kit snapshots", flag, want)
+}
+
 func TestUpgradeThroughCLI(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds two CLIs and runs a simulated Docker lifecycle")
@@ -311,7 +327,8 @@ func TestUpgradeThroughCLI(t *testing.T) {
 	})
 
 	t.Run("native-trace-history-start", func(t *testing.T) {
-		f := setup(t, "--var", historyStartKey+"="+fixedHistoryStart)
+		f := setup(t, "--var", historyStartKey+"="+fixedHistoryStart,
+			"--var", maxWindowsKey+"=137", "--var", futureSkewKey+"=917")
 		// Make CLI replacement possible, so a refusal must come from preflight.
 		must(t, os.Remove(f.host))
 		must(t, os.WriteFile(f.host, read(t, baseline), 0755))
@@ -320,53 +337,162 @@ func TestUpgradeThroughCLI(t *testing.T) {
 			saved, err := f.state.LoadVars()
 			must(t, err)
 			be := loadDocker(f.docker).Containers["aivision-be"]
-			if saved[historyStartKey] != fixedHistoryStart || be == nil || !be.State.Running ||
-				!slices.Contains(be.Config.Env, historyStartKey+"="+fixedHistoryStart) {
-				t.Fatal("expected the same fixed trace history start in saved settings and the running backend")
+			if be == nil || !be.State.Running {
+				t.Fatal("missing running backend")
+			}
+			for key, value := range map[string]string{historyStartKey: fixedHistoryStart, maxWindowsKey: "137", futureSkewKey: "917"} {
+				if saved[key] != value || !slices.Contains(be.Config.Env, key+"="+value) {
+					t.Fatalf("saved and running backend must retain %s", key)
+				}
 			}
 			return saved
 		}
 		original := checkHistory(t)
-		unchanged := func(t *testing.T, ok bool, want, flag string) {
-			t.Helper()
-			// The deployment directory includes the fake Docker inventory and
-			// event log. The tools root includes the writable host CLI and kit.
-			base := filepath.Dir(f.docker)
-			deployment, binaries := snapshot(t, base), snapshot(t, root)
-			output := f.run(t, ok, want, flag)
-			if strings.Contains(output, fixedHistoryStart) || strings.Contains(output, laterHistoryStart) {
-				t.Fatal("trace history start values leaked to the CLI")
-			}
-			if !maps.Equal(snapshot(t, base), deployment) || !maps.Equal(snapshot(t, root), binaries) {
-				t.Fatal("upgrade changed containers, state, host CLI or release kit")
-			}
-			t.Logf("%s matched %q with identical Docker, deployment, CLI and kit snapshots", flag, want)
-		}
-		for _, tc := range []struct{ name, value string }{
-			{"saved-later", laterHistoryStart},
-			{"saved-missing", ""},
+		for _, tc := range []struct{ name, key, value string }{
+			{"saved-later", historyStartKey, laterHistoryStart},
+			{"saved-missing", historyStartKey, ""},
+			{"max-windows-changed", maxWindowsKey, "2"},
+			{"max-windows-missing", maxWindowsKey, ""},
+			{"future-skew-changed", futureSkewKey, "0"},
+			{"future-skew-missing", futureSkewKey, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				saved := maps.Clone(original)
 				if tc.value == "" {
-					delete(saved, historyStartKey)
+					delete(saved, tc.key)
 				} else {
-					saved[historyStartKey] = tc.value
+					saved[tc.key] = tc.value
 				}
 				must(t, f.state.SaveVars(saved))
-				const refusal = "upgrade preflight: backend: private setting " + historyStartKey
-				t.Run("dry-run", func(t *testing.T) { unchanged(t, false, refusal, "--dry-run") })
-				t.Run("apply", func(t *testing.T) { unchanged(t, false, refusal, "--yes") })
+				refusal := "upgrade preflight: backend: private setting " + tc.key
+				t.Run("dry-run", func(t *testing.T) { f.unchanged(t, false, refusal, "--dry-run") })
+				t.Run("apply", func(t *testing.T) { f.unchanged(t, false, refusal, "--yes") })
 			})
 		}
 		t.Run("matching", func(t *testing.T) {
 			must(t, f.state.SaveVars(original))
-			unchanged(t, true, "Dry run complete", "--dry-run")
+			f.unchanged(t, true, "Dry run complete", "--dry-run")
 			f.run(t, true, "Permanent CLI: updated", "--yes")
 			f.stage(t, completed)
 			checkHistory(t)
-			unchanged(t, true, "Already up to date", "--yes")
+			f.unchanged(t, true, "Already up to date", "--yes")
 		})
+	})
+
+	t.Run("trace-limits-readback", func(t *testing.T) {
+		for _, key := range []string{maxWindowsKey, futureSkewKey} {
+			t.Run(key, func(t *testing.T) {
+				f := setup(t, "--var", historyStartKey+"="+fixedHistoryStart,
+					"--var", maxWindowsKey+"=137", "--var", futureSkewKey+"=917")
+				must(t, os.Remove(f.host))
+				must(t, os.WriteFile(f.host, read(t, baseline), 0755))
+				host := snapshot(t, filepath.Dir(f.host))
+				t.Setenv("TEST_DROP_BACKEND_SETTING", key)
+				f.run(t, false, "backend: private setting "+key+" differs from the deployment", "--yes")
+				f.stage(t, verifying)
+				if !maps.Equal(snapshot(t, filepath.Dir(f.host)), host) {
+					t.Fatal("failed target readback changed the host CLI")
+				}
+				f.unchanged(t, false, "backend: private setting "+key, "--yes")
+			})
+		}
+	})
+
+	t.Run("removed-after-failed-stop", func(t *testing.T) {
+		f := setup(t, "--var", historyStartKey+"="+fixedHistoryStart)
+		before := loadDocker(f.docker)
+		// An unjournaled deployment always needs the live source containers.
+		missing := loadDocker(f.docker)
+		delete(missing.Containers, "aivision-be")
+		missing.save(f.docker)
+		f.unchanged(t, false, "cannot verify backend container", "--yes")
+		before.save(f.docker)
+
+		t.Setenv("TEST_FAIL_STOP", "aivision-be")
+		output := f.run(t, false, "failed during stopping", "--yes")
+		if !strings.Contains(output, "Keep the stop record") {
+			t.Fatal("failed shutdown must explain how to retain recovery evidence")
+		}
+		rec := f.stage(t, stopping)
+		failed := loadDocker(f.docker)
+		backend := failed.Containers["aivision-be"]
+		if backend.State.Running || !backend.State.OOMKilled || !failed.Containers["oceanbase"].State.Running ||
+			rec.SourceIDs["be"] != backend.ID {
+			t.Fatal("expected a failed backend stop before any database shutdown")
+		}
+		gate := filepath.Join(f.state.StateDir, "lifecycle-stops", "backend.json")
+		evidence := read(t, gate)
+		var pending map[string]string
+		must(t, json.Unmarshal(evidence, &pending))
+		if pending["component"] != "backend" || pending["container_id"] != backend.ID {
+			t.Fatal("missing exact pending stop evidence")
+		}
+		t.Setenv("TEST_FAIL_STOP", "")
+		f.unchanged(t, false, "backend failed shutdown", "--yes")
+		runCLI(t, filepath.Dir(f.docker), true, "", filepath.Join(tools, "docker"), "rm", backend.ID)
+
+		// Reject unrelated absence, stale or missing evidence and a rename
+		// which leaves the original ID addressable under a different name.
+		removed := loadDocker(f.docker)
+		invalid := loadDocker(f.docker)
+		invalid.Containers["renamed"] = backend
+		invalid.save(f.docker)
+		f.unchanged(t, false, "cannot confirm removal", "--yes")
+		delete(invalid.Containers, "renamed")
+		replacement := *backend
+		replacement.ID = strings.Repeat("a", 64)
+		invalid.Containers["aivision-be"] = &replacement
+		invalid.save(f.docker)
+		f.unchanged(t, false, "backend container identity changed", "--yes")
+		delete(invalid.Containers, "aivision-be")
+		delete(invalid.Containers, "oceanbase")
+		invalid.save(f.docker)
+		f.unchanged(t, false, "missing database", "--yes")
+		removed.save(f.docker)
+		must(t, os.Remove(gate))
+		f.unchanged(t, false, "pending stop record", "--dry-run")
+		for _, stale := range []map[string]string{
+			{"component": "backend", "container_id": before.Containers["agentlens"].ID},
+			{"component": "frontend", "container_id": backend.ID},
+		} {
+			data, err := json.Marshal(stale)
+			must(t, err)
+			must(t, os.WriteFile(gate, data, 0600))
+			f.unchanged(t, false, "does not identify the original backend", "--yes")
+		}
+		must(t, os.WriteFile(gate, evidence, 0600))
+		f.dryRun(t, "Matching interrupted deployment requires a guarded restart")
+
+		// A second fault must not consume the evidence for the first one.
+		t.Setenv("TEST_FAIL_STOP", "antcollector-gw")
+		f.run(t, false, "failed during stopping", "--yes")
+		f.stage(t, stopping)
+		if !bytes.Equal(read(t, gate), evidence) {
+			t.Fatal("a later stop failure lost the original removal evidence")
+		}
+		repaired := loadDocker(f.docker)
+		gateway := repaired.Containers["antcollector-gw"]
+		if !gateway.State.OOMKilled || !repaired.Containers["oceanbase"].State.Running {
+			t.Fatal("second stop failure did not retain the database")
+		}
+		// The operator repairs the same gateway and stops it cleanly.
+		gateway.State.OOMKilled = false
+		repaired.save(f.docker)
+		t.Setenv("TEST_FAIL_STOP", "")
+		f.run(t, true, "skipped", "--yes", "--no-cli-replace")
+		f.stage(t, completed)
+		after := loadDocker(f.docker)
+		if len(after.Containers) != 6 || after.Containers["aivision-be"].ID == backend.ID ||
+			after.Containers["oceanbase"].Image != before.Containers["oceanbase"].Image ||
+			!reflect.DeepEqual(after.Containers["oceanbase"].Mounts, before.Containers["oceanbase"].Mounts) {
+			t.Fatal("recovery did not restore the backend on the original database and storage")
+		}
+		for _, name := range []string{"backend.json", "ingest-gateway.json"} {
+			if _, err := os.Stat(filepath.Join(filepath.Dir(gate), name)); !os.IsNotExist(err) {
+				t.Fatal("completed recovery retained a failed stop gate")
+			}
+		}
+		t.Log("Recovered the removed backend and repaired gateway after consecutive stop failures. Verified the original OceanBase image and both mounts.")
 	})
 
 	t.Run("locks", func(t *testing.T) {
@@ -555,6 +681,9 @@ esac
 		if !reflect.DeepEqual(drifted, loadDocker(f.docker)) {
 			t.Fatal("drifted CLI-only retry ran cast")
 		}
+		delete(drifted.Containers, "agentlens")
+		drifted.save(f.docker)
+		f.unchanged(t, false, "cannot verify diagnosis container", "--yes")
 		targetServices.save(f.docker)
 		must(t, os.Remove(f.host))
 		must(t, os.WriteFile(f.host, read(t, baseline), 0755))

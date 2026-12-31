@@ -25,6 +25,7 @@ type container struct {
 	Config          config
 	State           struct {
 		Running, Restarting, Dead, OOMKilled bool
+		ExitCode                             int
 		Status                               string
 		Health                               *struct{ Status string }
 	}
@@ -148,8 +149,13 @@ var privateSettings = map[string][]string{
 	"oceanbase":       {"OB_TENANT_NAME", "OB_TENANT_PASSWORD", "OB_SYS_PASSWORD"},
 	"signoz-ob":       {"SIGNOZ_TELEMETRYSTORE_PROVIDER", "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN", "SIGNOZ_INGEST_INTERNAL_KEY"},
 	"antcollector-gw": {"SIGNOZ_INGEST_INTERNAL_KEY", "AIVISION_INGEST_SECRET"},
-	"be":              {"DB_ENGINE", "DB_NAME", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "SECRET_KEY", "AIVISION_INGEST_SECRET", "AGENTLENS_TOKEN", "SIGNOZ_USER_ROOT_PASSWORD", "AIVISION_NATIVE_TRACE_HISTORY_START"},
-	"agentlens":       {"AGENTLENS_OB_URL", "SIGNOZ_OB_URL", "SIGNOZ_ORG_ID", "AGENTLENS_TOKEN"},
+	"be": {
+		"DB_ENGINE", "DB_NAME", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD",
+		"SECRET_KEY", "AIVISION_INGEST_SECRET", "AGENTLENS_TOKEN", "SIGNOZ_USER_ROOT_PASSWORD",
+		// v0.7.1 already supplies all three effective values to the backend.
+		"AIVISION_NATIVE_TRACE_HISTORY_START", "AIVISION_NATIVE_TRACE_MAX_WINDOWS", "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS",
+	},
+	"agentlens": {"AGENTLENS_OB_URL", "SIGNOZ_OB_URL", "SIGNOZ_ORG_ID", "AGENTLENS_TOKEN"},
 }
 
 func checkStartup(name string, cfg config) bool {
@@ -247,7 +253,8 @@ func (o *operation) checkRunningImage(c blueprint.Component, live *container, pa
 // Never grant that exception for a CLI-only retry or a fresh admission.
 func (o *operation) inventory(target bool) (bool, error) {
 	a := o.app
-	partial := !target && (o.record.Stage == stopping || o.record.Stage == applying || o.record.Stage == verifying)
+	r := o.record
+	partial := !target && (r.Stage == stopping || r.Stage == applying || r.Stage == verifying)
 	for _, volume := range []string{"aivforge-ob-data-", "aivforge-ob-config-"} {
 		name := volume + a.State.Namespace
 		v, err := inspect[struct{ Name string }](a, "volume", name)
@@ -259,11 +266,21 @@ func (o *operation) inventory(target bool) (bool, error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() || !filepath.IsAbs(dir) {
 		return false, errors.New("restore the original SigNoz metastore directory")
 	}
+	if r.Stage == "" {
+		r.SourceIDs = make(map[string]string)
+	}
 	allTarget := true
 	for _, c := range a.BP.OrderedComponents() {
 		role := components.Canonical(c.Name)
 		live, err := inspect[container](a, "container", a.ContainerName(c))
-		if errors.Is(err, absent) && partial && o.record.Stage != stopping {
+		if errors.Is(err, absent) && partial {
+			// Before applying, the CLI has not removed anything. Only an
+			// explicitly removed, previously verified failed consumer may be gone.
+			if r.Stage == stopping {
+				if err := a.VerifyRemovedConsumer(c, r.SourceIDs[c.Name]); err != nil {
+					return false, err
+				}
+			}
 			allTarget = false
 			continue
 		}
@@ -273,18 +290,28 @@ func (o *operation) inventory(target bool) (bool, error) {
 		if err := o.checkResources(c, live); err != nil {
 			return false, fmt.Errorf("%s: %w", role, err)
 		}
+		if r.Stage == stopping && r.SourceIDs != nil && r.SourceIDs[c.Name] != live.ID {
+			return false, fmt.Errorf("%s container identity changed during shutdown", role)
+		}
 		if err := o.checkConfig(c, live.Config, false); err != nil {
 			return false, fmt.Errorf("%s: %w", role, err)
 		}
-		onTarget, err := o.checkRunningImage(c, live, partial, target || o.record.Stage == verifying)
+		onTarget, err := o.checkRunningImage(c, live, partial && r.Stage != stopping, target || r.Stage == verifying)
 		if err != nil {
 			return false, fmt.Errorf("%s: %w", role, err)
 		}
 		st := live.State
+		if r.Stage == stopping && role != "database" && !st.Running &&
+			(st.Status != "exited" || st.ExitCode != 0 || st.OOMKilled || st.Restarting || st.Dead) {
+			return false, fmt.Errorf("%s failed shutdown; inspect it, then stop it cleanly or explicitly remove the failed container", role)
+		}
 		healthy := st.Running && st.Status == "running" && !st.Restarting && !st.Dead && !st.OOMKilled &&
 			(st.Health == nil || st.Health.Status == "healthy") && a.CheckHealth(c)
-		if !healthy && !partial {
+		if !healthy && (!partial || r.Stage == stopping && role == "database") {
 			return false, fmt.Errorf("%s failed its running or readiness check", role)
+		}
+		if r.Stage == "" {
+			r.SourceIDs[c.Name] = live.ID
 		}
 		allTarget = allTarget && onTarget && healthy
 		if target {

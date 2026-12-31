@@ -51,6 +51,7 @@ func (a *App) Deploy() error {
 // UpgradeHooks record durable boundaries while the existing deployment and
 // ownership locks are held. Persist must fail the upgrade on a write error.
 type UpgradeHooks struct {
+	SourceIDs map[string]string // original containers, only while stopping consumers
 	AfterStop func() error
 	Persist   func(DeployMeta) error
 }
@@ -100,6 +101,9 @@ func (a *App) deployLocked() error {
 		if err := a.upgrade.AfterStop(); err != nil {
 			return err
 		}
+		// Applying may now remove and recreate containers. The original IDs
+		// only fence the preceding shutdown, including retries of that phase.
+		a.upgrade.SourceIDs = nil
 	}
 	net := a.DockerNetwork()
 	if a.upgrade != nil {

@@ -975,8 +975,10 @@ command -v aiv
   `~/.aivision/forge`. `--base-url https://vision.example.com` selects
   the origin for `/api/v1/version`. The default uses the local frontend.
 - `--dry-run` checks the instance, versions, state, private connections,
-  mounts, ports, readiness and local image cache. Cache missing digests
-  before repeating it. Apply can pull missing service digests **before**
+  mounts, ports, readiness and local image cache. The effective native Trace
+  history start, window limit and future skew must match the running backend
+  before shutdown and after startup. Cache missing digests before repeating
+  the check. Apply can pull missing service digests **before**
   shutdown. Keep the running database image locally available. Apply uses
   local images during the maintenance window, including when `IMAGE_PULL`
   is saved as `always`. `AIV_VAR_*` overrides are ignored.
@@ -993,9 +995,15 @@ command -v aiv
   through the package manager.
 - After interruption, keep the private `state/upgrade/` directory, including
   `original-vars.json`, `upgrade-state.json` and its verified kit. Fix the
-  reported failure and retry the same target. A `cli_replace` dry run checks
-  for drift and reports pending replacement. A matching retry updates just
-  the CLI. If a migration cannot be resumed, stop the deployment, restore
+  reported failure and retry the same target. During `stopping`, inspect any
+  failed application stop and repair the container for a clean stop or
+  explicitly remove that failed container. Keep its `state/lifecycle-stops/`
+  record. Recovery of a removed container requires its original ID in both
+  the upgrade journal and the stop record, plus Docker confirmation that the
+  ID is gone. Keep OceanBase running with its original volumes.
+  A `cli_replace` dry run checks for drift and reports pending replacement.
+  A matching retry updates just the CLI. If a migration cannot be resumed,
+  stop the deployment, restore
   the pre-upgrade database and metastore backups, recover `state/vars.json`
   from the original snapshot and use the source pins from the record.
 - In a fresh terminal verify `command -v aiv` and `aiv --version`. Sign in
@@ -1024,9 +1032,12 @@ python3 deploy/tests/docker_upgrade_drill.py \
 The [drill](../deploy/tests/docker_upgrade_drill.py) uses a fresh namespace,
 local ports and throwaway credentials. It verifies the selected asset hashes,
 captures service start times and a Trace, then uses a symlink to fail only
-permanent CLI replacement. It verifies the pending dry run, repairs the
-installation path and compares every container ID and start time across the
-retry. It removes its resources and writes `summary.json` and `events.jsonl`
+permanent CLI replacement. It signs in again, reads the retained Trace and
+checks a new OTLP write and read. A supplementary diagnosis database SQL canary
+checks one row in the drill's `aiv_upgrade_probe` table. The drill verifies
+the pending dry run, repairs the installation path and compares every
+container ID and start time across the retry. It removes its resources and
+writes `summary.json` and `events.jsonl`
 to a new output directory. If a candidate is staged before the acceptance
 receipt exists, omit `--acceptance` and report that limitation. The test
 `go test -mod=vendor ./internal/deploy/upgrade -run TestUpgradeThroughCLI -v`

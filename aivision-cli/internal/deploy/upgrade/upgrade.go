@@ -80,9 +80,6 @@ func prepare(ctx context.Context, s *state.State, embedded string, kit *releasek
 	if err != nil {
 		return nil, err
 	}
-	if confirmed != nil && (!reflect.DeepEqual(confirmed.record, o.record) || !maps.Equal(confirmed.original, o.original) || confirmed.platform != o.platform) {
-		return nil, errors.New("deployment changed while acquiring its first lock; inspect and confirm again")
-	}
 	r := o.record
 	if confirmed == nil {
 		current := r.Source.Tag
@@ -104,6 +101,9 @@ func prepare(ctx context.Context, s *state.State, embedded string, kit *releasek
 	allTarget, err := o.inventory(verified)
 	if err != nil {
 		return nil, fmt.Errorf("upgrade preflight: %w", err)
+	}
+	if confirmed != nil && (!reflect.DeepEqual(confirmed.record, r) || !maps.Equal(confirmed.original, o.original) || confirmed.platform != o.platform) {
+		return nil, errors.New("deployment changed while acquiring its first lock; inspect and confirm again")
 	}
 	if allTarget {
 		if err := verifyVersion(ctx, o.endpoint, r.Target); err != nil {
@@ -332,13 +332,17 @@ func (o *operation) apply() error {
 			return r.advance(applying)
 		}
 		var persistErr error
-		err := a.UpgradeLocked(runtime.UpgradeHooks{
+		hooks := runtime.UpgradeHooks{
 			AfterStop: afterStop,
 			Persist: func(meta state.DeployMeta) error {
 				persistErr = persist(meta)
 				return persistErr
 			},
-		})
+		}
+		if r.Stage == stopping {
+			hooks.SourceIDs = r.SourceIDs
+		}
+		err := a.UpgradeLocked(hooks)
 		if err != nil {
 			if persistErr != nil {
 				return fmt.Errorf("persist upgraded deployment: %w", persistErr)
@@ -373,7 +377,9 @@ func (o *operation) recoveryInstructions() {
 		command += " --base-url " + shellQuote(o.baseURL)
 	}
 	fmt.Println("Retry:", command)
-	if r.Stage != cliReplace {
+	if r.Stage == stopping {
+		fmt.Println("Inspect state/lifecycle-stops/ and the failed application's logs. Repair it for a clean stop or explicitly remove that failed container. Keep the stop record and the running database, then retry the same kit.")
+	} else if r.Stage != cliReplace {
 		fmt.Println("If retry cannot resolve a migration failure, stop the deployment, restore the pre-upgrade database and metastore backups, then restore original-vars.json as state/vars.json and use the recorded source images.")
 	}
 }

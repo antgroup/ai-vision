@@ -210,6 +210,11 @@ func fakeDocker(args []string) {
 		if name == os.Getenv("TEST_FAIL_START") {
 			os.Exit(1)
 		}
+		if key := os.Getenv("TEST_DROP_BACKEND_SETTING"); key != "" && name == "aivision-be" {
+			item.Config.Env = slices.DeleteFunc(item.Config.Env, func(row string) bool {
+				return strings.HasPrefix(row, key+"=")
+			})
+		}
 		d.Containers[name] = item
 		d.Events = append(d.Events, "start "+name)
 		d.save(path)
@@ -222,6 +227,9 @@ func fakeDocker(args []string) {
 			delete(d.Containers, name)
 		} else {
 			c.State.Status, c.State.Running = "exited", false
+			if args[0] == "kill" && name == os.Getenv("TEST_FAIL_STOP") {
+				c.State.OOMKilled = true
+			}
 		}
 		d.Events = append(d.Events, args[0]+" "+name)
 		d.save(path)
