@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import type { TFunction } from "i18next"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -817,16 +817,12 @@ const variantPlatforms = (agent: ModalAgent) =>
 
 function AgentMarketContent({
   agentTypes,
-  connectedAgentMap,
-  connectedAgentUuidMap,
-  disabledAgentMap,
+  marketGuide,
   onViewGuide,
   isLoading,
 }: {
   agentTypes: AgentTypeData[]
-  connectedAgentMap: Map<string, number>
-  connectedAgentUuidMap: Map<string, string>
-  disabledAgentMap: Map<string, string>
+  marketGuide: (agent: AgentTypeData) => ModalAgent
   onViewGuide: (agent: ModalAgent, trigger: HTMLButtonElement) => void
   isLoading: boolean
 }) {
@@ -1003,30 +999,6 @@ function AgentMarketContent({
       onAction: () => navigate(integration.onboardingPath),
       gradientCss: getMarketTheme(integration.product, index).gradientCss,
     })
-
-  const marketGuide = (agentType: AgentTypeData): ModalAgent => {
-    const status = connectedAgentMap.get(agentType.agent_product)
-    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
-    return {
-      name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
-      product: agentType.agent_product,
-      setupMode: agentType.setup_mode || "AUTO",
-      status: disabledAgentUuid
-        ? "disabled"
-        : status === 1
-          ? "connected"
-          : status === 2
-            ? "pending"
-            : "available",
-      desc: agentType.description,
-      cliCommand: agentType.cli_command || undefined,
-      disabledAgentUuid,
-      agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
-      configGuide: agentType.config_guide || undefined,
-      capabilities: agentType.capabilities,
-      fromMarket: true,
-    }
-  }
 
   const renderMarketCard = (
     agentType: AgentTypeData,
@@ -2124,6 +2096,9 @@ export default function AgentsPage() {
 }
 
 function SpaceAgentsPage() {
+  const { currentSpace } = useSpace()
+  const location = useLocation()
+  const navigate = useNavigate()
   const { t } = useTranslation()
   const {
     agents: contextAgents,
@@ -2154,7 +2129,7 @@ function SpaceAgentsPage() {
     },
     [setSearchParams]
   )
-  const [modalAgent, setModalAgent] = useState<ModalAgent | null>(null)
+  const [selectedAgent, setModalAgent] = useState<ModalAgent | null>(null)
   const guideTrigger = useRef<HTMLButtonElement | null>(null)
   const openGuide = (agent: ModalAgent, trigger: HTMLButtonElement) => {
     guideTrigger.current = trigger
@@ -2190,6 +2165,52 @@ function SpaceAgentsPage() {
   const disabledAgentMap = new Map<string, string>()
   for (const da of contextDisabledAgents) {
     disabledAgentMap.set(da.agent_product, da.uuid)
+  }
+
+  const marketGuide = (agentType: AgentTypeData): ModalAgent => {
+    const status = connectedAgentMap.get(agentType.agent_product)
+    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
+    return {
+      name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
+      product: agentType.agent_product,
+      setupMode: agentType.setup_mode || "AUTO",
+      status: disabledAgentUuid
+        ? "disabled"
+        : status === 1
+          ? "connected"
+          : status === 2
+            ? "pending"
+            : "available",
+      desc: agentType.description,
+      cliCommand: agentType.cli_command || undefined,
+      disabledAgentUuid,
+      agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
+      configGuide: agentType.config_guide || undefined,
+      capabilities: agentType.capabilities,
+      fromMarket: true,
+    }
+  }
+
+  // 仅从当前空间的实际接入目录选择向导，不传递示例设置或凭据。
+  const fromPreview =
+    activeTab === "market" &&
+    !agentTypesLoading &&
+    !!currentSpace &&
+    location.state?.spaceId === currentSpace.id &&
+    location.state?.previewPilot === "cursor"
+  const cursor = fromPreview
+    ? getAgentMarketGroups(agentTypes).pluginAgents.find(
+        (agent) =>
+          agent.agent_product === "Cursor" &&
+          isConfigGuideV2(agent.config_guide) &&
+          agent.config_guide.pilot?.agent_id === "cursor"
+      )
+    : undefined
+  const modalAgent = selectedAgent ?? (cursor && marketGuide(cursor))
+  const closeGuide = () => {
+    setModalAgent(null)
+    if (fromPreview)
+      navigate(location.pathname + location.search, { replace: true })
   }
 
   const handleRefresh = useCallback(
@@ -2271,19 +2292,22 @@ function SpaceAgentsPage() {
         ) : (
           <AgentMarketContent
             agentTypes={agentTypes}
-            connectedAgentMap={connectedAgentMap}
-            connectedAgentUuidMap={connectedAgentUuidMap}
-            disabledAgentMap={disabledAgentMap}
+            marketGuide={marketGuide}
             onViewGuide={openGuide}
             isLoading={agentTypesLoading}
           />
         )}
 
+        {fromPreview && !cursor && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("productGuide.capturePreview.unavailable")}
+          </p>
+        )}
         {/* Onboarding guide dialog */}
         {modalAgent && (
           <OnboardingDialog
             modalAgent={modalAgent}
-            onClose={() => setModalAgent(null)}
+            onClose={closeGuide}
             onReturnFocus={() => guideTrigger.current?.focus()}
             onRefresh={handleRefresh}
           />

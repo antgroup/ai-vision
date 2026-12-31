@@ -27,6 +27,7 @@ import {
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
+import { CapturePreviewDialog } from "./CapturePreviewDialog"
 import { getCurrentLocale } from "@/i18n"
 
 export interface DemoReceipt {
@@ -197,11 +198,13 @@ export function DemoConsentDialog({
   spaceId,
   hasDemoAgent,
   onClose,
+  onSetup,
   onReady,
 }: {
   spaceId: string
   hasDemoAgent: boolean
   onClose: () => void
+  onSetup: () => void
   onReady: (
     demo: DemoReceipt,
     scenario: DemoScenario,
@@ -209,6 +212,7 @@ export function DemoConsentDialog({
   ) => Promise<void>
 }) {
   const { t } = useTranslation()
+  const [preview, setPreview] = useState(false)
   const radioGroup = useId()
   const request = useRef<AbortController | null>(null)
   const [scenario, setScenario] = useState<DemoScenario>("guided")
@@ -348,6 +352,15 @@ export function DemoConsentDialog({
     onClose()
   }
 
+  if (preview)
+    return (
+      <CapturePreviewDialog
+        onBack={() => setPreview(false)}
+        onClose={close}
+        onSetup={onSetup}
+      />
+    )
+
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
@@ -425,6 +438,14 @@ export function DemoConsentDialog({
             </p>
           )}
           <DialogFooter className="flex-row flex-wrap justify-end">
+            <Button
+              variant="outline"
+              className="mr-auto"
+              disabled={status === "working"}
+              onClick={() => setPreview(true)}
+            >
+              {t("productGuide.capturePreview.entry")}
+            </Button>
             <Button variant="outline" onClick={close}>
               {t("common.cancel")}
             </Button>

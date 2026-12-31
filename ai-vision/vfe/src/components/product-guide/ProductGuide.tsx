@@ -1587,6 +1587,17 @@ function GuideSession({
           spaceId={currentSpace.id}
           hasDemoAgent={agents.some(isOnboardingDemoAgent)}
           onClose={closeDemo}
+          onSetup={() => {
+            const spaceId = currentSpace.id
+            demoOpener.current = null
+            setDemoOfferScope(null)
+            navigate(
+              "/access?" + new URLSearchParams({ tab: "market", spaceId }),
+              {
+                state: { previewPilot: "cursor", spaceId },
+              }
+            )
+          }}
           onReady={enterDemo}
         />
       )}

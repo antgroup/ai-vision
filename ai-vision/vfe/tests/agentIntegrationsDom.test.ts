@@ -82,6 +82,7 @@ function renderPage(
     },
     "react-router-dom": {
       useNavigate: () => () => {},
+      useLocation: () => ({ state: null }),
       useSearchParams: () => [new URLSearchParams({ tab }), () => {}],
     },
     "@tanstack/react-query": {

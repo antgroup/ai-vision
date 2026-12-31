@@ -329,6 +329,7 @@ async function fixture(
       useNavigate: () => (to: unknown) => {
         navigations.push(String(to))
       },
+      useLocation: () => ({ state: null }),
       useSearchParams: () => [
         new URLSearchParams(
           editProject ? { agent_uuid: "project-a" } : { tab: "market" }
