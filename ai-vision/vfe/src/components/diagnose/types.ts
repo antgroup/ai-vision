@@ -127,6 +127,59 @@ export interface JobDTO {
   modifier: string | null
 }
 
+export type LiveTaskStage =
+  | "trace_retrieval"
+  | "pre_evaluation"
+  | "hydration"
+  | "evaluation"
+  | "finalizing"
+
+interface ProgressCount {
+  completed: number
+  total: number | null
+}
+
+interface EvaluatorIdentity {
+  diagnoser_uuid: string
+  name: string
+  mode: string
+}
+
+export interface TaskProgress {
+  attempt: number
+  updated_at: string
+  elapsed_ms: number
+  samples: ProgressCount
+  checks: ProgressCount
+  recent_throughput: {
+    samples_per_sec: number
+    checks_per_sec: number
+    window_seconds: number
+  }
+  current_stage: LiveTaskStage
+  stages: {
+    trace_retrieval: {
+      wall_ms: number
+      phase1_ms: number
+      hydrate_ms: number
+      batch_count: number
+    }
+    evaluators: (EvaluatorIdentity & {
+      completed_checks: number
+      total_checks: number
+      cumulative_work_ms: number
+      wall_ms: number
+      avg_ms: number | null
+      p95_ms: number | null
+    })[]
+    omitted_evaluators: number
+  }
+  bottleneck:
+    | { kind: "trace_retrieval" }
+    | ({ kind: "evaluator" } & EvaluatorIdentity)
+    | null
+}
+
 export interface TaskDTO {
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
@@ -142,6 +195,7 @@ export interface TaskDTO {
   attempt: number
   msg: string
   stats: TaskStats | null
+  progress?: TaskProgress | null
   definition_source?: DiagnosisDefinitionSource
   diagnoser_definitions?: Record<string, DiagnosisDefinition>
   gmt_create: string

@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        progress=m.progress_json,
     )
 
 
@@ -248,7 +249,10 @@ class TaskTable:
         return r.rowcount > 0
 
     def cas_start_running(self, uuid: str, worker: str) -> bool:
-        """status=DISPATCHED → RUNNING; attempt+=1; 不动 msg (msg 由 worker 异步追加)."""
+        return self.start_running(uuid, worker) is not None
+
+    def start_running(self, uuid: str, worker: str) -> Task | None:
+        """Claim the attempt and capture its identity before releasing the row lock."""
         now = datetime.now()
         r = self.s.execute(
             update(TaskModel)
@@ -262,10 +266,44 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                progress_json=None,
                 gmt_modified=now,
             )
         )
+        model = (
+            self.s.scalar(
+                select(TaskModel)
+                .where(TaskModel.uuid == uuid)
+                .execution_options(populate_existing=True)
+            )
+            if r.rowcount
+            else None
+        )
+        task = _to_domain(model) if model is not None else None
+        if task is not None:
+            task.started_at = now
         self.s.commit()
+        return task
+
+    def update_progress(self, uuid: str, worker: str, attempt: int, progress: dict) -> bool:
+        """Replace the snapshot only while this exact attempt owns the task."""
+        if progress["attempt"] != attempt:
+            raise ValueError("progress attempt does not match its ownership fence")
+        try:
+            r = self.s.execute(
+                update(TaskModel)
+                .where(
+                    TaskModel.uuid == uuid,
+                    TaskModel.worker == worker,
+                    TaskModel.attempt == attempt,
+                    TaskModel.status == TaskStatus.RUNNING.value,
+                )
+                .values(progress_json=progress, gmt_modified=TaskModel.gmt_modified)
+            )
+            self.s.commit()
+        except Exception:
+            self.s.rollback()
+            raise
         return r.rowcount > 0
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:

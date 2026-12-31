@@ -131,6 +131,7 @@ class Settings(SandboxInputSettings):
     rescue_loop_interval_sec: float = Field(60, alias="RESCUE_LOOP_INTERVAL_SEC")
     dispatch_timeout_sec: float = Field(300, alias="DISPATCH_TIMEOUT_SEC")
     max_task_attempts: int = Field(2, ge=1, alias="MAX_TASK_ATTEMPTS")
+    task_progress_interval_sec: float = Field(1.0, ge=1, le=5, alias="TASK_PROGRESS_INTERVAL_SEC")
     task_cleanup_enabled: bool = Field(True, alias="TASK_CLEANUP_ENABLED")
     task_retention_days: int = Field(30, ge=1, alias="TASK_RETENTION_DAYS")
     task_cleanup_interval_sec: float = Field(600, gt=0, alias="TASK_CLEANUP_INTERVAL_SEC")

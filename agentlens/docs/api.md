@@ -1025,7 +1025,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
 >
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+> Poll Task detail for `status` and live `progress`. Use terminal `stats` for execution results.
 
 ---
 
@@ -1074,6 +1074,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "attempt": 0,
       "msg": "",
       "stats": null,
+      "progress": null,
       "gmt_create": "2026-06-07T10:00:00+08:00",
       "gmt_modified": "2026-06-07T10:00:00+08:00"
     }
@@ -1116,7 +1117,37 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
+
+#### Live Task progress
+
+Task list and detail include `progress` while the current attempt is running and has published its
+first snapshot. The field is nullable. Older Tasks and Workers can return `null`, and terminal
+responses return `null` with final results in `stats`. Poll the detail endpoint every 2.5 seconds
+while an execution is pending, dispatched, or running. Compare `attempt` first and use
+`progress.updated_at` to order running snapshots within an attempt. The execution detail marks
+updates stale after 15 seconds.
+
+| Field | Meaning |
+|---|---|
+| `attempt`, `updated_at`, `elapsed_ms` | Current attempt number, timestamp of the snapshot (RFC 3339 with the service's local offset), and elapsed wall time since this attempt started |
+| `samples.{completed,total}` | Distinct selected Traces. A completed sample has finished processing all its checks. Total is `null` until selection finishes. |
+| `checks.{completed,total}` | Planned Trace–diagnoser evaluations. Settled skips, lightweight results, and failures count as completed checks. Each selected Trace contributes one planned check per diagnoser binding. Total is `null` until selection finishes. |
+| `recent_throughput.{samples_per_sec,checks_per_sec,window_seconds}` | Completion rates in a rolling 30-second window with one-second buckets. At startup the denominator is the observed duration with a one-second minimum. |
+| `current_stage` | `trace_retrieval`, `pre_evaluation`, `hydration`, `evaluation`, or `finalizing`; batches can revisit stages |
+| `stages.trace_retrieval.{wall_ms,phase1_ms,hydrate_ms,batch_count}` | Wall time of completed source reads, split between Phase 1 and full Trace hydration, with the number of completed hydration queries |
+| `stages.evaluators[]` | `diagnoser_uuid`, `name`, `mode`, `completed_checks`, `total_checks`, `cumulative_work_ms`, `wall_ms`, `avg_ms`, `p95_ms` |
+| `stages.omitted_evaluators` | Number of evaluator rows beyond the 64 displayed rows, ordered by longest evaluator wall time first. Overall counters include all evaluators. |
+| `bottleneck` | `null` until an observed stage reaches 250 ms. The largest observed wall time wins between retrieval (`{kind: "trace_retrieval"}`) and each evaluator (`{kind: "evaluator", diagnoser_uuid, name, mode}`). |
+
+Evaluator work sums completed full evaluator calls, including applicability checks, and excludes
+thread-pool queueing and lightweight pre-evaluation. Evaluator wall time measures the union of its
+active call intervals, including in-flight calls as of the snapshot. Concurrent evaluator rows can
+overlap in wall time. The mean covers all completed calls and P95 uses the latest 128 completed calls.
+Both are `null` before the first full call completes.
+
+The [Worker execution flow](scheduling.md#live-evaluation-progress) defines attempt fencing and write
+frequency. Live counters are operational telemetry. Terminal `stats` and TaskStats are authoritative
+for quality scores and final counts.
 
 ### GET /api/v1/task/{uuid}
 

@@ -298,8 +298,9 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. Accumulate TaskStats in memory and publish separate live progress snapshots to OB.
+   Rescue starts a new attempt from the beginning. The previous process may finish naturally.
+   FAILED tasks do not retry automatically.
 
 8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
    跑完并继续写 DiagnosisRecord
@@ -310,6 +311,25 @@ Worker 收到 `POST /internal/execute` 后：
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
+
+### Live evaluation progress
+
+The start CAS clears `agentlens_task.progress_json`, increments the attempt, and captures the owned
+attempt before releasing the row lock. Each progress write replaces one JSON snapshot in a short
+transaction and matches the Task UUID, worker UUID, attempt number, and RUNNING status. A rejected
+write stops future progress writes from that Runner. Recovery and deferral hide the previous
+snapshot and a subsequent start clears it, including when a worker UUID is reused.
+
+Ordinary progress writes are spaced by `TASK_PROGRESS_INTERVAL_SEC`. Stage changes and entry to
+finalizing flush immediately. Candidate retrieval and hydration publish their active stage before
+the synchronous source read. During a long evaluator call, the Runner can publish at the same
+bounded cadence while waiting for the executor pool. Storage errors are logged independently and
+retried at the next eligible update. Progress writes preserve the Task's `gmt_modified` so
+polling does not reorder lists sorted by modification time.
+
+The [Task progress contract](api.md#live-task-progress) defines the bounded snapshot and time
+measurements. Terminal completion still uses the existing fenced CAS for TaskStats and associated
+score inputs.
 
 ### 手动触发流程
 
@@ -353,6 +373,7 @@ API: POST /api/v1/job/{uuid}/trigger
 | `RESCUE_LOOP_INTERVAL_SEC` | 60s | 救援扫描频率 |
 | `DISPATCH_TIMEOUT_SEC` | 300s | dispatched 状态最大等待时间 |
 | `MAX_TASK_ATTEMPTS` | 2 | 单个 Task 最多开始执行的次数 |
+| `TASK_PROGRESS_INTERVAL_SEC` | 1s | Minimum interval between ordinary live progress writes |
 | `TASK_CLEANUP_ENABLED` | true | 是否启动 Master Task 清理 |
 | `TASK_RETENTION_DAYS` | 30 | 终态 Task 保留天数 |
 | `TASK_CLEANUP_INTERVAL_SEC` | 600s | Task 清理周期 |

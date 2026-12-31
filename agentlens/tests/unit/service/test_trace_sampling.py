@@ -1,6 +1,7 @@
 """Execute sampling SQL against SQLite instead of mocking its row-limit behavior."""
 
 import sqlite3
+from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -211,9 +212,9 @@ def test_runner_combines_user_filter_with_all_scope_predicates(
         creator=None,
         modifier=None,
     )
-    task = SimpleNamespace(uuid="task", job_uuid="job", attempt=1)
+    task = SimpleNamespace(uuid="task", job_uuid="job", attempt=1, started_at=datetime.now())
     tasks = Mock()
-    tasks.get_by_uuid.return_value = task
+    tasks.start_running.return_value = task
     job = SimpleNamespace(uuid="job", space_uuid="space-1", dataset_uuid="ds", diagnoser_uuids=[])
     selected = []
 

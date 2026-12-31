@@ -166,6 +166,7 @@ def _make_runner(
             service_token=settings.token,
         ),
         self_uuid=settings.instance_uuid,
+        progress_interval=settings.task_progress_interval_sec,
         session_factory=_engine_factory(),
         trace_deletion=get_native_trace_deletion(),
     )
