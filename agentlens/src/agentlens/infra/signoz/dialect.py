@@ -97,6 +97,9 @@ def unix_nano_to_period(value: int | float) -> str:
 
 
 class ColumnDialect(Protocol):
+    def span_identity_columns(self) -> tuple[str, ...]:
+        """Return physical span identifiers when the table guarantees them."""
+
     def column(self, name: str) -> ColumnElement[Any]:
         """Build a SQLAlchemy expression for a logical column."""
 
@@ -133,6 +136,9 @@ class ColumnDialect(Protocol):
 
 class FlatColumnDialect:
     """Logical columns are physical columns (SigNoz-shaped flat tables)."""
+
+    def span_identity_columns(self) -> tuple[str, ...]:
+        return ()
 
     def column(self, name: str) -> ColumnElement[Any]:
         return column(quoted_name(name, True))
@@ -186,6 +192,9 @@ class SignozObDialect:
         self.org_id = org_id
 
     # ── 列渲染 ──────────────────────────────────────────────────────────────
+    def span_identity_columns(self) -> tuple[str, ...]:
+        return (self.col("trace_id"), self.col("span_id"))
+
     @staticmethod
     def _resolve_column(name: str) -> tuple[str, str | None]:
         if name.startswith(RESOURCE_ATTRIBUTES_PREFIX):
