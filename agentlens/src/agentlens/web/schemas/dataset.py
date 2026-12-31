@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from agentlens.domain.enums import DatasetType
 from agentlens.web.schemas.common import ResourceScopeCreate
@@ -21,6 +21,13 @@ class DatasetUpdate(BaseModel):
     spec: dict[str, Any] | None = None
     creator: str | None = None
     modifier: str | None = None
+
+    @field_validator("spec")
+    @classmethod
+    def validate_spec(cls, value: dict[str, Any] | None) -> dict[str, Any]:
+        if value is None:
+            raise ValueError("spec must be an object")
+        return value
 
 
 class DatasetOut(BaseModel):

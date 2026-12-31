@@ -54,6 +54,8 @@ import { resolveModelCallRole } from "./spanModelContext"
 import { ModelCallRoleBadge } from "./ModelCallRoleBadge"
 import { SpanAvailableTools } from "./SpanAvailableTools"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
+import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
+import { SpanPricingExplanation } from "@/features/model-pricing/SpanPricingExplanation"
 import { PowerContextRunCard } from "@/labs/memory/PowerContextRunCard"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
 import { PowerContextSpanIcon } from "@/labs/memory/powerContextSpanIcons"
@@ -141,6 +143,14 @@ export function SpanDetailPanel({
   onBackToTrace,
 }: SpanDetailPanelProps) {
   const { t, i18n } = useTranslation()
+  const pricingCurrency = usePricingCurrency()
+  const canReadModelPricing = Boolean(
+    labsApi &&
+    sourceSystem === "signoz" &&
+    !demoCost &&
+    spaceId &&
+    pricingCurrency.readableSpaceId === spaceId
+  )
   const [localEventSource, setLocalEventSource] = useState<{
     spanId: string
     eventIndex: number
@@ -685,6 +695,22 @@ export function SpanDetailPanel({
           simulated={demoCost}
           compact
         />
+      )}
+
+      {span.costCoverage?.additive &&
+        span.usage?.cost?.nativeCurrency &&
+        span.usage.cost.nativeCurrency !== "USD" &&
+        typeof span.usage.cost.nativeTotal === "string" && (
+          <p className="text-xs text-muted-foreground">
+            {t("modelPricing.tariff.nativeAmount", {
+              currency: span.usage.cost.nativeCurrency,
+              value: span.usage.cost.nativeTotal,
+            })}
+          </p>
+        )}
+
+      {canReadModelPricing && (
+        <SpanPricingExplanation spaceId={spaceId} span={span} />
       )}
 
       {span.status?.message && (

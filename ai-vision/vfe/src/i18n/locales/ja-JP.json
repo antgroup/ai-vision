@@ -4479,7 +4479,7 @@
     "language": "開発言語",
     "nodeOnly": "JavaScript / TypeScript の例は Node.js サーバーで実行します。送信認証情報はサーバー側で管理し、ブラウザーアプリには含めないでください。",
     "goScope": "Goでは現在Einoに対応しています。Eino公式のLangfuse v2コールバックを使用し、以下のプロジェクト、認証情報、トレース検証の手順で接続します。他のGoフレームワークの例はまだありません。",
-    "langfuseGoVersions": "Go 1.25以上。サンプルはEino v0.9.22、公式Langfuseコールバック v2.0.2、OpenAIコンポーネント v0.1.13を使用します。新しいサンプルディレクトリでインストールし、既存モジュールへの追加前に依存関係の互換性を確認してください。",
+    "langfuseGoVersions": "サンプルは Eino v0.9.22、公式 Langfuse コールバック v2.0.2、OpenAI コンポーネント v0.1.13 を使用します。新しいサンプルディレクトリでインストールしてください。既存のモジュールに追加する前に、依存関係の互換性を確認してください。",
     "existingGoVariables": "起動時にコールバックを一度作成し、既存の呼び出しオプションに追加します。業務コールバックとモデル設定を維持し、サービス終了時にShutdownを実行してください。初回は完全なサンプルを実行できます。",
     "langfuseJsVersions": "Node.js 22+。JS の例は @langfuse/* 6.0.0 を使用します。OpenTelemetry を設定済みの場合は、LangfuseSpanProcessor と例の protobuf exporter を既存 SDK に追加してください。",
     "existingJsVariables": "existing_* と session_id を既存の変数に置き換えます。初期化は起動時に一度だけ実行し、リクエスト部分は async ハンドラーに配置します。",
@@ -4851,6 +4851,63 @@
       "30": "過去 30 日間"
     },
     "allModes": "すべてのモード",
+    "allVerdicts": "すべてのモデル判定",
+    "verdict": {
+      "answered": "モデル判定：根拠あり",
+      "insufficient": "モデル判定：根拠不足",
+      "failed": "モデル判定：失敗"
+    },
+    "verdictValue": {
+      "answered": "根拠あり",
+      "insufficient": "根拠不足",
+      "failed": "失敗"
+    },
+    "verdictPending": "サーバー判定待ち",
+    "verdictNotRequested": "モデル未呼び出し",
+    "modelVerdict": "モデル判定",
+    "modelVerdictCue": "{{verdict}}",
+    "displayedResult": "表示結果",
+    "serverSummary": "サーバー要約",
+    "displayBadge": {
+      "verified_answer": "検証済みの回答",
+      "verified_withheld": "小計を保留",
+      "verified_unavailable": "使用量を取得不可",
+      "pending_corroboration": "サーバー確認待ち",
+      "unverified_conflict": "未確認"
+    },
+    "displayCue": {
+      "browser_unconfirmed": "表示未確認"
+    },
+    "displayDetail": {
+      "verified_answer": "検証済みの数値回答",
+      "verified_withheld": "検証済み・小計を保留",
+      "verified_unavailable": "検証済み・使用量を取得不可",
+      "pending_corroboration": "サーバー根拠の確認待ち",
+      "unverified_conflict": "未確認（サーバー根拠と不一致）",
+      "browser_unconfirmed": "未確認（ブラウザー報告なし）",
+      "legacy_unrecorded": "未記録（旧クライアントまたは旧トレース）",
+      "answered": "回答済み",
+      "insufficient": "根拠不足",
+      "failed": "失敗",
+      "stopped": "停止"
+    },
+    "summaryState": {
+      "available": "数値要約あり",
+      "withheld": "小計を保留",
+      "unavailable": "使用量を取得不可",
+      "none": "なし",
+      "unrecorded": "未記録"
+    },
+    "counts": {
+      "answered": "回答済み：{{count}}",
+      "insufficient": "根拠不足：{{count}}",
+      "failed": "失敗：{{count}}",
+      "stopped": "停止：{{count}}",
+      "modelInsufficient": "モデル根拠不足：{{count}}",
+      "verifiedWithNegativeVerdict": "負判定でも検証済み回答：{{count}}",
+      "withheld": "小計を保留：{{count}}",
+      "unavailable": "使用量を取得不可：{{count}}"
+    },
     "mode": {
       "local": "ローカル分析",
       "model": "モデル",
@@ -4882,6 +4939,7 @@
     "rows": "元のレコード数",
     "sample": "モデル用の抽出件数",
     "citations": "参照数",
+    "modelCitations": "モデル応答の参照数",
     "attached": "抜粋を添付",
     "yes": "あり",
     "no": "なし",
@@ -5685,6 +5743,12 @@
   "modelSpan": {
     "chat": "モデル対話",
     "embedding": "埋め込み生成",
+    "imageGeneration": "画像生成",
+    "videoGeneration": "動画生成",
+    "audioGeneration": "音声生成",
+    "speechSynthesis": "音声合成",
+    "speechRecognition": "音声認識",
+    "modelRequest": "モデル呼び出し",
     "originalName": "元の名前：{{name}}"
   },
   "traceUserInput": {
@@ -6318,6 +6382,51 @@
     "refresh": "費用分析を更新"
   },
   "modelPricing": {
+    "import": {
+      "title": "価格ルールをインポート",
+      "description": "JSON または YAML のルール（最大500件）を保存前に検証できます。このスペースに適用開始日時付きの新しいルールを作成します。",
+      "format": "ドキュメント形式",
+      "document": "ルールドキュメント",
+      "file": "JSON または YAML をアップロード",
+      "fileLimit": "ドキュメントが1 MiBを超えています。",
+      "example": "例を読み込む",
+      "validated": "{{count}} 件のルールを検証済み",
+      "preview": "検証とプレビュー",
+      "commit": "ルールをインポート",
+      "error": "価格ルールをインポートできませんでした。"
+    },
+    "tariff": {
+      "discount": "決済倍率 {{value}}",
+      "conversion": "通貨1単位あたりのUSD：{{value}}",
+      "overrides": "{{count}} 件の条件付き料金",
+      "whenLabel": "適用条件",
+      "conditionAboveInputTokens": "入力トークン > {{count}}",
+      "conditionDimensions": "ディメンション：{{value}}",
+      "conditionWindow": "時間帯：{{weekdays}} {{range}}（{{timezone}}）",
+      "weekdays": {
+        "0": "月",
+        "1": "火",
+        "2": "水",
+        "3": "木",
+        "4": "金",
+        "5": "土",
+        "6": "日"
+      },
+      "nativeAmount": "元の通貨の費用：{{currency}} {{value}}",
+      "meters": {
+        "input": "入力トークン",
+        "output": "出力トークン",
+        "cacheReadInput": "キャッシュ読み取りトークン",
+        "cacheWriteInput": "キャッシュ書き込みトークン",
+        "reasoning": "推論トークン",
+        "images": "画像枚数",
+        "videoSeconds": "動画の秒数",
+        "audioSeconds": "音声の秒数",
+        "characters": "文字数",
+        "requests": "リクエスト数",
+        "embeddingTokens": "埋め込みトークン"
+      }
+    },
     "observability": {
       "recordedCost": "連携元の費用",
       "sourceCostsHint": "連携元から提供された金額です。"
@@ -6430,7 +6539,9 @@
       "reasoning": "推論",
       "optional": "任意・個別料金なし",
       "hint": "入力にはキャッシュ、出力には推論を含みます。個別料金は該当部分を置き換え、二重加算しません。明示的な 0 に対応し、空欄は 0 とは扱いません。",
-      "displayTitle": "単価（{{currency}} / 100 万トークン）"
+      "displayTitle": "単価（{{currency}} / 100 万トークン）",
+      "displayTitlePer1K": "単価（{{currency}} / 1,000 トークン）",
+      "displayTitlePerTokens": "単価（{{currency}} / {{unitTokens}} トークン）"
     },
     "rules": {
       "title": "スペースの料金ルール",
@@ -6441,7 +6552,153 @@
       "deleteTitle": "料金ルールを削除しますか？",
       "deleteDescription": "次回の読み取り時にコストを再計算し、不明になる場合があります。元のテレメトリーは保持されます。",
       "deleteError": "ルールを削除できません。再試行してください。",
-      "delete": "ルールを削除"
+      "delete": "ルールを削除",
+      "versionCount_one": "{{count}} 件のバージョン",
+      "versionCount_other": "{{count}} 件のバージョン",
+      "effectiveInterval": "有効期間 [開始, 終了)",
+      "shadowedFromStart": "適用開始時点から優先度の高いルールにより上書き",
+      "currentEffectiveExternal": "現在適用中：{{source}}"
+    },
+    "explain": {
+      "title": "料金履歴と適用ルールの確認",
+      "description": "現在のスペースで利用可能な設定に基づき、保存済みバージョン、有効期間、および指定日時に適用されるルールと理由を確認します。",
+      "dialogDescription": "スペースの有効な料金ルールと現在の公開カタログに対する読み取り専用の照会です。",
+      "openButton": "適用ルールを確認",
+      "inspectHistory": "履歴と根拠",
+      "atLabel": "照会日時",
+      "atHint": "ブラウザーのローカルタイムゾーンを使用します（選択時刻は {{offset}}）。",
+      "now": "現在時刻",
+      "invalidTime": "有効なローカル日時を入力してください。",
+      "billingModeLabel": "課金方式",
+      "billingModes": {
+        "default": "スペースの既定",
+        "pay_as_you_go": "従量課金",
+        "subscription": "サブスクリプション"
+      },
+      "submit": "適用ルールを照会",
+      "error": "料金ルールを解析できませんでした。再試行してください。",
+      "currentConfigBadge": "現在のスペース設定",
+      "currentConfigNote": "現在のスペースの有効ルールと現在の公開カタログから算出しています。削除済みルール、過去のカタログスナップショット、プロバイダーの請求書は再現しません。",
+      "billingModeApplied": "指定された課金方式で評価：{{mode}}。",
+      "resolutionTitle": "指定日時の適用ルール",
+      "reasonLabel": "理由",
+      "valuationBasisLabel": "評価の根拠",
+      "version": "ルールバージョン",
+      "noEffectiveDateCatalog": "現在の公開カタログ（適用開始日時なし）",
+      "bypassedUnsupportedCatalogNote": "有効な参考推計ルールが、現在の公開カタログ内の非対応エントリを上書きしました。",
+      "subscriptionEquivalentTitle": "公式基準単価による比較プレビュー",
+      "subscriptionEquivalentNote": "請求額ではなく比較用の基準単価です。サブスクリプションの実際の請求額は不明のままです。",
+      "omittedConditionsNote": "比較には次の条件調整が含まれません：{{conditions}}。",
+      "competingRulesTitle_one": "{{count}} 件の競合ルール",
+      "competingRulesTitle_other": "{{count}} 件の競合ルール",
+      "intervalsTitle": "解決された有効期間 [開始, 終了)",
+      "intervalsHint": "各期間は開始日時を含み、終了日時を含まない半開区間として適用されます。",
+      "intervalsEmpty": "このプロバイダーとモデルの有効期間はありません。",
+      "openStart": "−∞",
+      "openEnd": "+∞",
+      "selectedTimeBadge": "選択日時",
+      "savedVersionsTitle": "保存済みバージョンとフォールバック候補",
+      "savedVersionsHint": "選択日時を基準に、有効なスペースルールおよび関連するカタログ・レガシー設定の状態を表示します。",
+      "savedVersionsEmpty": "このプロバイダーとモデルの保存済みルールまたはカタログ項目は見つかりませんでした。",
+      "overriddenByDated": "{{winner}}（適用開始 {{effectiveFrom}}）により上書き：{{reason}}",
+      "overriddenByUndated": "{{winner}} により上書き：{{reason}}",
+      "statuses": {
+        "matched": "適用ルール一致",
+        "subscription": "サブスクリプション課金",
+        "ambiguous": "ルールの競合",
+        "unknown": "適用できる料金なし"
+      },
+      "versionStatuses": {
+        "current": "適用中",
+        "past": "過去",
+        "scheduled": "予定",
+        "shadowed": "上書き済み",
+        "fallback": "フォールバック"
+      },
+      "sources": {
+        "subscription": "サブスクリプション / Coding Plan",
+        "manual": "手動料金",
+        "legacy": "レガシー設定",
+        "alias": "確認済みの別名",
+        "catalog": "公開カタログ",
+        "reference": "参考推計"
+      },
+      "origins": {
+        "space_rule": "スペースルール",
+        "legacy": "レガシー設定",
+        "catalog": "公開カタログ"
+      },
+      "valuationBases": {
+        "effective_price": "適用開始日時付きルール",
+        "current_catalog": "現在の公開カタログ",
+        "subscription": "サブスクリプション課金"
+      },
+      "codes": {
+        "highest_priority_tier": "指定日時に有効なルールのうち、最も優先度が高い区分に属するため適用されました。",
+        "latest_effective_from": "最も優先度の高い区分の中で、適用開始日時が最も新しいため適用されました。",
+        "only_effective_rule": "指定日時に有効な唯一の料金ルールとして適用されました。",
+        "catalog_fallback": "指定日時に有効なスペースルールがないため、現在の公開カタログをフォールバックとして適用しました。",
+        "reference_overrides_unsupported_catalog": "有効な参考推計ルールが、現在の公開カタログの非対応エントリを上書きしました。",
+        "subscription_marker_active": "指定日時に有効なサブスクリプションルールがあるため、トークン単価から請求額を算出できません。",
+        "explicit_subscription_mode": "サブスクリプション課金モードが明示されているため、トークン単価から請求額を算出できません。",
+        "ambiguous_priority_and_effective_time": "同じ優先度区分と同一の適用開始日時を持つルールが複数あり、料金を一意に決定できません。",
+        "no_rule_effective_yet": "このモデルの保存済みルールはありますが、指定日時以前に有効なルールはありません。",
+        "no_price_configured": "このプロバイダーとモデルに一致するスペースルールまたはカタログ料金がありません。",
+        "unsupported_rule": "一致したカタログまたは料金エントリに、自動推計に未対応の条件が含まれています。",
+        "invalid_price_configuration": "無効な料金設定が含まれているため、料金を解決できません。",
+        "missing_required_rates": "一致したルールに必要な単価が不足しています。",
+        "unknown_provider": "プロバイダー ID が未報告または unknown のため、料金を照合できません。",
+        "unknown_model": "モデル ID が未報告または unknown のため、料金を照合できません。"
+      },
+      "overrideReasons": {
+        "higher_priority_tier": "優先度の高い区分が優先されます",
+        "newer_effective_from": "より新しい適用開始日時が優先されます",
+        "subscription_marker_active": "有効なサブスクリプションルールが優先されます",
+        "reference_overrides_unsupported_catalog": "有効な参考推計ルールが非対応のカタログ項目を上書きします",
+        "bypassed_by_pay_as_you_go_mode": "従量課金モードが指定されたためスキップされました",
+        "bypassed_by_subscription_mode": "サブスクリプション課金モードが指定されたためスキップされました",
+        "ambiguous_tie": "別のルールと優先度および適用開始日時が同一のため競合しています"
+      },
+      "intervalTransitions": {
+        "no_rule_effective_yet": "最初の適用開始ルールより前",
+        "no_price_configured": "一致するルールまたはカタログ料金が未設定",
+        "only_effective_rule": "この期間で唯一有効なルール",
+        "catalog_fallback": "現在の公開カタログをフォールバック適用",
+        "explicit_subscription_mode": "明示的なサブスクリプション課金モードが適用",
+        "subscription_marker_active": "有効なサブスクリプションルールが適用"
+      }
+    },
+    "traceExplain": {
+      "title": "呼び出し料金の詳細",
+      "callTime": "呼び出し日時",
+      "recordedSectionTitle": "記録済み / サーバー算出の費用",
+      "nonAdditiveClipped": "トレース概要で課金帰属の根拠が一部省略されたため、合算可能な費用を算出できません。",
+      "reportedAmount": "確定報告費用：{{amount}}",
+      "reportedZeroNote": "テレメトリーで明示的に 0 と報告されています。確定報告費用はスペースの料金ルールや公開カタログの推計より優先されます。",
+      "reportedNote": "テレメトリーから直接報告された金額です。確定報告費用はスペースの料金ルールや公開カタログの推計より優先されます。",
+      "matchedRuleEffective": "{{source}} に一致（適用開始 {{effectiveFrom}}）",
+      "unattributedReportedCost": "帰属未確定の SDK 報告額（請求額ではありません）：{{amount}}",
+      "partialEquivalentValue": "サブスクリプションの一部推計：{{amount}}",
+      "partialSubtotalAmount": "算出済みの小計（不完全）：{{amount}}",
+      "estimatedAmount": "サーバー算出の推計費用：{{amount}}",
+      "currentCatalogBasisNote": "現在の公開カタログスナップショットによる推計であり、呼び出し時点の過去の適用単価を示すものではありません。",
+      "lookupHelper": "この呼び出し日時における現在のスペース設定を照会します（上記の記録済み費用とは独立しています）。",
+      "openLookup": "適用ルールを確認",
+      "dialogTitle": "現在のスペース設定での照会",
+      "dialogDescription": "この呼び出しのプロバイダー、モデル、日時が現在のスペースルールと公開カタログでどのように解決されるかを確認します。",
+      "separateLookupTitle": "記録済みの呼び出し費用とは別個の照会",
+      "separateLookupNotice": "この照会は現在のスペース設定と現在の公開カタログに基づいて評価されます。過去の請求書を証明したり、記録済み費用を変更したりするものではありません。",
+      "reportedPrecedenceNotice": "この呼び出しには確定報告費用（{{amount}}）があり、スペースの料金ルールやカタログ推計より優先されます。以下の照会は現在のスペース設定の参考確認用です。",
+      "badges": {
+        "nonAdditive": "合算不可",
+        "reportedZero": "確定報告 0",
+        "reported": "確定報告費用",
+        "subscription": "サブスクリプション",
+        "partial": "一部小計",
+        "estimatedRule": "スペースルール推計",
+        "estimatedCatalog": "現在カタログ推計",
+        "unknown": "費用不明"
+      }
     },
     "cost": {
       "amountTrigger": {
@@ -6528,10 +6785,13 @@
           "reference": "選択した参考単価"
         },
         "reasons": {
+          "tariff_condition_missing": "料金ルールに必要な使用量や仕様が呼び出しで報告されているか確認してください。",
+          "invalid_metered_usage": "報告された使用量の形式、計測項目名、数値を確認してください。使用量には 0 以上の数値が必要です。",
+          "invalid_reported_cost": "報告された費用を確認できません。金額、通貨、為替レートを確認してください。",
           "officialPrice": "このモデルの公式料金がないため、推計できません。",
           "publisherExchangeRate": "提供元の料金が別の通貨で表示されています。費用の推計には為替レートが必要です。",
-          "price": "適用できるトークン単価が不足しているため、全額を推計できません。",
-          "usage": "使用量の情報が不完全なため、推計できません。",
+          "price": "適用できる単価が不足しているため、全額を推計できません。",
+          "usage": "使用量の一部が報告されていないため、総費用を推計できません。",
           "identity": "プロバイダーまたはモデルの情報がなく、単価を照合できません。",
           "time": "呼び出し日時がなく、適用する単価を特定できません。",
           "rules": "単価ルールが無効か競合しています。料金ルールを確認してください。",
@@ -6563,11 +6823,14 @@
       "publisher_exchange_rate_unavailable": "提供元の料金を換算する為替レートがありません",
       "price_not_configured": "一致する料金が未設定",
       "pricing_time_missing": "呼び出し日時が不明",
+      "tariff_condition_missing": "条件付き料金に必要な使用量または仕様が不足",
+      "invalid_metered_usage": "使用量データが無効または未対応",
+      "invalid_reported_cost": "報告された費用または通貨換算が無効",
       "price_not_effective": "該当日時に有効なルールなし",
       "usage_missing": "使用量の報告が不完全",
       "unsupported_pricing": "非対応の料金条件",
       "overlapping_usage_buckets": "トークン区分が重複",
-      "price_bucket_missing": "トークン区分の料金が不足",
+      "price_bucket_missing": "課金単位に対応する単価が不足",
       "unsupported_currency": "非対応の通貨",
       "cost_missing": "コスト情報が不足",
       "ambiguous_nested_generations": "ネストした呼び出しの帰属が不明",

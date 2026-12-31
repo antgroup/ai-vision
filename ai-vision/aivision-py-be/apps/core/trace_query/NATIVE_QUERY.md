@@ -104,9 +104,10 @@ does not promise that every physical column is publicly queryable.
   last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
   Trace and Session full I/O responses also leave a source null when its
   corresponding value is null. Stored summaries use projection semantics
-  `native-trace-summary-v33-user-id-text`. This invalidates prepared searches
-  that could have excluded a matching user ID. The public Langfuse v1 facade
-  and observation IO remain unchanged.
+  `native-trace-summary-v36-multimodal-tariffs`. This invalidates older
+  summaries with unreconciled SDK charges and prepared searches that
+  could have excluded a matching user ID. The public Langfuse v1 facade and
+  observation IO remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
   observation/resource fields project the first non-null value, preferring the canonical root then
   stable observation order. Positive filters match any observation per
@@ -128,7 +129,14 @@ does not promise that every physical column is publicly queryable.
   and ancestry evidence. Older outlines and clipped values leave the subtotal
   unknown. Selecting a span can restore its reported usage and cost. A matching
   storage revision and verified ancestry determine whether it contributes to
-  the subtotal.
+  the subtotal. The pinned SigNoz outline can omit JSON billing attributes
+  and reasoning token aliases even when legacy evidence is marked complete.
+  The drawer can verify up to 24 spans in one scoped batch using matching row
+  revisions and structural identities. Explicit `pay_as_you_go` calls take
+  priority. The remaining capacity covers legacy model calls that could
+  otherwise receive a charge despite missing billing evidence. Unverified
+  legacy calls keep their token usage but cannot supply a complete charge.
+  The outline response does not include the fetched bodies.
   A native `model_routing` or `tool_approval` decision is classified as a
   `GENERATION` call only when its span type is generic `SPAN`/`DECISION`, a
   nonempty model is available, and normalized input, output or total usage is
@@ -335,7 +343,7 @@ a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
 redaction. Managed maintenance rebuilds older summaries before reuse under
-projection context `native-trace-summary-v33-user-id-text`.
+projection context `native-trace-summary-v36-multimodal-tariffs`.
 
 Prepared list pages and facets share an identity bound to media visibility.
 Background workers reuse valid, scoped summaries and inspect complete

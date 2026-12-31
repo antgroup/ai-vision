@@ -38,6 +38,10 @@ TRACE_ID_2 = "fedcba9876543210fedcba9876543210"
 LIST_METADATA_PATH = "/api/v1/ai-vision/traces/read-model/list-metadata"
 
 
+def _billing_batch(spans, payload):
+    return {"spans": [deepcopy(span) for span in spans if span["span_id"] in payload["span_ids"]]}
+
+
 def _model_span(
     span_id: str,
     *,
@@ -202,6 +206,7 @@ class DirectSpanOutlineCacheTests(SimpleTestCase):
             raise AssertionError(f"Unexpected GET {path} params={params}")
 
         client.get.side_effect = fake_get
+        client.post = Mock(wraps=lambda path, *, payload: _billing_batch(outline_spans, payload))
         return client
 
     def _outline_call_count(self, client: Mock) -> int:
@@ -303,6 +308,8 @@ class DirectSpanOutlineCacheTests(SimpleTestCase):
             )
         self.assertEqual(self._outline_call_count(detail_client), 1)
         self.assertEqual(self._metadata_call_count(detail_client), 1)
+        detail_client.post.assert_called_once()
+        self.assertEqual(detail_client.post.call_args.kwargs["payload"]["span_ids"], ["gen-1", "emb-1"])
         # Mutating the returned detail dict must never corrupt the cached snapshot.
         detail["spans"][1]["source_row_revision"] = "corrupted-by-caller"
         detail["spans"][1]["parent_span_id"] = "mutated"
@@ -328,6 +335,7 @@ class DirectSpanOutlineCacheTests(SimpleTestCase):
             self.assertEqual(self._outline_call_count(click_client), 0)
             self.assertEqual(self._count_call_count(click_client), 0)
             self.assertEqual(self._metadata_call_count(click_client), 1)
+            click_client.post.assert_called_once()
             self.assertIn("usage", result)
             self.assertIn("costCoverage", result)
             self.assertTrue(result["costCoverage"]["additive"])
@@ -1152,7 +1160,9 @@ class DirectSpanOutlineCacheTests(SimpleTestCase):
                 if isinstance(result, Exception):
                     raise result
                 return result
-            return self._http_response(200, {"spans": deepcopy(direct_spans or [])})
+            if direct_spans is None:
+                return self._http_response(200, _billing_batch(outline_spans, kwargs["json"]))
+            return self._http_response(200, {"spans": deepcopy(direct_spans)})
 
         return fake_requests_get, fake_requests_post, calls
 

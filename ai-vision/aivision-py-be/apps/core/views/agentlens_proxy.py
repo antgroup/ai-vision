@@ -1983,7 +1983,9 @@ class DiagnoseDatasetDetailView(QuickGuardedAPIView):
         if scope_error is not None:
             return scope_error
         body = _apply_update_audit_fields(dict(request.data or {}), request)
-        if isinstance(body.get("spec"), dict):
+        if "spec" in body:
+            if not isinstance(body["spec"], dict):
+                return error_response("dataset spec must be an object", 4220)
             current_dataset = current_response.data.get("data")
             if not isinstance(current_dataset, dict):
                 return error_response("AgentLens returned an invalid Dataset", 5001)

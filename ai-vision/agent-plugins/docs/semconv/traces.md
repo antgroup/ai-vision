@@ -75,7 +75,7 @@
 | 必填 | `gen_ai.operation.name`、`ant.username` |
 | 条件必填 | `error.type`、`gen_ai.conversation.id`、`gen_ai.output.type`、`gen_ai.request.choice.count`、`gen_ai.request.model`、`gen_ai.request.seed`、`ant.uid`、`server.port` |
 | 推荐 | `gen_ai.request.frequency_penalty`、`gen_ai.request.max_tokens`、`gen_ai.request.presence_penalty`、`gen_ai.request.stop_sequences`、`gen_ai.request.temperature`、`gen_ai.request.top_k`、`gen_ai.request.top_p`、`gen_ai.response.finish_reasons`、`gen_ai.response.model`、`gen_ai.usage.cache_creation.input_tokens`、`gen_ai.usage.cache_read.input_tokens`、`gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens`、`server.address` |
-| Opt-in | `gen_ai.response.id`、`gen_ai.input.messages`、`gen_ai.output.messages`、`gen_ai.provider.name`、`gen_ai.system_instructions`、`gen_ai.tool.definitions` |
+| Opt-in | `gen_ai.response.id`、`gen_ai.input.messages`、`gen_ai.output.messages`、`gen_ai.provider.name`、`gen_ai.system_instructions`、`gen_ai.tool.definitions`、`aivision.billing.mode`、`aivision.billing.usage`、`aivision.billing.dimensions`、`aivision.billing.cost` |
 
 #### `span.gen_ai.embeddings`
 
@@ -84,7 +84,9 @@
 | 必填 | `gen_ai.operation.name=embeddings`、`ant.username` |
 | 条件必填 | `ant.uid`、`error.type`、`gen_ai.request.model`、`server.port` |
 | 推荐 | `gen_ai.embeddings.dimension.count`、`gen_ai.request.encoding_formats`、`gen_ai.usage.input_tokens`、`server.address` |
-| Opt-in | `gen_ai.provider.name` |
+| Opt-in | `gen_ai.provider.name`、`aivision.billing.mode`、`aivision.billing.usage`、`aivision.billing.dimensions`、`aivision.billing.cost` |
+
+推理和嵌入调用均可在实际计费的 Span 上提供[计费信息](../standard/aivision/model-spans.md#计费信息)。每次调用只报一次，省略未知字段。
 
 #### `span.gen_ai.retrieval`
 
@@ -108,7 +110,7 @@
 
 | 字段 | 类型 | 定义 |
 | --- | --- | --- |
-| `gen_ai.operation.name` | enum | `chat`、`create_agent`、`embeddings`、`execute_tool`、`generate_content`、`invoke_agent`、`retrieval`、`text_completion`；允许扩展值 |
+| `gen_ai.operation.name` | enum | `chat`、`create_agent`、`embeddings`、`execute_tool`、`generate_content`、`image_generation`、`video_generation`、`audio_generation`、`speech_synthesis`、`speech_recognition`、`model_request`、`invoke_agent`、`retrieval`、`text_completion`；允许扩展值 |
 | `gen_ai.span.kind` | enum | `CHAT`、`AGENT`、`LLM`、`TOOL`、`COMPACTION`、`MCP`、`RETRIEVER`、`RERANKER`、`EMBEDDING`、`GUARDRAIL` |
 | `gen_ai.conversation.id` | string | 会话唯一标识 |
 | `gen_ai.chat.id` | string | 会话内单个 Turn/Chat 的唯一标识 |

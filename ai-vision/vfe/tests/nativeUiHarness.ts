@@ -197,6 +197,21 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/bizcharts/QueryStateNotice.tsx",
     "@/features/model-pricing/CostSummary":
       "features/model-pricing/CostSummary.tsx",
+    "@/features/model-pricing/SpanPricingExplanation":
+      "features/model-pricing/SpanPricingExplanation.tsx",
+    "@/features/model-pricing/PricingExplainView":
+      "features/model-pricing/PricingExplainView.tsx",
+    "./PricingExplainView": "features/model-pricing/PricingExplainView.tsx",
+    "./PricingLabel": "features/model-pricing/PricingLabel.tsx",
+    "./PricingRuleForm": "features/model-pricing/PricingRuleForm.tsx",
+    "./PricingRuleImport": "features/model-pricing/PricingRuleImport.tsx",
+    "./spanBilling": "features/model-pricing/spanBilling.ts",
+    "./spanBilling.ts": "features/model-pricing/spanBilling.ts",
+    "./timeFormat": "features/model-pricing/timeFormat.ts",
+    "./timeFormat.ts": "features/model-pricing/timeFormat.ts",
+    "./ruleGrouping": "features/model-pricing/ruleGrouping.ts",
+    "./ruleGrouping.ts": "features/model-pricing/ruleGrouping.ts",
+    "./presentation.ts": "features/model-pricing/presentation.ts",
     "@/features/model-pricing/ReportedCost":
       "features/model-pricing/ReportedCost.tsx",
     "./presentation": "features/model-pricing/presentation.ts",

@@ -24,6 +24,9 @@ func cmdGenerate(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if len(fs.Args()) != 0 {
+		return errUnexpectedDeployArgs
+	}
 	if strings.TrimSpace(*target) == "" {
 		return fmt.Errorf("usage: aiv generate --target compose|kubernetes|systemd [-o DIR]")
 	}

@@ -308,11 +308,14 @@ export function PricingRuleForm({
 export function RateSummary({
   rates,
   preserveUsd = false,
+  unitTokens = 1_000_000,
 }: {
   rates: Partial<PricingRates>
   preserveUsd?: boolean
+  unitTokens?: number | null
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = i18n.resolvedLanguage || i18n.language
   const pricingCurrency = usePricingCurrency()
   const firstRate = rateFields
     .map((field) => rates[field])
@@ -321,11 +324,24 @@ export function RateSummary({
     preserveUsd || !firstRate
       ? "USD"
       : pricingCurrency.format(firstRate).currency
+  const effectiveUnitTokens =
+    typeof unitTokens === "number" &&
+    Number.isFinite(unitTokens) &&
+    unitTokens > 0
+      ? unitTokens
+      : 1_000_000
+  const title =
+    effectiveUnitTokens === 1_000_000
+      ? t("modelPricing.rates.displayTitle", { currency })
+      : effectiveUnitTokens === 1_000
+        ? t("modelPricing.rates.displayTitlePer1K", { currency })
+        : t("modelPricing.rates.displayTitlePerTokens", {
+            currency,
+            unitTokens: effectiveUnitTokens.toLocaleString(locale),
+          })
   return (
     <div className="space-y-1 text-xs">
-      <p className="text-muted-foreground">
-        {t("modelPricing.rates.displayTitle", { currency })}
-      </p>
+      <p className="text-muted-foreground">{title}</p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {rateFields.map((field) => {
           const rate = rates[field]

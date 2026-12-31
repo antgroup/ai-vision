@@ -24,9 +24,16 @@ def _context(request, space_id, permission=MODEL_PRICING_READ):
 class ModelPricingView(APIView):
     def get(self, request, space_id):
         ctx = _context(request, space_id)
-        rules = ModelPricingRule.objects.filter(space=ctx.space, gmt_deleted__isnull=True).order_by('-gmt_create')
+        rules = list(ModelPricingRule.objects.filter(space=ctx.space, gmt_deleted__isnull=True).order_by('-gmt_create'))
+        try:
+            history_at, rule_history = pricing.space_rule_history(
+                space=ctx.space, rules=rules, params=request.query_params
+            )
+        except pricing.PricingValidationError as exc:
+            return error_response(exc.public_message)
         return success_response({'catalog': pricing.catalog_status(), 'rules': [pricing.serialize_rule(rule) for rule in rules],
-                                 'canManage': MODEL_PRICING_MANAGE in ctx.permissions})
+                                 'canManage': MODEL_PRICING_MANAGE in ctx.permissions,
+                                 'historyAt': history_at, 'ruleHistory': rule_history})
 
 
 class ModelPricingCatalogView(APIView):
@@ -73,6 +80,16 @@ class ModelPricingRuleCreateView(APIView):
             logger.warning("Could not save pricing rule (%s)", type(exc).__name__)
             return error_response("Could not save the pricing rule. Try again later.")
         return success_response(pricing.serialize_rule(rule))
+
+
+class ModelPricingRuleImportView(APIView):
+    def post(self, request, space_id):
+        ctx = _context(request, space_id, MODEL_PRICING_MANAGE)
+        try:
+            result = pricing.import_rules(space=ctx.space, user=request.user, data=request.data)
+        except pricing.PricingValidationError as exc:
+            return error_response(exc.public_message)
+        return success_response(result)
 
 
 class ModelPricingRuleDetailView(APIView):
@@ -156,4 +173,14 @@ class ModelPricingInventoryView(APIView):
                 return error_response('Native pricing inventory query timed out; retry shortly', code=3035, status=504)
             # Do not expose upstream URLs, credentials or database error bodies.
             return error_response('Native pricing inventory query failed; retry shortly', code=3035, status=502)
+        return success_response(data)
+
+
+class ModelPricingExplainView(APIView):
+    def get(self, request, space_id):
+        ctx = _context(request, space_id)
+        try:
+            data = pricing.explain_model_pricing(space=ctx.space, params=request.query_params)
+        except pricing.PricingValidationError as exc:
+            return error_response(exc.public_message)
         return success_response(data)

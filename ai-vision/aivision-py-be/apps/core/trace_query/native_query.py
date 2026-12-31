@@ -14,6 +14,7 @@ from .native_projection import canonical_trace, io_preview, user_id_text
 from .semantics.observations import io_attribute, timestamp_ns
 from .semantics.usage import (
     aggregate_usage,
+    ambiguous_call_ids,
     indexed_model_prices,
     reported_usage,
     usage_coverage,
@@ -594,6 +595,12 @@ class NativeTraceWindow:
         if group_by not in {"model", "provider"}: error("groupBy must be model or provider")
         traces = [self.traces[i] for i in self._filtered(params)]
         observations = [o for trace in traces for o in trace["observations"]]
+        # A parent and child can fall in different time, model or call type groups.
+        ambiguous = ambiguous_call_ids(observations)
+
+        def aggregate(items):
+            return aggregate_usage(items, prices=self.prices, _ambiguous_calls=ambiguous)
+
         calls = [o for o in observations if o["type"] in {"GENERATION", "EMBEDDING"}]
         unique_calls = {(o["traceId"], o["id"]): o for o in calls}.values()
         usage_by_type = []
@@ -602,7 +609,7 @@ class NativeTraceWindow:
             if own:
                 usage_by_type.append({
                     "type": kind, "callCount": len(own),
-                    "usage": aggregate_usage(own, prices=self.prices, context=observations),
+                    "usage": aggregate(own),
                     "reportedUsage": reported_usage(own),
                 })
         errors = sum(
@@ -616,15 +623,15 @@ class NativeTraceWindow:
             start = timestamp_ns(call["startTime"])
             buckets[start // (seconds * 1000000000) * seconds * 1000000000].append(call)
         from .semantics.observations import iso_timestamp
-        usage = aggregate_usage(observations, prices=self.prices)
+        usage = aggregate(observations)
         result = {"traceCount": len(traces), "spanCount": len(observations),
                 "generationCount": sum(o["type"] == "GENERATION" for o in observations),
                 "toolCount": sum(o["type"] == "TOOL" for o in observations), "errorCount": errors,
                 "errorRate": errors / len(traces) if traces else None,
                 "usage": usage, "costCoverage": usage["costCoverage"],
                 "reportedUsage": reported_usage(observations), "usageByType": usage_by_type,
-                "timeseries": [{"timestamp": iso_timestamp(start), "usage": aggregate_usage(items, prices=self.prices, context=observations), "callCount": len(items)} for start, items in sorted(buckets.items())],
-                "groups": [{"dimension": group_by, "value": key, "usage": aggregate_usage(items, prices=self.prices, context=observations), "callCount": len(items)} for key, items in sorted(grouped.items(), key=lambda pair: str(pair[0] or ""))],
+                "timeseries": [{"timestamp": iso_timestamp(start), "usage": aggregate(items), "callCount": len(items)} for start, items in sorted(buckets.items())],
+                "groups": [{"dimension": group_by, "value": key, "usage": aggregate(items), "callCount": len(items)} for key, items in sorted(grouped.items(), key=lambda pair: str(pair[0] or ""))],
                 "coverage": usage_coverage(observations),
                 "latencyMs": {"count": len(latencies),
                               "mean": sum(latencies) / len(latencies) if latencies else None,

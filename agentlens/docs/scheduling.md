@@ -474,9 +474,13 @@ routing and attempt-owned leases with verified teardown. See [sandbox execution]
 for resource ownership, compatibility, cleanup/recovery and deployment boundaries.
 
 
-Expected definition or sandbox-policy validation failure during snapshot freeze rolls back that
-Job's transaction and skips its remaining due points for the current scan. Other Jobs and Spaces
-continue. Database/operational failures still propagate to the existing scan-level recovery path.
+Expected definition, malformed persisted Job row, invalid/missing/non-five-field cron,
+persisted dataset, or sandbox-policy validation failure during schedule scanning or
+snapshot freeze rolls back that Job's transaction when active, logs
+`schedule.job_unavailable` with safe resource identifiers (`job_uuid`, `space_uuid`,
+`dataset_uuid`, `error_type`), and skips its remaining due points for the current scan.
+Other Jobs and Spaces continue. Database/operational failures still propagate to the
+existing scan-level recovery path.
 
 
 ABI 1.6 freezes enhanced Custom Rule runtime ID, qualified manifest SHA256 and normalized material

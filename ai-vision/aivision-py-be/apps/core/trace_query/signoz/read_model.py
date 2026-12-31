@@ -21,15 +21,15 @@ from ..types import TraceListQuery, TraceQueryServiceError
 PATH = "/api/v1/ai-vision/traces/read-model"
 CONTRACT = "native-trace-read-model-v1"
 SEMANTICS_VERSION = 1
-SUMMARY_SEMANTICS = "native-trace-summary-v33-user-id-text"
+SUMMARY_SEMANTICS = "native-trace-summary-v36-multimodal-tariffs"
 MODEL_FIELD = "attributes.gen_ai.request.model"
 
 
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    # Prepared queries can cache a nonmatch without a row. Invalidate those
-    # decisions too when changing how a user ID matches a filter.
+    # Invalidate both prepared user-ID matches and stored summaries that
+    # predate supplier tariffs and reported billing evidence.
     data = {
         "semantics": SUMMARY_SEMANTICS,
         "prices": prices,

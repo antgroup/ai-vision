@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from agentlens.service.datasource.projection.models import (
@@ -24,6 +25,155 @@ OUTPUT_KEYS = (
     "attributes.output.value",
 )
 _ROLES = {"human": "user", "ai": "assistant", "function": "tool"}
+_SDK_ENVELOPE_TYPES = frozenset(
+    {"human", "ai", "system", "tool", "function", "user", "assistant", "constructor"}
+)
+
+
+def _normalized_kind(value: Any) -> str:
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
+def is_langfuse_generation_observation(data: Mapping[str, Any], *, prefix: str = "") -> bool:
+    """Match generation/LLM eligibility for on-demand Langfuse message synthesis."""
+    obs_type = _normalized_kind(data.get(f"{prefix}langfuse.observation.type"))
+    oi_type = _normalized_kind(data.get(f"{prefix}openinference.span.kind"))
+    normalized_type = obs_type or oi_type
+    if normalized_type == "embedding":
+        return False
+    if normalized_type == "generation" or oi_type == "llm":
+        return True
+    if not normalized_type:
+        return _normalized_kind(data.get(f"{prefix}gen_ai.span.kind")) == "llm"
+    return False
+
+
+def _is_sdk_message_envelope(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    item_type = item.get("type")
+    if isinstance(item_type, str) and item_type in _SDK_ENVELOPE_TYPES:
+        return True
+    data = item.get("data")
+    return isinstance(data, dict) and any(
+        key in data for key in ("content", "parts", "role", "type")
+    )
+
+
+def _normalize_role_items(
+    items: list[dict[str, Any]], *, default_role: str
+) -> list[dict[str, Any]]:
+    normalized = [dict(item) for item in items]
+    if default_role == "assistant":
+        for item in normalized:
+            if item.get("role") == "user":
+                item["role"] = "assistant"
+    return normalized
+
+
+def normalize_langfuse_messages(
+    value: Any, *, default_role: str = "user", preserve_sdk_envelopes: bool = False
+) -> list[dict[str, Any]] | None:
+    """Normalize a Langfuse observation I/O value into a gen_ai message list on demand.
+
+    Matches the message shapes previously materialized at ingest time:
+      - JSON or Python list of message dicts containing ``role``
+      - Dict containing a non-empty ``messages`` list of role dicts
+      - Plain or JSON-encoded string (including JSON-encoded empty ``""``) wrapped as
+        a single ``default_role`` message, while raw ``None`` / ``""`` returns None
+      - Non-empty list of non-message items wrapped as a single ``default_role`` message
+    Arbitrary dicts (e.g. tool argument objects or state blobs) and JSON scalars return None.
+    """
+    if value in (None, ""):
+        return None
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            parsed = value
+
+    if isinstance(parsed, list):
+        if not parsed:
+            return None
+        if all(isinstance(item, dict) and item.get("role") for item in parsed):
+            return _normalize_role_items(parsed, default_role=default_role)
+        if preserve_sdk_envelopes and any(_is_sdk_message_envelope(item) for item in parsed):
+            return None
+        return [{"role": default_role, "content": parsed}]
+
+    if isinstance(parsed, dict):
+        nested = parsed.get("messages")
+        if (
+            isinstance(nested, list)
+            and nested
+            and all(isinstance(item, dict) and item.get("role") for item in nested)
+        ):
+            return _normalize_role_items(nested, default_role=default_role)
+        return None
+
+    if isinstance(parsed, str):
+        return [{"role": default_role, "content": parsed}]
+    return None
+
+
+def with_langfuse_message_aliases(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return a non-mutating copy of spans with gen_ai message aliases for Langfuse generations."""
+    changed = False
+    compat_spans: list[dict[str, Any]] = []
+    for span in spans:
+        if not isinstance(span, dict):
+            compat_spans.append(span)
+            continue
+        new_span: dict[str, Any] | None = None
+
+        nested_attrs = span.get("attributes")
+        if isinstance(nested_attrs, dict) and is_langfuse_generation_observation(
+            nested_attrs, prefix=""
+        ):
+            new_attrs: dict[str, Any] | None = None
+            for direction, default_role in (("input", "user"), ("output", "assistant")):
+                target = f"gen_ai.{direction}.messages"
+                source_key = f"langfuse.observation.{direction}"
+                if (
+                    (target not in nested_attrs or nested_attrs[target] is None)
+                    and source_key in nested_attrs
+                    and nested_attrs[source_key] not in (None, "")
+                ):
+                    normalized = normalize_langfuse_messages(
+                        nested_attrs[source_key], default_role=default_role
+                    )
+                    if normalized is not None:
+                        if new_attrs is None:
+                            new_attrs = dict(nested_attrs)
+                        new_attrs[target] = json.dumps(normalized, ensure_ascii=False)
+            if new_attrs is not None:
+                new_span = {**span, "attributes": new_attrs}
+
+        if is_langfuse_generation_observation(span, prefix="attributes."):
+            for direction, default_role in (("input", "user"), ("output", "assistant")):
+                target = f"attributes.gen_ai.{direction}.messages"
+                source_key = f"attributes.langfuse.observation.{direction}"
+                if (
+                    (target not in span or span[target] is None)
+                    and source_key in span
+                    and span[source_key] not in (None, "")
+                ):
+                    normalized = normalize_langfuse_messages(
+                        span[source_key], default_role=default_role
+                    )
+                    if normalized is not None:
+                        if new_span is None:
+                            new_span = dict(span)
+                        new_span[target] = json.dumps(normalized, ensure_ascii=False)
+
+        if new_span is not None:
+            changed = True
+            compat_spans.append(new_span)
+        else:
+            compat_spans.append(span)
+
+    return compat_spans if changed else spans
 
 
 def decode(value: Any) -> Any:
@@ -150,13 +300,17 @@ def messages(value: Any, row: dict, trace_id: str, path: str) -> list[MessageEvi
         return result
     if not isinstance(value, dict):
         return []
-    role = _ROLES.get(value.get("role", value.get("type")), value.get("role", value.get("type")))
+    raw_role = value.get("role", value.get("type"))
+    role = _ROLES.get(raw_role, raw_role) if isinstance(raw_role, str) else None
     roles = {"user", "assistant", "system", "tool"}
 
     def nested_messages(key, inherited_role):
         nested = value[key]
-        nested_role = _ROLES.get(
-            nested.get("role", nested.get("type")), nested.get("role", nested.get("type"))
+        raw_nested_role = nested.get("role", nested.get("type"))
+        nested_role = (
+            _ROLES.get(raw_nested_role, raw_nested_role)
+            if isinstance(raw_nested_role, str)
+            else None
         )
         if inherited_role in roles and nested_role not in roles:
             # The role belongs to the SDK envelope, not to its body kwargs/data.

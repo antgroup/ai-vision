@@ -60,6 +60,8 @@ class TraceAssistantTrace(models.Model):
     browser_steps = models.JSONField(null=True)
     server_steps = models.JSONField(null=True)
     server_state = models.CharField(max_length=16, null=True)
+    server_summary = models.CharField(max_length=24, null=True)
+    display_result = models.CharField(max_length=24, null=True)
     helpful = models.BooleanField(null=True)
     gmt_create = models.DateTimeField(auto_now_add=True, db_index=True)
     gmt_modified = models.DateTimeField(auto_now=True)
