@@ -1,6 +1,7 @@
 import json
 import re
 import time
+from collections import defaultdict
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -20,9 +21,9 @@ from agentlens.domain.trace_source import (
     NativeTraceSource,
     encode_source_refs,
 )
-from agentlens.infra.antcollector import AntcollectorClient
+from agentlens.infra.antcollector import AntcollectorClient, HttpAntcollectorClient
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
-from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
+from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect, SignozObDialect
 from agentlens.service.trace_deletion import NativeTraceDeletion
 
 
@@ -988,6 +989,98 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
+    @property
+    def can_confirm_writes(self) -> bool:
+        return not isinstance(self.writer, HttpAntcollectorClient) or bool(
+            self.writer.otlp_endpoint
+        )
+
+    def _flush_records(self) -> None:
+        try:
+            flushed = self.writer.force_flush(
+                timeout_millis=_RECORD_VISIBILITY_FLUSH_TIMEOUT_MILLIS
+            )
+        except Exception as exc:
+            raise ExternalUnavailable("failed to flush diagnosis record") from exc
+        if not flushed:
+            raise ExternalUnavailable("failed to flush diagnosis record")
+
+    def _checkpoint_scope(self, parameters: dict) -> list[str]:
+        space = "space_id" if isinstance(self.dialect, SignozObDialect) else "attributes.space_id"
+        return [
+            *self._base_where(parameters=parameters),
+            f"{self._c(space)} = :space",
+            f"{self._c('attributes.job_uuid')} = :job",
+            f"{self._c('attributes.task_uuid')} = :task",
+            f"{self._c('attributes.target_type')} = 'trace'",
+        ]
+
+    def retained_record_versions(
+        self, *, task_uuid: str, job_uuid: str, space_uuid: str
+    ) -> dict[str, dict[str, int]]:
+        """One exact-Task read of compact identities, independent of feedback versions."""
+        parameters = dict(task=task_uuid, job=job_uuid, space=space_uuid)
+        where = self._checkpoint_scope(parameters)
+        columns = ", ".join(
+            self.dialect.select_col(key)
+            for key in ("attributes.uuid", "attributes.attempt", "attributes.target_id")
+        )
+        sql = f"SELECT DISTINCT {columns} FROM {self.table} WHERE " + " AND ".join(where)
+        try:
+            rows = self.reader.query(sql, parameters=parameters, log_sql=False)
+            versions: dict[str, dict[str, int]] = defaultdict(dict)
+            for row in rows:
+                target = versions[row["attributes.target_id"]]
+                uuid = row["attributes.uuid"]
+                target[uuid] = max(int(row["attributes.attempt"]), target.get(uuid, 0))
+            return versions
+        except (SignozQueryError, KeyError, TypeError, ValueError):
+            raise ExternalUnavailable("diagnosis record confirmation failed") from None
+
+    def write_checkpoint_batch(
+        self,
+        records: list[DiagnosisRecord],
+        *,
+        attempt: int,
+        visibility_timeout_seconds: float = _RECORD_VISIBILITY_TIMEOUT_SECONDS,
+    ) -> None:
+        """A drained SDK queue alone cannot prove that this batch reached telemetry."""
+        if not records:
+            return
+        first = records[0]
+        # Bound the physical scan by the export time, even for historical input Traces.
+        start = datetime.now() - timedelta(minutes=1)
+        for record in records:
+            self.write_record(record, attempt=attempt)
+        self._flush_records()
+        end = datetime.now() + timedelta(minutes=1)
+        expected = {record.uuid for record in records}
+        parameters = {f"record_{i}": uuid for i, uuid in enumerate(sorted(expected))}
+        ids = ", ".join(f":{k}" for k in parameters)
+        parameters.update(
+            task=first.task_uuid, job=first.job_uuid, space=first.space_uuid or "", attempt=attempt
+        )
+        where = [
+            *self._checkpoint_scope(parameters),
+            *self._time_where(start.isoformat(), end.isoformat()),
+            f"{self.dialect.int_col('attributes.attempt')} = :attempt",
+            f"{self._c('attributes.uuid')} IN ({ids})",
+        ]
+        column = self.dialect.select_col("attributes.uuid")
+        sql = f"SELECT DISTINCT {column} FROM {self.table} WHERE " + " AND ".join(where)
+        deadline = time.monotonic() + visibility_timeout_seconds
+        while True:
+            try:
+                rows = self.reader.query(sql, parameters=parameters, log_sql=False)
+            except SignozQueryError:
+                raise ExternalUnavailable("diagnosis record confirmation failed") from None
+            if {row.get("attributes.uuid") for row in rows} == expected:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ExternalUnavailable("diagnosis record batch is incomplete")
+            time.sleep(min(_RECORD_VISIBILITY_POLL_INTERVAL_SECONDS, remaining))
+
     def write_record_and_wait_visible(
         self,
         record: DiagnosisRecord,
@@ -1022,14 +1115,7 @@ class DiagnosisRecordStore:
         poll_interval_seconds: float,
     ) -> DiagnosisRecord | None:
         self.write_record(record, attempt=attempt)
-        try:
-            flushed = self.writer.force_flush(
-                timeout_millis=_RECORD_VISIBILITY_FLUSH_TIMEOUT_MILLIS
-            )
-        except Exception as exc:
-            raise ExternalUnavailable("failed to flush diagnosis record") from exc
-        if not flushed:
-            raise ExternalUnavailable("failed to flush diagnosis record")
+        self._flush_records()
 
         deadline = time.monotonic() + max(0.0, visibility_timeout_seconds)
         while True:

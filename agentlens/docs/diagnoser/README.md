@@ -393,11 +393,12 @@ Trace/Projection 的精确对象时间，无法提取时回退到所属 Task 的
 非空 good reason，没有可用 reason 才为“全部诊断项通过”。Executor 和 Runner 都不单独输入
 verdict/summary。
 
-pre_evaluate 直接完成的 GOOD/BAD/FAILED 都只计入 TaskStats，不保存 DiagnosisRecord。完整
-`evaluate()` 结果先通过 cancellation/attempt fence 并累计 TaskStats，再由 Job
-`spec.save_badcase_only` 决定是否保存：缺省 `true` 时只保存 BAD，显式为 `false` 时保存
-GOOD/BAD/FAILED。共享样本不适用时由 Dataset Selector 排除；诊断器局部输入无效可由 SigNoz
-pre_evaluate skip。已经完成判断并确认无问题时返回 good，进入 evaluate 后无法判断时返回 failed。
+Pre-evaluation finals contribute only to TaskStats. The Runner counts full `evaluate()`
+results before applying Job `spec.save_badcase_only`. The default retains BAD details.
+Setting it to `false` also retains GOOD and FAILED. A Dataset Selector can exclude shared
+targets. A pre-evaluation skip affects only one Diagnoser. Use GOOD for a confirmed pass
+and FAILED for an evaluation that could not decide. Eligible [Rule checkpoints](../scheduling.md#deterministic-rule-checkpoints)
+count completed targets across all of these outcomes after selection.
 
 TaskStats 直接按每个 `Metric.verdict` 累计 `total/good/bad/failed`；局部 skip 对该 Diagnoser 的全部
 声明指标累计可选 `skipped`，但不增加 total。legacy 质量分保持 `good / (good + bad)`。

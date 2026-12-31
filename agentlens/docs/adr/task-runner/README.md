@@ -59,6 +59,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Task Stats → Task Runner | [task-stats/persistence@20260823-0234](../task-stats/persistence.md#task-stats-persistence20260823-0234) | 只持久化赢得终态 fence 的完整统计快照 |
 | Task → Task Runner | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Task Runner | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → Task Runner | [task/evaluation-checkpoint@20261231-1826](../task/evaluation-checkpoint.md#task-evaluation-checkpoint20261231-1826) | Retain one attempt-fenced prefix of a fixed Rule evaluation |
 | Task → Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
 | Task → Task Runner | [task/execution-snapshot@20261009-1945](../task/execution-snapshot.md#task-execution-snapshot20261009-1945) | 创建 Task 时冻结有效执行定义与语义版本：通用 Core 与可信有界执行 |
 | Task → Task Runner | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
@@ -79,5 +80,6 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor ↔ Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260823-1933](../task-stats/metric-counters.md#task-stats-metric-counters20260823-1933) | 直接按 Metric verdict 累计现有指标计数 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260902-1729](../task-stats/metric-counters.md#task-stats-metric-counters20260902-1729) | 以 skipped 分离诊断器局部不适用目标 |
+| Task ↔ Task Runner | [task/evaluation-checkpoint@20261231-1826](../task/evaluation-checkpoint.md#task-evaluation-checkpoint20261231-1826) | Retain one attempt-fenced prefix of a fixed Rule evaluation |
 | Task ↔ Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
 <!-- adr-related:end -->

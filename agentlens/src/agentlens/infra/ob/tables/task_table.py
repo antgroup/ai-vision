@@ -1,11 +1,11 @@
 from datetime import datetime
 
 from sqlalchemy import case, delete, func, select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session, undefer
 
 from agentlens.domain.enums import TaskStatus
-from agentlens.domain.task import Task
+from agentlens.domain.task import EVALUATION_BATCH_SIZE, Task
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
@@ -248,7 +248,10 @@ class TaskTable:
         return r.rowcount > 0
 
     def cas_start_running(self, uuid: str, worker: str) -> bool:
-        """status=DISPATCHED → RUNNING; attempt+=1; 不动 msg (msg 由 worker 异步追加)."""
+        return self.claim_running(uuid, worker) is not None
+
+    def claim_running(self, uuid: str, worker: str) -> Task | None:
+        """Capture the exact attempt under the start CAS, even on a same-worker restart."""
         now = datetime.now()
         r = self.s.execute(
             update(TaskModel)
@@ -265,8 +268,79 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
+        if not r.rowcount:
+            self.s.commit()
+            return None
+        row = self.s.scalars(
+            select(TaskModel)
+            .where(TaskModel.uuid == uuid)
+            .options(undefer(TaskModel.evaluation_checkpoint))
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        ).one()
+        task = _to_domain(row)
+        task.evaluation_checkpoint = row.evaluation_checkpoint
         self.s.commit()
-        return r.rowcount > 0
+        return task
+
+    def fence_evaluation_batch(
+        self, task: Task, worker: str, *, checkpoint: dict | None = None
+    ) -> bool:
+        """Check before export, then lock and compare again to advance after export."""
+        try:
+            require_current_trace_writers(self.s)
+            row = self.s.scalar(
+                select(TaskModel)
+                .where(
+                    TaskModel.uuid == task.uuid,
+                    TaskModel.status == TaskStatus.RUNNING.value,
+                    TaskModel.worker == worker,
+                    TaskModel.attempt == task.attempt,
+                )
+                .options(undefer(TaskModel.evaluation_checkpoint))
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+            if (
+                row is None
+                or row.worker != worker
+                or row.evaluation_checkpoint != task.evaluation_checkpoint
+            ):
+                self.s.rollback()
+                return False
+            if (
+                row.uuid != task.uuid
+                or row.job_uuid != task.job_uuid
+                or row.scheduled_at != task.scheduled_at
+                or row.execution_snapshot != task.execution_snapshot
+            ):
+                raise ValueError("evaluation checkpoint Task changed")
+            if checkpoint is not None:
+                previous = row.evaluation_checkpoint or {}
+                completed = previous.get("completed", 0) + EVALUATION_BATCH_SIZE
+                if (
+                    checkpoint["task_uuid"] != task.uuid
+                    or checkpoint["attempt"] != task.attempt
+                    or checkpoint["completed"] != completed
+                    or checkpoint["saved_records"] < previous.get("saved_records", 0)
+                    or (previous and previous["task_digest"] != checkpoint["task_digest"])
+                    or (previous and previous["inputs_digest"] != checkpoint["inputs_digest"])
+                    or (previous and previous["spans_digest"] != checkpoint["spans_digest"])
+                ):
+                    raise ValueError("invalid evaluation checkpoint advance")
+                row.evaluation_checkpoint = checkpoint
+                row.gmt_modified = datetime.now()
+            self.s.commit()
+        except SQLAlchemyError:
+            self.s.rollback()
+            # Bound SQL parameters can contain private checkpoint material.
+            raise RuntimeError("evaluation checkpoint persistence failed") from None
+        except Exception:
+            self.s.rollback()
+            raise
+        if checkpoint is not None:
+            task.evaluation_checkpoint = checkpoint
+        return True
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(
@@ -311,6 +385,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.SUCCEEDED.value,
+            "evaluation_checkpoint": None,
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
@@ -343,6 +418,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.FAILED.value,
+            "evaluation_checkpoint": None,
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
@@ -417,6 +493,7 @@ class TaskTable:
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
                 stats=None,
+                evaluation_checkpoint=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
             )
@@ -449,6 +526,7 @@ class TaskTable:
             .values(
                 status=TaskStatus.CANCELED.value,
                 finished_at=now,
+                evaluation_checkpoint=None,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,
             )

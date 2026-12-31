@@ -62,10 +62,11 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.executor_failed` | `task_uuid`, `diagnoser_name`, `error` | Executor 抛异常，Runner 为该诊断器生成 FAILED 记录 |
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
-| `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
-| `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
+| `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG` for individual asynchronous writes |
+| `runner.checkpoint_resumed` | `task_uuid`, `attempt`, `completed`, `saved_records` | Verified input prefix and retained detail count at the start of a replacement attempt |
+| `runner.stale_attempt_discard` | `task_uuid`, `attempt` | Batch ownership check or terminal CAS rejected the attempt. The Worker discards local state. |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
-| `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |
+| `runner.success` | `task_uuid`, `saved_records`, `total_batches` | Selected details across the Task, including any reused prefix, and the logical batch count |
 | `rescue.check_dispatch_timeout` | `dispatch_timeout_sec`, `max_task_attempts`, `rescued_tasks`, `failed_tasks` | dispatch 超时扫描中回退 pending 与因 attempt 达到上限转 FAILED 的数量 |
 | `rescue.dead_worker` | `task_uuid`, `dead_worker_uuid`, `attempt`, `max_task_attempts` | dead worker 的 RUNNING Task 尚未达到执行上限，已回退 pending |
 | `rescue.limit_exceeded` | `task_uuid`, `reason`, `attempt`, `max_task_attempts` | dead worker Task 已达到执行上限并转 FAILED |

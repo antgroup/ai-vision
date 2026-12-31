@@ -276,6 +276,8 @@ Worker 收到 `POST /internal/execute` 后：
      `source.total=selector.selected_targets`，门禁排除项不生成 DiagnosisRecord 或 MetricResult
    - 当前不注册依赖外部实验/模型表的Selector；历史选择事实与metadata保持，缺认可映射不执行
    - phase1 合并查询异常时直接抛出，由 Runner 将 Task 标记为 FAILED，不执行 key-only 降级
+   - Verify any retained Rule checkpoint against the ordered selection and the prior
+     inputs before pre-evaluating the next target.
 
 5. Executor 在 Task 开始后按 diagnoser 创建一次，并在 Task 结束时统一 close
 
@@ -294,15 +296,14 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
-   - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
-     `saved_records=<N>` 表示已入队数量
+   - Selected diagnosis_record spans carry their attempt. saved_records counts selected
+     records across the logical execution, including records from a reused prefix.
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. Eligible Rule Tasks commit after every ten completed targets. Other Tasks start
+   each attempt at the first target. A terminal FAILED Task has no automatic retry.
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Tasks reject cancellation. Rescue can leave a previous attempt in flight.
+   Checkpointed batches recheck ownership before export and when committing progress.
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -310,6 +311,76 @@ Worker 收到 `POST /internal/execute` 后：
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
+
+### Deterministic Rule checkpoints
+
+The Worker handles recovery for both `POST /internal/execute` and in-process Master execution.
+The [checkpoint proposal](adr/task/evaluation-checkpoint.md#task-evaluation-checkpoint20261231-1826)
+describes the ownership contract.
+
+**Eligibility and identity.** Checkpoints apply to window Tasks with a frozen execution
+snapshot, at least ten selected targets, a live record store and distinct bindings to
+code-owned Rules. These include managed Rule copies and Rule-mode Specialists. Legacy
+Tasks, dry runs, Python Rules, unknown extensions and Tasks containing an LLM restart at
+the first target. Explicit selections of 1–10 Traces also replay in full. Their
+[Trace history](api.md#resolve-a-page-of-explicit-trace-history) requires evidence from
+the successful attempt for every check.
+
+The original `scheduled_at` anchors the query window. The Worker binds the source
+organization, ordered target IDs, lightweight rows, selector facts and native source
+identities to the Task, Job, schedule and complete frozen configuration. Pre-evaluation
+determines which targets need full spans. One extra bounded pass fingerprints that material
+for the whole selection, including the unevaluated suffix. Execution verifies each group
+again before projection. The Worker keeps fingerprints in memory and persists their combined
+digest with the positions of lightweight-only targets.
+
+**Commit.** Each group of ten targets finishes all its checks before the Worker advances.
+A pre-evaluation final, a skip, a failed result and a filtered GOOD each count toward the same
+target boundary. The Job's `save_badcase_only` controls the selected details. The Worker
+buffers one group, checks ownership, flushes the existing OTLP writer and waits up to five
+seconds for all expected record UUIDs in the current organization, Space, Job, Task and
+attempt. A group with zero records advances immediately. A short final group also requires
+confirmation before terminal success. A failed flush, read error or visibility timeout
+fails the Task. Loss of the Worker before confirmation leaves the prior prefix replayable.
+
+The Worker reads its attempt under the `DISPATCHED → RUNNING` lock. Each checkpoint write
+locks the Task in a short transaction, verifies current source-writer authority,
+`RUNNING`, worker, attempt, frozen Task and previous checkpoint, then advances exactly ten.
+Source reads, Rule execution and OTLP export run outside that lock. An export already in flight
+can finish after rescue. A crash after export and before commit can replay that group's physical
+records. Stable record UUIDs, highest attempt and latest period resolve those versions.
+
+**Recovery.** The nullable `agentlens_task.evaluation_checkpoint` holds one checksummed
+prefix with counters, saved-record count, bounded check examples by position and input
+digests. Task GET/List expose terminal statistics only. The replacement re-reads the
+selection and verifies the complete input digest without running the prefix through
+pre-evaluation, projection or Rules. For a prefix with saved records, one scoped query
+reads retained target IDs, record UUIDs and attempts. The Worker compares their combined
+digest for committed groups, ignoring the uncommitted tail. Feedback on the same record
+version preserves its identity. Expired details or a mismatched prefix fail the Task
+before evaluating the suffix. Trigger a new Task for a different selection or configuration.
+
+For example, after sample 67 of 100 the committed count is 60. A replacement runs 61–100.
+The first 60 results contribute once even if the Job retained only four BAD records.
+Only the attempt winning the terminal CAS publishes TaskStats.
+
+**Expiry and upgrades.** The checkpoint belongs to the live Task. It survives dead-worker
+rescue, dispatch timeout and startup recovery within `MAX_TASK_ATTEMPTS`. Successful or failed
+completion, attempt exhaustion, cancellation and source withdrawal clear it. Deleting the Task
+removes it with the row. Active checkpoints have no separate wall-clock timeout. Task cleanup
+and telemetry retention remain independent. Run the [schema migration](deployment.md#schema-管理)
+before starting updated workers. Drain the worker pool before changing versions or rolling back.
+Older workers replay from the first target. Downgrading the schema drops the private prefix.
+
+**Reproduction.** From `agentlens/`, use a disposable loopback database as described in
+the [test setup](../README.md#5-运行单元测试). The test uses the Job trigger, Worker HTTP
+route, real Task transactions and RescueLoop with synthetic Trace and collector adapters.
+
+```sh
+AGENTLENS_TEST_DB_BACKEND=seekdb \
+AGENTLENS_TEST_DB_CONFIG_FILE=/private/tmp/agentlens-test-connection.json \
+  .venv/bin/pytest tests/unit/kernel/worker/test_evaluation_checkpoints.py -q
+```
 
 ### 手动触发流程
 

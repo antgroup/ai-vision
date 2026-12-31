@@ -170,6 +170,7 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
                 finished_at=occurred,
                 attempt=1,
                 stats={"private": source.trace_id},
+                evaluation_checkpoint={"completed": 10},
                 execution_snapshot={
                     "dataset": {"spec": {"trace_selection": selection}},
                     "execution_policy": {"fixed_trace_ids": [source.trace_id]},
@@ -187,6 +188,7 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
         dataset = session.get(DatasetModel, 1)
         assert task.status == "succeeded" and task.finished_at == occurred
         assert task.stats is None
+        assert task.evaluation_checkpoint is None
         assert task.execution_snapshot["source_data_deleted"]
         assert source.trace_id not in str(task.execution_snapshot)
         assert dataset.spec["trace_selection"]["trace_ids"] == []
