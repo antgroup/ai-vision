@@ -57,6 +57,16 @@ if [ "$1" = run ] && { [ "$FAULT" = import_failure ] || [ "$FAULT" = nonempty ];
 fi
 if [ "$FAULT" = migration_failure ] && [ "$1" = create ] && [ "$2" = --name ] && [ "$3" = "$STAGE" ]; then
     id=$("$ENGINE" "$@")
+    image=$("$ENGINE" inspect --format '{{.Image}}' "$id")
+    # Resolve the graph from the same immutable image as the unpublished
+    # stage, with no service, data mounts or database connection.
+    if ! "$ENGINE" run --rm -i --pull never --network none --no-healthcheck \
+        --workdir /opt/aivision/backend --env DJANGO_SETTINGS_MODULE=aivision_backend.settings \
+        --entrypoint /opt/aivision/backend/.venv/bin/python "$image" - \
+        < "$HOME/make-probe.py" > "$HOME/probe.py"; then
+        touch "$HOME/leaf-error"
+        exit 1
+    fi
     "$ENGINE" cp "$HOME/probe.py" "$id:/opt/aivision/backend/apps/core/migrations/9999_upgrade_probe.py"
     echo "$id" > "$HOME/stage-id"
     echo "$id"
@@ -71,15 +81,28 @@ fi
 exec "$ENGINE" "$@"
 """
 
-MIGRATION = """from django.db import migrations
+MAKE_PROBE = '''from contextlib import redirect_stdout
+import sys
+
+import django
+from django.db.migrations.loader import MigrationLoader
+
+with redirect_stdout(sys.stderr):
+    django.setup()
+    leaves = MigrationLoader(None).graph.leaf_nodes("core")
+if len(leaves) != 1:
+    raise SystemExit("Expected exactly one core migration leaf in the candidate.")
+
+print(f"""from django.db import migrations
 
 def abort_probe(apps, schema_editor):
     raise RuntimeError("AIV501_TEST_MIGRATION_ABORT")
 
 class Migration(migrations.Migration):
-    dependencies = [("core", "0062_pilot_http_decision")]
+    dependencies = [{leaves[0]!r}]
     operations = [migrations.RunPython(abort_probe)]
-"""
+""")
+'''
 
 
 def verify_diagnostics(home, name, stderr, fault):
@@ -124,8 +147,8 @@ def interrupt(args, env, home, name, original, fault):
                 os.killpg(process.pid, signal.SIGKILL)
         require(process.wait() == -signal.SIGKILL, "Installer was not interrupted.")
     if at_cutover:
-        marker = "-before-upgrade" if fault == "after_cutover" else "-upgrading"
-        require(inspect("container", name + marker, ".Id") == original
+        marker = env["BACKUP"] if fault == "after_cutover" else name + "-upgrading"
+        require(inspect("container", marker, ".Id") == original
                 and inspect("container", original, ".State.Running") is False
                 and inspect("container", name, ".State.Status") == "created"
                 and inspect("container", name, ".Config.Labels").get(OWNER) == name,
@@ -137,7 +160,7 @@ def interrupt(args, env, home, name, original, fault):
             "The interruption was outside the isolated migration phase.")
 
 
-def fail_upgrade(installer, directory, name, original, fault, env):
+def fail_upgrade(installer, directory, name, original, fault, env, *, backup=None):
     with TemporaryDirectory() as temp:
         home = Path(temp).resolve()
         env = {**env, "HOME": str(home), "DOCKER_CONFIG": env.get("DOCKER_CONFIG", str(Path.home() / ".docker"))}
@@ -147,9 +170,10 @@ def fail_upgrade(installer, directory, name, original, fault, env):
             wrapper = home / "docker"
             wrapper.write_text(DOCKER)
             wrapper.chmod(0o700)
-            (home / "probe.py").write_text(MIGRATION)
+            if fault == "migration_failure":
+                (home / "make-probe.py").write_text(MAKE_PROBE)
             probe_env.update(PATH=str(home) + os.pathsep + env["PATH"], ENGINE=shutil.which("docker"),
-                             ORIGINAL=original, BACKUP=name + "-before-upgrade", SOURCE_VOLUME=name + "-data",
+                             ORIGINAL=original, BACKUP=backup or name + "-before-upgrade", SOURCE_VOLUME=name + "-data",
                              STAGE=name + "-upgrade-check", INSTANCE=name, FAULT=fault)
         base = [*installer, "--name", name, "--timeout", "1" if fault == "health_failure" else "600"]
         args = [*base, "--from-dir", str(directory), "--upgrade"]
@@ -157,6 +181,8 @@ def fail_upgrade(installer, directory, name, original, fault, env):
             live = interrupt(args, probe_env, home, name, original, fault)
             args = [*base, "--recover-upgrade"]
         result = subprocess.run(args, env=env if interrupted else probe_env, timeout=2400, capture_output=True, text=True)
+        require(not (home / "leaf-error").exists(), "Could not resolve exactly one core migration leaf "
+                "in the candidate image. No migration probe was injected.")
         if interrupted:
             require(result.returncode == 0, "Recovery after interruption failed.")
             if fault == "after_cutover":

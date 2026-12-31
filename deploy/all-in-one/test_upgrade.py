@@ -16,6 +16,9 @@ from test_personal_smoke import installer as aio
 NAME, SOURCE = "personal", "a" * 64
 TARGET, PLATFORM = "v0.8.1", "linux/arm64"
 COPY = "personal-data-seekdb-1-4-1"
+LEGACY = "personal-data-v0-8-1"
+PRIOR = "personal-before-upgrade"
+CHAIN_BACKUP = "personal-before-seekdb-upgrade"
 
 
 def container(name, volume, state="running"):
@@ -93,6 +96,122 @@ class UpgradeTests(unittest.TestCase):
 
     def run_upgrade(self):
         aio.upgrade(self.args, self.manifest, "image")
+
+    def previous_upgrade(self):
+        """Model the two containers and immutable volume labels left by the v0.8.1 installer."""
+        prior = container(PRIOR, NAME + "-data", "exited")
+        active = container(NAME, LEGACY)
+        active["Config"]["Labels"][aio.UPGRADE_FROM] = prior["Id"]
+        self.volume_labels[aio.RELEASE] = "v0.8.0"
+        self.copy_owner = active["Id"]
+        self.legacy_labels = aio.upgrade_labels(NAME, prior["Id"], TARGET)
+        self.containers = {PRIOR: prior, NAME: active}
+        self.info.side_effect = self.containers.get
+
+        def docker(*args):
+            result = self.docker(*args)
+            if args[1:3] == ("volume", "ls"):
+                return "\n".join((NAME + "-data", LEGACY, result))
+            if args[1:3] == ("volume", "inspect") and args[-1] == LEGACY:
+                return json.dumps([{"Driver": "local", "Labels": self.legacy_labels}])
+            if args[1:3] == ("container", "ls") and "volume=" + LEGACY in args:
+                return active["Id"]
+            return result
+
+        self.output.side_effect = docker
+        return active
+
+    def test_completed_upgrade_uses_only_the_current_source_and_keeps_both_backups(self):
+        active = self.previous_upgrade()
+
+        def stopped(original):
+            self.assertEqual(original, active["Id"])
+            active["State"].update(Running=False, Status="exited")
+            self.containers[NAME + "-upgrading"] = self.containers.pop(NAME)
+
+        self.stop.side_effect = stopped
+        self.run_upgrade()
+        self.assertEqual(self.migrate.call_args.args[:4], (NAME, active["Id"], LEGACY, active["Image"]))
+        commit = ("rename", active["Id"], CHAIN_BACKUP)
+        self.assertLess(self.commands.index(commit), self.commands.index(("start", "live")))
+        self.assertFalse(any(SOURCE in c or ("rm" in c and LEGACY in c) for c in self.commands))
+
+    def test_interrupted_second_upgrade_restores_v081_without_discarding_either_old_volume(self):
+        active = self.previous_upgrade()
+        active["State"].update(Running=False, Status="exited")
+        self.containers[NAME + "-upgrading"] = active
+        live = container(NAME, COPY, "created")
+        live["Id"] = "c" * 64
+        live["Config"]["Labels"][aio.UPGRADE_FROM] = active["Id"]
+        self.containers[NAME] = live
+        self.copy_exists = True
+        aio.recover_upgrade(NAME, PLATFORM, 60)
+        self.assertIn(("container", "rm", live["Id"]), self.commands)
+        self.assertIn(("volume", "rm", COPY), self.commands)
+        self.assertIn(("start", active["Id"]), self.commands)
+        self.assertEqual(self.commands[-1], ("rename", active["Id"], NAME))
+        self.assertFalse(any(SOURCE in c or ("rm" in c and LEGACY in c) for c in self.commands))
+
+    def test_unfinished_physical_upgrade_is_never_cleaned_up_by_logical_recovery(self):
+        self.previous_upgrade()
+        self.containers[NAME + "-upgrading"] = self.containers.pop(PRIOR)
+        self.containers[NAME]["State"].update(Running=False, Status="created")
+        with self.assertRaises(ValueError):
+            aio.recover_upgrade(NAME, PLATFORM, 60)
+        self.assertFalse(any("rm" in c or c[0] in ("start", "stop", "rename") for c in self.commands))
+
+    def test_retired_previous_backup_still_requires_the_active_origin_labels(self):
+        active = self.previous_upgrade()
+        del self.containers[PRIOR]
+        aio.check_legacy_source(NAME, active, [LEGACY])
+        self.legacy_labels[aio.UPGRADE_FROM] = "e" * 64
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            aio.check_legacy_source(NAME, active, [LEGACY])
+
+    def test_committed_chain_only_resumes_or_recreates_the_latest_volume(self):
+        active = self.previous_upgrade()
+        active["State"].update(Running=False, Status="exited")
+        self.containers[CHAIN_BACKUP] = active
+        live = container(NAME, COPY, "exited")
+        live["Id"] = "c" * 64
+        live["Config"]["Labels"][aio.UPGRADE_FROM] = active["Id"]
+        self.containers[NAME] = live
+        self.copy_exists = True
+        aio.recover_upgrade(NAME, PLATFORM, 60)
+        self.assertEqual([c for c in self.commands if c[0] == "start"], [("start", live["Id"])])
+        del self.containers[NAME]
+        self.assertEqual(aio.instance_volume(NAME), COPY)
+        self.copy_owner = SOURCE
+        with self.assertRaisesRegex(ValueError, "stale backup"):
+            aio.instance_volume(NAME)
+        self.copy_exists = False
+        with self.assertRaisesRegex(ValueError, "stale backup"):
+            aio.instance_volume(NAME)
+
+    def test_mixed_or_unfinished_prior_upgrade_is_refused_without_mutation(self):
+        for fault in ("mount", "origin", "release", "engine", "missing", "running", "pending", "committed"):
+            with self.subTest(fault=fault):
+                active = self.previous_upgrade()
+                if fault == "mount":
+                    active["Mounts"][0]["Name"] = NAME + "-data"
+                elif fault == "origin":
+                    active["Config"]["Labels"][aio.UPGRADE_FROM] = "f" * 64
+                elif fault == "release":
+                    self.legacy_labels[aio.RELEASE] = "v0.8.0"
+                elif fault == "engine":
+                    self.legacy_labels[aio.SEEKDB] = aio.NEW_ENGINE
+                elif fault == "missing":
+                    del self.containers[PRIOR]
+                elif fault == "running":
+                    self.containers[PRIOR]["State"].update(Status="running", Running=True)
+                elif fault == "pending":
+                    self.containers[NAME + "-upgrading"] = self.containers[PRIOR]
+                else:
+                    self.containers[CHAIN_BACKUP] = active
+                with self.assertRaises(ValueError):
+                    self.run_upgrade()
+                self.stop.assert_not_called()
+                self.assertFalse(any(c[0] in ("rename", "start", "create") or "rm" in c for c in self.commands))
 
     def test_preflight_fails_before_any_disruption(self):
         for change in ("disk", "owner", "unknown release", "restart", "auto remove", "shared", "identity", "ports"):

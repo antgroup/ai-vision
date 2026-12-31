@@ -1,18 +1,21 @@
 """Regression checks for upgrade evidence without installing Docker images."""
 
-from contextlib import redirect_stderr
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
+import sys
 import unittest
-from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from sample_trace import DemoError
 import upgrade_faults
 import upgrade_smoke as smoke
+from sample_trace import DemoError
 
 
 class UpgradeSmokeTests(unittest.TestCase):
@@ -135,6 +138,40 @@ class UpgradeSmokeTests(unittest.TestCase):
 
 
 class RecoveryEvidenceTests(unittest.TestCase):
+    def generate_probe(self, leaves):
+        loader = Mock()
+        loader.return_value.graph.leaf_nodes.return_value = leaves
+        modules = {
+            "django": SimpleNamespace(setup=Mock()),
+            "django.db.migrations.loader": SimpleNamespace(MigrationLoader=loader),
+        }
+        script = Path(self.enterContext(TemporaryDirectory())) / "make-probe.py"
+        script.write_text(upgrade_faults.MAKE_PROBE)
+        with patch.dict(sys.modules, modules), redirect_stdout(StringIO()) as out:
+            run_path(str(script))
+        loader.assert_called_once_with(None)
+        loader.return_value.graph.leaf_nodes.assert_called_once_with("core")
+        probe = script.with_name("9999_upgrade_probe.py")
+        probe.write_text(out.getvalue())
+        return probe
+
+    def test_abort_migration_depends_on_the_sole_candidate_leaf(self):
+        for leaf in ("0062_pilot_http_decision", "0064_trace_assistant_verdict_display"):
+            with self.subTest(leaf=leaf):
+                probe = self.generate_probe([("core", leaf)])
+                migrations = SimpleNamespace(Migration=object, RunPython=lambda fn: fn)
+                with patch.dict(sys.modules, {"django.db": SimpleNamespace(migrations=migrations)}):
+                    namespace = run_path(str(probe))
+                migration = namespace["Migration"]
+                self.assertEqual(migration.dependencies, [("core", leaf)])
+                with self.assertRaisesRegex(RuntimeError, "AIV501_TEST_MIGRATION_ABORT"):
+                    migration.operations[0](None, None)
+
+    def test_missing_or_ambiguous_migration_graph_does_not_get_a_probe(self):
+        for leaves in ([], [("core", "0062_left"), ("core", "0064_right")]):
+            with self.subTest(leaves=leaves), self.assertRaisesRegex(SystemExit, "exactly one core"):
+                self.generate_probe(leaves)
+
     @unittest.skipUnless(os.name == "posix", "The Linux upgrade probe uses a private process group")
     def test_cutover_interruptions_straddle_only_the_commit_rename(self):
         with TemporaryDirectory() as tmp:

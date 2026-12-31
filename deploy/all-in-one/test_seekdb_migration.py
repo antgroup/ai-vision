@@ -69,10 +69,10 @@ class LogicalMigrationTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             installer.verify_migration(self.old, self.new, self.report)
 
-    def migrate(self, run):
+    def migrate(self, run, source_volume="test-data"):
         with patch.object(installer, "output"), patch.object(installer, "upgrade_origin", return_value="source"), \
                 patch.object(subprocess, "run", side_effect=run):
-            installer.migrate_databases("test", "source", "old-image", "new-image", "linux/amd64",
+            installer.migrate_databases("test", "source", source_volume, "old-image", "new-image", "linux/amd64",
                                         "v0.8.1", self.report)
 
     def test_original_and_physical_copy_cannot_be_opened_by_the_new_engine(self):
@@ -93,12 +93,16 @@ class LogicalMigrationTests(unittest.TestCase):
             record = {"copy": {}, "export": self.old, "import": self.new}[phase]
             return subprocess.CompletedProcess(args, 0, json.dumps(record))
 
-        self.migrate(run)
-        self.assertEqual(mounts, {
-            "copy": ("old-image", {"test-data": True, "test-upgrade-work": False, "test-upgrade-dump": False}),
-            "export": ("old-image", {"test-upgrade-work": False, "test-upgrade-dump": False}),
-            "import": ("new-image", {"test-upgrade-dump": True, "test-data-seekdb-1-4-1": False}),
-        })
+        for volume in ("test-data", "test-data-v0-8-1"):
+            with self.subTest(volume=volume):
+                self.report.unlink(missing_ok=True)
+                mounts.clear()
+                self.migrate(run, volume)
+                self.assertEqual(mounts, {
+                    "copy": ("old-image", {volume: True, "test-upgrade-work": False, "test-upgrade-dump": False}),
+                    "export": ("old-image", {"test-upgrade-work": False, "test-upgrade-dump": False}),
+                    "import": ("new-image", {"test-upgrade-dump": True, "test-data-seekdb-1-4-1": False}),
+                })
 
     def test_export_failure_has_no_import_or_sql_diagnostic(self):
         phases = []
@@ -123,7 +127,8 @@ class LogicalMigrationTests(unittest.TestCase):
 
     def test_legacy_recreation_preserves_its_volume_and_fails_on_ambiguity(self):
         volumes = "test-data\ntest-data-v0-8-1"
-        with patch.object(installer, "output", side_effect=[volumes, volumes + "\ntest-data-seekdb-1-4-1"]):
+        with patch.object(installer, "output", side_effect=[volumes, volumes + "\ntest-data-seekdb-1-4-1"]), \
+                patch.object(installer, "container_info", return_value=None):
             self.assertEqual(installer.instance_volume("test"), "test-data-v0-8-1")
             with self.assertRaisesRegex(ValueError, "Multiple"):
                 installer.instance_volume("test")

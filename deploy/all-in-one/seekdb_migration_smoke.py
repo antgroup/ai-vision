@@ -152,7 +152,7 @@ class Project:
         return client
 
 
-def qualify(source_dir, target_dir):
+def qualify(source_dir, target_dir, v080_dir=None):
     source, before = artifact(source_dir, "amd64", file_at(source_dir, INSTALLER.name))
     target, after = artifact(target_dir, "amd64", file_at(target_dir, INSTALLER.name))
     require(source["release_tag"] in SOURCE_SUMS
@@ -161,7 +161,9 @@ def qualify(source_dir, target_dir):
             and source["image_id"] != target["image_id"], "Unexpected source or target bundle.")
     installer = run_path(str(INSTALLER))
     name = "aiv-logical-" + secrets.token_hex(8)
-    volume, backup = installer["upgraded_volume"](name), name + "-before-upgrade"
+    volume = installer["upgraded_volume"](name)
+    source_volume = installer["legacy_volume"](name) if v080_dir else name + "-data"
+    backup = installer["backup_name"](name, source_volume)
     web, otlp = two_free_ports()
     ports = ("--web-port", str(web), "--otlp-port", str(otlp))
     source_cmd, target_cmd = ([sys.executable, str(folder / INSTALLER.name)] for folder in (source_dir, target_dir))
@@ -178,17 +180,46 @@ def qualify(source_dir, target_dir):
     for kind, resource in (("container", name), ("container", backup), ("volume", name + "-data"),
                            ("volume", volume), ("network", name + "-network")):
         require(inspect(kind, resource, ".", missing_ok=True) is None, "Smoke resource already exists.")
-    install(source_cmd, source_dir, name, *ports, env=env)
-    original = verify_running(name, source, web, otlp)
+    def verify_previous_backup():
+        if v080_dir:
+            require(inspect("container", name + "-before-upgrade", ".Id") == prior
+                    and inspect("container", prior, ".State.FinishedAt") == finished
+                    and not inspect("container", prior, ".State.Running")
+                    and inspect("container", prior, ".Config.Labels").get(OWNER) == name
+                    and inspect("volume", name + "-data", ".Labels").get(RELEASE) == "v0.8.0",
+                    "The previous v0.8.0 backup was changed or restarted.")
+
+    if v080_dir:
+        require(source["release_tag"] == "v0.8.1"
+                and digest_file(v080_dir / "SHA256SUMS") == SOURCE_SUMS["v0.8.0"],
+                "The chained rehearsal needs the published v0.8.0 and v0.8.1 kits.")
+        previous, _ = artifact(v080_dir, "amd64", file_at(v080_dir, INSTALLER.name))
+        install([sys.executable, str(v080_dir / INSTALLER.name)], v080_dir, name, *ports, env=env)
+        prior = verify_running(name, previous, web, otlp)
+        install(source_cmd, source_dir, name, "--upgrade", env=env)
+        finished = inspect("container", prior, ".State.FinishedAt")
+        verify_previous_backup()
+    else:
+        install(source_cmd, source_dir, name, *ports, env=env)
+    original = verify_running(name, source, web, otlp, volume=source_volume)
+    if v080_dir:
+        record("published_upgrade", active=source_volume, retained=name + "-data", source=previous["image_id"])
     settings = settings_checksum(original)
+    # Seed after the published cutover. A stale export of <name>-data would
+    # contain neither this account nor either of its Traces.
     project = Project(name, web, otlp)
     project.read()
     record("seed_read", account=project.user, space=project.space, project=project.agent["agent_uuid"],
            traces=project.traces.copy())
 
-    for fault in ("nonempty", "import_failure"):
-        fail_upgrade(target_cmd, target_dir, name, original, fault, env=env)
-        require(verify_running(name, source, web, otlp) == original and settings_checksum(original) == settings,
+    faults = ("nonempty", "import_failure")
+    if v080_dir:
+        faults += ("migration_failure", "before_cutover")
+    for fault in faults:
+        fail_upgrade(target_cmd, target_dir, name, original, fault, env=env, backup=backup)
+        verify_previous_backup()
+        require(verify_running(name, source, web, otlp, volume=source_volume) == original
+                and settings_checksum(original) == settings,
                 "Failed import did not restore the original instance.")
         for resource in [volume, *(name + suffix for suffix in installer["SCRATCH_VOLUMES"])]:
             require(inspect("volume", resource, ".", missing_ok=True) is None,
@@ -196,7 +227,7 @@ def qualify(source_dir, target_dir):
         # Use a settings change as the recovered write, leaving exactly two Traces before cutover.
         project.configure(project.read(), "after-" + fault)
         project.read()
-        record("rollback_read_write", fault=fault, original_volume=name + "-data", same_container=True)
+        record("rollback_read_write", fault=fault, original_volume=source_volume, same_container=True)
 
     with TemporaryDirectory() as temp:
         report = Path(temp) / "migration.json"
@@ -213,9 +244,10 @@ def qualify(source_dir, target_dir):
     require(settings_checksum(upgraded) == settings, "Settings changed during migration.")
     require(inspect("container", backup, ".Id") == original and inspect("container", original, ".State.ExitCode") == 0
             and not inspect("container", original, ".State.Running")
-            and inspect("volume", name + "-data", ".Labels").get(RELEASE) == source["release_tag"],
+            and inspect("volume", source_volume, ".Labels").get(RELEASE) == source["release_tag"],
             "Original instance was not retained as a cold backup.")
-    record("cutover", active=volume, retained=name + "-data", migration_to_cutover_s=float(commit[1]),
+    verify_previous_backup()
+    record("cutover", active=volume, retained=source_volume, backup=backup, migration_to_cutover_s=float(commit[1]),
            upgrade_s=round(time.monotonic() - upgrade_start, 2), old_engine=inventory["source"]["engine"],
            new_engine=inventory["target"]["engine"],
            databases={db: {"tables": len(schema["tables"]), "rows": sum(t["rows"] for t in schema["tables"].values())}
@@ -246,7 +278,8 @@ def qualify(source_dir, target_dir):
     require(recreated != upgraded and settings_checksum(recreated) == settings
             and not inspect("container", original, ".State.Running"), "Recreation used the wrong data.")
     project.read()
-    record("recreated_read", active=volume, retained=name + "-data", account=project.user,
+    verify_previous_backup()
+    record("recreated_read", active=volume, retained=source_volume, account=project.user,
            project=project.agent["agent_uuid"], settings_preserved=True, traces=project.traces)
     stop_container(recreated)
     require(inspect("container", original, ".Config.Labels").get(OWNER) == name
@@ -254,6 +287,11 @@ def qualify(source_dir, target_dir):
             and inspect("volume", volume, ".Labels").get(OWNER) == name, "Refusing to remove unowned test resources.")
     docker("container", "rm", original, recreated, name="Remove stopped test containers")
     docker("volume", "rm", volume, name="Remove test target")
+    if v080_dir:
+        require(inspect("volume", source_volume, ".Labels").get(OWNER) == name,
+                "Refusing to remove an unowned v0.8.1 volume.")
+        docker("volume", "rm", source_volume, name="Remove owned v0.8.1 test volume")
+        docker("container", "rm", prior, name="Remove owned v0.8.0 test backup")
     cleanup(name)
     record("cleanup")
     return {"status": "passed", "platform": "linux/amd64", "source": before, "target": after,
@@ -263,6 +301,8 @@ def qualify(source_dir, target_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, help="Use offline source files. Defaults to downloading v0.8.1.")
+    parser.add_argument("--v080-dir", type=Path,
+                        help="First upgrade this published v0.8.0 kit with the official v0.8.1 installer.")
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--target-dir", type=Path, help="Test a complete candidate bundle.")
     target.add_argument("--rehearsal-wheel", type=Path,
@@ -281,7 +321,7 @@ def main():
                 fetch_source(source, "v0.8.1", "amd64")
             directory = (args.target_dir.resolve() if args.target_dir else
                          rehearsal_bundle(source, args.rehearsal_wheel, work))
-            result = qualify(source, directory)
+            result = qualify(source, directory, args.v080_dir.resolve() if args.v080_dir else None)
             if args.rehearsal_wheel:
                 result["rehearsal_wheel_sha256"] = WHEELS[args.rehearsal_wheel.name]
                 fixture = json.loads((directory / "all-in-one-manifest.json").read_text())

@@ -47,11 +47,22 @@ Use the installer and image from the same verified target bundle. Check the
 target Release for qualified platforms and upgrade paths before production use.
 
 The source must be a healthy installer-managed v0.7.1, v0.8.0 or v0.8.1
-container with its original local `<name>-data` volume. The installer checks
+container with a local volume. The installer checks
 the published source image config, target manifest and image, both wheel
 versions, architecture, ownership, exclusive volume use and loopback ports.
-It refuses pre-existing migration resources, including an earlier v0.8.1
-upgrade volume. Finish any pending recovery with the installer that started it.
+The active mount determines which data to migrate.
+
+| Installation history | Active source volume | Stopped source after logical cutover |
+| --- | --- | --- |
+| Direct installation | `<name>-data` | `<name>-before-upgrade` |
+| Completed upgrade to v0.8.1 | `<name>-data-v0-8-1` | `<name>-before-seekdb-upgrade` |
+
+For the second path the v0.8.1 container and volume must identify the same
+previous source. The installer preserves the earlier `<name>-before-upgrade`
+container and `<name>-data` volume if present. Both may already have been
+retired. A partial backup, conflicting identity or pending upgrade blocks
+migration. Finish any pending recovery with the installer that started it.
+
 The supported data set is the application's base tables. The installer
 rejects views and incomplete exports. Custom databases, database users
 and grants are outside this migration.
@@ -75,8 +86,8 @@ For a published target with the new engine, replace `--from-dir` and its
 argument with `--tag` and the exact versioned tag. The maintenance window
 includes the following operations.
 
-1. Stop the original container cleanly to quiesce application writes and schema
-   changes. Mount the original volume read-only in a copy helper. Copy only
+1. Stop the active source cleanly to quiesce application writes and schema
+   changes. Mount its volume read-only in a copy helper. Copy only
    `seekdb` to `<name>-upgrade-work`. Stage the other files, including
    `settings.json` and the SigNoz metastore, in `<name>-upgrade-dump`.
 2. Run `pylibseekdb.dump` from the original image on the working copy. Export
@@ -94,7 +105,7 @@ includes the following operations.
    published ports. Require health and a clean shutdown. Remove temporary
    helpers and scratch volumes, check exclusive mounts and recheck the ports.
    **Cutover commits when the stopped source is renamed from
-   `<name>-upgrading` to `<name>-before-upgrade`.** Only then start the new
+   `<name>-upgrading` to the backup name in the table above.** Only then start the new
    container with the original name, ports and installed telemetry options.
 
 ### Recovery and cleanup
@@ -109,10 +120,10 @@ python3 "$candidate_dir/install-all-in-one.py" --recover-upgrade --name aiv-all-
 
 - While `<name>-upgrading` exists, recovery removes its helpers and checks
   ownership and use before deleting unpublished migration volumes. It reclaims
-  space before restarting the original instance. Keep `<name>-data`, resolve
+  space before restarting the same source on its active volume. Keep that volume, resolve
   any startup error and retry recovery if necessary.
-- Once `<name>-before-upgrade` exists, recovery only resumes the committed
-  target. Preserve both volumes if startup fails. The target might already
+- After the logical cutover rename, recovery only resumes the committed target.
+  Preserve all volumes if startup fails. The target might already
   have accepted new writes. **Never start the cold backup or run an older
   installer with this name.** If the active container has been removed,
   recreate it with the target kit, the same name, ports and custom telemetry
@@ -128,9 +139,9 @@ Sign in with the original account. Check the Space, project, Agent settings,
 pricing, diagnosis records and recorded Traces. Ingest and read a new Trace
 with the original SpaceKey. Repeat these checks after recreation. Only after
 verification and your backup retention period, confirm the active `/data`
-mount with `docker inspect <name>`. You may then remove the stopped
-`<name>-before-upgrade` container and its old `<name>-data` volume. Removing
-that volume permanently deletes the cold backup.
+mount with `docker inspect <name>`. Retire backups in pairs, oldest first,
+using the container and volume names above. Deleting a backup volume
+permanently removes its data.
 
 ### Reproduce the upgrade check
 
@@ -153,6 +164,13 @@ with the current installer. It retains the v0.8.1 product identity and CLI.
 Never publish this fixture. To test a complete candidate, replace
 `--rehearsal-wheel` and its argument with `--target-dir "$candidate_dir"`.
 Use `--source-dir` for offline release files. Choose a fresh receipt path.
+
+To rehearse two consecutive upgrades, add `--v080-dir "$v080_dir"` with the
+published v0.8.0 bundle. The test uses the official v0.8.1 installer for the
+first upgrade, then creates the account and Traces on the v0.8.1 volume.
+It additionally injects a failing Django migration and interrupts the
+installer just before logical cutover. Each recovery must keep the first
+backup stopped and restore the newer v0.8.1 writes.
 
 The test creates a synthetic project, changes Agent settings and sends
 successful and failed OTLP Traces. It injects a hidden file in the empty
@@ -180,8 +198,11 @@ The check creates two disposable instances in sequence. On the first, it
 verifies that mismatched ownership, a shared volume and insufficient space
 block an upgrade without a restart.
 The space test measures a small tmpfs to avoid filling the host disk. The
-test injects a failing Django migration into the isolated container, forces a
-readiness timeout and interrupts the installer during a separate upgrade.
+test resolves the sole `core` migration leaf in the candidate image using
+Django's migration loader without a database connection. It injects a failing
+migration after that leaf and requires the abort marker. A missing or ambiguous
+leaf fails the check. Separate upgrades exercise a readiness timeout and an
+installer interruption.
 After each recovery it checks the original container, settings, private
 diagnostics, saved records and authenticated reads and writes. It then upgrades
 and recreates the instance. On the second instance it interrupts the installer

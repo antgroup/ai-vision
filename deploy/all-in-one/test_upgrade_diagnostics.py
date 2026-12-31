@@ -32,7 +32,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
             "personal-upgrade-check": self.helper,
         }
         stack.enter_context(patch.object(aio, "container_info", side_effect=containers.get))
-        stack.enter_context(patch.object(aio, "check_source"))
+        stack.enter_context(patch.object(aio, "check_source", return_value=("v0.8.0", "personal-data")))
         stack.enter_context(patch.object(aio, "require_exclusive_volume"))
         self.logs = stack.enter_context(patch.object(subprocess, "run"))
         self.logs.return_value.stdout = (

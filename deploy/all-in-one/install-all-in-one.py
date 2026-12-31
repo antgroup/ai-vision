@@ -602,22 +602,63 @@ def require_owned_data(info, name, volume):
         raise ValueError(f"Expected an installer-managed container using {volume}.")
 
 
-def check_source(name, info, target):
+def legacy_volume(name):
+    return name + "-data-v0-8-1"
+
+
+def backup_name(name, source_volume):
+    # A completed v0.8.1 upgrade already owns the original backup name.
+    return name + ("-before-seekdb-upgrade" if source_volume == legacy_volume(name) else "-before-upgrade")
+
+
+def original_release(name):
     volume = name + "-data"
-    require_owned_data(info, name, volume)
-    host = info["HostConfig"]
-    if host["AutoRemove"] or host["RestartPolicy"]["Name"] not in ("", "no"):
-        raise ValueError("Upgrade requires the installer's original container retention and restart policy.")
     resource, = json.loads(output("docker", "volume", "inspect", volume))
     labels = resource.get("Labels") or {}
     tag = labels.get(RELEASE)
     if (labels.get(OWNER) != name or tag not in UPGRADE_SOURCES or labels.get(SEEKDB, OLD_ENGINE) != OLD_ENGINE
-            or resource["Driver"] != "local" or resource.get("Options")
-            or not verify_resource("network", name + "-network", {OWNER: name})):
-        raise ValueError("Expected an owned local v0.7.1, v0.8.0 or v0.8.1 volume and network.")
+            or UPGRADE_FROM in labels or resource["Driver"] != "local" or resource.get("Options")):
+        raise ValueError("Expected an owned local v0.7.1, v0.8.0 or v0.8.1 volume.")
+    return tag
+
+
+def check_legacy_source(name, info, volumes):
+    """Prove the previous cutover using the mount and both immutable origin labels."""
+    require_owned_data(info, name, legacy_volume(name))
+    origin = upgrade_origin(name, legacy_volume(name), "v0.8.1")
+    if info["Config"]["Labels"].get(UPGRADE_FROM) != origin or info["Id"] == origin:
+        raise ValueError("The v0.8.1 container and volume disagree on the previous upgrade.")
+    prior = container_info(name + "-before-upgrade")
+    if not prior and name + "-data" not in volumes:
+        return  # Both parts of the old backup have already been retired.
+    if (not prior or prior["Id"] != origin or prior["State"]["Status"] != "exited"
+            or name + "-data" not in volumes or original_release(name) not in ("v0.7.1", "v0.8.0")):
+        raise ValueError("The previous upgrade backup is incomplete, running or unrelated.")
+    require_owned_data(prior, name, name + "-data")
+    require_exclusive_volume(name + "-data", origin)
+
+
+def check_source(name, info, target):
+    volumes = output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines()
+    if container_info(name + "-before-seekdb-upgrade"):
+        raise ValueError("A logical migration has already committed. Refusing to reuse a backup.")
+    if legacy_volume(name) in volumes:
+        check_legacy_source(name, info, volumes)
+        tag, volume = "v0.8.1", legacy_volume(name)
+    else:
+        volume = name + "-data"
+        require_owned_data(info, name, volume)
+        if UPGRADE_FROM in info["Config"]["Labels"] or container_info(name + "-before-upgrade"):
+            raise ValueError("The previous upgrade is ambiguous. Refusing to use the original volume.")
+        tag = original_release(name)
+    host = info["HostConfig"]
+    if host["AutoRemove"] or host["RestartPolicy"]["Name"] not in ("", "no"):
+        raise ValueError("Upgrade requires the installer's original container retention and restart policy.")
+    if not verify_resource("network", name + "-network", {OWNER: name}):
+        raise ValueError("Expected an owned local network.")
     expected = {"image_id": "sha256:" + UPGRADE_SOURCES[tag][target], "platform": target}
     verified_image(expected, reference=info["Image"], timeout=120)
-    return tag
+    return tag, volume
 
 
 def require_exclusive_volume(volume, container):
@@ -687,6 +728,7 @@ def upgrade_origin(name, volume, release=None):
     if (not SHA256.fullmatch(original) or not matches_upgrade(labels, name, original)
             or (release is not None and labels[RELEASE] != release)
             or resource["Driver"] != "local" or resource.get("Options")
+            or (volume == legacy_volume(name) and labels.get(SEEKDB, OLD_ENGINE) != OLD_ENGINE)
             or (volume == upgraded_volume(name) and labels.get(SEEKDB) != NEW_ENGINE)):
         raise ValueError(f"Volume {volume} does not belong to this upgrade.")
     return original
@@ -776,7 +818,7 @@ def verify_migration(before, after, report):
             stream.write("\n")
 
 
-def migrate_databases(name, original, source_image, image, target, release, report):
+def migrate_databases(name, original, source_volume, source_image, image, target, release, report):
     volume, network = upgraded_volume(name), name + "-upgrade-network"
     work, dump = (name + suffix for suffix in SCRATCH_VOLUMES)
     labels = upgrade_labels(name, original, release)
@@ -810,7 +852,7 @@ def migrate_databases(name, original, source_image, image, target, release, repo
     # Only this shell sees the read-only original. The exporter sees only the
     # working copy and the transfer volume. The importer cannot see either
     # physical database, even if the dump or the restore fails.
-    helper("copy", source_image, [(name + "-data", "/source,readonly"), (work, "/data"), (dump, "/dump")], """
+    helper("copy", source_image, [(source_volume, "/source,readonly"), (work, "/data"), (dump, "/dump")], """
         entries=$(find /data /dump -mindepth 1 -print -quit)
         test -z "$entries" || exit 20
         test -d /source/seekdb && test ! -L /source/seekdb || exit 1
@@ -934,12 +976,15 @@ def recover_upgrade(name, target, timeout):
     source = container_info(name + "-upgrading")
     live = container_info(name)
     if not source:
-        backup = container_info(name + "-before-upgrade")
+        backup = container_info(name + "-before-seekdb-upgrade")
+        source_volume = legacy_volume(name) if backup else name + "-data"
+        if not backup:
+            backup = container_info(name + "-before-upgrade")
         if not backup or not live or backup["State"]["Running"]:
             raise ValueError("No recoverable upgrade found. Inspect the instance before proceeding.")
         volume = instance_volume(name)
         require_owned_data(live, name, volume)
-        require_owned_data(backup, name, name + "-data")
+        require_owned_data(backup, name, source_volume)
         if live["Config"]["Labels"].get(UPGRADE_FROM) != backup["Id"] or upgrade_origin(name, volume) != backup["Id"]:
             raise ValueError("The active container does not match the recorded upgrade.")
         if not live["State"]["Running"]:
@@ -949,22 +994,22 @@ def recover_upgrade(name, target, timeout):
         return
 
     original = source["Id"]
-    check_source(name, source, target)
+    _, source_volume = check_source(name, source, target)
     if live:
-        require_owned_data(live, name, instance_volume(name))
-        if live["Config"]["Labels"].get(UPGRADE_FROM) != original or live["State"]["Status"] != "created":
+        require_owned_data(live, name, upgraded_volume(name))
+        if (live["Config"]["Labels"].get(UPGRADE_FROM) != original or live["State"]["Status"] != "created"
+                or upgrade_origin(name, upgraded_volume(name)) != original):
             raise ValueError("An instance may already have accepted writes. Refusing to roll back.")
         output("docker", "container", "rm", live["Id"])
     remove_upgrade_helpers(name, original, recovering=True)
-    require_exclusive_volume(name + "-data", original)
+    require_exclusive_volume(source_volume, original)
     # A prior installer can have died while Docker was still stopping the
     # original. Wait for that operation before declaring recovery complete.
     if source["State"]["Running"]:
         output("docker", "stop", "--time", "120", original)
     # Copying or migrating can exhaust the free space measured at preflight.
     # Reclaim the unpublished copy before the original database needs to write.
-    discard_volumes(name, original, [name + suffix for suffix in SCRATCH_VOLUMES] +
-                    [upgraded_volume(name), name + "-data-v0-8-1"])
+    discard_volumes(name, original, [name + suffix for suffix in SCRATCH_VOLUMES] + [upgraded_volume(name)])
     try:
         output("docker", "start", original)
     except subprocess.CalledProcessError as error:
@@ -978,7 +1023,7 @@ def recover_upgrade(name, target, timeout):
             raise ValueError(f"Refusing to remove unrelated network {network}.")
         output("docker", "network", "rm", network)
     output("docker", "rename", original, name)
-    print(f"Restored the original {name} with {name}-data. Retry --upgrade when ready.")
+    print(f"Restored the original {name} with {source_volume}. Retry --upgrade when ready.")
 
 
 def upgrade(args, manifest, image):
@@ -992,24 +1037,25 @@ def upgrade(args, manifest, image):
     info = container_info(name)
     if not info or not info["State"]["Running"] or info["State"]["Health"]["Status"] != "healthy":
         raise ValueError("Upgrade requires a healthy running source instance.")
-    tag = check_source(name, info, target)
+    tag, source_volume = check_source(name, info, target)
+    backup = backup_name(name, source_volume)
     if engine_version(info["Image"]) != OLD_ENGINE or engine_version(image) != NEW_ENGINE:
         raise ValueError(f"Logical migration requires pylibseekdb {OLD_ENGINE} -> {NEW_ENGINE}.")
     original = info["Id"]
     options = source_options(info)
-    require_exclusive_volume(name + "-data", original)
-    for suffix in ("-before-upgrade", "-upgrading", *UPGRADE_HELPERS):
+    require_exclusive_volume(source_volume, original)
+    for suffix in ("-upgrading", *UPGRADE_HELPERS):
         if container_info(name + suffix):
             raise ValueError(f"Reserved container {name + suffix} already exists.")
     scratch = [name + suffix for suffix in SCRATCH_VOLUMES]
     volumes = output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines()
-    for volume in (*scratch, upgraded_volume(name), name + "-data-v0-8-1"):
+    for volume in (*scratch, upgraded_volume(name)):
         if volume in volumes:
             raise ValueError(f"Reserved volume {volume} already exists.")
     if name + "-upgrade-network" in output("docker", "network", "ls", "--format", "{{.Name}}").splitlines():
         raise ValueError("Reserved upgrade network already exists.")
     size = check_space(original)
-    print(f"Upgrading {name} from {tag} to {release}. Backup: {name}-data (original volume).\n"
+    print(f"Upgrading {name} from {tag} to {release}. Backup: {source_volume} (original volume).\n"
           f"Logical migration: pylibseekdb {OLD_ENGINE} -> {NEW_ENGINE}.\n"
           f"Downtime: staging {size} bytes, export, import and two starts (up to {args.timeout}s each for readiness).\n"
           f"If interrupted, run --recover-upgrade --name {name}.", flush=True)
@@ -1018,8 +1064,8 @@ def upgrade(args, manifest, image):
     output("docker", "rename", original, name + "-upgrading")
     try:
         clean_stop(original)
-        require_exclusive_volume(name + "-data", original)
-        migrate_databases(name, original, info["Image"], image, target, release, args.migration_report)
+        require_exclusive_volume(source_volume, original)
+        migrate_databases(name, original, source_volume, info["Image"], image, target, release, args.migration_report)
         check_migrated_instance(name, original, image, target, options, args.timeout)
         live = launch(name, image, target, upgraded_volume(name), name + "-network", *options,
                       original=original, create=True)
@@ -1028,7 +1074,7 @@ def upgrade(args, manifest, image):
                 or upgrade_origin(name, upgraded_volume(name), release) != original):
             raise ValueError("The source instance or migration volume changed before cutover.")
         remove_upgrade_helpers(name, original, recovering=False)
-        require_exclusive_volume(name + "-data", original)
+        require_exclusive_volume(source_volume, original)
         require_exclusive_volume(upgraded_volume(name), live)
         discard_volumes(name, original, scratch)
         output("docker", "network", "rm", name + "-upgrade-network")
@@ -1037,7 +1083,7 @@ def upgrade(args, manifest, image):
         check_ports(*options[:2])
         # Commit the decision before Docker can publish either port. Recovery
         # after this rename always continues forward, even on an ambiguous start.
-        output("docker", "rename", original, name + "-before-upgrade")
+        output("docker", "rename", original, backup)
     except (Exception, KeyboardInterrupt):
         recover_upgrade(name, target, args.timeout)
         raise
@@ -1049,7 +1095,7 @@ def upgrade(args, manifest, image):
         raise ValueError(f"Cutover committed. Inspect {name} and use --recover-upgrade --name {name}. "
                          "Do not restart the stale backup.") from error
     print(f"{name} is ready at http://127.0.0.1:{options[0]}. OTLP HTTP: http://127.0.0.1:{options[1]}.")
-    print(f"Active volume: {upgraded_volume(name)}. Retained backup: {name}-before-upgrade and {name}-data.")
+    print(f"Active volume: {upgraded_volume(name)}. Retained backup: {backup} and {source_volume}.")
 
 
 def upgraded_volume(name):
@@ -1059,7 +1105,14 @@ def upgraded_volume(name):
 def instance_volume(name):
     """Keep the old volume's release label immutable across upgrades."""
     volumes = output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines()
-    found = [volume for volume in (upgraded_volume(name), name + "-data-v0-8-1") if volume in volumes]
+    found = [volume for volume in (upgraded_volume(name), legacy_volume(name)) if volume in volumes]
+    previous = container_info(name + "-before-seekdb-upgrade")
+    if previous:
+        if (len(found) != 2 or previous["State"]["Status"] != "exited"
+                or upgrade_origin(name, upgraded_volume(name)) != previous["Id"]):
+            raise ValueError("Missing or inconsistent committed migration. Refusing to reuse a stale backup.")
+        check_legacy_source(name, previous, volumes)
+        return upgraded_volume(name)
     if len(found) > 1:
         raise ValueError("Multiple upgrade volumes found. Refusing to guess which one is active.")
     if found:
