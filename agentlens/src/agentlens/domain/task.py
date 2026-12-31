@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from agentlens.domain.enums import TaskStatus
@@ -24,3 +24,4 @@ class Task:
     stats: TaskStats | None = None
     execution_snapshot: dict | None = None
     judge_request_ledger: dict | None = None
+    evaluation_checkpoint: dict | None = field(default=None, repr=False)

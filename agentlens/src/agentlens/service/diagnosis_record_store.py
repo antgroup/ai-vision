@@ -988,6 +988,13 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
+    def flush_for_checkpoint(self) -> None:
+        """先排空本地发送队列，失败时不能推进任务进度。"""
+        if self.trace_deletion:
+            self.trace_deletion.gate.check_publication()
+        if not self.writer.force_flush():
+            raise RuntimeError("diagnosis record flush failed before checkpoint")
+
     def write_record_and_wait_visible(
         self,
         record: DiagnosisRecord,

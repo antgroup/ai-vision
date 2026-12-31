@@ -73,6 +73,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Projection ↔ Task | [projection/projector-architecture@20261010-1409](../projection/projector-architecture.md#projection-projector-architecture20261010-1409) | 显式接通 Langfuse SDK runtime 与既有 Framework 事实映射 |
 | Sandbox Execution ↔ Task | [sandbox-execution/lifecycle@20261103-1505](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261103-1505) | Qualify enhanced image identity before admission |
 | Security ↔ Task | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
+| Task Runner ↔ Task | [task-runner/evaluation-checkpoints@20261231-1804](../task-runner/evaluation-checkpoints.md#task-runner-evaluation-checkpoints20261231-1804) | Recover the committed prefix of a fixed rule evaluation |
 | Task Runner ↔ Task | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
 | Task Stats ↔ Task | [task-stats/aggregation-model@20261009-1800](../task-stats/aggregation-model.md#task-stats-aggregation-model20261009-1800) | 以 TaskStats v3 冻结定义和保守质量策略解释历史 |
 <!-- adr-related:end -->

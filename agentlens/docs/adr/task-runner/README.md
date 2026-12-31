@@ -13,6 +13,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 <!-- adr-index:start -->
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
+| [evaluation-checkpoints](evaluation-checkpoints.md) | - | - |
 | [execution-pipeline](execution-pipeline.md) | [task-runner/execution-pipeline@20261009-1800](execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | [task-runner/execution-pipeline@20261009-1800](execution-pipeline.md#task-runner-execution-pipeline20261009-1800) |
 | [execution-result](execution-result.md) | [task-runner/execution-result@20260823-0234](execution-result.md#task-runner-execution-result20260823-0234) | [task-runner/execution-result@20260823-0234](execution-result.md#task-runner-execution-result20260823-0234) |
 <!-- adr-index:end -->
@@ -72,6 +73,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Trace Retrieval → Task Runner | [trace-retrieval/detail-replay@20260916-1130](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260916-1130) | 通过 Job 保存的 SigNoz 数据集回放详情 |
 | Trace Retrieval → Task Runner | [trace-retrieval/query-window@20260823-0234](../trace-retrieval/query-window.md#trace-retrieval-query-window20260823-0234) | 在读取前固定数据源查询窗口与业务时间 |
 | Trace Retrieval → Task Runner | [trace-retrieval/query-window@20260916-1130](../trace-retrieval/query-window.md#trace-retrieval-query-window20260916-1130) | 保留 SigNoz 半开窗口与业务时间 |
+| Diagnosis Record ↔ Task Runner | [diagnosis-record/persistence-policy@20260823-0234](../diagnosis-record/persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) | 按 Job 策略稀疏保存 evaluate 明细 |
 | Diagnosis Record ↔ Task Runner | [diagnosis-record/verdict-derivation@20260823-1933](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | 从 Execution 与 Metric 派生记录结论和摘要 |
 | Executor ↔ Task Runner | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260823-1933](../executor/pre-evaluation.md#executor-pre-evaluation20260823-1933) | pre-evaluate 以 DiagnosisResult 返回轻量终态 |
@@ -79,5 +81,6 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor ↔ Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260823-1933](../task-stats/metric-counters.md#task-stats-metric-counters20260823-1933) | 直接按 Metric verdict 累计现有指标计数 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260902-1729](../task-stats/metric-counters.md#task-stats-metric-counters20260902-1729) | 以 skipped 分离诊断器局部不适用目标 |
+| Task ↔ Task Runner | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
 | Task ↔ Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
 <!-- adr-related:end -->

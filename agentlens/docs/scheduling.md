@@ -401,6 +401,41 @@ Common/Coding 八 Rule 的受管定义版本与 score_role 在新 Task 冻结和
 metadata 保留原版本/名称/角色，读取历史不表示当前 Worker 可以执行旧 ABI。
 
 
+## Deterministic rule checkpoints
+
+Migration `015` adds one nullable `agentlens_task.evaluation_checkpoint` JSON column.
+Install it before starting updated workers. Drain active tasks before rolling back or
+mixing worker versions. Task API responses do not expose this internal state.
+
+A frozen window with at least ten distinct ordered targets qualifies when every executor
+is a code-owned `BuiltinRuleExecutor` and no selector or bounded execution policy is active.
+Legacy tasks, explicit quick runs, model calls, arbitrary Python and mixed evaluations
+keep the existing path. The ten-input limit of explicit quick runs is unchanged.
+
+The Worker first fingerprints the entire input, including the unprocessed suffix. It
+binds the ordered IDs, lightweight rows, full Span batches and native source identities to
+the Task UUID, Job UUID, scheduled time and complete execution snapshot. It holds only
+batch digests across this extra read. Before evaluating each batch it checks the hydrated
+rows again. Input drift, invalid progress or an incompatible plan fails the Task.
+
+After each ten completed targets, the Worker flushes any new records, then locks the Task
+row and checks current source-writer authority, RUNNING status, worker, attempt, immutable
+configuration and the previous checkpoint. A successful commit replaces the prefix count,
+aggregate counters, bounded check examples and logical record count. Skips and early
+results advance that count of completed inputs even when no records are emitted. A failed
+flush or rejected write cannot advance progress.
+
+Rescue keeps the checkpoint and the existing attempt limit. A later attempt validates
+the complete input again, restores the accumulated statistics and evaluates only the suffix.
+Losing the Worker after target 67 replays 61–67. Those physical record versions use the
+existing logical UUID and highest-attempt read policy. A flush drains the local exporter
+without establishing a distributed transaction with the telemetry store. Existing record
+retention and review rules apply. Only the winning terminal transition publishes TaskStats.
+
+The checkpoint expires at success, failure, cancellation, attempt exhaustion or source
+retirement. Deleting the Task also deletes its checkpoint. No external checkpoint store or
+separate expiry job is needed.
+
 ## 可信 Core 请求预算与复测
 
 bounded_core_v1 由服务端 snapshot builder 的 execution_policy 参数冻结，含 1–10 fixed_trace_ids、total=30、
