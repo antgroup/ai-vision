@@ -1,26 +1,34 @@
 """Offline transaction-boundary proof. Real two-engine locking is controller-owned."""
 
+import asyncio
 import importlib
 import importlib.util
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
 from sqlalchemy.dialects import mysql
 
 from agentlens.diagnoser.base import ExecutorFailure, execute_with_applicability
+from agentlens.diagnoser.executors.llm import base
 from agentlens.domain.execution_policy import bounded_core_execution_policy
 from agentlens.infra.llm_judge import LLMJudge
 from agentlens.infra.llm_judge.attempts import AttemptObservation, AttemptRefused, TokenUsage
 from agentlens.infra.ob.models import TaskModel
-from agentlens.kernel.worker.runner import Runner
+from agentlens.kernel.runtime import Runtime
+from agentlens.kernel.worker import runner as runner_module
+from agentlens.kernel.worker.runner import Runner, _RunAcc
 from agentlens.service.execution_snapshot import (
     build_execution_snapshot,
     restore_execution_snapshot,
 )
 from tests.unit.diagnoser.test_core_execution_policy import inputs
 from tests.unit.diagnoser.test_general_llm_templates import trace
+from tests.unit.infra.test_llm_judge_connection_limiter import until_waiting
 
 
 def module():
@@ -143,6 +151,134 @@ def test_current_snapshot_runner_bound_judge_reserves_dispatches_and_finishes():
         assert row.execution_snapshot == original
     finally:
         runner._close_executors()
+
+
+@pytest.mark.asyncio
+async def test_worker_runners_share_cooldown_by_connection_and_preserve_task_ledgers(monkeypatch):
+    settings = SimpleNamespace(
+        llm_judge_max_concurrency=1,
+        llm_judge_max_queue=2,
+        llm_judge_max_wait_seconds=10,
+    )
+    runtime = Runtime(settings, session_factory=Mock())
+    execution = runtime.judge_execution
+    posts = []
+
+    def make_runner(task_uuid, connection_uuid):
+        diagnoser, job, dataset, connection = inputs()
+        connection.uuid = connection_uuid
+        diagnoser.spec["model_connection_uuid"] = connection_uuid
+        snapshot = build_execution_snapshot(
+            job,
+            dataset,
+            [diagnoser],
+            model_connections={connection_uuid: connection},
+            execution_policy=bounded_core_execution_policy(["t"]),
+        )
+        _, _, restored = restore_execution_snapshot(snapshot)
+        ledger, row, events = store(snapshot)
+        row.uuid = task_uuid
+        records = Mock()
+        runner = Runner(
+            task_table=None,
+            job_table=None,
+            dataset_table=None,
+            diagnoser_table=None,
+            trace_store=None,
+            record_store=records,
+            self_uuid="w",
+            model_connection_table=SimpleNamespace(get_in_space=lambda *_: connection),
+            session_factory=ledger._sf,
+            judge_execution=execution,
+        )
+        runner._execution_snapshot = snapshot
+
+        def evaluate(_task_uuid):
+            try:
+                return runner._evaluate_all(
+                    row,
+                    job,
+                    restored,
+                    [trace(request="fixture request", final="fixture answer")],
+                    _RunAcc(),
+                    prepared=runner._prepare_executors(restored, row),
+                )
+            finally:
+                runner._close_executors()
+
+        monkeypatch.setattr(runner, "_run_sync", evaluate)
+        return runner, row, events
+
+    def client(*args, connection_uuid, **kwargs):
+        def transport(_):
+            posts.append(connection_uuid)
+            if connection_uuid == "a":
+                return httpx.Response(429, headers={"Retry-After": "60"})
+            return httpx.Response(
+                200,
+                json={
+                    "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9},
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '{"metrics":[{"name":"task_completion","verdict":"good","reason":"Fits",'
+                                    '"evidence":{"citations":['
+                                    '{"source_id":"request","quote":"fixture request"},'
+                                    '{"source_id":"final","quote":"fixture answer"}]}}]}'
+                                )
+                            }
+                        }
+                    ],
+                },
+            )
+
+        return LLMJudge(
+            *args,
+            connection_uuid=connection_uuid,
+            backoff_sec=0,
+            transport=httpx.MockTransport(transport),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(base, "LLMJudge", client)
+    monkeypatch.setattr(runner_module, "project_trace", lambda value: value)
+    a, row_a, events_a = make_runner("task-a", "a")
+    a2, row_a2, events_a2 = make_runner("task-a2", "a")
+    b, row_b, events_b = make_runner("task-b", "b")
+    key_a = ("connection", "a")
+    with (
+        ThreadPoolExecutor(max_workers=1) as shared_pool,
+        ThreadPoolExecutor(max_workers=1) as default_pool,
+    ):
+        # Blocked A work would starve B in either of the old shared pools.
+        monkeypatch.setattr(runner_module, "_DIAGNOSIS_POOL", shared_pool)
+        asyncio.get_running_loop().set_default_executor(default_pool)
+        first = asyncio.create_task(a.run(row_a.uuid))
+        second = None
+        try:
+            await asyncio.to_thread(until_waiting, execution.limiter, key_a)
+            second = asyncio.create_task(a2.run(row_a2.uuid))
+            await asyncio.to_thread(until_waiting, execution.limiter, key_a, 2)
+            await asyncio.wait_for(b.run(row_b.uuid), timeout=3)
+            assert posts == ["a", "b"] and not first.done() and not second.done()
+            assert row_a2.judge_request_ledger is None and events_a2 == []
+            assert events_a == events_b == ["commit", "closed"] * 3
+        finally:
+            first.cancel()
+            if second is not None:
+                second.cancel()
+            for task in (first, second):
+                if task is not None:
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+
+    for runner, row in [(a, row_a), (b, row_b)]:
+        summary = runner._request_ledger.summary(row.uuid)
+        assert summary.reserved_slots == summary.response_confirmed_attempts == 1
+        assert summary.unknown_attempts == 0
+    assert b._request_ledger.summary(row_b.uuid).total_tokens == 9
+    assert posts == ["a", "b"] and row_a2.judge_request_ledger is None
 
 
 @pytest.mark.parametrize("revision", ["1.3.0", "1.2.0", "2.0.0", " 1.4.0", None, True, 1.4])

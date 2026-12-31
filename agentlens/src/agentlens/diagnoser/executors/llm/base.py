@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from threading import Event
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -19,6 +20,11 @@ from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
 from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
+from agentlens.infra.llm_judge.connection_limiter import (
+    ConnectionKey,
+    ConnectionLimiter,
+    connection_key,
+)
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
     FanOutResult,
@@ -113,7 +119,12 @@ def _valid_attribution_text(value: Any) -> bool:
     return True
 
 
-def _build_judge(spec: dict[str, Any]) -> LLMJudge:
+def _build_judge(
+    spec: dict[str, Any],
+    *,
+    coordinator: ConnectionLimiter | None = None,
+    cancel_event: Event | None = None,
+) -> LLMJudge:
     model = spec.get("model") or {}
     base_url = model.get("endpoint")
     api_key = str(model.get("api_key") or "")
@@ -140,6 +151,9 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         model_id,
         enable_thinking=enable_thinking,
         temperature=float(temperature),
+        coordinator=coordinator,
+        connection_uuid=spec.get("model_connection_uuid"),
+        cancel_event=cancel_event,
         **runtime_options,
     )
 
@@ -216,10 +230,26 @@ class LlmMetricExecutor(Executor):
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+        self.judge_coordinator: ConnectionLimiter | None = None
+        self.judge_cancel_event: Event | None = None
+
+    def judge_connection_key(self) -> ConnectionKey | None:
+        model = self.spec.get("model") or {}
+        endpoint, model_id = model.get("endpoint"), model.get("model_id")
+        if isinstance(endpoint, str) and isinstance(model_id, str) and endpoint and model_id:
+            return connection_key(endpoint, model_id, self.spec.get("model_connection_uuid"))
+        return None
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
-            self._judge = _build_judge(self.spec)
+            if self.judge_coordinator is None:
+                self._judge = _build_judge(self.spec)
+            else:
+                self._judge = _build_judge(
+                    self.spec,
+                    coordinator=self.judge_coordinator,
+                    cancel_event=self.judge_cancel_event,
+                )
         return self._judge
 
     def close(self) -> None:

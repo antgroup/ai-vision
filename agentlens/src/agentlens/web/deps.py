@@ -193,6 +193,7 @@ def get_runner(
     from agentlens.infra.ob.tables.job_table import JobTable
     from agentlens.infra.ob.tables.task_table import TaskTable
 
+    runtime = get_runtime()
     return Runner(
         task_table=TaskTable(s),
         job_table=JobTable(s),
@@ -205,4 +206,5 @@ def get_runner(
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
         trace_deletion=get_native_trace_deletion(),
+        judge_execution=runtime.judge_execution if runtime is not None else None,
     )

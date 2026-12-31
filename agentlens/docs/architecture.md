@@ -305,6 +305,11 @@ Runner 为本次 Trace 绑定不可变 Task/worker/attempt/definition digest 和
 请求可能完成且占保守 cap，不承诺瞬时停止旧进程。仅 trusted bounded Core 允许 advisory probe status；legacy
 advanced/CUSTOM 模型 availability gate 保持。预算/usage 不改变 quality score 或数据平面来源。
 
+Task Runners in one Worker share a Judge admission coordinator. Each model connection has its
+own evaluation threads, dispatch capacity, queue and 429 cooldown. A Judge attempt acquires
+capacity before reserving a ledger ticket and releases it before retry backoff. See
+[Worker LLM Judge limits](configuration.md#worker-llm-judge-limits).
+
 ### 用户触发的有界快速诊断
 
 AI Vision 在任何创建前完成本人 binding、执行权限、精确 Trace 和模型/原快照预检，再以 Django 持久

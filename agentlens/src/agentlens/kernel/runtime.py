@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import dataclass
 
 from agentlens.config import Settings
+from agentlens.infra.llm_judge.connection_limiter import ConnectionLimiter
 from agentlens.infra.ob.engine import make_engine, make_session_factory
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -17,6 +18,7 @@ from agentlens.kernel.master.rescue_loop import RescueLoop
 from agentlens.kernel.master.schedule_scanner import ScheduleScanner
 from agentlens.kernel.master.task_cleanup_loop import TaskCleanupLoop
 from agentlens.kernel.notify import NotifyClient
+from agentlens.kernel.worker.judge_execution import WorkerJudgeExecution
 from agentlens.logging import get_logger
 
 
@@ -31,6 +33,13 @@ class MasterCoroutines:
 class Runtime:
     def __init__(self, settings: Settings, session_factory=None) -> None:
         self.settings = settings
+        self.judge_execution = WorkerJudgeExecution(
+            ConnectionLimiter(
+                max_concurrency=settings.llm_judge_max_concurrency,
+                max_queue=settings.llm_judge_max_queue,
+                max_wait_seconds=settings.llm_judge_max_wait_seconds,
+            )
+        )
         self._log = get_logger("runtime")
         self._sf = session_factory or make_session_factory(
             make_engine(
@@ -285,6 +294,7 @@ class Runtime:
                     self_uuid=s.instance_uuid,
                     session_factory=self._sf,
                     trace_deletion=trace_deletion,
+                    judge_execution=self.judge_execution,
                 )
                 await runner.run(task_uuid)
             finally:

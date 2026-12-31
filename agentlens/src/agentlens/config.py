@@ -138,6 +138,12 @@ class Settings(SandboxInputSettings):
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
     master_execute_concurrency: int = Field(10, ge=1, alias="MASTER_EXECUTE_CONCURRENCY")
     worker_execute_concurrency: int = Field(10, ge=1, alias="WORKER_EXECUTE_CONCURRENCY")
+    # Worker-local LLM Judge dispatch limits per model connection.
+    llm_judge_max_concurrency: int = Field(4, ge=1, le=16, alias="LLM_JUDGE_MAX_CONCURRENCY")
+    llm_judge_max_queue: int = Field(16, ge=0, le=64, alias="LLM_JUDGE_MAX_QUEUE")
+    llm_judge_max_wait_seconds: float = Field(
+        30.0, gt=0, le=300, alias="LLM_JUDGE_MAX_WAIT_SECONDS"
+    )
     # Custom Rule sandbox
     custom_rule_worker_pool_size: int = Field(
         3,
@@ -220,6 +226,9 @@ class Settings(SandboxInputSettings):
             "master_execute_tasks": self.master_execute_tasks,
             "master_execute_concurrency": self.master_execute_concurrency,
             "worker_execute_concurrency": self.worker_execute_concurrency,
+            "llm_judge_max_concurrency": self.llm_judge_max_concurrency,
+            "llm_judge_max_queue": self.llm_judge_max_queue,
+            "llm_judge_max_wait_seconds": self.llm_judge_max_wait_seconds,
             "log_dir": self.log_dir,
             "log_level": self.log_level,
             "log_stdout": self.log_stdout,
