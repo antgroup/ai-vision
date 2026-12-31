@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,13 @@ func (a *App) Deploy() error {
 		return err
 	}
 	defer unlock()
+	return a.deployLocked()
+}
+
+// UpgradeLocked 复用标准启停和迁移流程，调用方必须持有部署与驱动锁。
+func (a *App) UpgradeLocked() error {
+	a.offlineUpgrade = true
+	defer func() { a.offlineUpgrade = false }()
 	return a.deployLocked()
 }
 
@@ -125,12 +133,18 @@ func (a *App) deployLocked() error {
 
 	meta.Blueprint = a.Vars["BLUEPRINT_PATH"]
 	if err := a.State.SaveMeta(meta); err != nil {
+		if a.offlineUpgrade {
+			return fmt.Errorf("persist deployment metadata: %w", err)
+		}
 		a.Log.Warn("could not persist deploy metadata: %v", err)
 	}
 	// Persist the override set so status/destroy/redeploy in this namespace
 	// resolve the same containers, ports and datastore without re-passing --var.
 	if a.Deferred == nil {
 		if err := a.State.SaveVars(a.Overrides); err != nil {
+			if a.offlineUpgrade {
+				return fmt.Errorf("persist deployment variables: %w", err)
+			}
 			a.Log.Warn("could not persist variable overrides: %v", err)
 		}
 	}
@@ -150,6 +164,10 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 	// component's own process/container starts. Use them for datastore
 	// schema migrations the app expects to exist at boot (alembic / django
 	// migrate). postStart runs after the component is healthy instead.
+	if a.offlineUpgrade {
+		// 离线升级时不改用户保存的拉取策略，跳过内置镜像拉取步骤。
+		c.PreStart = slices.DeleteFunc(slices.Clone(c.PreStart), func(step Step) bool { return step.Name == "pull image" })
+	}
 	if len(c.PreStart) > 0 {
 		if err := a.RunSteps(c, c.PreStart, vars, "prestart"); err != nil {
 			return err
@@ -171,7 +189,7 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 			err = a.Log.WaitHealthy(a.Ctx, components.Canonical(c.Name), h)
 		}
 		if err != nil {
-			if a.Deferred == nil {
+			if a.Deferred == nil && !a.offlineUpgrade {
 				a.dumpLogs(c)
 			}
 			return err
@@ -194,7 +212,7 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 			a.bootstrapFailureStage = "organization_discovery"
 		}
 		if err := a.runDiscovery(c, vars, discovered); err != nil {
-			if a.Deferred == nil {
+			if a.Deferred == nil && !a.offlineUpgrade {
 				a.dumpLogs(c)
 			}
 			return err
@@ -334,6 +352,9 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 		return fmt.Errorf("remove stale container %s: %w", name, err)
 	}
 	args := []string{"run", "-d", "--name", name}
+	if a.offlineUpgrade {
+		args = append(args, "--pull", "never")
+	}
 	if limit := expand(c.MemoryLimit, vars); limit != "" {
 		args = append(args, "--memory", limit)
 	}
@@ -557,4 +578,13 @@ func underAny(path string, roots []string) bool {
 		}
 	}
 	return false
+}
+
+// UpgradeHealthy 沿用组件现有只读就绪探针，不输出探针响应。
+func (a *App) UpgradeHealthy(c Component) bool {
+	if c.Health == nil {
+		return false
+	}
+	ready, _ := a.Log.Probe(a.Ctx, a.componentHealth(c, a.ComponentVars(c)), 10*time.Second)
+	return ready
 }

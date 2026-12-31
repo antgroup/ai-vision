@@ -938,6 +938,70 @@ The old `blueprints/` files are generated copies, retained for existing commands
 and explicit `--file` paths. See the [component mapping](../deploy/components.json)
 for the CLI role, legacy configuration keys and physical resource names.
 
+### Offline upgrade of one managed Docker deployment
+
+Use this path on native Linux amd64 for a v0.7.1 installation created with
+the built-in Docker blueprint, managed OceanBase CE, saved release variables
+and a manually installed `aiv` on PATH. The target must be an upgrade-capable
+build from the v0.9.0 release cycle or later. Earlier CLIs cannot run this
+command. Use a trusted upgrade-capable binary as the driver and give it the
+existing permanent CLI path.
+
+Obtain `SHA256SUMS`, `release-manifest.json`, `release-images.vars.yaml` and
+`aiv-linux-x64.tar.gz` from the **same trusted release-images build**. Verify
+publisher provenance separately before executing the driver. The checksums
+only detect changes relative to that inventory. Keep the four original files
+together. A stripped `release prepare` directory is insufficient. Load all
+five target image digests into the local daemon ahead of time and keep the
+running source images, including the pinned database image, available.
+
+```sh
+"$driver" upgrade --from-dir "$bundle" --namespace "$namespace" --workdir "$workdir" \
+  --cli-path "$(command -v aiv)" --dry-run
+```
+
+Review the instance, versions, prerequisite checks and destination. The dry
+run uses temporary files and leaves services, saved state and the permanent
+CLI unchanged. Take a recoverable backup before proceeding. Keep maintenance
+access exclusive through the retry window. Older Docker CLIs and external
+automation can bypass the deployment locks. Migrations are forward-only.
+Use `--yes` to confirm both prerequisites.
+
+```sh
+"$driver" upgrade --from-dir "$bundle" --namespace "$namespace" --workdir "$workdir" \
+  --cli-path "$(command -v aiv)" --yes
+```
+
+The command ignores ambient `AIV_VAR_*` values. It overlays the five image
+references and release record on the saved settings. It checks ownership,
+ports, secrets, database volumes, metastore, image identities, service
+readiness and the version endpoint before accepting the deployment. All
+images must already be present. No pull runs during the upgrade.
+
+If only CLI installation fails, correct the cause and repeat the same command.
+The retry rechecks the saved settings and running container identities and
+start times, then installs only the CLI. Use `--dry-run` first to inspect the
+pending replacement. If the service update itself was interrupted and its
+result cannot be verified, stop and inspect the deployment before recovery.
+The private `state/upgrade/` directory retains the journal, original settings
+and verified release inputs. Protect those files like the installation
+credentials and exclude them from shared logs.
+
+For a disposable Linux amd64 drill, prepare both complete bundles as above,
+extract the verified v0.7.1 CLI as `$baseline/aiv` and choose an unused receipt
+path. From the repository root, run the
+[upgrade drill](../deploy/tests/docker_upgrade_smoke.py) on an isolated daemon.
+
+```sh
+python3 deploy/tests/docker_upgrade_smoke.py --baseline "$baseline" --target "$bundle" \
+  --driver "$driver" --receipt "$receipt"
+```
+
+The drill uses a temporary CLI and a generated instance. It records the
+source and target builds, ports, volumes, health, old and new Trace reads and
+service start times across an injected failure of the final CLI rename. It
+cleans up its own test deployment.
+
 ### Choosing images and upgrading
 
 Use **Release** (latest published stable) by default, or **Daily** when the
