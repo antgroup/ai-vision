@@ -519,9 +519,9 @@ class LLMJudge:
                                 "request permission persistence failed"
                             ) from None
                     count += 1
-                    resp = self._post(url, payload, headers)
-                    if gate is not None:
-                        gate.observe(generation, resp.status_code, resp.headers.get("Retry-After"))
+                    resp = self._post(url, payload, headers, gate, generation)
+                    if gate is not None and resp.status_code != 429:
+                        gate.observe(generation, resp.status_code, None)
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
@@ -613,13 +613,16 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
-            return self._client.post(url, json=payload, headers=headers)
+    def _post(
+        self, url: str, payload: dict, headers: dict, gate: ConnectionGate | None, generation: int
+    ) -> httpx.Response:
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
-            # 重建限长响应时仅保留限流所需的响应头，避免二次解码。
-            delay = response.headers.get("Retry-After")
-            timing = {"Retry-After": delay} if delay and delay.isascii() else {}
+            # 读响应体可能阻塞或超时。收到响应头就启动冷却，同一响应只记一次。
+            if gate is not None and response.status_code == 429:
+                gate.observe(generation, 429, response.headers.get("Retry-After"))
+            if self.response_limit_bytes is None:
+                response.read()
+                return response
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
@@ -627,7 +630,6 @@ class LLMJudge:
                     return httpx.Response(
                         response.status_code,
                         content=b"{}",
-                        headers=timing,
                         request=response.request,
                         extensions={"response_limit_reached": True},
                     )
@@ -635,7 +637,6 @@ class LLMJudge:
             return httpx.Response(
                 response.status_code,
                 content=bytes(chunks),
-                headers=timing,
                 request=response.request,
             )
 

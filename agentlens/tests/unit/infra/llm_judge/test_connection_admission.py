@@ -249,3 +249,50 @@ def test_http_date_and_invalid_retry_after(monkeypatch):
     assert admission._retry_after("Thu, 01 Jan 1970 00:03:00 GMT") == 80
     for value in (None, "", "-1", "invalid", "0", "9" * 5000):
         assert admission._retry_after(value) == 1
+
+
+@pytest.mark.parametrize("limit", [None, 256])
+@pytest.mark.parametrize("timeout", [False, True])
+def test_429_at_headers_while_reading_body(make_judge, limit, timeout):
+    reading, release, posted = Event(), Event(), Event()
+    started = []
+
+    class SlowBody(httpx.SyncByteStream):
+        def __iter__(self):
+            started.append(monotonic())
+            reading.set()
+            if timeout:
+                raise httpx.ReadTimeout("mock body timeout")
+            assert release.wait(4)
+            yield b"{}"
+
+    def limited(_):
+        return httpx.Response(429, headers={"Retry-After": "1"}, stream=SlowBody())
+
+    def next_request(_):
+        posted.set()
+        return ok()
+
+    first = make_judge("A", limited, response_limit_bytes=limit)
+    second = make_judge("A", next_request, response_limit_bytes=limit)
+    other = make_judge("B", lambda _: ok(), response_limit_bytes=limit)
+    attempts = TrialAttempts()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        blocked = pool.submit(first.judge, "fixture")
+        try:
+            assert reading.wait(2)
+            if timeout:
+                with pytest.raises(JudgeUnavailable):
+                    blocked.result(timeout=1)
+            waiting = pool.submit(second.judge, "fixture", attempts=attempts)
+            assert pool.submit(other.judge, "fixture").result(timeout=1)["metrics"]
+            assert not posted.wait(0.1)
+            assert attempts.reserved == 0
+        finally:
+            release.set()
+        with pytest.raises(JudgeUnavailable):
+            blocked.result(timeout=2)
+        assert waiting.result(timeout=3)["metrics"]
+        assert attempts.reserved == 1
+        assert monotonic() - started[0] >= 0.98
+        assert admission._gates["A"].generation == 1
