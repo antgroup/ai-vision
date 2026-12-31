@@ -448,3 +448,41 @@ func TestStopReportsSeekdbOwnerExit(t *testing.T) {
 		})
 	}
 }
+
+func TestStorageFormatGuard(t *testing.T) {
+	dir := t.TempDir()
+	database := filepath.Join(dir, "seekdb")
+	if err := os.Mkdir(database, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The image creates an empty directory in a new volume. A start that was
+	// interrupted after that still belongs to the current format.
+	for _, content := range []string{"", "partial"} {
+		if content != "" {
+			if err := os.WriteFile(filepath.Join(database, "store"), []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := claimStorage(dir); err != nil {
+			t.Fatalf("rejected its own data: %v", err)
+		}
+	}
+	marker := filepath.Join(dir, "seekdb-format")
+	for _, format := range []string{"", "1.4.0\n", "1.5.0\n"} {
+		if err := os.WriteFile(marker, []byte(format), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if claimStorage(dir) == nil {
+			t.Fatalf("accepted storage format %q", format)
+		}
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimStorage(dir); err == nil || !strings.Contains(err.Error(), "--upgrade") {
+		t.Fatalf("accepted earlier data without a format marker: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("changed a volume that it refused: %v %v", entries, err)
+	}
+}

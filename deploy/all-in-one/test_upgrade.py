@@ -14,8 +14,8 @@ from test_personal_smoke import installer as aio
 
 
 NAME, SOURCE = "personal", "a" * 64
-TARGET, PLATFORM = "v0.8.1", "linux/arm64"
-COPY = "personal-data-v0-8-1"
+TARGET, PLATFORM = "v0.9.0", "linux/arm64"
+COPY = "personal-data-seekdb-1-4-1"
 
 
 def container(name, volume, state="running"):
@@ -45,13 +45,14 @@ class UpgradeTests(unittest.TestCase):
         self.args = SimpleNamespace(name=NAME, timeout=60)
         product = dict(source_repository=aio.REPO, release_tag=TARGET, source_sha="c" * 40, build_id="1.1")
         self.manifest = dict(platform=PLATFORM, release_tag=TARGET, source_candidate=product)
-        self.encoded = base64.b64encode(json.dumps(dict(product, product_version="0.8.1")).encode()).decode()
+        self.encoded = base64.b64encode(json.dumps(dict(product, product_version=TARGET[1:])).encode()).decode()
         self.output = self.mock("output", side_effect=self.docker)
         self.info = self.mock("container_info", side_effect=lambda n: self.source if n == NAME else None)
         self.mock("verified_image")
         self.mock("verify_resource", return_value=True)
         self.stop = self.mock("clean_stop")
-        self.migrate = self.mock("migrate_copy", return_value="stage")
+        self.migrate = self.mock("migrate_data")
+        self.mock("engine_version", side_effect=lambda image: aio.NEW_ENGINE if image == "image" else aio.OLD_ENGINE)
         self.wait = self.mock("wait_healthy")
         self.ports = self.mock("check_ports")
         self.volume_labels = {aio.OWNER: NAME, aio.RELEASE: "v0.7.1"}
@@ -67,9 +68,9 @@ class UpgradeTests(unittest.TestCase):
         if cmd[:2] == ("image", "inspect"):
             return json.dumps(["AIVISION_RELEASE_MANIFEST_BASE64=" + self.encoded])
         if cmd[:2] == ("volume", "ls"):
-            return COPY if self.copy_exists else ""
+            return "\n".join(["personal-data"] + [COPY] * self.copy_exists)
         if cmd[:2] == ("volume", "inspect"):
-            labels = self.volume_labels if cmd[-1] == NAME + "-data" else aio.upgrade_labels(NAME, self.copy_owner)
+            labels = self.volume_labels if cmd[-1] == NAME + "-data" else aio.upgrade_labels(NAME, self.copy_owner, TARGET)
             if "--format" in cmd:
                 return json.dumps(labels)
             return json.dumps([{"Driver": "local", "Labels": labels}])
@@ -90,9 +91,9 @@ class UpgradeTests(unittest.TestCase):
         aio.upgrade(self.args, self.manifest, "image")
 
     def test_preflight_fails_before_any_disruption(self):
-        for change in ("disk", "owner", "unknown release", "restart", "auto remove", "shared", "identity", "ports"):
+        for change in ("disk", "one copy only", "owner", "unknown release", "restart", "auto remove", "shared", "identity", "ports"):
             with self.subTest(change=change):
-                self.free = 0 if change == "disk" else 2 ** 31
+                self.free = {"disk": 0, "one copy only": 2 ** 30 + 2047}.get(change, 2 ** 31)
                 self.volume_labels = {aio.OWNER: "other" if change == "owner" else NAME,
                                       aio.RELEASE: "v0.7.0" if change == "unknown release" else "v0.8.0"}
                 self.source["HostConfig"]["RestartPolicy"]["Name"] = "always" if change == "restart" else "no"
@@ -117,10 +118,10 @@ class UpgradeTests(unittest.TestCase):
     def test_migration_exhausts_space_after_preflight(self):
         def fill_disk(*args):
             self.free, self.copy_exists = 0, True
-            helper = {"Id": "copy", "Config": {"Labels": aio.upgrade_labels(NAME, SOURCE)}}
+            helper = {"Id": "copy", "Config": {"Labels": aio.upgrade_labels(NAME, SOURCE, TARGET)}}
             self.info.side_effect = {
                 "personal-upgrading": container("personal-upgrading", "personal-data", "exited"),
-                "personal-upgrade-copy": helper,
+                "personal-upgrade-import": helper,
             }.get
             raise ValueError("migration ran out of space")
 
@@ -134,7 +135,7 @@ class UpgradeTests(unittest.TestCase):
             self.run_upgrade()
         self.wait.assert_called_once_with(SOURCE, "personal-upgrading", 300)
         removal = self.commands.index(("volume", "rm", COPY))
-        self.assertLess(self.commands.index(("container", "rm", "--force", "copy")), removal)
+        self.assertLess(self.commands.index(("container", "rm", "--force", "--volumes", "copy")), removal)
         self.assertLess(removal, self.commands.index(("start", SOURCE)))
         self.assertNotIn(("volume", "rm", "personal-data"), self.commands)
         self.assertEqual(self.commands[-1], ("rename", SOURCE, NAME))
@@ -163,7 +164,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn("127.0.0.1:9876:4318", create)
         self.assertIn("AIVISION_TELEMETRY_IMPORT_ENABLED=true", create)
         self.assertNotIn("UNRELATED_SETTING=private", create)
-        self.assertIn("type=volume,source=personal-data-v0-8-1,target=/data", create)
+        self.assertIn(f"type=volume,source={COPY},target=/data", create)
         commit = ("rename", SOURCE, "personal-before-upgrade")
         self.assertLess(self.commands.index(commit), self.commands.index(("start", "live")))
 
@@ -208,7 +209,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.commands[-1], ("rename", SOURCE, NAME))
 
     def test_recovery_keeps_the_committed_copy_after_new_writes(self):
-        live = container(NAME, "personal-data-v0-8-1", "exited")
+        live = container(NAME, COPY, "exited")
         live["Config"]["Labels"][aio.UPGRADE_FROM] = SOURCE
         self.info.side_effect = {NAME: live, "personal-before-upgrade": container(
             "personal-before-upgrade", "personal-data", "exited")}.get
@@ -218,10 +219,10 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(any("rm" in c for c in self.commands))
 
     def test_recovery_refuses_running_target_or_foreign_helper(self):
-        for resource in (NAME, "personal-upgrade-copy"):
+        for resource in (NAME, "personal-upgrade-import"):
             with self.subTest(resource=resource):
                 self.info.side_effect = {"personal-upgrading": self.source, resource:
-                                         container(resource, "personal-data-v0-8-1")}.get
+                                         container(resource, COPY)}.get
                 with self.assertRaises(ValueError):
                     aio.recover_upgrade(NAME, PLATFORM, 20)
                 self.assertFalse(any("rm" in c or c[0] == "start" for c in self.commands))
@@ -230,6 +231,17 @@ class UpgradeTests(unittest.TestCase):
         self.info.side_effect = {"personal-before-upgrade": self.source}.get
         with self.assertRaisesRegex(ValueError, "stale backup"):
             aio.instance_volume(NAME)
+
+    def test_completed_older_upgrade_cannot_fall_back_to_either_backup(self):
+        self.info.side_effect = {
+            "personal-before-upgrade": container("personal-before-upgrade", "personal-data", "exited"),
+            "personal-before-seekdb-upgrade": container("personal-before-seekdb-upgrade", aio.legacy_volume(NAME), "exited"),
+        }.get
+        with patch.object(aio, "volume_names", return_value=["personal-data", aio.legacy_volume(NAME)]), \
+                self.assertRaisesRegex(ValueError, "stale backup"):
+            aio.instance_volume(NAME)
+        with patch.object(aio, "volume_names", return_value=["personal-data", aio.legacy_volume(NAME), COPY]):
+            self.assertEqual(aio.instance_volume(NAME), COPY)
 
 
 class OrdinaryInstallTests(unittest.TestCase):
