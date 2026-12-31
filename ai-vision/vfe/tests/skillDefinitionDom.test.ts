@@ -88,11 +88,16 @@ async function definitionFixture(configs: unknown[] = []) {
     return exports as T
   }
   const root = createRoot(dom.window.document.getElementById("root")!)
+  const { TooltipProvider } = load<{
+    TooltipProvider: ComponentType<{ children?: ReactNode }>
+  }>("components/ui/tooltip.tsx")
   return {
     document: dom.window.document,
     load,
     async renderNode(node: ReactNode) {
-      await act(async () => root.render(node))
+      await act(async () =>
+        root.render(createElement(TooltipProvider, null, node))
+      )
     },
     async cleanup() {
       await act(async () => root.unmount())

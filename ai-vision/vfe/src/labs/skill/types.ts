@@ -54,7 +54,8 @@ export interface SkillStat {
   /** True only when every observed call was derived from path shapes. */
   derived: boolean
   calls: number
-  errors: number
+  /** Invocation errors only. Older responses may omit either failure count. */
+  errors?: number
   /** File reads that failed before Skill usage. */
   failedReads?: number
   /** Optional for responses from older backends. */

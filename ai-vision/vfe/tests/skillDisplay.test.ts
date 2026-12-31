@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
+import { skillFailureSummary } from "../src/labs/skill/skillFailures.ts"
 
 // Pure-function module under test; reuse the loader pattern from
 // decision.test.ts so bundler path aliases work under Node's test runner.
@@ -2544,6 +2545,55 @@ test("native trace search finds the visible Skill name and original tool title",
     assert.deepEqual(getNativeSpanSearchFields(span, "deploy"), ["name"])
     assert.deepEqual(getNativeSpanSearchFields(span, "read_file"), ["name"])
     assert.deepEqual(getNativeSpanSearchFields(span, "other"), [])
+  }
+})
+
+test("period failures count events separately and deduplicate affected Skills by name", () => {
+  const stats = [
+    { name: "A", failedReads: 2, calls: 0, errors: 0 },
+    { name: "B", failedReads: 0, calls: 4, errors: 1 },
+    { name: "C", failedReads: 1, calls: 1, errors: 1 },
+    { name: "D", failedReads: 0, calls: 1, errors: 0 },
+  ]
+  const byName = new Map(stats.map((stat) => [stat.name, stat]))
+  const result = skillFailureSummary(byName, { skillCount: 4 })
+  assert.deepEqual(result.read, {
+    total: 3,
+    affected: 2,
+    names: new Set(["A", "C"]),
+  })
+  assert.deepEqual(result.invocation, {
+    total: 2,
+    affected: 2,
+    names: new Set(["B", "C"]),
+  })
+  assert.deepEqual(result.all, new Set(["A", "B", "C"]))
+})
+
+test("missing failure counters preserve unknown totals and keep known matches filterable", () => {
+  const stats = new Map([
+    ["missing reads", { errors: 1 }],
+    ["missing errors", { failedReads: 2 }],
+    ["invalid", { failedReads: -1, errors: NaN }],
+  ])
+  const result = skillFailureSummary(stats, { skillCount: 3, errors: 4 })
+  assert.equal(result.read.total, null)
+  assert.equal(result.read.affected, null)
+  assert.equal(result.invocation.total, 4)
+  assert.equal(result.invocation.affected, null)
+  assert.deepEqual(result.read.names, new Set(["missing errors"]))
+  assert.deepEqual(result.invocation.names, new Set(["missing reads"]))
+  assert.deepEqual(result.all, new Set(["missing reads", "missing errors"]))
+})
+
+test("an incomplete Skill list cannot establish zero failures from zero rows", () => {
+  const missing = skillFailureSummary(new Map(), { skillCount: 1 })
+  const empty = skillFailureSummary(new Map(), { skillCount: 0 })
+  for (const kind of ["read", "invocation"] as const) {
+    assert.equal(missing[kind].total, null)
+    assert.equal(missing[kind].affected, null)
+    assert.equal(empty[kind].total, 0)
+    assert.equal(empty[kind].affected, 0)
   }
 })
 

@@ -45,6 +45,7 @@ import {
   skillQueryErrorCode,
   skillTraceHref,
 } from "@/labs/skill/skillDisplay"
+import { skillFailureSummary } from "@/labs/skill/skillFailures"
 import type {
   SkillCallRef,
   SkillLoadState,
@@ -197,19 +198,18 @@ export function SkillPage() {
     () => new Map(observedStats.map((stat) => [stat.name, stat])),
     [observedStats]
   )
-  const observedIds = useMemo(
-    () => new Set(observedStats.map((stat) => stat.name)),
-    [observedStats]
+  const failures = useMemo(
+    () => skillFailureSummary(statByName, data?.overview),
+    [statByName, data?.overview]
   )
   const allNames = useMemo(
-    () => [
-      ...new Set([
-        ...observedStats.map((stat) => stat.name),
-        ...configs.map((config) => config.name),
-      ]),
-    ],
-    [observedStats, configs]
+    () => [...new Set([...statByName.keys(), ...configByName.keys()])],
+    [statByName, configByName]
   )
+  const selectFilter = (value: string) => {
+    setFilter(value)
+    setVisible(24)
+  }
   const matchesFilter = (name: string, value: string) => {
     const stat = statByName.get(name),
       config = configByName.get(name),
@@ -218,8 +218,11 @@ export function SkillPage() {
       value === "all" ||
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
+      (value === "error" && failures.all.has(name)) ||
+      (value === "read" && failures.read.names.has(name)) ||
+      (value === "invocation" && failures.invocation.names.has(name)) ||
+      (value === "inferred" &&
+        (failures.read.names.has(name) || !!provenance?.inferred)) ||
       (value === "reported" && !!provenance?.reported)
     )
   }
@@ -228,6 +231,8 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "read",
+    "invocation",
     "inferred",
     "reported",
   ]
@@ -244,12 +249,11 @@ export function SkillPage() {
       .sort((a, b) => {
         const x = statByName.get(a),
           y = statByName.get(b)
-        const value = (stat: SkillStat | undefined) =>
-          sort === "p95"
-            ? stat?.p95Ms
-            : sort === "errors"
-              ? stat?.errorRate
-              : stat?.calls
+        const value = (stat: SkillStat | undefined) => {
+          if (sort === "p95") return stat?.p95Ms
+          if (sort === "errors") return stat?.calls ? stat.errorRate : null
+          return stat?.calls
+        }
         return sort === "name"
           ? a.localeCompare(b)
           : (value(y) ?? -1) - (value(x) ?? -1) || a.localeCompare(b)
@@ -380,10 +384,13 @@ export function SkillPage() {
         </div>
         <LabsAgentQueryNotice />
         {canQueryStats ? (
-          <LabsCatalogueOverview columns={4} loading={statsQuery.isLoading}>
+          <LabsCatalogueOverview columns={6} loading={statsQuery.isLoading}>
             {data ? (
               <SkillOverview
                 overview={data.overview}
+                failures={failures}
+                filter={filter}
+                onFilter={selectFilter}
                 slowestSkillName={slowest((stat) => stat.p95Ms)}
                 slowestP50SkillName={slowest((stat) => stat.p50Ms)}
               />
@@ -395,7 +402,7 @@ export function SkillPage() {
             title={t("labs.skill.skillList")}
             counts={
               <LabsInventoryCounts
-                observed={data && observedStats.length}
+                observed={data && statByName.size}
                 configured={configsQuery.data && configs.length}
               />
             }
@@ -428,10 +435,7 @@ export function SkillPage() {
               aria-label={t("labs.skill.topic.filter")}
               value={filter}
               disabled={statsState !== "ready"}
-              onChange={(event) => {
-                setFilter(event.target.value)
-                setVisible(24)
-              }}
+              onChange={(event) => selectFilter(event.target.value)}
               className={cn(
                 FIELD_CLASS,
                 "disabled:opacity-50",
@@ -596,7 +600,7 @@ export function SkillPage() {
         open={canManage && importOpen}
         onOpenChange={setImportOpen}
         spaceId={spaceId}
-        observedSkillNames={[...observedIds]}
+        observedSkillNames={[...statByName.keys()]}
       />
     </SpaceAgentGuard>
   )
