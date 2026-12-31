@@ -10,6 +10,7 @@ import {
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceQueryTimeRange } from "@/agents/types/langfuse"
 import { DialogContent } from "@/components/dialogs/DialogContent"
+import { TraceRecordControls } from "@/components/traces/shared/TraceRecordControls"
 import { fetchNativeTraceDetail } from "@/components/traces-otel/api"
 import { Button } from "@/components/ui/button"
 import {
@@ -375,7 +376,7 @@ function DependencyTable({
                     colSpan={source.traces.length + 3}
                     className="block px-4 py-3 @min-[800px]:table-cell"
                   >
-                    <SourceSpans {...source} cells={row.cells} />
+                    <SourceSpans {...source} row={row} />
                   </td>
                 </tr>
               )}
@@ -387,15 +388,18 @@ function DependencyTable({
   )
 }
 
+const SOURCE_PAGE_SIZE = 5
+
 function SourceSpans({
   traces,
   spaceId,
   agentUuid,
   onOpenSource,
-  cells,
-}: SourceProps & { cells: ComparisonResult["rows"][number]["cells"] }) {
+  row,
+}: SourceProps & { row: ComparisonResult["rows"][number] }) {
   const { t } = useTranslation()
   const [params] = useSearchParams()
+  const [limit, setLimit] = useState(SOURCE_PAGE_SIZE)
   const opener = useRef<HTMLAnchorElement>(null)
   useEffect(() => {
     if (params.has("traceId") || !opener.current) return
@@ -408,49 +412,70 @@ function SourceSpans({
   search.set("agent_uuid", agentUuid)
   search.set("source_system", "signoz")
 
+  // Each path has one display limit across all traces in selection order.
+  const shown = Math.min(limit, row.calls)
+  const visible: string[][] = []
+  let remaining = shown
+  for (const cell of row.cells) {
+    if (!remaining) break
+    const ids = cell?.spanIds.slice(0, remaining) ?? []
+    visible.push(ids)
+    remaining -= ids.length
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="text-muted-foreground">
-        {t("traceInsights.sources")}
-      </span>
-      {cells.map((cell, index) => {
-        const trace = traces[index]
-        const base = setTraceSessionTimeRange(
-          new URLSearchParams(search),
-          trace.sessionTimeRange
-        )
-        return cell?.spanIds.map((spanId) => (
-          <a
-            key={JSON.stringify([trace.traceId, spanId])}
-            href={buildTraceDetailHref(
-              base,
-              trace.traceId,
-              trace.timeRange,
-              spanId
-            )}
-            onClick={(event) => {
-              if (
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return
-              event.preventDefault()
-              opener.current = event.currentTarget
-              onOpenSource(trace, spanId)
-            }}
-            className="inline-flex min-w-0 items-center gap-2 rounded-md border bg-card px-2 py-1.5 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <span className="font-semibold">{traceLabels[index]}</span>
-            <span className="font-mono break-all">{spanId}</span>
-            <SquareArrowOutUpRight
-              aria-hidden
-              className="size-3 shrink-0 text-muted-foreground"
-            />
-          </a>
-        ))
-      })}
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-muted-foreground">
+          {t("traceInsights.sources")}
+        </span>
+        {visible.map((spanIds, index) => {
+          if (!spanIds.length) return null
+          const trace = traces[index]
+          const base = setTraceSessionTimeRange(
+            new URLSearchParams(search),
+            trace.sessionTimeRange
+          )
+          return spanIds.map((spanId) => (
+            <a
+              key={JSON.stringify([trace.traceId, spanId])}
+              href={buildTraceDetailHref(
+                base,
+                trace.traceId,
+                trace.timeRange,
+                spanId
+              )}
+              onClick={(event) => {
+                if (
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return
+                event.preventDefault()
+                opener.current = event.currentTarget
+                onOpenSource(trace, spanId)
+              }}
+              className="inline-flex min-w-0 items-center gap-2 rounded-md border bg-card px-2 py-1.5 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span className="font-semibold">{traceLabels[index]}</span>
+              <span className="font-mono break-all">{spanId}</span>
+              <SquareArrowOutUpRight
+                aria-hidden
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            </a>
+          ))
+        })}
+      </div>
+      <TraceRecordControls
+        shown={shown}
+        total={row.calls}
+        onMore={() => setLimit(shown + SOURCE_PAGE_SIZE)}
+        onAll={() => setLimit(row.calls)}
+        onCollapse={() => setLimit(SOURCE_PAGE_SIZE)}
+      />
     </div>
   )
 }

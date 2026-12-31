@@ -70,7 +70,12 @@ function run(services: string[], index: number) {
 const runs = callsByTrace.map(run)
 const [a, b, c, d, e, f] = runs.map(({ detail }) => detail.traceId)
 
-async function openList(page: Page, language = "en-US", theme = "light") {
+async function openList(
+  page: Page,
+  language = "en-US",
+  theme = "light",
+  sample = runs
+) {
   await prepare(page, language)
   await page.addInitScript(
     (theme) => localStorage.setItem("theme", theme),
@@ -80,15 +85,20 @@ async function openList(page: Page, language = "en-US", theme = "light") {
   const requests: URL[] = []
   const failures = new Set<string>()
   const details = new Map<string, NativeTraceDetailResponse>(
-    runs.map(({ detail }) => [detail.traceId, detail])
+    sample.map(({ detail }) => [detail.traceId, detail])
   )
   await page.route("**/signoz/traces/list", (route) =>
     route.fulfill({
       json: {
         code: 0,
         data: {
-          data: runs.map(({ row }) => row),
-          meta: { page: 1, limit: 20, totalItems: runs.length, totalPages: 1 },
+          data: sample.map(({ row }) => row),
+          meta: {
+            page: 1,
+            limit: 20,
+            totalItems: sample.length,
+            totalPages: 1,
+          },
         },
       },
     })
@@ -182,6 +192,7 @@ test("compares only the checked runs and returns from the exact source span", as
   await expect(dialog).not.toContainText(/retry|success|billing/i)
   await docs.getByRole("button").click()
   await expect(dialog.getByRole("link")).toHaveCount(4)
+  await expect(dialog.locator("[data-trace-record-controls]")).toHaveCount(0)
   await page.screenshot({
     path: testInfo.outputPath("baseline-c.png"),
     animations: "disabled",
@@ -409,6 +420,107 @@ test("only 3–5 traces can open insights; other selection actions keep their li
 
 for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   for (const theme of ["light", "dark"]) {
+    test(`${language} ${theme}: dense sources page across traces and retain the last link on return`, async ({
+      page,
+    }, testInfo) => {
+      const sample = [
+        ["docs", "docs", "docs", "docs", "crm", "crm", "tickets", "tickets"],
+        ["docs", "docs", "docs", "docs", "crm", "crm", "tickets", "tickets"],
+        ["docs", "docs", "docs", "docs", "crm", "crm", "tickets"],
+      ].map(run)
+      const { insights, dialog, baseline, requests, unexpected } =
+        await openList(page, language, theme, sample)
+      const links = dialog.getByRole("link")
+      const controls = dialog.locator("[data-trace-record-controls]")
+      const action = (key: string, count = 0) =>
+        controls.getByRole("button", {
+          name: uiText(language, "traceRecords." + key).replace(
+            "{{count}}",
+            String(count)
+          ),
+          exact: true,
+        })
+      const expectWindow = async (shown: number, total: number) => {
+        await expect(links).toHaveCount(shown)
+        await expect(controls.getByRole("status")).toHaveText(
+          uiText(language, "traceRecords.shown")
+            .replace("{{shown}}", String(shown))
+            .replace("{{total}}", String(total))
+        )
+      }
+      await insights.click()
+      const docs = dialog.getByRole("row", { name: /docs\.search/ })
+      await docs.getByRole("button").click()
+      await expect(docs.getByRole("cell").first()).toHaveText("12")
+      await page.mouse.move(0, 0)
+      await page.screenshot({
+        path: testInfo.outputPath(`sources-${language}-${theme}.png`),
+        animations: "disabled",
+      })
+      await expectWindow(5, 12)
+      await expect(links.last()).toHaveAccessibleName("B docs-search-1")
+      await action("more", 5).click()
+      await expectWindow(10, 12)
+      await expect(links.last()).toHaveAccessibleName("C docs-search-2")
+      await action("all").click()
+      await expectWindow(12, 12)
+      const targets = await links.evaluateAll((items) =>
+        items.map((item) => {
+          const params = new URL((item as HTMLAnchorElement).href).searchParams
+          return [params.get("traceId"), params.get("focus_span")]
+        })
+      )
+      expect(targets).toEqual(
+        [a, b, c].flatMap((id) =>
+          [1, 2, 3, 4].map((n) => [id, `docs-search-${n}`])
+        )
+      )
+      await baseline(b).check()
+      await expectWindow(12, 12)
+      expect(requests).toHaveLength(3)
+      const last = dialog.getByRole("link", { name: "C docs-search-4" })
+      await last.click()
+      const drawer = page.getByTestId("native-trace-detail")
+      await expect(drawer).toHaveAttribute("data-guide-state", "ready")
+      await expect(drawer).toHaveAttribute("data-guide-trace", c)
+      await expect(drawer).toHaveAttribute(
+        "data-guide-selected",
+        "docs-search-4"
+      )
+      await page.keyboard.press("Escape")
+      await expect(last).toBeFocused()
+      await expect(baseline(b)).toBeChecked()
+      await expectWindow(12, 12)
+      await page.screenshot({
+        path: testInfo.outputPath(`sources-return-${language}-${theme}.png`),
+        animations: "disabled",
+      })
+      await action("collapse").click()
+      await expectWindow(5, 12)
+      await expect(docs.getByRole("cell").first()).toHaveText("12")
+      await page.setViewportSize({ width: 390, height: 844 })
+      await dialog.getByRole("button", { name: "crm.search" }).click()
+      await expectWindow(5, 6)
+      await controls.scrollIntoViewIfNeeded()
+      await expect(action("all")).toBeInViewport({ ratio: 1 })
+      await expect(action("more", 1)).toBeInViewport({ ratio: 1 })
+      expect(
+        await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)
+      ).toBe(true)
+      await page.screenshot({
+        path: testInfo.outputPath(`sources-${language}-${theme}-narrow.png`),
+        animations: "disabled",
+      })
+      await action("more", 1).click()
+      await expectWindow(6, 6)
+      await dialog.getByRole("button", { name: "tickets.search" }).click()
+      await expect(links).toHaveCount(5)
+      await expect(controls).toHaveCount(0)
+      await docs.getByRole("button").click()
+      await expectWindow(5, 12)
+      expect(unexpected).toEqual([])
+    })
+
     test(`${language} ${theme}: baseline and sources stay reachable at narrow widths`, async ({
       page,
     }, testInfo) => {
