@@ -2,15 +2,22 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { analyze } from "../src/components/traces/assistant/analysis.ts"
-import type { EvidenceRow } from "../src/components/traces/assistant/evidence.ts"
+import {
+  nativeSpans,
+  type EvidenceRow,
+} from "../src/components/traces/assistant/evidence.ts"
 import {
   archivedMeasures,
+  groupMeasures,
+  groupScore,
   insightFor,
   insightQuestion,
   leads,
   type Insight,
 } from "../src/components/traces/assistant/insights.ts"
+import { formatDurationMs } from "../src/components/traces-otel/format.ts"
 import { answerLocally } from "../src/components/traces/assistant/local.ts"
+import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
 
 const t = (key: string, values?: Record<string, unknown>) =>
   key + JSON.stringify(values ?? {})
@@ -162,5 +169,141 @@ test("localized starters still resolve on reuse without persisting sample-specif
       }
     }
     assert.equal(insightFor(insightQuestion("coverage", translate)), "coverage")
+    assert.equal(
+      insightFor(insightQuestion("tool-consecutive", translate)),
+      "tool-consecutive"
+    )
   }
+})
+
+test("consecutive tool failures promote a lead, keep archived measures label-free, and link each cited span in UI", async () => {
+  const spans = [
+    {
+      trace_id: "trace",
+      span_id: "span-a-1",
+      parent_span_id: "root",
+      name: "fetch",
+      status_code: 2,
+      start_time_unix_nano: "1790000000100000000",
+      end_time_unix_nano: "1790000000110000000",
+      resource: { "service.name": "private-service" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "private-tool-a",
+      },
+    },
+    {
+      trace_id: "trace",
+      span_id: "span-a-2",
+      parent_span_id: "root",
+      name: "fetch",
+      status_code: 2,
+      start_time_unix_nano: "1790000000120000000",
+      end_time_unix_nano: "1790000000130000000",
+      resource: { "service.name": "private-service" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "private-tool-a",
+      },
+    },
+    {
+      trace_id: "trace",
+      span_id: "span-a-3",
+      parent_span_id: "root",
+      name: "fetch",
+      status_code: 1,
+      start_time_unix_nano: "1790000000140000000",
+      end_time_unix_nano: "1790000000150000000",
+      resource: { "service.name": "private-service" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "private-tool-a",
+      },
+    },
+    {
+      trace_id: "trace",
+      span_id: "span-b-4",
+      parent_span_id: "root",
+      name: "other",
+      status_code: 2,
+      start_time_unix_nano: "1790000000160000000",
+      end_time_unix_nano: "1790000000170000000",
+      resource: { "service.name": "private-service" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "private-tool-b",
+      },
+    },
+    {
+      trace_id: "trace",
+      span_id: "span-a-5",
+      parent_span_id: "root",
+      name: "fetch",
+      status_code: 2,
+      start_time_unix_nano: "1790000000180000000",
+      end_time_unix_nano: "1790000000190000000",
+      resource: { "service.name": "private-service" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "private-tool-a",
+      },
+    },
+  ]
+  const evidenceRows = nativeSpans(spans)
+  assert.equal(evidenceRows[0].service, "private-service")
+  assert.equal(nativeSpans(spans, true)[0].service, undefined)
+
+  const stats = await run(evidenceRows)
+  const featured = leads(stats, "spans", t).featured
+  assert.equal(featured[0].id, "tool-consecutive")
+  assert.equal(featured[0].label, "private-service / private-tool-a")
+  assert.doesNotMatch(insightQuestion(featured[0].id, t), /private/)
+
+  const answer = answerLocally({
+    question: "Check consecutive tool failures",
+    scope: "spans",
+    stats,
+    rows: evidenceRows,
+    t,
+  })
+  const archived = archivedMeasures(answer, evidenceRows.length, t).join(" ")
+  assert.match(archived, /"start":1,"end":2/)
+  assert.match(archived, /\[3\]/)
+  assert.doesNotMatch(archived, /private-service|private-tool-a|span-a-/)
+
+  // Render InsightResults and verify clicking each cited span opens the original call.
+  const { InsightResults } = nativeUiHarness({
+    "react-i18next": {
+      useTranslation: () => ({ t, i18n: { language: "en-US" } }),
+    },
+    "./AssistantPlot": { AssistantPlot: "AssistantPlot" },
+    "../../traces-otel/format": { formatDurationMs },
+    "./insights": { groupMeasures, groupScore },
+  }).load<
+    typeof import("../src/components/traces/assistant/InsightResults.tsx")
+  >("components/traces/assistant/InsightResults.tsx")
+  const inspected: string[] = []
+  const tree = InsightResults({
+    answer,
+    rows: evidenceRows,
+    total: evidenceRows.length,
+    onInspect: (id: string) => inspected.push(id),
+  })
+  const buttons = uiElements(tree, "button")
+  const failureButtons = buttons.filter(
+    (node) => node.props["data-testid"] === "consecutive-failure-span"
+  )
+  const successButtons = buttons.filter(
+    (node) => node.props["data-testid"] === "consecutive-failure-success-span"
+  )
+  const recoveryNotes = uiElements(tree, "p").filter(
+    (node) => node.props["data-testid"] === "consecutive-recovery-note"
+  )
+  assert.deepEqual(failureButtons.map(uiText), ["[1]", "[2]"])
+  assert.deepEqual(successButtons.map(uiText), ["[3]"])
+  assert.equal(recoveryNotes.length, 1)
+  for (const button of [...failureButtons, ...successButtons]) {
+    ;(button.props.onClick as () => void)()
+  }
+  assert.deepEqual(inspected, ["span-a-1", "span-a-2", "span-a-3"])
 })

@@ -101,6 +101,89 @@ const groups = partition(data).map((calls, id) => {
     refs: references(calls)
   };
 });
+// Identify uninterrupted runs of >= 2 explicit failures for the same service
+// and tool in strict non-concurrent order under one resolved parent.
+const toolsByParent = new Map();
+for (const row of data) {
+  if (row.callType !== 'tool' || row.parentKey === null) continue;
+  let list = toolsByParent.get(row.parentKey);
+  if (!list) {
+    list = [];
+    toolsByParent.set(row.parentKey, list);
+  }
+  list.push(row);
+}
+const consecutiveRuns = [];
+for (const calls of toolsByParent.values()) {
+  let current = null;
+  let prev = null;
+  let maxEnd = -Infinity;
+  const flush = (immediateSuccessRef) => {
+    if (current && current.refs.length >= 2) {
+      consecutiveRuns.push(
+        immediateSuccessRef !== undefined
+          ? { ...current, immediateSuccessRef }
+          : current
+      );
+    }
+    current = null;
+  };
+  for (let i = 0; i < calls.length; i++) {
+    const call = calls[i];
+    const start = call.startMs;
+    const end =
+      start !== null && call.durationMs !== null
+        ? start + call.durationMs
+        : null;
+    const nextStart = i + 1 < calls.length ? calls[i + 1].startMs : null;
+    const sameStartAsPrev =
+      start !== null && prev !== null && prev.startMs === start;
+    const sameStartAsNext = start !== null && nextStart === start;
+    const overlapsPrior = start !== null && maxEnd > start;
+    const ambiguous =
+      start === null || sameStartAsPrev || sameStartAsNext || overlapsPrior;
+    const sequentialFromPrev =
+      !ambiguous &&
+      prev !== null &&
+      prev.startMs !== null &&
+      start > prev.startMs;
+
+    if (
+      current &&
+      sequentialFromPrev &&
+      call.status === 'ok' &&
+      call.toolKey === current.toolKey &&
+      call.serviceKey === current.serviceKey
+    ) {
+      flush(call.ref);
+    } else if (
+      call.status === 'error' &&
+      call.toolKey !== null &&
+      !ambiguous
+    ) {
+      if (
+        current &&
+        sequentialFromPrev &&
+        call.toolKey === current.toolKey &&
+        call.serviceKey === current.serviceKey
+      ) {
+        current.refs.push(call.ref);
+      } else {
+        flush(undefined);
+        current = {
+          serviceKey: call.serviceKey,
+          toolKey: call.toolKey,
+          refs: [call.ref]
+        };
+      }
+    } else {
+      flush(undefined);
+    }
+    if (end !== null && end > maxEnd) maxEnd = end;
+    prev = call;
+  }
+  flush(undefined);
+}
 const result = [{
   ...metrics(data, measured, usage),
   p50Ms: percentile(measured, 0.50),
@@ -109,7 +192,8 @@ const result = [{
     model: forType(r => r.callType === 'model'),
     both: forType(r => r.callType === 'tool' || r.callType === 'model')
   },
-  unknownCallTypes: data.filter(r => r.callType === 'unknown').length
+  unknownCallTypes: data.filter(r => r.callType === 'unknown').length,
+  consecutiveRuns
 }, ...groups];`
 
 const count = z.number().int().nonnegative()
@@ -144,10 +228,17 @@ const metrics = z.object({
   errorMean: z.number().nonnegative().nullable(),
   timed: count,
 })
+const consecutiveRunMetric = z.object({
+  serviceKey: count,
+  toolKey: count,
+  refs: z.array(z.number().int().positive()).min(2),
+  immediateSuccessRef: z.number().int().positive().optional(),
+})
 const results = metrics.extend({
   p50Ms: z.number().nonnegative().nullable(),
   byType: z.object({ tool: metrics, model: metrics, both: metrics }),
   unknownCallTypes: count,
+  consecutiveRuns: z.array(consecutiveRunMetric),
 })
 
 const groupMetrics = z.object({
@@ -165,6 +256,12 @@ const groupMetrics = z.object({
   refs,
 })
 
+export type ConsecutiveToolFailureRun = {
+  tool: string
+  service?: string
+  refs: number[]
+  immediateSuccessRef?: number
+}
 export type GroupStats = z.infer<typeof groupMetrics> & {
   kind: GroupKind
   label: string
@@ -182,7 +279,7 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     engine: { type: "javascript" },
   })
   try {
-    const { data, labels, overlap } = groupRows(rows)
+    const { data, labels, services, overlap } = groupRows(rows)
     await ava.source({ type: "json", options: { data } })
     const profile = await ava
       .profile({ metrics: ["null_count", "max"] }, undefined, signal)
@@ -197,19 +294,28 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
       QUERY,
       {
         maxRows: labels.length + 1,
-        maxResultBytes: 8192 + labels.length * 1024,
+        maxResultBytes: 8192 + labels.length * 1024 + rows.length * 16,
       },
       signal
     )
     signal.throwIfAborted()
     if (response.truncated || response.data.length !== labels.length + 1)
       throw new Error("Incomplete AVA group analysis")
-    const { p50Ms, ...stats } = results.parse(response.data[0])
+    const { p50Ms, consecutiveRuns, ...stats } = results.parse(response.data[0])
     const groups: GroupStats[] = labels.map((label, index) => {
       const group = groupMetrics.parse(response.data[index + 1])
       if (overlap[index]) group.tokenSum = null
       return { ...label, ...group }
     })
+    const consecutiveToolFailures: ConsecutiveToolFailureRun[] =
+      consecutiveRuns.map(
+        ({ serviceKey, toolKey, refs, immediateSuccessRef }) => ({
+          tool: labels[toolKey].label,
+          ...(services[serviceKey] ? { service: services[serviceKey] } : {}),
+          refs,
+          ...(immediateSuccessRef !== undefined ? { immediateSuccessRef } : {}),
+        })
+      )
     const field = (name: string, metric: string) => {
       const value = profile?.models[0]?.columns.find((c) => c.name === name)
         ?.metrics[metric]
@@ -219,6 +325,7 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     return {
       ...stats,
       groups,
+      consecutiveToolFailures,
       profile: {
         missingDuration:
           field("durationMs", "null_count") ?? total - summary.duration_count,

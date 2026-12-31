@@ -5086,7 +5086,15 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}}の欠損 {{n}}/{{total}} 件",
       "reads": "· {{n}} 件の呼び出しに出現",
-      "reported": "トークンを報告したモデル呼び出し {{n}}/{{total}} 件"
+      "reported": "トークンを報告したモデル呼び出し {{n}}/{{total}} 件",
+      "consecutiveAsk": "連続したツール失敗を確認",
+      "consecutiveHint": "· {{n}} 回連続失敗（[{{start}}]–[{{end}}]）",
+      "consecutiveSummary": "{{tools}} 件のツールで {{runs}} 件の連続失敗区間を検出しました。既存の失敗合計もあわせて表示しています。",
+      "noConsecutive": "同一の親スパンおよびサービス内で、2 回以上連続する明示的なツール失敗は検出されませんでした。",
+      "consecutiveRecoveryNote": "同一ツールの直後の成功は分けて表示しています。その成功だけではタスク全体の復旧を意味しません。",
+      "consecutiveHeading": "連続ツール失敗区間",
+      "consecutiveRange": "連続失敗 · {{n}} 件の呼び出し（[{{start}}]–[{{end}}]）",
+      "immediateSuccess": "直後の同一ツール成功"
     },
     "starters": {
       "errors": "エラーが出た呼び出し",

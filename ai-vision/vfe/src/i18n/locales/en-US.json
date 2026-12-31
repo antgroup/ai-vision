@@ -5084,7 +5084,15 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}} missing · {{n}}/{{total}}",
       "reads": "· Seen in {{n}} calls",
-      "reported": "Tokens reported for {{n}}/{{total}} model calls"
+      "reported": "Tokens reported for {{n}}/{{total}} model calls",
+      "consecutiveAsk": "Check consecutive tool failures",
+      "consecutiveHint": "· {{n}} consecutive failures ([{{start}}]–[{{end}}])",
+      "consecutiveSummary": "Found {{runs}} consecutive failure run(s) across {{tools}} tool(s). Existing failure totals are retained below.",
+      "noConsecutive": "No consecutive tool failure runs of 2 or more explicit failures were found under the same parent and service.",
+      "consecutiveRecoveryNote": "An immediate success for the same tool is reported separately and does not establish recovery of the entire task.",
+      "consecutiveHeading": "Consecutive tool failure runs",
+      "consecutiveRange": "Consecutive failures · {{n}} calls ([{{start}}]–[{{end}}])",
+      "immediateSuccess": "Immediate same-tool success"
     },
     "starters": {
       "errors": "Which calls failed?",
