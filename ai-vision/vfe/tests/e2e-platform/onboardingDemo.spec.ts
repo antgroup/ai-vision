@@ -35,6 +35,7 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   const runPath = `/api/v1/spaces/${scope}/diagnose/runs`
   const demoWrites: unknown[] = []
   const diagnosisWrites: { trace_ids: string[]; diagnoser_uuid: string }[] = []
+  const inferenceRequests: string[] = []
   const toolSyncRequests: string[] = []
   const pageErrors: string[] = []
   page.on("request", (request) => {
@@ -42,6 +43,7 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     const path = new URL(request.url()).pathname
     if (path === demoPath) demoWrites.push(request.postDataJSON())
     if (path === runPath) diagnosisWrites.push(request.postDataJSON())
+    if (path.endsWith("/trace-assistant/ask")) inferenceRequests.push(path)
     if (path.includes("/labs/mcp/configs/") && path.endsWith("/tools"))
       toolSyncRequests.push(path)
   })
@@ -241,6 +243,53 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await openDemoTrace()
   const detail = page.getByTestId("native-trace-detail")
   await expect(detail).toHaveAttribute("data-guide-state", "ready")
+  const assistant = detail.getByTestId("trace-assistant")
+  const log = assistant.locator('[role="log"]')
+  const citation = log.getByTestId("trace-evidence")
+  const askAboutTools = async (traceId: string) => {
+    await expect(detail).toHaveAttribute("data-guide-trace", traceId)
+    await expect(detail).toHaveAttribute("data-guide-selected", "")
+    await detail.getByTestId("trace-assistant-open").click()
+    await expect(log).toBeEmpty()
+    const question = label("productGuide.exercise.question")
+    await assistant.getByRole("button", { name: question, exact: true }).click()
+    await expect(log).toContainText(question)
+  }
+  await expect(card).toContainText(label("productGuide.phases.exerciseB"))
+  await askAboutTools(demo.trace_id)
+  await expect(citation).toHaveCount(1)
+  await expect(citation).toContainText("retrieve_policy")
+  await capture("02c-ava-b")
+  await citation.click()
+  await expect(detail).toHaveAttribute(
+    "data-guide-selected",
+    demo.scenarios.mcp.span_id
+  )
+  const mcpSpan = detail.locator('[data-product-guide="mcp-span"]')
+  await expect(mcpSpan).toContainText("504 Gateway Timeout")
+  await capture("02d-ava-source")
+  await card
+    .getByRole("button", { name: label("productGuide.actions.openTraceA") })
+    .click()
+  await askAboutTools(demo.comparison_trace_id)
+  const connect = card.getByRole("button", {
+    name: label("productGuide.connectAction"),
+    exact: true,
+  })
+  await expect(connect).toBeVisible()
+  await expect(log).toContainText(
+    label("traceAssistant.toolFailures")
+      .replace("{{total}}", "2")
+      .replace("{{measured}}", "2")
+      .replace("{{errors}}", "0")
+  )
+  await expect(citation).toHaveCount(0)
+  await expect(log).not.toContainText(/retrieve_policy|504 Gateway Timeout/)
+  await capture("02e-ava-a")
+  await card
+    .getByRole("button", { name: label("productGuide.continue"), exact: true })
+    .click()
+  await expect(detail).toHaveAttribute("data-guide-trace", demo.trace_id)
   const mcpSummary = detail.locator('[data-product-guide="mcp-summary"]')
   const mcpService = mcpSummary
     .getByRole("row")
@@ -253,9 +302,9 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await expect(mcpCalls).toHaveCount(2)
   const firstCall = mcpCalls.first().getByRole("button").first()
   const callSpanId = await firstCall.getAttribute("title")
+  expect(callSpanId).toBe(demo.scenarios.mcp.span_id)
   await firstCall.click()
   await expect(detail).toHaveAttribute("data-guide-selected", callSpanId!)
-  const mcpSpan = detail.locator('[data-product-guide="mcp-span"]')
   await expect(mcpSpan).toBeVisible()
   await expect(mcpSpan).toContainText("retrieve_policy")
   await expect(mcpSpan).toContainText("504 Gateway Timeout")
@@ -475,6 +524,12 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   expect((await list(agentPath)).agents).toHaveLength(1)
   await expect(metrics).toHaveAttribute("data-guide-state", "ready")
   await openDemoTrace()
+  await card
+    .getByRole("button", {
+      name: label("productGuide.exercise.skip"),
+      exact: true,
+    })
+    .press("Enter")
   await expect(mcpService).toBeVisible()
   await expect(card).toContainText(label("productGuide.steps.enhanced"))
   await capture("07-mcp-replay")
@@ -488,6 +543,7 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     .click()
   await expect(card).toContainText(label("productGuide.phases.diagnosis"))
   expect(toolSyncRequests).toEqual([])
+  expect(inferenceRequests).toEqual([])
   expect((await list(modelsPath)).items).toEqual([])
   expect(pageErrors).toEqual([])
   await testInfo.attach("readback", {

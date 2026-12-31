@@ -4,6 +4,7 @@ import { localVersionObservation } from "./version.fixtures"
 
 export const guideTraceId = "a1111111111111111111111111111111"
 export const guideComparisonTraceId = "b1111111111111111111111111111111"
+const controlTraceId = "91111111111111111111111111111111"
 export const guideThirdTraceId = "c1111111111111111111111111111111"
 export const guideSkillTraceId = "c2222222222222222222222222222222"
 export const guideSkillSpanId = "5555555555555555"
@@ -33,6 +34,8 @@ export type FixtureState = {
   demoPostUnavailable?: boolean
   demoTraceReads?: number
   demoReadThrottled?: boolean
+  demoToolFailure?: "A" | "B"
+  availableModel?: boolean
   metricsQueries?: Record<string, string>[]
   comparisonTraceReads?: number
   comparisonDetailError?: boolean
@@ -193,6 +196,57 @@ const guideComparisonTrace = {
     output: "Policy found",
   },
 }
+
+// Keep the same receipt and span IDs when moving the failure between traces.
+// B repeats one MCP tool, while A makes two different calls.
+function policyTrace(detail: typeof guideTrace, failedTrace: "A" | "B") {
+  const isB = detail.traceId === guideTraceId
+  const root = detail.spans[0]
+  const call = (id: string, tool: string, start: number, failed: boolean) => {
+    const result = failed
+      ? JSON.stringify({
+          content: `Error executing tool ${tool}: 504 Gateway Timeout: the Orion policy index exceeded its 250 ms retrieval deadline.`,
+        })
+      : '{"result":"ok"}'
+    return {
+      ...span(
+        id,
+        root.span_id,
+        tool,
+        start,
+        350,
+        {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": `mcp__storage_policy__${tool}`,
+          "gen_ai.tool.call.arguments": '{"tenant":"orion"}',
+          "gen_ai.tool.call.result": result,
+        },
+        failed
+      ),
+      trace_id: detail.traceId,
+    }
+  }
+  return {
+    ...detail,
+    spans: [
+      root,
+      call(
+        isB ? "3333333333333333" : "5555555555555555",
+        "retrieve_policy",
+        100,
+        isB && failedTrace === "B"
+      ),
+      call(
+        isB ? "7777777777777777" : "6666666666666666",
+        isB ? "retrieve_policy" : "calculate_storage",
+        500,
+        !isB && failedTrace === "A"
+      ),
+    ],
+    semantics: { ...detail.semantics, output: "Storage forecast" },
+  }
+}
+
 const guideThirdTrace = {
   ...guideDemoTrace,
   traceId: guideThirdTraceId,
@@ -745,6 +799,7 @@ export function guideFixture(
                 "diagnosis.read",
                 "telemetry.trace.read",
                 "telemetry.trace.read_sensitive",
+                ...(state.availableModel ? ["model_connection.read"] : []),
                 "model_pricing.read",
               ],
           collaboration_enabled: true,
@@ -853,6 +908,7 @@ export function guideFixture(
             "diagnosis.read",
             "telemetry.trace.read",
             "telemetry.trace.read_sensitive",
+            ...(state.availableModel ? ["model_connection.read"] : []),
             "model_pricing.read",
           ],
     })
@@ -1447,7 +1503,7 @@ export function guideFixture(
         : [
             {
               ...traceRow,
-              trace_id: "91111111111111111111111111111111",
+              trace_id: controlTraceId,
               name: "Control trace 601",
             },
           ]
@@ -1499,6 +1555,15 @@ export function guideFixture(
           output: guideTrace.semantics.output,
         })),
     })
+  if (state.secondAgentName && path.endsWith(`/trace/${controlTraceId}/detail`))
+    return ok({
+      ...guideTrace,
+      traceId: controlTraceId,
+      spans: guideTrace.spans.map((entry) => ({
+        ...entry,
+        trace_id: controlTraceId,
+      })),
+    })
   if (path.endsWith(`/trace/${guideTraceId}/detail`)) {
     if (state.demoWrites?.length) {
       state.demoTraceReads = (state.demoTraceReads ?? 0) + 1
@@ -1516,6 +1581,8 @@ export function guideFixture(
         body: { code: 503, message: "Fixture detail unavailable" },
       }
     const detail = state.demoWrites?.length ? guideDemoTrace : guideTrace
+    if (state.demoToolFailure)
+      return ok(policyTrace(detail, state.demoToolFailure))
     return ok(
       state.partialTrace
         ? { ...detail, meta: { complete: false, expectedSpanCount: 4 } }
@@ -1529,6 +1596,8 @@ export function guideFixture(
         status: 503,
         body: { code: 503, message: "Fixture comparison unavailable" },
       }
+    if (state.demoToolFailure)
+      return ok(policyTrace(guideComparisonTrace, state.demoToolFailure))
     return ok(
       state.comparisonPartial
         ? {
@@ -1582,8 +1651,22 @@ export function guideFixture(
     })
   if (path.endsWith("/sessions/usage")) return ok({ data: [] })
   if (path.endsWith("/sessions/io")) return ok({ data: [] })
-  if (path.endsWith("/diagnose/model-connections") && method === "GET")
-    return ok({ items: [] })
+  if (path.endsWith("/diagnose/model-connections") && method === "GET") {
+    const items = state.availableModel
+      ? [
+          {
+            uuid: "connection-a",
+            space_uuid: guideSpace,
+            name: "Trace review",
+            endpoint: "https://example.invalid/v1",
+            model_name: "review-model",
+            api_key_configured: true,
+            status: "available",
+          },
+        ]
+      : []
+    return ok({ items, total: items.length })
+  }
   if (path.endsWith("/diagnose/datasets/dataset-a") && method === "GET")
     return ok({ uuid: "dataset-a", spec: {} })
   if (path.endsWith("/diagnose/datasets/dataset-b") && method === "GET")

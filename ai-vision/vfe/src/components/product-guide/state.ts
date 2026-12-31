@@ -35,6 +35,8 @@ export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  "exerciseB",
+  "exerciseA",
   "enhanced",
   "enhancedCall",
   "mcpConfig",
@@ -64,6 +66,7 @@ export interface GuideProgress {
     traceId: string
     ruleUuid: string
     comparisonTraceId?: string
+    returnAgentUuid?: string
     mcpConfigSeen?: boolean
     evidenceSpanId?: string
     subagentTraceId?: string
@@ -91,6 +94,9 @@ export function readGuideProgress(key: string): GuideProgress | null {
     if (
       !value ||
       !guideSteps.includes(value.step) ||
+      (["exerciseB", "exerciseA"].includes(value.step) &&
+        ["active", "paused"].includes(value.status) &&
+        !value.demo?.comparisonTraceId) ||
       !["active", "paused", "dismissed", "completed"].includes(value.status)
     )
       return null

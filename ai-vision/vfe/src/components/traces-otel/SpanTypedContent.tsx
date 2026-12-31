@@ -229,11 +229,13 @@ export function SpanTypedContent({
     }
   }, [text, json, wrap, isTree, previewLines, ownDisclosure])
   const monospaced = kind !== "markdown"
-  const showWrap =
-    monospaced &&
-    !isTree &&
-    (typeof value === "string" || structured) &&
-    (!compact || overflowing || !wrap)
+  const canWrap =
+    monospaced && !isTree && (typeof value === "string" || structured)
+  const persistentWrap = canWrap && (!compact || !wrap)
+  const showWrap = persistentWrap || (canWrap && overflowing)
+  // A toolbar added by overflow must not widen the text that triggered it.
+  // Otherwise a result near the line limit can alternate layouts every frame.
+  const copyGutter = externalCopy && !structured && !persistentWrap
   const textOverflowing = !isTree && !media && !ownDisclosure && overflowing
   const toolbar = structured || showWrap || textOverflowing
   const copy = externalCopy ? (
@@ -360,7 +362,7 @@ export function SpanTypedContent({
         role={isTree ? "region" : undefined}
         aria-label={isTree ? t("spanContent.json") : undefined}
         tabIndex={isTree ? 0 : undefined}
-        className={`min-w-0 text-xs leading-6 ${toolbar || !externalCopy ? "" : "pr-8"} ${flowingTree ? "" : isTree ? "overflow-auto" : ownDisclosure || (media && !json) || expanded ? "" : "overflow-hidden"}`}
+        className={`min-w-0 text-xs leading-6 ${copyGutter ? "pr-8" : ""} ${flowingTree ? "" : isTree ? "overflow-auto" : ownDisclosure || (media && !json) || expanded ? "" : "overflow-hidden"}`}
         style={
           flowingTree || ownDisclosure || (media && !json)
             ? undefined
