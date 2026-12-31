@@ -576,7 +576,7 @@ async def test_failed_dispatch_cas_does_not_consume_capacity(session, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("release", ["succeeded", "canceled", "push_failed"])
+@pytest.mark.parametrize("release", ["succeeded", "canceled", "drained", "push_failed"])
 async def test_released_capacity_is_available_on_next_scan(session, release):
     worker = "w1/1.1.1.1"
     HeartbeatTable(session).upsert("w1", "1.1.1.1")
@@ -598,6 +598,18 @@ async def test_released_capacity_is_available_on_next_scan(session, release):
         assert table.mark_succeeded(pending[0], worker, 1)
     elif release == "canceled":
         assert table.cas_cancel(pending[0])
+    elif release == "drained":
+        assert table.cas_start_running(pending[0], worker)
+        assert table.cas_cancel(pending[0])
+        await loop.tick()
+        assert table.get_by_uuid(pending[1]).status == TaskStatus.PENDING
+
+        assert table.acknowledge_cancellation(pending[0], worker, 1)
+        assert table.finish_cancellation(pending[0], worker, 1, commit=False)
+        session.rollback()
+        await loop.tick()
+        assert table.get_by_uuid(pending[1]).status == TaskStatus.PENDING
+        assert table.finish_cancellation(pending[0], worker, 1)
     notifier.ok = True
     notifier.calls.clear()
 

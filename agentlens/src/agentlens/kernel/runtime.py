@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+from threading import Event
 
 from agentlens.config import Settings
 from agentlens.infra.ob.engine import make_engine, make_session_factory
@@ -31,6 +32,7 @@ class MasterCoroutines:
 class Runtime:
     def __init__(self, settings: Settings, session_factory=None) -> None:
         self.settings = settings
+        self.shutdown_event = Event()
         self._log = get_logger("runtime")
         self._sf = session_factory or make_session_factory(
             make_engine(
@@ -52,6 +54,7 @@ class Runtime:
             set_custom_rule_worker_pool,
         )
 
+        self.shutdown_event.clear()
         pool = CustomRuleWorkerPool(size=self.settings.custom_rule_worker_pool_size)
         pool.start()
         set_custom_rule_worker_pool(pool)
@@ -117,6 +120,7 @@ class Runtime:
             await asyncio.sleep(self.settings.sandbox_cleanup_interval_sec)
 
     async def stop(self) -> None:
+        self.shutdown_event.set()
         self._kill_master()
         for t in self._tasks:
             t.cancel()
@@ -285,6 +289,7 @@ class Runtime:
                     self_uuid=s.instance_uuid,
                     session_factory=self._sf,
                     trace_deletion=trace_deletion,
+                    shutdown_event=self.shutdown_event,
                 )
                 await runner.run(task_uuid)
             finally:

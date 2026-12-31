@@ -162,6 +162,14 @@ Each timeout applies to an HTTP phase. No database lock spans model I/O. Executo
 outstanding work returns. The owner then writes `canceled` and `finished_at` and releases
 its slot. Previously saved records remain. The incomplete batch publishes no TaskStats.
 
+If the terminal write fails, the drained Runner keeps its slot and retries only the cancellation
+CAS in a fresh transaction. The retry delay doubles from 250 ms to a maximum of 5 seconds.
+Each try requires the original Task, Worker, attempt and a stopping phase. A lost commit reply
+or a superseded attempt therefore ends in a harmless CAS miss. Retries leave the first finish
+time, cancellation message and Judge ledger intact. A live heartbeat prevents rescue during
+drain and retry. Losing leadership lets local Runners finish. Worker shutdown interrupts the
+retry delay and leaves any unresolved request for recovery.
+
 On a dead heartbeat or Worker restart, recovery finalizes either stopping phase directly
 as `canceled` regardless of the attempt limit. A stale Worker can still account for an
 admitted call by ticket. Missing receipts remain unknown. Further dispatch, terminal writes
@@ -184,6 +192,8 @@ and run `.venv/bin/pytest tests/unit/kernel/worker/test_running_cancellation.py 
 test drives Task HTTP endpoints and the internal Worker with 100 synthetic Traces, in-memory
 telemetry and a slow model transport. It blocks the second request, checks the stop boundary,
 allows the reply and verifies accounting, slot reuse, stale dispatch and trend exclusion.
+It also disconnects the database driver between the terminal update and commit, simulates
+a lost commit reply, and checks same-Worker takeover and shutdown during a failed finish.
 
 ### 调度流程（Master 视角）
 

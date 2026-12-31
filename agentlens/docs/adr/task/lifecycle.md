@@ -67,6 +67,7 @@ supersedes:
   - task/lifecycle@20260823-0234
 related_records:
   - task/attempt-ownership@20261231-1810
+  - scheduler/task-dispatch@20261231-2227
   - scheduler/task-recovery@20261231-1810
   - task-runner/execution-pipeline@20261231-1810
 affected_objects:

@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import cast
 
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from agentlens.diagnoser.base import (
     ApplicabilitySkipped,
@@ -110,6 +111,7 @@ DEFAULT_PRE_EVALUATE_BATCH_SIZE = 100
 _DIAGNOSIS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="diagnosis")
 _ANSWER_PREVIEW = 500
 _CONTROL_INTERVAL_SEC = 0.25
+_MAX_FINISH_RETRY_SEC = 5.0
 
 
 class _AttemptStopped(Exception):
@@ -455,6 +457,7 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        shutdown_event: Event | None = None,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -469,6 +472,7 @@ class Runner:
         if session_factory is None and isinstance(task_table, TaskTable):
             session_factory = make_session_factory(task_table.s.get_bind())
         self._session_factory = session_factory
+        self._shutdown = shutdown_event or Event()
         self._stopping = Event()
         self._next_control_check = 0.0
         self._sandbox_service = (
@@ -544,15 +548,19 @@ class Runner:
                 self.tasks.defer_dispatched(task_uuid, self.self_uuid)
             elif str(exc) == "source_data_deleted":
                 attempt = self.tasks.claim_running(task_uuid, self.self_uuid)
-                if attempt is not None:
+                if attempt is None:
+                    return
+                marked = False
+                try:
                     marked = self.tasks.mark_failed(
                         task_uuid,
                         worker=self.self_uuid,
                         attempt=attempt,
                         msg_append="diagnosis source deleted",
                     )
+                finally:
                     if not marked:
-                        self.tasks.finish_cancellation(task_uuid, self.self_uuid, attempt)
+                        self._finish_cancellation(task_uuid, attempt)
             else:
                 raise
 
@@ -660,7 +668,30 @@ class Runner:
             self._close_executors()
             # A request can win after the last poll but before success, failure or deferral.
             if not finalized and self._session_factory is not None:
-                self.tasks.finish_cancellation(task_uuid, self.self_uuid, attempt)
+                self._finish_cancellation(task_uuid, attempt)
+
+    def _finish_cancellation(self, task_uuid: str, attempt: int) -> None:
+        """Retry only the drained owner's terminal CAS while this Worker is alive."""
+        delay = _CONTROL_INTERVAL_SEC
+        while True:
+            try:
+                # Release the Runner's read transaction or failed write before checkout.
+                self.tasks.s.rollback()
+                with self._session_factory() as session:
+                    TaskTable(session).finish_cancellation(task_uuid, self.self_uuid, attempt)
+                # A miss also ends cleanup, including a prior commit with a lost reply.
+                return
+            except (SQLAlchemyError, OSError) as exc:
+                self._log.warning(
+                    "runner.cancellation_finish_failed",
+                    task_uuid=task_uuid,
+                    attempt=attempt,
+                    error_type=type(exc).__name__,
+                )
+                # Once heartbeats stop, rescue or startup can finish the durable request.
+                if self._shutdown.wait(delay):
+                    return
+                delay = min(delay * 2, _MAX_FINISH_RETRY_SEC)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():

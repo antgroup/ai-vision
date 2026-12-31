@@ -46,6 +46,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Scheduler → Task Runner | [scheduler/leader-election@20260823-0234](../scheduler/leader-election.md#scheduler-leader-election20260823-0234) | 以数据库租约和递增 fenced token 选主 |
 | Scheduler → Task Runner | [scheduler/task-dispatch@20260823-0234](../scheduler/task-dispatch.md#scheduler-task-dispatch20260823-0234) | Master 扫描到期 Task 并以 CAS 派发 |
 | Scheduler → Task Runner | [scheduler/task-dispatch@20260909-1639](../scheduler/task-dispatch.md#scheduler-task-dispatch20260909-1639) | 以已分配 Task 负载和逐次容量检查进行派单 |
+| Scheduler → Task Runner | [scheduler/task-dispatch@20261231-2227](../scheduler/task-dispatch.md#scheduler-task-dispatch20261231-2227) | Count assigned Tasks until cancellation finishes |
 | Scheduler → Task Runner | [scheduler/task-recovery@20260823-0234](../scheduler/task-recovery.md#scheduler-task-recovery20260823-0234) | 按超时、心跳和 attempt 上限恢复异常 Task |
 | Scheduler → Task Runner | [scheduler/task-recovery@20261231-1810](../scheduler/task-recovery.md#scheduler-task-recovery20261231-1810) | Resolve accepted cancellation before retrying a lost Worker |
 | Security → Task Runner | [security/service-authentication@20260823-0234](../security/service-authentication.md#security-service-authentication20260823-0234) | HTTP 服务使用预共享 token 和执行 fence |
@@ -81,6 +82,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260823-1933](../executor/pre-evaluation.md#executor-pre-evaluation20260823-1933) | pre-evaluate 以 DiagnosisResult 返回轻量终态 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
+| Scheduler ↔ Task Runner | [scheduler/task-dispatch@20261231-2227](../scheduler/task-dispatch.md#scheduler-task-dispatch20261231-2227) | Count assigned Tasks until cancellation finishes |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260823-1933](../task-stats/metric-counters.md#task-stats-metric-counters20260823-1933) | 直接按 Metric verdict 累计现有指标计数 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260902-1729](../task-stats/metric-counters.md#task-stats-metric-counters20260902-1729) | 以 skipped 分离诊断器局部不适用目标 |
 | Task ↔ Task Runner | [task/attempt-ownership@20261231-1810](../task/attempt-ownership.md#task-attempt-ownership20261231-1810) | Fence sample admission and terminal writes by attempt |

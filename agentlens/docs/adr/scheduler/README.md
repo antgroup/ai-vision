@@ -38,6 +38,7 @@ scope: Leader election, task dispatch, and failure recovery
 | Task → Scheduler | [task/lifecycle@20260823-0234](../task/lifecycle.md#task-lifecycle20260823-0234) | Task 使用明确状态机和非抢占式执行 |
 | Task → Scheduler | [task/lifecycle@20261231-1810](../task/lifecycle.md#task-lifecycle20261231-1810) | Accept cooperative cancellation from execution history |
 | Task → Scheduler | [task/retention@20260823-0234](../task/retention.md#task-retention20260823-0234) | Master 分批清理超过保留期的终态 Task |
+| Task Runner ↔ Scheduler | [task-runner/execution-pipeline@20261231-1810](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261231-1810) | Stop sample admission and drain in-flight evaluations |
 | Task ↔ Scheduler | [task/attempt-ownership@20261231-1810](../task/attempt-ownership.md#task-attempt-ownership20261231-1810) | Fence sample admission and terminal writes by attempt |
 | Task ↔ Scheduler | [task/lifecycle@20261231-1810](../task/lifecycle.md#task-lifecycle20261231-1810) | Accept cooperative cancellation from execution history |
 <!-- adr-related:end -->

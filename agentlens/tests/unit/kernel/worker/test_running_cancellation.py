@@ -4,10 +4,11 @@ import asyncio
 import json
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
+from sqlalchemy import event
 
 from agentlens.diagnoser.executors.llm import base
 from agentlens.domain.errors import Conflict
@@ -16,6 +17,7 @@ from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.kernel.master.rescue_loop import RescueLoop
+from agentlens.kernel.runtime import Runtime
 from agentlens.kernel.worker import runner
 from agentlens.web import deps
 from agentlens.web.routes import internal
@@ -80,7 +82,33 @@ def _reply(verdict, usage):
     return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
 
 
-@pytest.mark.parametrize("scenario", ["retry", "timeout", "attribution", "takeover"])
+def _interrupt_first_finish(monkeypatch, *, lost_ack):
+    """Disconnect after the terminal UPDATE, or lose the reply to a successful COMMIT."""
+    finish = TaskTable.finish_cancellation
+    attempts = []
+
+    def disconnect(connection):
+        connection.connection.driver_connection.close()
+
+    def lose_ack(session):
+        raise ConnectionResetError("lost COMMIT reply")
+
+    def interrupt(table, uuid, worker, attempt, *, commit=True):
+        attempts.append((uuid, worker, attempt))
+        if len(attempts) == 1:
+            if lost_ack:
+                event.listen(table.s, "after_commit", lose_ack, once=True)
+            else:
+                event.listen(table.s.connection(), "commit", disconnect, once=True)
+        return finish(table, uuid, worker, attempt, commit=commit)
+
+    monkeypatch.setattr(TaskTable, "finish_cancellation", interrupt)
+    return attempts
+
+
+@pytest.mark.parametrize(
+    "scenario", ["retry", "timeout", "attribution", "takeover", "disconnect", "lost_ack"]
+)
 async def test_cancel_during_slow_window_model(
     app, client, session, signoz_inmem, api_token, monkeypatch, scenario
 ):
@@ -105,6 +133,17 @@ async def test_cancel_during_slow_window_model(
     uid = client.post(trigger).json()["task_uuid"]
     assert tasks.cas_dispatch(uid, worker)
     path = f"/api/v1/task/{uid}"
+    heartbeats = HeartbeatTable(session)
+    rescue = RescueLoop(
+        task_table=tasks,
+        heartbeat_table=heartbeats,
+        dispatch_timeout_sec=60,
+        alive_threshold_sec=30,
+    )
+    finishes = None
+    if scenario in {"disconnect", "lost_ack"}:
+        heartbeats.upsert(settings.hostname, settings.ip)
+        finishes = _interrupt_first_finish(monkeypatch, lost_ack=scenario == "lost_ack")
     slow, release = Event(), Event()
     calls, projected, judges = [], [], []
     project = runner.project_trace
@@ -165,13 +204,13 @@ async def test_cancel_during_slow_window_model(
             assert await dispatch(uid) == 429
             assert not judges[0]._client.is_closed
             assert projected == samples[:2] and len(calls) == 2
+            if finishes is not None:
+                (execution,) = internal._RUNNING_EXECUTIONS
+                await rescue.tick()
+                assert not finishes
+                assert (await api.get(path)).json()["finished_at"] is None
             if scenario == "takeover":
-                await RescueLoop(
-                    task_table=tasks,
-                    heartbeat_table=HeartbeatTable(session),
-                    dispatch_timeout_sec=60,
-                    alive_threshold_sec=30,
-                ).tick()
+                await rescue.tick()
                 recovered = (await api.get(path)).json()
                 assert recovered["status"] == "canceled"
                 assert recovered["judge_request_summary"]["unknown_attempts"] == 1
@@ -182,12 +221,21 @@ async def test_cancel_during_slow_window_model(
 
         assert projected == samples[:2] and len(calls) == 2
         assert judges[0]._client.is_closed
+        if finishes is not None:
+            # Rescue skips a healthy Worker, so the drained owner must settle its own Task.
+            heartbeats.upsert(settings.hostname, settings.ip)
+            await rescue.tick()
         # The previous capacity read predates the Worker's terminal commit. End that
         # read transaction before observing released slots under REPEATABLE READ.
         session.rollback()
-        assert not tasks.count_assigned_by_workers([worker])[worker]
         final = (await api.get(path)).json()
-        assert final["status"] == "canceled" and final["finished_at"]
+        assigned = tasks.count_assigned_by_workers([worker])[worker]
+        assert (final["status"], assigned) == ("canceled", 0)
+        assert final["finished_at"]
+        if finishes is not None:
+            await execution  # drain_execute_tasks collects exceptions from background tasks.
+            assert finishes == [(uid, worker, 1)] * 2
+            assert tasks.get_by_uuid(uid).msg.count("] canceled") == 1
         assert final["stats"] is None and final["attempt"] == 1
         assert "judge_request_ledger" not in final
         summary = final["judge_request_summary"]
@@ -230,9 +278,13 @@ async def test_cancel_during_slow_window_model(
             assert (await api.get(trend, params=params)).json()["tasks"] == []
 
 
-@pytest.mark.parametrize("cancel", [False, True], ids=["no-duplicate", "no-early-finish"])
+@pytest.mark.parametrize(
+    "cancel,disconnect",
+    [(False, False), (True, False), (True, True)],
+    ids=["no-duplicate", "no-early-finish", "stale-finish-retry"],
+)
 async def test_rescued_runner_cannot_adopt_a_new_attempt_on_the_same_worker(
-    app, client, session, signoz_inmem, monkeypatch, cancel
+    app, client, session, signoz_inmem, monkeypatch, cancel, disconnect
 ):
     app.dependency_overrides.pop(deps.get_session)
     worker = deps.get_settings().instance_uuid
@@ -293,8 +345,12 @@ async def test_rescued_runner_cannot_adopt_a_new_attempt_on_the_same_worker(
             async with asyncio.timeout(5):
                 while client.get(path).json()["status"] != "canceling":
                     await asyncio.sleep(0.05)
+        if disconnect:
+            finishes = _interrupt_first_finish(monkeypatch, lost_ack=False)
         resume.set()
         await asyncio.wait_for(old, 8)
+        if disconnect:
+            assert finishes == [(uid, worker, 1)] * 2
         during = client.get(path).json()
         assert len(posts) == 1
         assert during["status"] == ("canceling" if cancel else "running")
@@ -312,8 +368,65 @@ async def test_rescued_runner_cannot_adopt_a_new_attempt_on_the_same_worker(
     assert final["judge_request_summary"]["total_tokens"] == 7
 
 
+async def test_shutdown_hands_a_drained_cancellation_to_startup_recovery(
+    app, client, session, signoz_inmem, monkeypatch
+):
+    settings = deps.get_settings()
+    runtime = Runtime(settings, session_factory=deps._engine_factory())
+    monkeypatch.setattr(internal, "get_runtime", lambda: runtime)
+    deletion = Mock()
+    deletion.writers.side_effect = Conflict("source_data_deleted")
+    monkeypatch.setattr(internal, "get_native_trace_deletion", lambda: deletion)
+    job = _window_job(client, session)
+    uid = client.post(f"/api/v1/job/{job}/trigger").json()["task_uuid"]
+    tasks = TaskTable(session)
+    worker = settings.instance_uuid
+    assert tasks.cas_dispatch(uid, worker)
+
+    # Cancellation wins before the source-deleted failure can commit.
+    fail = TaskTable.mark_failed
+
+    def cancel_first(table, uuid, **kwargs):
+        assert table.cas_cancel(uuid)
+        return fail(table, uuid, **kwargs)
+
+    retried, restored = Event(), Event()
+    writes = []
+    finish = TaskTable.finish_cancellation
+
+    def unavailable(table, uuid, worker, attempt):
+        writes.append((uuid, worker, attempt))
+        if len(writes) > 1:
+            retried.set()
+        if not restored.is_set():
+            raise ConnectionResetError("database unavailable")
+        return finish(table, uuid, worker, attempt)
+
+    monkeypatch.setattr(TaskTable, "mark_failed", cancel_first)
+    monkeypatch.setattr(TaskTable, "finish_cancellation", unavailable)
+    collector = app.dependency_overrides[deps.get_antcollector_client]()
+    dialect = app.dependency_overrides[deps.get_column_dialect]()
+    execution = asyncio.create_task(internal._run_task(uid, signoz_inmem, collector, dialect))
+    try:
+        assert await asyncio.to_thread(retried.wait, 5)
+        assert not execution.done()
+        await runtime.stop()
+        await asyncio.wait_for(asyncio.shield(execution), 3)
+    finally:
+        restored.set()
+        await asyncio.wait_for(execution, 10)
+
+    assert set(writes) == {(uid, worker, 1)}
+    session.rollback()
+    assert tasks.get_by_uuid(uid).status.value == "cancel_requested"
+    assert tasks.count_assigned_by_workers([worker]) == {worker: 1}
+    tasks.reset_orphaned_by_worker(worker)
+    assert tasks.get_by_uuid(uid).status.value == "canceled"
+    assert tasks.count_assigned_by_workers([worker]) == {worker: 0}
+
+
 @pytest.mark.parametrize("failure", ["superseded", "read_error", "source_busy", "source_deleted"])
-def test_startup_exit_paths_only_target_the_claimed_attempt(failure):
+def test_startup_exit_paths_only_target_the_claimed_attempt(failure, monkeypatch):
     tasks = Mock()
     tasks.claim_running.return_value = 1
     tasks.mark_failed.return_value = False
@@ -333,6 +446,8 @@ def test_startup_exit_paths_only_target_the_claimed_attempt(failure):
         tasks.get_by_uuid.return_value = SimpleNamespace(uuid="task", attempt=2)
 
     stats = Mock()
+    finish = Mock()
+    monkeypatch.setattr(TaskTable, "finish_cancellation", finish)
     runner.Runner(
         task_table=tasks,
         job_table=None,
@@ -342,7 +457,7 @@ def test_startup_exit_paths_only_target_the_claimed_attempt(failure):
         record_store=None,
         task_stats_store=stats,
         self_uuid="worker",
-        session_factory=Mock(),
+        session_factory=MagicMock(),
         trace_deletion=deletion,
     )._run_sync("task")
 
@@ -353,5 +468,5 @@ def test_startup_exit_paths_only_target_the_claimed_attempt(failure):
         tasks.mark_failed.assert_not_called()
     if failure == "source_busy":
         tasks.defer_running.assert_called_once_with("task", "worker", 1)
-    tasks.finish_cancellation.assert_called_once_with("task", "worker", 1)
+    finish.assert_called_once_with("task", "worker", 1)
     stats.write_terminal_snapshots.assert_not_called()

@@ -281,6 +281,9 @@ The Worker can wait inside an executor while another thread requests a retry or 
   admit no further samples. Withdraw queued work, drain admitted calls under existing
   timeouts, prevent new model attempts and close executors before finishing cancellation.
   Discard interrupted results and publish no TaskStats for the incomplete batch.
+- After drain, retry failed cancellation writes in fresh transactions with the original
+  Worker and attempt. A successful CAS or a miss ends cleanup. If the Worker shuts down,
+  recovery can complete the durable request. Leadership loss alone keeps the Runner active.
 - For an ordinary pipeline failure preserve partial statistics with incomplete source coverage.
   Success and failure write the authoritative snapshot only through the winning attempt CAS.
 
@@ -297,6 +300,8 @@ be billable. The cancellation endpoint does not terminate threads or interrupt o
 
 Run a slow synthetic model over 100 candidates. Observe acknowledgment during a blocked
 call, suppress retries and later samples, verify executor closure and check trend exclusion.
+Interrupt the terminal transaction before commit and after commit. Verify a single terminal
+transition, preserved usage, stale-attempt isolation and recovery after shutdown.
 
 ### Implementation notes
 
