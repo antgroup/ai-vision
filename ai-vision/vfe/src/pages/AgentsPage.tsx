@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from "react"
@@ -832,6 +833,10 @@ function AgentMarketContent({
 }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedPilot = searchParams.get("pilot")
+  const linkedTrigger = useRef<HTMLButtonElement>(null)
+  const consumedLink = useRef<URLSearchParams | null>(null)
   const { compare } = new Intl.Collator(i18n?.resolvedLanguage, {
     numeric: true,
     sensitivity: "base",
@@ -1028,15 +1033,55 @@ function AgentMarketContent({
     }
   }
 
+  const cardGuide = (
+    agentType: AgentTypeData,
+    displayName: string,
+    variants?: AgentTypeData[]
+  ) => ({
+    ...marketGuide(agentType),
+    name: displayName,
+    pilotVariants: variants?.map(marketGuide),
+  })
+
+  // Resolve only a visible Pilot card in this Space. Consume the link once
+  // so that closing setup or refreshing the catalog cannot reopen it.
+  const linkedCard = requestedPilot
+    ? sortedCustomCards.find(
+        ({ agentType }) =>
+          isConfigGuideV2(agentType.config_guide) &&
+          agentType.config_guide.pilot?.agent_id === requestedPilot
+      )
+    : undefined
+  const openLinkedGuide = useEffectEvent(() => {
+    if (consumedLink.current === searchParams) return
+    consumedLink.current = searchParams
+    if (linkedCard && linkedTrigger.current) {
+      const { agentType, displayName, variants } = linkedCard
+      onViewGuide(
+        cardGuide(agentType, displayName, variants),
+        linkedTrigger.current
+      )
+    } else {
+      toast.error(t("pilotOnboarding.guideUnavailable"))
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete("pilot")
+    setSearchParams(next, { replace: true })
+  })
+  useEffect(() => {
+    if (requestedPilot && !isLoading) openLinkedGuide()
+  }, [requestedPilot, isLoading])
+
   const renderMarketCard = (
     agentType: AgentTypeData,
     gradientStyle: CSSProperties,
     displayName: string,
     variants?: AgentTypeData[]
   ) => {
-    const primary = marketGuide(agentType)
-    const pilotVariants = variants?.map(marketGuide)
-    const statuses = (pilotVariants ?? [primary]).map((agent) => agent.status)
+    const primary = cardGuide(agentType, displayName, variants)
+    const statuses = (primary.pilotVariants ?? [primary]).map(
+      (agent) => agent.status
+    )
     const isConnected = statuses.includes("connected")
     const partiallyConnected =
       isConnected && statuses.some((status) => status !== "connected")
@@ -1117,12 +1162,10 @@ function AgentMarketContent({
             size="sm"
             className="mt-auto w-full bg-background font-normal"
             aria-haspopup="dialog"
-            onClick={(event) =>
-              onViewGuide(
-                { ...primary, name: displayName, pilotVariants },
-                event.currentTarget
-              )
+            ref={
+              agentType === linkedCard?.agentType ? linkedTrigger : undefined
             }
+            onClick={(event) => onViewGuide(primary, event.currentTarget)}
           >
             {t("agentAccess.viewGuide")}
           </Button>

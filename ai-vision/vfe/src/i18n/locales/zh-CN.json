@@ -7563,6 +7563,7 @@
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
+    "guideUnavailable": "当前空间没有此应用的 Pilot 接入向导。",
     "supplementalHttp": "开启数据看板统计",
     "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
     "httpNoteLabel": "注意：",
@@ -7831,10 +7832,30 @@
     "demo": {
       "entry": "用示例体验",
       "headerEntry": "演示示例",
+      "pilot": {
+        "entry": "预览 Codex 内容采集",
+        "hint": "用同一个模拟任务对比 LoongSuite Pilot 的采集设置，无需创建项目。",
+        "title": "LoongSuite Pilot 的 Codex 内容采集",
+        "simulated": "模拟任务",
+        "description": "预览使用占位凭证，不读取本地会话。要更改实际采集设置，请在 Codex 接入向导中确认。",
+        "status": "状态",
+        "question": "问题",
+        "answer": "回答",
+        "arguments": "工具参数",
+        "result": "工具结果",
+        "sampleQuestion": "示例应用使用的是哪个版本？",
+        "sampleAnswer": "应用使用的是 {{version}} 版。",
+        "omitted": "开启内容采集，即可查看本次调用对应的问题、回答、工具参数和结果。",
+        "configuration": "查看含占位符的 config.json",
+        "unavailable": "暂时无法生成示例配置。",
+        "verify": "保存配置并重启 Pilot 后，在 Codex 中运行一个会调用工具的新任务。在所选项目中打开这次任务的轨迹，核对问答内容和工具字段是否与采集设置一致。",
+        "limit": "模拟结果无法证明接入成功，也无法补回历史轨迹中缺失的内容。",
+        "setup": "打开 Codex 接入向导"
+      },
       "dataBadge": "演示数据",
       "dataBadgeHint": "模型调用、Token 用量和费用均为模拟数据。",
       "welcome": "用示例查看轨迹、体验 MCP 增强视图和规则诊断，或接入自己的 Agent。",
-      "description": "确认后，系统会在当前空间准备独立的演示 Agent、示例轨迹和内置规则，再打开所选场景。Token 和费用均为模拟数据，不需要模型密钥，也不会产生费用。",
+      "description": "点击“{{action}}”后，系统会在当前空间准备独立的演示 Agent、示例轨迹和内置规则，再打开所选场景。Token 和费用均为模拟数据，不需要模型密钥，也不会产生费用。",
       "selectScenario": "选择演示场景",
       "scenarios": {
         "guided": {

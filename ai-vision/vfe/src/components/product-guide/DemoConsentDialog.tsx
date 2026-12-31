@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react"
 import {
+  ArrowRight,
   Bot,
   CircleDollarSign,
   CircleHelp,
   Database,
+  Eye,
   GitBranch,
   Play,
   Plug,
@@ -28,6 +30,7 @@ import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
 import { getCurrentLocale } from "@/i18n"
+import { PilotCapturePreview } from "./PilotCapturePreview"
 
 export interface DemoReceipt {
   agent_uuid: string
@@ -211,6 +214,8 @@ export function DemoConsentDialog({
   const { t } = useTranslation()
   const radioGroup = useId()
   const request = useRef<AbortController | null>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [scenario, setScenario] = useState<DemoScenario>("guided")
   const [status, setStatus] = useState<"confirm" | "working" | "error">(
     "confirm"
@@ -348,24 +353,59 @@ export function DemoConsentDialog({
     onClose()
   }
 
-  return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent
-        size="detail"
-        showCloseButton={false}
-        className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden [@media(max-height:420px)]:grid-rows-[auto_auto_auto] [@media(max-height:420px)]:overflow-y-auto"
-      >
+  const renderContent = () => {
+    if (previewOpen) {
+      return (
+        <PilotCapturePreview
+          spaceId={spaceId}
+          onClose={close}
+          onBack={() => {
+            setPreviewOpen(false)
+            requestAnimationFrame(() => previewButton.current?.focus())
+          }}
+        />
+      )
+    }
+
+    return (
+      <>
         <DialogHeader>
           <DialogTitle>{t("productGuide.demo.entry")}</DialogTitle>
           <DialogDescription>
-            {t(
-              hasDemoAgent
-                ? "productGuide.demo.reopenDescription"
-                : "productGuide.demo.description"
-            )}
+            {hasDemoAgent
+              ? t("productGuide.demo.reopenDescription")
+              : t("productGuide.demo.description", {
+                  action: t("productGuide.demo.confirm"),
+                })}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
+          <button
+            type="button"
+            ref={previewButton}
+            aria-labelledby={`${radioGroup}-pilot-label`}
+            aria-describedby={`${radioGroup}-pilot-hint`}
+            disabled={status === "working"}
+            onClick={() => setPreviewOpen(true)}
+            className="mb-4 flex w-full items-center gap-3 rounded-lg border bg-muted/40 p-3 text-start hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait"
+          >
+            <Eye className="size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 grow">
+              <span
+                id={`${radioGroup}-pilot-label`}
+                className="block text-sm font-medium"
+              >
+                {t("productGuide.demo.pilot.entry")}
+              </span>
+              <span
+                id={`${radioGroup}-pilot-hint`}
+                className="mt-0.5 block text-xs leading-relaxed text-muted-foreground"
+              >
+                {t("productGuide.demo.pilot.hint")}
+              </span>
+            </span>
+            <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
+          </button>
           <fieldset disabled={status === "working"} className="min-w-0">
             <legend className="mb-2 text-sm font-medium">
               {t("productGuide.demo.selectScenario")}
@@ -438,6 +478,18 @@ export function DemoConsentDialog({
             </Button>
           </DialogFooter>
         </div>
+      </>
+    )
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent
+        size="detail"
+        showCloseButton={false}
+        className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden [@media(max-height:420px)]:grid-rows-[auto_auto_auto] [@media(max-height:420px)]:overflow-y-auto"
+      >
+        {renderContent()}
       </DialogContent>
     </Dialog>
   )

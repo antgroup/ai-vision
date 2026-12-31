@@ -14,6 +14,7 @@ import {
   pilotCheckCommands,
   pilotConfigOrigin,
   pilotConfiguration,
+  pilotConfigurationPreview,
   pilotInstallCommands,
   pilotUsesCleartextHttp,
   type PilotEnvironment,
@@ -144,8 +145,6 @@ function PilotConfiguration({
   const cleartextHttp = Boolean(
     configOrigin && pilotUsesCleartextHttp(configOrigin)
   )
-  const previewOrigin = "https://example.invalid"
-  const previewKey = "<PROJECT_KEY>"
   const { copy, copiedLabel, copyErrorLabel } = useOnboardingCopy()
   const configOptions = {
     agentId: configurationAgentId,
@@ -164,16 +163,7 @@ function PilotConfiguration({
       : null
   const configPreview =
     config ??
-    pilotConfiguration({
-      deploymentUrl: configOrigin || previewOrigin,
-      ...configOptions,
-      projectKey: previewKey,
-    })
-      ?.replaceAll(
-        btoa(`${projectUuid}:${previewKey}`),
-        "<BASE64_AGENT_UUID_AND_PROJECT_KEY>"
-      )
-      .replaceAll(previewOrigin, "<AI_VISION_ORIGIN>")
+    pilotConfigurationPreview({ ...configOptions, deploymentUrl: configOrigin })
   const copyLabel = t(
     copiedLabel === "config" ? "common.copied" : "pilotOnboarding.copyConfig"
   )

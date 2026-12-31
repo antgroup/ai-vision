@@ -7577,6 +7577,7 @@
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
+    "guideUnavailable": "This space has no Pilot setup guide for the requested app.",
     "supplementalHttp": "Enable dashboard statistics",
     "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
     "httpNoteLabel": "Note:",
@@ -7845,10 +7846,30 @@
     "demo": {
       "entry": "Try an example",
       "headerEntry": "Demo examples",
+      "pilot": {
+        "entry": "Preview Codex content capture",
+        "hint": "Compare LoongSuite Pilot settings on a simulated task without creating a project.",
+        "title": "Codex content capture in LoongSuite Pilot",
+        "simulated": "Simulated task",
+        "description": "This preview uses placeholder credentials and reads no local sessions. Changes require confirmation in Codex setup.",
+        "status": "Status",
+        "question": "Question",
+        "answer": "Answer",
+        "arguments": "Tool arguments",
+        "result": "Tool result",
+        "sampleQuestion": "Which version does the sample app use?",
+        "sampleAnswer": "The app uses version {{version}}.",
+        "omitted": "Turn on capture to see the question, answer, tool arguments and result for this call.",
+        "configuration": "View config.json with placeholders",
+        "unavailable": "The sample configuration is unavailable.",
+        "verify": "After saving the configuration, restart Pilot and run a new Codex task that calls a tool. Open its trace in the selected project and compare the message and tool fields with your capture setting.",
+        "limit": "The simulation cannot verify setup or recover content missing from earlier traces.",
+        "setup": "Open Codex setup"
+      },
       "dataBadge": "Demo data",
       "dataBadgeHint": "Model calls, Token counts, and costs are simulated.",
       "welcome": "Use an example to explore traces, MCP enhanced views, and rule diagnosis, or connect your own Agent.",
-      "description": "On confirmation, AI Vision prepares a separate demo Agent, example traces, and a built-in rule in this space, then opens your chosen scenario. Token usage and costs are simulated. No model key or charges.",
+      "description": "“{{action}}” prepares a separate demo Agent, example traces, and a built-in rule in this space, then opens your chosen scenario. Token usage and costs are simulated. No model key or charges.",
       "selectScenario": "Choose a scenario",
       "scenarios": {
         "guided": {

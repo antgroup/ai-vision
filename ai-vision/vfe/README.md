@@ -28,6 +28,34 @@ SigNoz and Langfuse traces and sessions. Run `pnpm test:trace-evidence` for the 
 analysis engine. The browser suites in `tests/e2e/traceAssistant*.spec.ts` use
 the AVA browser engine with fixture API responses.
 
+## LoongSuite Pilot capture preview
+
+Open **Demo examples → Preview Codex content capture**. The
+[preview](src/components/product-guide/PilotCapturePreview.tsx) renders a
+[synthetic call](src/components/product-guide/pilotCaptureExample.ts) in the
+browser. The command is display data. The preview uses the
+[setup generator](src/pages/onboarding/pilotSetup.ts) with placeholders and
+keeps the switch local to the open preview. Both
+`agents.codex.captureMessageContent` and `otlpTrace.captureMessageContent`
+start at `false`. Enabling capture shows the sample question, answer, tool
+arguments and result alongside the same tool name, duration and status.
+
+**Open Codex setup** opens the current Space’s Agent Market. It resolves the
+visible Pilot card once and leaves project creation, credentials and capture
+choices to the user. To verify a real setup, save the configuration, restart
+Pilot, run a new Codex task with a tool call and inspect that trace in the
+selected project. Simulation cannot confirm ingestion or restore omitted
+content from earlier traces.
+
+Run the configuration and Chromium interaction checks from `ai-vision/vfe`
+with locked dependencies and Playwright Chromium installed. The browser
+test uses fixture API responses and the real router and setup dialog.
+
+```bash
+npm run test:onboarding
+npm run test:e2e -- tests/e2e/pilotOnboarding.spec.ts --grep "built-in Codex" --workers=1
+```
+
 ## Trace Labs regression tests
 
 Run from `ai-vision/vfe` with the Node version in `../.nvmrc` and the locked
