@@ -612,6 +612,7 @@ test("SkillDrawer opens original event when reference exists and shows unavailab
   const withoutRef: SkillCallRef = {
     name: "skill-c",
     derived: false,
+    failedRead: false,
     status: "error",
     traceId: "",
     spanId: "",
@@ -620,9 +621,21 @@ test("SkillDrawer opens original event when reference exists and shows unavailab
     timestamp: "2026-10-27T02:01:00Z",
     lastError: "Invalid argument",
   }
+  const derivedInvocationError: SkillCallRef = {
+    name: "skill-c",
+    derived: true,
+    failedRead: false,
+    status: "error",
+    traceId: "",
+    spanId: "",
+    agentProduct: "Codex",
+    durationMs: 45,
+    timestamp: "2026-10-27T02:02:00Z",
+    lastError: "Tool execution error",
+  }
   const stat: SkillStat = {
     ...abcScenario().skills[2],
-    recentCalls: [withRef, withoutRef],
+    recentCalls: [withRef, withoutRef, derivedInvocationError],
   }
 
   try {
@@ -645,9 +658,10 @@ test("SkillDrawer opens original event when reference exists and shows unavailab
     assert.match(tabText, /1 invocation error/)
 
     const items = [...callsTab.querySelectorAll("ul > li")]
-    assert.equal(items.length, 2)
+    assert.equal(items.length, 3)
 
-    // First item has a reference -> opens original event on click.
+    // First item has failedRead: true + reference -> renders Read failed and opens original event.
+    assert.match(items[0].textContent ?? "", /Read failed/)
     const openBtn = [...items[0].querySelectorAll("button")].find(
       (btn) => btn.textContent?.trim() === "View trace"
     )
@@ -660,8 +674,17 @@ test("SkillDrawer opens original event when reference exists and shows unavailab
       (btn) => btn.textContent?.trim() === "View trace"
     )
     assert.equal(secondButtons.length, 0)
+    assert.match(items[1].textContent ?? "", /Node failed/)
     assert.match(
       items[1].textContent ?? "",
+      /Original event details unavailable/
+    )
+
+    // Third item has derived: true with explicit failedRead: false -> must render Node failed, not Read failed.
+    assert.match(items[2].textContent ?? "", /Node failed/)
+    assert.doesNotMatch(items[2].textContent ?? "", /Read failed/)
+    assert.match(
+      items[2].textContent ?? "",
       /Original event details unavailable/
     )
   } finally {

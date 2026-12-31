@@ -692,9 +692,9 @@ function RecentCalls({
   }
   return (
     <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[12px] border border-[var(--color-border)]">
-      {calls.map((call) => (
+      {calls.map((call, index) => (
         <li
-          key={`${call.traceId}-${call.spanId}`}
+          key={`${call.traceId}-${call.spanId}-${index}`}
           className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-2.5 sm:flex sm:flex-wrap"
         >
           <span
@@ -710,9 +710,11 @@ function RecentCalls({
             {t(
               call.status === "unknown"
                 ? "spanContent.statusUnknown"
-                : call.failedRead
-                  ? "labs.skill.provenance.readError"
-                  : `labs.skill.provenance.${call.derived ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
+                : call.status === "ok"
+                  ? `labs.skill.provenance.${call.derived ? "read" : "node"}Ok`
+                  : call.failedRead
+                    ? "labs.skill.provenance.readError"
+                    : "labs.skill.provenance.nodeError"
             )}
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
