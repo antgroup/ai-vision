@@ -282,7 +282,8 @@ export function McpPage() {
           <LabsCatalogueOverview loading={stats.isLoading}>
             {data ? (
               <McpOverview
-                overview={data.overview}
+                data={data}
+                onOpen={openServer}
                 slowestServerId={slowestServerBy(
                   observedServers,
                   (s) => s.stats.p95Ms
@@ -319,11 +320,6 @@ export function McpPage() {
           onOpen={openServer}
           onImport={canManage ? () => setImportOpen(true) : undefined}
         />
-        {data?.scan?.truncated ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            {t("labs.mcp.scanTruncated")}
-          </p>
-        ) : null}
       </div>
       <McpServerDrawer
         serverId={openServerId}
