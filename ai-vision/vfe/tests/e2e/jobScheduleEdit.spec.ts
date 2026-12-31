@@ -8,7 +8,12 @@ test.use({ timezoneId: "UTC" })
 async function prepareJobPage(
   page: Page,
   scheduleCron: string | null = weekdayCron,
-  { now = "2026-01-05T08:05:00Z", created = now, language = "en-US" } = {}
+  {
+    now = "2026-01-05T08:05:00Z",
+    created = now,
+    language = "en-US",
+    status = "enabled",
+  } = {}
 ) {
   await page.clock.setFixedTime(new Date(now))
   await prepare(page, language)
@@ -47,7 +52,7 @@ async function prepareJobPage(
     name: "Weekday trace review",
     trigger_type: scheduleCron ? "schedule" : "manual",
     schedule_cron: scheduleCron,
-    status: "enabled",
+    status,
     dataset_uuid: dataset.uuid,
     diagnoser_uuids: [diagnoser.uuid],
   }
@@ -68,6 +73,10 @@ async function prepareJobPage(
       "diagnosers/rule-a": diagnoser,
       "diagnose/tasks": { items: [], total: 0 },
     }
+    if (path === "jobs/job-a" && route.request().method() === "PATCH") {
+      Object.assign(job, route.request().postDataJSON())
+      return route.fulfill({ json: { code: 0, data: job } })
+    }
     if (
       path === "job-a/configuration" &&
       route.request().method() === "PATCH"
@@ -82,6 +91,80 @@ async function prepareJobPage(
   await page.goto("/diagnose-jobs?spaceId=space-a&agent=Codex&agent_uuid=agent")
   return { job, dataset }
 }
+
+test("disabled jobs hide first-run previews and restore them when re-enabled", async ({
+  page,
+}, testInfo) => {
+  const { job } = await prepareJobPage(page, weekdayCron, {
+    language: "zh-CN",
+    status: "disabled",
+  })
+  const row = page.getByRole("row", { name: /Weekday trace review/ })
+  const latest = row.locator("td").nth(4)
+  await expect(latest).toHaveText("-")
+  await page.screenshot({ path: testInfo.outputPath("disabled.png") })
+  await row.locator('button[aria-pressed="false"]').click()
+  await expect.poll(() => job.status).toBe("enabled")
+  await expect(latest).toContainText("2026/01/05 09:30:00")
+  await expect(latest).toContainText(
+    uiText("zh-CN", "diagnose.job.pendingStart")
+  )
+  await page.screenshot({ path: testInfo.outputPath("enabled.png") })
+  await row.locator('button[aria-pressed="true"]').click()
+  await expect.poll(() => job.status).toBe("disabled")
+  await expect(latest).toHaveText("-")
+})
+
+test("disabled scheduled jobs retain execution history and lookup errors", async ({
+  page,
+}) => {
+  await prepareJobPage(page, weekdayCron, { status: "disabled" })
+  let fail = false
+  await page.route("**/diagnose/tasks?*", (route) => {
+    if (fail)
+      return route.fulfill({ status: 503, json: { message: "Unavailable" } })
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          items: [
+            {
+              uuid: "task-a",
+              job_uuid: "job-a",
+              status: "failed",
+              gmt_create: "2026-01-04T09:30:00Z",
+              msg: "Failed",
+            },
+          ],
+          total: 1,
+        },
+      },
+    })
+  })
+  await page.reload()
+  const row = page.getByRole("row", { name: /Weekday trace review/ })
+  const latest = row.locator("td").nth(4)
+  await expect(latest).toContainText("2026/01/04 09:30:00")
+  await expect(latest).toContainText(
+    uiText("en-US", "diagnose.scope.executionFailed")
+  )
+  fail = true
+  await page.reload()
+  await expect(latest).toContainText(
+    uiText("en-US", "diagnose.job.latestExecutionLoadFailed")
+  )
+  await expect(latest).not.toContainText(
+    uiText("en-US", "diagnose.job.pendingStart")
+  )
+})
+
+test("enabled manual jobs with empty history show no preview", async ({
+  page,
+}) => {
+  await prepareJobPage(page, null)
+  const row = page.getByRole("row", { name: /Weekday trace review/ })
+  await expect(row.locator("td").nth(4)).toHaveText("-")
+})
 
 const friday = {
   created: "2026-12-25T09:45:00Z",
@@ -127,6 +210,12 @@ for (const cron of [
     const row = page.getByRole("row", { name: /Weekday trace review/ })
     await expect(row.getByText(cron, { exact: true })).toBeVisible()
     await expect(row).toContainText("Awaiting first run")
+    if (cron === "30 9 1 * *") {
+      await row.locator('button[aria-pressed="true"]').click()
+      await expect(row.locator("td").nth(4)).toHaveText("-")
+      await row.locator('button[aria-pressed="false"]').click()
+      await expect(row.locator("td").nth(4)).toHaveText("Awaiting first run")
+    }
   })
 }
 
