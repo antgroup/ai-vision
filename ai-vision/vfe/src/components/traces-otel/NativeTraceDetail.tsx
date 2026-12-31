@@ -279,6 +279,7 @@ interface NativeTraceDetailProps {
   sessionTimeRange?: TraceQueryTimeRange | null
   onAdjustTimeRange?: (range: { from: string; to: string }) => void
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   onRunDiagnosis?: () => void
   onNavigateToSession?: (
     sessionId: string,
@@ -750,6 +751,7 @@ export function NativeTraceDetail({
   sessionTimeRange,
   onAdjustTimeRange,
   onClose,
+  onCloseAutoFocus,
   onRunDiagnosis,
   onNavigateToSession,
   onNavigateToTrace,
@@ -2366,6 +2368,7 @@ export function NativeTraceDetail({
     >
       <SheetContent
         ref={sheetRef}
+        onCloseAutoFocus={onCloseAutoFocus}
         onPointerDownOutside={(event) => {
           // The resizer prevents pointerdown in document capture. Radix's
           // React capture marker then misses it; an internal drag is not an

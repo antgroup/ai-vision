@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react"
+import { Fragment, useId, useState } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { ChevronRight, Network, SquareArrowOutUpRight, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -37,7 +37,11 @@ interface SourceProps {
   traces: SelectedTrace[]
   spaceId: string
   agentUuid: string
-  onOpenSource: (trace: SelectedTrace, spanId: string) => void
+  onOpenSource: (
+    trace: SelectedTrace,
+    spanId: string,
+    opener: HTMLAnchorElement
+  ) => void
 }
 
 interface InsightsProps extends SourceProps {
@@ -400,12 +404,6 @@ function SourceSpans({
   const { t } = useTranslation()
   const [params] = useSearchParams()
   const [limit, setLimit] = useState(SOURCE_PAGE_SIZE)
-  const opener = useRef<HTMLAnchorElement>(null)
-  useEffect(() => {
-    if (params.has("traceId") || !opener.current) return
-    opener.current.focus({ preventScroll: true })
-    opener.current = null
-  }, [params])
 
   const search = new URLSearchParams(params)
   search.set("spaceId", spaceId)
@@ -454,8 +452,7 @@ function SourceSpans({
                 )
                   return
                 event.preventDefault()
-                opener.current = event.currentTarget
-                onOpenSource(trace, spanId)
+                onOpenSource(trace, spanId, event.currentTarget)
               }}
               className="inline-flex min-w-0 items-center gap-2 rounded-md border bg-card px-2 py-1.5 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
             >

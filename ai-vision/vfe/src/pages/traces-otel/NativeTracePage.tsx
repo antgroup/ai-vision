@@ -435,6 +435,7 @@ export default function NativeTracePage({
   // Span to focus inside the trace detail: seeded from the URL deep link
   // (focus_span) and updated when cards navigate across traces.
   const [focusSpanId, setFocusSpanId] = useState<string | null>(focusSpanIdProp)
+  const insightsOpener = useRef<HTMLAnchorElement>(null)
   useEffect(() => {
     if (!currentDetail && selectedTraceIdProp) {
       onTraceDeselect?.()
@@ -2853,7 +2854,10 @@ export default function NativeTracePage({
               agentProduct={agentProduct}
               agentUuid={agentUuid!}
               userUuid={user!.user_uuid}
-              onOpenSource={openListTrace}
+              onOpenSource={(trace, spanId, opener) => {
+                insightsOpener.current = opener
+                openListTrace(trace, spanId)
+              }}
             />
             <Button
               variant="ghost"
@@ -2914,6 +2918,15 @@ export default function NativeTracePage({
           onTraceTimeRangeChange?.(timeRange)
         }}
         onNavigateToTrace={navigateToTrace}
+        onCloseAutoFocus={(event) => {
+          // The router can coalesce the open and close URLs. Only the sheet
+          // knows when the underlying comparison is accessible again.
+          const opener = insightsOpener.current
+          insightsOpener.current = null
+          if (!opener?.isConnected) return
+          event.preventDefault()
+          opener.focus({ preventScroll: true })
+        }}
         onClose={() => {
           if (detailNavigation.returnTo) {
             changeView(detailNavigation.returnTo.kind)

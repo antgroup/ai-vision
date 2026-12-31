@@ -210,6 +210,14 @@ test("compares only the checked runs and returns from the exact source span", as
 
   const link = dialog.getByRole("link", { name: "A docs-search-2" })
   await expect(link).toHaveAttribute("href", /focus_span=docs-search-2/)
+  // A URL update can precede the end of the sheet's exit animation.
+  const hiddenOnFocus = await link.evaluateHandle((source) => {
+    const states: boolean[] = []
+    source.addEventListener("focus", () => {
+      states.push(Boolean(source.closest('[aria-hidden="true"]')))
+    })
+    return states
+  })
   await link.click()
   const drawer = page.getByTestId("native-trace-detail")
   await expect(drawer).toHaveAttribute("data-guide-state", "ready")
@@ -230,6 +238,7 @@ test("compares only the checked runs and returns from the exact source span", as
   await expect(drawer).toBeHidden()
   await expect(baseline(b)).toBeChecked()
   await expect(link).toBeFocused()
+  expect(await hiddenOnFocus.jsonValue()).not.toContain(true)
   await expect(crm.getByText("Missing service")).toHaveCount(2)
   await expect(page).not.toHaveURL(/traceId=|focus_span=/)
   await page.screenshot({
@@ -258,6 +267,46 @@ test("compares only the checked runs and returns from the exact source span", as
     path: testInfo.outputPath("pairwise.png"),
     animations: "disabled",
   })
+  expect(unexpected).toEqual([])
+})
+
+test("Escape on initial drawer focus restores the source during a pending navigation", async ({
+  page,
+}) => {
+  const { insights, dialog, baseline, unexpected } = await openList(page)
+  await insights.click()
+  await dialog.getByRole("button", { name: "docs.search" }).click()
+  // Dismiss on first focus while React Router can still batch the detail
+  // and list transitions. Require the drawer itself to consume Escape.
+  const dismissed = await page.evaluateHandle(() => {
+    const result = { handled: false }
+    function dismiss(event: FocusEvent) {
+      const target = event.target
+      if (
+        !(target instanceof HTMLElement) ||
+        !target.closest('[data-testid="native-trace-detail"]')
+      )
+        return
+      document.removeEventListener("focusin", dismiss)
+      queueMicrotask(() => {
+        result.handled = !target.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          })
+        )
+      })
+    }
+    document.addEventListener("focusin", dismiss)
+    return result
+  })
+  const source = dialog.getByRole("link", { name: "B docs-search-1" })
+  await source.click()
+  await expect.poll(() => dismissed.jsonValue()).toEqual({ handled: true })
+  await expect(source).toBeFocused()
+  await expect(page).not.toHaveURL(/traceId=|focus_span=/)
+  await expect(baseline(c)).toBeChecked()
   expect(unexpected).toEqual([])
 })
 
