@@ -247,7 +247,11 @@ class TaskTable:
         return r.rowcount > 0
 
     def cas_start_running(self, uuid: str, worker: str) -> bool:
-        """status=DISPATCHED → RUNNING; attempt+=1; 不动 msg (msg 由 worker 异步追加)."""
+        """Compatibility for callers that only need to know whether the start won."""
+        return self.claim_running(uuid, worker) is not None
+
+    def claim_running(self, uuid: str, worker: str) -> int | None:
+        """Return the attempt acquired by this dispatch, or None if the CAS lost."""
         now = datetime.now()
         r = self.s.execute(
             update(TaskModel)
@@ -264,8 +268,15 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
+        # The UPDATE still owns the row lock here. After commit, recovery may dispatch
+        # the same Task to the same Worker ID with a different attempt.
+        attempt = None
+        if r.rowcount == 1:
+            attempt = self.s.scalars(
+                select(TaskModel.attempt).where(TaskModel.uuid == uuid).with_for_update()
+            ).one()
         self.s.commit()
-        return r.rowcount > 0
+        return attempt
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(

@@ -140,6 +140,11 @@ and new Judge dispatches require the original running owner. Repeated requests o
 same operation. Both stopping phases remain active for capacity, Job retrigger and deletion,
 Space archive and resource retirement.
 
+The start CAS reads its incremented attempt under the Task row lock before committing.
+Every Runner keeps that attempt for work admission, error handling, deferral and final
+cleanup. If recovery assigns the Task to the same Worker ID before the Runner loads the
+definition, a different attempt on that read stops the old Runner immediately.
+
 The Runner checks fresh Task state at planning, hydration and sample boundaries, throttling
 fast loops to one read per 250 ms. It also checks every 250 ms while waiting for executors
 and after model work. Blocking source reads can delay acknowledgment. On acknowledgment the

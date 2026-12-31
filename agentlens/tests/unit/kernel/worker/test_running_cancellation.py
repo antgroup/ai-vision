@@ -3,11 +3,14 @@
 import asyncio
 import json
 from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
 from agentlens.diagnoser.executors.llm import base
+from agentlens.domain.errors import Conflict
 from agentlens.infra.llm_judge import LLMJudge
 from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
@@ -179,6 +182,9 @@ async def test_cancel_during_slow_window_model(
 
         assert projected == samples[:2] and len(calls) == 2
         assert judges[0]._client.is_closed
+        # The previous capacity read predates the Worker's terminal commit. End that
+        # read transaction before observing released slots under REPEATABLE READ.
+        session.rollback()
         assert not tasks.count_assigned_by_workers([worker])[worker]
         final = (await api.get(path)).json()
         assert final["status"] == "canceled" and final["finished_at"]
@@ -222,3 +228,130 @@ async def test_cancel_during_slow_window_model(
             assert points[0]["target_count"] == 100 and points[0]["global"]["score"] == 100
             params = {"job_uuid": job, "task_uuid": uid}
             assert (await api.get(trend, params=params)).json()["tasks"] == []
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["no-duplicate", "no-early-finish"])
+async def test_rescued_runner_cannot_adopt_a_new_attempt_on_the_same_worker(
+    app, client, session, signoz_inmem, monkeypatch, cancel
+):
+    app.dependency_overrides.pop(deps.get_session)
+    worker = deps.get_settings().instance_uuid
+    tasks = TaskTable(session)
+    job = _window_job(client, session)
+    signoz_inmem.seed("sample_trace", [{"trace_id": "one", "span_id": "turn", "name": "Turn"}])
+    uid = client.post(f"/api/v1/job/{job}/trigger").json()["task_uuid"]
+    path = f"/api/v1/task/{uid}"
+    assert tasks.cas_dispatch(uid, worker)
+
+    started, resume, in_flight, reply = (Event() for _ in range(4))
+    posts = []
+    start = TaskTable.claim_running
+
+    def pause_first_start(table, uuid, worker):
+        claim = start(table, uuid, worker)
+        if claim == 1:
+            started.set()
+            assert resume.wait(20)
+        return claim
+
+    def model(request):
+        posts.append(request.url.path)
+        if len(posts) == 1:
+            in_flight.set()
+            assert reply.wait(20)
+        return _reply("good", {"total_tokens": 7})
+
+    monkeypatch.setattr(TaskTable, "claim_running", pause_first_start)
+    monkeypatch.setattr(
+        base, "LLMJudge", lambda *a, **kw: LLMJudge(*a, **kw, transport=httpx.MockTransport(model))
+    )
+    # Run two production Workers with separate sessions and the same instance ID.
+    collector = app.dependency_overrides[deps.get_antcollector_client]()
+    dialect = app.dependency_overrides[deps.get_column_dialect]()
+
+    def execute():
+        return asyncio.create_task(internal._run_task(uid, signoz_inmem, collector, dialect))
+
+    old = execute()
+    workers = [old]
+    try:
+        assert await asyncio.to_thread(started.wait, 8)
+        assert client.get(path).json()["attempt"] == 1
+        await RescueLoop(
+            task_table=tasks,
+            heartbeat_table=HeartbeatTable(session),
+            dispatch_timeout_sec=60,
+            alive_threshold_sec=30,
+        ).tick()
+        assert tasks.cas_dispatch(uid, worker)
+        workers.append(execute())
+        assert await asyncio.to_thread(in_flight.wait, 8)
+        current = client.get(path).json()
+        assert current["worker"] == worker and current["attempt"] == 2
+        if cancel:
+            assert client.post(path + "/cancel").status_code == 202
+            async with asyncio.timeout(5):
+                while client.get(path).json()["status"] != "canceling":
+                    await asyncio.sleep(0.05)
+        resume.set()
+        await asyncio.wait_for(old, 8)
+        during = client.get(path).json()
+        assert len(posts) == 1
+        assert during["status"] == ("canceling" if cancel else "running")
+        assert during["finished_at"] is None
+        assert during["judge_request_summary"]["unknown_attempts"] == 1
+    finally:
+        resume.set()
+        reply.set()
+        await asyncio.wait_for(asyncio.gather(*workers), 10)
+
+    final = client.get(path).json()
+    assert final["attempt"] == 2 and final["finished_at"]
+    assert final["status"] == ("canceled" if cancel else "succeeded")
+    assert len(posts) == final["judge_request_summary"]["reserved_slots"] == 1
+    assert final["judge_request_summary"]["total_tokens"] == 7
+
+
+@pytest.mark.parametrize("failure", ["superseded", "read_error", "source_busy", "source_deleted"])
+def test_startup_exit_paths_only_target_the_claimed_attempt(failure):
+    tasks = Mock()
+    tasks.claim_running.return_value = 1
+    tasks.mark_failed.return_value = False
+    deletion = None
+    if failure == "source_deleted":
+        tasks.get_by_uuid.side_effect = [
+            SimpleNamespace(execution_snapshot={"job": {"space_uuid": "space"}}),
+            SimpleNamespace(attempt=2),
+        ]
+        deletion = Mock()
+        deletion.writers.side_effect = Conflict("source_data_deleted")
+    elif failure == "read_error":
+        tasks.get_by_uuid.side_effect = ValueError("private database detail")
+    elif failure == "source_busy":
+        tasks.get_by_uuid.side_effect = Conflict("source_busy")
+    else:
+        tasks.get_by_uuid.return_value = SimpleNamespace(uuid="task", attempt=2)
+
+    stats = Mock()
+    runner.Runner(
+        task_table=tasks,
+        job_table=None,
+        dataset_table=None,
+        diagnoser_table=None,
+        trace_store=None,
+        record_store=None,
+        task_stats_store=stats,
+        self_uuid="worker",
+        session_factory=Mock(),
+        trace_deletion=deletion,
+    )._run_sync("task")
+
+    if failure in {"source_deleted", "read_error"}:
+        assert tasks.mark_failed.call_args.kwargs["attempt"] == 1
+        assert "private" not in tasks.mark_failed.call_args.kwargs["msg_append"]
+    else:
+        tasks.mark_failed.assert_not_called()
+    if failure == "source_busy":
+        tasks.defer_running.assert_called_once_with("task", "worker", 1)
+    tasks.finish_cancellation.assert_called_once_with("task", "worker", 1)
+    stats.write_terminal_snapshots.assert_not_called()

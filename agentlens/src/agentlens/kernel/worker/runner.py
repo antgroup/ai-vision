@@ -543,25 +543,23 @@ class Runner:
             if str(exc) == "source_busy":
                 self.tasks.defer_dispatched(task_uuid, self.self_uuid)
             elif str(exc) == "source_data_deleted":
-                if self.tasks.cas_start_running(task_uuid, self.self_uuid):
-                    admitted = self.tasks.get_by_uuid(task_uuid)
-                    if admitted is not None:
-                        marked = self.tasks.mark_failed(
-                            task_uuid,
-                            worker=self.self_uuid,
-                            attempt=admitted.attempt,
-                            msg_append="diagnosis source deleted",
-                        )
-                        if not marked:
-                            self.tasks.finish_cancellation(
-                                task_uuid, self.self_uuid, admitted.attempt
-                            )
+                attempt = self.tasks.claim_running(task_uuid, self.self_uuid)
+                if attempt is not None:
+                    marked = self.tasks.mark_failed(
+                        task_uuid,
+                        worker=self.self_uuid,
+                        attempt=attempt,
+                        msg_append="diagnosis source deleted",
+                    )
+                    if not marked:
+                        self.tasks.finish_cancellation(task_uuid, self.self_uuid, attempt)
             else:
                 raise
 
     def _run_admitted(self, task_uuid: str) -> None:
         self._log.info("runner.start", task_uuid=task_uuid)
-        if not self.tasks.cas_start_running(task_uuid, worker=self.self_uuid):
+        attempt = self.tasks.claim_running(task_uuid, worker=self.self_uuid)
+        if attempt is None:
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
             return
         task = None
@@ -573,6 +571,9 @@ class Runner:
             if task is None:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
+            # Rescue can reuse our Worker ID before this post-commit definition read.
+            if task.attempt != attempt:
+                raise _AttemptStopped
             self._check_running(task, force=True)
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
@@ -616,33 +617,40 @@ class Runner:
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
                 return
-            if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
-                self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
+            if isinstance(e, Conflict) and str(e) == "source_busy":
+                self.tasks.defer_running(task_uuid, self.self_uuid, attempt)
                 return
-            acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
-            acc.mark_source_incomplete()
-            if task is not None:
+            if task is None:
                 finalized = self.tasks.mark_failed(
                     task_uuid,
                     worker=self.self_uuid,
-                    attempt=task.attempt,
-                    msg_append=f"err={type(e).__name__}: {e}",
-                    stats=acc.stats,
+                    attempt=attempt,
+                    msg_append="task metadata unavailable",
                 )
-                if finalized:
-                    self._write_terminal_stats(
-                        task=task,
-                        job_uuid=task.job_uuid,
-                        acc=acc,
-                        status=TaskStatus.FAILED,
-                        space_uuid=job_space_uuid,
-                    )
-                else:
-                    self._log.info(
-                        "runner.stale_attempt_discard",
-                        task_uuid=task.uuid,
-                        attempt=task.attempt,
-                    )
+                return
+            acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
+            acc.mark_source_incomplete()
+            finalized = self.tasks.mark_failed(
+                task_uuid,
+                worker=self.self_uuid,
+                attempt=attempt,
+                msg_append=f"err={type(e).__name__}: {e}",
+                stats=acc.stats,
+            )
+            if finalized:
+                self._write_terminal_stats(
+                    task=task,
+                    job_uuid=task.job_uuid,
+                    acc=acc,
+                    status=TaskStatus.FAILED,
+                    space_uuid=job_space_uuid,
+                )
+            else:
+                self._log.info(
+                    "runner.stale_attempt_discard",
+                    task_uuid=task_uuid,
+                    attempt=attempt,
+                )
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
@@ -651,8 +659,8 @@ class Runner:
             self._native_sources = {}
             self._close_executors()
             # A request can win after the last poll but before success, failure or deferral.
-            if not finalized and task is not None and self._session_factory is not None:
-                self.tasks.finish_cancellation(task.uuid, self.self_uuid, task.attempt)
+            if not finalized and self._session_factory is not None:
+                self.tasks.finish_cancellation(task_uuid, self.self_uuid, attempt)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():

@@ -137,6 +137,9 @@ A recovered Worker or a queued retry can outlive a user's cancellation request.
 
 ### Decision
 
+- The start transaction returns its own incremented attempt while it holds the Task lock.
+  The Runner keeps this identity through cleanup, including startup failures. A later
+  definition read with a different attempt stops execution even if the Worker ID matches.
 - The assigned Worker and attempt must still own a running Task for each new Judge dispatch.
   A budget reservation alone cannot authorize transport. Use a short row transaction and
   release it before network I/O. A local gate also closes before acknowledgment, checks

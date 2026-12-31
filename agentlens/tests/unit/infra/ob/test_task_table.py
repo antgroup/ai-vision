@@ -101,6 +101,7 @@ def test_cas_start_running_bumps_attempt(session):
     t.insert(x)
     t.cas_dispatch(x.uuid, worker="h/i")
     assert t.cas_start_running(x.uuid, worker="h/i") is True
+    assert t.cas_start_running(x.uuid, worker="h/i") is False
     f = t.get_by_uuid(x.uuid)
     assert f.status == TaskStatus.RUNNING
     assert f.attempt == 1
@@ -411,11 +412,13 @@ def test_task_snapshot_persists_through_retry_and_terminal_fence(session):
     table.insert(task)
     assert table.get_by_uuid(task.uuid).execution_snapshot == task.execution_snapshot
     assert table.cas_dispatch(task.uuid, "worker")
-    assert table.cas_start_running(task.uuid, "worker")
+    assert table.claim_running(task.uuid, "wrong-worker") is None
+    assert table.claim_running(task.uuid, "worker") == 1
     assert table.reset_orphaned_by_worker("worker") == (1, 0)
     assert table.get_by_uuid(task.uuid).execution_snapshot == task.execution_snapshot
     assert table.cas_dispatch(task.uuid, "worker")
-    assert table.cas_start_running(task.uuid, "worker")
+    assert table.claim_running(task.uuid, "worker") == 2
+    assert table.claim_running(task.uuid, "worker") is None
     assert not table.mark_succeeded(task.uuid, "worker", 1, stats=_v3_stats())
     assert table.mark_succeeded(task.uuid, "worker", 2, stats=_v3_stats())
     terminal = table.get_by_uuid(task.uuid)
