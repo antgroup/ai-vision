@@ -2658,3 +2658,39 @@ test("consecutive tool failures do not join interleaved tools, different parents
     { tool: "A", service: "svc-1", refs: [1, 3], immediateSuccessRef: 4 },
   ])
 })
+
+test("dense traces with 1500 consecutive calls preserve existing totals and all 500 run span references", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 1500 }, (_, i) => ({
+    ...empty,
+    id: `span-${i + 1}`,
+    name: "dense-tool",
+    tool: "dense-tool",
+    service: "svc-dense",
+    parentId: "root-parent",
+    callType: "tool",
+    status: i % 3 === 2 ? "ok" : "error",
+    startMs: i * 10,
+    durationMs: 1,
+  }))
+  const stats = await run(rows)
+  assert.equal(stats.summary.error_count, 1000)
+  assert.equal(stats.byType.tool.summary.error_count, 1000)
+  const group = stats.groups.find(
+    (g) => g.kind === "tool" && g.label === "dense-tool"
+  )
+  assert.equal(group?.errors, 1000)
+  assert.equal(group?.knownStatus, 1500)
+  assert.equal(stats.consecutiveToolFailures.length, 500)
+  assert.deepEqual(stats.consecutiveToolFailures[0], {
+    tool: "dense-tool",
+    service: "svc-dense",
+    refs: [1, 2],
+    immediateSuccessRef: 3,
+  })
+  assert.deepEqual(stats.consecutiveToolFailures.at(-1), {
+    tool: "dense-tool",
+    service: "svc-dense",
+    refs: [1498, 1499],
+    immediateSuccessRef: 1500,
+  })
+})

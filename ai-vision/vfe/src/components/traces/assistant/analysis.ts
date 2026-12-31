@@ -119,10 +119,10 @@ for (const calls of toolsByParent.values()) {
   let prev = null;
   let maxEnd = -Infinity;
   const flush = (immediateSuccessRef) => {
-    if (current && current.refs.length >= 2) {
+    if (current && current.r.length >= 2) {
       consecutiveRuns.push(
         immediateSuccessRef !== undefined
-          ? { ...current, immediateSuccessRef }
+          ? { ...current, o: immediateSuccessRef }
           : current
       );
     }
@@ -152,8 +152,8 @@ for (const calls of toolsByParent.values()) {
       current &&
       sequentialFromPrev &&
       call.status === 'ok' &&
-      call.toolKey === current.toolKey &&
-      call.serviceKey === current.serviceKey
+      call.toolKey === current.t &&
+      call.serviceKey === current.s
     ) {
       flush(call.ref);
     } else if (
@@ -164,16 +164,16 @@ for (const calls of toolsByParent.values()) {
       if (
         current &&
         sequentialFromPrev &&
-        call.toolKey === current.toolKey &&
-        call.serviceKey === current.serviceKey
+        call.toolKey === current.t &&
+        call.serviceKey === current.s
       ) {
-        current.refs.push(call.ref);
+        current.r.push(call.ref);
       } else {
         flush(undefined);
         current = {
-          serviceKey: call.serviceKey,
-          toolKey: call.toolKey,
-          refs: [call.ref]
+          s: call.serviceKey,
+          t: call.toolKey,
+          r: [call.ref]
         };
       }
     } else {
@@ -193,8 +193,8 @@ const result = [{
     both: forType(r => r.callType === 'tool' || r.callType === 'model')
   },
   unknownCallTypes: data.filter(r => r.callType === 'unknown').length,
-  consecutiveRuns
-}, ...groups];`
+  consecutiveRunCount: consecutiveRuns.length
+}, ...groups, ...consecutiveRuns];`
 
 const count = z.number().int().nonnegative()
 const refs = z.array(z.number().int().positive()).max(5)
@@ -229,16 +229,16 @@ const metrics = z.object({
   timed: count,
 })
 const consecutiveRunMetric = z.object({
-  serviceKey: count,
-  toolKey: count,
-  refs: z.array(z.number().int().positive()).min(2),
-  immediateSuccessRef: z.number().int().positive().optional(),
+  s: count,
+  t: count,
+  r: z.array(z.number().int().positive()).min(2),
+  o: z.number().int().positive().optional(),
 })
 const results = metrics.extend({
   p50Ms: z.number().nonnegative().nullable(),
   byType: z.object({ tool: metrics, model: metrics, both: metrics }),
   unknownCallTypes: count,
-  consecutiveRuns: z.array(consecutiveRunMetric),
+  consecutiveRunCount: count,
 })
 
 const groupMetrics = z.object({
@@ -288,34 +288,48 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
         signal.throwIfAborted()
         return undefined
       })
-    // Return one bounded row per group. AVA's default 200 rows would silently
-    // omit late groups, and one nested field would hit its 1 MiB field limit.
+    // Return one bounded row per group and one compact row per consecutive run.
+    // AVA's default 200 rows would silently omit late rows, and nesting all
+    // runs in one field would exceed the result budget or 1 MiB field limit.
+    const maxRunRows = Math.floor(rows.length / 2)
     const response = await ava.query(
       QUERY,
       {
-        maxRows: labels.length + 1,
-        maxResultBytes: 8192 + labels.length * 1024 + rows.length * 16,
+        maxRows: 1 + labels.length + maxRunRows,
+        maxResultBytes: 8192 + labels.length * 1024 + rows.length * 64,
       },
       signal
     )
     signal.throwIfAborted()
-    if (response.truncated || response.data.length !== labels.length + 1)
+    if (response.truncated || response.data.length < labels.length + 1)
       throw new Error("Incomplete AVA group analysis")
-    const { p50Ms, consecutiveRuns, ...stats } = results.parse(response.data[0])
+    const { p50Ms, consecutiveRunCount, ...stats } = results.parse(
+      response.data[0]
+    )
+    if (response.data.length !== 1 + labels.length + consecutiveRunCount)
+      throw new Error("Incomplete AVA group analysis")
     const groups: GroupStats[] = labels.map((label, index) => {
       const group = groupMetrics.parse(response.data[index + 1])
       if (overlap[index]) group.tokenSum = null
       return { ...label, ...group }
     })
-    const consecutiveToolFailures: ConsecutiveToolFailureRun[] =
-      consecutiveRuns.map(
-        ({ serviceKey, toolKey, refs, immediateSuccessRef }) => ({
+    const consecutiveToolFailures: ConsecutiveToolFailureRun[] = Array.from(
+      { length: consecutiveRunCount },
+      (_, index) => {
+        const {
+          s: serviceKey,
+          t: toolKey,
+          r: runRefs,
+          o: immediateSuccessRef,
+        } = consecutiveRunMetric.parse(response.data[1 + labels.length + index])
+        return {
           tool: labels[toolKey].label,
           ...(services[serviceKey] ? { service: services[serviceKey] } : {}),
-          refs,
+          refs: runRefs,
           ...(immediateSuccessRef !== undefined ? { immediateSuccessRef } : {}),
-        })
-      )
+        }
+      }
+    )
     const field = (name: string, metric: string) => {
       const value = profile?.models[0]?.columns.find((c) => c.name === name)
         ?.metrics[metric]
