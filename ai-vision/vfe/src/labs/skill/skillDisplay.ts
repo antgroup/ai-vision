@@ -608,8 +608,7 @@ function compoundSafeSegment(segment: string): boolean {
   if (
     !rawTokens.every(
       (token) =>
-        LITERAL_SHELL_WORD.test(token) ||
-        SHELL_OPTION_ASSIGNMENT.test(token)
+        LITERAL_SHELL_WORD.test(token) || SHELL_OPTION_ASSIGNMENT.test(token)
     )
   )
     return false
@@ -632,14 +631,8 @@ function compoundReadCommand(
 ): AttributedRead | null {
   const segments = commandSegments(command)
   if (!segments.length) return null
-  if (
-    segments.length === 1 &&
-    ["", ";", "\n"].includes(segments[0].operator)
-  ) {
-    const tokens = shellTokens(
-      withoutStderrDevNull(segments[0].segment),
-      true
-    )
+  if (segments.length === 1 && ["", ";", "\n"].includes(segments[0].operator)) {
+    const tokens = shellTokens(withoutStderrDevNull(segments[0].segment), true)
     const argv = tokens.map(unquote)
     if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
       if (tokens.every((token) => LITERAL_SHELL_WORD.test(token)))
@@ -1400,13 +1393,19 @@ export function resolveSkillDetailFields(
   return skillDetailFields(attrs, info, entryReadPath)
 }
 
-export function resolveSkillCardDetail(span: OTelSpan, traceSpans: OTelSpan[] = []) {
+export function resolveSkillCardDetail(
+  span: OTelSpan,
+  traceSpans: OTelSpan[] = []
+) {
   const detail = resolveSkillSpanDetail(span, traceSpans)
   if (detail) return { ...detail, association: false }
   const name = relatedSkillName(span)
   if (!name) return null
   const info = { name, id: null, derived: false }
-  return { ...skillDetailFields(span.attributes ?? {}, info, null), association: true }
+  return {
+    ...skillDetailFields(span.attributes ?? {}, info, null),
+    association: true,
+  }
 }
 
 function skillDetailFields(
@@ -2392,4 +2391,146 @@ export function skillQueryErrorCode(error: unknown): number | null {
   )
     return error.code
   return null
+}
+
+export interface SkillFailureStatLike {
+  name: string
+  calls?: number | null
+  errors?: number | null
+  failedReads?: number | null
+  derived?: boolean
+  provenance?: { inferred: number; reported: number }
+}
+
+export interface SkillFailureOverviewLike {
+  errors?: number | null
+  failedReads?: number | null
+}
+
+export interface SkillFailureBreakdown {
+  failedReads: number | null
+  failedReadSkills: number | null
+  invocationErrors: number | null
+  invocationErrorSkills: number | null
+  allErrorSkills: number | null
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+}
+
+export function hasSkillReadFailure(
+  stat?: Pick<SkillFailureStatLike, "failedReads"> | null
+): boolean {
+  return isNonNegativeInt(stat?.failedReads) && stat.failedReads > 0
+}
+
+export function hasSkillInvocationError(
+  stat?: Pick<SkillFailureStatLike, "errors"> | null
+): boolean {
+  return isNonNegativeInt(stat?.errors) && stat.errors > 0
+}
+
+export function hasSkillEventReference(
+  call?: { traceId?: string | null; spanId?: string | null } | null
+): boolean {
+  return Boolean(call?.traceId?.trim() && call?.spanId?.trim())
+}
+
+/** Separate file-read failures from invocation errors and count distinct affected skills.
+ * Missing fields stay null (unknown) rather than being coerced to zero. */
+export function skillFailureBreakdown(
+  skills: readonly SkillFailureStatLike[],
+  overview?: SkillFailureOverviewLike | null
+): SkillFailureBreakdown {
+  const uniqueSkills = new Map<string, SkillFailureStatLike>()
+  for (const skill of skills) {
+    if (!uniqueSkills.has(skill.name)) uniqueSkills.set(skill.name, skill)
+  }
+  const list = [...uniqueSkills.values()]
+
+  const allFailedReadsKnown =
+    list.length > 0
+      ? list.every((skill) => isNonNegativeInt(skill.failedReads))
+      : isNonNegativeInt(overview?.failedReads)
+  const failedReads = isNonNegativeInt(overview?.failedReads)
+    ? overview.failedReads
+    : allFailedReadsKnown
+      ? list.reduce((sum, skill) => sum + (skill.failedReads as number), 0)
+      : null
+  const failedReadNames = new Set(
+    list
+      .filter((skill) => hasSkillReadFailure(skill))
+      .map((skill) => skill.name)
+  )
+  const failedReadSkills = allFailedReadsKnown ? failedReadNames.size : null
+
+  const allErrorsKnown =
+    list.length > 0
+      ? list.every((skill) => isNonNegativeInt(skill.errors))
+      : isNonNegativeInt(overview?.errors)
+  const invocationErrors = isNonNegativeInt(overview?.errors)
+    ? overview.errors
+    : allErrorsKnown
+      ? list.reduce((sum, skill) => sum + (skill.errors as number), 0)
+      : null
+  const invocationErrorNames = new Set(
+    list
+      .filter((skill) => hasSkillInvocationError(skill))
+      .map((skill) => skill.name)
+  )
+  const invocationErrorSkills = allErrorsKnown
+    ? invocationErrorNames.size
+    : null
+
+  const allErrorSkills =
+    allFailedReadsKnown && allErrorsKnown
+      ? new Set([...failedReadNames, ...invocationErrorNames]).size
+      : null
+
+  return {
+    failedReads,
+    failedReadSkills,
+    invocationErrors,
+    invocationErrorSkills,
+    allErrorSkills,
+  }
+}
+
+export type SkillCatalogueFilter =
+  | "all"
+  | "observed"
+  | "imported"
+  | "error"
+  | "readError"
+  | "callError"
+  | "inferred"
+  | "reported"
+
+export function matchesSkillCatalogueFilter(
+  stat: SkillFailureStatLike | undefined,
+  hasConfig: boolean,
+  statsReady: boolean,
+  filter: string
+): boolean {
+  const provenance =
+    stat && typeof stat.calls === "number"
+      ? skillProvenanceCounts({
+          calls: stat.calls,
+          derived: stat.derived,
+          provenance: stat.provenance,
+        })
+      : null
+  return (
+    filter === "all" ||
+    (filter === "observed" && !!stat) ||
+    (filter === "imported" && statsReady && hasConfig && !stat) ||
+    (filter === "error" &&
+      (hasSkillInvocationError(stat) || hasSkillReadFailure(stat))) ||
+    (filter === "readError" && hasSkillReadFailure(stat)) ||
+    (filter === "callError" && hasSkillInvocationError(stat)) ||
+    (filter === "inferred" &&
+      !!(provenance?.inferred || hasSkillReadFailure(stat))) ||
+    (filter === "reported" && !!provenance?.reported)
+  )
 }

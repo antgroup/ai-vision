@@ -3857,7 +3857,8 @@
         "repository": "Repository",
         "requestedRef": "Requested ref",
         "repositoryPath": "Repository path",
-        "importedAt": "Imported"
+        "importedAt": "Imported",
+        "eventUnavailable": "Original event details unavailable"
       },
       "import": {
         "open": "Import config",
@@ -3960,7 +3961,19 @@
         "nodeOk": "Node succeeded",
         "nodeError": "Node failed",
         "readDuration": "Read duration",
-        "nodeDuration": "Node duration"
+        "nodeDuration": "Node duration",
+        "invocationErrors": "{{count}} invocation errors",
+        "invocationErrors_one": "{{count}} invocation error",
+        "invocationErrors_other": "{{count}} invocation errors",
+        "affectedSkills": "{{count}} skills",
+        "affectedSkills_one": "{{count}} skill",
+        "affectedSkills_other": "{{count}} skills",
+        "readFailureCategory": "File read failures",
+        "invocationErrorCategory": "Invocation errors",
+        "allErrorsCategory": "All errors",
+        "readFailureHint": "Check SKILL.md path or permissions",
+        "invocationErrorHint": "Inspect arguments and response",
+        "unknownCount": "Unknown"
       },
       "topic": {
         "removed": "Imported config removed; observations retained",
@@ -3974,7 +3987,7 @@
         "filterall": "All",
         "filterobserved": "Observed",
         "filterimported": "Imported only",
-        "filtererror": "Has failed nodes",
+        "filtererror": "All errors",
         "filterinferred": "Includes inferred reads",
         "filterreported": "Includes reported nodes",
         "sort": "Sort Skills",
@@ -4026,7 +4039,9 @@
         "currentImportCopy": "Current imported copy",
         "unlinkedDefinition": "This copy may differ from the definition used for historical calls.",
         "requestedRefMeaning": "No resolved commit is recorded for this requested ref.",
-        "importTimeUnknown": "Import time unknown"
+        "importTimeUnknown": "Import time unknown",
+        "filterreadError": "File read failures",
+        "filtercallError": "Invocation errors"
       }
     },
     "memory": {
@@ -7586,7 +7601,11 @@
     "checkSelectedAgentTitle": "Check your integration",
     "chooseIntegration": "Choose a Pilot integration",
     "antigravityApp": "Antigravity App / IDE",
-    "family": { "doubao": "Doubao", "qwen": "Qwen", "trae": "TRAE" },
+    "family": {
+      "doubao": "Doubao",
+      "qwen": "Qwen",
+      "trae": "TRAE"
+    },
     "chooseClient": "Choose the client you use",
     "partiallyConnected": "Partially connected",
     "variantAlreadyRegistered": "This integration is already connected. Use the existing project configuration.",

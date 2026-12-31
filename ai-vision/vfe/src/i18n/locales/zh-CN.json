@@ -3844,7 +3844,8 @@
         "repository": "来源仓库",
         "requestedRef": "请求引用",
         "repositoryPath": "仓库内路径",
-        "importedAt": "导入时间"
+        "importedAt": "导入时间",
+        "eventUnavailable": "原始事件详情不可用"
       },
       "import": {
         "open": "导入配置",
@@ -3947,7 +3948,19 @@
         "nodeOk": "节点成功",
         "nodeError": "节点失败",
         "readDuration": "读取耗时",
-        "nodeDuration": "节点耗时"
+        "nodeDuration": "节点耗时",
+        "invocationErrors": "{{count}} 次调用错误",
+        "invocationErrors_one": "{{count}} 次调用错误",
+        "invocationErrors_other": "{{count}} 次调用错误",
+        "affectedSkills": "影响 {{count}} 个 Skill",
+        "affectedSkills_one": "影响 {{count}} 个 Skill",
+        "affectedSkills_other": "影响 {{count}} 个 Skill",
+        "readFailureCategory": "文件读取失败",
+        "invocationErrorCategory": "调用错误",
+        "allErrorsCategory": "全部错误",
+        "readFailureHint": "排查 SKILL.md 文件路径或权限",
+        "invocationErrorHint": "排查调用参数与返回结果",
+        "unknownCount": "未知"
       },
       "topic": {
         "removed": "导入配置已移除，观测记录保留",
@@ -3961,7 +3974,7 @@
         "filterall": "全部",
         "filterobserved": "有观测记录",
         "filterimported": "仅导入配置",
-        "filtererror": "存在失败节点",
+        "filtererror": "全部错误",
         "filterinferred": "含读取推断",
         "filterreported": "含采集端上报",
         "sort": "排序 Skill",
@@ -4013,7 +4026,9 @@
         "currentImportCopy": "当前导入副本",
         "unlinkedDefinition": "无法确认历史调用使用了此副本。",
         "requestedRefMeaning": "未记录解析后的提交，无法确认调用时的版本。",
-        "importTimeUnknown": "导入时间未知"
+        "importTimeUnknown": "导入时间未知",
+        "filterreadError": "文件读取失败",
+        "filtercallError": "调用错误"
       }
     },
     "memory": {
@@ -7572,7 +7587,11 @@
     "checkSelectedAgentTitle": "检查接入方式",
     "chooseIntegration": "选择 Pilot 接入方式",
     "antigravityApp": "Antigravity App / IDE",
-    "family": { "doubao": "豆包", "qwen": "Qwen", "trae": "TRAE" },
+    "family": {
+      "doubao": "豆包",
+      "qwen": "Qwen",
+      "trae": "TRAE"
+    },
     "chooseClient": "选择你使用的客户端",
     "partiallyConnected": "部分已接入",
     "variantAlreadyRegistered": "此方式已接入，请使用现有项目配置。",
