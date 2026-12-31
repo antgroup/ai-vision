@@ -1055,7 +1055,9 @@ class DiagnosisRecordStore:
         self._flush_records()
         end = datetime.now() + timedelta(minutes=1)
         expected = {record.uuid for record in records}
-        parameters = {f"record_{i}": uuid for i, uuid in enumerate(sorted(expected))}
+        parameters: dict[str, str | int] = {
+            f"record_{i}": uuid for i, uuid in enumerate(sorted(expected))
+        }
         ids = ", ".join(f":{k}" for k in parameters)
         parameters.update(
             task=first.task_uuid, job=first.job_uuid, space=first.space_uuid or "", attempt=attempt

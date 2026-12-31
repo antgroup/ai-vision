@@ -1215,7 +1215,7 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
-            pending_records = [] if checkpoints else None
+            pending_records: list[DiagnosisRecord] = []
             saved_records += self._evaluate_all(
                 task,
                 job,
@@ -1224,7 +1224,7 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
-                pending_records=pending_records,
+                pending_records=pending_records if checkpoints else None,
             )
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]

@@ -34,6 +34,8 @@ def deterministic_rules(diagnosers: list[Diagnoser]) -> bool:
         if d.mode != DiagnoserMode.RULE or is_python_rule(d.type, d.mode, d.spec):
             return False
         key = d.spec.get("executor")
+        if not isinstance(key, str):
+            return False
         if BuiltinRuleRegistry.get(key) is None and key not in SPECIALIST_EXECUTORS:
             return False
     return True
@@ -134,8 +136,10 @@ class EvaluationCheckpoints:
         self.completed = 0
         self.saved_records = 0
 
-    def _read_prefix(self, raw: dict) -> _Prefix:
+    def _read_prefix(self, raw: dict | None) -> _Prefix:
         try:
+            if raw is None:
+                raise ValueError
             payload = raw.copy()
             checksum = payload.pop("checksum")
             if checksum != canonical_digest(payload):
@@ -162,6 +166,8 @@ class EvaluationCheckpoints:
     def _verify_retention(self, state: _Prefix, store: DiagnosisRecordStore) -> None:
         if not state.saved_records:
             return
+        if self.task.execution_snapshot is None:
+            raise ValueError("evaluation checkpoint Task or snapshot mismatch")
         versions = store.retained_record_versions(
             task_uuid=self.task.uuid,
             job_uuid=self.task.job_uuid,
