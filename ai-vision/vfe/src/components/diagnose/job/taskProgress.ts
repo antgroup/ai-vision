@@ -3,12 +3,20 @@ import type { TaskDTO } from "../types"
 
 export function retryTaskRead(error: unknown): boolean {
   if (!(error instanceof Error)) return false
-  const { statusCode, code } = error as Error & {
+  const { statusCode, code, data } = error as Error & {
     statusCode?: number
     code?: number | string
+    data?: unknown
   }
   if (Number(code) === 3002 || error.name === "ApiAuthRedirectError")
     return false
+  // Django 代理断连时返回 400。上游自身的 400 也可能用 5001，但会带错误详情。
+  if (statusCode === 400)
+    return (
+      Number(code) === 5001 &&
+      error.message === "AgentLens request failed" &&
+      data === null
+    )
   if (statusCode !== undefined)
     return (
       statusCode === 408 ||

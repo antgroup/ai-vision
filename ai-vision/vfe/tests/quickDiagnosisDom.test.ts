@@ -5943,16 +5943,56 @@ test("live progress ignores delayed attempts, stale owners and reordered reads",
     Object.assign(new Error(), { code: 3002 }),
     Object.assign(new Error(), { name: "ApiAuthRedirectError" }),
     Object.assign(new Error(), { statusCode: 404 }),
+    Object.assign(new Error("AgentLens request failed"), {
+      statusCode: 403,
+      code: 5001,
+    }),
+    Object.assign(new Error("AgentLens request failed"), {
+      statusCode: 400,
+      code: 5001,
+      data: { agentlens_code: "unknown", http_status: 400 },
+    }),
+    Object.assign(new Error("Invalid request"), {
+      statusCode: 400,
+      code: 5001,
+    }),
   ])
     assert.equal(retryTaskRead(error), false)
 })
 
-for (const failure of [429, 503, "refresh", 403]) {
+for (const failure of [429, 503, "refresh", "proxy disconnect", 400, 403]) {
   test(
     "live progress handles " + failure + " without reopening the dialog",
     async () => {
       await withQuickDOM(async ({ dom, client, render, settle }) => {
         let reads = 0
+        globalThis.fetch = async (url) => {
+          if (String(url) === "/api/v1/auth/refresh")
+            return new Response(null, { status: 503 })
+          assert.equal(String(url), "/api/v1/spaces/space/diagnose/tasks/task")
+          reads++
+          if (reads === 1) return success(runningProgressTask)
+          if (reads === 2) {
+            if (failure === "proxy disconnect")
+              return Response.json(
+                { code: 5001, message: "AgentLens request failed", data: null },
+                { status: 400 }
+              )
+            const status = failure === "refresh" ? 401 : failure
+            return Response.json(
+              { code: status === 400 ? 4000 : status, message: "HTTP failure" },
+              {
+                status,
+                headers: status === 429 ? { "Retry-After": "1" } : undefined,
+              }
+            )
+          }
+          return success({
+            ...runningProgressTask,
+            status: "succeeded",
+            stats: { source: { total: 100 } },
+          })
+        }
         const { TaskDetailDialog } = load(
           "components/diagnose/job/TaskDetailDialog.tsx",
           new Map(),
@@ -5968,25 +6008,7 @@ for (const failure of [429, 503, "refresh", 403]) {
             "@/contexts/AgentContext": {
               useAgent: () => ({ currentAgent: { uuid: "agent" } }),
             },
-            "../diagnoseApi": {
-              getTask: async () => {
-                reads++
-                if (reads === 1) return runningProgressTask
-                if (reads === 2) {
-                  if (failure === "refresh")
-                    throw new Error("Token refresh unavailable")
-                  throw Object.assign(new Error("HTTP failure"), {
-                    statusCode: failure,
-                    retryAfter: failure === 429 ? "1" : null,
-                  })
-                }
-                return {
-                  ...runningProgressTask,
-                  status: "succeeded",
-                  stats: { source: { total: 100 } },
-                }
-              },
-            },
+            "../diagnoseApi": load("components/diagnose/jobApi.ts"),
             "../qualityResultsUrl": { qualityResultsUrl: () => "/quality" },
             "../ExecutionTraceLinks": { ExecutionTraceLinks: () => null },
             "./TaskOutcomeContent": {
@@ -6013,17 +6035,25 @@ for (const failure of [429, 503, "refresh", 403]) {
         assert.match(text(), /progress.stale/)
         assert.doesNotMatch(text(), /final stats/)
         await act(async () => {
-          void client.invalidateQueries({ queryKey: ["diagnose-task"] })
-          await tick()
+          if (failure === "proxy disconnect") {
+            // 验证自动轮询与恢复，无需用户刷新或重新打开。
+            await new Promise((resolve) => {
+              setTimeout(resolve, 2050)
+            })
+          } else {
+            void client.invalidateQueries({ queryKey: ["diagnose-task"] })
+            await tick()
+          }
         })
         await settle()
-        if (failure === 403) {
+        if (failure === 403 || failure === 400) {
           assert.match(text(), /task.loadFailed/)
           assert.doesNotMatch(text(), /Policy/)
           assert.equal(reads, 2)
           return
         }
         assert.match(text(), /progress.reconnecting/)
+        assert.match(text(), /40 \/ 100/)
         assert.match(text(), /Policy/)
         assert.equal(reads, 2)
         await act(async () => {

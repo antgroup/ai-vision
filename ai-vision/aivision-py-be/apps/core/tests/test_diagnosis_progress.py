@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+import requests
+from django.test import SimpleTestCase, override_settings
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 
@@ -71,3 +72,24 @@ class DiagnosisProgressTests(SimpleTestCase):
         for collection in (False, True):
             self.assertEqual(self.read(collection).status_code, 403)
         self.remote.assert_not_called()
+
+
+class DiagnosisProgressTransportTests(SimpleTestCase):
+    @override_settings(
+        AGENTLENS_BASE_URL="https://synthetic.invalid",
+        AGENTLENS_TOKEN="synthetic-token",
+    )
+    @patch(
+        "apps.core.views.agentlens_proxy._check_space", return_value=(object(), None)
+    )
+    @patch("apps.core.views.agentlens_proxy.http_requests.get")
+    def test_task_detail_disconnect_envelope(self, get, _space):
+        get.side_effect = requests.ConnectionError()
+        view = DiagnoseTaskDetailView()
+        request = view.initialize_request(APIRequestFactory().get("/"))
+        response = view.get(request, "space", "task")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"code": 5001, "message": "AgentLens request failed", "data": None},
+        )
