@@ -710,3 +710,51 @@ class ProjectionDiscoveryTests(TransactionTestCase):
                         {'from': 0, 'to': 1, 'fields': ['trace_id'], **params}))
                 self.assertEqual(error.exception.code, 3011)
                 post.assert_not_called()
+
+    def test_explicit_has_more_false_resets_only_pending_cursor_preserving_repair_state(self):
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector
+        from apps.core.trace_query.signoz.read_model_projection import project_batch
+
+        client = Mock()
+        client.get.return_value = {
+            'supported': True,
+            'pending_only': True,
+            'has_more': False,
+            'data': [{'trace_id': 'f0' + '0' * 30}],
+        }
+        with (patch('apps.core.trace_query.signoz.read_model_projection._bounded_snapshot_chunks',
+                    return_value=(item for item in [(['f0' + '0' * 30], [{'trace_id': 'f0' + '0' * 30, 'source_revision': 1, 'spans': []}])])),
+              patch('apps.core.trace_query.signoz.read_model_projection.build_projection',
+                    return_value={'trace_id': 'f0' + '0' * 30, 'source_revision': 1, 'row': {}}),
+              patch('apps.core.trace_query.signoz.read_model_projection._publish_chunk',
+                    return_value=[{'supported': True, 'published': True, 'source_revision': 1, 'trace_id': 'f0' + '0' * 30}])):
+            res = project_batch(client, space_id='space-1', prices=[], limit=1, pending_after_trace_id='')
+        self.assertTrue(res['pendingOnly'])
+        self.assertFalse(res['pendingHasMore'])
+        self.assertEqual(res['afterTraceId'], '')
+
+        # In ManagedProjector, resetting only the pending cursor preserves ordinary cursor and attempt counter
+        from apps.core.trace_query.signoz.managed_projection import ProjectionTarget
+        target = ProjectionTarget(key='space-1', space_id='space-1', client=Mock())
+        worker = ManagedProjector(limit=1)
+        worker.cursors[target.key] = '01' + '0' * 30
+        seen_pending_cursors = []
+
+        def fake_project_batch(_client, *, pending_after_trace_id=None, **kwargs):
+            seen_pending_cursors.append(pending_after_trace_id)
+            if len(seen_pending_cursors) == 1:
+                return {'pendingOnly': True, 'pendingHasMore': False, 'afterTraceId': '',
+                        'alreadyProjected': 0, 'seen': 1, 'published': 1}
+            return {'pendingOnly': True, 'pendingHasMore': False, 'afterTraceId': '',
+                    'alreadyProjected': 0, 'seen': 1, 'published': 1}
+
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets', return_value=[target]),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch', side_effect=fake_project_batch),
+              patch.object(worker, '_prepare_batch', return_value=0)):
+            worker.iteration()
+            self.assertEqual(worker._pending_pages[target.key], ('', 1))
+            self.assertEqual(worker.cursors[target.key], '01' + '0' * 30)
+            worker.iteration()
+            self.assertEqual(seen_pending_cursors, ['', ''])
+            self.assertEqual(worker._pending_pages[target.key], ('', 2))
+            self.assertEqual(worker.cursors[target.key], '01' + '0' * 30)

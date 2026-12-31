@@ -465,5 +465,5 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                     snapshots.clear()
                     payloads.clear()
                     snapshot = payload = snapshots = payloads = None
-    counts["afterTraceId"] = previous if len(rows) == limit else ""
+    counts["afterTraceId"] = previous if (len(rows) == limit and dirty.get("has_more") is not False) else ""
     return counts
