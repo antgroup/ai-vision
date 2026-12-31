@@ -1,6 +1,7 @@
 """真实 Runner 和 Task 表，使用本地 SQLite、固定输入及内存遥测。"""
 
 import json
+import time
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
@@ -8,13 +9,19 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from sqlalchemy.orm import sessionmaker
 
 from agentlens.domain.enums import TaskStatus
-from agentlens.infra.antcollector import InMemoryAntcollectorClient
+from agentlens.domain.errors import ExternalUnavailable
+from agentlens.infra.antcollector import HttpAntcollectorClient, InMemoryAntcollectorClient
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.infra.signoz.client import InMemorySignozClient, SignozQueryError
+from agentlens.infra.signoz.dialect import SignozObDialect
+from agentlens.infra.signoz.ob_client import SignozObClient
 from agentlens.kernel.worker import runner
+from agentlens.service import diagnosis_record_store
 from agentlens.service.diagnosis_record_store import (
     DiagnosisRecordStore,
     _dedup_latest,
@@ -48,7 +55,6 @@ def world(monkeypatch):
         terminal=[],
         interrupt=None,
         changed=None,
-        sink=InMemoryAntcollectorClient(),
     )
 
     def project(trace):
@@ -98,7 +104,9 @@ def world(monkeypatch):
                     execution_snapshot=snapshot,
                 )
             )
-        data.sink = InMemoryAntcollectorClient()
+        storage = {}
+        data.reader = InMemorySignozClient(storage)
+        data.writer = data.sink = InMemoryAntcollectorClient(storage)
         data.calls.clear()
         data.commits.clear()
         data.terminal.clear()
@@ -119,7 +127,7 @@ def world(monkeypatch):
                 dataset_table=None,
                 diagnoser_table=None,
                 trace_store=Samples(),
-                record_store=DiagnosisRecordStore(None, data.sink, table="records"),
+                record_store=DiagnosisRecordStore(data.reader, data.writer, table="records"),
                 task_stats_store=SimpleNamespace(
                     is_native_window_table=lambda _: False,
                     write_terminal_snapshots=lambda **kw: data.terminal.append(kw),
@@ -346,3 +354,160 @@ def test_source_change_during_run_aborts_before_next_batch(world, monkeypatch):
     assert world.task().status == TaskStatus.FAILED
     assert world.calls == list(range(1, 11)) and world.commits == [10]
     assert "evaluation inputs changed" in world.task().msg
+
+
+def test_failed_export_successful_flush_replays_unconfirmed_batch(world, monkeypatch):
+    world.start(sparse=False)
+    exported = []
+    flushed = []
+
+    class DropFirstBatch(SpanExporter):
+        def export(self, spans):
+            dropped = not exported
+            exported.extend(span.attributes["uuid"] for span in spans)
+            if dropped:
+                return SpanExportResult.FAILURE
+            for span in spans:
+                attributes = dict(span.attributes)
+                body = json.loads(attributes.pop("record.body"))
+                world.sink.write_span("records", span.name, attributes, body)
+            return SpanExportResult.SUCCESS
+
+        def force_flush(self, timeout_millis):
+            flushed.append(True)
+            return True
+
+    def lose_before_retry(_seconds):
+        raise WorkerLost()
+
+    world.writer = HttpAntcollectorClient("http://localhost/unused", span_exporter=DropFirstBatch())
+    try:
+        world.interrupt = 11
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                diagnosis_record_store,
+                "time",
+                SimpleNamespace(monotonic=time.monotonic, sleep=lose_before_retry),
+            )
+            with pytest.raises(WorkerLost):
+                world.run()
+        assert world.calls == list(range(1, 11))
+        assert len(exported) == 10 and flushed == [True]
+        assert logical_records(world.sink) == {}
+        assert world.commits == [] and world.task().evaluation_checkpoint is None
+        world.rescue()
+        world.run("two")
+        assert world.task().status == TaskStatus.SUCCEEDED
+        assert world.calls[10:] == list(range(1, 101))
+        assert len(logical_records(world.sink)) == 100
+        assert exported[:10] == exported[10:20]
+        assert world.commits == list(range(10, 101, 10))
+    finally:
+        world.writer.close()
+
+
+@pytest.mark.parametrize("fault", ["attempt", "task", "duplicate", "missing"])
+def test_partial_delivery_must_match_each_expected_record(world, monkeypatch, fault):
+    world.start(sparse=False)
+    monkeypatch.setattr(diagnosis_record_store, "_RECORD_VISIBILITY_TIMEOUT_SECONDS", 0)
+
+    def corrupt_one_row():
+        rows = world.sink.records["records"]
+        if fault == "attempt":
+            rows[-1]["attributes.attempt"] = 0
+        elif fault == "task":
+            rows[-1]["attributes.task_uuid"] = "other"
+        elif fault == "duplicate":
+            rows[-1] = rows[0]
+        else:
+            rows.pop()
+        return True
+
+    monkeypatch.setattr(world.sink, "force_flush", corrupt_one_row)
+    world.run()
+    assert world.task().status == TaskStatus.FAILED
+    assert "visibility" in world.task().msg
+    assert world.commits == [] and world.task().evaluation_checkpoint is None
+    assert not world.task().stats["source_complete"]
+
+
+def test_delayed_visibility_retries_query_without_reexport(world, monkeypatch):
+    world.start(sparse=False)
+    world.ids = world.ids[:13]
+    calls = []
+    read = world.reader.query
+
+    def eventual(sql, **kwargs):
+        calls.append(sql)
+        return [] if len(calls) == 1 else read(sql, **kwargs)
+
+    monkeypatch.setattr(world.reader, "query", eventual)
+    monkeypatch.setattr(diagnosis_record_store, "_RECORD_VISIBILITY_POLL_INTERVAL_SECONDS", 0)
+    world.run()
+    assert world.task().status == TaskStatus.SUCCEEDED and world.commits == [10]
+    assert len(calls) == 3 and len(world.sink.records["records"]) == 13
+
+
+def test_no_records_needs_no_delivery_check(world, monkeypatch):
+    world.start(sparse=True, budget=5)
+    monkeypatch.setattr(world.sink, "force_flush", lambda: pytest.fail("unexpected flush"))
+    monkeypatch.setattr(world.reader, "query", lambda *a, **k: pytest.fail("unexpected read"))
+    world.run()
+    assert world.commits == list(range(10, 101, 10))
+    assert world.task().status == TaskStatus.SUCCEEDED
+
+
+def test_query_error_stops_before_checkpoint_without_publishing_query(world, monkeypatch):
+    world.start(sparse=False)
+
+    def fail(*args, **kwargs):
+        raise SignozQueryError("private telemetry")
+
+    monkeypatch.setattr(world.reader, "query", fail)
+    world.run()
+    assert world.task().status == TaskStatus.FAILED and world.commits == []
+    assert "visibility check failed" in world.task().msg and "private" not in world.task().msg
+
+
+def test_visibility_query_uses_current_tenant_task_attempt_and_id(monkeypatch):
+    engine = sa.create_engine("sqlite://")
+    dialect = SignozObDialect(org_id="tenant")
+    reader = SignozObClient("", engine=engine)
+    records = DiagnosisRecordStore(
+        reader, InMemoryAntcollectorClient(), table="records", dialect=dialect
+    )
+    started = datetime.now()
+    monkeypatch.setattr(diagnosis_record_store, "_RECORD_VISIBILITY_TIMEOUT_SECONDS", 0)
+
+    def add(org, task, attempt, uuid):
+        with engine.begin() as db:
+            db.exec_driver_sql(
+                "INSERT INTO records VALUES (?, ?, ?, ?)",
+                (
+                    org,
+                    "diagnosis_record",
+                    dialect.period_value(started.isoformat()),
+                    json.dumps({"task_uuid": task, "attempt": attempt, "uuid": uuid}),
+                ),
+            )
+
+    def confirm():
+        records.confirm_checkpoint_records(
+            task_uuid="task", attempt=2, started_at=started, expected={"a", "b"}
+        )
+
+    try:
+        with engine.begin() as db:
+            db.connection.driver_connection.create_function("JSON_UNQUOTE", 1, str)
+            db.exec_driver_sql("CREATE TABLE records (org_id, span_name, timestamp, attributes)")
+        add("tenant", "task", 2, "a")
+        add("tenant", "task", 2, "a")
+        add("tenant", "task", 1, "b")
+        add("tenant", "other", 2, "b")
+        add("other", "task", 2, "b")
+        with pytest.raises(ExternalUnavailable, match="visibility timeout"):
+            confirm()
+        add("tenant", "task", 2, "b")
+        confirm()
+    finally:
+        reader.close()

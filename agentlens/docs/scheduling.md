@@ -418,8 +418,15 @@ the Task UUID, Job UUID, scheduled time and complete execution snapshot. It hold
 batch digests across this extra read. Before evaluating each batch it checks the hydrated
 rows again. Input drift, invalid progress or an incompatible plan fails the Task.
 
-After each ten completed targets, the Worker flushes any new records, then locks the Task
-row and checks current source-writer authority, RUNNING status, worker, attempt, immutable
+Each batch tracks only the UUIDs it actually emits. The Worker flushes once, then queries
+the telemetry store for the complete set of UUIDs under the current Task and attempt.
+The read includes tenant isolation and excludes earlier attempts. Duplicate rows cannot
+substitute for missing IDs. The Worker polls for up to five seconds at 200 ms intervals
+without re-exporting. A read failure or visibility timeout fails the Task without advancing
+progress. This check also covers the final partial batch. Empty batches skip both operations.
+
+After ten completed targets with confirmed delivery the Worker locks the Task row and
+checks current source-writer authority, RUNNING status, worker, attempt, immutable
 configuration and the previous checkpoint. A successful commit replaces the prefix count,
 aggregate counters, bounded check examples and logical record count. Skips and early
 results advance that count of completed inputs even when no records are emitted. A failed
@@ -428,8 +435,9 @@ flush or rejected write cannot advance progress.
 Rescue keeps the checkpoint and the existing attempt limit. A later attempt validates
 the complete input again, restores the accumulated statistics and evaluates only the suffix.
 Losing the Worker after target 67 replays 61–67. Those physical record versions use the
-existing logical UUID and highest-attempt read policy. A flush drains the local exporter
-without establishing a distributed transaction with the telemetry store. Existing record
+existing logical UUID and highest-attempt read policy. Losing the Worker while waiting
+for visibility leaves the batch replayable. Readback and the checkpoint commit do not
+share a distributed transaction. Existing record
 retention and review rules apply. Only the winning terminal transition publishes TaskStats.
 
 The checkpoint expires at success, failure, cancellation, attempt exhaustion or source

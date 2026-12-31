@@ -38,7 +38,9 @@ checkpoint each ten completed samples. Bind progress to Task identity, scheduled
 execution snapshot and all ordered inputs, including the unprocessed suffix. Revalidate the
 source on takeover and fail closed on mismatches.
 
-Flush any emitted records before advancing the checkpoint. Use the Task's existing ownership
+Flush emitted records and confirm every expected UUID in the telemetry store under the
+current Task and attempt before advancing the checkpoint or reporting success. Skip
+delivery checks for batches that emitted nothing. Use the Task's existing ownership
 fence and a comparison with the previous checkpoint inside a short row-locked transaction.
 Only a later attempt can restore the prefix. Retain progress during rescue and clear it at
 terminal transition, source retirement or deletion of the Task.
@@ -60,6 +62,7 @@ downgrading or mixing worker versions.
 
 Compare an uninterrupted run with a worker loss after input 67 of 100. Verify sparse, empty
 and complete record sets, totals, stale ownership, changed inputs and failed writes.
+Include a failed export followed by a successful queue flush and loss before readback.
 
 ### Implementation notes
 

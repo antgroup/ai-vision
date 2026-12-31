@@ -1185,6 +1185,7 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
+            expected_records = set() if checkpoint else None
             batch_saved = self._evaluate_all(
                 task,
                 job,
@@ -1193,8 +1194,16 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
+                expected_records=expected_records,
             )
             saved_records += batch_saved
+            if expected_records:
+                self.records.confirm_checkpoint_records(
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    started_at=task.started_at,
+                    expected=expected_records,
+                )
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]
                 sampled = {
@@ -1209,8 +1218,6 @@ class Runner:
                     ):
                         acc.observed_window_ids.add(tid)
             if checkpoint and len(batch) == CHECKPOINT_SIZE:
-                if batch_saved:
-                    self.records.flush_for_checkpoint()
                 self.tasks.save_evaluation_checkpoint(
                     task,
                     self.self_uuid,
@@ -1262,6 +1269,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        expected_records: set[str] | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1475,6 +1483,8 @@ class Runner:
                     source=trace.native_source,
                 )
                 self.records.write_record(record, attempt=task.attempt)
+                if expected_records is not None:
+                    expected_records.add(record.uuid)
                 saved_records += 1
                 self._log.debug(
                     "runner.record_written",

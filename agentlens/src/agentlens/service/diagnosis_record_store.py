@@ -988,12 +988,47 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
-    def flush_for_checkpoint(self) -> None:
-        """先排空本地发送队列，失败时不能推进任务进度。"""
+    def confirm_checkpoint_records(
+        self, *, task_uuid: str, attempt: int, started_at: datetime, expected: set[str]
+    ) -> None:
+        """排空本地队列后回读本批所有逻辑 ID，旧 attempt 和重复行不能替代缺失记录。"""
+        if not expected:
+            return
         if self.trace_deletion:
             self.trace_deletion.gate.check_publication()
         if not self.writer.force_flush():
             raise RuntimeError("diagnosis record flush failed before checkpoint")
+
+        parameters = {f"id_{i}": value for i, value in enumerate(sorted(expected))}
+        ids = ", ".join(f":{key}" for key in parameters)
+        parameters.update(
+            task_uuid=task_uuid,
+            attempt=attempt,
+            since=self.dialect.period_value((started_at - timedelta(minutes=1)).isoformat()),
+        )
+        where = [
+            *self._base_where(parameters=parameters),
+            f"{self._c('period')} >= :since",
+            f"{self._c('attributes.task_uuid')} = :task_uuid",
+            f"{self.dialect.int_col('attributes.attempt')} = :attempt",
+            f"{self._c('attributes.uuid')} IN ({ids})",
+        ]
+        sql = (
+            f"SELECT DISTINCT {self.dialect.select_col('attributes.uuid')} "
+            f"FROM {self.table} WHERE " + " AND ".join(where)
+        )
+        deadline = time.monotonic() + _RECORD_VISIBILITY_TIMEOUT_SECONDS
+        while True:
+            try:
+                rows = self.reader.query(sql, parameters=parameters, log_sql=False)
+            except SignozQueryError:
+                raise ExternalUnavailable("diagnosis record visibility check failed") from None
+            if expected.issubset({row.get("attributes.uuid") for row in rows}):
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ExternalUnavailable("diagnosis record visibility timeout before checkpoint")
+            time.sleep(min(_RECORD_VISIBILITY_POLL_INTERVAL_SECONDS, remaining))
 
     def write_record_and_wait_visible(
         self,
