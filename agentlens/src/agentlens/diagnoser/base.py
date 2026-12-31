@@ -213,6 +213,8 @@ class Executor(ABC):
     """
 
     spec: dict[str, Any]
+    # Opt in only for stateless local rules whose results depend on frozen inputs/configuration.
+    deterministic = False
 
     def __init__(self, spec: dict[str, Any]) -> None:
         self.spec = spec

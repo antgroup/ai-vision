@@ -12,8 +12,8 @@ title: Task Stats 持久化
 
 ```yaml
 record_id: task-stats/persistence@20260823-0234
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-08-23T02:34+08:00
 decided_at: 2026-08-23T02:34+08:00
 implemented_at: 2026-08-23T02:34+08:00
@@ -50,3 +50,48 @@ stale attempt 不发布统计，保证统一分析每个逻辑 Task 只有权威
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/architecture.md` 核对为已实施行为。
+## task-stats-persistence@20261231-1800
+
+**Persist private checkpoint accumulators and authoritative terminal statistics**
+
+```yaml
+record_id: task-stats/persistence@20261231-1800
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-31T18:00+08:00
+decided_at: 2026-12-31T18:00+08:00
+implemented_at: 2026-12-31T18:00+08:00
+supersedes:
+  - task-stats/persistence@20260823-0234
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+A replacement Worker needs the exact in-progress accumulator to publish the same final statistics as an uninterrupted evaluation.
+
+### Decision
+
+- During RUNNING, eligible deterministic Rules persist the accumulator with the completed input prefix in their private checkpoint. A checkpoint may advance after all records for the batch are visible in SigNoz. A batch with zero records can advance immediately.
+- Only the successful terminal CAS writes Task.stats. Only the winning attempt publishes the SUCCEEDED or FAILED TaskStats snapshot to telemetry.
+- A failure before the business time is available can write the OceanBase failure without publishing TaskStats to telemetry.
+- Task and analysis read APIs consume terminal stats under their existing contracts. The private accumulator is only for resumption.
+
+### Unchanged
+
+Sparse DiagnosisRecord storage is independent of TaskStats. Terminal snapshots continue to use the Task's logical business period.
+
+### Impact and risks
+
+Saving progress introduces one publication barrier and short transaction per batch. Replaying the tail preserves logical UUIDs and resumes counting from the saved accumulator.
+
+### Validation
+
+Compare Task.stats, terminal TaskStats and deduplicated logical record content between interrupted and uninterrupted evaluations. Exercise batches containing zero persisted records.
+
+### Implementation notes
+
+The scheduling guide documents supported inputs and checkpoint retention.

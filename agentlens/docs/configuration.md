@@ -218,7 +218,8 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 | `DISPATCH_TIMEOUT_SEC` | `300` | dispatched 状态超时阈值（秒），超过后救援回 pending |
 | `MAX_TASK_ATTEMPTS` | `2` | 单个 Task 最多开始执行的次数，必须大于等于 `1` |
 | `TASK_CLEANUP_ENABLED` | `true` | 是否由 Master 自动清理超过保留周期的终态 Task |
-| `TASK_RETENTION_DAYS` | `30` | Task 终态保留天数，必须大于等于 `1` |
+| `TASK_RETENTION_DAYS` | `30` | Task 终态保留天数。也是 checkpoint 每次保存后的有效天数，必须大于等于 `1` |
+| `TASK_CHECKPOINT_INTERVAL` | `10` | 确定性规则 Task 每次 checkpoint 的输入数，必须大于等于 `1`。恢复时使用已保存的间隔 |
 | `TASK_CLEANUP_INTERVAL_SEC` | `600` | Task 清理周期（秒），必须大于 `0`；Master 当选后先立即执行一批 |
 | `TASK_CLEANUP_BATCH_SIZE` | `1000` | 每轮最多删除的 Task 数，必须大于等于 `1` |
 | `MASTER_EXECUTE_TASKS` | `false` | Master 是否参与任务执行；`true` 时 master 也接收派单 |
@@ -238,6 +239,7 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 - Master 当选后立即清理一批 30 天前的终态 Task，之后默认每 10 分钟最多清理 1000 条
 - 清理只匹配 `succeeded`、`failed`、`canceled` 且 `finished_at` 超过保留周期的 Task
 - `pending`、`dispatched`、`running` 不清理；关闭 `TASK_CLEANUP_ENABLED` 只停止后续删除
+- TaskCleanupLoop 另行按相同的批次上限清理过期、终态或已删除 Task 的 checkpoint
 - Master 自执行时默认一次最多拉起 **10** 个本地 runner；需要提高吞吐可调大 `MASTER_EXECUTE_CONCURRENCY`
 - 普通 Worker 默认最多同时执行 **10** 个 Task，满载时 Master 停止派单，入口同时返回 429 作为兜底
 - Master 按 `RUNNING + DISPATCHED` 统计普通 Worker 已占容量，每次派单前检查批内预计负载，

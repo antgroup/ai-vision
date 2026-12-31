@@ -204,5 +204,7 @@ def get_runner(
         task_stats_store=task_stats,
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
+        checkpoint_interval=settings.task_checkpoint_interval,
+        checkpoint_retention_days=settings.task_retention_days,
         trace_deletion=get_native_trace_deletion(),
     )

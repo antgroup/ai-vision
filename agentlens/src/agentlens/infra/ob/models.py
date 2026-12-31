@@ -129,6 +129,27 @@ class TaskModel(Base):
     )
 
 
+class TaskCheckpointModel(Base):
+    __tablename__ = "agentlens_task_checkpoint"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    task_uuid: Mapped[str] = mapped_column(String(32), nullable=False)
+    inputs_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    snapshot_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    checkpoint_interval: Mapped[int] = mapped_column(Integer, nullable=False)
+    completed_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    saved_records: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    accumulator: Mapped[dict] = mapped_column(JSON, nullable=False)
+    worker_uuid: Mapped[str] = mapped_column(String(200), nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    __table_args__ = (
+        UniqueConstraint("task_uuid", name="uk_task_checkpoint_task"),
+        Index("idx_task_checkpoint_expiry", "expires_at", "id"),
+    )
+
+
 class HeartbeatModel(Base):
     __tablename__ = "agentlens_heartbeat"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

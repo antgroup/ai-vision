@@ -61,8 +61,8 @@ attempt fence。
 
 ```yaml
 record_id: task/attempt-ownership@20261009-1945
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-10-09T19:45+08:00
 decided_at: 2026-10-09T19:45+08:00
 implemented_at: 2026-10-09T19:45+08:00
@@ -105,3 +105,52 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+## task-attempt-ownership@20261231-1800
+
+**Fence deterministic progress with Task attempt ownership**
+
+```yaml
+record_id: task/attempt-ownership@20261231-1800
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-31T18:00+08:00
+decided_at: 2026-12-31T18:00+08:00
+implemented_at: 2026-12-31T18:00+08:00
+supersedes:
+  - task/attempt-ownership@20261009-1945
+affected_objects:
+  - scheduler
+  - task-runner
+  - task-stats
+  - diagnosis-record
+  - llm-judge
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+An old Worker can survive rescue. Its progress must never replace the current attempt's checkpoint.
+
+### Decision
+
+- The RUNNING, Worker and attempt CAS owns terminal status, business stats and checkpoint deletion. Only the CAS winner publishes terminal TaskStats.
+- Checkpoint saves use an independent short transaction that locks the Task row and verifies RUNNING, Worker and attempt. The stored attempt and completed prefix are monotonic. Each save preserves the original input and snapshot bindings and checkpoint interval.
+- The bounded Judge still claims each request in a short Task-row-locked transaction before sending HTTP. A ticket acquired before rescue may finish and be accounted for idempotently. Observing the response never changes the Task status, Stats or snapshot or sends a second request.
+- DiagnosisRecord physical versions may be written concurrently. Readers deduplicate by logical UUID and select the highest attempt, then the newest period.
+- The Master token protects dispatch and remains independent of Task attempt ownership.
+
+### Unchanged
+
+Recovery does not actively terminate old Workers. Legacy execution uses the existing ownership boundaries. Quality and signal results, cancellation and budget semantics are preserved.
+
+### Impact and risks
+
+A stale Worker can finish an in-flight batch, but its subsequent checkpoint or terminal write fails the fence.
+
+### Validation
+
+Exercise wrong Worker and wrong attempt writes, ownership transfer, progress regression and stale terminal CAS.
+
+### Implementation notes
+
+See the Task recovery decision for checkpoint validation and cleanup.

@@ -4,13 +4,15 @@ import hashlib
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import cast
 
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
+from agentlens.config import DEFAULT_TASK_CHECKPOINT_INTERVAL, DEFAULT_TASK_RETENTION_DAYS
 from agentlens.diagnoser.base import (
     ApplicabilitySkipped,
     Executor,
@@ -60,6 +62,7 @@ from agentlens.domain.sandbox import SandboxExecutionContext
 from agentlens.domain.specialist_privacy import protected_snapshot_copy
 from agentlens.domain.task_stats import (
     TaskStats,
+    canonical_task_stats,
     new_task_stats,
     record_metric,
     record_metric_skip,
@@ -68,10 +71,12 @@ from agentlens.domain.task_stats import (
 from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
+from agentlens.infra.ob.models import TaskCheckpointModel
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
+from agentlens.infra.ob.tables.task_checkpoint_table import TaskCheckpointTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
@@ -93,6 +98,7 @@ from agentlens.service.datasource.signoz import (
 from agentlens.service.datasource.trace import ProjectionUnavailable, Trace
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.execution_snapshot import (
+    _digest,
     _validate_specialist_runtime,
     restore_execution_snapshot,
     snapshot_definitions,
@@ -185,6 +191,14 @@ def _pre_evaluate_timestamp(rows: list[dict]) -> datetime | None:
         if (parsed := _parse_trace_timestamp(row.get("start_time_unix_nano"))) is not None
     ]
     return min(timestamps, key=lambda value: value.timestamp()) if timestamps else None
+
+
+def _rows_by_trace(rows: list[dict]) -> dict[str, list[dict]]:
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for row in rows:
+        if target_id := row.get("trace_id"):
+            grouped[str(target_id)].append(row)
+    return grouped
 
 
 def _deterministic_record_uuid(
@@ -396,6 +410,94 @@ class _RunAcc:
     def is_circuit_open(self, diagnoser_uuid: str, threshold: int) -> bool:
         return self._consecutive_failures.get(diagnoser_uuid, 0) >= threshold
 
+    def checkpoint_state(self) -> dict:
+        return {
+            "version": 1,
+            "stats": self.stats,
+            "owner_stats": self.owner_stats,
+            "check_examples": {
+                scope: group.model_dump(mode="json") for scope, group in self.check_examples.items()
+            },
+            "observed_window_ids": (
+                sorted(self.observed_window_ids) if self.observed_window_ids is not None else None
+            ),
+            "consecutive_failures": self._consecutive_failures,
+        }
+
+    def restore_checkpoint(self, state: dict, total_inputs: int) -> None:
+        try:
+            stats = state["stats"]
+            owners = state["owner_stats"]
+            if (
+                state["version"] != 1
+                or canonical_task_stats(stats) is None
+                or stats["source"].get("total") != total_inputs
+                or stats.get("diagnoser_definitions") != self.stats.get("diagnoser_definitions")
+                or any(canonical_task_stats(owner) is None for owner in owners.values())
+            ):
+                raise ValueError("invalid accumulator")
+            examples = defaultdict(
+                CheckExamples,
+                {
+                    scope: CheckExamples.model_validate(group)
+                    for scope, group in state["check_examples"].items()
+                },
+            )
+            observed = state["observed_window_ids"]
+            if observed is not None and (
+                not isinstance(observed, list) or any(not isinstance(key, str) for key in observed)
+            ):
+                raise ValueError("invalid observed windows")
+            failures = state["consecutive_failures"]
+            if any(type(count) is not int or count < 0 for count in failures.values()):
+                raise ValueError("invalid circuit breaker counts")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise _CheckpointRejected("invalid accumulator state") from None
+        self.stats = stats
+        self.owner_stats = owners
+        self.check_examples = examples
+        self.observed_window_ids = None if observed is None else set(observed)
+        self._consecutive_failures = failures
+
+
+class _CheckpointRejected(ValueError):
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"deterministic checkpoint rejected: {reason}")
+
+
+def _validate_checkpoint(
+    checkpoint: TaskCheckpointModel,
+    *,
+    task_uuid: str,
+    inputs_digest: str,
+    snapshot_digest: str,
+    total_inputs: int,
+    attempt: int,
+    worker_uuid: str,
+) -> None:
+    if checkpoint.task_uuid != task_uuid:
+        raise _CheckpointRejected("Task identity mismatch")
+    if checkpoint.inputs_digest != inputs_digest:
+        raise _CheckpointRejected("ordered inputs mismatch")
+    if checkpoint.snapshot_digest != snapshot_digest:
+        raise _CheckpointRejected("frozen execution snapshot mismatch")
+    if checkpoint.expires_at <= datetime.now():
+        raise _CheckpointRejected("expired")
+    if checkpoint.attempt > attempt or (
+        checkpoint.attempt == attempt and checkpoint.worker_uuid != worker_uuid
+    ):
+        raise _CheckpointRejected("attempt ownership mismatch")
+    if (
+        not 0 <= checkpoint.completed_count <= total_inputs
+        or checkpoint.saved_records < 0
+        or checkpoint.checkpoint_interval < 1
+        or (
+            checkpoint.completed_count != total_inputs
+            and checkpoint.completed_count % checkpoint.checkpoint_interval
+        )
+    ):
+        raise _CheckpointRejected("invalid progress")
+
 
 def _resolve_time_range(
     spec: TraceQuerySpec,
@@ -448,6 +550,8 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        checkpoint_interval: int = DEFAULT_TASK_CHECKPOINT_INTERVAL,
+        checkpoint_retention_days: int = DEFAULT_TASK_RETENTION_DAYS,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -459,6 +563,12 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._checkpoint_interval = checkpoint_interval
+        self._checkpoints = (
+            TaskCheckpointTable(session_factory, retention_days=checkpoint_retention_days)
+            if session_factory is not None
+            else None
+        )
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -841,12 +951,7 @@ class Runner:
         return prepared
 
     def _pre_evaluate_batch(self, task, prepared, batch, rows) -> dict[str, dict]:
-        grouped: dict[str, list[dict]] = defaultdict(list)
-        for row in rows:
-            target_id = row.get("trace_id")
-            if target_id:
-                grouped[str(target_id)].append(row)
-
+        grouped = _rows_by_trace(rows)
         plans: dict[str, dict] = {}
         identity_fields = ("trace_id", "start_time_unix_nano", "name")
         for target_id in batch:
@@ -958,6 +1063,28 @@ class Runner:
 
         prepared = self._prepare_executors(diagnosers, task=task)
         selector_config = dataset.spec.get("selector")
+        policy = validate_execution_policy((self._execution_snapshot or {}).get("execution_policy"))
+        checkpoint_enabled = bool(
+            self._checkpoints is not None
+            and self._execution_snapshot
+            and selector_config is None
+            and (policy is None or explicit is not None)
+            and prepared
+            and all(
+                item["diagnoser"].mode == DiagnoserMode.RULE
+                and item["executor"].deterministic is True
+                for item in prepared
+            )
+        )
+        checkpoint = None
+        if self._checkpoints is not None and (checkpoint_enabled or task.attempt > 1):
+            try:
+                checkpoint = self._checkpoints.load_checkpoint(task.uuid)
+            except SQLAlchemyError:
+                raise RuntimeError("could not load deterministic checkpoint") from None
+        if checkpoint is not None and not checkpoint_enabled:
+            raise _CheckpointRejected("Task execution is no longer eligible")
+
         selector = None
         if selector_config is not None:
             selector = TargetSelectorRegistry.create(
@@ -977,11 +1104,10 @@ class Runner:
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
         explicit_rows = None
+        phase1_pre_evaluate_rows = []
         stamps = {}
+        fields = pre_evaluate_field_names | selector_fields
         if explicit is not None:
-            policy = validate_execution_policy(
-                (self._execution_snapshot or {}).get("execution_policy")
-            )
             if (
                 not isinstance(explicit, dict)
                 or set(explicit) != {"mode", "trace_ids"}
@@ -990,12 +1116,10 @@ class Runner:
                 or explicit["trace_ids"] != policy["fixed_trace_ids"]
             ):
                 raise ValueError("explicit selection and frozen execution policy disagree")
-            explicit_rows = self.traces.read_explicit_trace_rows(
-                dataset.spec, explicit["trace_ids"]
-            )
-            if {str(r.get("trace_id")) for r in explicit_rows} != set(explicit["trace_ids"]):
-                raise ValueError("explicit Trace source is missing or outside scope")
-            keys, phase1_pre_evaluate_rows = list(explicit["trace_ids"]), explicit_rows
+            keys = list(explicit["trace_ids"])
+            if not checkpoint_enabled:
+                explicit_rows = self._read_explicit_rows(dataset, keys)
+                phase1_pre_evaluate_rows = explicit_rows
         else:
             acc.observed_window_ids = set()
             if (
@@ -1006,21 +1130,22 @@ class Runner:
                 and dataset.spec.get("agent_product_filter")
             ):
                 stamps = window_identity_stamps(job.space_uuid, job.agent_uuid, dataset.spec)
-            fields = pre_evaluate_field_names | selector_fields
-            try:
-                keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
-                    spec, fields | stamps.keys(), pre_evaluate_span_names
-                )
-            except SignozQueryError:
-                if not stamps:
-                    raise
-                # A legacy source can still execute its original window without identity fields.
-                stamps = {}
-                keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
-                    spec, fields, pre_evaluate_span_names
-                )
+            if checkpoint_enabled:
+                keys = self.traces.read_trace_target_ids(spec, pre_evaluate_span_names)
+            else:
+                try:
+                    keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
+                        spec, fields | stamps.keys(), pre_evaluate_span_names
+                    )
+                except SignozQueryError:
+                    if not stamps:
+                        raise
+                    # A legacy source can still execute its original window without identity fields.
+                    stamps = {}
+                    keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
+                        spec, fields, pre_evaluate_span_names
+                    )
         phase1_elapsed_ms = round((time.perf_counter() - phase1_started) * 1000)
-        policy = validate_execution_policy((self._execution_snapshot or {}).get("execution_policy"))
         if policy is not None:
             selected = set(policy["fixed_trace_ids"])
             keys = [key for key in keys if str(key) in selected]
@@ -1029,11 +1154,7 @@ class Runner:
             self._native_sources = self.trace_deletion.sources.resolve(
                 job.space_uuid, [str(key) for key in keys]
             )
-        phase1_rows_by_target: dict[str, list[dict]] = defaultdict(list)
-        for row in phase1_pre_evaluate_rows:
-            target_id = row.get("trace_id")
-            if target_id:
-                phase1_rows_by_target[str(target_id)].append(row)
+        phase1_rows_by_target = _rows_by_trace(phase1_pre_evaluate_rows)
         selector_metadata = {}
         scanned_trace_ids = len(keys)
         if selector is not None:
@@ -1090,12 +1211,65 @@ class Runner:
                 datetime.strptime(until, "%Y-%m-%d %H:%M:%S") + timedelta(minutes=window)
             ).strftime("%Y-%m-%d %H:%M:%S")
 
-        saved_records = 0
+        completed_count = saved_records = 0
+        inputs_digest = snapshot_digest = ""
+        if checkpoint_enabled:
+            keys = [str(key) for key in keys]
+            inputs_digest = _digest(keys)
+            snapshot_digest = _digest(
+                {
+                    "snapshot": self._execution_snapshot,
+                    "business_time": business_time.isoformat(),
+                    "window": [since, until],
+                    "telemetry_org": getattr(self.traces.dialect, "org_id", None),
+                    "native_sources": {
+                        key: asdict(source) for key, source in self._native_sources.items()
+                    },
+                }
+            )
+            pre_evaluate_batch_size = self._checkpoint_interval
+            if checkpoint is not None:
+                _validate_checkpoint(
+                    checkpoint,
+                    task_uuid=task.uuid,
+                    inputs_digest=inputs_digest,
+                    snapshot_digest=snapshot_digest,
+                    total_inputs=len(keys),
+                    attempt=task.attempt,
+                    worker_uuid=self.self_uuid,
+                )
+                acc.restore_checkpoint(checkpoint.accumulator, len(keys))
+                completed_count = checkpoint.completed_count
+                saved_records = checkpoint.saved_records
+                pre_evaluate_batch_size = checkpoint.checkpoint_interval
+                self._log.info(
+                    "runner.checkpoint_resumed",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    completed_count=completed_count,
+                )
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
-        for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+        for batch_idx in range(completed_count, len(keys), pre_evaluate_batch_size):
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
+            if checkpoint_enabled:
+                if explicit is not None:
+                    explicit_rows = self._read_explicit_rows(dataset, batch)
+                    phase1_rows_by_target = _rows_by_trace(explicit_rows)
+                else:
+                    try:
+                        rows = self.traces.read_trace_target_rows(
+                            spec, batch, fields | stamps.keys(), pre_evaluate_span_names
+                        )
+                    except SignozQueryError:
+                        if not stamps:
+                            raise
+                        stamps = {}
+                        rows = self.traces.read_trace_target_rows(
+                            spec, batch, fields, pre_evaluate_span_names
+                        )
+                    phase1_rows_by_target = _rows_by_trace(rows)
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
@@ -1172,6 +1346,8 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
+            batch_started_at = datetime.now()
+            batch_record_uuids: list[str] = []
             saved_records += self._evaluate_all(
                 task,
                 job,
@@ -1180,6 +1356,7 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
+                written_record_uuids=batch_record_uuids if checkpoint_enabled else None,
             )
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]
@@ -1194,6 +1371,32 @@ class Runner:
                         for row in rows
                     ):
                         acc.observed_window_ids.add(tid)
+            if checkpoint_enabled:
+                self.records.confirm_checkpoint_records(
+                    batch_record_uuids, attempt=task.attempt, batch_started_at=batch_started_at
+                )
+                completed_count = batch_idx + len(batch)
+                try:
+                    committed = self._checkpoints.save_checkpoint(
+                        task.uuid,
+                        worker_uuid=self.self_uuid,
+                        attempt=task.attempt,
+                        inputs_digest=inputs_digest,
+                        snapshot_digest=snapshot_digest,
+                        checkpoint_interval=pre_evaluate_batch_size,
+                        completed_count=completed_count,
+                        saved_records=saved_records,
+                        accumulator=acc.checkpoint_state(),
+                    )
+                except SQLAlchemyError:
+                    raise RuntimeError("could not save deterministic checkpoint") from None
+                if not committed:
+                    self._log.info(
+                        "runner.checkpoint_fence_rejected",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                    )
+                    return
             evaluate_elapsed_ms = round((time.perf_counter() - evaluate_started) * 1000)
             self._log.info(
                 "runner.batch_done",
@@ -1230,6 +1433,12 @@ class Runner:
             total_batches=total_batches,
         )
 
+    def _read_explicit_rows(self, dataset: Dataset, keys: list[str]) -> list[dict]:
+        rows = self.traces.read_explicit_trace_rows(dataset.spec, keys)
+        if {str(row.get("trace_id")) for row in rows} != set(keys):
+            raise ValueError("explicit Trace source is missing or outside scope")
+        return rows
+
     def _evaluate_all(
         self,
         task,
@@ -1240,6 +1449,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        written_record_uuids: list[str] | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1453,6 +1663,8 @@ class Runner:
                     source=trace.native_source,
                 )
                 self.records.write_record(record, attempt=task.attempt)
+                if written_record_uuids is not None:
+                    written_record_uuids.append(record_uuid)
                 saved_records += 1
                 self._log.debug(
                     "runner.record_written",

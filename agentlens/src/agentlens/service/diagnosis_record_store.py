@@ -988,6 +988,47 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
+    def confirm_checkpoint_records(
+        self, record_uuids: list[str], *, attempt: int, batch_started_at: datetime
+    ) -> None:
+        """Verify this attempt's enqueued records reached the telemetry database."""
+        if not record_uuids:
+            return
+        # A flush alone can succeed even if the collector has not written all rows.
+        # Read back the expected physical versions by logical UUID and attempt.
+        self.writer.force_flush(timeout_millis=_RECORD_VISIBILITY_FLUSH_TIMEOUT_MILLIS)
+        start = (batch_started_at - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+        period = self.dialect.time_ge("period", _esc(start, _SAFE_TS))
+        uuid_column = self._c("attributes.uuid")
+        attempt_column = self.dialect.int_col("attributes.attempt")
+        deadline = time.monotonic() + _RECORD_VISIBILITY_TIMEOUT_SECONDS
+        pending = set(record_uuids)
+        while pending:
+            keys = sorted(pending)
+            for offset in range(0, len(keys), 500):
+                batch = keys[offset : offset + 500]
+                parameters = {f"record_{i}": key for i, key in enumerate(batch)}
+                placeholders = ", ".join(f":{name}" for name in parameters)
+                where = " AND ".join(
+                    [
+                        *self._base_where(parameters=parameters),
+                        period,
+                        f"{attempt_column} = {int(attempt)}",
+                        f"{uuid_column} IN ({placeholders})",
+                    ]
+                )
+                rows = self.reader.query(
+                    f"SELECT DISTINCT {uuid_column} AS `attributes.uuid` "
+                    f"FROM {self.table} WHERE {where}",
+                    parameters=parameters,
+                )
+                pending.difference_update(row["attributes.uuid"] for row in rows)
+            if pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ExternalUnavailable("checkpoint diagnosis records are not visible")
+                time.sleep(min(remaining, _RECORD_VISIBILITY_POLL_INTERVAL_SECONDS))
+
     def write_record_and_wait_visible(
         self,
         record: DiagnosisRecord,

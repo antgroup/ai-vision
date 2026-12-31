@@ -115,6 +115,7 @@ def get_tool_actions(projection: Projection) -> list[ToolAction]:
 
 
 class BuiltinRuleExecutor(Executor):
+    deterministic = True
     definition: ClassVar[BuiltinRuleDefinition]
 
     def __init__(self, spec: dict[str, Any]) -> None:

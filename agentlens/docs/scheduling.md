@@ -231,6 +231,39 @@ PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍�
 消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
 重新触发，生成新的 Task。
 
+##### Deterministic evaluation checkpoints
+
+Tasks with a frozen snapshot can resume when every active Executor is a code-owned,
+deterministic Rule. The input sequence comes from the bounded policy's explicit Trace IDs in
+their saved order, or a bounded snapshot query that selects distinct Trace IDs in ascending
+order. LLMs, custom Python, Tasks with a Selector, and Tasks without a frozen snapshot use the
+existing full-run path.
+
+The Worker commits one row per Task to `agentlens_task_checkpoint` after every
+`TASK_CHECKPOINT_INTERVAL` completed inputs (default 10) and after a final short batch.
+Clean, skipped, missing-source and pre-evaluated inputs count toward progress. Before
+advancing the checkpoint, the Worker flushes and confirms that SigNoz can read every record
+written for that batch and attempt. The checkpoint saves the cumulative record count and the
+private statistics accumulator. An unconfirmed batch cannot advance the checkpoint.
+
+The save transaction locks the Task and checks `RUNNING`, Worker UUID and attempt before
+advancing the completed count. Rescue retains the row and the original snapshot within the
+normal attempt limit. The replacement checks Task identity, SHA-256 of the ordered input IDs,
+SHA-256 of the frozen snapshot and resolved source bindings, expiry, and the progress bounds.
+An invalid stored checkpoint fails through the normal terminal fence. A validated checkpoint
+reuses its stored interval and resumes at the next input. Window discovery may reread IDs and
+native source identities for validation. Span reads, pre-evaluation, evaluation and record
+writes start after the committed prefix. Replay of any later inputs uses the same logical
+record UUIDs. SigNoz keeps the existing physical attempt and publication timestamps.
+
+Each successful save sets `expires_at` to local time plus `TASK_RETENTION_DAYS`. The Worker's
+success or failure CAS and the cancellation CAS delete the row in the same transaction. The Master's
+TaskCleanupLoop also removes a bounded batch of expired rows and rows whose Tasks are terminal
+or deleted, including failures finalized by rescue. The first batch runs when the Master takes
+office. Disabling periodic Task cleanup leaves expiry validation and Worker CAS deletion in
+effect. A Task with no checkpoint starts at its first input. Checkpoint cleanup does not affect
+SigNoz record or TaskStats retention.
+
 #### 4. TaskCleanupLoop（默认每 10 分钟）
 
 仅 Master 执行 OceanBase Task 生命周期清理。Master 当选后立即运行一个批次，之后按配置间隔运行；
@@ -298,11 +331,11 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. 在内存累计嵌套 stats。符合条件的确定性规则 Task 将批次进度和累计值保存为独立的 checkpoint，
+   Rescue 后从已提交前缀之后继续。其他 Task 从头执行。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 不接受取消。Checkpoint 保存时验证当前 Task 所有权。Rescue 后旧 attempt 在下一次
+   checkpoint 保存或终态 CAS 时会被拒绝，期间仍可能写入 DiagnosisRecord 物理版本
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。

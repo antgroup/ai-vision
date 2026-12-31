@@ -16,7 +16,7 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | [aggregation-model](aggregation-model.md) | [task-stats/aggregation-model@20261009-1800](aggregation-model.md#task-stats-aggregation-model20261009-1800) | [task-stats/aggregation-model@20261009-1800](aggregation-model.md#task-stats-aggregation-model20261009-1800) |
 | [business-time](business-time.md) | [task-stats/business-time@20261009-2240](business-time.md#task-stats-business-time20261009-2240) | [task-stats/business-time@20261009-2240](business-time.md#task-stats-business-time20261009-2240) |
 | [metric-counters](metric-counters.md) | [task-stats/metric-counters@20260902-1729](metric-counters.md#task-stats-metric-counters20260902-1729) | [task-stats/metric-counters@20260902-1729](metric-counters.md#task-stats-metric-counters20260902-1729) |
-| [persistence](persistence.md) | [task-stats/persistence@20260823-0234](persistence.md#task-stats-persistence20260823-0234) | [task-stats/persistence@20260823-0234](persistence.md#task-stats-persistence20260823-0234) |
+| [persistence](persistence.md) | [task-stats/persistence@20261231-1800](persistence.md#task-stats-persistence20261231-1800) | [task-stats/persistence@20261231-1800](persistence.md#task-stats-persistence20261231-1800) |
 | [query-contract](query-contract.md) | [task-stats/query-contract@20261009-2321](query-contract.md#task-stats-query-contract20261009-2321) | [task-stats/query-contract@20261009-2321](query-contract.md#task-stats-query-contract20261009-2321) |
 <!-- adr-index:end -->
 
@@ -53,6 +53,7 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | Task Runner → Task Stats | [task-runner/execution-result@20260823-0234](../task-runner/execution-result.md#task-runner-execution-result20260823-0234) | 终态 CAS 成功后才发布权威执行结果 |
 | Task → Task Stats | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Task Stats | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → Task Stats | [task/attempt-ownership@20261231-1800](../task/attempt-ownership.md#task-attempt-ownership20261231-1800) | Fence deterministic progress with Task attempt ownership |
 | Task → Task Stats | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
 | Task → Task Stats | [task/execution-snapshot@20261009-1945](../task/execution-snapshot.md#task-execution-snapshot20261009-1945) | 创建 Task 时冻结有效执行定义与语义版本：通用 Core 与可信有界执行 |
 | Task → Task Stats | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |

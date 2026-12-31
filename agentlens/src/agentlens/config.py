@@ -7,6 +7,9 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_TASK_CHECKPOINT_INTERVAL = 10
+DEFAULT_TASK_RETENTION_DAYS = 30
+
 _boot_log = logging.getLogger("agentlens.config")
 
 
@@ -132,7 +135,10 @@ class Settings(SandboxInputSettings):
     dispatch_timeout_sec: float = Field(300, alias="DISPATCH_TIMEOUT_SEC")
     max_task_attempts: int = Field(2, ge=1, alias="MAX_TASK_ATTEMPTS")
     task_cleanup_enabled: bool = Field(True, alias="TASK_CLEANUP_ENABLED")
-    task_retention_days: int = Field(30, ge=1, alias="TASK_RETENTION_DAYS")
+    task_retention_days: int = Field(DEFAULT_TASK_RETENTION_DAYS, ge=1, alias="TASK_RETENTION_DAYS")
+    task_checkpoint_interval: int = Field(
+        DEFAULT_TASK_CHECKPOINT_INTERVAL, ge=1, alias="TASK_CHECKPOINT_INTERVAL"
+    )
     task_cleanup_interval_sec: float = Field(600, gt=0, alias="TASK_CLEANUP_INTERVAL_SEC")
     task_cleanup_batch_size: int = Field(1000, ge=1, alias="TASK_CLEANUP_BATCH_SIZE")
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
@@ -215,6 +221,7 @@ class Settings(SandboxInputSettings):
             "sandbox_max_input_bytes": self.sandbox_max_input_bytes,
             "task_cleanup_enabled": self.task_cleanup_enabled,
             "task_retention_days": self.task_retention_days,
+            "task_checkpoint_interval": self.task_checkpoint_interval,
             "task_cleanup_interval_sec": self.task_cleanup_interval_sec,
             "task_cleanup_batch_size": self.task_cleanup_batch_size,
             "master_execute_tasks": self.master_execute_tasks,
