@@ -94,6 +94,7 @@ class ManagedProjector:
         self._route_errors = {}
         self._retry_at = {}
         self._active_routes = set()
+        self._discovered = False
         self.cursors = {}
         self._pending_pages = {}
         self.worker_id = uuid.uuid4().hex
@@ -138,8 +139,10 @@ class ManagedProjector:
         # Never continue a previous route after a failed discovery or refresh.
         self._pending.clear()
         self._has_backlog = False
+        self._discovered = False
         close_old_connections()
         targets = discover_targets()
+        self._discovered = True
         active = {target.key for target in targets}
         self._active_routes = active
         now = monotonic()
@@ -176,7 +179,8 @@ class ManagedProjector:
                     # repeats the same snapshot work. Spread the next pending
                     # scan forward. The ordinary sweep still covers every ID.
                     if (after and result.get('pendingHasMore')
-                            and result['alreadyProjected'] == result['seen']):
+                            and not result.get('capacity_busy')
+                            and result['alreadyProjected'] == result['seen'] > 0):
                         after = max(after, self.worker_id)
                     self._pending_pages[target.key] = (after, attempts + 1)
                 else:
@@ -228,7 +232,10 @@ class ManagedProjector:
             # neighbour nor push its existing deadline further out.
             delay = min(interval * 2 ** min(failures - 1, 4), max(interval, 60.0))
             existing = self._retry_at.get(key)
-            if existing is None or existing <= now:
+            # Discovery removes due deadlines before attempting a route. A
+            # retained deadline may have expired while a neighbour was busy.
+            # Only failed discovery needs a fresh wait to prevent a hot loop.
+            if existing is None or (not self._discovered and existing <= now):
                 self._retry_at[key] = now + delay
         deadline = now + (min(interval, 0.1) if self._has_backlog else interval)
         if self._retry_at:

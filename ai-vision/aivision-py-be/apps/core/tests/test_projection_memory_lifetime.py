@@ -231,7 +231,7 @@ class ProjectionEnvelopeMemoryTests(SimpleTestCase):
                 client = Client([])
                 tracemalloc.start()
                 try:
-                    receipts = projection._publish_chunk(client, payloads, supplied)
+                    receipts = list(projection._publish_chunk(client, payloads, supplied))
                     _, peak = tracemalloc.get_traced_memory()
                 finally:
                     tracemalloc.stop()
@@ -273,7 +273,7 @@ class ProjectionEnvelopeMemoryTests(SimpleTestCase):
                 client = Client([], on_publish=lambda: observed.append(True))
                 sizes = [len(requests.Request('POST', 'https://fixture.invalid', json=p).prepare().body)
                          for p in payloads]
-                receipts = projection._publish_chunk(client, payloads, sizes)
+                receipts = list(projection._publish_chunk(client, payloads, sizes))
                 self.assertEqual(len(observed), expected_batches)
                 self.assertEqual([item['trace_id'] for item in receipts], ['a', 'b'])
                 self.assertEqual([item['source_revision'] for item in receipts], [1790985600000000001] * 2)
@@ -281,11 +281,11 @@ class ProjectionEnvelopeMemoryTests(SimpleTestCase):
 
     def test_empty_single_and_nonfinite_values(self):
         client = Client([])
-        self.assertEqual(projection._publish_chunk(client, []), [])
+        self.assertEqual(list(projection._publish_chunk(client, [])), [])
         single = {'trace_id': 'a', 'source_revision': 7, 'value': '中文😀\n\\'}
-        self.assertEqual(projection._publish_chunk(client, [single])[0]['trace_id'], 'a')
+        self.assertEqual(list(projection._publish_chunk(client, [single]))[0]['trace_id'], 'a')
         with self.assertRaises(ValueError):
-            projection._publish_chunk(client, [single, {'trace_id': 'b', 'value': float('nan')}])
+            list(projection._publish_chunk(client, [single, {'trace_id': 'b', 'value': float('nan')}]))
 
 
 @override_settings(AIVISION_TRACE_REQUEST_MAX_BYTES=64, AIVISION_TRACE_PROJECTION_MAX_BYTES=192)

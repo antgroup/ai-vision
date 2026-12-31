@@ -317,8 +317,8 @@ class BatchProjectorTests(SimpleTestCase):
         client.post.side_effect = [TraceQueryServiceError('missing', 3019),
                                    {'supported': False, 'reason': 'source_already_projected'},
                                    {'supported': True, 'published': True}]
-        _publish_chunk(client, [{'trace_id': 'a'}], pending_only=True)
-        _publish_chunk(client, [{'trace_id': 'a'}])
+        list(_publish_chunk(client, [{'trace_id': 'a'}], pending_only=True))
+        list(_publish_chunk(client, [{'trace_id': 'a'}]))
         calls = client.post.call_args_list
         self.assertEqual([c.kwargs.get('headers') for c in calls],
                          [{'X-AIVision-Require-Dirty': '1'}, {'X-AIVision-Require-Dirty': '1'}, None])

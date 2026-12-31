@@ -360,8 +360,9 @@ def _publish_single_with_fallback(client, payload, **options):
 
 
 def _publish_chunk(client, payloads, payload_sizes=None, *, pending_only=False):
+    """Yield validated receipts in order before attempting the next write."""
     if not payloads:
-        return []
+        return
     stored = [_storage_projection(payload) for payload in payloads]
     if payload_sizes is not None:
         payload_sizes = [size + (_PRICING_MARKER_BYTES if wire is not original else 0)
@@ -377,27 +378,32 @@ def _publish_chunk(client, payloads, payload_sizes=None, *, pending_only=False):
         size = sum(payload_sizes) + 2 * (len(payloads) - 1) + len('{"projections": []}')
         if size > 16 * 1024 * 1024:
             middle = len(payloads) // 2
-            return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle], pending_only=pending_only)
-                    + _publish_chunk(client, payloads[middle:], payload_sizes[middle:], pending_only=pending_only))
+            yield from _publish_chunk(client, payloads[:middle], payload_sizes[:middle], pending_only=pending_only)
+            yield from _publish_chunk(client, payloads[middle:], payload_sizes[middle:], pending_only=pending_only)
+            return
     # This precondition is safe only for pages acknowledged as pending.
     # Ordinary repairs may legitimately replace a clean projection.
     options = {"headers": {"X-AIVision-Require-Dirty": "1"}} if pending_only else {}
     if client.__dict__.get("_projection_batch_publish") is False:
-        return [_publish_single_with_fallback(client, payload, **options) for payload in payloads]
+        for payload in payloads:
+            yield _publish_single_with_fallback(client, payload, **options)
+        return
     try:
         response = client.post(PATH + "/batch-publish", payload={"projections": payloads}, **options)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
             client._projection_batch_publish = False
-            return _publish_chunk(client, payloads, payload_sizes, pending_only=pending_only)
+            yield from _publish_chunk(client, payloads, payload_sizes, pending_only=pending_only)
+            return
         if (exc.reason == "invalid_projection_operation_preview"
                 and any(isinstance(p.get('row'), dict) and '_operation_previews' in p['row'] for p in payloads)):
             # Validation precedes publication. Isolate the rejected Trace so
             # valid neighbours retain their previews and ordered receipts.
             if len(payloads) > 1:
                 middle = len(payloads) // 2
-                return (_publish_chunk(client, payloads[:middle], payload_sizes[:middle], pending_only=pending_only)
-                        + _publish_chunk(client, payloads[middle:], payload_sizes[middle:], pending_only=pending_only))
+                yield from _publish_chunk(client, payloads[:middle], payload_sizes[:middle], pending_only=pending_only)
+                yield from _publish_chunk(client, payloads[middle:], payload_sizes[middle:], pending_only=pending_only)
+                return
             stripped = [_strip_operation_previews(payloads[0])]
             response = client.post(PATH + "/batch-publish", payload={"projections": stripped}, **options)
         else:
@@ -408,7 +414,7 @@ def _publish_chunk(client, payloads, payload_sizes=None, *, pending_only=False):
         raise TraceQueryServiceError("Invalid projection publication batch", 3035)
     if any(not isinstance(item, dict) or item.get("trace_id") != payload["trace_id"] for item, payload in zip(data, payloads)):
         raise TraceQueryServiceError("Publication batch belongs to another Trace", 3035)
-    return data
+    yield from data
 
 
 def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", backfill=False,
@@ -586,4 +592,8 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
             for k in local_counts:
                 counts[k] += local_counts[k]
     counts["afterTraceId"] = previous if (len(rows) == limit and dirty.get("has_more") is not False) else ""
+    if pending and counts["capacity_busy"]:
+        # An unfinished slice can contain IDs below the last row of this page.
+        # Confirmed writes drop out of the next dirty scan automatically.
+        counts["afterTraceId"] = pending_after_trace_id
     return counts
