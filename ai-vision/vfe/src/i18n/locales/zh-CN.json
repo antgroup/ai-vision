@@ -1538,6 +1538,7 @@
         "pending": "排队中",
         "dispatched": "已派单",
         "running": "执行中",
+        "canceling": "取消中",
         "succeeded": "执行结束",
         "failed": "诊断执行失败",
         "canceled": "已取消"
@@ -1587,6 +1588,15 @@
         "msg": "消息",
         "cancel": "取消执行",
         "cancelSuccess": "已取消执行",
+        "cancelRequested": "已请求取消。进行中的模型请求结束后，执行才会停止。",
+        "cancelConflict": "未取消执行。它可能已经结束，或正在由不支持中途停止的旧版 Worker 执行。",
+        "cancelingHint": "不再开始新样本和新模型请求。进行中的请求结束后，执行才会停止。",
+        "canceledHint": "本次执行在完成前停止，不计入质量趋势。",
+        "modelUsage": {
+          "title": "模型用量",
+          "attempts": "已发出的请求",
+          "finished_attempts": "已结束的请求"
+        },
         "delete": "删除执行记录",
         "deleteTitle": "确认删除执行记录",
         "deleteIrreversible": "删除后无法恢复，相关执行记录和诊断结果将无法查看。",

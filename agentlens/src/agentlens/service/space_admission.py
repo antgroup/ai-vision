@@ -22,7 +22,7 @@ from agentlens.infra.ob.models import (
     TaskModel,
 )
 
-_LIVE_TASK_STATUSES = ("pending", "dispatched", "running")
+_LIVE_TASK_STATUSES = ("pending", "dispatched", "running", "canceling")
 
 
 def _select_admission(session, space_uuid: str, *, nowait: bool):
@@ -106,7 +106,7 @@ def space_work_summary(session, space_uuid: str) -> dict:
     ):
         agent_uuid = agent_uuid or ""
         counts.setdefault(agent_uuid, {"queued": 0, "running": 0})
-        if status == "running":
+        if status in ("running", "canceling"):
             counts[agent_uuid]["running"] += total
         else:
             counts[agent_uuid]["queued"] += total

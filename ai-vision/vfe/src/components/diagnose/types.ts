@@ -132,6 +132,7 @@ export interface TaskDTO {
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null
   judge_request_summary_state?: JudgeRequestSummaryState
+  judge_usage?: JudgeUsage | null
   uuid: string
   job_uuid: string
   status: TaskStatus
@@ -233,6 +234,7 @@ export type TaskStatus =
   | "pending"
   | "dispatched"
   | "running"
+  | "canceling"
   | "succeeded"
   | "failed"
   | "canceled"
@@ -554,13 +556,21 @@ export interface QuickRunMetadata {
     sampling_conditions: "same_selection" | "changed_selection"
   }
 }
-export interface JudgeRequestSummary {
+export interface JudgeRequestSummary extends JudgeTokenTotals {
   reserved_slots: number
   response_confirmed_attempts: number
   unknown_attempts: number
   request_error_attempts: number
   total_cap: number
   per_case_cap: number
+}
+/** Model usage of a task that has no request budget. */
+export interface JudgeUsage extends JudgeTokenTotals {
+  attempts: number
+  finished_attempts: number
+}
+/** A total is null unless every request reported that field. */
+export interface JudgeTokenTotals {
   input_tokens: number | null
   output_tokens: number | null
   total_tokens: number | null

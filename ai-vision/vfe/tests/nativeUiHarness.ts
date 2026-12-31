@@ -440,6 +440,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "../diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
+    "./taskStatus": "components/diagnose/taskStatus.ts",
   }
   const shells = new Set([
     "lucide-react",

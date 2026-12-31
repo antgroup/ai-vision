@@ -37,7 +37,7 @@ x-antmonitor-token: <your-token>
 | DiagnoserMode | `rule`, `llm` |
 | JobTriggerType | `schedule`, `manual` |
 | JobStatus | `enabled`, `disabled` |
-| TaskStatus | `pending`, `dispatched`, `running`, `succeeded`, `failed`, `canceled` |
+| TaskStatus | `pending`, `dispatched`, `running`, `canceling`, `succeeded`, `failed`, `canceled` |
 | Verdict | `good`, `bad`, `failed` |
 | ExecutionStatus | `succeeded`, `failed` |
 | ReviewStatus | `pending`, `skipped`, `confirmed`, `falsePositive`, `cannotJudge` |
@@ -1042,7 +1042,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| status | string | 否 | 按状态过滤（pending/dispatched/running/succeeded/failed/canceled） |
+| status | string | 否 | 按状态过滤（pending/dispatched/running/canceling/succeeded/failed/canceled） |
 | job_uuid | string | 是 | Job UUID |
 | start_time | datetime | 否 | `scheduled_at` 下界（含） |
 | end_time | datetime | 否 | `scheduled_at` 上界（含） |
@@ -1136,13 +1136,15 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+取消 Task。`pending` 和 `dispatched` 立即变为 `canceled`。`running` 变为 `canceling`，表示取消已受理；Worker
+收尾后变为 `canceled` 并写入 `finished_at`。受理后不再开始新样本和新模型请求（含重试），已发出的请求会正常结束，
+详见[运行中取消](scheduling.md#运行中取消)。对 `canceling`、`canceled` 重复调用返回当前状态，不再修改 Task。
 
 **请求体**：无
 
-**响应 200**：TaskOut（状态变为 canceled）
+**响应 200**：TaskOut，`status` 为 `canceling` 或 `canceled`
 
-**错误**：`404` 不存在；`409` 当前状态不可取消
+**错误**：`404` 不存在；`409` Task 已经成功或失败，或正在由不支持运行中取消的旧版 Worker 执行
 
 ---
 
@@ -1728,6 +1730,10 @@ unavailable。摘要含 reserved_slots、response_confirmed_attempts、unknown_a
 per_case_cap、input_tokens/output_tokens/total_tokens、usage_known_attempts、known_token_totals；不返回 raw ledger、
 Prompt、key 或请求正文。token aggregate 只有字段覆盖所有 reservations 时完整，否则 null；known partial sum
 须与 coverage 一起解释，不作为全量费用，reserved 不是 Provider receipt。
+
+无请求预算的 Task 另有 judge_usage（nullable，没有发出过模型请求或由旧版 Worker 执行时为 null）：attempts 为已发出
+次数，finished_attempts 为已返回或失败的次数，其余字段含义同上。input_tokens/output_tokens/total_tokens 只在每次
+请求都返回该字段时给出合计，否则为 null；0 表示服务商返回了 0。
 
 Task safe diagnoser metadata 可额外带 builtin_key/canonical_variant/prompt_version/result_boundary，仅安全字符串。
 新的 trusted snapshot policy 不是 HTTP 任意开关，quick/retest 创建服务完成本人 Trace/Space/binding 授权后提供。

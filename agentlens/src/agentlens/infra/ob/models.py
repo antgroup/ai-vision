@@ -120,6 +120,9 @@ class TaskModel(Base):
     stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     execution_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     judge_request_ledger: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    judge_usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Attempt whose Worker honors cancellation. Workers from older releases leave it behind.
+    cancelable_attempt: Mapped[int | None] = mapped_column(Integer, nullable=True)
     gmt_create, gmt_modified, creator, modifier = _audit()
     __table_args__ = (
         Index("idx_task_job_sched", "job_uuid", "scheduled_at"),

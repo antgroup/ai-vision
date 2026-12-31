@@ -15,6 +15,7 @@ import {
   sourceSpanId,
 } from "./quickDiagnosis"
 import { TraceDiagnosisResult } from "./TraceDiagnosisResult"
+import { isTaskUnfinished } from "./taskStatus"
 import type {
   DiagnosisRecordDTO,
   DiagnosisRunInput,
@@ -170,9 +171,7 @@ function TraceDiagnosisPanelContent({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : ["pending", "dispatched", "running"].includes(
-              q.state.data?.status ?? ""
-            )
+        : isTaskUnfinished(q.state.data?.status)
           ? 2000
           : false,
   })
@@ -251,8 +250,7 @@ function TraceDiagnosisPanelContent({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : (task &&
-              ["pending", "dispatched", "running"].includes(task.status)) ||
+        : isTaskUnfinished(task?.status) ||
             (recordsTerminal &&
               !recordsComplete(q.state.data) &&
               (q.state.data?.terminalReads ?? 0) < 10)
@@ -568,11 +566,7 @@ function TraceDiagnosisPanelContent({
               <Button
                 data-product-guide="diagnosis-run"
                 data-guide-state={
-                  busy ||
-                  provisioning ||
-                  ["pending", "dispatched", "running"].includes(
-                    task?.status ?? ""
-                  )
+                  busy || provisioning || isTaskUnfinished(task?.status)
                     ? "running"
                     : "ready"
                 }

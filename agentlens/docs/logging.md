@@ -52,7 +52,7 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | 事件 | 字段 | 说明 |
 |---|---|---|
 | `schedule.job_unavailable` | `job_uuid`, `space_uuid`, `dataset_uuid`, `error_type` | `WARNING`；单个定时 Job 在持久化行转换、五段 cron 校验/解析、快照冻结或锁冲突时不可用，回滚当前 Job 并继续调度其他 Job/Space；只记录安全资源 UUID 和异常类型，不记录原始异常文本 |
-| `dispatch.scan` | `available_workers`, `pending_tasks`, `assigned_tasks_by_worker` | 本轮候选实例数、待派发 Task 数和各实例当前 RUNNING + DISPATCHED Task 数；容量检查在每条派单前执行 |
+| `dispatch.scan` | `available_workers`, `pending_tasks`, `assigned_tasks_by_worker` | 本轮候选实例数、待派发 Task 数和各实例当前 RUNNING + CANCELING + DISPATCHED Task 数；容量检查在每条派单前执行 |
 | `runner.query_window` | `task_uuid`, `job_uuid`, `scheduled_at`, `window_start`, `window_end`, `business_time` | 本次 Task 的不可变逻辑时间、最终 `[start,end)` 查询窗口及其中点业务时间 |
 | `runner.phase1_done` | `task_uuid`, `job_uuid`, `diagnoser_count`, `trace_id_count`, `scanned_trace_ids`, `selector_type`, `selector_status`, `time_range`, `elapsed_ms` | phase1 扫描 target 数和 Selector 门禁后的样本数；未配置 Selector 时 type/status 为空 |
 | `runner.phase2_batch` | `task_uuid`, `batch`, `trace_ids`, `pre_evaluate_rows`, `hydrated_trace_ids`, `spans` | grouped batch 对应的 phase1 目标行数、完整 Trace 补拉数和 span 数 |
@@ -64,10 +64,16 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
 | `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
 | `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
+| `runner.cancel_acknowledged` | `task_uuid` | Runner 观察到取消或 Task 已删除，不再开始新样本和模型请求 |
+| `runner.canceled` | `task_uuid`, `attempt` | 在途工作已结束、资源已关闭，Task 由 canceling 转为 canceled |
+| `runner.stop_check_failed` | `task_uuid`, `error_type` | `WARNING`；样本边界读取取消状态失败，继续执行；模型请求发出前仍会单独检查 |
+| `runner.cancel_finish_failed` | `task_uuid`, `error_type`, `retrying` | `WARNING`；写入 canceled 失败，约十分钟内按退避间隔重试；`retrying=false` 时 Task 保持 canceling，等待 Worker 重启或失联后收尾 |
+| `llm_judge.usage_not_recorded` | `task_uuid`, `error_type` | `WARNING`；模型请求已结束但 usage 未能写入，该次请求按 usage 未知处理 |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
 | `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |
 | `rescue.check_dispatch_timeout` | `dispatch_timeout_sec`, `max_task_attempts`, `rescued_tasks`, `failed_tasks` | dispatch 超时扫描中回退 pending 与因 attempt 达到上限转 FAILED 的数量 |
 | `rescue.dead_worker` | `task_uuid`, `dead_worker_uuid`, `attempt`, `max_task_attempts` | dead worker 的 RUNNING Task 尚未达到执行上限，已回退 pending |
+| `rescue.canceled` | `task_uuid`, `dead_worker_uuid`, `attempt` | dead worker 的 CANCELING Task 已转 canceled，不再排队 |
 | `rescue.limit_exceeded` | `task_uuid`, `reason`, `attempt`, `max_task_attempts` | dead worker Task 已达到执行上限并转 FAILED |
 | `runtime.recover_orphaned_tasks` | `worker`, `recovered`, `failed`, `max_task_attempts` | 进程启动时恢复本 worker 遗留 Task；分别记录回退 pending 和超限 FAILED 数量 |
 | `task-cleanup.start` | `retention_days`, `interval_sec`, `batch_size` | Master 启动清理循环 |

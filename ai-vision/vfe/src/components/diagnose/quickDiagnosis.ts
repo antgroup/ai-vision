@@ -5,6 +5,7 @@ import type {
   TaskDTO,
 } from "./types"
 import { scopeFromTask } from "./diagnosisScope"
+import { isTaskUnfinished } from "./taskStatus"
 
 function diagnosisRequestId(): string {
   try {
@@ -123,8 +124,7 @@ export function quickOutcome(
   filterEmpty = false
 ): string {
   if (!task) return "not_run"
-  if (["pending", "dispatched", "running"].includes(task.status))
-    return "running"
+  if (isTaskUnfinished(task.status)) return "running"
   if (task.status === "failed" || task.status === "canceled") return "failed"
   if (task.stats?.source.total === 0) return "no_sample"
   if (!task.stats || task.definition_source !== "task_snapshot")

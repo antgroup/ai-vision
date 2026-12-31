@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from agentlens.domain.enums import ModelConnectionTestError
+from agentlens.domain.errors import EvaluationStopped
 from agentlens.domain.llm_options import llm_generation_options
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
@@ -470,7 +471,7 @@ class LLMJudge:
                 try:
                     ticket = attempts.claim()
                     attempts.dispatch(ticket)
-                except AttemptRefused:
+                except (AttemptRefused, EvaluationStopped):
                     raise
                 except Exception:
                     raise AttemptAuditError("request permission persistence failed") from None

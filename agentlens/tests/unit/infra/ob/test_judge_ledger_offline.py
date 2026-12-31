@@ -215,6 +215,32 @@ def test_stale_and_commit_failure_do_not_issue_a_ticket():
     assert "private" not in str(exc.value) and row.judge_request_ledger is None
 
 
+def test_cancel_request_fences_reserve_and_dispatch_but_not_finish():
+    from agentlens.domain.errors import EvaluationStopped
+
+    ledger, row, _ = store()
+    in_flight = ledger.reserve("task", "w", 1, "in-flight")
+    ledger.dispatch("task", in_flight)
+    reserved = ledger.reserve("task", "w", 1, "reserved")
+    row.status = "canceling"
+    with pytest.raises(EvaluationStopped):
+        ledger.reserve("task", "w", 1, "new")
+    with pytest.raises(EvaluationStopped):
+        ledger.dispatch("task", reserved)
+    row.status = "canceled"
+    ledger.finish(
+        "task",
+        in_flight,
+        AttemptObservation(
+            "response", 200, usage=TokenUsage(input_tokens=0, known_fields=("input_tokens",))
+        ),
+    )
+    summary = ledger.summary("task")
+    assert (summary.reserved_slots, summary.response_confirmed_attempts) == (2, 1)
+    assert summary.input_tokens is None
+    assert summary.known_token_totals["input_tokens"] == 0
+
+
 def test_old_response_updates_only_ticket_and_partial_usage_stays_partial():
     ledger, row, events = store()
     ticket = ledger.reserve("task", "w", 1, "case")

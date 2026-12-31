@@ -160,7 +160,7 @@ def test_latest_scheduled_by_jobs_uses_upper_bound(session):
     }
 
 
-def test_cas_cancel_only_from_pending_and_dispatched(session):
+def test_cas_cancel_ends_queued_tasks_and_asks_running_ones_to_stop(session):
     t = TaskTable(session)
     # PENDING → CANCELED OK
     x = _make()
@@ -175,14 +175,22 @@ def test_cas_cancel_only_from_pending_and_dispatched(session):
     t.cas_dispatch(y.uuid, "h/i")
     assert t.cas_cancel(y.uuid) is True
 
-    # RUNNING is non-preemptive and cannot be canceled.
+    # RUNNING → CANCELING until its Worker stops
     z = _make()
     t.insert(z)
     t.cas_dispatch(z.uuid, "h/i")
     t.cas_start_running(z.uuid, "h/i")
+    assert t.cas_cancel(z.uuid) is True
     assert t.cas_cancel(z.uuid) is False
-    assert t.get_by_uuid(z.uuid).status == TaskStatus.RUNNING
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCELING
     assert t.get_by_uuid(z.uuid).finished_at is None
+    assert t.find_active_by_job(z.job_uuid).uuid == z.uuid
+    assert t.count_assigned_by_workers(["h/i"]) == {"h/i": 1}
+    assert not t.mark_failed(z.uuid, "h/i", 1)
+    assert not t.finish_cancel(z.uuid, "other/i", 1, "worker stopped")
+    assert t.finish_cancel(z.uuid, "h/i", 1, "worker stopped")
+    assert t.get_by_uuid(z.uuid).status == TaskStatus.CANCELED
+    assert t.get_by_uuid(z.uuid).finished_at is not None
 
     # Terminal statuses → not cancelable
     s = _make(status=TaskStatus.SUCCEEDED)

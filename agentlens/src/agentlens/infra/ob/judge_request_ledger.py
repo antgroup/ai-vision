@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from agentlens.domain.enums import TaskStatus
+from agentlens.domain.errors import EvaluationStopped
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import SUPPORTED_EXECUTOR_REVISIONS
-from agentlens.domain.judge_usage import judge_request_summary, validate_ledger
+from agentlens.domain.judge_usage import JudgeUsage, judge_request_summary, validate_ledger
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptObservation, AttemptRefused
 from agentlens.infra.ob.models import TaskModel
+from agentlens.logging import get_logger
 
 
 def logical_case_key(
@@ -25,6 +29,13 @@ def logical_case_key(
             [task_uuid, trace_id, diagnoser_uuid, definition_digest], separators=(",", ":")
         ).encode()
     ).hexdigest()
+
+
+def _require_not_stopped(status: str) -> None:
+    # The cancel request locks the same row, so its commit separates the attempts that may
+    # finish from those that never start.
+    if status in (TaskStatus.CANCELING, TaskStatus.CANCELED):
+        raise EvaluationStopped
 
 
 class TaskJudgeRequestLedger:
@@ -47,6 +58,7 @@ class TaskJudgeRequestLedger:
         try:
             with self._sf() as session:
                 row = self._row(session, task_uuid)
+                _require_not_stopped(row.status)
                 if (row.status, row.worker, row.attempt) != ("running", worker_uuid, task_attempt):
                     raise AttemptAuditError("Task request ownership fence rejected")
                 snapshot = row.execution_snapshot or {}
@@ -79,7 +91,7 @@ class TaskJudgeRequestLedger:
                 row.judge_request_ledger = ledger
                 session.commit()
                 return ticket
-        except (AttemptRefused, AttemptAuditError):
+        except (AttemptRefused, AttemptAuditError, EvaluationStopped):
             raise
         except Exception:
             raise AttemptAuditError("Task request reservation persistence failed") from None
@@ -88,6 +100,8 @@ class TaskJudgeRequestLedger:
         try:
             with self._sf() as session:
                 row = self._row(session, task_uuid)
+                if updates["outcome"] == "dispatch_unknown":
+                    _require_not_stopped(row.status)
                 ledger = deepcopy(validate_ledger(row.judge_request_ledger))
                 entry = next((e for e in ledger["entries"] if e["request_uuid"] == ticket), None)
                 if entry is None:
@@ -103,7 +117,7 @@ class TaskJudgeRequestLedger:
                 validate_ledger(ledger)
                 row.judge_request_ledger = ledger
                 session.commit()
-        except AttemptAuditError:
+        except (AttemptAuditError, EvaluationStopped):
             raise
         except Exception:
             raise AttemptAuditError("Task request observation persistence failed") from None
@@ -155,3 +169,49 @@ class TaskJudgeRequestLedger:
                 ledger.finish(task_uuid, ticket, observation)
 
         return BoundHooks()
+
+    def bind_unbounded(self, task_uuid: str):
+        """Hooks for a Task without a request budget: stop fence and usage totals only."""
+        ledger = self
+
+        class UnboundedHooks:
+            def claim(self):
+                return ""
+
+            def dispatch(self, ticket):
+                ledger._update_usage(task_uuid, JudgeUsage.dispatched, starts_attempt=True)
+
+            def finish(self, ticket, observation):
+                usage = observation.usage
+                tokens = {key: getattr(usage, key) for key in usage.known_fields}
+                try:
+                    ledger._update_usage(task_uuid, lambda stored: stored.finished(tokens))
+                except Exception as exc:  # noqa: BLE001
+                    # The attempt stays counted without tokens, which reads as unknown usage.
+                    get_logger("llm_judge").warning(
+                        "llm_judge.usage_not_recorded",
+                        task_uuid=task_uuid,
+                        error_type=type(exc).__name__,
+                    )
+
+        return UnboundedHooks()
+
+    def _update_usage(
+        self, task_uuid: str, change: Callable[[JudgeUsage], dict], *, starts_attempt: bool = False
+    ) -> None:
+        with self._sf() as session:
+            row = session.execute(
+                select(TaskModel.status, TaskModel.judge_usage)
+                .where(TaskModel.uuid == task_uuid)
+                .with_for_update()
+            ).one_or_none()
+            if row is None:
+                raise EvaluationStopped
+            if starts_attempt:
+                _require_not_stopped(row.status)
+            session.execute(
+                update(TaskModel)
+                .where(TaskModel.uuid == task_uuid)
+                .values(judge_usage=change(JudgeUsage.load(row.judge_usage)))
+            )
+            session.commit()

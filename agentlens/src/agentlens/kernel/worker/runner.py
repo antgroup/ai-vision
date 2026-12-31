@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import cast
 
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from agentlens.diagnoser.base import (
     ApplicabilitySkipped,
@@ -52,7 +53,7 @@ from agentlens.domain.enums import (
     TaskStatus,
     Verdict,
 )
-from agentlens.domain.errors import Conflict
+from agentlens.domain.errors import Conflict, EvaluationStopped
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
@@ -459,6 +460,7 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._session_factory = session_factory
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -504,6 +506,7 @@ class Runner:
                             attempt=admitted.attempt,
                             msg_append="diagnosis source deleted",
                         )
+                        self._finish_cancel(admitted)
             else:
                 raise
 
@@ -555,6 +558,8 @@ class Runner:
             else:
                 raise ValueError(f"unsupported dataset type: {dataset.type}")
 
+        except EvaluationStopped:
+            self._log.info("runner.cancel_acknowledged", task_uuid=task_uuid)
         except Exception as e:  # noqa: BLE001
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
@@ -593,6 +598,51 @@ class Runner:
             self._execution_snapshot = None
             self._native_sources = {}
             self._close_executors()
+            # Whatever ended the run, a cancel request it lost to is settled here, after its
+            # calls returned and its clients closed.
+            if task is not None:
+                self._finish_cancel(task)
+
+    def _check_stopped(self, task_uuid: str) -> None:
+        """Raise once the Task is canceled or gone. The Runner session may hold old rows."""
+        if self._session_factory is None:
+            return
+        try:
+            with self._session_factory() as session:
+                stopped = TaskTable(session).evaluation_stopped(task_uuid)
+        except SQLAlchemyError as exc:
+            # An unreadable state is not a request to stop. Model attempts still fail closed.
+            self._log.warning(
+                "runner.stop_check_failed", task_uuid=task_uuid, error_type=type(exc).__name__
+            )
+            return
+        if stopped:
+            raise EvaluationStopped
+
+    def _finish_cancel(self, task) -> None:
+        if self._session_factory is None:
+            return
+        # This Worker is alive, so no recovery loop will settle the Task on its behalf. Outlast a
+        # short database outage: about ten minutes in total.
+        for delay in (1, 5, *(30,) * 20, None):
+            try:
+                with self._session_factory() as session:
+                    finished = TaskTable(session).finish_cancel(
+                        task.uuid, self.self_uuid, task.attempt, "worker stopped"
+                    )
+                break
+            except SQLAlchemyError as exc:
+                self._log.warning(
+                    "runner.cancel_finish_failed",
+                    task_uuid=task.uuid,
+                    error_type=type(exc).__name__,
+                    retrying=delay is not None,
+                )
+                if delay is None:
+                    return
+                time.sleep(delay)
+        if finished:
+            self._log.info("runner.canceled", task_uuid=task.uuid, attempt=task.attempt)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():
@@ -802,6 +852,13 @@ class Runner:
                     )
 
                 executor.attempt_hooks_for = hooks_for
+            elif (
+                isinstance(executor, LlmMetricExecutor)
+                and task is not None
+                and self._request_ledger is not None
+            ):
+                unbounded = self._request_ledger.bind_unbounded(task.uuid)
+                executor.attempt_hooks_for = lambda _trace_id, hooks=unbounded: hooks
             declared = executor.pre_evaluate_span_fields()
             if not isinstance(declared, tuple):
                 raise ValueError(f"diagnoser {d.uuid!r} returned invalid pre_evaluate span fields")
@@ -1094,6 +1151,7 @@ class Runner:
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
         for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+            self._check_stopped(task.uuid)
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1110,6 +1168,7 @@ class Runner:
             hydrate_started = time.perf_counter()
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
+                self._check_stopped(task.uuid)
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
                 spans.extend(
                     [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
@@ -1245,6 +1304,7 @@ class Runner:
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            self._check_stopped(task.uuid)
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1305,6 +1365,7 @@ class Runner:
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
+            stopped = False
             for item, future in pending:
                 d = item["diagnoser"]
                 try:
@@ -1313,6 +1374,10 @@ class Runner:
                         full_trace_skips[d.uuid] = value
                         continue
                     result = _validate_result(value, d)
+                except EvaluationStopped:
+                    # Keep collecting: the other calls for this sample are still in flight.
+                    stopped = True
+                    continue
                 except Exception as exc:
                     self._log.exception(
                         "runner.executor_failed",
@@ -1322,6 +1387,14 @@ class Runner:
                     )
                     result = _failed_result(d, exc)
                 results_by_diagnoser[d.uuid] = result
+            if stopped:
+                raise EvaluationStopped
+            if any(
+                result.execution.status.value == "failed"
+                for result in results_by_diagnoser.values()
+            ):
+                # A stop can also surface as a refused request or sandbox lease.
+                self._check_stopped(task.uuid)
 
             for item in prepared:
                 d = item["diagnoser"]
