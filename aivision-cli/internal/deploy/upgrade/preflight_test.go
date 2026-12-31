@@ -17,6 +17,12 @@ import (
 	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
+const (
+	historyStartKey   = "AIVISION_NATIVE_TRACE_HISTORY_START"
+	fixedHistoryStart = "2026-10-01T00:00:00Z"
+	laterHistoryStart = "2026-12-01T00:00:00Z"
+)
+
 func testInstance(t *testing.T) (*state.State, *state.DeployMeta, string) {
 	t.Helper()
 	s := state.NewState(t.TempDir(), "original")
@@ -120,6 +126,46 @@ func TestConnectionAndResourceDrift(t *testing.T) {
 			change(live)
 			if err := o.checkResources(c, live); err == nil {
 				t.Fatal("accepted a drifted container")
+			}
+		})
+	}
+}
+
+func TestNativeTraceHistoryStart(t *testing.T) {
+	s, meta, embedded := testInstance(t)
+	for _, tc := range []struct {
+		name, saved, live string
+		match             bool
+	}{
+		{"matching", fixedHistoryStart, fixedHistoryStart, true},
+		{"saved-later", laterHistoryStart, fixedHistoryStart, false},
+		{"saved-missing", "", fixedHistoryStart, false},
+		{"readback-later", fixedHistoryStart, laterHistoryStart, false},
+		{"readback-missing", fixedHistoryStart, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vars := map[string]string{}
+			if tc.saved != "" {
+				vars[historyStartKey] = tc.saved
+			}
+			app, err := targetApp(t.Context(), s, embedded, meta, vars)
+			must(t, err)
+			c := *app.BP.Component("be")
+			env := app.ResolveEnv(c, app.ComponentVars(c))
+			delete(env, historyStartKey)
+			if tc.live != "" {
+				env[historyStartKey] = tc.live
+			}
+			cfg := *fakeImage("repo/backend@digest").Config
+			for key, value := range env {
+				cfg.Env = append(cfg.Env, key+"="+value)
+			}
+			err = (&operation{app: app}).checkConfig(c, cfg, false)
+			if tc.match {
+				must(t, err)
+			} else if err == nil || !strings.Contains(err.Error(), historyStartKey) ||
+				strings.Contains(err.Error(), fixedHistoryStart) || strings.Contains(err.Error(), laterHistoryStart) {
+				t.Fatal("expected a redacted trace history start mismatch")
 			}
 		})
 	}

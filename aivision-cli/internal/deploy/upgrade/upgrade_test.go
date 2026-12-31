@@ -264,7 +264,7 @@ func TestUpgradeThroughCLI(t *testing.T) {
 		t.Log("Source: dev CLI with synthetic v0.7.1 manifest. Docker, HTTP and 0.9.0-rc.1 are fixtures.")
 	}
 
-	setup := func(t *testing.T) deploymentFixture {
+	setup := func(t *testing.T, castFlags ...string) deploymentFixture {
 		t.Helper()
 		base := t.TempDir()
 		host := filepath.Join(tools, "aiv")
@@ -281,7 +281,7 @@ func TestUpgradeThroughCLI(t *testing.T) {
 		for _, port := range []string{"FE_PORT", "BE_PORT", "AGENTLENS_PORT"} {
 			sourceArgs = append(sourceArgs, "--var", port+"="+fixtureHTTP(t, docker))
 		}
-		runCLI(t, base, true, "deploy complete", sourceArgs...)
+		runCLI(t, base, true, "deploy complete", append(sourceArgs, castFlags...)...)
 		t.Setenv("TEST_LOCAL_ONLY", "1")
 		t.Setenv("AIV_VAR_SECRET_KEY", "ambient-secret")
 		t.Setenv("AIV_VAR_FE_PORT", "1")
@@ -308,6 +308,65 @@ func TestUpgradeThroughCLI(t *testing.T) {
 		if !bytes.Equal(read(t, f.host), read(t, target)) {
 			t.Fatal("installed CLI differs from the target archive")
 		}
+	})
+
+	t.Run("native-trace-history-start", func(t *testing.T) {
+		f := setup(t, "--var", historyStartKey+"="+fixedHistoryStart)
+		// Make CLI replacement possible, so a refusal must come from preflight.
+		must(t, os.Remove(f.host))
+		must(t, os.WriteFile(f.host, read(t, baseline), 0755))
+		checkHistory := func(t *testing.T) map[string]string {
+			t.Helper()
+			saved, err := f.state.LoadVars()
+			must(t, err)
+			be := loadDocker(f.docker).Containers["aivision-be"]
+			if saved[historyStartKey] != fixedHistoryStart || be == nil || !be.State.Running ||
+				!slices.Contains(be.Config.Env, historyStartKey+"="+fixedHistoryStart) {
+				t.Fatal("expected the same fixed trace history start in saved settings and the running backend")
+			}
+			return saved
+		}
+		original := checkHistory(t)
+		unchanged := func(t *testing.T, ok bool, want, flag string) {
+			t.Helper()
+			// The deployment directory includes the fake Docker inventory and
+			// event log. The tools root includes the writable host CLI and kit.
+			base := filepath.Dir(f.docker)
+			deployment, binaries := snapshot(t, base), snapshot(t, root)
+			output := f.run(t, ok, want, flag)
+			if strings.Contains(output, fixedHistoryStart) || strings.Contains(output, laterHistoryStart) {
+				t.Fatal("trace history start values leaked to the CLI")
+			}
+			if !maps.Equal(snapshot(t, base), deployment) || !maps.Equal(snapshot(t, root), binaries) {
+				t.Fatal("upgrade changed containers, state, host CLI or release kit")
+			}
+			t.Logf("%s matched %q with identical Docker, deployment, CLI and kit snapshots", flag, want)
+		}
+		for _, tc := range []struct{ name, value string }{
+			{"saved-later", laterHistoryStart},
+			{"saved-missing", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				saved := maps.Clone(original)
+				if tc.value == "" {
+					delete(saved, historyStartKey)
+				} else {
+					saved[historyStartKey] = tc.value
+				}
+				must(t, f.state.SaveVars(saved))
+				const refusal = "upgrade preflight: backend: private setting " + historyStartKey
+				t.Run("dry-run", func(t *testing.T) { unchanged(t, false, refusal, "--dry-run") })
+				t.Run("apply", func(t *testing.T) { unchanged(t, false, refusal, "--yes") })
+			})
+		}
+		t.Run("matching", func(t *testing.T) {
+			must(t, f.state.SaveVars(original))
+			unchanged(t, true, "Dry run complete", "--dry-run")
+			f.run(t, true, "Permanent CLI: updated", "--yes")
+			f.stage(t, completed)
+			checkHistory(t)
+			unchanged(t, true, "Already up to date", "--yes")
+		})
 	})
 
 	t.Run("locks", func(t *testing.T) {
