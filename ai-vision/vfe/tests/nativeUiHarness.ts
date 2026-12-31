@@ -453,6 +453,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces/shared/MarkdownMedia",
     "@/components/traces/shared/TraceMedia",
     "./SpanTree",
+    "./TraceInsights",
     "./SpanContentEnhancement",
     "./SpanFilterBar",
     "./SpanFilterHelp",

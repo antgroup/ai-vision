@@ -36,6 +36,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { useUser } from "@/contexts/UserContext"
+import { TraceInsights } from "./TraceInsights"
 import { TraceDiagnosisDialog } from "@/components/diagnose/TraceDiagnosisDialog"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -2835,6 +2836,19 @@ export default function NativeTracePage({
               <GitCompareArrows className="size-3.5" aria-hidden="true" />
               {t("traceCompare.compare")}
             </Button>
+            <TraceInsights
+              key={JSON.stringify([diagnosisScope, checkedIds])}
+              userUuid={user!.user_uuid}
+              spaceId={spaceId}
+              agentUuid={agentUuid!}
+              agentProduct={agentProduct}
+              traceIds={checkedIds}
+              window={{ from: rowWindowFrom, to: rowWindowTo }}
+              viewingSource={!!currentDetail}
+              onSource={(id, spanId, bounds) =>
+                navigateToTrace(id, spanId, null, bounds)
+              }
+            />
             <Button
               variant="ghost"
               size="icon"
