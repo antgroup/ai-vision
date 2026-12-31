@@ -2123,6 +2123,7 @@ def test_runner_injects_available_model_connection_only_at_runtime():
     from agentlens.domain.enums import ModelConnectionStatus
 
     connection = SimpleNamespace(
+        uuid="M-1",
         endpoint="http://judge/v1",
         model_name="judge-model",
         api_key="secret",
@@ -2160,6 +2161,7 @@ def test_runner_injects_available_model_connection_only_at_runtime():
     runtime_spec = runner._runtime_spec(diagnoser)
 
     assert runtime_spec["model"] == {
+        "connection_uuid": "M-1",
         "endpoint": "http://judge/v1",
         "model_id": "judge-model",
         "api_key": "secret",
@@ -2331,7 +2333,7 @@ def test_snapshot_model_connection_rotates_only_credentials():
         **common,
     )
     connection = SimpleNamespace(
-        uuid="mc",
+        uuid="Mc",
         endpoint="https://original.example/v1",
         model_name="old-model",
         api_key="old-key",
@@ -2365,12 +2367,16 @@ def test_snapshot_model_connection_rotates_only_credentials():
     runner._execution_snapshot = snapshot
     spec = runner._runtime_spec(frozen[0])
     assert spec["model"] == {
+        "connection_uuid": "Mc",
         "endpoint": "https://original.example/v1",
         "model_id": "old-model",
         "api_key": "rotated-key",
     }
     assert spec["temperature"] == 0.3
     assert spec["max_tokens"] == 55
+    assert spec["model_connection_uuid"] == "mc"
+    connection.uuid = "mc"
+    assert "model" not in runner._runtime_spec(frozen[0])
     snapshot["executor_revision"] = "0.9.0"
     with pytest.raises(Exception, match="unsupported executor revision"):
         restore_execution_snapshot(snapshot)

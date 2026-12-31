@@ -313,8 +313,10 @@ Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流
 
 ### Judge connection admission
 
-Tasks and Trials using the same ModelConnection UUID in one Worker process share a FIFO queue and
-a limit of four concurrent Judge attempts. A connection admits at most six calls including queued
+Tasks and Trials share a FIFO queue and a limit of four concurrent Judge attempts per Worker
+process and ModelConnection UUID. The same-Space lookup supplies the stored UUID, so aliases
+that resolve to one row share its cooldown. Different rows have independent limits even when
+they use the same endpoint and model. A connection admits at most six calls including queued
 calls and retries in backoff, leaving room for other connections in the eight-thread diagnosis
 pool. Each attempt waits up to five seconds before claiming a ticket. A full queue, expiry or
 client close raises `JudgeUnavailable` without a claim for the waiting attempt. This wait is

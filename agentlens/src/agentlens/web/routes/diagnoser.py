@@ -1793,6 +1793,7 @@ def llm_trial(
 
     runtime_spec = dict(spec)
     runtime_spec["model"] = {
+        "connection_uuid": connection.uuid,
         "endpoint": connection.endpoint,
         "api_key": connection.api_key,
         "model_id": connection.model_name,
