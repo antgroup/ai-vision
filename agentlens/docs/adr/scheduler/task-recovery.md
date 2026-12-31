@@ -50,3 +50,60 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20261231-2100
+
+**Resume deterministic evaluations from a committed checkpoint within the existing recovery limits**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-2100
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T21:00+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task-runner/evaluation-checkpoint@20261231-2100
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+The accepted recovery contract restarts every rescued Task from its first input and stores no
+checkpoint. A Worker lost near the end of a long evaluation repeats all completed work.
+
+### Decision
+
+- RescueLoop detects dispatch timeouts and running Tasks of dead Workers. A starting Worker also
+  recovers the Tasks it left behind.
+- Below the attempt limit, recovery keeps `scheduled_at` and the evaluation checkpoint, clears the
+  Worker and OceanBase Stats, and returns the Task to PENDING.
+- At `MAX_TASK_ATTEMPTS`, recovery clears Stats and the checkpoint and marks the Task FAILED. The default
+  still allows two started executions, and a resumed execution consumes one.
+- A Task the Runner marked FAILED does not enter automatic recovery.
+- Whether an execution can resume, and from where, is decided by the Runner that starts it.
+
+### Unchanged
+
+Recovery thresholds, attempt accounting, leader fencing, and non-preemption of the earlier Worker.
+Tasks without a usable checkpoint restart from the first input.
+
+### Impact and risks
+
+Finite attempts still prevent endless retries. Old and replacement Workers can briefly write physical
+records in parallel; terminal and checkpoint fences and latest-attempt reads resolve them.
+
+### Validation
+
+Dispatch timeout, dead Worker, startup recovery, attempt limit, and stale Runner tests, plus recovery of
+an interrupted 100-sample evaluation.
+
+### Implementation notes
+
+The accompanying implementation awaits maintainer review of this record. Status changes follow that
+decision.

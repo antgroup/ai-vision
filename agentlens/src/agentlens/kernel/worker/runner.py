@@ -3,8 +3,9 @@ import copy
 import hashlib
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import cast
@@ -53,6 +54,11 @@ from agentlens.domain.enums import (
     Verdict,
 )
 from agentlens.domain.errors import Conflict
+from agentlens.domain.evaluation_checkpoint import (
+    CHECKPOINT_INTERVAL,
+    EvaluationProgress,
+    checkpoint_digest,
+)
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
@@ -75,6 +81,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.checkpoint import EvaluationCheckpointer, StaleAttempt
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -393,6 +400,25 @@ class _RunAcc:
         if stats.get("status") != "complete":
             self.mark_source_incomplete()
 
+    def progress(self) -> EvaluationProgress:
+        return EvaluationProgress(
+            stats=self.stats,
+            owner_stats=self.owner_stats,
+            check_examples=list(self.check_examples.items()),
+            observed_window_ids=(
+                None if self.observed_window_ids is None else sorted(self.observed_window_ids)
+            ),
+            consecutive_failures=self._consecutive_failures,
+        )
+
+    def restore(self, progress: EvaluationProgress) -> None:
+        self.stats = progress.stats
+        self.owner_stats = progress.owner_stats
+        self.check_examples = defaultdict(CheckExamples, progress.check_examples)
+        observed = progress.observed_window_ids
+        self.observed_window_ids = None if observed is None else set(observed)
+        self._consecutive_failures = progress.consecutive_failures
+
     def is_circuit_open(self, diagnoser_uuid: str, threshold: int) -> bool:
         return self._consecutive_failures.get(diagnoser_uuid, 0) >= threshold
 
@@ -419,6 +445,24 @@ def _resolve_time_range(
             "%Y-%m-%d %H:%M:%S"
         )
     return since, until
+
+
+def _supports_checkpoints(snapshot: dict | None, diagnosers: list[Diagnoser]) -> bool:
+    """Frozen Tasks whose Diagnosers are all Rules evaluated inside this Worker.
+
+    Model calls and remote sandboxes have their own attempt-bound accounting. A bounded
+    explicit selection holds at most ten Traces and its history reads the final attempt.
+    """
+    return bool(
+        snapshot
+        and snapshot.get("execution_policy") is None
+        and diagnosers
+        and all(
+            d.mode == DiagnoserMode.RULE
+            and d.spec.get("sandbox", {}).get("mode", "local") == "local"
+            for d in diagnosers
+        )
+    )
 
 
 def _window_midpoint(start: str, end: str) -> datetime:
@@ -558,6 +602,11 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
+                return
+            if isinstance(e, StaleAttempt) and task is not None:
+                self._log.info(
+                    "runner.stale_attempt_discard", task_uuid=task.uuid, attempt=task.attempt
+                )
                 return
             if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
                 self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
@@ -1090,12 +1139,34 @@ class Runner:
                 datetime.strptime(until, "%Y-%m-%d %H:%M:%S") + timedelta(minutes=window)
             ).strftime("%Y-%m-%d %H:%M:%S")
 
-        saved_records = 0
-        total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
+        completed = saved_records = 0
+        checkpointer = None
+        if _supports_checkpoints(self._execution_snapshot, diagnosers):
+            checkpointer = EvaluationCheckpointer(
+                tasks=self.tasks,
+                records=self.records,
+                task=task,
+                worker=self.self_uuid,
+                inputs=self._input_identity(
+                    [since, until],
+                    keys,
+                    phase1_rows_by_target,
+                    selector_metadata,
+                    acc.stats.get("selector"),
+                ),
+            )
+            checkpoint = checkpointer.resume(len(keys))
+            if checkpoint is not None:
+                acc.restore(checkpoint.progress)
+                completed, saved_records = checkpoint.completed, checkpoint.saved_records
+        first_idx = completed
+        total_batches = (
+            len(keys) - first_idx + pre_evaluate_batch_size - 1
+        ) // pre_evaluate_batch_size
 
-        for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+        for batch_idx in range(first_idx, len(keys), pre_evaluate_batch_size):
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
-            batch_num = batch_idx // pre_evaluate_batch_size + 1
+            batch_num = (batch_idx - first_idx) // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
@@ -1152,11 +1223,6 @@ class Runner:
                 )
                 for key in batch
             ]
-            acc.record_source(
-                "invalid",
-                sum(1 for target in eval_items if target.source_missing),
-            )
-
             self._log.info(
                 "runner.phase2_batch",
                 task_uuid=task.uuid,
@@ -1172,28 +1238,41 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
-            saved_records += self._evaluate_all(
-                task,
-                job,
-                diagnosers,
-                eval_items,
-                acc=acc,
-                prepared=prepared,
-                record_source_projection=True,
-            )
-            if stamps and acc.check_examples.get(""):
-                group = acc.check_examples[""]
-                sampled = {
-                    c.trace_id for entries in (group.skipped, group.evaluated) for c in entries
-                }
-                for tid in sampled.intersection(batch):
-                    target_rows = phase1_rows_by_target.get(tid, [])
-                    if target_rows and all(
-                        all(row.get(k) == v for k, v in stamps.items())
-                        for rows in (target_rows, grouped.get(tid, []))
-                        for row in rows
-                    ):
-                        acc.observed_window_ids.add(tid)
+            while eval_items:
+                # Totals may only cover completed inputs when a checkpoint is committed.
+                step = (
+                    len(eval_items)
+                    if checkpointer is None
+                    else CHECKPOINT_INTERVAL - completed % CHECKPOINT_INTERVAL
+                )
+                chunk, eval_items = eval_items[:step], eval_items[step:]
+                acc.record_source("invalid", sum(target.source_missing for target in chunk))
+                saved_records += self._evaluate_all(
+                    task,
+                    job,
+                    diagnosers,
+                    chunk,
+                    acc=acc,
+                    prepared=prepared,
+                    record_source_projection=True,
+                    on_record=checkpointer.record_written if checkpointer else None,
+                )
+                if stamps and acc.check_examples.get(""):
+                    group = acc.check_examples[""]
+                    sampled = {
+                        c.trace_id for entries in (group.skipped, group.evaluated) for c in entries
+                    }
+                    for tid in sampled.intersection(target.trace.trace_id for target in chunk):
+                        target_rows = phase1_rows_by_target.get(tid, [])
+                        if target_rows and all(
+                            all(row.get(k) == v for k, v in stamps.items())
+                            for rows in (target_rows, grouped.get(tid, []))
+                            for row in rows
+                        ):
+                            acc.observed_window_ids.add(tid)
+                completed += len(chunk)
+                if checkpointer is not None and completed % CHECKPOINT_INTERVAL == 0:
+                    checkpointer.commit(completed, saved_records, acc.progress())
             evaluate_elapsed_ms = round((time.perf_counter() - evaluate_started) * 1000)
             self._log.info(
                 "runner.batch_done",
@@ -1230,6 +1309,25 @@ class Runner:
             total_batches=total_batches,
         )
 
+    def _input_identity(
+        self, window, keys, rows_by_target, selector_metadata, selector_stats
+    ) -> list:
+        """Ordered inputs of this evaluation, including the lightweight rows read for them."""
+        targets = []
+        for key in map(str, keys):
+            metadata = selector_metadata.get(key)
+            source = self._native_sources.get(key)
+            targets.append(
+                [
+                    key,
+                    [metadata.exp_ver_id, metadata.model] if metadata else None,
+                    asdict(source) if source else None,
+                    # Physical row order is not part of the source contract.
+                    sorted(map(checkpoint_digest, rows_by_target.get(key, []))),
+                ]
+            )
+        return [window, selector_stats, targets]
+
     def _evaluate_all(
         self,
         task,
@@ -1240,6 +1338,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        on_record: Callable[[str], None] | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1453,6 +1552,8 @@ class Runner:
                     source=trace.native_source,
                 )
                 self.records.write_record(record, attempt=task.attempt)
+                if on_record is not None:
+                    on_record(record.uuid)
                 saved_records += 1
                 self._log.debug(
                     "runner.record_written",

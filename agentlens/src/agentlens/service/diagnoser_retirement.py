@@ -188,7 +188,10 @@ def _iso(value):
 
 def _row(model):
     return {
-        column.key: _iso(getattr(model, column.key)) for column in model.__mapper__.column_attrs
+        column.key: _iso(getattr(model, column.key))
+        for column in model.__mapper__.column_attrs
+        # Transient Runner progress is not part of a reviewed plan's Task identity.
+        if column.key != "evaluation_checkpoint"
     }
 
 

@@ -63,7 +63,12 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
 | `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
-| `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
+| `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 或检查点写入未通过所有权校验；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
+| `runner.checkpoint_committed` | `task_uuid`, `attempt`, `completed` | 已提交前 `completed` 个输入样本的进度 |
+| `runner.checkpoint_resumed` | `task_uuid`, `attempt`, `checkpoint_attempt`, `completed`, `total` | 新 attempt 从第 `completed + 1` 个样本继续；`checkpoint_attempt` 为写入该检查点的 attempt |
+| `runner.checkpoint_rejected` | `task_uuid`, `attempt`, `reason` | `WARNING`；检查点与 Task、输入或冻结配置不符，或格式无效，已删除并从头执行。`reason` 为不符的字段名或 `invalid` |
+| `runner.checkpoint_unconfirmed` | `task_uuid`, `attempt`, `completed`, `missing_records`, `error`, `disabled` | `WARNING`；尚未读到本批 DiagnosisRecord，未提交检查点。连续 3 次后 `disabled=true`，本 attempt 不再提交 |
+| `runner.checkpoint_storage_failed` | `task_uuid`, `attempt`, `error` | `WARNING`；读取或写入检查点失败，执行继续。`error` 只含异常类型 |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
 | `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |
 | `rescue.check_dispatch_timeout` | `dispatch_timeout_sec`, `max_task_attempts`, `rescued_tasks`, `failed_tasks` | dispatch 超时扫描中回退 pending 与因 attempt 达到上限转 FAILED 的数量 |

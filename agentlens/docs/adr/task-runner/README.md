@@ -13,6 +13,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 <!-- adr-index:start -->
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
+| [evaluation-checkpoint](evaluation-checkpoint.md) | - | - |
 | [execution-pipeline](execution-pipeline.md) | [task-runner/execution-pipeline@20261009-1800](execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | [task-runner/execution-pipeline@20261009-1800](execution-pipeline.md#task-runner-execution-pipeline20261009-1800) |
 | [execution-result](execution-result.md) | [task-runner/execution-result@20260823-0234](execution-result.md#task-runner-execution-result20260823-0234) | [task-runner/execution-result@20260823-0234](execution-result.md#task-runner-execution-result20260823-0234) |
 <!-- adr-index:end -->
@@ -47,6 +48,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Scheduler → Task Runner | [scheduler/task-dispatch@20260823-0234](../scheduler/task-dispatch.md#scheduler-task-dispatch20260823-0234) | Master 扫描到期 Task 并以 CAS 派发 |
 | Scheduler → Task Runner | [scheduler/task-dispatch@20260909-1639](../scheduler/task-dispatch.md#scheduler-task-dispatch20260909-1639) | 以已分配 Task 负载和逐次容量检查进行派单 |
 | Scheduler → Task Runner | [scheduler/task-recovery@20260823-0234](../scheduler/task-recovery.md#scheduler-task-recovery20260823-0234) | 按超时、心跳和 attempt 上限恢复异常 Task |
+| Scheduler → Task Runner | [scheduler/task-recovery@20261231-2100](../scheduler/task-recovery.md#scheduler-task-recovery20261231-2100) | Resume deterministic evaluations from a committed checkpoint within the existing recovery limits |
 | Security → Task Runner | [security/service-authentication@20260823-0234](../security/service-authentication.md#security-service-authentication20260823-0234) | HTTP 服务使用预共享 token 和执行 fence |
 | Security → Task Runner | [security/service-authentication@20261020-1127](../security/service-authentication.md#security-service-authentication20261020-1127) | 匿名存活与数据库就绪探针，业务接口保留服务认证 |
 | Task Stats → Task Runner | [task-stats/aggregation-model@20260823-0234](../task-stats/aggregation-model.md#task-stats-aggregation-model20260823-0234) | TaskStats 保存 Task 级完整诊断事实树 |
@@ -77,6 +79,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260823-1933](../executor/pre-evaluation.md#executor-pre-evaluation20260823-1933) | pre-evaluate 以 DiagnosisResult 返回轻量终态 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
+| Scheduler ↔ Task Runner | [scheduler/task-recovery@20261231-2100](../scheduler/task-recovery.md#scheduler-task-recovery20261231-2100) | Resume deterministic evaluations from a committed checkpoint within the existing recovery limits |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260823-1933](../task-stats/metric-counters.md#task-stats-metric-counters20260823-1933) | 直接按 Metric verdict 累计现有指标计数 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260902-1729](../task-stats/metric-counters.md#task-stats-metric-counters20260902-1729) | 以 skipped 分离诊断器局部不适用目标 |
 | Task ↔ Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |

@@ -36,4 +36,5 @@ scope: Leader election, task dispatch, and failure recovery
 | Task → Scheduler | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Task → Scheduler | [task/lifecycle@20260823-0234](../task/lifecycle.md#task-lifecycle20260823-0234) | Task 使用明确状态机和非抢占式执行 |
 | Task → Scheduler | [task/retention@20260823-0234](../task/retention.md#task-retention20260823-0234) | Master 分批清理超过保留期的终态 Task |
+| Task Runner ↔ Scheduler | [task-runner/evaluation-checkpoint@20261231-2100](../task-runner/evaluation-checkpoint.md#task-runner-evaluation-checkpoint20261231-2100) | Commit deterministic progress every ten samples in the fenced Task row |
 <!-- adr-related:end -->

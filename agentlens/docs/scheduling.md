@@ -226,7 +226,7 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 
 上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
-PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
+PENDING；大于等于上限时清理旧 Stats 和检查点并直接 FAILED。`attempt` 仍只在
 `DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
 消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
 重新触发，生成新的 Task。
@@ -298,11 +298,12 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. 全程在内存累计嵌套 stats。确定性规则 Task 每完成 10 个输入样本提交一次检查点，被 RescueLoop
+   救援后新 attempt 从最近检查点继续，见「确定性诊断检查点」；其他 Task 从头执行。旧 attempt
+   不被主动中止，但提交检查点时发现已失去所有权会自行停止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后不使用检查点的旧 attempt
+   可以自然跑完并继续写 DiagnosisRecord
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -400,6 +401,55 @@ Common/Coding 八 Rule 的受管定义版本与 score_role 在新 Task 冻结和
 校验当前受管定义，仍明确标记 `legacy_current_definition`，不承诺创建时定义可重现。历史安全
 metadata 保留原版本/名称/角色，读取历史不表示当前 Worker 可以执行旧 ABI。
 
+
+## 确定性诊断检查点
+
+A Task with a frozen execution snapshot resumes after a Worker loss when every Diagnoser is a Rule
+that runs inside the Worker: builtin, copied, or custom Python in local mode. Tasks with an LLM
+Diagnoser, a remote sandbox, a bounded explicit Trace selection, or no snapshot restart from the
+first sample. Model calls are never skipped or deduplicated by this mechanism.
+
+**Commit.** The Runner commits after every 10 completed input samples, counted from the start of the
+ordered input list. Samples that were skipped, failed, or saved no DiagnosisRecord count as completed.
+Before a commit, the Worker flushes telemetry and reads back the UUIDs of the records it wrote for this
+Task and attempt since the previous commit. A successful flush alone is not accepted, because a failed
+export also empties the local queue. A batch without records needs no telemetry query. With 100 samples
+and a Worker lost after sample 67, the replacement starts at sample 61.
+
+Each readback waits up to 5 seconds, after a flush of up to 3 seconds. If records stay unreadable, or
+the checkpoint cannot be stored, the previous checkpoint remains and the evaluation continues. After
+three consecutive unconfirmed commits the attempt stops committing, so a telemetry outage delays a
+Task by a bounded amount and never fails it.
+
+**Content.** `agentlens_task.evaluation_checkpoint` holds the completed count, the accumulated
+TaskStats, check examples, custom Rule circuit-breaker counts, and saved-record count. It contains
+Trace IDs and counters, no spans, prompts, record bodies, or credentials. The Task API does not return it.
+
+**Ownership.** The running attempt owns the checkpoint. The `UPDATE` that writes it also matches the Task
+UUID, Worker, attempt, and `running` status, so a Worker whose Task was rescued cannot replace newer
+progress. When that write matches no row, the Worker stops and discards its statistics. A rescue keeps
+the checkpoint and `MAX_TASK_ATTEMPTS` applies unchanged; resuming still consumes an attempt.
+
+**Validation.** A checkpoint is bound to the Task UUID, the digest of the frozen execution snapshot,
+and the digest of the ordered inputs: query window, Trace IDs, native source identities, Selector
+output, and the lightweight rows read when candidates are listed. The replacement recomputes these
+values. On any mismatch or unknown format it logs `runner.checkpoint_rejected`, deletes the checkpoint,
+and evaluates from the first sample. Full spans of completed samples are not read again, so a span that
+arrives after its sample completed does not invalidate the checkpoint.
+
+**Results.** Records of the reused prefix keep the attempt that wrote them. Samples after the last
+checkpoint can have one physical version per attempt; reads select the highest attempt for each record
+UUID, so they remain one logical record. Terminal TaskStats cover the whole input list and are published
+once, under the successful attempt.
+
+**Expiry.** A checkpoint lives only while its Task is pending, dispatched, or running. The statement that
+moves the Task to succeeded, failed, or canceled clears it, and so does source-data deletion. There is no
+separate TTL or cleanup job. DiagnosisRecord and Task retention are unchanged.
+
+**Upgrade.** Migration 015 adds the nullable column and must run before new Workers start. Workers of an
+earlier version ignore a checkpoint and restart the Task; if one of them finishes the Task, the leftover
+value is removed with the Task by TaskCleanupLoop. Dropping the column on downgrade only loses the
+ability to resume.
 
 ## 可信 Core 请求预算与复测
 

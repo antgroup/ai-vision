@@ -298,6 +298,27 @@ class TaskTable:
         )
         self.s.commit()
 
+    def get_evaluation_checkpoint(self, uuid: str) -> dict | None:
+        return self.s.scalar(select(TaskModel.evaluation_checkpoint).where(TaskModel.uuid == uuid))
+
+    def save_evaluation_checkpoint(
+        self, uuid: str, worker: str, attempt: int, checkpoint: dict | None
+    ) -> bool:
+        """Fence: uuid + worker + attempt + RUNNING, in the statement that writes progress."""
+        require_current_trace_writers(self.s)
+        r = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+            )
+            .values(evaluation_checkpoint=checkpoint, gmt_modified=datetime.now())
+        )
+        self.s.commit()
+        return r.rowcount > 0
+
     def mark_succeeded(
         self,
         uuid: str,
@@ -312,6 +333,7 @@ class TaskTable:
         values = {
             "status": TaskStatus.SUCCEEDED.value,
             "finished_at": now,
+            "evaluation_checkpoint": None,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
         }
@@ -344,6 +366,7 @@ class TaskTable:
         values = {
             "status": TaskStatus.FAILED.value,
             "finished_at": now,
+            "evaluation_checkpoint": None,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
         }
@@ -417,6 +440,7 @@ class TaskTable:
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
                 stats=None,
+                evaluation_checkpoint=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
             )
@@ -449,6 +473,7 @@ class TaskTable:
             .values(
                 status=TaskStatus.CANCELED.value,
                 finished_at=now,
+                evaluation_checkpoint=None,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,
             )
