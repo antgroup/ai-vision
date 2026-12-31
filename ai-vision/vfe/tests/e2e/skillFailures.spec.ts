@@ -90,16 +90,23 @@ test("Skill failure filters count reads and invocations separately and follow av
       timestamp: failedRead.start_time_unix_nano,
       lastError: "",
     }
+    const calls =
+      name === "check"
+        ? [
+            { ...call, derived: true, failedRead: true, spanId: "read" },
+            { ...call, derived: true, failedRead: false, spanId: "invocation" },
+          ]
+        : [call]
     return route.fulfill({
       json: {
         code: 0,
         data: name
           ? {
-              calls: [call],
+              calls,
               page: 1,
               limit: 5,
-              total: 1,
-              unfilteredTotal: 1,
+              total: calls.length,
+              unfilteredTotal: calls.length,
               totalPages: 1,
               complete: true,
               spanCount: 2,
@@ -155,6 +162,19 @@ test("Skill failure filters count reads and invocations separately and follow av
   const history = drawer.getByRole("tab", {
     name: uiText("en-US", "labs.skill.drawer.callsTab"),
   })
+  // 同一个 Skill 在两种过滤器中都出现，推断来源不能决定错误类型。
+  await names.nth(1).click()
+  await history.click()
+  const events = drawer
+    .getByRole("listitem")
+    .filter({ hasText: "Read-inferred" })
+  await expect(events).toHaveCount(2)
+  await expect(events.first()).toContainText("Read failed")
+  await expect(events.first()).toContainText("Read duration")
+  await expect(events.last()).toContainText("Node failed")
+  await expect(events.last()).toContainText("Node duration")
+  await expect(events.last()).not.toContainText("Read failed")
+  await page.keyboard.press("Escape")
   await names.first().click()
   await history.click()
   await expect(

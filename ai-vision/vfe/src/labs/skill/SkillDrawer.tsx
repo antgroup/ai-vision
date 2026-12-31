@@ -661,6 +661,11 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 const CALL_LINK_CLASS =
   "shrink-0 rounded-[6px] text-xs leading-5 text-[var(--color-labs)] underline decoration-[var(--color-border-labs)] underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
 
+// 错误类型由扫描结果决定。来源为推断的 Skill 节点也可能发生调用错误。
+function isReadEvent(call: SkillCallRef) {
+  return call.status === "error" ? call.failedRead === true : call.derived
+}
+
 function RecentCalls({
   calls,
   emptyMessage,
@@ -704,7 +709,7 @@ function RecentCalls({
             {t(
               call.status === "unknown"
                 ? "spanContent.statusUnknown"
-                : `labs.skill.provenance.${call.derived ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
+                : `labs.skill.provenance.${isReadEvent(call) ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
             )}
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
@@ -728,7 +733,7 @@ function RecentCalls({
             <span className="shrink-0 text-xs leading-5 text-[var(--color-text-description)] sm:text-right">
               <span className="block">
                 {t(
-                  call.derived
+                  isReadEvent(call)
                     ? "labs.skill.provenance.readDuration"
                     : "labs.skill.provenance.nodeDuration"
                 )}
