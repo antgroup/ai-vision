@@ -1,0 +1,114 @@
+ai-vision/vfe/src/features/model-pricing/PricingCurrency.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 53,119
+ai-vision/vfe/src/features/telemetry-import/TelemetryImportPage.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 53,187-190,265,269,446,457,550,652
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 72-76,81,127,136-139,144-159
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 57-58,146-153,712-714
+  s_c29f6dfe7e8e50::t_fc993149e3adcd 715
+ai-vision/vfe/src/features/telemetry-import/api.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 212-222
+ai-vision/vfe/src/features/telemetry-import/sessionMapping.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 36-41
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 6615-6627,6755-6757,6768-6914,8335,8511-8512
+ai-vision/vfe/src/features/model-pricing/spanBilling.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-208
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 6629-6641,6769-6771,6782-6928,8349,8525-8526
+ai-vision/vfe/tests/telemetryImportMapping.test.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 56-65
+ai-vision/vfe/src/features/telemetry-import/TelemetryImportJobDetail.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 41,372-379,400-434,491-492,519-526,538,544-545,737-761
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 44-45,51-53,55-58,60-83
+ai-vision/aivision-py-be/apps/core/services/model_pricing.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 14,667-778
+  s_c29f6dfe7e8e50::t_1b73ee84fbe5ed 779-780
+ai-vision/vfe/src/features/model-pricing/PricingRuleImport.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 9-86,88-163,167-170,172-173,178-182,184-205
+ai-vision/aivision-py-be/apps/core/tests/test_model_pricing_explain.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-1224
+ai-vision/vfe/src/features/model-pricing/SpanPricingExplanation.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-377
+ai-vision/vfe/tests/telemetryImportDom.test.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 234,331,588-597,836,2023-2076,2365-2369,2958,3172
+ai-vision/docs/observability/model-pricing.md
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 554,561
+ai-vision/aivision-py-be/apps/core/services/model_pricing_explain.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-992
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 32-49,223-325,526-566,713-760
+ai-vision/vfe/src/features/model-pricing/ruleGrouping.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-268
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 34
+  s_c29f6dfe7e8e50::t_2959a5276077d8 24
+ai-vision/vfe/src/features/model-pricing/ModelPricingContent.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 8,15,51,53-54,100-106,180-205,636-647,676-686,706-802,805-807,810-1036
+ai-vision/vfe/src/features/telemetry-import/ImportedTraces.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 2-8,258-262,271-307,438-443,511,528-530
+  s_c29f6dfe7e8e50::t_496fb24d51be45 1
+ai-vision/vfe/tests/e2e/telemetryImport.spec.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 216-218,256,271-273,277-317,1189-1294,2562-2576,2590-2606,2608-2618,2632-2643,2645-2654,2686
+ai-vision/vfe/src/features/model-pricing/PricingExplainView.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-1042
+ai-vision/aivision-py-be/apps/core/urls/api/model_pricing.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 6,18
+ai-vision/vfe/src/features/model-pricing/types.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 23,98-99,116-308,310
+  s_c29f6dfe7e8e50::t_67d973a32c0099 309
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 200-214
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 254-295,307,312,326-328,364,372-377,384,393-395,458,460,462-465,467,470,474-478,482-502
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 6629-6641,6769-6771,6782-6928,8349,8525-8526
+ai-vision/vfe/package.json
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 21,27,70
+ai-vision/vfe/src/features/model-pricing/timeFormat.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-221
+ai-vision/vfe/src/features/model-pricing/api.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 5,100-103,109-110,143-169
+ai-vision/vfe/tests/e2e/modelPricingHistoryExplain.spec.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-2988
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model_projection.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 322,340-344,346,348,353,363-364,374-380,394-403,412-413,415-416,418-419,468
+ai-vision/vfe/src/features/model-pricing/PricingRuleForm.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 311,315,317-318,327-341,344
+ai-vision/vfe/tests/modelPricingExplain.test.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 1-1194
+ai-vision/vfe/src/features/model-pricing/pricingQueryInvalidation.ts
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 11
+ai-vision/vfe/src/features/telemetry-import/ImportTargetStep.tsx
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 40-42,72-82,85-92,94-119,121-123,125,159,189-190
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 961-963,1015-1018
+ai-vision/aivision-py-be/apps/core/views/model_pricing.py
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 27-33,35-36,177-185
+  s_c29f6dfe7e8e50::t_c085b91d5fd16f 186
+deploy/config/release-dependencies.json
+  s_c29f6dfe7e8e50::t_fe0643cbd9ddf6 4-6
+ai-vision/vfe/pnpm-lock.yaml
+  s_c29f6dfe7e8e50::t_5da06bf4dd6a34 53-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ff3cbe11d21618990d27aa7ef084e21a25b3b93a",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2959a5276077d8": 3
+  }
+}
