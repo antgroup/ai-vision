@@ -467,7 +467,7 @@ _LIST_DATETIME_SORT_FIELDS = {
     "diagnosed_at",
     "target_created_at",
 }
-_RECORD_LIST_QUERY_LIMIT = 50_000
+_RECORD_LIST_QUERY_LIMIT = 4096
 
 
 def _datetime_rank(value: Any) -> float:
@@ -814,7 +814,7 @@ class DiagnosisRecordStore:
             models.add("")
         where += self._record_time_where(start_time, end_time, task_uuid=task_uuid)
 
-        def _query(columns: tuple[str, ...]) -> list[dict[str, Any]]:
+        def _query(columns: tuple[str, ...], after: str | None) -> list[dict[str, Any]]:
             # Preserve SQL NULL and JSON null until list items normalize both to "".
             model_col = self.dialect.nullable_text_col("attributes.model")
             selected = ", ".join(
@@ -832,67 +832,89 @@ class DiagnosisRecordStore:
                 if "" in models:
                     predicate = f"({predicate} OR {model_col} IS NULL)"
                 sql += f" AND {predicate}"
-            sql += f" LIMIT {_RECORD_LIST_QUERY_LIMIT}"
+            # 同一 UUID 的最新版本排在最前。一批即使截断了该 UUID 的历史版本，
+            # 下一批也可以直接跳过它，避免深分页和并发追加导致的偏移。
+            identity = self._c("attributes.uuid")
+            if after is not None:
+                sql += f" AND {identity} > :after_uuid"
+                parameters["after_uuid"] = after
+            attempt = self._c("attributes.attempt")
+            period = self._c("period")
+            sql += (
+                f" ORDER BY {identity} ASC, CAST({attempt} AS SIGNED) DESC, {period} DESC"
+                f" LIMIT {_RECORD_LIST_QUERY_LIMIT}"
+            )
             if parameters:
                 return self.reader.query(sql, parameters=parameters)
             return self.reader.query(sql)
 
-        columns = list(_LIST_COLUMNS)
-        columns.append("attributes.record.body")
+        def _matching_items(rows: list[dict[str, Any]]) -> list[DiagnosisRecordListItem]:
+            rows = _dedup_list_rows(rows)
+            if category is not None:
+                rows = [
+                    row
+                    for row in rows
+                    if _matches_record_category(
+                        row, category, frozen_diagnoser_by_task or {}, legacy_diagnoser_uuids or []
+                    )
+                ]
+            items = [_list_item_from_row(row) for row in rows]
+            if owner_id:
+                items = [item for item in items if item.owner_id == owner_id]
+            if review_status is not None:
+                items = [item for item in items if item.review_status.value == review_status]
+            if keyword:
+                normalized_keyword = keyword.casefold()
+                items = [
+                    item
+                    for item in items
+                    if normalized_keyword in item.target_id.casefold()
+                    or normalized_keyword in item.summary.casefold()
+                ]
+            if exp_ver_ids:
+                items = [
+                    item
+                    for item in items
+                    if any(f"|{value}|" in item.exp_ver_id for value in exp_ver_ids)
+                ]
+            if models:
+                items = [item for item in items if item.model in models]
+            if category is None and frozen_diagnoser_by_task is not None:
+                items = [
+                    item
+                    for item in items
+                    if item.diagnoser_uuid in frozen_diagnoser_by_task.get(item.task_uuid, [])
+                ]
+            return items
+
+        columns = [*_LIST_COLUMNS, "attributes.record.body"]
+        after = None
+        total = 0
+        retained: list[DiagnosisRecordListItem] = []
         while True:
             try:
-                rows = _query(tuple(columns))
-                break
+                rows = _query(tuple(columns), after)
             except SignozQueryError as error:
                 missing = _missing_optional_column(error)
-                if missing is None:
+                if missing is None or missing not in columns or after is not None:
                     raise
                 if exp_ver_ids and missing == "attributes.exp_ver_id":
                     return [], 0
                 if models and "" not in models and missing == "attributes.model":
                     return [], 0
-                if missing not in columns:
-                    raise
                 columns.remove(missing)
-        rows = _dedup_list_rows(rows)
-        if category is not None:
-            rows = [
-                row
-                for row in rows
-                if _matches_record_category(
-                    row, category, frozen_diagnoser_by_task or {}, legacy_diagnoser_uuids or []
-                )
-            ]
-        items = [_list_item_from_row(row) for row in rows]
-        if owner_id:
-            items = [item for item in items if item.owner_id == owner_id]
-        if review_status is not None:
-            items = [item for item in items if item.review_status.value == review_status]
-        if keyword:
-            normalized_keyword = keyword.casefold()
-            items = [
-                item
-                for item in items
-                if normalized_keyword in item.target_id.casefold()
-                or normalized_keyword in item.summary.casefold()
-            ]
-        if exp_ver_ids:
-            items = [
-                item
-                for item in items
-                if any(f"|{value}|" in item.exp_ver_id for value in exp_ver_ids)
-            ]
-        if models:
-            items = [item for item in items if item.model in models]
-        if category is None and frozen_diagnoser_by_task is not None:
-            items = [
-                item
-                for item in items
-                if item.diagnoser_uuid in frozen_diagnoser_by_task.get(item.task_uuid, [])
-            ]
-        items = _sort_list_items(items, sort_by, sort_order)
-        total = len(items)
-        return items[offset : offset + limit], total
+                continue
+
+            matches = _matching_items(rows)
+            total += len(matches)
+            # 各批次共用同一全局排序。已落在本页以后的候选不会因新批次而提前。
+            retained = _sort_list_items(retained + matches, sort_by, sort_order)[: offset + limit]
+            if len(rows) < _RECORD_LIST_QUERY_LIMIT:
+                return retained[offset:], total
+            cursor = str(rows[-1]["attributes.uuid"])
+            if after == cursor:
+                raise SignozQueryError("record list cursor did not advance")
+            after = cursor
 
     def query_records_multi(
         self,

@@ -1024,7 +1024,8 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
     assert "record.body" in reader.sql
     assert "attributes.review_status" in reader.sql
     assert "`attributes.verdict` IN ('bad')" in reader.sql
-    assert "LIMIT 50000" in reader.sql
+    assert "ORDER BY `attributes.uuid` ASC" in reader.sql
+    assert "LIMIT 4096" in reader.sql
 
 
 def test_query_record_list_filters_verdict_before_attempt_dedup():
