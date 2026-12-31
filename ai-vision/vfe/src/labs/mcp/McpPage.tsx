@@ -283,6 +283,8 @@ export function McpPage() {
             {data ? (
               <McpOverview
                 overview={data.overview}
+                servers={observedServers}
+                scan={data.scan}
                 slowestServerId={slowestServerBy(
                   observedServers,
                   (s) => s.stats.p95Ms
@@ -291,6 +293,7 @@ export function McpPage() {
                   observedServers,
                   (s) => s.stats.p50Ms
                 )}
+                onSelectServer={openServer}
               />
             ) : null}
           </LabsCatalogueOverview>

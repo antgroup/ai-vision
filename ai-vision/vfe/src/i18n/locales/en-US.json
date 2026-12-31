@@ -3350,7 +3350,18 @@
         "slowestP50": "Slowest P50",
         "slowestP50Hint": "Highest P50 across servers",
         "p50Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P50 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete.",
-        "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete."
+        "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete.",
+        "failureRanking": {
+          "title": "Failed calls by MCP service",
+          "totalFailures_one": "{{count}} known failure",
+          "totalFailures_other": "{{count}} known failures",
+          "other": "Other",
+          "scanTruncated": "The scan reached the span limit; failure counts and shares may be incomplete.",
+          "missingCounts": "Failure counts are unavailable for some services in this time window.",
+          "unknownCalls_one": "{{count}} call has an unknown status and is not counted as a success.",
+          "unknownCalls_other": "{{count}} calls have an unknown status and are not counted as successes.",
+          "unknownCallsGeneric": "Some calls have an unknown status and are not counted as successes."
+        }
       },
       "serverList": "MCP servers",
       "healthFilter": "Filter by status",

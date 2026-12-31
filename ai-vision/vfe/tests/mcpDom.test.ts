@@ -6900,3 +6900,488 @@ test("MCP local import confirms stored spellings and retries only unconfirmed co
     await ui.cleanup()
   }
 })
+
+test("MCP overview ranks services by known failed calls and groups overflow into Other", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  let stage: "abc" | "abcde" = "abc"
+  const serverRow = (serverId: string, calls: number, errors: number) => ({
+    serverId,
+    sourceAgents: ["ClaudeCode"],
+    stats: {
+      calls,
+      errors,
+      errorRate: calls ? errors / calls : 0,
+      reportedStatusCalls: calls,
+      unknownStatusCalls: 0,
+      measuredCalls: calls,
+      p50Ms: 12,
+      p95Ms: 24,
+    },
+    tools: [],
+    recentCalls: [],
+  })
+  ui.setResponder(async (path) => {
+    if (!path.includes("/observations?")) return []
+    const servers =
+      stage === "abc"
+        ? [
+            serverRow("service-a", 100, 8),
+            serverRow("service-b", 2, 2),
+            serverRow("service-c", 200, 0),
+          ]
+        : [
+            serverRow("service-a", 100, 8),
+            serverRow("service-b", 2, 2),
+            serverRow("service-c", 200, 0),
+            serverRow("service-d", 50, 5),
+            serverRow("service-e", 10, 1),
+          ]
+    const totalCalls = servers.reduce((sum, s) => sum + s.stats.calls, 0)
+    const totalErrors = servers.reduce((sum, s) => sum + s.stats.errors, 0)
+    return {
+      overview: {
+        ...observation.overview,
+        serverCount: servers.length,
+        calls: totalCalls,
+        errors: totalErrors,
+        errorRate: totalErrors / totalCalls,
+        reportedStatusCalls: totalCalls,
+        unknownStatusCalls: 0,
+        measuredCalls: totalCalls,
+        p50Ms: 12,
+        p95Ms: 24,
+      },
+      servers,
+    }
+  })
+
+  try {
+    await ui.render(createElement(McpPage))
+    const section = ui.document.querySelector("[data-mcp-failure-ranking]")
+    assert.ok(section)
+    const abcRows = [...section.querySelectorAll("[data-mcp-failure-row]")]
+    assert.deepEqual(
+      abcRows.map((row) => row.getAttribute("data-mcp-failure-row")),
+      ["service-a", "service-b"]
+    )
+    assert.match(abcRows[0].textContent ?? "", /service-a/)
+    assert.match(abcRows[0].textContent ?? "", /8\/10/)
+    assert.match(abcRows[0].textContent ?? "", /80%/)
+    assert.match(abcRows[1].textContent ?? "", /service-b/)
+    assert.match(abcRows[1].textContent ?? "", /2\/10/)
+    assert.match(abcRows[1].textContent ?? "", /20%/)
+    assert.doesNotMatch(section.textContent ?? "", /service-c/)
+
+    stage = "abcde"
+    await act(async () =>
+      ui.client.invalidateQueries({ queryKey: ["labs", "mcp"] })
+    )
+    await ui.flush()
+    const abcdeRows = [
+      ...ui.document.querySelectorAll("[data-mcp-failure-row]"),
+    ]
+    assert.deepEqual(
+      abcdeRows.map((row) => row.getAttribute("data-mcp-failure-row")),
+      ["service-a", "service-d", "service-b", "other"]
+    )
+    assert.match(abcdeRows[0].textContent ?? "", /8\/16/)
+    assert.match(abcdeRows[0].textContent ?? "", /50%/)
+    assert.match(abcdeRows[1].textContent ?? "", /5\/16/)
+    assert.match(abcdeRows[2].textContent ?? "", /2\/16/)
+    assert.match(
+      abcdeRows[3].textContent ?? "",
+      /labs\.mcp\.overview\.failureRanking\.other/
+    )
+    assert.match(abcdeRows[3].textContent ?? "", /1\/16/)
+    assert.match(abcdeRows[3].textContent ?? "", /6\.3%/)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking hides proportions at zero failures and discloses incomplete scans and unknown statuses", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  let mode: "clean" | "incomplete" = "clean"
+  ui.setResponder(async (path) => {
+    if (!path.includes("/observations?")) return []
+    if (mode === "clean") {
+      return {
+        overview: {
+          ...observation.overview,
+          serverCount: 1,
+          calls: 20,
+          errors: 0,
+          errorRate: 0,
+          reportedStatusCalls: 20,
+          unknownStatusCalls: 0,
+          measuredCalls: 20,
+          p50Ms: 10,
+          p95Ms: 20,
+          truncated: false,
+        },
+        servers: [
+          {
+            serverId: "service-ok",
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls: 20,
+              errors: 0,
+              errorRate: 0,
+              reportedStatusCalls: 20,
+              unknownStatusCalls: 0,
+              measuredCalls: 20,
+              p50Ms: 10,
+              p95Ms: 20,
+            },
+            tools: [],
+            recentCalls: [],
+          },
+        ],
+      }
+    }
+    return {
+      overview: {
+        ...observation.overview,
+        serverCount: 1,
+        calls: 5,
+        errors: 0,
+        errorRate: null,
+        reportedStatusCalls: 1,
+        unknownStatusCalls: 4,
+        measuredCalls: 5,
+        p50Ms: 10,
+        p95Ms: 20,
+        truncated: true,
+      },
+      servers: [
+        {
+          serverId: "service-unknown",
+          sourceAgents: ["ClaudeCode"],
+          stats: {
+            calls: 5,
+            errors: 0,
+            errorRate: null,
+            reportedStatusCalls: 1,
+            unknownStatusCalls: 4,
+            measuredCalls: 5,
+            p50Ms: 10,
+            p95Ms: 20,
+          },
+          tools: [],
+          recentCalls: [],
+        },
+      ],
+    }
+  })
+
+  try {
+    await ui.render(createElement(McpPage))
+    assert.equal(ui.document.querySelector("[data-mcp-failure-ranking]"), null)
+
+    mode = "incomplete"
+    await act(async () =>
+      ui.client.invalidateQueries({ queryKey: ["labs", "mcp"] })
+    )
+    await ui.flush()
+    const section = ui.document.querySelector("[data-mcp-failure-ranking]")
+    assert.ok(section)
+    assert.equal(section.querySelector("ol"), null)
+    assert.doesNotMatch(section.textContent ?? "", /%/)
+    assert.match(
+      section.textContent ?? "",
+      /labs\.mcp\.overview\.failureRanking\.scanTruncated/
+    )
+    assert.match(
+      section.textContent ?? "",
+      /labs\.mcp\.overview\.failureRanking\.unknownCalls/
+    )
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking refreshes on time window change, navigates to failed call, and hides absent links", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h",
+    false,
+    1,
+    "real"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const { useTimeFilter } = ui.load<{
+    useTimeFilter: () => { setTimeRange: (range: string) => void }
+  }>("contexts/TimeFilterContext.tsx")
+
+  function PageWithTimeControl() {
+    const { setTimeRange } = useTimeFilter()
+    return createElement(
+      "div",
+      null,
+      createElement(
+        "button",
+        { type: "button", onClick: () => setTimeRange("24h") },
+        "switch-24h"
+      ),
+      createElement(McpPage)
+    )
+  }
+
+  ui.setResponder(async (path) => {
+    if (path.endsWith("/tools")) return { tools: [], syncedAt: null }
+    if (!path.includes("/observations?")) return []
+    const search = new URL(path, "https://vision.example.test").searchParams
+    if (search.get("detailServer") === "service-a") {
+      return {
+        overview: {
+          ...observation.overview,
+          serverCount: 1,
+          calls: 100,
+          errors: 8,
+        },
+        servers: [
+          {
+            serverId: "service-a",
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls: 100,
+              errors: 8,
+              errorRate: 0.08,
+              reportedStatusCalls: 100,
+              unknownStatusCalls: 0,
+              measuredCalls: 100,
+              p50Ms: 12,
+              p95Ms: 24,
+            },
+            tools: [
+              {
+                toolName: "search_docs",
+                rawName: "mcp__service-a__search_docs",
+                stats: {
+                  calls: 80,
+                  errors: 6,
+                  errorRate: 6 / 80,
+                  measuredCalls: 80,
+                  p50Ms: 12,
+                  p95Ms: 24,
+                  lastError: "upstream timeout",
+                  lastErrorCall: {
+                    traceId: "trace-err-a",
+                    spanId: "span-err-a",
+                    toolName: "search_docs",
+                    agentProduct: "ClaudeCode",
+                    status: "error",
+                    durationMs: 25,
+                    timestamp: "2026-10-29T00:00:00Z",
+                  },
+                },
+              },
+              {
+                toolName: "write_file",
+                rawName: "mcp__service-a__write_file",
+                stats: {
+                  calls: 20,
+                  errors: 2,
+                  errorRate: 0.1,
+                  measuredCalls: 20,
+                  p50Ms: 10,
+                  p95Ms: 18,
+                  lastError: "permission denied",
+                  lastErrorCall: null,
+                },
+              },
+              {
+                toolName: "blank_ref_tool",
+                rawName: "mcp__service-a__blank_ref_tool",
+                stats: {
+                  calls: 5,
+                  errors: 1,
+                  errorRate: 0.2,
+                  measuredCalls: 5,
+                  p50Ms: 10,
+                  p95Ms: 18,
+                  lastError: "missing span id",
+                  lastErrorCall: {
+                    traceId: "",
+                    spanId: "",
+                    toolName: "blank_ref_tool",
+                    agentProduct: "ClaudeCode",
+                    status: "error",
+                    durationMs: 10,
+                    timestamp: null,
+                  },
+                },
+              },
+            ],
+            recentCalls: [],
+          },
+        ],
+      }
+    }
+    const windowHours =
+      (Date.parse(search.get("toTimestamp")!) -
+        Date.parse(search.get("fromTimestamp")!)) /
+      (60 * 60 * 1000)
+    const is24h = Math.round(windowHours) === 24
+    const servers = is24h
+      ? [
+          {
+            serverId: "service-d",
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls: 50,
+              errors: 12,
+              errorRate: 12 / 50,
+              reportedStatusCalls: 50,
+              unknownStatusCalls: 0,
+              measuredCalls: 50,
+              p50Ms: 10,
+              p95Ms: 20,
+            },
+            tools: [],
+            recentCalls: [],
+          },
+          {
+            serverId: "service-a",
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls: 100,
+              errors: 8,
+              errorRate: 8 / 100,
+              reportedStatusCalls: 100,
+              unknownStatusCalls: 0,
+              measuredCalls: 100,
+              p50Ms: 10,
+              p95Ms: 20,
+            },
+            tools: [],
+            recentCalls: [],
+          },
+        ]
+      : [
+          {
+            serverId: "service-a",
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls: 100,
+              errors: 8,
+              errorRate: 8 / 100,
+              reportedStatusCalls: 100,
+              unknownStatusCalls: 0,
+              measuredCalls: 100,
+              p50Ms: 10,
+              p95Ms: 20,
+            },
+            tools: [],
+            recentCalls: [],
+          },
+          {
+            serverId: "service-b",
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls: 2,
+              errors: 2,
+              errorRate: 1,
+              reportedStatusCalls: 2,
+              unknownStatusCalls: 0,
+              measuredCalls: 2,
+              p50Ms: 10,
+              p95Ms: 20,
+            },
+            tools: [],
+            recentCalls: [],
+          },
+        ]
+    const totalCalls = servers.reduce((sum, s) => sum + s.stats.calls, 0)
+    const totalErrors = servers.reduce((sum, s) => sum + s.stats.errors, 0)
+    return {
+      overview: {
+        ...observation.overview,
+        serverCount: servers.length,
+        calls: totalCalls,
+        errors: totalErrors,
+        errorRate: totalErrors / totalCalls,
+        reportedStatusCalls: totalCalls,
+        unknownStatusCalls: 0,
+        measuredCalls: totalCalls,
+        p50Ms: 10,
+        p95Ms: 20,
+      },
+      servers,
+    }
+  })
+
+  try {
+    await ui.render(createElement(PageWithTimeControl))
+    const initialRows = [
+      ...ui.document.querySelectorAll("[data-mcp-failure-row]"),
+    ]
+    assert.deepEqual(
+      initialRows.map((row) => row.getAttribute("data-mcp-failure-row")),
+      ["service-a", "service-b"]
+    )
+
+    // Switch time window to 24h and verify ranking refreshes
+    await ui.click(button(ui.document, "switch-24h"))
+    const refreshedRows = [
+      ...ui.document.querySelectorAll("[data-mcp-failure-row]"),
+    ]
+    assert.deepEqual(
+      refreshedRows.map((row) => row.getAttribute("data-mcp-failure-row")),
+      ["service-d", "service-a"]
+    )
+    assert.match(refreshedRows[0].textContent ?? "", /12\/20/)
+    assert.match(refreshedRows[0].textContent ?? "", /60%/)
+    assert.match(refreshedRows[1].textContent ?? "", /8\/20/)
+    assert.match(refreshedRows[1].textContent ?? "", /40%/)
+
+    // Navigate from service-a in the ranking to its tools & original failed call
+    const serviceAButton = refreshedRows[1].querySelector("button")
+    assert.ok(serviceAButton)
+    await ui.click(serviceAButton)
+
+    const dialog = ui.document.querySelector('[role="dialog"]')
+    assert.ok(dialog)
+    const toolRows = [...dialog.querySelectorAll("tbody tr")]
+    const searchDocsRow = toolRows.find((tr) =>
+      tr.textContent?.includes("search_docs")
+    )
+    assert.ok(searchDocsRow)
+    const traceLink = searchDocsRow.querySelector<HTMLAnchorElement>(
+      'a[href*="focus_span=span-err-a"]'
+    )
+    assert.ok(traceLink)
+    assert.equal(
+      new URL(traceLink.href).searchParams.get("traceId"),
+      "trace-err-a"
+    )
+
+    // Tools without trace references hide the trace link while keeping error details
+    const writeFileRow = toolRows.find((tr) =>
+      tr.textContent?.includes("write_file")
+    )
+    assert.ok(writeFileRow)
+    assert.match(writeFileRow.textContent ?? "", /permission denied/)
+    assert.equal(writeFileRow.querySelector("a"), null)
+
+    const blankRefRow = toolRows.find((tr) =>
+      tr.textContent?.includes("blank_ref_tool")
+    )
+    assert.ok(blankRefRow)
+    assert.match(blankRefRow.textContent ?? "", /missing span id/)
+    assert.equal(blankRefRow.querySelector("a"), null)
+  } finally {
+    await ui.cleanup()
+  }
+})
