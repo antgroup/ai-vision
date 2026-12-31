@@ -15,6 +15,7 @@ import {
 import type { EvidenceRow } from "./evidence"
 import type { Answer } from "./answers"
 import { InsightResults } from "./InsightResults"
+import { ToolFailureRuns } from "./ToolFailureRuns"
 import { ExecutionLink } from "./ExecutionLink"
 import { CallFilterBar } from "./CallFilters"
 
@@ -215,6 +216,13 @@ export function TraceAnswer({
         </p>
       )}
       <InsightResults answer={answer} total={rows.length} />
+      {!!answer.toolFailureRuns?.length && (
+        <ToolFailureRuns
+          runs={answer.toolFailureRuns}
+          rows={rows}
+          onInspect={onInspect}
+        />
+      )}
       {scope !== "spans" &&
         (topic === "errors" ||
           topic === "overview" ||

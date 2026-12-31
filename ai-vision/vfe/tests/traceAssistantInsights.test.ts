@@ -54,6 +54,45 @@ test("failure rates rank known statuses, preserve the failing references and omi
   })
 })
 
+test("run evidence is local to failure answers and keeps sample labels out of history", async () => {
+  const calls: EvidenceRow[] = [
+    { ...rows[0], id: "parent", callType: "other", status: "ok" },
+    ...rows.slice(0, 3).map((row, i) => ({
+      ...row,
+      parentId: "parent",
+      service: "private-service",
+      tool: "private-tool",
+      durationMs: 1,
+      status: i === 2 ? ("ok" as const) : ("error" as const),
+    })),
+  ]
+  const stats = await run(calls)
+  const ask = (question: string) =>
+    answerLocally({ question, scope: "spans", stats, rows: calls, t })
+  for (const question of [
+    "Compare failures by tool",
+    "Which tools failed consecutively?",
+    "工具连续失败",
+    "ツールの連続失敗",
+    "Compare failure rates by tool",
+    "Which calls failed?",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(
+      answer.toolFailureRuns,
+      [{ first: 1, refs: [2, 3], successRef: 4 }],
+      question
+    )
+    assert.doesNotMatch(
+      [answer.text, ...archivedMeasures(answer, calls.length, t)].join(" "),
+      /private-|parent/
+    )
+  }
+  assert.equal(ask("Status of [2]?").toolFailureRuns, undefined)
+  assert.equal(ask("Compare P95 latency by tool").toolFailureRuns, undefined)
+  assert.equal(ask("Which models failed?").toolFailureRuns, undefined)
+})
+
 test("grouped error synonyms surface a rare failure outside the five busiest tools", async () => {
   const tools: EvidenceRow[] = Array.from({ length: 11 }, (_, i) => ({
     ...rows[0],

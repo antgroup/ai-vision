@@ -7,6 +7,7 @@ import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseConten
 import {
   nanoDurationMs,
   parseTimestampMs,
+  parseTimestampNs,
   chronological,
 } from "../../traces-otel/format.ts"
 import { resolveToolSpanOutcome } from "../../traces-otel/spanContent.ts"
@@ -40,6 +41,10 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  // Local only. Epoch milliseconds can round distinct starts to the same value.
+  startNs?: string
+  endNs?: string
+  service?: string
   tool?: string
   mcp?: string
   skill?: string | null
@@ -84,10 +89,23 @@ function callType(
   return "unknown"
 }
 
+function serviceName(resource: unknown, attrs: Record<string, unknown>) {
+  const nested =
+    resource && typeof resource === "object" && "attributes" in resource
+      ? resource.attributes
+      : resource
+  const value =
+    nested && typeof nested === "object" && "service.name" in nested
+      ? nested["service.name"]
+      : attrs["service.name"]
+  return typeof value === "string" ? value.trim() : undefined
+}
+
 function callEvidence(
   code: number | string | undefined,
-  attrs: Record<string, unknown> = {},
+  attrs: Record<string, unknown>,
   masked: boolean,
+  span: { start: bigint | null; end?: string | null; resource?: unknown },
   kind = resolveReportedInputKind(attrs)
 ) {
   const type = callType(attrs, kind)
@@ -97,6 +115,8 @@ function callEvidence(
     type === "tool" && !masked ? spanIO(attrs, "output")?.value : undefined
   const evidence = { callType: type, status: status(code, attrs, result) }
   if (type !== "tool" || masked) return evidence
+  const service = serviceName(span.resource, attrs)
+  const end = span.end ? parseTimestampNs(span.end) : null
   const mcp = resolveMcpSpanInfo(attrs)
   const tool =
     mcp?.serverId && mcp.toolName
@@ -106,6 +126,9 @@ function callEvidence(
         )
   return {
     ...evidence,
+    ...(span.start !== null ? { startNs: span.start.toString() } : {}),
+    ...(end !== null ? { endNs: end.toString() } : {}),
+    ...(service ? { service } : {}),
     ...(tool ? { tool } : {}),
     ...(mcp?.serverId ? { mcp: mcp.serverId } : {}),
   }
@@ -149,6 +172,7 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         span.status?.code ?? span.status_code,
         attrs,
         masked,
+        { start: ns, end: span.end_time_unix_nano, resource: span.resource },
         decisionModel ? "GENERATION" : kind
       )
       const { model } = getModelSpanPresentation({
@@ -218,7 +242,15 @@ export function observationAttributes(
   }
   if (type !== "SPAN") attrs["langfuse.observation.type"] = type
   if (masked || (type !== "TOOL" && type !== "SPAN")) return attrs
-  for (const [key, value] of Object.entries(langfuseContentAttributes(item))) {
+  const metadata = langfuseContentAttributes(item)
+  const service = serviceName(
+    metadata.resourceAttributes ??
+      metadata.resource_attributes ??
+      metadata.resource,
+    metadata
+  )
+  if (service) attrs["service.name"] = service
+  for (const [key, value] of Object.entries(metadata)) {
     if (
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
@@ -246,7 +278,8 @@ export function langfuseSpans(
     ...callEvidence(
       item.statusCode ?? undefined,
       observationAttributes(item, masked),
-      masked
+      masked,
+      { start: ns, end: item.endTime }
     ),
     durationMs:
       latencyMs(item.latency) ??

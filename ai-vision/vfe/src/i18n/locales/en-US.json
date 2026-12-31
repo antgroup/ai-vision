@@ -5081,6 +5081,14 @@
       "subtotal": "Reported tokens {{value}} ({{n}}/{{total}})",
       "overlap": "Overlapping token counts excluded",
       "repeated": "· {{n}}/{{total}} calls failed",
+      "runs": {
+        "title": "Consecutive tool failures",
+        "range": "Tool calls {{first}}–{{last}} failed",
+        "next": "The next call ({{position}}) succeeded",
+        "source": "Span [{{ref}}]",
+        "limit": "One successful tool call does not confirm that the whole task recovered.",
+        "none": "No consecutive failures could be confirmed for the same tool, service and parent."
+      },
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}} missing · {{n}}/{{total}}",
       "reads": "· Seen in {{n}} calls",

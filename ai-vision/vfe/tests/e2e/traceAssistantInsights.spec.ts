@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { OTelSpan } from "../../src/components/traces-otel/types"
-import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
+import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
   const name = ref % 2 ? "github.search" : "cache.lookup"
@@ -18,8 +18,12 @@ function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
   }
 }
 
-async function openAssistant(page: Page, tools: OTelSpan[]) {
-  await prepare(page)
+async function openAssistant(
+  page: Page,
+  tools: OTelSpan[],
+  language = "en-US"
+) {
+  await prepare(page, language)
   const fixture = await mcpPage(page, {
     traceDetail: true,
     navigate: false,
@@ -54,6 +58,151 @@ async function openAssistant(page: Page, tools: OTelSpan[]) {
   const requests = () =>
     fixture.writes.filter(({ path }) => path.includes("/trace-assistant/"))
   return { detail, panel, requests, fixture }
+}
+
+function repoCall(position: number, code = "ERROR", name = "repo.search") {
+  const call = tool(position, 40, code)
+  return {
+    ...call,
+    name,
+    resource: { "service.name": "repo-service" },
+    attributes: { ...call.attributes, "gen_ai.tool.name": name },
+  }
+}
+
+test("consecutive tool failures link each original call and the next success separately", async ({
+  page,
+}, info) => {
+  const { detail, panel, requests, fixture } = await openAssistant(page, [
+    repoCall(1),
+    repoCall(2),
+    repoCall(3, "OK"),
+    repoCall(4, "ERROR", "cache.lookup"),
+    repoCall(5),
+  ])
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  const search = panel.getByTestId("assistant-group-row").filter({
+    hasText: "repo.search",
+  })
+  await expect(search).toContainText("3/4")
+  const run = panel.getByTestId("tool-failure-run")
+  await expect(run).toHaveCount(1)
+  await expect(run).toContainText("repo-service")
+  await expect(run).toContainText("Tool calls 1–2 failed")
+  await expect(run).toContainText("The next call (3) succeeded")
+  await expect(run).toContainText(
+    "does not confirm that the whole task recovered"
+  )
+  // The root owns [1]. The two failures and the next success keep their
+  // original span references even though all three have the same name.
+  const links = run.getByRole("button")
+  await expect(links).toHaveText(["Span [2]", "Span [3]", "Span [4]"])
+  await expect(panel.getByTestId("assistant-view-trace")).toBeVisible()
+  await expect(
+    panel.getByTestId("ava-plot-column").locator("canvas")
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("tool-failure-runs.png"),
+    animations: "disabled",
+  })
+  const original = detail.getByTestId("native-span-detail")
+  for (const position of [1, 2, 3]) {
+    const link = links.nth(position - 1)
+    if (position === 2) await link.press("Enter")
+    else await link.click()
+    await expect(original).toHaveAttribute("data-span-id", "tool-" + position)
+    if (position < 3) await detail.getByTestId("trace-assistant-open").click()
+  }
+  const infoSection = original.getByTestId("trace-detail-section").filter({
+    hasText: uiText("en-US", "traceLabels.callInfo"),
+  })
+  await infoSection
+    .getByRole("button", { name: uiText("en-US", "traceLabels.expandContent") })
+    .click()
+  await expect(infoSection).toContainText("tool-3")
+  await page.screenshot({
+    path: info.outputPath("tool-next-success.png"),
+    animations: "disabled",
+  })
+  expect(requests().map(({ path }) => path)).toEqual([
+    "/api/v1/spaces/space-a/trace-assistant/project/traces",
+  ])
+  expect(requests()[0].body).toMatchObject({ mode: "local", sample_rows: null })
+  expect(JSON.stringify(requests()[0].body)).not.toMatch(
+    /repo-service|repo\.search|tool-1/
+  )
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("the same failure totals with an intervening tool do not imply a run", async ({
+  page,
+}, info) => {
+  const { panel, requests } = await openAssistant(page, [
+    repoCall(1),
+    repoCall(2, "ERROR", "cache.lookup"),
+    repoCall(3),
+    repoCall(4, "OK"),
+    repoCall(5),
+  ])
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  await expect(panel.getByTestId("assistant-groups")).toContainText(
+    "Failed 3/4"
+  )
+  await expect(panel.getByTestId("tool-failure-run")).toHaveCount(0)
+  await expect(panel).toContainText(
+    "No consecutive failures could be confirmed"
+  )
+  await expect(panel.getByTestId("assistant-view-trace")).toBeVisible()
+  await expect(
+    panel.getByTestId("ava-plot-column").locator("canvas")
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("tool-interrupted.png"),
+    animations: "disabled",
+  })
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+})
+
+for (const language of ["zh-CN", "ja-JP"]) {
+  test(`a long run opens a late original span on a narrow screen (${language})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(() => localStorage.setItem("theme", "dark"))
+    const calls = Array.from({ length: 6 }, (_, i) => repoCall(i + 1))
+    const { detail, panel, requests } = await openAssistant(
+      page,
+      calls,
+      language
+    )
+    const input = panel.locator("textarea")
+    await input.fill(uiText(language, "traceAssistant.insights.runs.title"))
+    await input.press("Enter")
+    const run = panel.getByTestId("tool-failure-run")
+    await expect(run).toContainText(
+      language === "zh-CN" ? "第 1–6 次" : "1～6回目"
+    )
+    await expect(run).not.toContainText("[7]")
+    await run
+      .getByRole("button", { name: uiText(language, "traceRecords.all") })
+      .click()
+    const last = run.getByRole("button", { name: /\[7\]/ })
+    await run.evaluate((el) => el.scrollIntoView({ block: "center" }))
+    await expect(last).toBeInViewport({ ratio: 1 })
+    expect(await run.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    )
+    await page.screenshot({
+      path: info.outputPath("tool-long-run-" + language + ".png"),
+      animations: "disabled",
+    })
+    await last.click()
+    await expect(detail.getByTestId("native-span-detail")).toHaveAttribute(
+      "data-span-id",
+      "tool-6"
+    )
+    expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+  })
 }
 
 test("the suggested failure comparison groups all tool calls and opens a late original span", async ({

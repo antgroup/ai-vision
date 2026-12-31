@@ -21,6 +21,7 @@ export type Answer = {
   // Local view only. History and model requests retain bounded citations.
   selection?: { filters: CallFilters; total: number }
   breakdown?: Breakdown
+  toolFailureRuns?: Analysis["toolFailureRuns"]
   coverage?: { duration: number; status: number; tokens: number }
   receipt?: TraceReceipt
   attached?: number

@@ -30,6 +30,8 @@ const groupRequest =
   /\b(?:by|each|per)\s+(?:tool|model|llm|mcp|skill|media)|\b(?:grouped|breakdown|break down|repeatedly|keep failing|repeated failures)\b|按\s*(工具|模型|技能|媒体|附件|MCP|Skill)|分组|分别|各个?|重复|反复|別|ごと|グループ|繰り返/i
 const errorRate =
   /\b(?:failure|error|exception)[\s-]+rates?\b|(?:失败|错误|报错|出错|异常|失敗|エラー|例外)\s*率/i
+const consecutive =
+  /\b(?:consecutive(?:ly)?|in a row|back[- ]to[- ]back)\b|连续|接连|連続/i
 
 // Explicit record references, filters and ordinary top-call rankings retain
 // their existing semantics. Only grouped requests aggregate across labels.
@@ -42,7 +44,14 @@ export function insightFor(question: string): Insight | undefined {
   )
     return "coverage"
   const rate = errorRate.test(question)
-  if (!rate && (!groupRequest.test(question) || asksForComparison(question)))
+  const runs =
+    consecutive.test(question) &&
+    errorTerms.test(question) &&
+    byKind.tool.test(question)
+  if (
+    !rate &&
+    ((!groupRequest.test(question) && !runs) || asksForComparison(question))
+  )
     return
   const matches = kinds.filter((kind) => byKind[kind].test(question))
   if (matches.length !== 1) return
@@ -140,6 +149,10 @@ export function insightAnswer(
   )
   const measured = groupScore(groups[0], sort) >= 0
   const cause = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
+  const runs =
+    id === "tool-errors" || id === "tool-rate"
+      ? stats.toolFailureRuns
+      : undefined
   const text = [
     t(key + "breakdown", {
       dimension,
@@ -147,6 +160,10 @@ export function insightAnswer(
       total: groups.length,
     }),
     measured ? t(key + "order." + sort) : t(key + "unavailable"),
+    runs?.length === 0 &&
+    (consecutive.test(question) || groups.some((g) => g.errors >= 2))
+      ? t(key + "runs.none")
+      : "",
     kind === "skill" || kind === "media" ? t(key + kind) : "",
     (kind === "tool" || kind === "model") && stats.unknownCallTypes
       ? t("traceAssistant.unknownCallTypes", {
@@ -163,6 +180,7 @@ export function insightAnswer(
     refs,
     supported: measured && !cause,
     breakdown: { kind, sort, groups: selected },
+    toolFailureRuns: runs,
   }
 }
 

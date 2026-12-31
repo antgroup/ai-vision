@@ -117,6 +117,104 @@ test("native calls sort by time, retain source identities and exclude raw payloa
   assert.equal(missing.tokens, null)
 })
 
+test("native runs use precise tool intervals, resolved outcomes and unmasked service identity", async () => {
+  const root = {
+    trace_id: "trace",
+    span_id: "root",
+    name: "wrapper",
+    attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": "wrapper" },
+    start_time_unix_nano: "1792161372021374000",
+    duration_nano: 1000,
+  }
+  const call = (n: number) => ({
+    ...root,
+    span_id: "tool-" + n,
+    parent_span_id: "root",
+    start_time_unix_nano: String(1792161372021374000n + BigInt(n)),
+    duration_nano: 1,
+    resource: { "service.name": "lookup", private: "private" },
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "search",
+      "code.tool.exit_code": n === 3 ? 0 : 1,
+      "service.name": "fallback",
+    },
+    status_code: 1,
+  })
+  const spans = [call(3), call(2), root, call(1)]
+  const rows = signals.nativeSpans(spans)
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["root", "tool-1", "tool-2", "tool-3"]
+  )
+  assert.equal(rows[1].startMs, rows[2].startMs)
+  assert.equal(rows[1].service, "lookup")
+  assert.doesNotMatch(JSON.stringify(rows), /private/)
+  const runs = async (items: typeof rows) =>
+    (await analyze(items, new AbortController().signal)).toolFailureRuns
+  // The enclosing tool has its own interval and does not shift the child positions.
+  assert.deepEqual(await runs(rows), [
+    { first: 1, refs: [2, 3], successRef: 4 },
+  ])
+  const overlapping = nativeSpans([
+    root,
+    { ...call(1), duration_nano: 2 },
+    call(2),
+  ])
+  assert.deepEqual(await runs(overlapping), [])
+  const fallback = nativeSpans([root, { ...call(1), resource: {} }, call(2)])
+  assert.equal(fallback[1].service, "fallback")
+  assert.deepEqual(await runs(fallback), [])
+  const masked = signals.nativeSpans(spans, true)
+  assert.doesNotMatch(JSON.stringify(masked), /lookup|fallback|search/)
+  assert.deepEqual(await runs(masked), [])
+})
+
+test("Langfuse tool runs respect resource attributes, unresolved parents and masking", async () => {
+  const observation = (n: number): LangfuseObservation => ({
+    id: n ? "tool-" + n : "root",
+    name: "search",
+    type: n ? "TOOL" : "SPAN",
+    parentObservationId: n ? "root" : null,
+    startTime: "2026-01-01T00:00:0" + n + "Z",
+    endTime: null,
+    latency: 0.5,
+    level: n && n < 3 ? "ERROR" : "DEFAULT",
+    statusCode: n === 3 ? "OK" : null,
+    metadata: { resourceAttributes: { "service.name": "catalog" } },
+    input: null,
+    output: null,
+    usage: null,
+    totalCost: null,
+    model: null,
+  })
+  const calls = [observation(0), observation(1), observation(2), observation(3)]
+  const runs = async (items: LangfuseObservation[], masked = false) =>
+    (
+      await analyze(
+        signals.langfuseSpans(items, masked),
+        new AbortController().signal
+      )
+    ).toolFailureRuns
+  assert.deepEqual(await runs(calls), [
+    { first: 1, refs: [2, 3], successRef: 4 },
+  ])
+  assert.deepEqual(await runs(calls, true), [])
+  assert.equal(langfuseSpans(calls, true)[1].service, undefined)
+  // The reported latency rounds to zero even though the end crosses call 2.
+  const overlap = {
+    ...calls[1],
+    latency: 0,
+    endTime: "2026-01-01T00:00:02.000000001Z",
+  }
+  assert.deepEqual(await runs([calls[0], overlap, calls[2]]), [])
+  calls[2].parentMissing = true
+  assert.deepEqual(await runs(calls), [])
+  calls[2].parentMissing = false
+  calls[2].metadata = { attributes: { "service.name": "other" } }
+  assert.deepEqual(await runs(calls), [])
+})
+
 test("native model groups retain the same calls, tokens and errors as the ranking across SDKs", async () => {
   const items = [
     {

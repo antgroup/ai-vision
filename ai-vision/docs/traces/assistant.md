@@ -127,6 +127,31 @@ root cause. A local preview never calls a model or creates an assistant turn.
 Submitting a question runs a separately timed analysis. The existing model
 request schema and telemetry payload stay unchanged.
 
+### Consecutive tool failures
+
+In trace detail, choose **Compare failures by tool** or ask “Which tools failed
+consecutively?” in local mode. For example, if the first two calls to A fail,
+the third succeeds, B fails and A fails again, A has three failures in four
+calls. Only tool calls 1–2 form a run. The assistant links the immediate
+success at call 3 separately. That result alone cannot establish task recovery.
+
+The [detector](../../vfe/src/components/traces/assistant/grouping.ts) scans the
+loaded calls in start order before applying display limits. A run needs at
+least two adjacent explicit failures with the same reported service name,
+tool identity and uniquely resolved parent. An intervening call, unknown
+outcome, missing identity or ambiguous timing breaks the run. Tied starts
+and overlapping sibling tool intervals exclude every participating call.
+An unknown tool start could interrupt any pair under its parent, so the
+assistant withholds runs for that parent. Counts still include isolated
+failures and calls with incomplete timing.
+
+Tool positions count tool calls under the same parent. The
+[source buttons](../../vfe/src/components/traces/assistant/ToolFailureRuns.tsx)
+use the original trace references, so with a root at [1], tool call 1 can
+open span [2]. Expand longer runs to inspect every call. The browser keeps
+service names and precise ordering fields local. Analysis uses the loaded
+snapshot and makes no model request.
+
 ### Local questions
 
 Local analysis is the default. Suggestions and keyword matches select a single
@@ -620,7 +645,7 @@ follow-up questions, media citations and execution traces on synthetic data.
 | [Previous period](../../vfe/tests/e2e/traceAssistantPeriod.spec.ts) | Check filter and page fidelity, comparison deltas, lower bounds and explicit retry for both trace sources. |
 | [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, search previously saved answers, keep references inert and remove one answer. |
 | [Focused analysis](../../vfe/tests/traceAssistantAnalysis.test.ts) | Check measured denominators, sparse 500-call samples, ambiguous follow-ups, type-specific media and refusal to infer cause. |
-| [Local insights](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Compare 40 tool calls, open the fourth failure at its original position and check missing fields on a narrow display. |
+| [Local insights](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Compare equal failure totals with different call orders, open each consecutive failure and the next success, expand a long run on a narrow display, and check missing fields and late references. |
 | [Grouping](../../vfe/tests/traceAssistantGroups.test.ts) and [recommendations](../../vfe/tests/traceAssistantInsights.test.ts) | Verify the AVA query, safe labels, nulls, overlapping usage, ranking, localized questions and original references. |
 
 From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`
