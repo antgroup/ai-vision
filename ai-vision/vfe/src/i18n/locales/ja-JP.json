@@ -7904,8 +7904,14 @@
     "saveChoiceError": "ガイドの設定を保存できませんでした。もう一度お試しください。",
     "pause": "ガイドを一時停止",
     "restart": "最初から",
+    "investigationQuestion": "どのツールが失敗しましたか？",
     "steps": {
       "demoOtherTrace": "このトレースを閉じて、サンプルトレースを開きます。",
+      "investigateOpen": "これはトレース {{trace}} です。「{{assistantAction}}」を開き、まず自分で調べてみましょう。ローカル分析にモデル接続は不要です。",
+      "investigateAsk": "「{{localAction}}」モードで「{{question}}」と質問します。",
+      "investigateCitation": "回答には根拠となる呼び出しが引用されます。引用された呼び出しを開き、記録された状態と結果を確認します。",
+      "investigateNext": "記録された呼び出しで回答を確かめたら、トレース A について同じ質問をします。",
+      "investigateDone": "この回答はトレース A の呼び出しだけに基づいています。自分のプロジェクトのトレースでも同じ確認ができます。",
       "enhancedMode": "「{{enhancedAction}}」に切り替えて、MCP サーバーと呼び出しを確認します。",
       "demoWaitingForDashboard": "サンプルトレースを読み取れました。ダッシュボードを更新して指標を読み込んでください。",
       "demoWaitingForTrace": "この期間にサンプルトレースが表示されていません。期間を確認し、トレース一覧を更新してください。",
@@ -7982,6 +7988,10 @@
       "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。"
     },
     "actions": {
+      "switchTrace": "トレース A に切り替える",
+      "openProject": "自分のプロジェクトで試す",
+      "connectProject": "自分のプロジェクトを接続",
+      "skipInvestigation": "練習をスキップ",
       "retryDashboard": "ダッシュボードを更新",
       "next": "続ける",
       "viewTraces": "トレースを見る",
@@ -8009,6 +8019,7 @@
     "browse": "既存データを見る",
     "phases": {
       "dashboard": "ダッシュボードを見る",
+      "investigation": "AVA で調査",
       "mcp": "MCP 呼び出しを理解",
       "diagnosis": "ルール診断",
       "compare": "トレース比較",

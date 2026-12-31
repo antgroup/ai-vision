@@ -23,6 +23,7 @@ export const guideStart =
   "/dashboard?spaceId=space-a&agent=langfuse&agent_uuid=" +
   guideAgent +
   "&range=7d"
+export type DemoCall = { spanId: string; tool: string; error?: string }
 export type FixtureState = {
   guidePending?: boolean
   guideUpdates?: unknown[]
@@ -34,6 +35,8 @@ export type FixtureState = {
   demoTraceReads?: number
   demoReadThrottled?: boolean
   metricsQueries?: Record<string, string>[]
+  /** Replace the tool calls of a demo Trace, in call order. */
+  demoCalls?: Record<string, DemoCall[]>
   comparisonTraceReads?: number
   comparisonDetailError?: boolean
   comparisonPartial?: boolean
@@ -192,6 +195,60 @@ const guideComparisonTrace = {
     rootObservationId: "4444444444444444",
     output: "Policy found",
   },
+}
+/** The guided demo pair: B retries a timed-out lookup, A succeeds at once. */
+export const guideTimeoutCalls: Record<string, DemoCall[]> = {
+  [guideTraceId]: [
+    {
+      spanId: "3333333333333333",
+      tool: "retrieve_policy",
+      error:
+        "504 Gateway Timeout: the Orion policy index exceeded its 250 ms retrieval deadline.",
+    },
+    { spanId: "3434343434343434", tool: "retrieve_policy" },
+    { spanId: "3535353535353535", tool: "calculate_storage" },
+  ],
+  [guideComparisonTraceId]: [
+    { spanId: "6666666666666666", tool: "retrieve_policy" },
+    { spanId: "6767676767676767", tool: "calculate_storage" },
+  ],
+}
+function withDemoCalls(trace: typeof guideDemoTrace, state: FixtureState) {
+  const calls = state.demoCalls?.[trace.traceId]
+  if (!calls) return trace
+  const [root, model] = trace.spans
+  const spans = [
+    root,
+    model,
+    ...calls.map(({ spanId, tool, error }, index) => ({
+      ...span(
+        spanId,
+        root.span_id,
+        tool,
+        1300 + index * 900,
+        800,
+        {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": `mcp__storage_policy__${tool}`,
+          "gen_ai.tool.call.arguments": '{"tenant":"orion"}',
+          "gen_ai.tool.call.result": JSON.stringify(
+            error ? { error } : { result: "Policy found" }
+          ),
+        },
+        !!error
+      ),
+      trace_id: trace.traceId,
+      status: {
+        code: error ? "STATUS_CODE_ERROR" : "STATUS_CODE_OK",
+        message: error ?? "",
+      },
+    })),
+  ]
+  return {
+    ...trace,
+    spans,
+    meta: { complete: true, expectedSpanCount: spans.length },
+  }
 }
 const guideThirdTrace = {
   ...guideDemoTrace,
@@ -878,11 +935,12 @@ export function guideFixture(
       agent_uuid: guideAgent,
       agent_product: "langfuse",
       trace_id: guideTraceId,
-      span_count: 3,
+      span_count: withDemoCalls(guideDemoTrace, state).spans.length,
       comparison_trace_id: state.invalidComparisonReceipt
         ? guideTraceId
         : guideComparisonTraceId,
-      comparison_span_count: 3,
+      comparison_span_count: withDemoCalls(guideComparisonTrace, state).spans
+        .length,
       diagnoser_uuid: "rule-a",
       scenarios: {
         session: {
@@ -1515,7 +1573,9 @@ export function guideFixture(
         status: 503,
         body: { code: 503, message: "Fixture detail unavailable" },
       }
-    const detail = state.demoWrites?.length ? guideDemoTrace : guideTrace
+    const detail = state.demoWrites?.length
+      ? withDemoCalls(guideDemoTrace, state)
+      : guideTrace
     return ok(
       state.partialTrace
         ? { ...detail, meta: { complete: false, expectedSpanCount: 4 } }
@@ -1535,7 +1595,7 @@ export function guideFixture(
             ...guideComparisonTrace,
             meta: { complete: false, expectedSpanCount: 3 },
           }
-        : guideComparisonTrace
+        : withDemoCalls(guideComparisonTrace, state)
     )
   }
   if (path.endsWith(`/trace/${guideThirdTraceId}/detail`))

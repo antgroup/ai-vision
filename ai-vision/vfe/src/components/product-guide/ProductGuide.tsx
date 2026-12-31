@@ -31,6 +31,7 @@ import {
   dismissActiveGuideProgress,
   guideRoute,
   guideStorageKey,
+  investigationSteps,
   readGuideProgress,
   saveGuideProgress,
   subagentSteps,
@@ -338,6 +339,30 @@ function GuideSession({
     update({ step: "unknownUsage", status: "active", demo: demoState })
     navigate(`/trace?${params}`)
   }
+  // A new demo scene remounts the Trace page, so answers, citations and the
+  // question history of one Trace never carry over to the other.
+  const openDemoTrace = (
+    demoState: NonNullable<GuideProgress["demo"]>,
+    traceId: string,
+    nextStep: GuideStep
+  ) => {
+    const range = "24h"
+    const { from, to } = getPresetTimeWindow(range)
+    setTimeRange(range)
+    const params = new URLSearchParams(
+      guideRoute("/trace", location.search).split("?")[1]
+    )
+    params.set("range", range)
+    params.delete("from")
+    params.delete("to")
+    params.set("source_system", "signoz")
+    params.set("demo_scene", nextDemoScene("investigation"))
+    params.set("traceId", traceId)
+    params.set("trace_from", from)
+    params.set("trace_to", to)
+    update({ step: nextStep, status: "active", demo: demoState })
+    navigate(`/trace?${params}`)
+  }
   const restoreFocus = () => {
     requestAnimationFrame(
       () => previousFocus.current?.isConnected && previousFocus.current.focus()
@@ -393,6 +418,14 @@ function GuideSession({
     if (resume && demo?.qualityUrl && next === "qualityBoard") {
       move("qualityBoard")
       navigate(demo.qualityUrl)
+      return
+    }
+    if (resume && demo?.comparisonTraceId && next.startsWith("investigate")) {
+      openDemoTrace(
+        demo,
+        next === "investigateA" ? demo.comparisonTraceId : demo.traceId,
+        next
+      )
       return
     }
     if (
@@ -695,6 +728,27 @@ function GuideSession({
   const ruleSucceeded =
     ruleSelected && diagnosis?.dataset.guideState === "succeeded"
   const targetDetail = !demo || detail?.dataset.guideTrace === demo.traceId
+  // Every investigation hint follows the answer AVA rendered for the open Trace
+  // and its citations. The guide itself never states what failed.
+  const investigating = investigationSteps.includes(
+    step as (typeof investigationSteps)[number]
+  )
+  const investigatedTrace =
+    step === "investigateA" ? demo?.comparisonTraceId : demo?.traceId
+  const failureAnswer = investigating
+    ? (Array.from(
+        detail?.querySelectorAll<HTMLElement>(
+          '[data-product-guide="tool-failures"]'
+        ) ?? []
+      ).at(-1) ?? null)
+    : null
+  const citations = Array.from(
+    failureAnswer?.querySelectorAll<HTMLElement>("[data-guide-span]") ?? []
+  )
+  const citationOpened = citations.some(
+    (citation) => citation.dataset.guideSpan === detail?.dataset.guideSelected
+  )
+  const ownAgent = agents.find((agent) => !isOnboardingDemoAgent(agent))
   const demoInRawMode = !!demo && detail?.dataset.guideContentMode === "raw"
   const demoEvidence =
     demo?.evidenceSpanId &&
@@ -736,7 +790,11 @@ function GuideSession({
     ) {
       // The demo Trace always has MCP evidence. The drawer can report ready
       // before the enhanced summary is measurable, especially on replay.
-      next = demo ? "enhanced" : "check"
+      next = !demo
+        ? "check"
+        : demo.comparisonTraceId && !demo.investigationSeen
+          ? "investigateB"
+          : "enhanced"
     }
     if (step === "enhanced" && targetDetail && mcpSpan) next = "enhancedCall"
     if (step === "enhancedCall" && targetDetail && mcpSummary) next = "enhanced"
@@ -812,7 +870,8 @@ function GuideSession({
       next = "call"
     if (step === "call" && detail?.dataset.guideSelected) next = "inspect"
     if (
-      ["check", "inspect", "enhanced", "enhancedCall"].includes(step) &&
+      (["check", "inspect", "enhanced", "enhancedCall"].includes(step) ||
+        (investigating && targetDetail)) &&
       diagnosis
     )
       next = "chooseDiagnoser"
@@ -868,6 +927,7 @@ function GuideSession({
     ruleSelected,
     ruleSucceeded,
     targetDetail,
+    investigating,
     demoInRawMode,
     demoEvidence,
     demo,
@@ -887,6 +947,8 @@ function GuideSession({
     traces: demo
       ? `[data-product-guide="trace-row"][data-guide-trace="${demo.traceId}"]`
       : '[data-product-guide="trace-row"]',
+    investigateB: '[data-product-guide="trace-question"]',
+    investigateA: '[data-product-guide="trace-question"]',
     enhanced: '[data-product-guide="mcp-summary"]',
     enhancedCall: '[data-product-guide="mcp-span"]',
     mcpConfig: '[data-product-guide="mcp-config-open"]',
@@ -1003,6 +1065,52 @@ function GuideSession({
   if (step === "traces" && detail && !targetDetail) {
     message = "demoOtherTrace"
     target = detail
+  }
+  if (investigating && !detail) {
+    message = "returnToFlow"
+    action = "return"
+  } else if (investigating && detail) {
+    // The Trace list behind the drawer has its own assistant.
+    const inDetail = (selector: string) =>
+      Array.from(detail.querySelectorAll<HTMLElement>(selector)).find(
+        (element) => element.getClientRects().length > 0
+      )
+    const question = inDetail(selectors[step])
+    const answerShown = !!failureAnswer?.getClientRects().length
+    if (detail.dataset.guideState !== "ready") {
+      message =
+        detail.dataset.guideState === "error" ? "detailError" : "loading"
+      target = detail
+    } else if (detail.dataset.guideTrace !== investigatedTrace) {
+      message = "demoOtherTrace"
+      target = detail
+      action = "return"
+    } else if (
+      failureAnswer &&
+      (step === "investigateA" || !citations.length || citationOpened)
+    ) {
+      target = answerShown
+        ? failureAnswer
+        : (inDetail('[data-product-guide="mcp-span"]') ??
+          inDetail('[data-product-guide="span-details"]') ??
+          detail)
+      message = step === "investigateA" ? "investigateDone" : "investigateNext"
+      action =
+        step === "investigateB"
+          ? "switchTrace"
+          : ownAgent
+            ? "openProject"
+            : "connectProject"
+    } else if (answerShown) {
+      message = "investigateCitation"
+      target = citations[0]
+    } else if (question) {
+      message = "investigateAsk"
+      target = question
+    } else {
+      message = "investigateOpen"
+      target = inDetail('[data-testid="trace-assistant-open"]') ?? detail
+    }
   }
   if ((step === "enhanced" || step === "enhancedCall") && demoInRawMode) {
     message = "enhancedMode"
@@ -1448,6 +1556,26 @@ function GuideSession({
     if (action === "openReleaseReview" && demo) openDemoSubagent(demo)
     if (action === "openTraceAssistant" && demo) openDemoAssistant(demo)
     if (action === "openUnknownUsage" && demo) openDemoUnknownUsage(demo)
+    if (action === "switchTrace" && demo?.comparisonTraceId)
+      openDemoTrace(demo, demo.comparisonTraceId, "investigateA")
+    if (
+      (action === "openProject" || action === "connectProject") &&
+      demo &&
+      currentSpace
+    ) {
+      // Help can still continue the demo after the user tries their own project.
+      update({
+        step: "enhanced",
+        status: "paused",
+        demo: { ...demo, investigationSeen: true },
+      })
+      const params = new URLSearchParams({ spaceId: currentSpace.id })
+      if (ownAgent) {
+        params.set("agent", ownAgent.agent_product)
+        if (ownAgent.uuid) params.set("agent_uuid", ownAgent.uuid)
+      }
+      navigate(`${ownAgent ? "/trace" : "/access"}?${params}`)
+    }
     if (action === "viewTraces") {
       move("traces")
       navigate(guideRoute("/trace", location.search))
@@ -1607,6 +1735,10 @@ function GuideSession({
             growthAction: t("traceAssistant.costQA.askByGrowth"),
             savingsAction: t("traceAssistant.costQA.askSavings"),
             currentAction: t("traceAssistant.costQA.askTotal"),
+            trace: step === "investigateA" ? "A" : "B",
+            assistantAction: t("traceAssistant.title"),
+            localAction: t("traceAssistant.local"),
+            question: t("productGuide.investigationQuestion"),
           })}
           title={t("productGuide.title")}
           phase={
@@ -1645,7 +1777,9 @@ function GuideSession({
                                         "evidence",
                                       ].includes(step)
                                     ? "diagnosis"
-                                    : "dashboard"
+                                    : investigating
+                                      ? "investigation"
+                                      : "dashboard"
                   }`
                 )
               : undefined
@@ -1684,7 +1818,13 @@ function GuideSession({
                       message === "unknownUsage" &&
                       demo?.costScene
                     ? t("productGuide.actions.openTraceAssistant")
-                    : undefined
+                    : investigating
+                      ? t(
+                          message === "investigateDone"
+                            ? "productGuide.actions.return"
+                            : "productGuide.actions.skipInvestigation"
+                        )
+                      : undefined
           }
           onSecondaryAction={() => {
             if (
@@ -1694,6 +1834,14 @@ function GuideSession({
             ) {
               visible('[data-product-guide="mcp-config-close"]')?.click()
               move("check")
+              return
+            }
+            if (investigating && demo) {
+              openDemoTrace(
+                { ...demo, investigationSeen: true },
+                demo.traceId,
+                "enhanced"
+              )
               return
             }
             if (step === "skillShortfall" && demo?.subagentTraceId) {

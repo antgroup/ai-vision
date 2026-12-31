@@ -150,7 +150,16 @@ export function TraceAnswer({
       : []
   const showChart = points.length > 1 && points.some((p) => p.value > 0)
   return (
-    <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
+    <div
+      className="space-y-3 text-sm [overflow-wrap:anywhere]"
+      data-product-guide={
+        !answer.model &&
+        selection?.filters.type === "tool" &&
+        selection.filters.outcome === "error"
+          ? "tool-failures"
+          : undefined
+      }
+    >
       <p className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-muted px-3.5 py-2 whitespace-pre-wrap">
         {answer.question}
       </p>
@@ -265,6 +274,7 @@ export function TraceAnswer({
               <button
                 type="button"
                 data-testid="trace-evidence"
+                data-guide-span={row.id}
                 key={ref}
                 onClick={() => onInspect(row.id)}
                 title={label + " · " + row.id}
