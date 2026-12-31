@@ -47,3 +47,14 @@ func TestNativeDistributionRejectsStandaloneComposeBeforeDocker(t *testing.T) {
 		t.Fatal("native rejection invoked Docker")
 	}
 }
+
+func TestNativeDistributionUpgradeRequiresLocalKit(t *testing.T) {
+	if !supportedUpgrade.Native {
+		t.Fatal("native CLI must require a native handoff")
+	}
+	for _, args := range [][]string{nil, {"v0.9.0"}} {
+		if err := cmdUpgrade(args); err == nil || !strings.Contains(err.Error(), "--from-dir") {
+			t.Fatalf("expected a local kit requirement, got %v", err)
+		}
+	}
+}

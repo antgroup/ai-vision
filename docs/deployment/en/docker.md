@@ -14,6 +14,17 @@ For downloads, verification and PATH configuration, see [Install the aiv CLI](ht
 
 For existing OceanBase or seekdb account, permission and connection requirements, see the [CLI datastore reference](../../../aivision-cli/README.md#existing-oceanbase). The authoritative [vars-file example](../../../deploy/config/aivision.vars.example.yaml) lives in `deploy/config/`. Keep actual configuration containing credentials outside version control.
 
+## Upgrading managed Docker OceanBase CE
+
+For the built-in Docker deployment starting at `v0.7.1`, use an upgrade-capable
+target CLI and complete kit from one release-images build. Follow the
+[bootstrap and recovery steps](../../../aivision-cli/README.md#upgrade-managed-docker-from-a-local-kit).
+Run `./aiv upgrade --from-dir DIR --dry-run` with the original `--workdir`
+and `--namespace`. Verify backups, exclusive access and cached images before
+apply. If only CLI replacement failed, repeat the dry run and retry the same
+target after repairing PATH. The retry rechecks serving and persisted identity
+before installing the CLI without a second shutdown.
+
 ## Product assets and optional Compose
 
 Default Docker remains the supported Go CLI runtime. Optional Compose uses the

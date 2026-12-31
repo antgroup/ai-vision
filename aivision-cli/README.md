@@ -809,6 +809,7 @@ aiv query trace list --help  # Flags for a specific operation
 | `forge` | Clone/update each repo at its declared branch and build artifacts (source blueprint only; a no-op for the image blueprint). |
 | `generate` | Export private product Compose (`--target compose`) and bootstrap material, without a host controller script, or generic materials; `--target kubernetes` is deprecated as a product installation. |
 | `cast` | Full pipeline: `gauge` + `forge` + deploy (pull images, start the whole stack). |
+| `upgrade --from-dir DIR` | [Inspect or upgrade a managed Docker OceanBase CE deployment](#upgrade-managed-docker-from-a-local-kit). |
 | `status` | Per-component state + health table, with endpoints. |
 | `logs <component>` | Tail a component's logs (`-n LINES`, `-f`, `-F` or `--follow` to follow); flags can go before or after the component. |
 | `redeploy` | `destroy` (keep data) then `cast` — rebuild a running stack. |
@@ -937,6 +938,100 @@ Query commands also accept `--format json|table` (default `table`), `-o FILE`,
 The old `blueprints/` files are generated copies, retained for existing commands
 and explicit `--file` paths. See the [component mapping](../deploy/components.json)
 for the CLI role, legacy configuration keys and physical resource names.
+
+### Upgrade managed Docker from a local kit
+
+This entry point covers one built-in `aiv cast` Docker installation with
+managed OceanBase CE, starting at published `v0.7.1`. Qualification targets
+Linux amd64. For other drivers, databases, source builds, custom blueprints
+and older deployments use the [existing maintenance procedure](../docs/version-info.md#upgrade-an-existing-installation).
+
+Use the complete kit from **one trusted release-images run and attempt**.
+The target must be a pinned Daily, RC or Stable in the 0.9 cycle or later
+with a compatible `upgrade --apply` protocol. The CLI in `v0.7.1` through
+`v0.8.1` needs a bootstrap. Keep the host CLI on PATH and run the extracted
+target CLI from a separate directory. A local kit needs `SHA256SUMS`,
+`release-manifest.json`, `release-images.vars.yaml` and the CLI archive
+matching the host. `aiv release prepare` strips the archive and checksums.
+Use the [full candidate download](../docs/deployment/en/dev-image-release.md#download-and-deploy-the-tested-combination)
+and verify its contents before executing the extracted binary.
+
+For example, from the full release assets directory on Linux amd64, with
+`AIV_WORKDIR` and `AIV_NAMESPACE` set to the original selectors:
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf aiv-linux-x64.tar.gz aiv
+command -v aiv
+./aiv upgrade --capabilities
+./aiv upgrade --from-dir "$PWD" --workdir "$AIV_WORKDIR" --namespace "$AIV_NAMESPACE" --dry-run
+./aiv upgrade --from-dir "$PWD" --workdir "$AIV_WORKDIR" --namespace "$AIV_NAMESPACE"
+```
+
+- Check that the probe returns `"upgrade_apply":true` and `"protocol":1`.
+  When the installed CLI supports `upgrade`, `aiv upgrade --from-dir DIR`
+  verifies the kit and hands off to its verified binary as needed.
+- Omit the selectors only for one unambiguous deployment in
+  `~/.aivision/forge`. `--base-url https://vision.example.com` selects
+  the origin for `/api/v1/version`. The default uses the local frontend.
+- `--dry-run` checks the instance, versions, state, private connections,
+  mounts, ports, readiness and local image cache. Cache missing digests
+  before repeating it. Apply can pull missing service digests **before**
+  shutdown. Keep the running database image locally available. Apply uses
+  local images during the maintenance window, including when `IMAGE_PULL`
+  is saved as `always`. `AIV_VAR_*` overrides are ignored.
+- Confirm a recoverable backup of OceanBase and the SigNoz metastore and
+  exclusive maintenance access. Stop other automation and older clients
+  during the window. The `v0.7.1` Docker CLI bypasses the newer locks.
+  `--yes` confirms both prerequisites for automation. Schema migrations
+  are forward-only.
+- The upgrade uses the original saved settings plus the five service pins,
+  the release manifest and the existing database digest. It checks image
+  IDs, component builds, service readiness, persisted settings and the
+  responding backend before switching the standalone CLI on PATH.
+  For package-managed installations use `--no-cli-replace` and update
+  through the package manager.
+- After interruption, keep the private `state/upgrade/` directory, including
+  `original-vars.json`, `upgrade-state.json` and its verified kit. Fix the
+  reported failure and retry the same target. A `cli_replace` dry run checks
+  for drift and reports pending replacement. A matching retry updates just
+  the CLI. If a migration cannot be resumed, stop the deployment, restore
+  the pre-upgrade database and metastore backups, recover `state/vars.json`
+  from the original snapshot and use the source pins from the record.
+- In a fresh terminal verify `command -v aiv` and `aiv --version`. Sign in
+  with the original account, read a known Trace and verify new OTLP write
+  and authenticated readback with the existing Agent and SpaceKey.
+
+#### Isolated Linux amd64 drill
+
+On a disposable host with Docker and Python 3.10+, use an empty working
+area. Select the agreed `RUN_ID` and `ATTEMPT` from the maintainer's
+[release workflow](../.github/workflows/release-images.yml). Run from the
+repository root with `KIT_ROOT` pointing to a private directory outside
+the checkout.
+
+```sh
+gh release download v0.7.1 -R antgroup/ai-vision -D "$KIT_ROOT/source" \
+  -p SHA256SUMS -p release-manifest.json -p release-images.vars.yaml -p aiv-linux-x64.tar.gz
+gh run download "$RUN_ID" -R antgroup/ai-vision -n "release-assets-$ATTEMPT" -D "$KIT_ROOT/target"
+gh run download "$RUN_ID" -R antgroup/ai-vision -n "release-acceptance-$ATTEMPT" -D "$KIT_ROOT/receipt"
+python3 deploy/tests/docker_upgrade_drill.py \
+  --baseline-dir "$KIT_ROOT/source" --target-dir "$KIT_ROOT/target" \
+  --build-id "$RUN_ID.$ATTEMPT" --acceptance "$KIT_ROOT/receipt/candidate-acceptance.json" \
+  --out "$KIT_ROOT/evidence"
+```
+
+The [drill](../deploy/tests/docker_upgrade_drill.py) uses a fresh namespace,
+local ports and throwaway credentials. It verifies the selected asset hashes,
+captures service start times and a Trace, then uses a symlink to fail only
+permanent CLI replacement. It verifies the pending dry run, repairs the
+installation path and compares every container ID and start time across the
+retry. It removes its resources and writes `summary.json` and `events.jsonl`
+to a new output directory. If a candidate is staged before the acceptance
+receipt exists, omit `--acceptance` and report that limitation. The test
+`go test -mod=vendor ./internal/deploy/upgrade -run TestUpgradeThroughCLI -v`
+in `aivision-cli/` uses simulated Docker and HTTP endpoints for failure
+coverage. It requires Go and runs independently of candidate qualification.
 
 ### Choosing images and upgrading
 

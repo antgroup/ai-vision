@@ -36,6 +36,7 @@ type App struct {
 	Overrides             map[string]string
 	VarSources            map[string]string
 	Deferred              *state.DeferredDeployment
+	upgrade               *UpgradeHooks
 	deferredBootstrap     bool
 	bootstrapFailureRole  string
 	bootstrapFailureStage string

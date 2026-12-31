@@ -10,7 +10,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"github.com/antgroup/ai-vision/aivision-cli/internal/distribution"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +21,8 @@ import (
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/compose"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/runtime"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/distribution"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/releasekit"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/runner"
 	"gopkg.in/yaml.v3"
 )
@@ -44,6 +45,8 @@ func platformCommand(cmd string, args []string) (bool, error) {
 		err = cmdCast(args)
 	case "release":
 		err = cmdRelease(args)
+	case "upgrade":
+		err = cmdUpgrade(args)
 	case "generate":
 		err = cmdGenerate(args)
 	case "destroy":
@@ -350,24 +353,7 @@ func loadVarsFile(path string) (map[string]string, error) {
 	if err := yaml.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("parse vars file %s: %w", path, err)
 	}
-	return scalarVars(path, m)
-}
-
-func scalarVars(path string, values map[string]any) (map[string]string, error) {
-	out := map[string]string{}
-	for k, v := range values {
-		switch t := v.(type) {
-		case nil:
-			out[k] = ""
-		case string:
-			out[k] = t
-		case bool, int, int64, float64:
-			out[k] = fmt.Sprint(t)
-		default:
-			return nil, fmt.Errorf("vars file %s: %s must be a scalar", path, k)
-		}
-	}
-	return out, nil
+	return releasekit.ScalarVars(path, m)
 }
 
 // resolveBlueprint loads from -f, else a conventional local file, else built-in.
@@ -871,6 +857,7 @@ Native Trace deletion:
 
 Deploy:
   release     Download and verify a versioned release for an upgrade
+  upgrade     Upgrade managed Docker OceanBase CE from a complete local release kit
   plugin      Install/status/logs/remove an optional OpenShell Sandbox plugin
   gauge       Validate the selected target's prerequisites and configuration
   forge       Docker: clone/update repos and build declared source artifacts

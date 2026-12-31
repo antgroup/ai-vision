@@ -50,6 +50,12 @@ release manifest and runtime image inspection cover the other components.
 
 ### Upgrade an existing installation
 
+For a built-in Docker deployment on managed OceanBase CE at `v0.7.1` or
+later, an upgrade-capable target kit supports a [local upgrade and read-only
+inspection](../aivision-cli/README.md#upgrade-managed-docker-from-a-local-kit).
+Use the full kit from one build. After a host CLI replacement failure, retry
+that same kit to recheck the services and finish the CLI installation.
+
 Start here from the target GitHub Release if the installed version has an older About page. On newer installations open **Help → Versions and updates → Upgrade to …**. Select the existing deployment method. Recheck the selected release on GitHub if the page shows a cached guide.
 
 1. **Identify the original instance.** Record the target tag, current installed version, namespace, workdir or cluster context, datastore, persistent mounts and one readable Trace. Verify a recoverable backup for both application and telemetry data, including the SigNoz metastore. Resolve any mismatch shown under Diagnostics before changing the deployment.

@@ -48,8 +48,33 @@ func (a *App) Deploy() error {
 	return a.deployLocked()
 }
 
-func (a *App) deployLocked() error {
+// UpgradeHooks record durable boundaries while the existing deployment and
+// ownership locks are held. Persist must fail the upgrade on a write error.
+type UpgradeHooks struct {
+	AfterStop func() error
+	Persist   func(DeployMeta) error
+}
 
+// UpgradeLocked runs the product lifecycle with preverified local images.
+// The caller has already gauged the managed deployment under both locks.
+func (a *App) UpgradeLocked(hooks UpgradeHooks) error {
+	app := *a
+	app.upgrade = &hooks
+	return app.deployLocked()
+}
+
+// CheckHealth runs the same single readiness probe as status without exposing
+// a component's environment or returning the raw diagnostic from the probe.
+func (a *App) CheckHealth(c Component) bool {
+	if c.Health == nil {
+		return false
+	}
+	h := a.componentHealth(c, a.ComponentVars(c))
+	ok, _ := a.Log.Probe(a.Ctx, h, parseDur(h.Timeout, 5*time.Second))
+	return ok
+}
+
+func (a *App) deployLocked() error {
 	if err := a.checkDeploymentDriver(); err != nil {
 		return err
 	}
@@ -71,8 +96,17 @@ func (a *App) deployLocked() error {
 	if err := a.stopProductConsumers(); err != nil {
 		return fmt.Errorf("stop existing application services: %w", err)
 	}
+	if a.upgrade != nil {
+		if err := a.upgrade.AfterStop(); err != nil {
+			return err
+		}
+	}
 	net := a.DockerNetwork()
-	if err := a.Docker.EnsureNetwork(a.Ctx, net); err != nil {
+	if a.upgrade != nil {
+		if _, err := a.Docker.Run(a.Ctx, true, "network", "inspect", net); err != nil {
+			return fmt.Errorf("original deployment network unavailable: %w", err)
+		}
+	} else if err := a.Docker.EnsureNetwork(a.Ctx, net); err != nil {
 		return fmt.Errorf("ensure docker network %s: %w", net, err)
 	}
 
@@ -124,6 +158,9 @@ func (a *App) deployLocked() error {
 	}
 
 	meta.Blueprint = a.Vars["BLUEPRINT_PATH"]
+	if a.upgrade != nil {
+		return a.upgrade.Persist(meta)
+	}
 	if err := a.State.SaveMeta(meta); err != nil {
 		a.Log.Warn("could not persist deploy metadata: %v", err)
 	}
@@ -150,6 +187,21 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 	// component's own process/container starts. Use them for datastore
 	// schema migrations the app expects to exist at boot (alembic / django
 	// migrate). postStart runs after the component is healthy instead.
+	if a.upgrade != nil {
+		// Keep the saved IMAGE_PULL setting. Only this execution is offline.
+		steps := make([]Step, 0, len(c.PreStart))
+		for _, step := range c.PreStart {
+			switch step.Name {
+			case "pull image", "external-ob-preflight", "ensure metastore dir":
+				// Upgrade has verified the cache, managed CE and existing
+				// metastore. Never create a replacement for missing data.
+				continue
+			default:
+				steps = append(steps, step)
+			}
+		}
+		c.PreStart = steps
+	}
 	if len(c.PreStart) > 0 {
 		if err := a.RunSteps(c, c.PreStart, vars, "prestart"); err != nil {
 			return err
@@ -171,7 +223,7 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 			err = a.Log.WaitHealthy(a.Ctx, components.Canonical(c.Name), h)
 		}
 		if err != nil {
-			if a.Deferred == nil {
+			if a.Deferred == nil && a.upgrade == nil {
 				a.dumpLogs(c)
 			}
 			return err
@@ -194,7 +246,7 @@ func (a *App) deployComponent(c Component, discovered map[string]string) error {
 			a.bootstrapFailureStage = "organization_discovery"
 		}
 		if err := a.runDiscovery(c, vars, discovered); err != nil {
-			if a.Deferred == nil {
+			if a.Deferred == nil && a.upgrade == nil {
 				a.dumpLogs(c)
 			}
 			return err
@@ -315,7 +367,11 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 			return err
 		}
 		if volName != "" {
-			if err := a.Docker.EnsureVolume(a.Ctx, volName); err != nil {
+			if a.upgrade != nil {
+				if _, err := a.Docker.Run(a.Ctx, true, "volume", "inspect", volName); err != nil {
+					return fmt.Errorf("original deployment volume unavailable: %w", err)
+				}
+			} else if err := a.Docker.EnsureVolume(a.Ctx, volName); err != nil {
 				return err
 			}
 		}
@@ -324,7 +380,9 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	// logs, artifacts). Repo-relative sources (binaries, configs) are NOT
 	// created here so a missing artifact fails loudly instead of mounting an
 	// empty directory over it.
-	a.ensureManagedBindSources(c.Mounts, vars)
+	if a.upgrade == nil {
+		a.ensureManagedBindSources(c.Mounts, vars)
+	}
 	if a.Deferred != nil {
 		if _, _, err := a.deferredContainer(c); err != nil {
 			return err
@@ -334,6 +392,9 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 		return fmt.Errorf("remove stale container %s: %w", name, err)
 	}
 	args := []string{"run", "-d", "--name", name}
+	if a.upgrade != nil {
+		args = append(args, "--pull=never")
+	}
 	if limit := expand(c.MemoryLimit, vars); limit != "" {
 		args = append(args, "--memory", limit)
 	}
@@ -384,9 +445,10 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	for _, v := range c.Volumes {
 		args = append(args, "-v", expand(v, vars))
 	}
+	privateEnv := a.Deferred != nil || a.upgrade != nil
 	env := a.ResolveEnv(c, vars)
 	for k, val := range env {
-		if a.Deferred == nil {
+		if !privateEnv {
 			k += "=" + val
 		}
 		args = append(args, "-e", k)
@@ -401,10 +463,10 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	// Every application may carry credentials in -e arguments. Verbose output
 	// describes the operation without printing environment values or commands.
 	a.Log.Debug("docker run: container=%s image=%s network=%s", name, expand(c.Image, vars), net)
-	if a.Deferred == nil {
+	if !privateEnv {
 		env = nil
 	}
-	if _, err := a.Docker.RunEnv(a.Ctx, a.Deferred != nil, env, args...); err != nil {
+	if _, err := a.Docker.RunEnv(a.Ctx, privateEnv, env, args...); err != nil {
 		return fmt.Errorf("start container %s: %w", name, err)
 	}
 	a.Log.Info("%s container started", components.Canonical(c.Name))
