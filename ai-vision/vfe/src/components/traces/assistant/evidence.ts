@@ -7,6 +7,7 @@ import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseConten
 import {
   nanoDurationMs,
   parseTimestampMs,
+  parseTimestampNs,
   chronological,
 } from "../../traces-otel/format.ts"
 import { resolveToolSpanOutcome } from "../../traces-otel/spanContent.ts"
@@ -40,6 +41,7 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  toolIntervalNs?: { start: string; end: string } | null
   tool?: string
   mcp?: string
   service?: string
@@ -137,6 +139,23 @@ export function nativeTraces(
   }))
 }
 
+// 保留原始纳秒端点供本地相邻性判断。十进制字符串可序列化，且不会丢失低位。
+function toolInterval(
+  call: Pick<EvidenceRow, "callType">,
+  start: bigint | null,
+  endTime?: string | null,
+  durationNs?: number | null
+) {
+  if (call.callType !== "tool" || start === null) return
+  const end = endTime
+    ? parseTimestampNs(endTime)
+    : typeof durationNs === "number" && Number.isSafeInteger(durationNs)
+      ? start + BigInt(durationNs)
+      : null
+  if (end === null || end < start) return { toolIntervalNs: null }
+  return { toolIntervalNs: { start: String(start), end: String(end) } }
+}
+
 export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
   return chronological(spans, (span) => span.start_time_unix_nano).map(
     ({ item: span, ns }) => {
@@ -165,6 +184,7 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         name: span.name ?? "",
         parentId: normalizeParentSpanId(span.parent_span_id),
         ...call,
+        ...toolInterval(call, ns, span.end_time_unix_nano, nanos),
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
@@ -244,21 +264,30 @@ export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
-    id: item.id,
-    name: item.name ?? "",
-    parentId: item.parentObservationId,
-    ...(item.parentMissing === true ? { parentMissing: true } : {}),
-    ...callEvidence(
+  return chronological(items, (item) => item.startTime).map(({ item, ns }) => {
+    const call = callEvidence(
       item.statusCode ?? undefined,
       observationAttributes(item, masked),
       masked
-    ),
-    durationMs:
-      latencyMs(item.latency) ??
-      nanoDurationMs(item.startTime, item.endTime ?? undefined),
-    tokens: observationTokens(item),
-    model: getModelSpanPresentation(item).model,
-    startMs: ns === null ? null : Number(ns) / 1_000_000,
-  }))
+    )
+    const latency = latencyMs(item.latency)
+    return {
+      id: item.id,
+      name: item.name ?? "",
+      parentId: item.parentObservationId,
+      ...(item.parentMissing === true ? { parentMissing: true } : {}),
+      ...call,
+      ...toolInterval(
+        call,
+        ns,
+        item.endTime,
+        latency === null ? null : Math.round(latency * 1_000_000)
+      ),
+      durationMs:
+        latency ?? nanoDurationMs(item.startTime, item.endTime ?? undefined),
+      tokens: observationTokens(item),
+      model: getModelSpanPresentation(item).model,
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
+    }
+  })
 }

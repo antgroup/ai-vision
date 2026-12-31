@@ -335,3 +335,56 @@ test("native service boundaries are local only and masked metadata cannot establ
     /private-service/
   )
 })
+
+function timedTool(
+  id: string,
+  startNs: number,
+  endNs: number,
+  parent = "wrapper",
+  code = "ERROR"
+) {
+  const origin = 1790000000000000000n
+  return {
+    trace_id: "trace",
+    span_id: id,
+    parent_span_id: parent,
+    name: "fetch",
+    status: { code, message: "" },
+    start_time_unix_nano: String(origin + BigInt(startNs)),
+    end_time_unix_nano: String(origin + BigInt(endNs)),
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "agentic.tool.raw_name": "mcp__search__fetch",
+    },
+  }
+}
+
+test("a containing tool does not hide an ordered failure run among its children", async () => {
+  const rows = nativeSpans([
+    timedTool("wrapper", 0, 60_000_000, "root", "OK"),
+    timedTool("first", 10_000_000, 20_000_000),
+    timedTool("second", 21_000_000, 30_000_000),
+    timedTool("last", 40_000_000, 50_000_000, "wrapper", "OK"),
+  ])
+  assert.deepEqual((await run(rows)).toolFailureRuns, [
+    { first: 1, refs: [2, 3], successRef: 4 },
+  ])
+})
+
+test("touching native spans at a modern epoch are consecutive", async () => {
+  const rows = nativeSpans([
+    timedTool("second", 10_000_000, 30_000_000),
+    timedTool("first", 0, 10_000_000),
+  ])
+  assert.deepEqual((await run(rows)).toolFailureRuns, [
+    { first: 1, refs: [1, 2] },
+  ])
+})
+
+test("a 100 ns native overlap interrupts the failure run", async () => {
+  const rows = nativeSpans([
+    timedTool("first", 0, 20_000_000),
+    timedTool("second", 19_999_900, 30_000_000),
+  ])
+  assert.deepEqual((await run(rows)).toolFailureRuns, [])
+})

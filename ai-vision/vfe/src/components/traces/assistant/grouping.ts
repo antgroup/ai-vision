@@ -76,39 +76,82 @@ export type ToolFailureRun = {
   successRef?: number
 }
 
-export function toolFailureRuns(rows: EvidenceRow[]): ToolFailureRun[] {
-  // 先保留所有工具事件，再检查相邻关系。按工具或状态提前过滤会拼接不连续的失败。
-  const calls = rows.flatMap((row, index) =>
-    row.callType === "tool" ? [{ row, ref: index + 1 }] : []
+function interval(row: EvidenceRow) {
+  if (row.toolIntervalNs === null) return
+  if (row.toolIntervalNs)
+    return {
+      start: BigInt(row.toolIntervalNs.start),
+      end: BigInt(row.toolIntervalNs.end),
+    }
+  const { startMs, durationMs } = row
+  if (
+    startMs === null ||
+    durationMs === null ||
+    durationMs < 0 ||
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(durationMs)
   )
-  const positions = new Map<string, number>()
+    return
+  // 只有缺少原始端点的相对时间才可安全换算，纪元时间不能靠毫秒浮点数恢复。
+  const offset = Math.round(startMs * 1_000_000)
+  const length = Math.round(durationMs * 1_000_000)
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) return
+  const start = BigInt(offset)
+  return { start, end: start + BigInt(length) }
+}
+
+export function toolFailureRuns(rows: EvidenceRow[]): ToolFailureRun[] {
+  // 同一父级内判断并发。外层工具覆盖子调用的时间段，不会让子调用彼此重叠。
+  const calls = rows.flatMap((row, index) =>
+    row.callType === "tool"
+      ? [
+          {
+            row,
+            ref: index + 1,
+            time: interval(row),
+            ambiguous: false,
+            position: 0,
+          },
+        ]
+      : []
+  )
+  const siblings = new Map<
+    string,
+    { last: (typeof calls)[number]; end: bigint }
+  >()
+  for (const call of calls) {
+    const {
+      time,
+      row: { parentId },
+    } = call
+    if (!parentId) continue
+    const branch = siblings.get(parentId)
+    call.position = (branch?.last.position ?? 0) + 1
+    const end = branch?.end ?? -1n
+    if (time && branch) {
+      const previous = branch.last.time
+      if (time.start < end || time.start === previous?.start)
+        call.ambiguous = true
+      if (
+        previous &&
+        (time.start < previous.end || time.start === previous.start)
+      )
+        branch.last.ambiguous = true
+    }
+    siblings.set(parentId, {
+      last: call,
+      end: time && time.end > end ? time.end : end,
+    })
+  }
+
+  // 保留原始工具顺序与全局引用。不同父级的调用仍会中断当前序列。
   const runs: ToolFailureRun[] = []
   let pending: ToolFailureRun | undefined
-  let busyUntil = -Infinity
-  for (const [i, { row, ref }] of calls.entries()) {
-    const { startMs, durationMs, parentId, tool } = row
-    const position = parentId ? (positions.get(parentId) ?? 0) + 1 : 0
-    if (parentId) positions.set(parentId, position)
+  for (const [i, { row, ref, position, time, ambiguous }] of calls.entries()) {
+    const { parentId, tool } = row
     const previous = calls[i - 1]?.row
-    const next = calls[i + 1]?.row.startMs
     if (
-      startMs === null ||
-      durationMs === null ||
-      durationMs < 0 ||
-      !Number.isFinite(startMs) ||
-      !Number.isFinite(durationMs)
-    ) {
-      pending = undefined
-      continue
-    }
-    // 同时排除重叠区间的两端。长调用还可能覆盖后面的多个短调用。
-    const end = startMs + durationMs
-    const ambiguous =
-      startMs < busyUntil ||
-      previous?.startMs === startMs ||
-      (typeof next === "number" && (next <= startMs || next < end))
-    busyUntil = Math.max(busyUntil, end)
-    if (
+      !time ||
       ambiguous ||
       !parentId ||
       row.parentMissing ||
