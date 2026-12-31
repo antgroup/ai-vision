@@ -1108,3 +1108,192 @@ test("completion routes directly to an existing user project when present and or
     }
   )
 })
+
+test("changing trace B's failed call derives guidance from cited evidence or falls back to neutral wording without claiming 504", async () => {
+  const ALT_SPAN_ID = "1111111111111199"
+  const makeCustomTraceBSpans = (
+    toolName: string,
+    errorMessage: string
+  ): OTelSpan[] => [
+    {
+      trace_id: TRACE_B_ID,
+      span_id: "1111111111111110",
+      name: "retention_assistant",
+      start_time_unix_nano: "1790000000000000000",
+      end_time_unix_nano: "1790000003500000000",
+      status: { code: "STATUS_CODE_OK", message: "" },
+      attributes: {
+        "gen_ai.operation.name": "invoke_agent",
+      },
+    },
+    {
+      trace_id: TRACE_B_ID,
+      span_id: ALT_SPAN_ID,
+      parent_span_id: "1111111111111110",
+      name: toolName,
+      start_time_unix_nano: "1790000000900000000",
+      end_time_unix_nano: "1790000002400000000",
+      status: {
+        code: "STATUS_CODE_ERROR",
+        message: errorMessage,
+      },
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": `mcp__knowledge__${toolName}`,
+        "gen_ai.tool.call.arguments": '{"query":"retention"}',
+        "gen_ai.tool.call.result": JSON.stringify({ error: errorMessage }),
+      },
+    },
+  ]
+
+  // 1. Trace B cites knowledge_search returning 503 Service Unavailable -> guide reports knowledge_search and 503, never 504 or retrieve_policy.
+  await withDomHarness(
+    {
+      initialPath: `/trace?spaceId=${SPACE_ID}&agent=langfuse&agent_uuid=${DEMO_AGENT_UUID}&range=24h`,
+      initialProgress: {
+        step: "traces",
+        status: "active",
+        demo: {
+          traceId: TRACE_B_ID,
+          comparisonTraceId: TRACE_A_ID,
+          ruleUuid: "rule-tool-success",
+        },
+      },
+      agents: [
+        {
+          uuid: DEMO_AGENT_UUID,
+          agent_product: "langfuse",
+          name: "Example Agent",
+          is_demo: true,
+        },
+      ],
+      currentAgentUuid: DEMO_AGENT_UUID,
+      traceBSpans: makeCustomTraceBSpans(
+        "knowledge_search",
+        "503 Service Unavailable"
+      ),
+      traceASpans: makeTraceASpans(true),
+    },
+    async ({ document, modelInferenceCalls, storageKey }) => {
+      const card = () => document.querySelector(".product-guide-card")
+      const openAva = document.querySelector<HTMLButtonElement>(
+        '[data-testid="trace-assistant-open"]'
+      )
+      assert.ok(openAva)
+      await act(async () => {
+        openAva.click()
+      })
+      await flushUi()
+
+      await askInAva(document, "Which tools failed?")
+      assert.equal(modelInferenceCalls.length, 0)
+      assert.equal(readGuideProgress(storageKey)?.step, "avaExerciseInspectB")
+      const inspectText = card()?.textContent ?? ""
+      assert.match(inspectText, /knowledge_search/)
+      assert.doesNotMatch(inspectText, /retrieve_policy/)
+      assert.doesNotMatch(inspectText, /504/)
+
+      const citation = document.querySelector<HTMLButtonElement>(
+        `[data-testid="trace-evidence"][data-guide-span="${ALT_SPAN_ID}"]`
+      )
+      assert.ok(citation)
+      await act(async () => {
+        citation.click()
+      })
+      await flushUi()
+
+      assert.equal(readGuideProgress(storageKey)?.step, "avaExerciseSwitchA")
+      const switchText = card()?.textContent ?? ""
+      assert.match(switchText, /503 Service Unavailable/)
+      assert.doesNotMatch(switchText, /504/)
+      assert.doesNotMatch(switchText, /Gateway Timeout/)
+
+      // Switch to trace A (also modified to fail) and confirm local AVA reports trace A's failure independently.
+      const switchButton = Array.from(
+        card()?.querySelectorAll<HTMLButtonElement>("button") ?? []
+      ).find((btn) =>
+        btn.textContent?.includes(enUS.productGuide.actions.switchToTraceA)
+      )
+      assert.ok(switchButton)
+      await act(async () => {
+        switchButton.click()
+      })
+      await flushUi()
+      const openAvaA = document.querySelector<HTMLButtonElement>(
+        '[data-testid="trace-assistant-open"]'
+      )
+      assert.ok(openAvaA)
+      await act(async () => {
+        openAvaA.click()
+      })
+      await flushUi()
+      await askInAva(document, "Which tools failed?")
+      assert.equal(modelInferenceCalls.length, 0)
+      const traceACitations = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="trace-evidence"]'
+        )
+      )
+      assert.equal(traceACitations.length, 1)
+      assert.equal(traceACitations[0].dataset.guideSpan, TRACE_A_POLICY_SPAN_ID)
+      assert.equal(readGuideProgress(storageKey)?.step, "avaExerciseDone")
+      const doneText = card()?.textContent ?? ""
+      assert.doesNotMatch(doneText, /504/)
+      assert.doesNotMatch(doneText, /retrieve_policy/)
+    }
+  )
+
+  // 2. Trace B fails with a non-HTTP error -> guide uses neutral wording and never claims 504.
+  await withDomHarness(
+    {
+      initialPath: `/trace?spaceId=${SPACE_ID}&agent=langfuse&agent_uuid=${DEMO_AGENT_UUID}&range=24h`,
+      initialProgress: {
+        step: "traces",
+        status: "active",
+        demo: {
+          traceId: TRACE_B_ID,
+          comparisonTraceId: TRACE_A_ID,
+          ruleUuid: "rule-tool-success",
+        },
+      },
+      agents: [
+        {
+          uuid: DEMO_AGENT_UUID,
+          agent_product: "langfuse",
+          name: "Example Agent",
+          is_demo: true,
+        },
+      ],
+      currentAgentUuid: DEMO_AGENT_UUID,
+      traceBSpans: makeCustomTraceBSpans(
+        "knowledge_search",
+        "upstream connection reset"
+      ),
+    },
+    async ({ document, storageKey }) => {
+      const card = () => document.querySelector(".product-guide-card")
+      const openAva = document.querySelector<HTMLButtonElement>(
+        '[data-testid="trace-assistant-open"]'
+      )
+      assert.ok(openAva)
+      await act(async () => {
+        openAva.click()
+      })
+      await flushUi()
+      await askInAva(document, "Which tools failed?")
+      const citation = document.querySelector<HTMLButtonElement>(
+        `[data-testid="trace-evidence"][data-guide-span="${ALT_SPAN_ID}"]`
+      )
+      assert.ok(citation)
+      await act(async () => {
+        citation.click()
+      })
+      await flushUi()
+      assert.equal(readGuideProgress(storageKey)?.step, "avaExerciseSwitchA")
+      const switchText = card()?.textContent ?? ""
+      assert.match(switchText, /Review the error in the original span/)
+      assert.doesNotMatch(switchText, /504/)
+      assert.doesNotMatch(switchText, /Gateway Timeout/)
+    }
+  )
+})

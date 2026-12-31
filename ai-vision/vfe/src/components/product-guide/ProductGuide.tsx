@@ -1139,13 +1139,15 @@ function GuideSession({
   const isAvaExerciseStep = avaExerciseSteps.includes(
     step as (typeof avaExerciseSteps)[number]
   )
+  let avaCitedTool = ""
+  let avaSpanEvidence: string | null = null
   if (isAvaExerciseStep && demo) {
     action = null
     const expectsTraceA =
       step === "avaExerciseAskA" || step === "avaExerciseDone"
     if (!detail) {
       if (expectsTraceA && demo.comparisonTraceId) {
-        message = "avaExerciseSwitchA"
+        message = "avaExerciseSwitchANeutral"
         target = visible(
           `[data-product-guide="trace-row"][data-guide-trace="${demo.comparisonTraceId}"]`
         )
@@ -1159,7 +1161,7 @@ function GuideSession({
         detail.dataset.guideState === "error" ? "detailError" : "loading"
       target = detail
     } else if (expectsTraceA && !comparisonDetail) {
-      message = "avaExerciseSwitchA"
+      message = "avaExerciseSwitchANeutral"
       target = detail
       if (demo.comparisonTraceId) action = "switchToTraceA"
     } else if (!expectsTraceA && !targetDetail) {
@@ -1184,22 +1186,30 @@ function GuideSession({
         target = visible('[data-testid="trace-assistant-open"]') ?? detail
         message = "avaExerciseOpen"
       } else {
-        target =
+        const citedEvidence =
           (demo.avaExerciseSpanId
             ? visible(
                 `[data-testid="trace-evidence"][data-guide-span="${demo.avaExerciseSpanId}"]`
               )
-            : null) ??
-          visible('[data-testid="trace-evidence"]') ??
-          avaPanel
-        message = "avaExerciseInspectB"
+            : null) ?? visible('[data-testid="trace-evidence"]')
+        target = citedEvidence ?? avaPanel
+        avaCitedTool = extractCitedToolLabel(citedEvidence)
+        message =
+          avaRefs.length === 1 && avaCitedTool === "retrieve_policy"
+            ? "avaExerciseInspectB"
+            : avaCitedTool
+              ? "avaExerciseInspectBNamed"
+              : "avaExerciseInspectBNeutral"
       }
     } else if (step === "avaExerciseSwitchA") {
-      target =
+      const spanTarget =
         visible('[data-product-guide="mcp-span"]') ??
-        visible('[data-product-guide="span-details"]') ??
-        detail
-      message = "avaExerciseSwitchA"
+        visible('[data-product-guide="span-details"]')
+      target = spanTarget ?? detail
+      avaSpanEvidence = extractSpanErrorEvidence(spanTarget)
+      message = avaSpanEvidence
+        ? "avaExerciseSwitchA"
+        : "avaExerciseSwitchANeutral"
       if (demo.comparisonTraceId) action = "switchToTraceA"
     } else if (step === "avaExerciseAskA") {
       if (!avaPanel) {
@@ -1853,6 +1863,8 @@ function GuideSession({
             savingsAction: t("traceAssistant.costQA.askSavings"),
             currentAction: t("traceAssistant.costQA.askTotal"),
             question: t("productGuide.avaExerciseQuestion"),
+            tool: avaCitedTool,
+            evidence: avaSpanEvidence ?? "",
           })}
           title={t("productGuide.title")}
           phase={
@@ -1969,6 +1981,41 @@ function GuideSession({
       )}
     </ProductGuideContext.Provider>
   )
+}
+
+function extractCitedToolLabel(el: HTMLElement | null): string {
+  if (!el) return ""
+  const raw =
+    el.dataset.guideLabel?.trim() ||
+    el.getAttribute("title")?.split(" · ")[0]?.trim() ||
+    (el.textContent ?? "")
+      .replace(/^\s*\[\d+\]\s*/, "")
+      .replace(/\s+\d+(?:\.\d+)?\s*(?:ms|s)\s*$/i, "")
+      .trim()
+  if (!raw || raw.length > 80 || /[\r\n]/.test(raw)) return ""
+  if (/^[0-9a-f]{16}$/i.test(raw)) return ""
+  return raw
+}
+
+function extractSpanErrorEvidence(el: HTMLElement | null): string | null {
+  if (!el) return null
+  const pattern = /\b([45]\d{2}\s+[A-Z][A-Za-z-]*(?:\s+[A-Z][A-Za-z-]*){0,3})\b/
+  const stack: Node[] = [el]
+  while (stack.length) {
+    const node = stack.pop()!
+    if (node.nodeType === 3) {
+      const text = node.textContent?.trim()
+      if (text) {
+        const match = pattern.exec(text)
+        if (match) return match[1]
+      }
+    } else if (node.childNodes.length) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--) {
+        stack.push(node.childNodes[i])
+      }
+    }
+  }
+  return null
 }
 
 function visibleTargetRect(target: HTMLElement) {

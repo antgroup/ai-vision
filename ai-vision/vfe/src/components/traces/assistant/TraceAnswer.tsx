@@ -266,6 +266,7 @@ export function TraceAnswer({
                 type="button"
                 data-testid="trace-evidence"
                 data-guide-span={row.id}
+                data-guide-label={label}
                 key={ref}
                 onClick={() => onInspect(row.id)}
                 title={label + " · " + row.id}
