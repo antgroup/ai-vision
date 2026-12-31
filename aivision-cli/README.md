@@ -938,6 +938,51 @@ The old `blueprints/` files are generated copies, retained for existing commands
 and explicit `--file` paths. See the [component mapping](../deploy/components.json)
 for the CLI role, legacy configuration keys and physical resource names.
 
+### Upgrade a Docker deployment with one command
+
+`aiv upgrade` upgrades one deployment that `aiv` created with the default Docker
+target, the built-in blueprint and managed OceanBase CE. It runs on Linux amd64
+and accepts v0.7.1 or later. For any other installation, or a release whose CLI
+lacks the command, follow the next section.
+
+Make a recoverable backup of the databases and the SigNoz metastore. Download
+the original `SHA256SUMS`, `release-manifest.json`, `release-images.vars.yaml`
+and `aiv-linux-x64.tar.gz` of one release into a directory, and check them with
+`sha256sum -c --ignore-missing SHA256SUMS`. An installed CLI that already has
+`aiv upgrade` can start the upgrade. Otherwise extract the new CLI into another
+directory and run it from there:
+
+```sh
+mkdir new-cli && tar -xzf release/aiv-linux-x64.tar.gz -C new-cli aiv
+./new-cli/aiv upgrade --from-dir release --dry-run
+./new-cli/aiv upgrade --from-dir release
+```
+
+The dry run changes nothing. It reports the instance, both versions, the images
+and the permanent CLI. Before any service stops, the command verifies the
+checksums, the manifest and the bundled CLI. It requires the target images to
+be on the host and prints a `docker pull` command for each missing one. It also
+compares every environment variable, port, volume and network of the running
+containers with the saved settings, and names the settings that differ without
+their values. `AIV_VAR_*` variables and `./blueprint.yaml` are ignored.
+
+The upgrade replaces the containers, saves the settings, and checks the images,
+the health of all services and `/api/v1/version`. Then it replaces the `aiv` on
+`PATH`. The database is restarted on its current image and volumes. A saved
+database tag is replaced by the digest of the running image. Use `--yes` in
+scripts, `--namespace` and `--workdir` to select a deployment, and
+`--no-cli-replace` if a package manager owns the CLI.
+
+If the upgrade stops, run the retry command that it prints. The retry uses a
+private copy of the bundle in `<workdir>/<namespace>/state/upgrade/`. If only
+the CLI replacement failed, the retry checks the services and does not restart
+them. Database migrations cannot be undone in place. To return to the old
+release, restore the backup and use the settings in `original-vars.json` in the
+same directory, which contains credentials.
+
+Contributors can rehearse a complete upgrade on a disposable host with
+[`docker_upgrade_smoke.py`](../deploy/tests/docker_upgrade_smoke.py).
+
 ### Choosing images and upgrading
 
 Use **Release** (latest published stable) by default, or **Daily** when the

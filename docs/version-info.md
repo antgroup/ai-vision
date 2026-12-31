@@ -52,6 +52,8 @@ release manifest and runtime image inspection cover the other components.
 
 Start here from the target GitHub Release if the installed version has an older About page. On newer installations open **Help → Versions and updates → Upgrade to …**. Select the existing deployment method. Recheck the selected release on GitHub if the page shows a cached guide.
 
+For a Docker deployment with managed OceanBase CE on Linux amd64, a release whose CLI provides `aiv upgrade` can replace steps 2 to 4 with [one command](../aivision-cli/README.md#upgrade-a-docker-deployment-with-one-command). Step 1 and the final sign-in and Trace check still apply.
+
 1. **Identify the original instance.** Record the target tag, current installed version, namespace, workdir or cluster context, datastore, persistent mounts and one readable Trace. Verify a recoverable backup for both application and telemetry data, including the SigNoz metastore. Resolve any mismatch shown under Diagnostics before changing the deployment.
 2. **Prepare that exact release.** For Docker or CLI-managed Compose, use the original datastore. For the supported Kubernetes flow, use OceanBase CE and the original cluster settings. Run `aiv release prepare --help` on the deployment host. If it lists `--base-vars`, prepare a kit using the original datastore (replace the example tag):
 

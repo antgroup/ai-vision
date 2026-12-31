@@ -4,7 +4,7 @@
 
 安装、配置、手动部署、验收与停止服务统一维护在 [Docker 部署文档](https://aivision.mintlify.site/zh-CN/deployment/docker)。本页保留与源码和部署实现相关的补充说明，参数见 [aiv CLI 参考](../../../aivision-cli/README.md#commands)。
 
-将 `aiv` 安装在固定目录，并[验证新终端可直接使用](../../../aivision-cli/README.md#make-aiv-available-in-new-terminals)。日常部署、升级、状态、日志、重建与保留数据停止分别使用 `aiv cast`、`aiv status`、`aiv logs`、`aiv redeploy`、`aiv destroy`，每次保留原 target、namespace、workdir 和 blueprint；已有文件的 Compose 保留准确的 file/env 组合。组件开发和明确的运维修复命令只适用于各自的局部操作。
+将 `aiv` 安装在固定目录，并[验证新终端可直接使用](../../../aivision-cli/README.md#make-aiv-available-in-new-terminals)。日常部署、升级、状态、日志、重建与保留数据停止分别使用 `aiv cast`、`aiv status`、`aiv logs`、`aiv redeploy`、`aiv destroy`，每次保留原 target、namespace、workdir 和 blueprint；已有文件的 Compose 保留准确的 file/env 组合。使用发布包升级托管 OceanBase CE 的部署，见 [`aiv upgrade`](../../../aivision-cli/README.md#upgrade-a-docker-deployment-with-one-command)。组件开发和明确的运维修复命令只适用于各自的局部操作。
 
 <a id="install-aiv"></a>
 

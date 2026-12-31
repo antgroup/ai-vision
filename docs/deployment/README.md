@@ -49,6 +49,7 @@ These files track the deployment implementation and supplement the user guides.
 | 数据库首启、凭证与持久化 / Datastore lifecycle | [default Docker runtime](../../aivision-cli/internal/deploy/runtime/datastore.go)、[tests](../../aivision-cli/internal/deploy/runtime/datastore_test.go)、[optional Compose Go controller](../../aivision-cli/internal/deploy/compose/) |
 | Kubernetes 参数与能力 / Kubernetes config | [config.go](../../aivision-cli/internal/deploy/kubernetes/config.go)、[implementation and tests](../../aivision-cli/internal/deploy/kubernetes/) |
 | seekdb 部署冒烟 / Deployment smoke | [script](../../deploy/tests/seekdb_deploy_smoke.py)、[workflow](../../.github/workflows/seekdb-deploy-smoke.yml) |
+| Docker 升级演练 / Docker upgrade drill | [script](../../deploy/tests/docker_upgrade_smoke.py) |
 
 Docker 默认并推荐使用 OceanBase CE，适合团队部署与持续增长的观测数据；内置或已有的 OceanBase seekdb 面向个人、本地开发和轻量使用。`OB_BACKEND=seekdb` 需要包含此功能的 CLI，发布前从源码构建。Kubernetes 当前仅支持 OB Operator 管理的 OceanBase CE。完整支持范围和限制见上表的 CLI 参考。
 

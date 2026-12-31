@@ -37,11 +37,7 @@ func readUpgradeVars(path string, data []byte) (map[string]string, error) {
 }
 
 func writeUpgradeVars(stage, officialVars, baseVars string) ([]string, error) {
-	asset, err := os.ReadFile(filepath.Join(stage, officialVars))
-	if err != nil {
-		return nil, err
-	}
-	release, err := readUpgradeVars(officialVars, asset)
+	overlay, _, err := releaseOverlay(stage, officialVars)
 	if err != nil {
 		return nil, err
 	}
@@ -59,43 +55,6 @@ func writeUpgradeVars(stage, officialVars, baseVars string) ([]string, error) {
 			return nil, err
 		}
 	}
-	overlay := map[string]string{}
-	manifest, err := os.ReadFile(filepath.Join(stage, "release-manifest.json"))
-	if err != nil {
-		return nil, err
-	}
-	embedded, err := base64.StdEncoding.DecodeString(release[releaseManifestVar])
-	var trusted, supplied map[string]any
-	if err != nil || json.Unmarshal(manifest, &trusted) != nil || json.Unmarshal(embedded, &supplied) != nil || !reflect.DeepEqual(trusted, supplied) {
-		return nil, fmt.Errorf("%s does not match release-manifest.json", releaseManifestVar)
-	}
-	images, ok := trusted["images"].(map[string]any)
-	if !ok {
-		return nil, errors.New("release manifest is missing image pins")
-	}
-	var pins []string
-	for key, component := range components.ServiceImageComponents() {
-		roleKey := components.DisplayVar(key)
-		pin, legacy := release[key]
-		if rolePin, present := release[roleKey]; present {
-			if legacy && rolePin != pin {
-				return nil, fmt.Errorf("%s has conflicting %s and %s", officialVars, key, roleKey)
-			}
-			pin = rolePin
-		}
-		prefix := components.ProductImageRegistry + "/" + component.ID + "@sha256:"
-		digest, prefixed := strings.CutPrefix(pin, prefix)
-		if !prefixed || len(digest) != 64 || strings.ToLower(digest) != digest || images[component.DockerName] != pin {
-			return nil, fmt.Errorf("%s requires the manifest's official digest for %s", officialVars, key)
-		}
-		if _, err := hex.DecodeString(digest); err != nil {
-			return nil, fmt.Errorf("invalid image digest for %s", key)
-		}
-		// Emit keys understood by older CLIs too.
-		overlay[key] = pin
-		pins = append(pins, key+"="+pin)
-	}
-	overlay[releaseManifestVar] = release[releaseManifestVar]
 	data, err := yaml.Marshal(overlay)
 	if err != nil {
 		return nil, err
@@ -103,6 +62,62 @@ func writeUpgradeVars(stage, officialVars, baseVars string) ([]string, error) {
 	if err := os.WriteFile(filepath.Join(stage, "upgrade.vars.yaml"), data, 0600); err != nil {
 		return nil, err
 	}
+	var pins []string
+	for key, pin := range overlay {
+		if key != releaseManifestVar {
+			pins = append(pins, key+"="+pin)
+		}
+	}
 	sort.Strings(pins)
 	return pins, nil
+}
+
+// releaseOverlay returns the five service image pins and the release record of
+// a downloaded kit, plus every published variable. The publisher's variables
+// must describe exactly the images in its manifest.
+func releaseOverlay(stage, officialVars string) (overlay, release map[string]string, err error) {
+	asset, err := os.ReadFile(filepath.Join(stage, officialVars))
+	if err != nil {
+		return nil, nil, err
+	}
+	release, err = readUpgradeVars(officialVars, asset)
+	if err != nil {
+		return nil, nil, err
+	}
+	overlay = map[string]string{}
+	manifest, err := os.ReadFile(filepath.Join(stage, "release-manifest.json"))
+	if err != nil {
+		return nil, nil, err
+	}
+	embedded, err := base64.StdEncoding.DecodeString(release[releaseManifestVar])
+	var trusted, supplied map[string]any
+	if err != nil || json.Unmarshal(manifest, &trusted) != nil || json.Unmarshal(embedded, &supplied) != nil || !reflect.DeepEqual(trusted, supplied) {
+		return nil, nil, fmt.Errorf("%s does not match release-manifest.json", releaseManifestVar)
+	}
+	images, ok := trusted["images"].(map[string]any)
+	if !ok {
+		return nil, nil, errors.New("release manifest is missing image pins")
+	}
+	for key, component := range components.ServiceImageComponents() {
+		roleKey := components.DisplayVar(key)
+		pin, legacy := release[key]
+		if rolePin, present := release[roleKey]; present {
+			if legacy && rolePin != pin {
+				return nil, nil, fmt.Errorf("%s has conflicting %s and %s", officialVars, key, roleKey)
+			}
+			pin = rolePin
+		}
+		prefix := components.ProductImageRegistry + "/" + component.ID + "@sha256:"
+		digest, prefixed := strings.CutPrefix(pin, prefix)
+		if !prefixed || len(digest) != 64 || strings.ToLower(digest) != digest || images[component.DockerName] != pin {
+			return nil, nil, fmt.Errorf("%s requires the manifest's official digest for %s", officialVars, key)
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return nil, nil, fmt.Errorf("invalid image digest for %s", key)
+		}
+		// Emit keys understood by older CLIs too.
+		overlay[key] = pin
+	}
+	overlay[releaseManifestVar] = release[releaseManifestVar]
+	return overlay, release, nil
 }

@@ -87,12 +87,9 @@ func (a *App) Status() error {
 		}
 		if c.Health != nil {
 			h := a.componentHealth(c, vars)
-			oneShot := &Health{TCP: h.TCP, HTTP: h.HTTP, Exec: h.Exec, ExecArgv: h.ExecArgv, ExpectStatus: h.ExpectStatus, Timeout: h.Timeout}
-			if ok, detail := a.Log.Probe(ctx, oneShot, parseDur(h.Timeout, 3*time.Second)); ok {
+			health = "down"
+			if a.Healthy(ctx, c) {
 				health = "ok"
-			} else {
-				health = "down"
-				_ = detail
 			}
 			if h.TCP != "" {
 				endpoint = h.TCP
