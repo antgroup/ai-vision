@@ -23,7 +23,12 @@ type SavedRecord = {
   window?: { start_ms: number; end_ms: number } | null
 }
 
-async function openSavedTraces(page: Page, records: SavedRecord[]) {
+async function openSavedTraces(
+  page: Page,
+  records:
+    | SavedRecord[]
+    | ((route: Route, cursor: string | null) => Promise<void>)
+) {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await prepare(page, language)
   await mcpPage(page, {
@@ -38,9 +43,16 @@ async function openSavedTraces(page: Page, records: SavedRecord[]) {
   await page.route(base + "/bindings", (route) =>
     ok({ revision: 5, agent_scopes: { agent: { id: "scp_codex" } } }, route)
   )
-  await page.route(/\/saved-traces\?revision=5$/, (route) =>
-    ok({ items: records, next_cursor: null }, route)
-  )
+  const cursors: (string | null)[] = []
+  await page.route(base + "/agents/agent/saved-traces?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get("revision")).toBe("5")
+    const cursor = params.get("cursor")
+    cursors.push(cursor)
+    return typeof records === "function"
+      ? records(route, cursor)
+      : ok({ items: records, next_cursor: null }, route)
+  })
   await page.route("**/labs/memory/observations?*", (route) =>
     ok(
       {
@@ -120,23 +132,98 @@ async function openSavedTraces(page: Page, records: SavedRecord[]) {
     .filter({ hasText: "scp_codex" })
     .getByRole("button", { name: text("pcOutcome.viewSaved") })
     .click()
-  return { detailRequests, dialog: page.getByRole("dialog") }
+  return { detailRequests, cursors, dialog: page.getByRole("dialog") }
 }
+
+const savedTrace: SavedRecord = {
+  source_id: "saved-source",
+  trace_id: "historical-trace",
+  objective: "Why did last night's release check time out?",
+  summary: "The dependency service responded slowly.",
+  status: "unknown",
+  observations: ["Waited more than 30 seconds for the dependency"],
+  window: { start_ms: historicalStart, end_ms: historicalEnd },
+}
+
+for (const matchPage of [3, 6]) {
+  test(`saved traces skip empty pages and stop at the first match on page ${matchPage}`, async ({
+    page,
+  }) => {
+    const { dialog, cursors } = await openSavedTraces(page, (route, cursor) => {
+      const pageNumber = Number(cursor) + 1
+      return ok(
+        {
+          items: pageNumber === matchPage ? [savedTrace] : [],
+          next_cursor: String(pageNumber),
+        },
+        route
+      )
+    })
+    await expect(dialog.getByText(savedTrace.objective)).toBeVisible()
+    await expect(
+      dialog.getByRole("button", { name: text("common.loadMore") })
+    ).toBeEnabled()
+    expect(cursors).toEqual([null, "1", "2", "3", "4", "5"].slice(0, matchPage))
+  })
+}
+
+test("a Scope with no matching traces pauses for load more and only reports no matches at the end", async ({
+  page,
+}) => {
+  const { dialog, cursors } = await openSavedTraces(page, (route, cursor) =>
+    ok(
+      {
+        items: [],
+        next_cursor: cursor === "7" ? null : String(Number(cursor) + 1),
+      },
+      route
+    )
+  )
+  const more = dialog.getByRole("button", { name: text("common.loadMore") })
+  await expect(
+    dialog.getByText(text("pcOutcome.noPageMatches").replace("{{pages}}", "6"))
+  ).toBeVisible()
+  await expect(dialog.getByText(text("pcOutcome.noSaved"))).toHaveCount(0)
+  expect(cursors).toEqual([null, "1", "2", "3", "4", "5"])
+  await more.click()
+  await expect(dialog.getByText(text("pcOutcome.noSaved"))).toBeVisible()
+  await expect(more).toHaveCount(0)
+  expect(cursors).toEqual([null, "1", "2", "3", "4", "5", "6", "7"])
+})
+
+test("an intermediate error preserves saved traces and retries the failed cursor", async ({
+  page,
+}) => {
+  let failed = false
+  const { dialog, cursors } = await openSavedTraces(page, (route, cursor) => {
+    if (!cursor) return ok({ items: [savedTrace], next_cursor: "empty" }, route)
+    if (cursor === "empty")
+      return ok({ items: [], next_cursor: "next+/=" }, route)
+    if (!failed) {
+      failed = true
+      return route.fulfill({ status: 502, json: { message: "Page failed" } })
+    }
+    return ok({ items: [], next_cursor: null }, route)
+  })
+  await dialog.getByRole("button", { name: text("common.loadMore") }).click()
+  await expect(dialog.getByRole("alert")).toContainText("Page failed")
+  await expect(dialog.getByText(savedTrace.objective)).toBeVisible()
+  expect(cursors).toEqual([null, "empty", "next+/="])
+  await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await page.context().setOffline(false)
+  await page.waitForFunction(() => navigator.onLine)
+  await dialog.getByRole("button", { name: text("common.retry") }).click()
+  await expect(dialog.getByRole("alert")).toHaveCount(0)
+  await expect(dialog.getByText(savedTrace.objective)).toBeVisible()
+  await expect(dialog.getByText(text("pcOutcome.noSaved"))).toHaveCount(0)
+  expect(cursors).toEqual([null, "empty", "next+/=", "next+/="])
+})
 
 test("saved PowerContext trace opens with its recorded historical window", async ({
   page,
 }) => {
-  const { detailRequests, dialog } = await openSavedTraces(page, [
-    {
-      source_id: "saved-source",
-      trace_id: "historical-trace",
-      objective: "Why did last night's release check time out?",
-      summary: "The dependency service responded slowly.",
-      status: "unknown",
-      observations: ["Waited more than 30 seconds for the dependency"],
-      window: { start_ms: historicalStart, end_ms: historicalEnd },
-    },
-  ])
+  const { detailRequests, dialog } = await openSavedTraces(page, [savedTrace])
   const link = dialog.getByRole("link", {
     name: text("pcOutcome.originalTrace"),
   })

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { ArrowUpRight, List } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -21,6 +21,7 @@ import {
 import { loadSavedTraces, type SavedTrace } from "./api"
 
 const MAX_DATE_MS = 8_640_000_000_000_000
+const MAX_AUTO_ADVANCES = 5
 
 function originalTraceHref(
   record: SavedTrace,
@@ -84,6 +85,7 @@ function SavedTraceList({
   revision,
 }: Props) {
   const { t } = useTranslation()
+  const [pageLimit, setPageLimit] = useState(1 + MAX_AUTO_ADVANCES)
   const query = useInfiniteQuery({
     queryKey: ["powercontext-saved-traces", space, agent, scope, revision],
     queryFn: ({ pageParam, signal }) =>
@@ -93,8 +95,25 @@ function SavedTraceList({
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
-  const records = query.data?.pages.flatMap((page) => page.items) ?? []
+  const pages = query.data?.pages ?? []
+  const records = pages.flatMap((page) => page.items)
+  const lastPage = pages.at(-1)
+  // PowerContext paginates the whole Scope before AI Vision filters by Agent.
+  // Keep each cursor in the query so a failed page can be retried in place.
+  const autoCursor =
+    query.isSuccess && lastPage?.items.length === 0 && pages.length < pageLimit
+      ? lastPage.next_cursor
+      : null
+  const { fetchNextPage, fetchStatus } = query
+  useEffect(() => {
+    if (autoCursor && fetchStatus === "idle") {
+      void fetchNextPage({ cancelRefetch: false })
+    }
+  }, [autoCursor, fetchNextPage, fetchStatus])
+
+  const loadingMore = !!autoCursor || query.isFetchingNextPage
   return (
     <DialogContent size="detail">
       <DialogHeader>
@@ -118,11 +137,11 @@ function SavedTraceList({
           )}
         </div>
       )}
-      {query.isSuccess && records.length === 0 && (
+      {query.isSuccess && !loadingMore && records.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          {t(
-            query.hasNextPage ? "pcOutcome.noPageMatches" : "pcOutcome.noSaved"
-          )}
+          {query.hasNextPage
+            ? t("pcOutcome.noPageMatches", { pages: pages.length })
+            : t("pcOutcome.noSaved")}
         </p>
       )}
       {records.length > 0 && (
@@ -177,12 +196,19 @@ function SavedTraceList({
       {query.hasNextPage && (
         <Button
           variant="outline"
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
+          disabled={loadingMore}
+          onClick={() => {
+            if (!query.isFetchNextPageError) {
+              setPageLimit(pages.length + 1 + MAX_AUTO_ADVANCES)
+            }
+            void fetchNextPage({ cancelRefetch: false })
+          }}
         >
-          {t(
-            query.isFetchingNextPage ? "pcOutcome.loading" : "common.loadMore"
-          )}
+          {loadingMore
+            ? t("pcOutcome.searchingPage", { page: pages.length + 1 })
+            : t(
+                query.isFetchNextPageError ? "common.retry" : "common.loadMore"
+              )}
         </Button>
       )}
     </DialogContent>
