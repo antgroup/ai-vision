@@ -98,6 +98,10 @@ import {
 } from "@/agents/traces/TraceSearchBar"
 import { TraceRowDensityToggle } from "@/pages/traces-lf/TraceRowDensityToggle"
 import type { TraceRowDensity } from "@/pages/traces-lf/TraceRowDensityToggle"
+import {
+  TraceDependencyInsights,
+  type SelectedTrace,
+} from "./TraceDependencyInsights"
 
 type TraceViewMode = "trace" | "session"
 type SortField = "timestamp" | "total_tokens" | "duration_ms"
@@ -431,6 +435,7 @@ export default function NativeTracePage({
   // Span to focus inside the trace detail: seeded from the URL deep link
   // (focus_span) and updated when cards navigate across traces.
   const [focusSpanId, setFocusSpanId] = useState<string | null>(focusSpanIdProp)
+  const insightsOpener = useRef<HTMLAnchorElement>(null)
   useEffect(() => {
     if (!currentDetail && selectedTraceIdProp) {
       onTraceDeselect?.()
@@ -1454,12 +1459,9 @@ export default function NativeTracePage({
     [rawSessions, sessionIoMap]
   )
 
-  const openListTrace = (
-    trace: NativeTraceListItem,
-    focusSpanId?: string | null
-  ) => {
-    setFocusSpanId(focusSpanId ?? null)
-    // Pin the window that produced this row, even during a rolling refresh.
+  // A checked row can leave the page or move outside a rolling refresh.
+  // Pin both windows at selection so source links read the same evidence.
+  const listTraceTarget = (trace: NativeTraceListItem): SelectedTrace => {
     const bounds = { from: rowWindowFrom, to: rowWindowTo }
     const start = parseNanoToMs(trace.start_time_unix_nano)
     const timeRange =
@@ -1470,26 +1472,34 @@ export default function NativeTracePage({
             parseNanoToMs(trace.end_time_unix_nano),
             bounds
           )
+    return { traceId: trace.trace_id, timeRange, sessionTimeRange: bounds }
+  }
+
+  const openListTrace = (
+    { traceId, timeRange, sessionTimeRange }: SelectedTrace,
+    focusSpanId?: string | null
+  ) => {
+    setFocusSpanId(focusSpanId ?? null)
     const navigationKey = detailNavigation.openFromList({
       kind: "trace",
-      id: trace.trace_id,
+      id: traceId,
       timeRange,
-      sessionTimeRange: bounds,
+      sessionTimeRange,
       focusSpanId: focusSpanId ?? null,
     })
     setOpenedContentMatches({
       scope: contentMatchScope,
       navigationKey,
-      sources: tracesResp?.meta.matchedContentSources?.[trace.trace_id] ?? [],
+      sources: tracesResp?.meta.matchedContentSources?.[traceId] ?? [],
     })
     onTraceSelect?.(
-      trace.trace_id,
+      traceId,
       timeRange,
       undefined,
       undefined,
       focusSpanId ?? undefined,
       undefined,
-      bounds
+      sessionTimeRange
     )
   }
 
@@ -1742,8 +1752,8 @@ export default function NativeTracePage({
   ])
   const [checkedTraces, setCheckedTraces] = useState<{
     scope: string
-    ids: string[]
-  }>({ scope: diagnosisScope, ids: [] })
+    items: SelectedTrace[]
+  }>({ scope: diagnosisScope, items: [] })
   const [diagnosisRun, setDiagnosisRun] = useState<{
     scope: string
     ids: string[]
@@ -1754,29 +1764,30 @@ export default function NativeTracePage({
     spanId: string
   } | null>(null)
   if (checkedTraces.scope !== diagnosisScope) {
-    setCheckedTraces({ scope: diagnosisScope, ids: [] })
+    setCheckedTraces({ scope: diagnosisScope, items: [] })
     setDiagnosisRun(null)
   }
   const diagnosisEnabled =
     sourceSystem === "signoz" && !!agentUuid && !!user?.user_uuid
-  const checkedIds =
-    checkedTraces.scope === diagnosisScope ? checkedTraces.ids : []
+  const selectedTraces =
+    checkedTraces.scope === diagnosisScope ? checkedTraces.items : []
+  const checkedIds = selectedTraces.map((trace) => trace.traceId)
   const openDiagnosis = (ids: string[]) => {
     if (diagnosisEnabled && ids.length > 0 && ids.length <= 10) {
       setDiagnosisSource(null)
       setDiagnosisRun({ scope: diagnosisScope, ids: [...ids] })
     }
   }
-  const toggleDiagnosisTrace = (id: string, checked: boolean) =>
+  const toggleTrace = (trace: NativeTraceListItem, checked: boolean) =>
     setCheckedTraces((current) => {
-      const ids = current.scope === diagnosisScope ? current.ids : []
+      const items = current.scope === diagnosisScope ? current.items : []
+      const matches = (item: SelectedTrace) => item.traceId === trace.trace_id
+      if (checked && (items.length >= 10 || items.some(matches))) return current
       return {
         scope: diagnosisScope,
-        ids: checked
-          ? ids.includes(id) || ids.length >= 10
-            ? ids
-            : [...ids, id]
-          : ids.filter((value) => value !== id),
+        items: checked
+          ? [...items, listTraceTarget(trace)]
+          : items.filter((item) => !matches(item)),
       }
     })
 
@@ -1849,7 +1860,7 @@ export default function NativeTracePage({
             onClose={() => setAssistantOpen(false)}
             onInspect={(id) => {
               const trace = rawTraces.find((row) => row.trace_id === id)
-              if (trace) openListTrace(trace)
+              if (trace) openListTrace(listTraceTarget(trace))
             }}
           />
         )
@@ -2589,13 +2600,15 @@ export default function NativeTracePage({
                                       checkedIds.length >= 10 &&
                                       !checkedIds.includes(traceId),
                                     onChange: (checked) =>
-                                      toggleDiagnosisTrace(traceId, checked),
+                                      toggleTrace(trace, checked),
                                   }
                                 : undefined
                             }
-                            onClick={() => openListTrace(trace)}
+                            onClick={() =>
+                              openListTrace(listTraceTarget(trace))
+                            }
                             onOpenSource={(spanId) =>
-                              openListTrace(trace, spanId)
+                              openListTrace(listTraceTarget(trace), spanId)
                             }
                             cellPadding={densityConfig.cellPaddingClassName}
                             textLines={densityConfig.textLines}
@@ -2835,6 +2848,17 @@ export default function NativeTracePage({
               <GitCompareArrows className="size-3.5" aria-hidden="true" />
               {t("traceCompare.compare")}
             </Button>
+            <TraceDependencyInsights
+              traces={selectedTraces}
+              spaceId={spaceId}
+              agentProduct={agentProduct}
+              agentUuid={agentUuid!}
+              userUuid={user!.user_uuid}
+              onOpenSource={(trace, spanId, opener) => {
+                insightsOpener.current = opener
+                openListTrace(trace, spanId)
+              }}
+            />
             <Button
               variant="ghost"
               size="icon"
@@ -2842,7 +2866,7 @@ export default function NativeTracePage({
               aria-label={t("diagnose.quick.clearSelection")}
               title={t("diagnose.quick.clearSelection")}
               onClick={() =>
-                setCheckedTraces({ scope: diagnosisScope, ids: [] })
+                setCheckedTraces({ scope: diagnosisScope, items: [] })
               }
             >
               <X className="size-4" aria-hidden="true" />
@@ -2894,6 +2918,15 @@ export default function NativeTracePage({
           onTraceTimeRangeChange?.(timeRange)
         }}
         onNavigateToTrace={navigateToTrace}
+        onCloseAutoFocus={(event) => {
+          // The router can coalesce the open and close URLs. Only the sheet
+          // knows when the underlying comparison is accessible again.
+          const opener = insightsOpener.current
+          insightsOpener.current = null
+          if (!opener?.isConnected) return
+          event.preventDefault()
+          opener.focus({ preventScroll: true })
+        }}
         onClose={() => {
           if (detailNavigation.returnTo) {
             changeView(detailNavigation.returnTo.kind)
