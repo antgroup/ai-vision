@@ -5396,7 +5396,7 @@
       "rise": "{{model}} 的费用增量最大，增加了 {{amount}}。",
       "fall": "{{model}} 的费用减少最多，减少了 {{amount}}。",
       "movement": "{{model}} 的费用绝对变动最大，从 {{before}} 变为 {{after}}（{{delta}}）。",
-      "growth": "{{model}} 的费用增长率最高，为 {{percent}}，从 {{before}} 增至 {{after}}（{{delta}}）。",
+      "growth": "{{model}} 的费用增长率最高，为 {{percent}}，从 {{before}} 变为 {{after}}（{{delta}}）。",
       "growthFall": "{{model}} 的费用降幅最大，为 {{percent}}，从 {{before}} 降至 {{after}}（{{delta}}）。",
       "growthChange": "{{model}} 的费用变化率最大，为 {{percent}}，从 {{before}} 变为 {{after}}（{{delta}}）。",
       "noRise": "没有模型的费用高于上期。",

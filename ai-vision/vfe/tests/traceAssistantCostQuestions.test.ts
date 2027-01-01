@@ -1401,6 +1401,43 @@ async function customWindow(
   )
 }
 
+test("Chinese signed growth answers describe negative, flat, and positive costs neutrally", async () => {
+  const previous = [
+    { value: "gpt-4o", amount: "10", calls: 1 },
+    { value: "claude-sonnet", amount: "10", calls: 1 },
+  ]
+  for (const [current, expectedPercent, expectedDelta, expectedAfter] of [
+    ["8", "−20.00%", "−USD 2.00", "USD 8.00"],
+    ["10", "0.00%", "USD 0.00", "USD 10.00"],
+    ["12", "+20.00%", "+USD 2.00", "USD 12.00"],
+  ] as const) {
+    const result = await customWindow(previous, [
+      { value: "gpt-4o", amount: current, calls: 1 },
+      { value: "claude-sonnet", amount: "5", calls: 1 },
+    ])
+    const { ask } = await conversation(result)
+    const movement = ask("哪个模型费用变动最大？")
+    const reply = ask("按增长率排序呢？", movement)
+    assert.equal(reply.supported, true)
+    assert.equal(reply.rankMode, "growth")
+    assert.equal(reply.rankDirection, "signed")
+    assert.equal(reply.model, "gpt-4o")
+    assert.ok(reply.text.includes(expectedPercent), reply.text)
+    assert.ok(
+      reply.text.includes(`从 USD 10.00 变为 ${expectedAfter}`),
+      reply.text
+    )
+    assert.ok(reply.text.includes(expectedDelta), reply.text)
+    assert.deepEqual(
+      reply.comparison?.rows.map((row) => [row.label, row.growthDisplay]),
+      [
+        ["gpt-4o", expectedPercent],
+        ["claude-sonnet", "−50.00%"],
+      ]
+    )
+  }
+})
+
 test("Finding 1: an absent model in an incomplete period never borrows period-wide coverage or another model's subtotal in either period order", async () => {
   const partialRows: CustomRow[] = [
     { value: "other-1", amount: "40", calls: 1 },
