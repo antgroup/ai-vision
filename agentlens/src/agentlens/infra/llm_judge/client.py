@@ -14,12 +14,20 @@ import json
 import math
 import re
 import time
+from contextlib import nullcontext
+from threading import Event
 from typing import Any
 
 import httpx
 
 from agentlens.domain.enums import ModelConnectionTestError
 from agentlens.domain.llm_options import llm_generation_options
+from agentlens.infra.llm_judge.admission import (
+    AdmissionError,
+    ConnectionGate,
+    connection_call,
+    wake_waiters,
+)
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
     AttemptHooks,
@@ -375,6 +383,7 @@ class LLMJudge:
         api_key: str,
         model: str,
         *,
+        connection_uuid: str | None = None,
         timeout: float = 60.0,
         max_retries: int = 2,
         backoff_sec: float = 1.0,
@@ -389,6 +398,8 @@ class LLMJudge:
         self._anthropic_compatible = normalized_endpoint == "https://api.anthropic.com/v1"
         self.base_url = normalized_endpoint if self._anthropic_compatible else base_url.rstrip("/")
         self.api_key = api_key
+        self._connection_uuid = connection_uuid
+        self._closed = Event()
         self.model = model
         self.response_limit_bytes = response_limit_bytes
         self.timeout = timeout
@@ -452,6 +463,32 @@ class LLMJudge:
             payload["chat_template_kwargs"] = {
                 "enable_thinking": self.enable_thinking,
             }
+        observations: list[dict] = []
+        try:
+            with connection_call(self._connection_uuid) as gate:
+                return self._request(
+                    payload,
+                    gate,
+                    observations,
+                    attempts=attempts,
+                    attribution=attribution,
+                    logprobs=logprobs,
+                )
+        except AdmissionError as exc:
+            error = JudgeUnavailable(str(exc))
+            error.observations = observations
+            raise error from None
+
+    def _request(
+        self,
+        payload: dict[str, Any],
+        gate: ConnectionGate | None,
+        observations: list[dict],
+        *,
+        attempts: AttemptHooks | None,
+        attribution: bool,
+        logprobs: bool | None,
+    ) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         url = f"{self.base_url}/chat/completions"
 
@@ -460,26 +497,31 @@ class LLMJudge:
         status_code: int | None = None
         upstream_error: dict[str, str] = {}
         count = 0
-        observations = []
         retry_count = (
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
             ticket = None
-            if attempts is not None:
-                try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
             parsed = None
             stop_retry = False
             usage = TokenUsage()
             try:
-                resp = self._post(url, payload, headers)
+                # 每次重试重新排队。只有获得连接名额后才能申请持久化请求额度。
+                with gate.slot(self._closed) if gate else nullcontext(0) as generation:
+                    if attempts is not None:
+                        try:
+                            ticket = attempts.claim()
+                            attempts.dispatch(ticket)
+                        except AttemptRefused:
+                            raise
+                        except Exception:
+                            raise AttemptAuditError(
+                                "request permission persistence failed"
+                            ) from None
+                    count += 1
+                    resp = self._post(url, payload, headers, gate, generation)
+                    if gate is not None and resp.status_code != 429:
+                        gate.observe(generation, resp.status_code, None)
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
@@ -571,10 +613,16 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
-            return self._client.post(url, json=payload, headers=headers)
+    def _post(
+        self, url: str, payload: dict, headers: dict, gate: ConnectionGate | None, generation: int
+    ) -> httpx.Response:
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
+            # 读响应体可能阻塞或超时。收到响应头就启动冷却，同一响应只记一次。
+            if gate is not None and response.status_code == 429:
+                gate.observe(generation, 429, response.headers.get("Retry-After"))
+            if self.response_limit_bytes is None:
+                response.read()
+                return response
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
@@ -587,7 +635,9 @@ class LLMJudge:
                     )
                 chunks.extend(chunk)
             return httpx.Response(
-                response.status_code, content=bytes(chunks), request=response.request
+                response.status_code,
+                content=bytes(chunks),
+                request=response.request,
             )
 
     def probe(self) -> None:
@@ -714,4 +764,6 @@ class LLMJudge:
         return result
 
     def close(self) -> None:
+        self._closed.set()
+        wake_waiters(self._connection_uuid)
         self._client.close()
