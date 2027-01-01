@@ -10,7 +10,12 @@ import { nanoDurationMs } from "@/components/traces-otel/format"
 import { hasExplicitErrorMarker } from "@/components/traces-otel/spanStatus"
 import type { OTelSpan } from "@/components/traces-otel/types"
 
-import type { McpDrawerTab, McpHealth, McpServerConfig } from "./types"
+import type {
+  McpDrawerTab,
+  McpHealth,
+  McpServer,
+  McpServerConfig,
+} from "./types"
 
 const DRAWER_TABS: McpDrawerTab[] = ["tools", "calls", "config"]
 
@@ -56,6 +61,38 @@ export function errorRateTone(rate: number | null | undefined): StatTone {
   // stat up orange; >= 20% goes full red.
   if (rate > 0) return "warning"
   return "success"
+}
+
+export function rankMcpFailures(servers: McpServer[], reportedTotal?: number) {
+  const ranked: { serverId: string; errors: number }[] = []
+  let known = 0
+  let incomplete = false
+  for (const { serverId, stats } of servers) {
+    const { errors } = stats
+    if (errors === undefined || !Number.isSafeInteger(errors) || errors < 0) {
+      if (stats.calls > 0) incomplete = true
+      continue
+    }
+    if (!errors) continue
+    ranked.push({ serverId, errors })
+    known += errors
+  }
+  ranked.sort((a, b) => {
+    if (a.errors !== b.errors) return b.errors - a.errors
+    return a.serverId < b.serverId ? -1 : a.serverId > b.serverId ? 1 : 0
+  })
+  const rows: { serverId: string | null; errors: number }[] = ranked.slice(0, 3)
+  const other = ranked.slice(3).reduce((sum, row) => sum + row.errors, 0)
+  if (other) rows.push({ serverId: null, errors: other })
+
+  // An overview can include failures with no per-server count. Keep them in
+  // the denominator without attributing them to any server or to Other.
+  const total = reportedTotal ?? known
+  return {
+    rows,
+    total: Math.max(total, known),
+    incomplete: incomplete || total !== known,
+  }
 }
 
 export { resolveMcpSpanInfo, type McpSpanInfo } from "./mcpSpanInfo"

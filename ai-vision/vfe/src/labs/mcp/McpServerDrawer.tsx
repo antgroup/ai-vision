@@ -1,4 +1,5 @@
 import { QueryStateNotice } from "@/components/bizcharts/QueryStateNotice"
+import { useDialogFocus } from "@/components/dialogs/useDialogFocus"
 import { CopyableCode } from "@/components/labs/shared/CopyableCode"
 import { TraceCopyButton } from "@/components/traces/shared/TraceTextContent"
 import { useMemo, useRef, useState, type ReactNode } from "react"
@@ -109,6 +110,8 @@ interface McpServerDrawerProps {
 
 export function McpServerDrawer(props: McpServerDrawerProps) {
   const { currentSpace } = useSpace()
+  const focus = useDialogFocus()
+  const activeSheet = useRef<EventTarget | null>(null)
   const spaceId = currentSpace?.id ?? ""
   const canManage = currentSpace?.role === 1
   // Auth inputs and pending syncs belong to the exact imported config version.
@@ -122,6 +125,20 @@ export function McpServerDrawer(props: McpServerDrawerProps) {
         props.queryParams,
       ])}
       {...props}
+      focus={{
+        onOpenAutoFocus(event) {
+          // Config loading can replace the sheet before its close event fires.
+          if (!activeSheet.current || document.activeElement !== document.body)
+            focus.onOpenAutoFocus(event)
+          activeSheet.current = event.target
+        },
+        onCloseAutoFocus(event) {
+          if (activeSheet.current !== event.target) return
+          activeSheet.current = null
+          if (document.activeElement === document.body)
+            focus.onCloseAutoFocus(event)
+        },
+      }}
       spaceId={spaceId}
       canManage={canManage}
       readOnly={props.readOnly || !canManage}
@@ -130,6 +147,7 @@ export function McpServerDrawer(props: McpServerDrawerProps) {
 }
 
 function McpServerDrawerContent({
+  focus,
   feature = "mcp",
   serverId,
   detail,
@@ -162,7 +180,11 @@ function McpServerDrawerContent({
   onRetryConfigs,
   deleting,
   deleteError,
-}: McpServerDrawerProps & { spaceId: string; canManage: boolean }) {
+}: McpServerDrawerProps & {
+  focus: ReturnType<typeof useDialogFocus>
+  spaceId: string
+  canManage: boolean
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [syncOpen, setSyncOpen] = useState(false)
@@ -237,6 +259,7 @@ function McpServerDrawerContent({
   return (
     <Sheet open={!!serverId} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
+        {...focus}
         showCloseButton={false}
         className="flex !w-full !max-w-full flex-col gap-0 overflow-hidden p-0 sm:!w-[min(960px,85vw)] sm:!max-w-[85vw]"
       >
@@ -723,7 +746,7 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {hasCallReference(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -820,6 +843,10 @@ function ToolTable({
       ) : null}
     </div>
   )
+}
+
+function hasCallReference(call?: McpCallRef | null): call is McpCallRef {
+  return Boolean(call?.traceId?.trim() && call.spanId?.trim())
 }
 
 function mcpTraceHref(
@@ -926,6 +953,24 @@ function RecentCalls({
   )
   const visible =
     queryParams && history.data ? history.data.calls : local.slice(0, limit)
+  const occurrences = new Map<string, number>()
+  function unlinkedCallKey(call: McpCallRef) {
+    const identity = JSON.stringify([
+      page,
+      call.traceId,
+      call.spanId,
+      call.timestamp,
+      call.agentProduct,
+      call.toolName,
+      call.transport,
+      call.status,
+      call.durationMs,
+      call.lastError,
+    ])
+    const ordinal = occurrences.get(identity) ?? 0
+    occurrences.set(identity, ordinal + 1)
+    return ordinal ? `${identity}:${ordinal}` : identity
+  }
   const showLocalCount =
     !canFetchHistory || (history.isError && calls.length > 0)
   const total =
@@ -1037,7 +1082,11 @@ function RecentCalls({
         <ul className="divide-y rounded-lg border border-[var(--color-border)]">
           {visible.map((call) => (
             <li
-              key={`${call.traceId}-${call.spanId}`}
+              key={
+                hasCallReference(call)
+                  ? JSON.stringify([call.traceId, call.spanId])
+                  : unlinkedCallKey(call)
+              }
               className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-2 sm:flex sm:items-center"
             >
               <span
@@ -1090,7 +1139,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasCallReference(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

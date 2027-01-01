@@ -3349,6 +3349,10 @@
         "slowestP95Hint": "Highest P95 across servers",
         "slowestP50": "Slowest P50",
         "slowestP50Hint": "Highest P50 across servers",
+        "failedCalls": "Failed calls by server",
+        "failureShare": "Share of all known failures",
+        "other": "Other",
+        "incompleteFailures": "Failure counts are incomplete. Only servers with reported counts are ranked.",
         "p50Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P50 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete.",
         "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete."
       },

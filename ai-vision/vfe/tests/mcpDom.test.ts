@@ -181,6 +181,314 @@ test("MCP overview excludes unmeasured servers from slowest ownership and disclo
   }
 })
 
+function failureScan(
+  rows: Record<string, [calls: number, errors?: number, unknown?: number]>
+) {
+  const servers = Object.entries(rows).map(
+    ([serverId, [calls, errors, unknown = 0]]) => ({
+      serverId,
+      sourceAgents: ["ClaudeCode"],
+      stats: {
+        calls,
+        errors,
+        errorRate: unknown || errors === undefined ? null : errors / calls,
+        reportedStatusCalls: calls - unknown,
+        unknownStatusCalls: unknown,
+        measuredCalls: calls,
+      },
+    })
+  )
+  const calls = servers.reduce((n, s) => n + s.stats.calls, 0)
+  const errors = servers.reduce((n, s) => n + (s.stats.errors ?? 0), 0)
+  const unknown = servers.reduce((n, s) => n + s.stats.unknownStatusCalls, 0)
+  return {
+    overview: {
+      ...observation.overview,
+      serverCount: servers.length,
+      calls,
+      errors,
+      errorRate: unknown ? null : errors / calls,
+      reportedStatusCalls: calls - unknown,
+      unknownStatusCalls: unknown,
+      measuredCalls: calls,
+    },
+    servers,
+  }
+}
+
+async function failureFixture(url = "/labs/mcp?spaceId=space-a") {
+  const ui = await fixture(url, false, 1, "real", "en-US")
+  const { McpPage } = ui.load<typeof import("../src/labs/mcp/McpPage.tsx")>(
+    "labs/mcp/McpPage.tsx"
+  )
+  return {
+    ...ui,
+    renderPage: () => ui.render(createElement(McpPage)),
+    rows: () =>
+      [...ui.document.querySelectorAll("figure ol > li")].map((row) =>
+        row.textContent?.trim().replace(/\s+/g, " ")
+      ),
+    async refresh() {
+      await act(async () =>
+        ui.client.invalidateQueries({ queryKey: ["labs", "mcp", "servers"] })
+      )
+      await ui.flush()
+    },
+  }
+}
+
+test("MCP failure ranking follows the time window and opens the failed tool in that scope", async () => {
+  const base =
+    "/labs/mcp?spaceId=space-a&agent=ClaudeCode&agent_uuid=instance-a&source_system=signoz"
+  const ui = await failureFixture(base + "&range=3h")
+  const narrow = failureScan({ C: [200, 0], B: [2, 2], A: [100, 8] })
+  const wide = failureScan({
+    E: [10, 1],
+    C: [200, 0],
+    B: [2, 2],
+    A: [100, 8],
+    D: [25, 5],
+  })
+  const from = "2026-12-01T00:00:00Z"
+  const to = "2026-12-02T00:00:00Z"
+  const calls = [
+    { toolName: "search", traceId: "failed-trace", spanId: "failed-span" },
+    { toolName: "read", traceId: " ", spanId: "read-span" },
+    { toolName: "write", traceId: "write-trace", spanId: undefined },
+  ].map((call) => ({
+    ...call,
+    agentProduct: "ClaudeCode",
+    status: "error",
+    timestamp: from,
+  }))
+  const tools = calls.map((call) => ({
+    toolName: call.toolName,
+    rawName: call.toolName,
+    stats: {
+      calls: 1,
+      errors: 1,
+      errorRate: 1,
+      lastError: "Timeout",
+      lastErrorCall: call,
+    },
+  }))
+  ui.setResponder(async (path) => {
+    if (!path.includes("/observations?")) return []
+    const params = new URL(path, "https://test").searchParams
+    if (params.get("historyServer") === "A")
+      return {
+        calls,
+        page: 1,
+        pageSize: 5,
+        total: 3,
+        totalCalls: 100,
+        complete: true,
+      }
+    if (params.get("detailServer") === "A") {
+      const server = wide.servers.find((s) => s.serverId === "A")
+      return {
+        overview: wide.overview,
+        servers: [{ ...server, tools, recentCalls: calls }],
+      }
+    }
+    return params.get("fromTimestamp") === from &&
+      params.get("toTimestamp") === to
+      ? wide
+      : { ...narrow, overview: { ...narrow.overview, errors: undefined } }
+  })
+  try {
+    await ui.renderPage()
+    assert.deepEqual(ui.rows(), ["A 8/10 80.0%", "B 2/10 20.0%"])
+    await ui.navigate(`${base}&from=${from}&to=${to}`)
+    assert.deepEqual(ui.rows(), [
+      "A 8/16 50.0%",
+      "D 5/16 31.3%",
+      "B 2/16 12.5%",
+      "Other 1/16 6.3%",
+    ])
+    const chart = ui.document.querySelector("figure ol")!
+    assert.deepEqual(
+      [...chart.querySelectorAll<HTMLElement>("[aria-hidden] > span")].map(
+        (bar) => bar.style.width
+      ),
+      ["50%", "31.25%", "12.5%", "6.25%"]
+    )
+    assert.equal(chart.querySelectorAll("button").length, 3)
+    assert.equal(chart.lastElementChild?.querySelector("button, a"), null)
+    await ui.click(chart.querySelector("button"))
+    assert.equal(new URLSearchParams(ui.search()).get("server"), "A")
+    const dialog = ui.document.querySelector('[role="dialog"]')!
+    assert.match(dialog.textContent!, /search/)
+    assert.equal(dialog.querySelectorAll("tbody details a").length, 1)
+    await ui.click(dialog.querySelector("tbody details summary"))
+    const link = dialog.querySelector<HTMLAnchorElement>(
+      "tbody details[open] a"
+    )!
+    const target = new URL(link.href)
+    assert.equal(target.pathname, "/trace")
+    for (const [key, value] of Object.entries({
+      traceId: "failed-trace",
+      focus_span: "failed-span",
+      trace_from: from,
+      trace_to: to,
+      spaceId: "space-a",
+      agent_uuid: "instance-a",
+      source_system: "signoz",
+    }))
+      assert.equal(target.searchParams.get(key), value)
+    await ui.click(button(ui.document, "Recent calls"))
+    assert.equal(dialog.querySelectorAll("li").length, 3)
+    assert.equal(dialog.querySelectorAll('li a[href*="focus_span"]').length, 1)
+    const recent = dialog.querySelector<HTMLAnchorElement>("li a")!
+    await act(async () => recent.click())
+    assert.equal(ui.search(), target.search)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking breaks Unicode ties consistently and rounds half-tenths up", async () => {
+  const ui = await failureFixture()
+  const scan = failureScan({
+    A: [27, 27],
+    B: [23, 23],
+    "Cafe\u0301": [15, 15],
+    "Caf\u00e9": [15, 15],
+  })
+  ui.setResponder(async (path) => (path.includes("/observations?") ? scan : []))
+  try {
+    await ui.renderPage()
+    const original = ui.rows()
+    scan.servers.reverse()
+    await ui.refresh()
+    assert.deepEqual(ui.rows(), original)
+    assert.deepEqual(original, [
+      "A 27/80 33.8%",
+      "B 23/80 28.8%",
+      "Cafe\u0301 15/80 18.8%",
+      "Other 15/80 18.8%",
+    ])
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP unlinked error details stay with their call when the sort reverses", async () => {
+  const ui = await fixture("/trace?spaceId=space-a")
+  const { McpServerDrawer } = ui.load<{
+    McpServerDrawer: ComponentType<Record<string, unknown>>
+  }>("labs/mcp/McpServerDrawer.tsx")
+  const recentCalls = ["earlier", "later"].map((lastError, index) => ({
+    toolName: "search",
+    agentProduct: "ClaudeCode",
+    status: "error",
+    timestamp: `2026-12-01T00:00:0${index}Z`,
+    lastError,
+  }))
+  try {
+    await ui.render(
+      createElement(McpServerDrawer, {
+        serverId: "A",
+        initialTab: "calls",
+        detail: {
+          ...failureScan({ A: [2, 2] }).servers[0],
+          health: "failing",
+          tools: [],
+          recentCalls,
+        },
+        onClose() {},
+        onImport() {},
+        onDeleteConfig() {},
+      })
+    )
+    const list = ui.document.querySelector('[role="dialog"] ul')!
+    const expandedError = () =>
+      list.querySelector("details[open] p")?.textContent
+    await ui.click(list.querySelector("summary"))
+    assert.equal(expandedError(), "later")
+    const sort = ui.document.querySelector<HTMLSelectElement>(
+      'select[aria-label="labs.mcp.topic.sortLabel"]'
+    )!
+    await act(async () => {
+      sort.value = "oldest"
+      sort.dispatchEvent(
+        new ui.document.defaultView!.Event("change", { bubbles: true })
+      )
+    })
+    assert.equal(list.querySelector("details p")?.textContent, "earlier")
+    assert.equal(expandedError(), "later")
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking drops a real __other__ server and the aggregate on refresh", async () => {
+  const ui = await failureFixture()
+  let scan = failureScan({ __other__: [8, 8], B: [3, 3], C: [2, 2], D: [1, 1] })
+  ui.setResponder(async (path) => (path.includes("/observations?") ? scan : []))
+  try {
+    await ui.renderPage()
+    assert.deepEqual(ui.rows(), [
+      "__other__ 8/14 57.1%",
+      "B 3/14 21.4%",
+      "C 2/14 14.3%",
+      "Other 1/14 7.1%",
+    ])
+    const list = ui.document.querySelector("figure ol")!
+    scan = failureScan({ B: [9, 9] })
+    await ui.refresh()
+    assert.equal(ui.document.querySelector("figure ol"), list)
+    assert.deepEqual(ui.rows(), ["B 9/9 100.0%"])
+    assert.equal(list.querySelectorAll("button").length, 1)
+    await ui.click(list.querySelector("button"))
+    assert.equal(new URLSearchParams(ui.search()).get("server"), "B")
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking breaks ties by server, discloses incomplete counts and hides zero totals", async () => {
+  const ui = await failureFixture()
+  let scan = failureScan({
+    Z: [4, 2],
+    A: [10, 2, 6],
+    legacy: [20],
+    E: [3, 1],
+    D: [3, 1],
+    C: [3, 1],
+  })
+  scan.overview.truncated = true
+  scan.overview.errors = 8
+  // The legacy rate cannot supply a missing count to Other.
+  scan.servers[2].stats.errorRate = 0.05
+  ui.setResponder(async (path) => (path.includes("/observations?") ? scan : []))
+  try {
+    await ui.renderPage()
+    assert.deepEqual(ui.rows(), [
+      "A 2/8 25.0%",
+      "Z 2/8 25.0%",
+      "C 1/8 12.5%",
+      "Other 2/8 25.0%",
+    ])
+    assert.match(ui.document.body.textContent!, /6\/43/)
+    assert.match(ui.document.body.textContent!, /scan hit the span limit/)
+    assert.match(
+      ui.document.body.textContent!,
+      /failure counts are incomplete/i
+    )
+    scan = failureScan({ A: [10, 0, 6], Z: [4, 0] })
+    await ui.refresh()
+    assert.equal(ui.document.querySelector("figure"), null)
+    assert.match(ui.document.body.textContent!, /6\/14/)
+    assert.doesNotMatch(
+      ui.document.body.textContent!,
+      /failure counts are incomplete|scan hit the span limit|NaN|Infinity/i
+    )
+  } finally {
+    await ui.cleanup()
+  }
+})
+
 test("MCP unknown outcomes stay neutral while known failures and legacy measured rates remain visible", async () => {
   const ui = await fixture(
     "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h&agent_uuid=instance-a"

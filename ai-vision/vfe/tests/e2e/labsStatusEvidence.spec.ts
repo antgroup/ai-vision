@@ -156,6 +156,21 @@ async function openEvidence(page: Page, feature: Feature) {
   return { ...fixture, card, historyStatuses }
 }
 
+test("MCP failure ranking restores keyboard focus after closing the drawer", async ({
+  page,
+}) => {
+  await prepare(page)
+  await mcpPage(page, { navigate: false })
+  const { name } = await openEvidence(page, "mcp")
+  const opener = page.locator("figure").getByRole("button", { name })
+  await opener.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(opener).toBeFocused()
+})
+
 for (const profile of [
   { width: 1440, theme: "light" },
   { width: 390, theme: "dark" },
