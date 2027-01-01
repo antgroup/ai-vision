@@ -73,18 +73,16 @@ function nextDemoScene(scenario: string) {
   return `${scenario}-${Date.now()}`
 }
 
-function visible(selector: string) {
+function visible(selector: string, root: ParentNode = document) {
   return (
-    Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
-      (element) => {
-        const rect = element.getBoundingClientRect()
-        return (
-          rect.width > 2 &&
-          rect.height > 2 &&
-          getComputedStyle(element).visibility !== "hidden"
-        )
-      }
-    ) ?? null
+    Array.from(root.querySelectorAll<HTMLElement>(selector)).find((element) => {
+      const rect = element.getBoundingClientRect()
+      return (
+        rect.width > 2 &&
+        rect.height > 2 &&
+        getComputedStyle(element).visibility !== "hidden"
+      )
+    }) ?? null
   )
 }
 
@@ -106,9 +104,9 @@ function visiblePromptButton(label: string) {
   )
 }
 
-function lastVisible(selector: string) {
+function lastVisible(selector: string, root: ParentNode = document) {
   const matches = Array.from(
-    document.querySelectorAll<HTMLElement>(selector)
+    root.querySelectorAll<HTMLElement>(selector)
   ).filter((element) => {
     const rect = element.getBoundingClientRect()
     return (
@@ -716,7 +714,10 @@ function GuideSession({
   const assistantModel = assistantCost?.dataset.guideModel ?? ""
   const assistantPeriod = assistantCost?.dataset.guidePeriod ?? ""
   const avaPanel =
-    active && demo ? visible('[data-testid="trace-assistant"]') : null
+    active && demo
+      ? ((detail ? visible('[data-testid="trace-assistant"]', detail) : null) ??
+        visible('[data-testid="trace-assistant"][data-guide-scope="spans"]'))
+      : null
   const avaScope = avaPanel?.dataset.guideScope ?? ""
   const avaMode = avaPanel?.dataset.guideMode ?? ""
   const avaTurns = Number(avaPanel?.dataset.guideTurns ?? "0")
@@ -924,7 +925,8 @@ function GuideSession({
       next = "call"
     if (step === "call" && detail?.dataset.guideSelected) next = "inspect"
     if (
-      ["check", "inspect", "enhanced", "enhancedCall"].includes(step) &&
+      (avaExerciseSteps.includes(step as (typeof avaExerciseSteps)[number]) ||
+        ["check", "inspect", "enhanced", "enhancedCall"].includes(step)) &&
       diagnosis
     )
       next = "chooseDiagnoser"
@@ -1010,7 +1012,8 @@ function GuideSession({
     traces: demo
       ? `[data-product-guide="trace-row"][data-guide-trace="${demo.traceId}"]`
       : '[data-product-guide="trace-row"]',
-    avaExerciseOpen: '[data-testid="trace-assistant-open"]',
+    avaExerciseOpen:
+      '[data-testid="native-trace-detail"] [data-testid="trace-assistant-open"]',
     avaExerciseAskB: '[data-product-guide="ava-composer"]',
     avaExerciseInspectB: demo?.avaExerciseSpanId
       ? `[data-testid="trace-evidence"][data-guide-span="${demo.avaExerciseSpanId}"]`
@@ -1168,30 +1171,35 @@ function GuideSession({
       message = "demoOtherTrace"
       target = detail
     } else if (step === "avaExerciseOpen") {
-      target = visible('[data-testid="trace-assistant-open"]') ?? detail
+      target = visible('[data-testid="trace-assistant-open"]', detail) ?? detail
       message = "avaExerciseOpen"
     } else if (step === "avaExerciseAskB") {
       if (!avaPanel) {
-        target = visible('[data-testid="trace-assistant-open"]') ?? detail
+        target =
+          visible('[data-testid="trace-assistant-open"]', detail) ?? detail
         message = "avaExerciseOpen"
       } else if (avaMode !== "local") {
-        target = visible('[data-testid="trace-assistant-model"]') ?? avaPanel
+        target =
+          visible('[data-testid="trace-assistant-model"]', avaPanel) ?? avaPanel
         message = "avaExerciseLocalOnly"
       } else {
-        target = visible('[data-product-guide="ava-composer"]') ?? avaPanel
+        target =
+          visible('[data-product-guide="ava-composer"]', avaPanel) ?? avaPanel
         message = "avaExerciseAskB"
       }
     } else if (step === "avaExerciseInspectB") {
       if (!avaPanel) {
-        target = visible('[data-testid="trace-assistant-open"]') ?? detail
+        target =
+          visible('[data-testid="trace-assistant-open"]', detail) ?? detail
         message = "avaExerciseOpen"
       } else {
         const citedEvidence =
           (demo.avaExerciseSpanId
             ? visible(
-                `[data-testid="trace-evidence"][data-guide-span="${demo.avaExerciseSpanId}"]`
+                `[data-testid="trace-evidence"][data-guide-span="${demo.avaExerciseSpanId}"]`,
+                avaPanel
               )
-            : null) ?? visible('[data-testid="trace-evidence"]')
+            : null) ?? visible('[data-testid="trace-evidence"]', avaPanel)
         target = citedEvidence ?? avaPanel
         avaCitedTool = extractCitedToolLabel(citedEvidence)
         message =
@@ -1213,20 +1221,23 @@ function GuideSession({
       if (demo.comparisonTraceId) action = "switchToTraceA"
     } else if (step === "avaExerciseAskA") {
       if (!avaPanel) {
-        target = visible('[data-testid="trace-assistant-open"]') ?? detail
+        target =
+          visible('[data-testid="trace-assistant-open"]', detail) ?? detail
         message = "avaExerciseOpenA"
       } else if (avaMode !== "local") {
-        target = visible('[data-testid="trace-assistant-model"]') ?? avaPanel
+        target =
+          visible('[data-testid="trace-assistant-model"]', avaPanel) ?? avaPanel
         message = "avaExerciseLocalOnly"
       } else {
-        target = visible('[data-product-guide="ava-composer"]') ?? avaPanel
+        target =
+          visible('[data-product-guide="ava-composer"]', avaPanel) ?? avaPanel
         message = "avaExerciseAskA"
       }
     } else if (step === "avaExerciseDone") {
       target =
-        lastVisible(
-          '[data-testid="trace-assistant"] [role="log"] > :last-child'
-        ) ??
+        (avaPanel
+          ? lastVisible('[role="log"] > :last-child', avaPanel)
+          : null) ??
         avaPanel ??
         detail
       message = "avaExerciseDone"
@@ -1616,7 +1627,8 @@ function GuideSession({
   const skipAvaExercise = () => {
     if (!demo) return
     if (detail?.dataset.guideTrace === demo.traceId) {
-      if (avaPanel) visible('[data-testid="trace-assistant-close"]')?.click()
+      if (avaPanel)
+        visible('[data-testid="trace-assistant-close"]', avaPanel)?.click()
       move("enhanced")
     } else {
       openDemoTraceDetail(demo, demo.traceId, "enhanced")
