@@ -138,6 +138,39 @@ class Settings(SandboxInputSettings):
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
     master_execute_concurrency: int = Field(10, ge=1, alias="MASTER_EXECUTE_CONCURRENCY")
     worker_execute_concurrency: int = Field(10, ge=1, alias="WORKER_EXECUTE_CONCURRENCY")
+    # Per-connection LLM Judge concurrency & rate-limit coordination (Worker-local)
+    judge_connection_initial_concurrency: int = Field(
+        4,
+        ge=1,
+        alias="JUDGE_CONNECTION_INITIAL_CONCURRENCY",
+    )
+    judge_connection_max_concurrency: int = Field(
+        8,
+        ge=1,
+        alias="JUDGE_CONNECTION_MAX_CONCURRENCY",
+    )
+    judge_connection_max_queue_size: int = Field(
+        32,
+        ge=0,
+        alias="JUDGE_CONNECTION_MAX_QUEUE_SIZE",
+    )
+    judge_connection_max_queue_wait_sec: float = Field(
+        30.0,
+        gt=0,
+        allow_inf_nan=False,
+        alias="JUDGE_CONNECTION_MAX_QUEUE_WAIT_SEC",
+    )
+    judge_connection_max_cooldown_sec: float = Field(
+        60.0,
+        ge=0,
+        allow_inf_nan=False,
+        alias="JUDGE_CONNECTION_MAX_COOLDOWN_SEC",
+    )
+    judge_connection_ramp_up_successes: int = Field(
+        2,
+        ge=1,
+        alias="JUDGE_CONNECTION_RAMP_UP_SUCCESSES",
+    )
     # Custom Rule sandbox
     custom_rule_worker_pool_size: int = Field(
         3,
@@ -220,6 +253,12 @@ class Settings(SandboxInputSettings):
             "master_execute_tasks": self.master_execute_tasks,
             "master_execute_concurrency": self.master_execute_concurrency,
             "worker_execute_concurrency": self.worker_execute_concurrency,
+            "judge_connection_initial_concurrency": self.judge_connection_initial_concurrency,
+            "judge_connection_max_concurrency": self.judge_connection_max_concurrency,
+            "judge_connection_max_queue_size": self.judge_connection_max_queue_size,
+            "judge_connection_max_queue_wait_sec": self.judge_connection_max_queue_wait_sec,
+            "judge_connection_max_cooldown_sec": self.judge_connection_max_cooldown_sec,
+            "judge_connection_ramp_up_successes": self.judge_connection_ramp_up_successes,
             "log_dir": self.log_dir,
             "log_level": self.log_level,
             "log_stdout": self.log_stdout,

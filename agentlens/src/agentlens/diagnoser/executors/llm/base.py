@@ -17,7 +17,12 @@ from agentlens.diagnoser.base import (
 from agentlens.domain.diagnosis_record import DiagnosisResult, Execution, Metric
 from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
-from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
+from agentlens.infra.llm_judge import (
+    JudgeConnectionCoordinator,
+    JudgeUnavailable,
+    LLMJudge,
+    connection_key_for,
+)
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
@@ -212,14 +217,50 @@ def judge_prepared_input(
 class LlmMetricExecutor(Executor):
     """One Judge call parsed into the shared Metric protocol."""
 
-    def __init__(self, spec: dict[str, Any], *, judge: LLMJudge | None = None) -> None:
+    def __init__(
+        self,
+        spec: dict[str, Any],
+        *,
+        judge: LLMJudge | None = None,
+        coordinator: JudgeConnectionCoordinator | None = None,
+        connection_key: str | None = None,
+    ) -> None:
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
+        self._coordinator: JudgeConnectionCoordinator | None = coordinator
+        self._connection_key: str | None = connection_key
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+
+    def _apply_coordinator(self, judge: LLMJudge) -> None:
+        if not isinstance(judge, LLMJudge):
+            return
+        judge._coordinator = self._coordinator
+        if self._connection_key is not None:
+            judge.connection_key = self._connection_key
+        elif self._coordinator is not None:
+            connection_uuid = self.spec.get("model_connection_uuid")
+            if isinstance(connection_uuid, str) and connection_uuid.strip():
+                judge.connection_key = connection_key_for(
+                    judge.base_url,
+                    judge.model,
+                    connection_uuid=connection_uuid,
+                )
+
+    def configure_coordinator(
+        self,
+        coordinator: JudgeConnectionCoordinator | None,
+        connection_key: str | None = None,
+    ) -> None:
+        self._coordinator = coordinator
+        self._connection_key = connection_key
+        if self._judge is not None:
+            self._apply_coordinator(self._judge)
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
             self._judge = _build_judge(self.spec)
+            if self._coordinator is not None or self._connection_key is not None:
+                self._apply_coordinator(self._judge)
         return self._judge
 
     def close(self) -> None:

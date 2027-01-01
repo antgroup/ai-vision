@@ -51,6 +51,26 @@ class Runtime:
             CustomRuleWorkerPool,
             set_custom_rule_worker_pool,
         )
+        from agentlens.infra.llm_judge import (
+            CoordinatorPolicy,
+            configure_judge_coordinator,
+        )
+
+        max_concurrency = self.settings.judge_connection_max_concurrency
+        initial_concurrency = min(
+            self.settings.judge_connection_initial_concurrency,
+            max_concurrency,
+        )
+        configure_judge_coordinator(
+            CoordinatorPolicy(
+                initial_concurrency=initial_concurrency,
+                max_concurrency=max_concurrency,
+                max_queue_size=self.settings.judge_connection_max_queue_size,
+                max_queue_wait_sec=self.settings.judge_connection_max_queue_wait_sec,
+                ramp_up_successes=self.settings.judge_connection_ramp_up_successes,
+                max_cooldown_sec=self.settings.judge_connection_max_cooldown_sec,
+            )
+        )
 
         pool = CustomRuleWorkerPool(size=self.settings.custom_rule_worker_pool_size)
         pool.start()
@@ -126,6 +146,9 @@ class Runtime:
             await asyncio.gather(*list(self._master_cleanup_tasks), return_exceptions=True)
 
         from agentlens.diagnoser.executors.rule.custom.pool import set_custom_rule_worker_pool
+        from agentlens.infra.llm_judge import set_judge_coordinator
+
+        set_judge_coordinator(None)
 
         if hasattr(self, "_custom_rule_worker_pool") and self._custom_rule_worker_pool is not None:
             self._custom_rule_worker_pool.stop()

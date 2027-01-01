@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
+from contextlib import nullcontext
 from typing import Any
 
 import httpx
@@ -26,6 +28,15 @@ from agentlens.infra.llm_judge.attempts import (
     AttemptObservation,
     AttemptRefused,
     TokenUsage,
+)
+from agentlens.infra.llm_judge.coordinator import (
+    ConnectionLease,
+    JudgeConnectionCoordinator,
+    JudgeQueueCancelled,
+    JudgeQueueFull,
+    JudgeQueueTimeout,
+    connection_key_for,
+    parse_retry_after,
 )
 from agentlens.logging import get_logger
 
@@ -41,6 +52,7 @@ class JudgeUnavailable(RuntimeError):
     ) -> None:
         super().__init__(message)
         self.code = code
+        self.observations: list[dict[str, Any]] = []
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -384,6 +396,8 @@ class LLMJudge:
         max_tokens: int | None = None,
         transport: httpx.BaseTransport | None = None,
         response_limit_bytes: int | None = None,
+        coordinator: JudgeConnectionCoordinator | None = None,
+        connection_key: str | None = None,
     ) -> None:
         normalized_endpoint = base_url.strip().rstrip("/")
         self._anthropic_compatible = normalized_endpoint == "https://api.anthropic.com/v1"
@@ -408,6 +422,8 @@ class LLMJudge:
         )
         self.reasoning_effort = reasoning_effort
         self.max_tokens = max_tokens
+        self._coordinator = coordinator
+        self.connection_key = connection_key or connection_key_for(self.base_url, self.model)
         self._log = get_logger("llm_judge")
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
@@ -420,6 +436,7 @@ class LLMJudge:
         system_prompt: str | None = None,
         attribution: bool = False,
         logprobs: bool | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         """评判一条。耗尽重试仍失败 → JudgeUnavailable。"""
         if attribution:
@@ -459,90 +476,154 @@ class LLMJudge:
         failure_kind = ""
         status_code: int | None = None
         upstream_error: dict[str, str] = {}
+        final_error_code = ModelConnectionTestError.UNAVAILABLE
         count = 0
         observations = []
         retry_count = (
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
-            ticket = None
-            if attempts is not None:
+            lease: ConnectionLease | None = None
+            if self._coordinator is not None:
                 try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
+                    lease = self._coordinator.acquire(
+                        self.connection_key,
+                        cancel_event=cancel_event,
+                    )
+                except JudgeQueueFull as exc:
+                    last_err = str(exc)
+                    failure_kind = "queue_full"
+                    status_code = None
+                    upstream_error = {}
+                    final_error_code = ModelConnectionTestError.UNAVAILABLE
+                    break
+                except JudgeQueueTimeout as exc:
+                    last_err = str(exc)
+                    failure_kind = "queue_timeout"
+                    status_code = None
+                    upstream_error = {}
+                    final_error_code = (
+                        ModelConnectionTestError.RATE_LIMITED
+                        if exc.cooldown_remaining_sec > 0
+                        else ModelConnectionTestError.TIMEOUT
+                    )
+                    break
+
+            ticket = None
             parsed = None
             stop_retry = False
+            rate_limited = False
+            retry_after_sec: float | None = None
             usage = TokenUsage()
-            try:
-                resp = self._post(url, payload, headers)
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                last_err = "request error: " + type(exc).__name__
-                failure_kind = "request_error"
-                status_code = None
-                upstream_error = {}
-                error_code = (
-                    ModelConnectionTestError.TIMEOUT
-                    if isinstance(exc, httpx.TimeoutException)
-                    else ModelConnectionTestError.INVALID_REQUEST
-                    if isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol))
-                    else ModelConnectionTestError.CONNECTION_FAILED
-                    if isinstance(exc, httpx.TransportError)
-                    else ModelConnectionTestError.UNAVAILABLE
-                )
-                observation = AttemptObservation(
-                    "request_error", failure_kind="request_error", error_code=error_code
-                )
-            else:
-                status_code = resp.status_code
+            with lease if lease is not None else nullcontext():
+                if attempts is not None:
+                    try:
+                        ticket = attempts.claim()
+                        attempts.dispatch(ticket)
+                    except AttemptRefused:
+                        raise
+                    except Exception:
+                        raise AttemptAuditError("request permission persistence failed") from None
+                count += 1
                 try:
-                    usage = TokenUsage.from_response(resp.json())
-                except (ValueError, json.JSONDecodeError, UnicodeError, RecursionError):
-                    pass
-                upstream_error = _safe_upstream_error_metadata(resp)
-                error_code = _probe_response_error(
-                    resp, self.base_url, body_limit_bytes=self.response_limit_bytes or 64 * 1024
-                )
-                output_limit = bool(resp.extensions.get("response_limit_reached"))
-                try:
-                    output_limit = output_limit or resp.json()["choices"][0].get(
-                        "finish_reason"
-                    ) in {"length", "max_tokens"}
-                except (
-                    ValueError,
-                    KeyError,
-                    IndexError,
-                    TypeError,
-                    AttributeError,
-                    UnicodeError,
-                    RecursionError,
-                ):
-                    pass
-                if resp.status_code >= 400:
-                    failure_kind = "http_error"
-                    last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
-                    stop_retry = resp.status_code < 500 and resp.status_code != 429
+                    resp = self._post(url, payload, headers)
+                except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                    last_err = "request error: " + type(exc).__name__
+                    failure_kind = "request_error"
+                    status_code = None
+                    upstream_error = {}
+                    error_code: ModelConnectionTestError | None = (
+                        ModelConnectionTestError.TIMEOUT
+                        if isinstance(exc, httpx.TimeoutException)
+                        else ModelConnectionTestError.INVALID_REQUEST
+                        if isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol))
+                        else ModelConnectionTestError.CONNECTION_FAILED
+                        if isinstance(exc, httpx.TransportError)
+                        else ModelConnectionTestError.UNAVAILABLE
+                    )
+                    final_error_code = error_code or ModelConnectionTestError.UNAVAILABLE
+                    observation = AttemptObservation(
+                        "request_error", failure_kind="request_error", error_code=error_code
+                    )
+                    if lease is not None:
+                        lease.record_failure(transient=True)
                 else:
-                    parsed = (
-                        self._parse_attribution(resp)
-                        if attribution
-                        else self._parse_response(resp, logprobs=logprobs)
+                    status_code = resp.status_code
+                    try:
+                        usage = TokenUsage.from_response(resp.json())
+                    except (ValueError, json.JSONDecodeError, UnicodeError, RecursionError):
+                        pass
+                    upstream_error = _safe_upstream_error_metadata(resp)
+                    error_code = _probe_response_error(
+                        resp, self.base_url, body_limit_bytes=self.response_limit_bytes or 64 * 1024
                     )
-                    failure_kind = "unparseable_response" if parsed is None else ""
-                    last_err = (
-                        f"unparseable response: {_unparseable_detail(resp)}"
-                        if parsed is None
-                        else ""
+                    output_limit = bool(resp.extensions.get("response_limit_reached"))
+                    try:
+                        output_limit = output_limit or resp.json()["choices"][0].get(
+                            "finish_reason"
+                        ) in {"length", "max_tokens"}
+                    except (
+                        ValueError,
+                        KeyError,
+                        IndexError,
+                        TypeError,
+                        AttributeError,
+                        UnicodeError,
+                        RecursionError,
+                    ):
+                        pass
+                    if resp.status_code >= 400:
+                        failure_kind = "http_error"
+                        last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
+                        stop_retry = resp.status_code < 500 and resp.status_code != 429
+                    else:
+                        parsed = (
+                            self._parse_attribution(resp)
+                            if attribution
+                            else self._parse_response(resp, logprobs=logprobs)
+                        )
+                        failure_kind = "unparseable_response" if parsed is None else ""
+                        last_err = (
+                            f"unparseable response: {_unparseable_detail(resp)}"
+                            if parsed is None
+                            else ""
+                        )
+                    if parsed is None:
+                        final_error_code = error_code or ModelConnectionTestError.UNAVAILABLE
+                    observation = AttemptObservation(
+                        "response",
+                        status_code,
+                        failure_kind or None,
+                        usage,
+                        error_code,
+                        output_limit,
                     )
-                observation = AttemptObservation(
-                    "response", status_code, failure_kind or None, usage, error_code, output_limit
-                )
+                    rate_limited = (
+                        resp.status_code == 429
+                        or error_code == ModelConnectionTestError.RATE_LIMITED
+                    )
+                    if rate_limited:
+                        retry_after_header = resp.headers.get("retry-after")
+                        retry_after_sec = (
+                            self._coordinator.parse_retry_after(retry_after_header)
+                            if self._coordinator is not None
+                            else parse_retry_after(retry_after_header)
+                        )
+                        if lease is not None:
+                            lease.record_rate_limit(
+                                retry_after_sec=retry_after_sec,
+                                fallback_cooldown_sec=self.backoff_sec * (attempt + 1),
+                            )
+                    elif resp.status_code >= 500 or error_code == ModelConnectionTestError.TIMEOUT:
+                        if lease is not None:
+                            lease.record_failure(transient=True)
+                    elif 200 <= resp.status_code < 300 and error_code is None:
+                        if lease is not None:
+                            lease.record_success()
+                    elif lease is not None:
+                        lease.release()
             observations.append(observation.to_dict())
-            if attempts is not None:
+            if attempts is not None and ticket is not None:
                 try:
                     attempts.finish(ticket, observation)
                 except Exception:
@@ -555,7 +636,19 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                if self._coordinator is not None and rate_limited:
+                    continue
+                delay = (
+                    retry_after_sec
+                    if rate_limited and retry_after_sec is not None
+                    else self.backoff_sec * (attempt + 1)
+                )
+                if delay > 0:
+                    if cancel_event is not None:
+                        if cancel_event.wait(delay):
+                            raise JudgeQueueCancelled("judge retry cancelled")
+                    else:
+                        time.sleep(delay)
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,
@@ -566,8 +659,17 @@ class LLMJudge:
             log_fields["status_code"] = status_code
         log_fields.update(upstream_error)
         self._log.warning("llm_judge.unavailable", **log_fields)
-        attempt_label = "attempt" if count == 1 else "attempts"
-        error = JudgeUnavailable(f"judge failed after {count} {attempt_label}: {last_err}")
+        if count == 0:
+            error = JudgeUnavailable(
+                f"judge request rejected before dispatch: {last_err}",
+                code=final_error_code,
+            )
+        else:
+            attempt_label = "attempt" if count == 1 else "attempts"
+            error = JudgeUnavailable(
+                f"judge failed after {count} {attempt_label}: {last_err}",
+                code=final_error_code,
+            )
         error.observations = observations
         raise error
 
@@ -575,19 +677,28 @@ class LLMJudge:
         if self.response_limit_bytes is None:
             return self._client.post(url, json=payload, headers=headers)
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
+            safe_headers = (
+                {"retry-after": response.headers["retry-after"]}
+                if "retry-after" in response.headers
+                else None
+            )
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
                     # Preserve only transport success/failure, never the partial body.
                     return httpx.Response(
                         response.status_code,
+                        headers=safe_headers,
                         content=b"{}",
                         request=response.request,
                         extensions={"response_limit_reached": True},
                     )
                 chunks.extend(chunk)
             return httpx.Response(
-                response.status_code, content=bytes(chunks), request=response.request
+                response.status_code,
+                headers=safe_headers,
+                content=bytes(chunks),
+                request=response.request,
             )
 
     def probe(self) -> None:
@@ -631,9 +742,10 @@ class LLMJudge:
             except httpx.HTTPError:
                 failure = ModelConnectionTestError.UNAVAILABLE
             else:
-                failure = _probe_response_error(response, self.base_url)
-                if failure is None:
+                probe_failure = _probe_response_error(response, self.base_url)
+                if probe_failure is None:
                     return
+                failure = probe_failure
                 if response.status_code < 500 and response.status_code != 429:
                     break
             if attempt < self.max_retries:

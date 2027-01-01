@@ -158,6 +158,21 @@ CUSTOM 缺省和已保存的显式布尔配置不变，重新同步保留已有�
 `0..2` 的非布尔数值。正式 Judge 和 LLM Trial 发送该值；ModelConnection 连通性 probe 固定使用
 `0`。Builtin 创建和更新允许单独覆盖，重新同步保留当前合法值。Rule Diagnoser 不接受该字段。
 
+### Worker 按连接并发与限流协调参数
+
+单个 Worker 进程内按模型连接（优先 `model_connection_uuid`，无 UUID 时按归一化 `endpoint + model`）
+独立协调并发、有界等待队列、`Retry-After` 冷却和渐进恢复；一条连接触发 HTTP 429 冷却时不会阻塞其他健康连接，
+且排队等待阶段不占用 Task 请求预算。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `JUDGE_CONNECTION_INITIAL_CONCURRENCY` | `4` | 单连接初始并发上限，自动收敛到 `JUDGE_CONNECTION_MAX_CONCURRENCY` 以内 |
+| `JUDGE_CONNECTION_MAX_CONCURRENCY` | `8` | 单连接自适应并发上限（渐进恢复最高值） |
+| `JUDGE_CONNECTION_MAX_QUEUE_SIZE` | `32` | 单连接有界等待队列最大长度，满队列时快速失败 |
+| `JUDGE_CONNECTION_MAX_QUEUE_WAIT_SEC` | `30` | 单次请求在连接队列/冷却中的最大等待时间（秒），超时快速失败 |
+| `JUDGE_CONNECTION_MAX_COOLDOWN_SEC` | `60` | `Retry-After` 与限流冷却时长上界（秒） |
+| `JUDGE_CONNECTION_RAMP_UP_SUCCESSES` | `2` | 冷却后触发并发 `+1` 渐进恢复所需的连续成功次数 |
+
 ## Custom Rule 沙箱参数
 
 Custom Rule 在独立 worker 进程池中执行。超时或沙箱异常会计入连续失败；达到熔断阈值后，

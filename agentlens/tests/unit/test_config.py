@@ -1,3 +1,6 @@
+import pytest
+from pydantic import ValidationError
+
 from agentlens.config import Settings
 
 
@@ -55,6 +58,30 @@ def test_intervals_have_sensible_defaults(monkeypatch):
     assert s.task_cleanup_batch_size == 1000
     assert s.master_execute_concurrency == 10
     assert s.worker_execute_concurrency == 10
+    assert s.judge_connection_initial_concurrency == 4
+    assert s.judge_connection_max_concurrency == 8
+    assert s.judge_connection_max_queue_size == 32
+    assert s.judge_connection_max_queue_wait_sec == 30.0
+    assert s.judge_connection_max_cooldown_sec == 60.0
+    assert s.judge_connection_ramp_up_successes == 2
     assert s.custom_rule_worker_pool_size == 3
     assert s.exec_timeout == 5.0
     assert s.log_retention_days == 7
+
+
+@pytest.mark.parametrize(
+    "env_var",
+    ["JUDGE_CONNECTION_MAX_QUEUE_WAIT_SEC", "JUDGE_CONNECTION_MAX_COOLDOWN_SEC"],
+)
+@pytest.mark.parametrize("bad_value", ["nan", "inf", "-inf"])
+def test_judge_coordinator_float_settings_reject_non_finite_values(monkeypatch, env_var, bad_value):
+    monkeypatch.setenv("AGENTLENS_OB_URL", "x")
+    monkeypatch.setenv("AGENTLENS_TOKEN", "x")
+    monkeypatch.setenv("AGENTLENS_HOSTNAME", "h")
+    monkeypatch.setenv("AGENTLENS_IP", "i")
+    monkeypatch.setenv("SIGNOZ_OB_URL", "x")
+    monkeypatch.setenv("SIGNOZ_ORG_ID", "x")
+    monkeypatch.setenv("ANTCOLLECTOR_ENDPOINT", "x")
+    monkeypatch.setenv(env_var, bad_value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

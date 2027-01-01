@@ -66,6 +66,11 @@ from agentlens.domain.task_stats import (
     record_source,
 )
 from agentlens.domain.trace_source import NativeTraceSource
+from agentlens.infra.llm_judge import (
+    JudgeConnectionCoordinator,
+    connection_key_for,
+    get_judge_coordinator,
+)
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
@@ -105,7 +110,7 @@ from agentlens.service.trace_deletion import NativeTraceDeletion, frozen_admissi
 DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
 DEFAULT_PRE_EVALUATE_BATCH_SIZE = 100
-_DIAGNOSIS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="diagnosis")
+_MAX_DIAGNOSERS_PER_TRACE_WORKERS = 8
 _ANSWER_PREVIEW = 500
 
 
@@ -448,6 +453,7 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        judge_coordinator: JudgeConnectionCoordinator | None = None,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -459,6 +465,9 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._judge_coordinator = (
+            judge_coordinator if judge_coordinator is not None else get_judge_coordinator()
+        )
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -467,6 +476,7 @@ class Runner:
         )
         self._log = get_logger("runner")
         self._executor_cache: dict[str, Executor] = {}
+        self._eval_pool: ThreadPoolExecutor | None = None
         self._active_acc: _RunAcc | None = None
         self._execution_snapshot: dict | None = None
         self._native_sources: dict[str, NativeTraceSource] = {}
@@ -595,6 +605,11 @@ class Runner:
             self._close_executors()
 
     def _close_executors(self) -> None:
+        if self._eval_pool is not None:
+            try:
+                self._eval_pool.shutdown(wait=True)
+            finally:
+                self._eval_pool = None
         for executor in self._executor_cache.values():
             try:
                 executor.close()
@@ -759,6 +774,24 @@ class Runner:
                             )
 
                         executor.configure_sandbox(execute_remote, profile)
+            if isinstance(executor, LlmMetricExecutor):
+                model = runtime_spec.get("model") or {}
+                endpoint = model.get("endpoint")
+                model_id = model.get("model_id")
+                connection_uuid = runtime_spec.get("model_connection_uuid")
+                connection_key = (
+                    connection_key_for(
+                        str(endpoint or ""),
+                        str(model_id or ""),
+                        connection_uuid=connection_uuid
+                        if isinstance(connection_uuid, str)
+                        else None,
+                    )
+                    if (isinstance(connection_uuid, str) and connection_uuid.strip())
+                    or (endpoint and model_id)
+                    else None
+                )
+                executor.configure_coordinator(self._judge_coordinator, connection_key)
             policy = validate_execution_policy(
                 (self._execution_snapshot or {}).get("execution_policy")
             )
@@ -1275,6 +1308,7 @@ class Runner:
                     )
 
             pending = []
+            to_execute = []
             for item in active:
                 d = item["diagnoser"]
                 executor = item["executor"]
@@ -1300,9 +1334,26 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
-                )
+                to_execute.append((item, executor))
+
+            if len(to_execute) == 1:
+                item, executor = to_execute[0]
+                fut: Future = Future()
+                try:
+                    fut.set_result(execute_with_applicability(executor, trace))
+                except Exception as exc:  # noqa: BLE001
+                    fut.set_exception(exc)
+                pending.append((item, fut))
+            elif len(to_execute) > 1:
+                if self._eval_pool is None:
+                    self._eval_pool = ThreadPoolExecutor(
+                        max_workers=min(_MAX_DIAGNOSERS_PER_TRACE_WORKERS, len(prepared)),
+                        thread_name_prefix="diagnosis",
+                    )
+                for item, executor in to_execute:
+                    pending.append(
+                        (item, self._eval_pool.submit(execute_with_applicability, executor, trace))
+                    )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:

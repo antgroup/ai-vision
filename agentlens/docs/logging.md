@@ -58,6 +58,9 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.phase2_batch` | `task_uuid`, `batch`, `trace_ids`, `pre_evaluate_rows`, `hydrated_trace_ids`, `spans` | grouped batch 对应的 phase1 目标行数、完整 Trace 补拉数和 span 数 |
 | `runner.pre_evaluate_failed` | `task_uuid`, `diagnoser_name`, `target_id`, `error` | 单个 Executor pre_evaluate 异常；该诊断器回退完整 evaluate |
 | `llm_judge.unavailable` | `err`, `model`, `attempts`, `failure_kind`, `status_code?`, `upstream_error_type?`, `upstream_error_code?` | LLM Judge 最终失败；只记录安全分类、HTTP status 和固定白名单标识，不记录响应 body、请求体、Prompt、请求头或 API Key |
+| `llm_judge.connection_cooldown` | `connection`, `cooldown_sec`, `limit`, `in_flight`, `queued` | `WARNING`；单模型连接收到限流/429 进入或延长冷却并将并发降至探测值，仅记录连接 UUID 或脱敏 host/model |
+| `llm_judge.connection_ramp_up` | `connection`, `limit`, `max_concurrency` | `INFO`；单模型连接冷却后经连续成功逐步提升并发上限 |
+| `llm_judge.connection_queue_rejected` | `connection`, `reason`, `queued`, `in_flight`, `limit`, `max_queue_size?`, `cooldown_remaining_sec?` | `WARNING`；单模型连接队列满、等待超时或冷却超过等待预算而快速拒绝（未消费请求预算） |
 | `runner.project_none` | `task_uuid`, `target_id`, `spans`, `error` | Trace 未能生成 Projection；读取 spans 的 Executor 可继续，调用 `require_projection()` 的 Executor 记 FAILED |
 | `runner.executor_failed` | `task_uuid`, `diagnoser_name`, `error` | Executor 抛异常，Runner 为该诊断器生成 FAILED 记录 |
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
