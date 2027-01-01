@@ -72,6 +72,7 @@ export type FixtureState = {
   diagnoseStatsStatus?: number
   diagnoseStatsSignalOnly?: boolean
   extraRuleOption?: boolean
+  pilotMarket?: boolean
   detailError?: boolean
   partialTrace?: boolean
   metricsError?: boolean
@@ -837,6 +838,64 @@ export function guideFixture(
               },
             ],
           },
+        },
+        ...(state.pilotMarket
+          ? [
+              {
+                agent_product: "Codex",
+                agent_name: "Codex",
+                display_name: "Codex",
+                display_scope: "ALL",
+                category: "CUSTOM",
+                description: "Codex",
+                icon: null,
+                capabilities: { supports_trace: true },
+                setup_mode: "CLI",
+                config_guide: {
+                  schema: "v2",
+                  plugin_key: "codex",
+                  pilot: {
+                    agent_id: "codex",
+                    platforms: ["macos", "linux", "windows"],
+                  },
+                  sections: [],
+                },
+              },
+              {
+                agent_product: "HiddenPilot",
+                agent_name: "HiddenPilot",
+                display_name: "Hidden Pilot",
+                display_scope: "HIDDEN",
+                category: "CUSTOM",
+                description: "Hidden Pilot",
+                icon: null,
+                capabilities: { supports_trace: true },
+                setup_mode: "CLI",
+                config_guide: {
+                  schema: "v2",
+                  plugin_key: "hidden-pilot",
+                  pilot: {
+                    agent_id: "hidden-pilot",
+                    platforms: ["macos", "linux"],
+                  },
+                  sections: [],
+                },
+              },
+            ]
+          : []),
+      ],
+    })
+  }
+  if (path === "/api/v1/pilot-support") {
+    return ok({
+      updated_at: null,
+      rows: [
+        {
+          id: "codex",
+          client: "Codex",
+          darwin: "supported",
+          linux: "supported",
+          win32: "supported",
         },
       ],
     })

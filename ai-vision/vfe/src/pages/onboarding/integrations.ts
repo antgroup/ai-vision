@@ -198,6 +198,95 @@ export function getAgentMarketGroups<T extends CatalogEntry>(agentTypes: T[]) {
   return { integrations, builtInAgents, pluginAgents }
 }
 
+// Group market cards only; each variant retains its own catalog and project identity.
+export const pilotMarketFamilies = new Map([
+  ["AntigravityCLI", "Antigravity"],
+  ["CodeBuddyIDEIntl", "CodeBuddyIDE"],
+  ["DoubaoWork", "Doubao"],
+  ["QoderCN", "Qoder"],
+  ["QoderWork", "Qoder"],
+  ["QoderWorkCN", "Qoder"],
+  ["QwenWorkCN", "QwenCodeCLI"],
+  ["TraeCN", "TraeAgent"],
+  ["WorkBuddyAI", "WorkBuddy"],
+])
+
+export const pilotFamilyTitles = new Map([
+  ["Doubao", "doubao"],
+  ["QwenCodeCLI", "qwen"],
+  ["TraeAgent", "trae"],
+])
+
+export function marketPilotFamily(entry: {
+  agent_product: string
+  config_guide?: unknown
+}) {
+  const guide = record(entry.config_guide)
+  return guide?.schema === "v2" && guide.pilot
+    ? (pilotMarketFamilies.get(entry.agent_product) ?? entry.agent_product)
+    : entry.agent_product
+}
+
+export type AgentMarketModalCard<T extends CatalogEntry> = {
+  agentType: T
+  variants?: T[]
+  familyTitleKey?: string
+}
+
+export function getAgentMarketModalCards<T extends CatalogEntry>(
+  agentTypes: T[]
+) {
+  const { integrations, builtInAgents, pluginAgents } =
+    getAgentMarketGroups(agentTypes)
+  const pilotFamilies = new Map<string, T[]>()
+  for (const agent of pluginAgents) {
+    const family = marketPilotFamily(agent)
+    const members = pilotFamilies.get(family) ?? []
+    members.push(agent)
+    pilotFamilies.set(family, members)
+  }
+  const pluginCards: AgentMarketModalCard<T>[] = Array.from(
+    pilotFamilies,
+    ([family, members]) => {
+      const agentType =
+        members.find((member) => member.agent_product === family) ?? members[0]
+      const variants =
+        members.length > 1
+          ? [agentType, ...members.filter((member) => member !== agentType)]
+          : undefined
+      return {
+        agentType,
+        variants,
+        familyTitleKey: variants
+          ? pilotFamilyTitles.get(agentType.agent_product)
+          : undefined,
+      }
+    }
+  )
+  return { integrations, builtInAgents, pluginAgents, pluginCards }
+}
+
+export function findAgentMarketSetupCard<T extends CatalogEntry>(
+  setupProduct: string | null,
+  agentTypes: T[]
+): AgentMarketModalCard<T> | null {
+  if (!setupProduct) return null
+  const { builtInAgents, pluginCards } = getAgentMarketModalCards(agentTypes)
+  const builtIn = builtInAgents.find(
+    (entry) => entry.agent_product === setupProduct
+  )
+  if (builtIn) {
+    return { agentType: builtIn }
+  }
+  return (
+    pluginCards.find(
+      (card) =>
+        card.agentType.agent_product === setupProduct ||
+        card.variants?.some((variant) => variant.agent_product === setupProduct)
+    ) ?? null
+  )
+}
+
 export function getIntegrationProjectIdentity(
   project: {
     agent_product: string

@@ -21,8 +21,8 @@ import { clearResultCache } from "@/agents/lib/dashboardQueryAdapter"
 import { isOnboardingDemoAgent } from "@/agents/lib/agent-display"
 import {
   DemoConsentDialog,
+  type DemoImportScenario,
   type DemoReceipt,
-  type DemoScenario,
 } from "./DemoConsentDialog"
 import {
   assistantSteps,
@@ -488,9 +488,13 @@ function GuideSession({
       demoOpener.current = null
     })
   }
+  const closeDemoForNavigation = () => {
+    demoOpener.current = null
+    setDemoOfferScope(null)
+  }
   const enterDemo = async (
     receipt: DemoReceipt,
-    scenario: DemoScenario,
+    scenario: DemoImportScenario,
     signal: AbortSignal
   ) => {
     if (!currentSpace || !user) return
@@ -527,7 +531,7 @@ function GuideSession({
       status: "active",
       demo: demoState,
     }
-    const guidedDirectStep: Partial<Record<DemoScenario, GuideStep>> = {
+    const guidedDirectStep: Partial<Record<DemoImportScenario, GuideStep>> = {
       assistant: "assistantTotals",
       subagent: "subagentBranch",
       skill: "skillShortfall",
@@ -1587,6 +1591,7 @@ function GuideSession({
           spaceId={currentSpace.id}
           hasDemoAgent={agents.some(isOnboardingDemoAgent)}
           onClose={closeDemo}
+          onNavigateClose={closeDemoForNavigation}
           onReady={enterDemo}
         />
       )}

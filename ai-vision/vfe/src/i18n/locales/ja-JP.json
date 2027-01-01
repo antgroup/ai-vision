@@ -7888,14 +7888,57 @@
         "memory": {
           "title": "セッションをまたぐ記憶",
           "description": "前のセッションで保存した設定を、後のセッションで読み出した結果を確認します。"
+        },
+        "pilotCapture": {
+          "title": "LoongSuite Pilot の本文収集プレビュー",
+          "description": "実環境の設定を変更せず、Codex と OTLP の設定変化および模擬トレース項目を比較します。"
         }
       },
       "reopenDescription": "このスペースの既存のデモ Agent で開くシナリオを選択します。トークン数と費用はシミュレーション値です。",
       "openScene": "シナリオを開く",
+      "openPreview": "プレビューを開く",
       "confirm": "作成して取り込む",
       "working": "デモ Agent を準備し、サンプルトレースの読み取りを確認しています…",
       "failed": "サンプルトレースまたは組み込みルールを準備できませんでした。再試行してください。",
-      "retry": "サンプルの準備を再試行"
+      "retry": "サンプルの準備を再試行",
+      "pilotCapture": {
+        "title": "LoongSuite Pilot の本文収集をプレビュー",
+        "description": "プレースホルダー認証情報を使って、模擬 Codex タスクで本文収集がオフとオンの場合の違いを比較します。実際の Pilot 設定やプロジェクトには影響しません。",
+        "simulatedBadge": "模擬データ",
+        "toggleLabel": "入力と出力の本文を収集",
+        "toggleHelp": "プレビュー専用です。Codex クライアント設定と OTLP トレース設定を連動して切り替え、ローカル設定は変更しません。",
+        "stateOff": "オフ · メタデータのみ",
+        "stateOn": "オン · 本文とツール入出力を含む",
+        "taskHeading": "模擬 Codex タスクのテレメトリ項目",
+        "taskSimulatedLabel": "合成サンプル（実セッションではありません）",
+        "durationMs": "{{ms}} ms",
+        "statusOk": "成功 (OK)",
+        "fields": {
+          "toolName": "ツール名",
+          "duration": "所要時間",
+          "status": "ステータス",
+          "question": "質問の例",
+          "toolArguments": "ツール引数",
+          "toolResult": "ツール結果",
+          "answer": "回答の例"
+        },
+        "sample": {
+          "question": "ステージング環境のビルドが設定検証で失敗した原因を確認してください。",
+          "answer": "ステージング環境の設定検証は OTLP_ENDPOINT が未設定のため失敗しました。環境変数に追加してから再実行してください。"
+        },
+        "omittedNotice": "既定では本文収集はオフです。ツール名・所要時間・ステータスのみが表示され、収集を有効にするまで質問の例、回答の例、ツール引数、ツール結果は含まれません。",
+        "configHeading": "生成される設定のプレビュー",
+        "configDescription": "本番用の LoongSuite Pilot 設定ジェネレーターとプレースホルダー認証情報で生成しています。両方のフラグが同時に更新されます。",
+        "clientConfigTitle": "クライアント設定（agents.codex）",
+        "otlpConfigTitle": "OTLP 設定（otlpTrace）",
+        "fullConfigSummary": "config.json 全体のプレビューを表示",
+        "verifyHeading": "セットアップ後の確認方法",
+        "verifySteps": "実際に有効にするには、Codex セットアップウィザードを開いて本文収集を有効化し、config.json を保存して LoongSuite Pilot を再起動したうえで、新しい Codex タスクを実行します。AI Vision で新しいトレースを開き、ユーザー入力・モデル応答・ツール入出力が記録されていることを確認してください。",
+        "verifyCaveat": "ここでの模擬出力はローカル設定の正常動作を証明するものではなく、以前のトレースで欠落した本文を復元することもできません。",
+        "safetyNote": "このプレビューはローカルセッションを読み取らず、認証情報を要求せず、プロジェクトの作成や取り込みも行いません。再度開くとトグルはオフにリセットされます。実際の変更にはセットアップウィザードでの確認が必要です。",
+        "back": "シナリオ一覧に戻る",
+        "openSetupWizard": "Codex セットアップウィザードを開く"
+      }
     },
     "dashboardAction": "ダッシュボードのガイド",
     "title": "はじめてのガイド",

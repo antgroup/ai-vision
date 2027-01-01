@@ -4,6 +4,7 @@ import {
   CircleDollarSign,
   CircleHelp,
   Database,
+  Eye,
   GitBranch,
   Play,
   Plug,
@@ -28,6 +29,7 @@ import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
 import { getCurrentLocale } from "@/i18n"
+import { PilotCapturePreview } from "./PilotCapturePreview"
 
 export interface DemoReceipt {
   agent_uuid: string
@@ -68,9 +70,11 @@ const demoScenarios = [
   { id: "skill", icon: Puzzle, featured: false },
   { id: "decision", icon: GitBranch, featured: false },
   { id: "memory", icon: Database, featured: false },
+  { id: "pilotCapture", icon: Eye, featured: true },
 ] as const
 
 export type DemoScenario = (typeof demoScenarios)[number]["id"]
+export type DemoImportScenario = Exclude<DemoScenario, "pilotCapture">
 
 function isTraceAnchor(
   anchor: DemoTraceAnchor | null | undefined
@@ -197,21 +201,28 @@ export function DemoConsentDialog({
   spaceId,
   hasDemoAgent,
   onClose,
+  onNavigateClose,
   onReady,
 }: {
   spaceId: string
   hasDemoAgent: boolean
   onClose: () => void
+  onNavigateClose?: () => void
   onReady: (
     demo: DemoReceipt,
-    scenario: DemoScenario,
+    scenario: DemoImportScenario,
     signal: AbortSignal
   ) => Promise<void>
 }) {
   const { t } = useTranslation()
   const radioGroup = useId()
   const request = useRef<AbortController | null>(null)
+  const returnedFromPreview = useRef(false)
+  const radioRefs = useRef<
+    Partial<Record<DemoScenario, HTMLInputElement | null>>
+  >({})
   const [scenario, setScenario] = useState<DemoScenario>("guided")
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [status, setStatus] = useState<"confirm" | "working" | "error">(
     "confirm"
   )
@@ -223,8 +234,19 @@ export function DemoConsentDialog({
     },
     []
   )
+  useEffect(() => {
+    if (!previewOpen && returnedFromPreview.current) {
+      returnedFromPreview.current = false
+      radioRefs.current[scenario]?.focus()
+    }
+  }, [previewOpen, scenario])
 
   const confirm = async () => {
+    if (scenario === "pilotCapture") {
+      setStatus("confirm")
+      setPreviewOpen(true)
+      return
+    }
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
@@ -347,6 +369,12 @@ export function DemoConsentDialog({
     controller?.abort()
     onClose()
   }
+  const closeForNavigation = () => {
+    const controller = request.current
+    request.current = null
+    controller?.abort()
+    ;(onNavigateClose ?? onClose)()
+  }
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
@@ -355,89 +383,113 @@ export function DemoConsentDialog({
         showCloseButton={false}
         className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden [@media(max-height:420px)]:grid-rows-[auto_auto_auto] [@media(max-height:420px)]:overflow-y-auto"
       >
-        <DialogHeader>
-          <DialogTitle>{t("productGuide.demo.entry")}</DialogTitle>
-          <DialogDescription>
-            {t(
-              hasDemoAgent
-                ? "productGuide.demo.reopenDescription"
-                : "productGuide.demo.description"
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
-          <fieldset disabled={status === "working"} className="min-w-0">
-            <legend className="mb-2 text-sm font-medium">
-              {t("productGuide.demo.selectScenario")}
-            </legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {demoScenarios.map(({ id, icon: Icon, featured }) => (
-                <label
-                  key={id}
-                  className={
-                    featured ? "block min-w-0 sm:col-span-2" : "block min-w-0"
-                  }
-                >
-                  <input
-                    className="peer sr-only"
-                    type="radio"
-                    name={radioGroup}
-                    value={id}
-                    checked={scenario === id}
-                    aria-labelledby={`${radioGroup}-${id}-title`}
-                    aria-describedby={`${radioGroup}-${id}-description`}
-                    onChange={() => setScenario(id)}
-                  />
-                  <span className="flex h-full cursor-pointer items-start gap-3 rounded-lg border p-2.5 text-start peer-checked:border-primary peer-checked:bg-muted peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 peer-disabled:cursor-wait sm:p-3">
-                    <Icon
-                      className="mt-0.5 size-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0">
-                      <span
-                        id={`${radioGroup}-${id}-title`}
-                        className="block text-sm font-medium text-balance"
-                      >
-                        {t(`productGuide.demo.scenarios.${id}.title`)}
+        {previewOpen ? (
+          <PilotCapturePreview
+            spaceId={spaceId}
+            onBack={() => {
+              returnedFromPreview.current = true
+              setPreviewOpen(false)
+            }}
+            onClose={close}
+            onOpenSetupWizard={closeForNavigation}
+          />
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>{t("productGuide.demo.entry")}</DialogTitle>
+              <DialogDescription>
+                {t(
+                  hasDemoAgent
+                    ? "productGuide.demo.reopenDescription"
+                    : "productGuide.demo.description"
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
+              <fieldset disabled={status === "working"} className="min-w-0">
+                <legend className="mb-2 text-sm font-medium">
+                  {t("productGuide.demo.selectScenario")}
+                </legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {demoScenarios.map(({ id, icon: Icon, featured }) => (
+                    <label
+                      key={id}
+                      className={
+                        featured
+                          ? "block min-w-0 sm:col-span-2"
+                          : "block min-w-0"
+                      }
+                    >
+                      <input
+                        ref={(element) => {
+                          radioRefs.current[id] = element
+                        }}
+                        className="peer sr-only"
+                        type="radio"
+                        name={radioGroup}
+                        value={id}
+                        checked={scenario === id}
+                        aria-labelledby={`${radioGroup}-${id}-title`}
+                        aria-describedby={`${radioGroup}-${id}-description`}
+                        onChange={() => {
+                          setScenario(id)
+                          if (status === "error") setStatus("confirm")
+                        }}
+                      />
+                      <span className="flex h-full cursor-pointer items-start gap-3 rounded-lg border p-2.5 text-start peer-checked:border-primary peer-checked:bg-muted peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 peer-disabled:cursor-wait sm:p-3">
+                        <Icon
+                          className="mt-0.5 size-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0">
+                          <span
+                            id={`${radioGroup}-${id}-title`}
+                            className="block text-sm font-medium text-balance"
+                          >
+                            {t(`productGuide.demo.scenarios.${id}.title`)}
+                          </span>
+                          <span
+                            id={`${radioGroup}-${id}-description`}
+                            className="mt-0.5 block text-xs leading-relaxed text-balance text-muted-foreground"
+                          >
+                            {t(`productGuide.demo.scenarios.${id}.description`)}
+                          </span>
+                        </span>
                       </span>
-                      <span
-                        id={`${radioGroup}-${id}-description`}
-                        className="mt-0.5 block text-xs leading-relaxed text-balance text-muted-foreground"
-                      >
-                        {t(`productGuide.demo.scenarios.${id}.description`)}
-                      </span>
-                    </span>
-                  </span>
-                </label>
-              ))}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
             </div>
-          </fieldset>
-        </div>
-        <div className="space-y-2">
-          {status === "working" && (
-            <p role="status" className="text-sm">
-              {t("productGuide.demo.working")}
-            </p>
-          )}
-          {status === "error" && (
-            <p role="alert" className="text-sm text-destructive">
-              {t("productGuide.demo.failed")}
-            </p>
-          )}
-          <DialogFooter className="flex-row flex-wrap justify-end">
-            <Button variant="outline" onClick={close}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              disabled={status === "working"}
-              onClick={() => void confirm()}
-            >
-              {t(
-                `productGuide.demo.${status === "error" ? "retry" : hasDemoAgent ? "openScene" : "confirm"}`
+            <div className="space-y-2">
+              {status === "working" && (
+                <p role="status" className="text-sm">
+                  {t("productGuide.demo.working")}
+                </p>
               )}
-            </Button>
-          </DialogFooter>
-        </div>
+              {status === "error" && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("productGuide.demo.failed")}
+                </p>
+              )}
+              <DialogFooter className="flex-row flex-wrap justify-end">
+                <Button variant="outline" onClick={close}>
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  disabled={status === "working"}
+                  onClick={() => void confirm()}
+                >
+                  {t(
+                    scenario === "pilotCapture"
+                      ? "productGuide.demo.openPreview"
+                      : `productGuide.demo.${status === "error" ? "retry" : hasDemoAgent ? "openScene" : "confirm"}`
+                  )}
+                </Button>
+              </DialogFooter>
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   )

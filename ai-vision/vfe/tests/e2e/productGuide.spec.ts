@@ -252,10 +252,15 @@ test("returning users can open the scenario picker from the phone-sized header",
   await expect(trigger).toBeVisible()
   await trigger.click()
   const picker = page.getByRole("dialog", { name: text("demo.entry") })
-  await expect(picker.getByRole("radio")).toHaveCount(9)
+  await expect(picker.getByRole("radio")).toHaveCount(10)
   await expect(
     picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
   ).toBeChecked()
+  await expect(
+    picker.getByRole("radio", {
+      name: text("demo.scenarios.pilotCapture.title"),
+    })
+  ).toBeVisible()
   const memoryTitle = text("demo.scenarios.memory.title")
   await picker.getByText(memoryTitle, { exact: true }).click()
   await expect(picker.getByRole("radio", { name: memoryTitle })).toBeChecked()
@@ -1887,7 +1892,15 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       .getByRole("button", { name: text("demo.headerEntry"), exact: true })
       .click()
     const picker = page.getByRole("dialog", { name: text("demo.entry") })
-    await expect(picker.getByRole("radio")).toHaveCount(9)
+    await expect(picker.getByRole("radio")).toHaveCount(10)
+    await expect(
+      picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
+    ).toBeChecked()
+    await expect(
+      picker.getByRole("radio", {
+        name: text("demo.scenarios.pilotCapture.title"),
+      })
+    ).toBeVisible()
     for (const width of [320, 390, 640, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       const metrics = await picker.evaluate((dialog) => {
@@ -3033,3 +3046,246 @@ for (const { language, viewport } of [
     expect(errors).toEqual([])
   })
 }
+
+for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
+  test(`LoongSuite Pilot content capture preview compares off/on states, resets on reopen, and links voluntarily to Codex setup in ${language}`, async ({
+    page,
+  }) => {
+    const initialAgentsLoaded = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/v2/spaces/${guideSpace}/agents` &&
+        response.request().method() === "GET"
+    )
+    const { state, text, errors } = await prepareGuide(
+      page,
+      { noAgent: true, empty: true, guidePending: false, pilotMarket: true },
+      language,
+      `/dashboard?spaceId=${guideSpace}&range=7d`
+    )
+    const previewRequests: string[] = []
+    const recordPreviewRequest = (request: {
+      method: () => string
+      url: () => string
+    }) => {
+      const url = new URL(request.url())
+      if (url.pathname.startsWith("/api/")) {
+        previewRequests.push(`${request.method()} ${url.pathname}`)
+      }
+    }
+    const networkMutations: string[] = []
+    page.on("request", (request) => {
+      if (request.method() !== "GET") {
+        networkMutations.push(
+          `${request.method()} ${new URL(request.url()).pathname}`
+        )
+      }
+    })
+
+    const headerTrigger = page.getByRole("button", {
+      name: text("demo.headerEntry"),
+      exact: true,
+    })
+    await initialAgentsLoaded
+    await expect(headerTrigger).toBeVisible()
+    await page.waitForLoadState("networkidle")
+    page.on("request", recordPreviewRequest)
+
+    await headerTrigger.click()
+    const picker = page.getByRole("dialog", { name: text("demo.entry") })
+    await expect(picker.getByRole("radio")).toHaveCount(10)
+    await expect(
+      picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
+    ).toBeChecked()
+
+    await picker
+      .getByText(text("demo.scenarios.pilotCapture.title"), { exact: true })
+      .click()
+    await picker
+      .getByRole("button", { name: text("demo.openPreview"), exact: true })
+      .click()
+
+    const previewDialog = page.getByRole("dialog", {
+      name: text("demo.pilotCapture.title"),
+    })
+    await expect(previewDialog).toBeVisible()
+    await expect(
+      previewDialog.getByTestId("pilot-capture-simulated-badge")
+    ).toContainText(text("demo.pilotCapture.simulatedBadge"))
+
+    const toggle = previewDialog.getByRole("checkbox", {
+      name: new RegExp(text("demo.pilotCapture.toggleLabel")),
+    })
+    await expect(toggle).not.toBeChecked()
+    await expect(toggle).toBeFocused()
+
+    // Default OFF state shows tool metadata only and keeps both configs false.
+    const taskPreview = previewDialog.getByTestId("pilot-capture-task-preview")
+    await expect(taskPreview).toContainText("shell_command")
+    await expect(taskPreview).toContainText("420 ms")
+    await expect(taskPreview).toContainText("OK")
+    await expect(
+      previewDialog.getByTestId("pilot-capture-omitted-notice")
+    ).toBeVisible()
+    await expect(
+      previewDialog.getByTestId("pilot-capture-content-fields")
+    ).toHaveCount(0)
+    await expect(taskPreview).not.toContainText("npm run check:config")
+    await expect(taskPreview).not.toContainText("OTLP_ENDPOINT")
+
+    const clientConfig = previewDialog.getByTestId(
+      "pilot-capture-client-config"
+    )
+    const otlpConfig = previewDialog.getByTestId("pilot-capture-otlp-config")
+    await expect(clientConfig).toContainText('"captureMessageContent": false')
+    await expect(otlpConfig).toContainText('"captureMessageContent": false')
+    await expect(otlpConfig).toContainText("<AI_VISION_ORIGIN>")
+    await expect(otlpConfig).toContainText(
+      "<BASE64_AGENT_UUID_AND_PROJECT_KEY>"
+    )
+
+    // Verification guidance and caveat are visible.
+    const verifyNote = previewDialog.getByTestId(
+      "pilot-capture-verification-note"
+    )
+    await expect(verifyNote).toContainText(
+      text("demo.pilotCapture.verifySteps")
+    )
+    await expect(verifyNote).toContainText(
+      text("demo.pilotCapture.verifyCaveat")
+    )
+
+    // Enable capture -> reveals question, answer, tool arguments & result and updates both configs together.
+    await toggle.check()
+    await expect(toggle).toBeChecked()
+    const contentFields = previewDialog.getByTestId(
+      "pilot-capture-content-fields"
+    )
+    await expect(contentFields).toBeVisible()
+    await expect(contentFields).toContainText(
+      text("demo.pilotCapture.sample.question")
+    )
+    await expect(contentFields).toContainText(
+      text("demo.pilotCapture.sample.answer")
+    )
+    await expect(contentFields).toContainText("npm run check:config")
+    await expect(contentFields).toContainText("OTLP_ENDPOINT")
+    await expect(clientConfig).toContainText('"captureMessageContent": true')
+    await expect(otlpConfig).toContainText('"captureMessageContent": true')
+
+    // Back to scenarios preserves keyboard focus on the selected scenario radio and resets toggle on re-entry.
+    await previewDialog
+      .getByRole("button", {
+        name: text("demo.pilotCapture.back"),
+        exact: true,
+      })
+      .click()
+    await expect(
+      picker.getByRole("radio", {
+        name: text("demo.scenarios.pilotCapture.title"),
+      })
+    ).toBeFocused()
+    await picker
+      .getByRole("button", { name: text("demo.openPreview"), exact: true })
+      .click()
+    await expect(toggle).not.toBeChecked()
+    await expect(toggle).toBeFocused()
+    await toggle.check()
+    await expect(toggle).toBeChecked()
+
+    // Close and reopen -> resets scenario to Guided and capture toggle to OFF.
+    await previewDialog
+      .getByRole("button", {
+        name: uiText(language, "common.close"),
+        exact: true,
+      })
+      .click()
+    await expect(previewDialog).toHaveCount(0)
+
+    await headerTrigger.click()
+    await expect(
+      picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
+    ).toBeChecked()
+    await picker
+      .getByText(text("demo.scenarios.pilotCapture.title"), { exact: true })
+      .click()
+    await picker
+      .getByRole("button", { name: text("demo.openPreview"), exact: true })
+      .click()
+    await expect(toggle).not.toBeChecked()
+    await expect(clientConfig).toContainText('"captureMessageContent": false')
+    await expect(otlpConfig).toContainText('"captureMessageContent": false')
+
+    // Zero API requests of any kind during the entire preview interaction.
+    expect(previewRequests).toEqual([])
+    page.off("request", recordPreviewRequest)
+
+    // Voluntary navigation opens the Codex setup wizard without creating a project or fetching credentials.
+    await previewDialog
+      .getByRole("link", {
+        name: text("demo.pilotCapture.openSetupWizard"),
+      })
+      .click()
+    await expect(previewDialog).toHaveCount(0)
+    await expect(page).toHaveURL(/\/access\?.*tab=market/)
+    const setupGuide = page.getByTestId("pilot-setup-guide")
+    await expect(setupGuide).toBeVisible()
+    await expect(
+      setupGuide.getByRole("button", {
+        name: uiText(language, "agentAccess.createManualProject"),
+      })
+    ).toBeVisible()
+
+    // Closing the URL-opened Codex setup wizard clears ?setup= and restores focus to the Market tab (not document.body).
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: uiText(language, "common.close") })
+      .click()
+    await expect(setupGuide).toHaveCount(0)
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/access" &&
+        url.searchParams.get("tab") === "market" &&
+        !url.searchParams.has("setup")
+    )
+    await expect(
+      page.locator('[data-product-guide="agent-market-tab"]')
+    ).toBeFocused()
+
+    expect(networkMutations).toEqual([])
+    expect(state.demoWrites).toBeUndefined()
+    expect(state.creates).toBeUndefined()
+    expect(state.keyWrites).toBeUndefined()
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
+test("market ?setup= ignores hidden, integration, and unknown products while opening valid Codex setup", async ({
+  page,
+}) => {
+  for (const ignored of ["HiddenPilot", "langfuse", "UnknownProduct"]) {
+    const { state, errors } = await prepareGuide(
+      page,
+      { noAgent: true, empty: true, guidePending: false, pilotMarket: true },
+      "en-US",
+      `/access?spaceId=${guideSpace}&tab=market&setup=${ignored}`
+    )
+    await expect(
+      page.locator('[data-product-guide="agent-market"]')
+    ).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  }
+
+  const { state, errors } = await prepareGuide(
+    page,
+    { noAgent: true, empty: true, guidePending: false, pilotMarket: true },
+    "en-US",
+    `/access?spaceId=${guideSpace}&tab=market&setup=Codex`
+  )
+  await expect(page.getByTestId("pilot-setup-guide")).toBeVisible()
+  expect(state.unexpected).toEqual([])
+  expect(errors).toEqual([])
+})
