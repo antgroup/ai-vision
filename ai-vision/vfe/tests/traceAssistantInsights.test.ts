@@ -162,5 +162,92 @@ test("localized starters still resolve on reuse without persisting sample-specif
       }
     }
     assert.equal(insightFor(insightQuestion("coverage", translate)), "coverage")
+    assert.equal(
+      insightFor(insightQuestion("tool-consecutive", translate)),
+      "tool-consecutive"
+    )
   }
+})
+
+test("consecutive tool failures stay attached to tool breakdowns and archive without leaking names", async () => {
+  const sequence: EvidenceRow[] = [
+    {
+      ...rows[0],
+      id: "span-a1",
+      name: "secret.search",
+      tool: "secret.search",
+      service: "private-svc",
+      parentId: "root",
+      status: "error",
+      startMs: 100,
+      durationMs: 50,
+    },
+    {
+      ...rows[0],
+      id: "span-a2",
+      name: "secret.search",
+      tool: "secret.search",
+      service: "private-svc",
+      parentId: "root",
+      status: "error",
+      startMs: 200,
+      durationMs: 50,
+    },
+    {
+      ...rows[0],
+      id: "span-a3",
+      name: "secret.search",
+      tool: "secret.search",
+      service: "private-svc",
+      parentId: "root",
+      status: "ok",
+      startMs: 300,
+      durationMs: 50,
+    },
+    {
+      ...rows[0],
+      id: "span-b1",
+      name: "other.tool",
+      tool: "other.tool",
+      service: "private-svc",
+      parentId: "root",
+      status: "error",
+      startMs: 400,
+      durationMs: 50,
+    },
+    {
+      ...rows[0],
+      id: "span-a4",
+      name: "secret.search",
+      tool: "secret.search",
+      service: "private-svc",
+      parentId: "root",
+      status: "error",
+      startMs: 500,
+      durationMs: 50,
+    },
+  ]
+  const stats = await run(sequence)
+  const ask = (question: string) =>
+    answerLocally({ question, scope: "spans", stats, rows: sequence, t })
+  const byTool = ask("Compare failures by tool")
+  assert.equal(byTool.breakdown?.groups[0].errors, 3)
+  assert.equal(byTool.consecutiveFailures?.length, 1)
+  assert.deepEqual(byTool.consecutiveFailures?.[0].refs, [1, 2])
+  assert.equal(byTool.consecutiveFailures?.[0].immediateSuccessRef, 3)
+  const consecutiveOnly = ask("Which tools failed consecutively?")
+  assert.equal(consecutiveOnly.supported, true)
+  assert.deepEqual(consecutiveOnly.refs, [1, 2, 3])
+  assert.doesNotMatch(
+    archivedMeasures(consecutiveOnly, sequence.length, t).join(" "),
+    /secret\.search|other\.tool|private-svc|span-a/
+  )
+  const traceScope = answerLocally({
+    question: "Which tools failed consecutively?",
+    scope: "traces",
+    stats,
+    rows: sequence,
+    t,
+  })
+  assert.equal(traceScope.supported, false)
 })

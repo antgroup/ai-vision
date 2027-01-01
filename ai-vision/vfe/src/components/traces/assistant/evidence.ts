@@ -7,6 +7,7 @@ import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseConten
 import {
   nanoDurationMs,
   parseTimestampMs,
+  parseTimestampNs,
   chronological,
 } from "../../traces-otel/format.ts"
 import { resolveToolSpanOutcome } from "../../traces-otel/spanContent.ts"
@@ -41,6 +42,9 @@ export type EvidenceRow = {
   model: string | null
   startMs: number | null
   tool?: string
+  service?: string
+  startNs?: string
+  endNs?: string
   mcp?: string
   skill?: string | null
   failedSkillRead?: boolean
@@ -133,6 +137,44 @@ export function nativeTraces(
   }))
 }
 
+function serviceName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (!trimmed || /^(unknown|undefined|null|filtered|redacted)$/i.test(trimmed))
+    return undefined
+  return trimmed
+}
+
+function nonNegativeNano(value: unknown): bigint | null {
+  if (typeof value === "string" && /^\d+$/.test(value)) return BigInt(value)
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+    return BigInt(value)
+  return null
+}
+
+function toolTiming(
+  ns: bigint | null,
+  endTimestamp?: string,
+  durationNano?: unknown,
+  latencySeconds?: number | null
+): Pick<EvidenceRow, "startNs" | "endNs"> {
+  if (ns === null) return {}
+  let end = endTimestamp ? parseTimestampNs(endTimestamp) : null
+  if (end !== null && end < ns) end = null
+  if (end === null) {
+    const dur = nonNegativeNano(durationNano)
+    if (dur !== null) end = ns + dur
+  }
+  if (end === null && latencySeconds !== null && latencySeconds !== undefined) {
+    const ms = latencyMs(latencySeconds)
+    if (ms !== null) end = ns + BigInt(Math.round(ms * 1_000_000))
+  }
+  return {
+    startNs: ns.toString(),
+    ...(end !== null ? { endNs: end.toString() } : {}),
+  }
+}
+
 export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
   return chronological(spans, (span) => span.start_time_unix_nano).map(
     ({ item: span, ns }) => {
@@ -151,6 +193,15 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         masked,
         decisionModel ? "GENERATION" : kind
       )
+      const service =
+        call.callType === "tool" && !masked
+          ? (serviceName(span.resource?.["service.name"]) ??
+            serviceName(attrs["service.name"]))
+          : undefined
+      const timing =
+        call.callType === "tool"
+          ? toolTiming(ns, span.end_time_unix_nano, span.duration_nano)
+          : {}
       const { model } = getModelSpanPresentation({
         attributes: attrs,
         model: decisionModel,
@@ -160,6 +211,8 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         name: span.name ?? "",
         parentId: normalizeParentSpanId(span.parent_span_id),
         ...call,
+        ...(service ? { service } : {}),
+        ...timing,
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
@@ -238,21 +291,44 @@ export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
-    id: item.id,
-    name: item.name ?? "",
-    parentId: item.parentObservationId,
-    ...(item.parentMissing === true ? { parentMissing: true } : {}),
-    ...callEvidence(
+  return chronological(items, (item) => item.startTime).map(({ item, ns }) => {
+    const call = callEvidence(
       item.statusCode ?? undefined,
       observationAttributes(item, masked),
       masked
-    ),
-    durationMs:
-      latencyMs(item.latency) ??
-      nanoDurationMs(item.startTime, item.endTime ?? undefined),
-    tokens: observationTokens(item),
-    model: getModelSpanPresentation(item).model,
-    startMs: ns === null ? null : Number(ns) / 1_000_000,
-  }))
+    )
+    let service: string | undefined
+    if (call.callType === "tool" && !masked) {
+      const metaAttrs = langfuseContentAttributes(item)
+      const resource =
+        metaAttrs.resource &&
+        typeof metaAttrs.resource === "object" &&
+        !Array.isArray(metaAttrs.resource)
+          ? (metaAttrs.resource as Record<string, unknown>)
+          : undefined
+      service =
+        serviceName(resource?.["service.name"]) ??
+        serviceName(metaAttrs["service.name"]) ??
+        serviceName(item._synthetic?.appName)
+    }
+    const timing =
+      call.callType === "tool"
+        ? toolTiming(ns, item.endTime ?? undefined, undefined, item.latency)
+        : {}
+    return {
+      id: item.id,
+      name: item.name ?? "",
+      parentId: item.parentObservationId,
+      ...(item.parentMissing === true ? { parentMissing: true } : {}),
+      ...call,
+      ...(service ? { service } : {}),
+      ...timing,
+      durationMs:
+        latencyMs(item.latency) ??
+        nanoDurationMs(item.startTime, item.endTime ?? undefined),
+      tokens: observationTokens(item),
+      model: getModelSpanPresentation(item).model,
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
+    }
+  })
 }

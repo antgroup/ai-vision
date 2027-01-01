@@ -844,6 +844,13 @@ export function answerLocally({
           total: stats.summary.error_count,
         }
       : undefined
+  const consecutiveFailures =
+    topic === "errors" &&
+    scope === "spans" &&
+    callType !== "model" &&
+    snapshot.consecutiveToolFailures.length > 0
+      ? snapshot.consecutiveToolFailures
+      : undefined
   return {
     question,
     text,
@@ -851,6 +858,7 @@ export function answerLocally({
     refs,
     supported: supported && !asksWhy,
     selection,
+    ...(consecutiveFailures ? { consecutiveFailures } : {}),
   }
 }
 

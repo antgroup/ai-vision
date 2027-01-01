@@ -160,3 +160,156 @@ test("the coverage question separates missing timings from unknown status on a n
   expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
   expect(fixture.unexpected).toEqual([])
 })
+
+test("consecutive tool failures show positions 1–2, separate immediate success at 3, open original spans, and skip interrupted runs", async ({
+  page,
+}, info) => {
+  const mkSpan = (
+    id: string,
+    name: string,
+    startOffsetMs: number,
+    code: "OK" | "ERROR"
+  ): OTelSpan => {
+    const start = Date.UTC(2026, 9, 16) + startOffsetMs
+    return {
+      trace_id: trace.traceId,
+      span_id: id,
+      parent_span_id: "root",
+      name,
+      start_time_unix_nano: new Date(start).toISOString(),
+      end_time_unix_nano: new Date(start + 50).toISOString(),
+      status: { code, message: "" },
+      resource: { "service.name": "svc-agent" },
+      attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": name },
+    }
+  }
+  const calls = [
+    mkSpan("a-1", "tool.alpha", 100, "ERROR"),
+    mkSpan("a-2", "tool.alpha", 200, "ERROR"),
+    mkSpan("a-3", "tool.alpha", 300, "OK"),
+    mkSpan("b-1", "tool.beta", 400, "ERROR"),
+    mkSpan("a-4", "tool.alpha", 500, "ERROR"),
+  ]
+  const { detail, panel, requests, fixture } = await openAssistant(page, calls)
+  const input = panel.locator("textarea")
+  await input.fill("Compare failures by tool")
+  await input.press("Enter")
+  const alphaGroup = panel
+    .getByTestId("assistant-group-row")
+    .filter({ hasText: "tool.alpha" })
+  await expect(alphaGroup).toContainText("3/4")
+  const consecutive = panel.getByTestId("assistant-consecutive-failures")
+  await expect(consecutive).toBeVisible()
+  await expect(consecutive).toContainText("Positions 1–2")
+  await expect(consecutive).toContainText("2 consecutive failures")
+  await expect(consecutive).toContainText("svc-agent")
+  await expect(panel.getByTestId("consecutive-failure-success")).toContainText(
+    "position 3"
+  )
+  await expect(panel.getByTestId("consecutive-failure-note")).toContainText(
+    "does not establish recovery of the entire task"
+  )
+  await page.screenshot({
+    path: info.outputPath("consecutive-failures-after.png"),
+    animations: "disabled",
+  })
+  const spanButtons = panel.getByTestId("consecutive-failure-span")
+  await expect(spanButtons).toHaveCount(2)
+  await spanButtons.nth(0).click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "a-1")
+  await detail.getByTestId("trace-assistant-open").click()
+  await expect(spanButtons.nth(1)).toBeVisible()
+  await spanButtons.nth(1).click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "a-2")
+  await detail.getByTestId("trace-assistant-open").click()
+  await expect(panel.getByTestId("consecutive-failure-recovery")).toBeVisible()
+  await panel.getByTestId("consecutive-failure-recovery").click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "a-3")
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("interrupted tool failures retain totals without flagging a consecutive run", async ({
+  page,
+}, info) => {
+  const mkSpan = (
+    id: string,
+    name: string,
+    startOffsetMs: number,
+    code: "OK" | "ERROR"
+  ): OTelSpan => {
+    const start = Date.UTC(2026, 9, 16) + startOffsetMs
+    return {
+      trace_id: trace.traceId,
+      span_id: id,
+      parent_span_id: "root",
+      name,
+      start_time_unix_nano: new Date(start).toISOString(),
+      end_time_unix_nano: new Date(start + 50).toISOString(),
+      status: { code, message: "" },
+      resource: { "service.name": "svc-agent" },
+      attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": name },
+    }
+  }
+  const calls = [
+    mkSpan("a-1", "tool.alpha", 100, "ERROR"),
+    mkSpan("b-1", "tool.beta", 200, "ERROR"),
+    mkSpan("a-2", "tool.alpha", 300, "ERROR"),
+  ]
+  const { panel, requests, fixture } = await openAssistant(page, calls)
+  const input = panel.locator("textarea")
+  await input.fill("Compare failures by tool")
+  await input.press("Enter")
+  const alphaGroup = panel
+    .getByTestId("assistant-group-row")
+    .filter({ hasText: "tool.alpha" })
+  await expect(alphaGroup).toContainText("2/2")
+  await expect(panel.getByTestId("assistant-consecutive-failures")).toHaveCount(
+    0
+  )
+  await page.screenshot({
+    path: info.outputPath("consecutive-failures-interrupted.png"),
+    animations: "disabled",
+  })
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+  expect(fixture.unexpected).toEqual([])
+})
+
+for (const boundary of ["unknown service", "unknown end"] as const) {
+  test(`indeterminate ${boundary} retains totals without claiming a failure run`, async ({
+    page,
+  }, info) => {
+    const makeCall = (ref: number, duration: number | null): OTelSpan => ({
+      ...tool(ref, duration, "ERROR"),
+      name: "tool.alpha",
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "tool.alpha",
+      },
+      ...(boundary === "unknown service"
+        ? {}
+        : { resource: { "service.name": "svc-agent" } }),
+    })
+    const calls = [
+      makeCall(1, boundary === "unknown end" ? null : 50),
+      makeCall(2, 50),
+    ]
+    const { panel, requests, fixture } = await openAssistant(page, calls)
+    const input = panel.locator("textarea")
+    await input.fill("Compare failures by tool")
+    await input.press("Enter")
+    const alphaGroup = panel
+      .getByTestId("assistant-group-row")
+      .filter({ hasText: "tool.alpha" })
+    await expect(alphaGroup).toContainText("2/2")
+    await page.screenshot({
+      path: info.outputPath("boundary.png"),
+      animations: "disabled",
+    })
+    await expect(
+      panel.getByTestId("assistant-consecutive-failures")
+    ).toHaveCount(0, { timeout: 1500 })
+    expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+    expect(fixture.unexpected).toEqual([])
+  })
+}

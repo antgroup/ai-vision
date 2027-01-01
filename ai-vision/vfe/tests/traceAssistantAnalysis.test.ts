@@ -10,6 +10,7 @@ import {
 } from "../src/components/traces/assistant/local.ts"
 import {
   analyze,
+  detectConsecutiveToolFailures,
   matchingRefs,
   type CallFilters,
   localTopic,
@@ -2411,5 +2412,211 @@ test("a reference is resolved inside the previous selection with or without a qu
     const withoutSelection = ask(question)
     assert.deepEqual(withoutSelection.refs, [], question)
     assert.match(withoutSelection.text, /traceAssistant\.ambiguous/, question)
+  }
+})
+
+test("detects consecutive tool failures with exact totals, immediate success separation, and zero model leakage", async () => {
+  const makeTool = (
+    index: number,
+    tool: string,
+    status: EvidenceRow["status"],
+    extra: Partial<EvidenceRow> = {}
+  ): EvidenceRow => ({
+    ...empty,
+    id: `span-${index}`,
+    name: tool,
+    tool,
+    parentId: "root",
+    callType: "tool",
+    status,
+    service: "svc-a",
+    startMs: 100 + index * 100,
+    durationMs: 50,
+    ...extra,
+  })
+  // Canonical acceptance example: A fail, A fail, A success, B fail, A fail
+  const canonical: EvidenceRow[] = [
+    makeTool(1, "A", "error"),
+    makeTool(2, "A", "error"),
+    makeTool(3, "A", "ok"),
+    makeTool(4, "B", "error"),
+    makeTool(5, "A", "error"),
+  ]
+  const stats = await run(canonical)
+  const groupA = stats.groups.find((g) => g.kind === "tool" && g.label === "A")
+  assert.equal(groupA?.errors, 3)
+  assert.equal(groupA?.total, 4)
+  assert.deepEqual(stats.consecutiveToolFailures, [
+    {
+      tool: "A",
+      service: "svc-a",
+      parentId: "root",
+      refs: [1, 2],
+      startPosition: 1,
+      endPosition: 2,
+      immediateSuccessRef: 3,
+      immediateSuccessPosition: 3,
+    },
+  ])
+  // Model projections never receive internal service/timing fields
+  assert.doesNotMatch(
+    JSON.stringify(modelRows(canonical, stats)),
+    /svc-a|startNs|endNs/
+  )
+
+  // Interrupted sequence: A fail, B fail, A fail -> zero runs, still counts 2 failures for A
+  const interrupted: EvidenceRow[] = [
+    makeTool(1, "A", "error"),
+    makeTool(2, "B", "error"),
+    makeTool(3, "A", "error"),
+  ]
+  const interruptedStats = await run(interrupted)
+  assert.equal(interruptedStats.groups.find((g) => g.label === "A")?.errors, 2)
+  assert.deepEqual(interruptedStats.consecutiveToolFailures, [])
+
+  // Split across parent spans
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { parentId: "p1" }),
+      makeTool(2, "A", "error", { parentId: "p2" }),
+    ]),
+    []
+  )
+  // Split when parentMissing is true (even if both have the same parentId)
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { parentId: "p1", parentMissing: true }),
+      makeTool(2, "A", "error", { parentId: "p1", parentMissing: true }),
+    ]),
+    []
+  )
+  // Split across services
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { service: "svc-a" }),
+      makeTool(2, "A", "error", { service: "svc-b" }),
+    ]),
+    []
+  )
+  // Split across unknown status
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error"),
+      makeTool(2, "A", "unknown"),
+      makeTool(3, "A", "error"),
+    ]),
+    []
+  )
+  // Split on overlapping / concurrent execution intervals
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { startMs: 100, durationMs: 150 }),
+      makeTool(2, "A", "error", { startMs: 200, durationMs: 50 }),
+    ]),
+    []
+  )
+  // Split on contained overlap affecting a third call while the first is still running
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { startMs: 100, durationMs: 500 }),
+      makeTool(2, "A", "error", { startMs: 150, durationMs: 40 }),
+      makeTool(3, "A", "error", { startMs: 200, durationMs: 40 }),
+    ]),
+    []
+  )
+  // Split on equal start timestamps (even with zero duration)
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { startMs: 100, durationMs: 0 }),
+      makeTool(2, "A", "error", { startMs: 100, durationMs: 0 }),
+    ]),
+    []
+  )
+  // Split when any tool call under the same parent lacks a timestamp
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", { startMs: 100 }),
+      makeTool(2, "A", "error", { startMs: null }),
+      makeTool(3, "A", "error", { startMs: 300 }),
+    ]),
+    []
+  )
+  // Non-overlapping nanosecond boundaries join cleanly; 1ns overlap splits
+  assert.equal(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", {
+        startNs: "1790000000000000000",
+        endNs: "1790000000000000100",
+      }),
+      makeTool(2, "A", "error", {
+        startNs: "1790000000000000100",
+        endNs: "1790000000000000200",
+      }),
+    ]).length,
+    1
+  )
+  assert.deepEqual(
+    detectConsecutiveToolFailures([
+      makeTool(1, "A", "error", {
+        startNs: "1790000000000000000",
+        endNs: "1790000000000000101",
+      }),
+      makeTool(2, "A", "error", {
+        startNs: "1790000000000000100",
+        endNs: "1790000000000000200",
+      }),
+    ]),
+    []
+  )
+  // Back-to-back touching intervals with a non-tool root preserve 1-based tool positions and span refs
+  const withRoot: EvidenceRow[] = [
+    { ...empty, id: "root", name: "agent", callType: "other", status: "error" },
+    makeTool(1, "A", "error", { startMs: 100, durationMs: 100 }),
+    makeTool(2, "A", "error", { startMs: 200, durationMs: 100 }),
+    makeTool(3, "A", "ok", { startMs: 300, durationMs: 50 }),
+    makeTool(4, "B", "error", { startMs: 350, durationMs: 50 }),
+    makeTool(5, "A", "error", { startMs: 400, durationMs: 50 }),
+  ]
+  assert.deepEqual(detectConsecutiveToolFailures(withRoot), [
+    {
+      tool: "A",
+      service: "svc-a",
+      parentId: "root",
+      refs: [2, 3],
+      startPosition: 1,
+      endPosition: 2,
+      immediateSuccessRef: 4,
+      immediateSuccessPosition: 3,
+    },
+  ])
+  // Immediate success must match same tool and service; B ok after A fail, A fail is ignored
+  const diffSuccess = detectConsecutiveToolFailures([
+    makeTool(1, "A", "error"),
+    makeTool(2, "A", "error"),
+    makeTool(3, "B", "ok"),
+  ])
+  assert.equal(diffSuccess[0].immediateSuccessRef, null)
+  // Zero model requests made during local consecutive failure detection
+  const originalFetch = globalThis.fetch
+  let fetchCalls = 0
+  globalThis.fetch = (async () => {
+    fetchCalls++
+    throw new Error("Unexpected network request during local analysis")
+  }) as typeof fetch
+  try {
+    const localStats = await run(canonical)
+    const answer = answerLocally({
+      question: "Which tools failed consecutively?",
+      rows: canonical,
+      stats: localStats,
+      scope: "spans",
+      t: (key, values) => key + JSON.stringify(values ?? {}),
+    })
+    assert.equal(fetchCalls, 0)
+    assert.equal(answer.supported, true)
+    assert.deepEqual(answer.refs, [1, 2, 3])
+    assert.equal(answer.consecutiveFailures?.length, 1)
+  } finally {
+    globalThis.fetch = originalFetch
   }
 })

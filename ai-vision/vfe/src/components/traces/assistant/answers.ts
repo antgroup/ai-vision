@@ -4,6 +4,7 @@ import {
   modelRows,
   type CallFilters,
   type Analysis,
+  type ConsecutiveToolFailureRun,
   type Topic,
   type Scope,
 } from "./analysis"
@@ -21,6 +22,7 @@ export type Answer = {
   // Local view only. History and model requests retain bounded citations.
   selection?: { filters: CallFilters; total: number }
   breakdown?: Breakdown
+  consecutiveFailures?: ConsecutiveToolFailureRun[]
   coverage?: { duration: number; status: number; tokens: number }
   receipt?: TraceReceipt
   attached?: number

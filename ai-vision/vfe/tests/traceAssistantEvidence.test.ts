@@ -866,3 +866,64 @@ test("session card evidence respects canonical unknown and uses legacy totals on
     [0, null, 32]
   )
 })
+
+test("tool evidence preserves unmasked service and nanosecond bounds for native and Langfuse spans", () => {
+  const [nativeTool, nativeMasked] = [
+    nativeSpans([
+      {
+        trace_id: "trace",
+        span_id: "s1",
+        parent_span_id: "root",
+        name: "lookup",
+        start_time_unix_nano: "1790000000000000001",
+        duration_nano: "2500",
+        status_code: 2,
+        resource: { "service.name": "svc-alpha" },
+        attributes: {
+          "gen_ai.span.kind": "TOOL",
+          "gen_ai.tool.name": "lookup",
+          "service.name": "svc-attr",
+        },
+      },
+    ])[0],
+    nativeSpans(
+      [
+        {
+          trace_id: "trace",
+          span_id: "s2",
+          name: "lookup",
+          status_code: 2,
+          resource: { "service.name": "svc-alpha" },
+          attributes: { "gen_ai.span.kind": "TOOL" },
+        },
+      ],
+      true
+    )[0],
+  ]
+  assert.equal(nativeTool.service, "svc-alpha")
+  assert.equal(nativeTool.startNs, "1790000000000000001")
+  assert.equal(nativeTool.endNs, "1790000000000002501")
+  assert.equal(nativeMasked.service, undefined)
+
+  const lfObs: LangfuseObservation = {
+    id: "lf-1",
+    parentObservationId: "root",
+    name: "lookup",
+    type: "TOOL",
+    startTime: "2026-01-01T00:00:00.000000100Z",
+    endTime: "2026-01-01T00:00:00.000000300Z",
+    model: null,
+    input: null,
+    output: null,
+    metadata: { "service.name": "svc-lf" },
+    level: "ERROR",
+    latency: null,
+    usage: null,
+    totalCost: null,
+  }
+  const [lfTool] = langfuseSpans([lfObs])
+  assert.equal(lfTool.service, "svc-lf")
+  assert.equal(lfTool.startNs, "1767225600000000100")
+  assert.equal(lfTool.endNs, "1767225600000000300")
+  assert.equal(langfuseSpans([lfObs], true)[0].service, undefined)
+})

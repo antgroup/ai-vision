@@ -5072,7 +5072,18 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{n}}/{{total}} 条记录未上报 {{field}}",
       "reads": "· 出现在 {{n}} 次调用中",
-      "reported": "{{n}}/{{total}} 次模型调用上报了 Token"
+      "reported": "{{n}}/{{total}} 次模型调用上报了 Token",
+      "consecutive": {
+        "ask": "哪些工具连续失败了？",
+        "title": "连续工具失败",
+        "summary": "发现 {{count}} 段在同一父级 Span、同一服务和同一工具下连续且未中断的失败。",
+        "none": "未检测到连续且未中断的工具失败。",
+        "range": "位置 {{start}}–{{end}}",
+        "count": "连续失败 {{n}} 次",
+        "immediateSuccess": "紧随其后的同工具成功位于位置 {{pos}}",
+        "successArchive": "紧随成功位置 {{pos}} [{{ref}}]",
+        "note": "单次同工具的紧随成功不能证明整个任务已经恢复。"
+      }
     },
     "starters": {
       "errors": "哪些调用出错了？",

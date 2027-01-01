@@ -165,6 +165,171 @@ const groupMetrics = z.object({
   refs,
 })
 
+export type ConsecutiveToolFailureRun = {
+  tool: string
+  service?: string
+  parentId: string | null
+  refs: number[]
+  startPosition: number
+  endPosition: number
+  immediateSuccessRef: number | null
+  immediateSuccessPosition: number | null
+}
+
+function rowStartNs(row: EvidenceRow): bigint | null {
+  if (row.startNs && /^-?\d+$/.test(row.startNs)) return BigInt(row.startNs)
+  if (row.startMs !== null && Number.isFinite(row.startMs))
+    return BigInt(Math.round(row.startMs * 1_000_000))
+  return null
+}
+
+function rowEndNs(row: EvidenceRow, start: bigint | null): bigint | null {
+  if (start === null) return null
+  if (row.endNs && /^-?\d+$/.test(row.endNs)) {
+    const end = BigInt(row.endNs)
+    return end >= start ? end : null
+  }
+  if (
+    row.durationMs !== null &&
+    Number.isFinite(row.durationMs) &&
+    row.durationMs >= 0
+  )
+    return start + BigInt(Math.round(row.durationMs * 1_000_000))
+  return null
+}
+
+const redactedIdentityLabel = /^(unknown|undefined|null|filtered|redacted)$/i
+
+/**
+ * Identify uninterrupted runs of >= 2 explicit tool failures sharing the same
+ * parent span, service and tool identity in unambiguous chronological order.
+ * Never bridges across different parents, missing parents, services, tools,
+ * unknown outcomes, missing timestamps, equal start times or overlaps.
+ */
+export function detectConsecutiveToolFailures(
+  rows: EvidenceRow[]
+): ConsecutiveToolFailureRun[] {
+  type Entry = {
+    ref: number
+    tool: string
+    service: string
+    status: EvidenceRow["status"]
+    start: bigint | null
+    end: bigint | null
+    ambiguous: boolean
+  }
+  const byParent = new Map<
+    string | null,
+    { parentId: string | null; entries: Entry[] }
+  >()
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (row.callType !== "tool" || row.parentMissing === true) continue
+    const start = rowStartNs(row)
+    const end = rowEndNs(row, start)
+    const rawTool = (row.tool ?? row.name).trim()
+    const tool = rawTool && !redactedIdentityLabel.test(rawTool) ? rawTool : ""
+    const rawService = row.service?.trim() ?? ""
+    const service =
+      rawService && !redactedIdentityLabel.test(rawService) ? rawService : ""
+    const key = row.parentId ?? null
+    let bucket = byParent.get(key)
+    if (!bucket) {
+      bucket = { parentId: key, entries: [] }
+      byParent.set(key, bucket)
+    }
+    bucket.entries.push({
+      ref: i + 1,
+      tool,
+      service,
+      status: row.status,
+      start,
+      end,
+      ambiguous: start === null || end === null,
+    })
+  }
+  const runs: ConsecutiveToolFailureRun[] = []
+  for (const { parentId, entries } of byParent.values()) {
+    // Any untimed tool call under this parent makes call order ambiguous,
+    // so never claim an uninterrupted sequential run across that parent.
+    if (entries.some((entry) => entry.start === null)) continue
+    const timed = (entries as (Entry & { start: bigint })[]).sort((a, b) =>
+      a.start === b.start ? a.ref - b.ref : a.start < b.start ? -1 : 1
+    )
+    let maxEnd: bigint | null = null
+    let maxEndIdx = -1
+    let unknownEndSeen = false
+    for (let i = 0; i < timed.length; i++) {
+      const curr = timed[i]
+      // An earlier call with unknown end might still overlap any later call.
+      // Do not discard a proven sequence that completed before it started.
+      if (unknownEndSeen) curr.ambiguous = true
+      if (curr.end === null) unknownEndSeen = true
+      if (i > 0 && timed[i - 1].start === curr.start) {
+        timed[i - 1].ambiguous = true
+        curr.ambiguous = true
+      }
+      if (maxEnd !== null && curr.start < maxEnd) {
+        timed[maxEndIdx].ambiguous = true
+        curr.ambiguous = true
+      }
+      if (curr.end !== null && (maxEnd === null || curr.end > maxEnd)) {
+        maxEnd = curr.end
+        maxEndIdx = i
+      }
+    }
+    let i = 0
+    while (i < timed.length) {
+      const first = timed[i]
+      if (
+        first.ambiguous ||
+        !first.tool ||
+        !first.service ||
+        first.status !== "error"
+      ) {
+        i++
+        continue
+      }
+      let j = i + 1
+      while (j < timed.length) {
+        const next = timed[j]
+        if (
+          next.ambiguous ||
+          next.status !== "error" ||
+          next.tool !== first.tool ||
+          next.service !== first.service
+        )
+          break
+        j++
+      }
+      if (j - i >= 2) {
+        const runEntries = timed.slice(i, j)
+        const follow = timed[j]
+        const immediateSuccess =
+          follow &&
+          !follow.ambiguous &&
+          follow.status === "ok" &&
+          follow.tool === first.tool &&
+          follow.service === first.service
+            ? { ref: follow.ref, pos: j + 1 }
+            : null
+        runs.push({
+          tool: first.tool,
+          ...(first.service ? { service: first.service } : {}),
+          parentId,
+          refs: runEntries.map((entry) => entry.ref),
+          startPosition: i + 1,
+          endPosition: j,
+          immediateSuccessRef: immediateSuccess?.ref ?? null,
+          immediateSuccessPosition: immediateSuccess?.pos ?? null,
+        })
+      }
+      i = j
+    }
+  }
+  return runs
+}
+
 export type GroupStats = z.infer<typeof groupMetrics> & {
   kind: GroupKind
   label: string
@@ -216,9 +381,11 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
       return typeof value === "number" ? value : undefined
     }
     const { summary, total } = stats
+    const consecutiveToolFailures = detectConsecutiveToolFailures(rows)
     return {
       ...stats,
       groups,
+      consecutiveToolFailures,
       profile: {
         missingDuration:
           field("durationMs", "null_count") ?? total - summary.duration_count,

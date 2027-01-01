@@ -12,7 +12,12 @@ import { formatDurationMs } from "../../traces-otel/format.ts"
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
 type Sort = "rate" | "errors" | "latency" | "tokens" | "count"
-export type Insight = `${GroupKind}-${Sort}` | "coverage" | "peak" | "longTail"
+export type Insight =
+  | `${GroupKind}-${Sort}`
+  | "coverage"
+  | "peak"
+  | "longTail"
+  | "tool-consecutive"
 export type Breakdown = {
   kind: GroupKind
   sort: Sort
@@ -31,6 +36,9 @@ const groupRequest =
 const errorRate =
   /\b(?:failure|error|exception)[\s-]+rates?\b|(?:失败|错误|报错|出错|异常|失敗|エラー|例外)\s*率/i
 
+const consecutiveRequest =
+  /\b(?:consecutive(?:ly)?|back[- ]to[- ]back|in a row)\b.{0,24}\b(?:fail\w*|error\w*|exception\w*)|\b(?:fail\w*|error\w*|exception\w*)\b.{0,24}\b(?:consecutively|in a row|back[- ]to[- ]back)\b|连续(?:的)?(?:失败|报错|出错|异常)|接连(?:失败|报错|出错)|連続(?:して)?(?:失敗|エラー|例外)/i
+
 // Explicit record references, filters and ordinary top-call rankings retain
 // their existing semantics. Only grouped requests aggregate across labels.
 export function insightFor(question: string): Insight | undefined {
@@ -41,6 +49,12 @@ export function insightFor(question: string): Insight | undefined {
     )
   )
     return "coverage"
+  if (
+    consecutiveRequest.test(question) &&
+    !asksForComparison(question) &&
+    (!byKind.model.test(question) || byKind.tool.test(question))
+  )
+    return "tool-consecutive"
   const rate = errorRate.test(question)
   if (!rate && (!groupRequest.test(question) || asksForComparison(question)))
     return
@@ -62,6 +76,8 @@ export function insightFor(question: string): Insight | undefined {
 }
 
 export function insightQuestion(id: Insight, t: Translate) {
+  if (id === "tool-consecutive")
+    return t("traceAssistant.insights.consecutive.ask")
   if (id === "coverage" || id === "peak" || id === "longTail")
     return t("traceAssistant.insights." + id)
   const [kind, sort] = id.split("-")
@@ -120,6 +136,45 @@ export function insightAnswer(
       .join(" ")
     return { ...base, text, coverage }
   }
+  if (id === "tool-consecutive") {
+    if (scope !== "spans")
+      return { ...base, text: t("traceAssistant.callScope"), supported: false }
+    const runs = stats.consecutiveToolFailures
+    const refs = [
+      ...new Set(
+        runs.flatMap((run) => [
+          ...run.refs,
+          ...(run.immediateSuccessRef !== null
+            ? [run.immediateSuccessRef]
+            : []),
+        ])
+      ),
+    ]
+    const cause = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
+    const text = [
+      runs.length
+        ? t(key + "consecutive.summary", { count: runs.length })
+        : t(key + "consecutive.none"),
+      runs.some((run) => run.immediateSuccessRef !== null)
+        ? t(key + "consecutive.note")
+        : "",
+      stats.unknownCallTypes
+        ? t("traceAssistant.unknownCallTypes", {
+            unknown: stats.unknownCallTypes,
+          })
+        : "",
+      cause ? t("traceAssistant.causeLimit") : "",
+    ]
+      .filter(Boolean)
+      .join(" ")
+    return {
+      ...base,
+      text,
+      refs,
+      supported: runs.length > 0 && !cause,
+      ...(runs.length ? { consecutiveFailures: runs } : {}),
+    }
+  }
   if (scope !== "spans")
     return { ...base, text: t("traceAssistant.callScope"), supported: false }
   const [kind, sort] = id.split("-") as [GroupKind, Sort]
@@ -157,12 +212,19 @@ export function insightAnswer(
   ]
     .filter(Boolean)
     .join(" ")
+  const consecutiveFailures =
+    kind === "tool" &&
+    (sort === "errors" || sort === "rate") &&
+    stats.consecutiveToolFailures.length > 0
+      ? stats.consecutiveToolFailures
+      : undefined
   return {
     ...base,
     text,
     refs,
     supported: measured && !cause,
     breakdown: { kind, sort, groups: selected },
+    ...(consecutiveFailures ? { consecutiveFailures } : {}),
   }
 }
 
@@ -339,14 +401,41 @@ export function archivedMeasures(answer: Answer, total: number, t: Translate) {
       ([field, value]) =>
         t("traceAssistant.insights.field." + field) + " " + value + "/" + total
     )
-  const { breakdown } = answer
-  if (!breakdown) return []
-  return breakdown.groups.map((group) => {
-    const ref = citations(group, breakdown.sort)[0] ?? group.refs[0]
-    return [
-      "[" + ref + "]",
-      t("traceAssistant.insights.calls", { n: group.total }),
-      ...groupMeasures(group, t),
-    ].join(" · ")
-  })
+  const lines: string[] = []
+  const { breakdown, consecutiveFailures } = answer
+  if (breakdown) {
+    lines.push(
+      ...breakdown.groups.map((group) => {
+        const ref = citations(group, breakdown.sort)[0] ?? group.refs[0]
+        return [
+          "[" + ref + "]",
+          t("traceAssistant.insights.calls", { n: group.total }),
+          ...groupMeasures(group, t),
+        ].join(" · ")
+      })
+    )
+  }
+  if (consecutiveFailures?.length) {
+    for (const run of consecutiveFailures) {
+      const refsText = run.refs.map((ref) => "[" + ref + "]").join(" ")
+      const parts = [
+        t("traceAssistant.insights.consecutive.range", {
+          start: run.startPosition,
+          end: run.endPosition,
+        }),
+        t("traceAssistant.insights.consecutive.count", { n: run.refs.length }),
+        refsText,
+      ]
+      if (run.immediateSuccessRef !== null) {
+        parts.push(
+          t("traceAssistant.insights.consecutive.successArchive", {
+            pos: run.immediateSuccessPosition,
+            ref: run.immediateSuccessRef,
+          })
+        )
+      }
+      lines.push(parts.join(" · "))
+    }
+  }
+  return lines
 }
