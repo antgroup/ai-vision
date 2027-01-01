@@ -3949,6 +3949,18 @@
         "readDuration": "读取耗时",
         "nodeDuration": "节点耗时"
       },
+      "failures": {
+        "affected": "{{failures}}，涉及 {{count}} 个 Skill",
+        "affected_one": "{{failures}}，涉及 {{count}} 个 Skill",
+        "affected_other": "{{failures}}，涉及 {{count}} 个 Skill",
+        "errors": "{{count}} 次调用错误",
+        "errors_one": "{{count}} 次调用错误",
+        "errors_other": "{{count}} 次调用错误",
+        "failedReadsUnknown": "文件读取失败次数未完整上报",
+        "errorsUnknown": "调用错误次数未完整上报",
+        "help": "调用错误即失败节点。SKILL.md 读取失败单独统计，不影响此比率。",
+        "unavailable": "事件详情不可用"
+      },
       "topic": {
         "removed": "导入配置已移除，观测记录保留",
         "removeFailed": "移除配置失败",
@@ -3961,7 +3973,9 @@
         "filterall": "全部",
         "filterobserved": "有观测记录",
         "filterimported": "仅导入配置",
-        "filtererror": "存在失败节点",
+        "filtererror": "全部错误",
+        "filterfailedRead": "文件读取失败",
+        "filterinvocationError": "调用错误",
         "filterinferred": "含读取推断",
         "filterreported": "含采集端上报",
         "sort": "排序 Skill",

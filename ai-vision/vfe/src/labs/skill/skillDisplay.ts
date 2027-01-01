@@ -2318,6 +2318,23 @@ export function stripRepeatedTitleHeading(body: string, name: string): string {
   return body.slice(match[0].length).trimStart()
 }
 
+/** Sum one failure counter and count the Skills it affects. A Skill without a
+ * reported counter leaves the total unknown instead of lowering it. */
+export function skillFailureTotals(
+  skills: { failedReads?: number; errors?: number }[],
+  field: "failedReads" | "errors"
+): { failures: number; skills: number } | null {
+  const totals = { failures: 0, skills: 0 }
+  for (const skill of skills) {
+    const value = skill[field]
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0)
+      return null
+    totals.failures += value
+    if (value > 0) totals.skills += 1
+  }
+  return totals
+}
+
 /** Only complete counters establish the source split; recentCalls is bounded. */
 export function skillProvenanceCounts(value: {
   calls: number

@@ -3962,6 +3962,18 @@
         "readDuration": "Read duration",
         "nodeDuration": "Node duration"
       },
+      "failures": {
+        "affected": "{{failures}} in {{count}} Skills",
+        "affected_one": "{{failures}} in {{count}} Skill",
+        "affected_other": "{{failures}} in {{count}} Skills",
+        "errors": "{{count}} invocation errors",
+        "errors_one": "{{count}} invocation error",
+        "errors_other": "{{count}} invocation errors",
+        "failedReadsUnknown": "File read failures not fully reported",
+        "errorsUnknown": "Invocation errors not fully reported",
+        "help": "Invocation errors are failed nodes. SKILL.md read failures are counted separately and do not change this rate.",
+        "unavailable": "Event details unavailable"
+      },
       "topic": {
         "removed": "Imported config removed; observations retained",
         "removeFailed": "Could not remove config",
@@ -3974,7 +3986,9 @@
         "filterall": "All",
         "filterobserved": "Observed",
         "filterimported": "Imported only",
-        "filtererror": "Has failed nodes",
+        "filtererror": "All errors",
+        "filterfailedRead": "File read failures",
+        "filterinvocationError": "Invocation errors",
         "filterinferred": "Includes inferred reads",
         "filterreported": "Includes reported nodes",
         "sort": "Sort Skills",

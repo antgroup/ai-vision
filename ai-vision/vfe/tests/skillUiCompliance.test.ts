@@ -98,20 +98,23 @@ function pageFixture({
   stats = { data: { skills: [], overview: {} } },
   configs = { data: [] },
   keyword = "",
+  filter = "all",
   scans,
 }: {
   stats?: PageQuery
   configs?: PageQuery
   keyword?: string
+  filter?: string
   scans?: unknown[]
 } = {}) {
   const react = require("react")
+  const state = [keyword, filter]
   let stateIndex = 0
   const { load } = nativeUiHarness({
     react: {
       ...react,
       useState: (initial: unknown) => [
-        stateIndex++ === 0 ? keyword : initial,
+        state[stateIndex++] ?? initial,
         () => {},
       ],
       useMemo: (callback: () => unknown) => callback(),
@@ -239,6 +242,149 @@ test("only completed successful Skill queries establish empty or unmatched resul
   )
   assert.ok(unmatched.includes("labs.skill.searchEmpty.title"))
   assert.ok(!unmatched.includes("labs.skill.empty.title"))
+})
+
+const failureStat = (
+  name: string,
+  calls: number,
+  errors: number | undefined,
+  failedReads: number | undefined
+) => ({ name, calls, errors, failedReads, derived: true, sourceAgents: [] })
+const failureStats = [
+  failureStat("A", 0, 0, 2),
+  failureStat("B", 4, 1, 0),
+  failureStat("C", 1, 1, 1),
+  failureStat("clean", 2, 0, 0),
+]
+
+test("error filters separate failed reads from invocation errors and keep a deduplicated union", () => {
+  const shown = (filter: string, skills = failureStats) =>
+    uiElements(
+      pageFixture({ stats: { data: { skills, overview: {} } }, filter }),
+      "SkillCard"
+    )
+      .map((card) => (card.props.stat as { name: string }).name)
+      .sort()
+  assert.deepEqual(shown("failedRead"), ["A", "C"])
+  assert.deepEqual(shown("invocationError"), ["B", "C"])
+  assert.deepEqual(shown("error"), ["A", "B", "C"])
+  assert.deepEqual(shown("inferred"), ["A", "B", "C", "clean"])
+  // An unreported counter never places a Skill in that category.
+  const unreported = [failureStat("legacy", 3, 1, undefined)]
+  assert.deepEqual(shown("failedRead", unreported), [])
+  assert.deepEqual(shown("invocationError", unreported), ["legacy"])
+})
+
+test("the Skill overview keeps failed reads out of calls and leaves unreported counts unknown", () => {
+  const { load } = nativeUiHarness({
+    "react-i18next": {
+      useTranslation: () => ({
+        t: (key: string, values?: { failures?: string; count?: number }) =>
+          [key, values?.failures, values?.count].filter(Boolean).join(":"),
+      }),
+    },
+    "@/components/labs/shared/LabsStatStrip": { LabsStatStrip: "strip" },
+  })
+  const { SkillOverview } = load<{
+    SkillOverview: (props: Record<string, unknown>) => {
+      props: { items: { label: string; value: string; hint?: string }[] }
+    }
+  }>("labs/skill/SkillOverview.tsx")
+  const tiles = (skills: unknown[], overview = {}) =>
+    SkillOverview({
+      skills,
+      overview: {
+        calls: 7,
+        errors: 2,
+        errorRate: 2 / 7,
+        p50Ms: null,
+        p95Ms: null,
+        ...overview,
+      },
+    }).props.items
+  const [records, rate] = tiles(failureStats)
+  assert.equal(records.value, "7")
+  assert.match(
+    records.hint!,
+    /failures\.affected:labs\.skill\.provenance\.failedReads:3:2$/
+  )
+  assert.equal(rate.value, "28.6%")
+  assert.equal(
+    rate.hint,
+    "labs.skill.failures.affected:labs.skill.failures.errors:2:2"
+  )
+
+  const [unknownReads, unknownErrors] = tiles([
+    ...failureStats,
+    failureStat("legacy", 0, undefined, undefined),
+  ])
+  assert.match(unknownReads.hint!, /failures\.failedReadsUnknown$/)
+  assert.equal(unknownErrors.hint, "labs.skill.failures.errorsUnknown")
+
+  const [, partialStatus] = tiles(failureStats, {
+    errorRate: null,
+    unknownStatusCalls: 1,
+  })
+  assert.equal(partialStatus.value, "—")
+  assert.equal(
+    partialStatus.hint,
+    "labs.skill.failures.affected:labs.skill.failures.errors:2:2 · spanContent.statusUnknown: 1/7"
+  )
+})
+
+test("Skill history classifies errors by failedRead and links only complete event references", () => {
+  const shared = nativeUiHarness()
+  const { load } = nativeUiHarness({
+    "./skillDisplay": shared.load("labs/skill/skillDisplay.ts"),
+    "react-router-dom": { Link: "Link" },
+  })
+  const { SkillDrawer } = load<{
+    SkillDrawer: (props: Record<string, unknown>) => unknown
+  }>("labs/skill/SkillDrawer.tsx")
+  const expand = (node: unknown, name: string) =>
+    uiElements(node, name).map((element) =>
+      (element.type as (props: Record<string, unknown>) => unknown)(
+        element.props
+      )
+    )
+  const history = (recentCalls?: unknown[]) =>
+    expand(
+      SkillDrawer({
+        skillName: "C",
+        stat: { ...failureStats[2], recentCalls },
+        onClose() {},
+        traceHref: (traceId: string, spanId: string) => `/${traceId}/${spanId}`,
+      }),
+      "RecentCalls"
+    )[0]
+  const call = {
+    name: "C",
+    derived: true,
+    status: "error",
+    agentProduct: "Codex",
+    durationMs: 1,
+    timestamp: null,
+    lastError: "",
+  }
+  const rendered = history([
+    { ...call, failedRead: true, traceId: "trace", spanId: "read" },
+    { ...call, failedRead: false, traceId: "trace", spanId: "" },
+    { ...call, failedRead: false, traceId: "", spanId: "" },
+  ])
+  const rows = uiElements(rendered, "li").map(uiText)
+  assert.match(rows[0], /provenance\.readError.*provenance\.readDuration/)
+  for (const row of rows.slice(1)) {
+    assert.match(row, /provenance\.nodeError.*provenance\.nodeDuration/)
+    assert.match(row, /provenance\.inferred/)
+  }
+  const [opened, ...missing] = expand(rendered, "CallExit")
+  assert.equal(uiElements(opened, "Link")[0].props.to, "/trace/read")
+  for (const exit of missing) {
+    assert.equal(uiElements(exit, "Link").length, 0)
+    assert.equal(uiText(exit), "labs.skill.failures.unavailable")
+  }
+  // Counted failures whose events are absent are not reported as "no calls".
+  assert.equal(uiText(history()), "labs.skill.failures.unavailable")
 })
 
 function skillSpan(name: string, spanId: string, durationMs?: number) {

@@ -167,11 +167,15 @@ export function SkillCard({
         />
         <Metric
           label={t("labs.skill.provenance.errors")}
-          value={statsKnown ? (stat?.errors ?? 0).toLocaleString() : "—"}
+          value={
+            statsKnown
+              ? ((stat ? stat.errors : 0)?.toLocaleString() ?? "—")
+              : "—"
+          }
           className={
-            !hasCalls
+            !hasCalls || stat?.errors === undefined
               ? undefined
-              : (stat?.errors ?? 0) > 0
+              : stat.errors > 0
                 ? TONE_TEXT_CLASS.error
                 : stat?.errorRate === null || stat?.errorRate === undefined
                   ? undefined
