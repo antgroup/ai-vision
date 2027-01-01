@@ -51,8 +51,10 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 | Model Connection → LLM Judge | [model-connection/diagnostic-validation@20261021-0500](../model-connection/diagnostic-validation.md#model-connection-diagnostic-validation20261021-0500) | Verify two bounded canonical text cases before choosing a diagnostic model |
 | Model Connection → LLM Judge | [model-connection/resource-contract@20260823-0234](../model-connection/resource-contract.md#model-connection-resource-contract20260823-0234) | 模型连接是独立的 Scope 资源 |
 | Task → LLM Judge | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → LLM Judge | [task/attempt-ownership@20261231-1810](../task/attempt-ownership.md#task-attempt-ownership20261231-1810) | Fence sample admission and terminal writes by attempt |
 | Task → LLM Judge | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → LLM Judge | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
+| Task → LLM Judge | [task/judge-request-budget@20261231-1810](../task/judge-request-budget.md#task-judge-request-budget20261231-1810) | Keep per-field usage when a window evaluation stops |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2220](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2220) | 保留字符串预算并支持数值推理强度 |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |
@@ -64,4 +66,5 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 | Model Connection ↔ LLM Judge | [model-connection/connectivity-probe@20261021-0051](../model-connection/connectivity-probe.md#model-connection-connectivity-probe20261021-0051) | Return bounded, credential-safe reasons for explicit connection test failures |
 | Model Connection ↔ LLM Judge | [model-connection/connectivity-probe@20261023-1225](../model-connection/connectivity-probe.md#model-connection-connectivity-probe20261023-1225) | Persist probe status only for the configuration actually tested |
 | Model Connection ↔ LLM Judge | [model-connection/diagnostic-validation@20261021-0500](../model-connection/diagnostic-validation.md#model-connection-diagnostic-validation20261021-0500) | Verify two bounded canonical text cases before choosing a diagnostic model |
+| Task ↔ LLM Judge | [task/judge-request-budget@20261231-1810](../task/judge-request-budget.md#task-judge-request-budget20261231-1810) | Keep per-field usage when a window evaluation stops |
 <!-- adr-related:end -->

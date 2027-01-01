@@ -141,8 +141,9 @@ restore Task execution snapshot (legacy: load current Job/Dataset/Diagnosers)
     -> accumulate TaskStats in memory
     -> Runner builds and selects DiagnosisRecord by Job spec
     -> report selected DiagnosisRecord
-    -> terminal Task CAS writes OB Stats
-    -> report terminal TaskStats after CAS success
+    -> finish according to the Task state
+       |-- running: success/failure CAS writes OB Stats and permits TaskStats publication
+       `-- stopping: drain admitted work and finish without a TaskStats snapshot
 ```
 
 SigNoz datasets use two retrieval stages. Phase1 first selects distinct Trace IDs in ascending
@@ -167,12 +168,13 @@ DiagnosisRecord 不存入 AgentLens 业务表。Runner 生成记录后通过 Ant
 SigNoz 遥测库。pre_evaluate final 结果始终只进入 TaskStats；skip 不产生 Metric 或 DiagnosisRecord，只在
 TaskStats 中累计 `skipped`；`evaluate()` 结果由 Job
 `spec.save_badcase_only` 控制明细保存，缺省只保存 BAD，显式设为 `false` 时保存 GOOD、BAD、FAILED。
-该筛选发生在 TaskStats 累计之后。Runner 执行期间不查询 Task 状态或 attempt 所有权；Rescue 后旧
-attempt 仍可写物理记录，查询按逻辑 UUID 选择最高 attempt、同 attempt 最新写入 `period`。Runner
-优先用 Trace 精确时间填写 `target_created_at`，缺失时回退 Task 的数据窗口中点；列表时间范围始终按该
-对象时间过滤，指定 `task_uuid` 时同时按批次和对象时间范围过滤。SigNoz 遥测库 查询另附加从对象时间范围
-起点到当前时间的 `period` 物理扫描边界，用于查询规划并覆盖延迟写入和反馈版本，不改变业务过滤口径。
-查询使用固定的 Span name 和提升属性区分记录类型。
+
+The Runner accumulates statistics before filtering records. Reads choose the highest attempt
+for each logical UUID, then the latest `period` within that attempt. The Trace timestamp sets
+`target_created_at`, falling back to the Task window midpoint. List filters always use this
+target time, including alongside an exact `task_uuid`. The SigNoz read also bounds the physical
+`period` scan from the start of the target window to now to include delayed writes and
+feedback revisions. The span name and promoted attributes distinguish record types.
 
 旧 `attributes.record.body.context` JSON 仍恢复到 `trace_snapshot.context`，按原权限读取已保存事实。
 历史读取不依赖退役 Projector 或旧 Worker，不重新判定、补造或回填旧结果。
@@ -215,6 +217,13 @@ SigNoz 数据集在读取数据前确定本次查询窗口，TaskStats 使用窗
 
 RUNNING 期间统计只存在 Runner 内存，Task GET/List 不展示持续增长的进度。分析接口不会回退到
 OceanBase，也不会从 DiagnosisRecord 重新推导完整 TaskStats。
+
+The Runner checks ownership and cancellation at cooperative boundaries using independent
+transactions. A Task can enter a stopping phase while an admitted Judge call is in flight.
+The dispatch fence also covers retries and optional attribution. Existing DiagnosisRecords
+retain their identities. Cancellation discards the incomplete in-memory batch and leaves
+request usage on the Task. Only successful TaskStats enter trends and exact quality points.
+See [cooperative cancellation](scheduling.md#cooperative-cancellation).
 
 ## Scope 与资源引用
 

@@ -1538,6 +1538,8 @@
         "pending": "排队中",
         "dispatched": "已派单",
         "running": "执行中",
+        "cancel_requested": "已请求取消",
+        "canceling": "正在停止",
         "succeeded": "执行结束",
         "failed": "诊断执行失败",
         "canceled": "已取消"
@@ -1587,6 +1589,14 @@
         "msg": "消息",
         "cancel": "取消执行",
         "cancelSuccess": "已取消执行",
+        "cancelAccepted": "已受理取消请求",
+        "cancelConflict": "本次执行已结束。",
+        "cancelFailed": "暂时无法确认取消结果，请检查执行状态后重试。",
+        "stopHint": {
+          "cancel_requested": "正在等待执行节点确认取消请求。",
+          "canceling": "执行节点已停止处理新样本和发起模型请求，正在等待已发出的请求返回或超时。",
+          "canceled": "本次执行不计入质量趋势，已上报的模型用量仍会保留。"
+        },
         "delete": "删除执行记录",
         "deleteTitle": "确认删除执行记录",
         "deleteIrreversible": "删除后无法恢复，相关执行记录和诊断结果将无法查看。",
@@ -2062,6 +2072,8 @@
       "budget": {
         "title": "模型请求观测",
         "reserved_slots": "占用额度",
+        "attempts": "请求尝试次数",
+        "windowMeaning": "请求获准发送时计为一次尝试。响应未确认的次数包含请求错误。",
         "response_confirmed_attempts": "已确认响应",
         "unknown_attempts": "响应未确认",
         "request_error_attempts": "其中：请求错误",

@@ -50,3 +50,58 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20261231-1810
+
+**Resolve accepted cancellation before retrying a lost Worker**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-1810
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:10+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/lifecycle@20261231-1810
+  - task/attempt-ownership@20261231-1810
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+A dead Worker may have accepted or acknowledged cancellation without reaching cleanup.
+
+### Decision
+
+- Rescue checks dispatched timeouts and executing owners missing from the live heartbeat set.
+  Startup recovers tasks assigned to the restarting Worker.
+- Match the observed owner and attempt when rescuing an executing Task. Either cancellation
+  phase ends in canceled regardless of attempt limit. Retain usage, clear resettable statistics
+  and set the finish time. A stale scan must honor a request committed before its recovery write.
+- For ordinary dispatched or running work preserve the scheduled time, clear old statistics
+  and return to pending with no owner below the attempt limit. At the limit finish as failed.
+  Only a successful start consumes an attempt. Terminal Tasks never enter recovery.
+
+### Unchanged
+
+Lease election, heartbeat thresholds, dispatch timeouts and the default two attempts remain.
+
+### Impact and risks
+
+Loss of heartbeat fences a Worker that may still have outstanding calls. Unconfirmed usage
+can become known later. Upgrade recovery with the Worker pool before enabling cancellation.
+
+### Validation
+
+Cover dead-owner and startup recovery before and after acknowledgment, at and below the
+attempt limit, followed by repeated rescue, dispatch, start and late completion.
+
+### Implementation notes
+
+The proposal shares the cancellation finish predicate with the Worker.

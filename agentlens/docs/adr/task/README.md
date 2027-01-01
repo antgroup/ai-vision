@@ -52,7 +52,9 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Scheduler → Task | [scheduler/leader-election@20260823-0234](../scheduler/leader-election.md#scheduler-leader-election20260823-0234) | 以数据库租约和递增 fenced token 选主 |
 | Scheduler → Task | [scheduler/task-dispatch@20260823-0234](../scheduler/task-dispatch.md#scheduler-task-dispatch20260823-0234) | Master 扫描到期 Task 并以 CAS 派发 |
 | Scheduler → Task | [scheduler/task-dispatch@20260909-1639](../scheduler/task-dispatch.md#scheduler-task-dispatch20260909-1639) | 以已分配 Task 负载和逐次容量检查进行派单 |
+| Scheduler → Task | [scheduler/task-dispatch@20261231-2227](../scheduler/task-dispatch.md#scheduler-task-dispatch20261231-2227) | Count assigned Tasks until cancellation finishes |
 | Scheduler → Task | [scheduler/task-recovery@20260823-0234](../scheduler/task-recovery.md#scheduler-task-recovery20260823-0234) | 按超时、心跳和 attempt 上限恢复异常 Task |
+| Scheduler → Task | [scheduler/task-recovery@20261231-1810](../scheduler/task-recovery.md#scheduler-task-recovery20261231-1810) | Resolve accepted cancellation before retrying a lost Worker |
 | Security → Task | [security/authorization-boundary@20261010-0350](../security/authorization-boundary.md#security-authorization-boundary20261010-0350) | 保持 Django 最终用户授权；专项与 owned CLI 显式授权 |
 | Security → Task | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
 | Task Runner → Task | [task-runner/execution-result@20260823-0234](../task-runner/execution-result.md#task-runner-execution-result20260823-0234) | 终态 CAS 成功后才发布权威执行结果 |
@@ -69,10 +71,14 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Executor ↔ Task | [executor/sandbox-backend@20261103-1505](../executor/sandbox-backend.md#executor-sandbox-backend20261103-1505) | Enhanced Python runtime on the existing sandbox backend |
 | Job ↔ Task | [job/quick-request-receipt@20261009-2200](../job/quick-request-receipt.md#job-quick-request-receipt20261009-2200) | 可信 quick Job 永久保留原 Task 身份 |
 | Job ↔ Task | [job/retirement-migration@20261010-0350](../job/retirement-migration.md#job-retirement-migration20261010-0350) | 退役资源迁移遵守授权、排空与回读边界 |
+| LLM Judge ↔ Task | [llm-judge/request-attempt-hooks@20261021-0500](../llm-judge/request-attempt-hooks.md#llm-judge-request-attempt-hooks20261021-0500) | Expose finite failure and truncation observations for model validation |
 | Projection ↔ Task | [projection/projector-architecture@20261010-0350](../projection/projector-architecture.md#projection-projector-architecture20261010-0350) | 保留现役通用投影与原始 CUSTOM 路径 |
 | Projection ↔ Task | [projection/projector-architecture@20261010-1409](../projection/projector-architecture.md#projection-projector-architecture20261010-1409) | 显式接通 Langfuse SDK runtime 与既有 Framework 事实映射 |
 | Sandbox Execution ↔ Task | [sandbox-execution/lifecycle@20261103-1505](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261103-1505) | Qualify enhanced image identity before admission |
+| Scheduler ↔ Task | [scheduler/task-dispatch@20261231-2227](../scheduler/task-dispatch.md#scheduler-task-dispatch20261231-2227) | Count assigned Tasks until cancellation finishes |
+| Scheduler ↔ Task | [scheduler/task-recovery@20261231-1810](../scheduler/task-recovery.md#scheduler-task-recovery20261231-1810) | Resolve accepted cancellation before retrying a lost Worker |
 | Security ↔ Task | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
 | Task Runner ↔ Task | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
+| Task Runner ↔ Task | [task-runner/execution-pipeline@20261231-1810](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261231-1810) | Stop sample admission and drain in-flight evaluations |
 | Task Stats ↔ Task | [task-stats/aggregation-model@20261009-1800](../task-stats/aggregation-model.md#task-stats-aggregation-model20261009-1800) | 以 TaskStats v3 冻结定义和保守质量策略解释历史 |
 <!-- adr-related:end -->

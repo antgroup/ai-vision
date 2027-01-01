@@ -113,3 +113,80 @@ Master 按自身 WORKER_EXECUTE_CONCURRENCY 预判远端容量，各实例配置
 
 已实现 TaskTable 的已分配负载聚合与 DispatchLoop 批内逐条容量检查，保持原稳定选机排序。
 日志字段改为 assigned_tasks_by_worker，配置和调度文档同步新口径。
+
+## scheduler-task-dispatch@20261231-2227
+
+**Count assigned Tasks until cancellation finishes**
+
+```yaml
+record_id: scheduler/task-dispatch@20261231-2227
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:27+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-dispatch@20260909-1639
+related_records:
+  - task/lifecycle@20261231-1810
+  - task/attempt-ownership@20261231-1810
+  - task-runner/execution-pipeline@20261231-1810
+  - scheduler/task-recovery@20261231-1810
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+After accepting cancellation a Worker may still be draining model calls or persisting
+the terminal state. Counting only running and dispatched Tasks would make its slot appear
+available during both operations.
+
+### Decision
+
+- ScheduleScanner creates missing pending Tasks from Job schedules and logical time.
+  A manual trigger creates pending work and notifies the Master for an immediate scan.
+  Periodic scans also pick up pending work if notification fails.
+- DispatchLoop selects Workers with live heartbeats. `MASTER_EXECUTE_TASKS` controls Master
+  participation. Each scan counts `dispatched`, `running`, `cancel_requested` and `canceling`
+  Tasks per candidate, starting at zero for Workers with no assignments.
+- Before each dispatch, exclude remote Workers whose projected load has reached
+  `WORKER_EXECUTE_CONCURRENCY`. Limit local execution by the remaining in-process slots
+  under `MASTER_EXECUTE_CONCURRENCY`. Stop the batch when all candidates are full and leave
+  remaining Tasks pending.
+- Prefer the lowest assigned load, then a non-Master Worker, then stable Worker UUID order.
+  Assign a pending Task by CAS to dispatched with its Worker. Increment projected load
+  immediately on a successful claim. A lost claim consumes no slot.
+- Execute local assignments in process. A remote handoff carries the current Master token
+  in the request only. If delivery fails, including HTTP 429, the active dispatcher defers
+  a still-matching dispatched Task to pending by CAS. After leadership loss, finish the
+  current handoff with its original token and leave failed delivery to recovery.
+- Keep both cancellation phases assigned until the drained owner or lost-owner recovery
+  commits the terminal transition. The next scan observes the released capacity.
+
+### Unchanged
+
+Only the Worker's successful start consumes an attempt. The remote Worker still enforces
+its own concurrency limit at admission. Heartbeats carry no capacity measurements.
+
+### Impact and risks
+
+Failed handoffs can leave conservative load estimates for the rest of a batch. Scans
+estimate remote capacity using the Master's configuration. Concurrent callers and differing
+Worker limits still require local admission checks. Upgrade dispatchers alongside Workers
+and drain both cancellation phases before rollback. The existing status column suffices.
+
+### Validation
+
+Check empty and full candidates, stable selection, per-claim capacity checks, failed claims
+and handoffs, and local execution limits. Observe each cancellation phase across scans
+with one slot, including a failed terminal write. Verify reuse after completion or recovery.
+
+### Implementation notes
+
+`TaskTable.count_assigned_by_workers` supplies the scan and the `assigned_tasks_by_worker`
+log field. The [Task lifecycle](../task/lifecycle.md#task-lifecycle20261231-1810) defines
+the active phases and [recovery](task-recovery.md#scheduler-task-recovery20261231-1810)
+resolves a lost owner.

@@ -315,6 +315,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces/shared/modelSpanPresentation":
       "components/traces/shared/modelSpanPresentation.ts",
     "./diagnosisScope": "components/diagnose/diagnosisScope.ts",
+    "./taskStatus": "components/diagnose/taskStatus.ts",
     "../diagnosisEvidence": "components/diagnose/diagnosisEvidence.ts",
     "./diagnosisEvidence": "components/diagnose/diagnosisEvidence.ts",
     "./common/DiagnosisAttribution":

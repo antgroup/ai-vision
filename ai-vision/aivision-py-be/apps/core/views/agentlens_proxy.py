@@ -460,17 +460,12 @@ def _forward_post(
         return success_response(None)
     if not resp.ok:
         return _agentlens_error_response(resp, agentlens_path)
+    response = success_response(resp.json())
     if preserve_accepted and resp.status_code == 202:
-        return Response(
-            {
-                "code": 0,
-                "message": "success",
-                "data": resp.json(),
-                "meta": {"visibility": "pending"},
-            },
-            status=202,
-        )
-    return success_response(resp.json())
+        response.status_code = 202
+        if agentlens_path.endswith("/feedback"):
+            response.data["meta"] = {"visibility": "pending"}
+    return response
 
 
 def _forward_patch(
@@ -1822,7 +1817,11 @@ class DiagnoseTaskCancelView(QuickGuardedAPIView):
         _, scope_error = _get_scoped_remote_task(task_uuid, space_id)
         if scope_error is not None:
             return scope_error
-        return _forward_post(f"/api/v1/task/{task_uuid}/cancel")
+        with transaction.atomic():
+            _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE, lock=True)
+            return _forward_post(
+                f"/api/v1/task/{task_uuid}/cancel", preserve_accepted=True
+            )
 
 
 # ── System (Admin-only observability) ──

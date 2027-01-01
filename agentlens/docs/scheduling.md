@@ -104,7 +104,7 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
 
 心跳用于：
 - Master 判断哪些 Worker 存活（`gmt_modified > NOW - threshold`）
-- Rescue 判断 running 任务的 worker 是否已死
+- Rescue checks live ownership for running and stopping Tasks.
 
 ## 三、任务调度
 
@@ -127,8 +127,73 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                     │SUCCEED │ │ FAILED   │（终态，不自动重试）
                     └────────┘ └─────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING / DISPATCHED -> CANCELED
+         RUNNING -> CANCEL_REQUESTED -> CANCELING -> CANCELED
 ```
+
+### Cooperative cancellation
+
+The cancel POST and the Worker's normal terminal update serialize on the Task row. If success
+or failure commits first, cancellation returns a conflict. Otherwise accepting a running
+request changes `running` to `cancel_requested`. Normal finish, deferral, new sandbox leases
+and new Judge dispatches require the original running owner. Repeated requests observe the
+same operation. Both stopping phases remain active for capacity, Job retrigger and deletion,
+Space archive and resource retirement.
+
+The start CAS reads its incremented attempt under the Task row lock before committing.
+Every Runner keeps that attempt for work admission, error handling, deferral and final
+cleanup. If recovery assigns the Task to the same Worker ID before the Runner loads the
+definition, a different attempt on that read stops the old Runner immediately.
+
+The Runner checks fresh Task state at planning, hydration and sample boundaries, throttling
+fast loops to one read per 250 ms. It also checks every 250 ms while waiting for executors
+and after model work. Blocking source reads can delay acknowledgment. On acknowledgment the
+owner changes the status to `canceling`, starts no further samples, withdraws queued executor
+work and waits for admitted calls. The last completion or error boundary can acknowledge and
+finish together.
+
+Every model attempt, including retries and attribution, must commit a dispatch under the
+current running Worker and attempt. A bounded reservation made before cancellation still
+needs that dispatch check. The Worker closes a local gate before acknowledgment. This
+interrupts retry backoff and checks again after the dispatch commit, just before transport.
+An admitted call that passes the gate can reach the provider later and finishes under the
+configured HTTP timeouts. A committed ticket stopped before transport remains unconfirmed.
+Each timeout applies to an HTTP phase. No database lock spans model I/O. Executors close after their
+outstanding work returns. The owner then writes `canceled` and `finished_at` and releases
+its slot. Previously saved records remain. The incomplete batch publishes no TaskStats.
+
+If the terminal write fails, the drained Runner keeps its slot and retries only the cancellation
+CAS in a fresh transaction. The retry delay doubles from 250 ms to a maximum of 5 seconds.
+Each try requires the original Task, Worker, attempt and a stopping phase. A lost commit reply
+or a superseded attempt therefore ends in a harmless CAS miss. Retries leave the first finish
+time, cancellation message and Judge ledger intact. A live heartbeat prevents rescue during
+drain and retry. Losing leadership lets local Runners finish. Worker shutdown interrupts the
+retry delay and leaves any unresolved request for recovery.
+
+On a dead heartbeat or Worker restart, recovery finalizes either stopping phase directly
+as `canceled` regardless of the attempt limit. A stale Worker can still account for an
+admitted call by ticket. Missing receipts remain unknown. Further dispatch, terminal writes
+and automatic recovery cannot restart that Task. A later manual trigger creates a new Task.
+
+Window Jobs use schema 2 of the existing `judge_request_ledger` JSON column. A short
+transaction adds an outstanding ticket at dispatch. Finishing folds the ticket into
+response/error counts and per-field coverage and totals, then removes it. Only outstanding
+IDs grow with concurrent or lost work. Completed sample count does not increase the ticket
+list. Window Jobs have no request cap. The bounded schema-1 policies retain their caps.
+
+**Rollout and rollback.** The statuses fit the existing 16-character column and the ledger
+uses the existing nullable JSON column. Upgrade history readers, Workers and recovery together
+before admitting running cancellations. Drain older processes first. For rollback disable
+new cancellation requests and drain both stopping phases on compatible Workers. Preserve
+the ledger. Old readers show schema-2 usage as unavailable. No historical rewrite is needed.
+
+**Reproduction.** From `agentlens/`, configure an [isolated test database](../README.md)
+and run `.venv/bin/pytest tests/unit/kernel/worker/test_running_cancellation.py -v`. The
+test drives Task HTTP endpoints and the internal Worker with 100 synthetic Traces, in-memory
+telemetry and a slow model transport. It blocks the second request, checks the stop boundary,
+allows the reply and verifies accounting, slot reuse, stale dispatch and trend exclusion.
+It also disconnects the database driver between the terminal update and commit, simulates
+a lost commit reply, and checks same-Worker takeover and shutdown during a failed finish.
 
 ### 调度流程（Master 视角）
 
@@ -176,14 +241,14 @@ scheduled_at=10:10 -> [09:05, 09:10)
    - MASTER_EXECUTE_TASKS=false: 排除自己
    - MASTER_EXECUTE_TASKS=true: 包含自己
 
-2. 按 worker 聚合当前 RUNNING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
+2. Count DISPATCHED, RUNNING, CANCEL_REQUESTED and CANCELING for each live Worker.
 
 3. 查询 PENDING 状态的 Task（按 scheduled_at 排序，最多 50 条）
 
 4. 逐条选择 worker，CAS 更新为 DISPATCHED 后交付，再处理下一条：
    - 每条派单前排除预计负载达到 WORKER_EXECUTE_CONCURRENCY 的远端 Worker
    - Master 本地执行仍按进程内剩余槽位限制；全部候选满载时结束本批，剩余 Task 保持 PENDING
-   - RUNNING + DISPATCHED Task 数最少优先
+   - Prefer the Worker with the fewest assigned Tasks.
    - 数量相同时非 master 优先
    - 再按 worker UUID 稳定排序
    - 每次 CAS 成功后在当前批次内将该 worker 的预计负载加 1，后续 Task 基于新负载继续选择
@@ -217,19 +282,18 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 > 诊断和由当前 Diagnoser 局部跳过的数量，都不参与质量算分。owner 快照不包含 Selector。终态 CAS 成功后，
 > Runner 另将完整快照以 `name=task_stats` 上报 SigNoz，统一 `diagnosis-stats` 从原子指标逐级计算。
 
-两项执行恢复检查：
-
 | 检查项 | 条件 | 操作 |
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
 | 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| Lost owner during cancellation | `cancel_requested` or `canceling` | Finalize as canceled at any attempt count. |
 
-上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
-`MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
-PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
-`DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
-消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
-重新触发，生成新的 Task。
+Dispatch timeout, ordinary dead-Worker recovery and startup recovery of DISPATCHED or RUNNING
+Tasks use `MAX_TASK_ATTEMPTS`. Below the limit recovery keeps `scheduled_at`, clears the
+owner and old Stats and returns to PENDING. At the limit it clears old Stats and ends in
+FAILED. Only `DISPATCHED -> RUNNING` consumes an attempt, with two attempts by default.
+Repeating a dispatch timeout before a start costs no attempt. Retrying a failed Task
+requires a new manual trigger.
 
 #### 4. TaskCleanupLoop（默认每 10 分钟）
 
@@ -294,15 +358,14 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
+   - Check the current attempt at cooperative boundaries and fence every Judge dispatch.
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. On cancellation, stop new work and drain admitted calls. A stale attempt cannot publish Stats.
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -403,9 +466,10 @@ metadata 保留原版本/名称/角色，读取历史不表示当前 Worker 可�
 
 ## 可信 Core 请求预算与复测
 
-bounded_core_v1 由服务端 snapshot builder 的 execution_policy 参数冻结，含 1–10 fixed_trace_ids、total=30、
-per_case=3 与 scoped model availability；browser/Job/spec 不提供任意 policy。Runner 按该选择过滤，逐 Judge
-hook 再核对 Trace membership。legacy window Task 保持原路径，没有伪造的 cap/usage。
+The server freezes `bounded_core_v1` in the snapshot's `execution_policy` with 1–10
+`fixed_trace_ids`, a 30-request total, three requests per case and scoped model availability.
+Only the server selects the policy. The Runner filters targets by this selection and each
+Judge hook verifies Trace membership.
 
 The trusted `bounded_diagnosis_v1` policy runs one saved Diagnoser over the same 1–10 exact-ID
 selection and 30/3 request budget. It supports existing builtin/CUSTOM and configured Specialist
@@ -418,11 +482,11 @@ frozen-condition retest; running again creates a fresh request and snapshot. All
 this policy before the new endpoint is enabled; older workers reject its unknown policy rather than
 executing it as an unbounded window Task.
 
-nullable judge_request_ledger 是 additive 010 的独立有界 JSON，不在 immutable execution_snapshot 或 resettable
-Stats 中。每操作 session_factory 新 session，row lock + populate_existing + RUNNING/worker/attempt fence，
-commit claim 后才 HTTP，网络期间不持锁。rescue/start 清 Stats 不清 ledger。旧 owner 已在途响应可以幂等
-补账，新 claim 受 fence；dispatch intent/reservation 不等于 Provider receipt。first refusal 仅零历史 case
-SKIP，后续 refusal/审计故障 FAILED；finish 失败不能重发 HTTP 修账。
+For bounded Tasks the nullable schema-1 ledger stores claims separately from the immutable
+snapshot and resettable Stats. Each operation uses a fresh session with a row lock and
+`populate_existing`. Both claim and dispatch validate ownership. Start and recovery preserve
+the ledger. A first budget refusal skips a case only with zero prior reservations. A subsequent
+refusal or audit failure fails the evaluation. Accounting failures never trigger a model resend.
 
 Task GET/List 只给 typed judge_request_summary 和 state，raw ledger 不回显。token aggregate 完整性由每字段
 known-attempt coverage 决定，未知与 0 分开，不改变 TaskStats/quality score。详见 [通用 Core](diagnoser/llm/general-core.md)。

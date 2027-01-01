@@ -6,6 +6,7 @@ import { ExternalLink, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ApiBusinessError, ApiAuthRedirectError } from "@/lib/api"
 import { getTask } from "./jobApi"
+import { isActiveTask } from "./taskStatus"
 import { listRecords, getRecord } from "./recordApi"
 import { createDiagnosisRun, getDiagnosisRunOptions } from "./diagnosisRunApi"
 import { diagnosisRunLabels } from "./diagnosisRunLabels"
@@ -168,13 +169,7 @@ function TraceDiagnosisPanelContent({
     staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
-      q.state.error
-        ? false
-        : ["pending", "dispatched", "running"].includes(
-              q.state.data?.status ?? ""
-            )
-          ? 2000
-          : false,
+      !q.state.error && isActiveTask(q.state.data?.status) ? 2000 : false,
   })
   const task = taskQuery.data
   const blocked =
@@ -251,8 +246,7 @@ function TraceDiagnosisPanelContent({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : (task &&
-              ["pending", "dispatched", "running"].includes(task.status)) ||
+        : isActiveTask(task?.status) ||
             (recordsTerminal &&
               !recordsComplete(q.state.data) &&
               (q.state.data?.terminalReads ?? 0) < 10)
@@ -568,11 +562,7 @@ function TraceDiagnosisPanelContent({
               <Button
                 data-product-guide="diagnosis-run"
                 data-guide-state={
-                  busy ||
-                  provisioning ||
-                  ["pending", "dispatched", "running"].includes(
-                    task?.status ?? ""
-                  )
+                  busy || provisioning || isActiveTask(task?.status)
                     ? "running"
                     : "ready"
                 }

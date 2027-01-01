@@ -233,6 +233,8 @@ export type TaskStatus =
   | "pending"
   | "dispatched"
   | "running"
+  | "cancel_requested"
+  | "canceling"
   | "succeeded"
   | "failed"
   | "canceled"
@@ -559,8 +561,8 @@ export interface JudgeRequestSummary {
   response_confirmed_attempts: number
   unknown_attempts: number
   request_error_attempts: number
-  total_cap: number
-  per_case_cap: number
+  total_cap: number | null
+  per_case_cap: number | null
   input_tokens: number | null
   output_tokens: number | null
   total_tokens: number | null

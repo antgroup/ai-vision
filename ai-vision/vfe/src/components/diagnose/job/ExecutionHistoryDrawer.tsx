@@ -20,6 +20,7 @@ import { getCurrentLocale } from "@/i18n"
 import { cn } from "@/lib/utils"
 
 import { listTasks, toTaskRecord } from "../diagnoseApi"
+import { isActiveTask, isCanceling } from "../taskStatus"
 import type { JobDTO, TaskRecord, TaskStats, TaskStatus } from "../types"
 import { TaskDetailDialog } from "./TaskDetailDialog"
 import { TaskOutcomeContent } from "./TaskOutcomeContent"
@@ -117,7 +118,8 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
-      return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
+      if (items.some((task) => isCanceling(task.status))) return 2000
+      return items.some((task) => isActiveTask(task.status)) ? 10_000 : false
     },
   })
 
@@ -378,6 +380,7 @@ export function ExecutionHistoryDrawer({
       </Sheet>
 
       <TaskDetailDialog
+        key={selectedTaskUuid}
         spaceId={spaceId}
         job={job}
         taskUuid={canView ? selectedTaskUuid : null}
@@ -413,6 +416,14 @@ export function TaskStatusText({
     running: {
       label: t("diagnose.job.taskStatus.running"),
       cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
+    },
+    cancel_requested: {
+      label: t("diagnose.job.taskStatus.cancel_requested"),
+      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+    },
+    canceling: {
+      label: t("diagnose.job.taskStatus.canceling"),
+      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
     },
     succeeded: {
       label: t("diagnose.scope.executionEnded"),
@@ -482,10 +493,6 @@ function historyWindow(timeRange: TimeRange) {
     startTime: start.toISOString(),
     endTime: now.toISOString(),
   }
-}
-
-function isUnfinished(status: TaskStatus): boolean {
-  return status === "pending" || status === "dispatched" || status === "running"
 }
 
 function formatAbsoluteTime(iso: string): string {

@@ -464,7 +464,10 @@ class LLMJudge:
         retry_count = (
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
+        stop_event = getattr(attempts, "stop_event", None)
         for attempt in range(retry_count + 1):
+            if stop_event is not None and stop_event.is_set():
+                raise AttemptAuditError("request stopped before claim")
             ticket = None
             if attempts is not None:
                 try:
@@ -478,6 +481,8 @@ class LLMJudge:
             parsed = None
             stop_retry = False
             usage = TokenUsage()
+            if stop_event is not None and stop_event.is_set():
+                raise AttemptAuditError("request stopped before transport")
             try:
                 resp = self._post(url, payload, headers)
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
@@ -555,7 +560,11 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                delay = self.backoff_sec * (attempt + 1)
+                if stop_event is None:
+                    time.sleep(delay)
+                elif stop_event.wait(delay):
+                    raise AttemptAuditError("request stopped during retry backoff")
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,

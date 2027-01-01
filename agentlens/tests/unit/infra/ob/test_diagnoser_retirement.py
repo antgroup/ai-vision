@@ -401,7 +401,9 @@ def test_real_db_default_inventory_preview_are_zero_resource_writes(owned_migrat
     assert ids["target"] not in before["diagnosers"]
 
 
-@pytest.mark.parametrize("status", ["pending", "dispatched", "running"])
+@pytest.mark.parametrize(
+    "status", ["pending", "dispatched", "running", "cancel_requested", "canceling"]
+)
 @pytest.mark.parametrize(
     "snapshot", [None, {"executor_revision": "1.3.0", "diagnosers": [{"uuid": "unbound-old"}]}]
 )

@@ -47,9 +47,20 @@ class TaskStatus(str, Enum):
     PENDING = "pending"
     DISPATCHED = "dispatched"
     RUNNING = "running"
+    CANCEL_REQUESTED = "cancel_requested"
+    CANCELING = "canceling"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELED = "canceled"
+
+
+CANCELING_TASK_STATUSES = (TaskStatus.CANCEL_REQUESTED.value, TaskStatus.CANCELING.value)
+EXECUTING_TASK_STATUSES = (TaskStatus.RUNNING.value, *CANCELING_TASK_STATUSES)
+ACTIVE_TASK_STATUSES = (
+    TaskStatus.PENDING.value,
+    TaskStatus.DISPATCHED.value,
+    *EXECUTING_TASK_STATUSES,
+)
 
 
 class Verdict(str, Enum):

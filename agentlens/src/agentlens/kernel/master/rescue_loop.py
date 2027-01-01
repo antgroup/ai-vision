@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select, text, update
 
-from agentlens.domain.enums import TaskStatus
+from agentlens.domain.enums import EXECUTING_TASK_STATUSES, TaskStatus
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
 from agentlens.infra.ob.tables.task_table import TaskTable
@@ -80,13 +80,13 @@ class RescueLoop:
     def _rescue_running_dead_worker(self) -> None:
         alive = {h.uuid for h in self.heartbeats.list_alive(self.alive_threshold)}
         rows = self.tasks.s.scalars(
-            select(TaskModel).where(TaskModel.status == TaskStatus.RUNNING.value)
+            select(TaskModel).where(TaskModel.status.in_(EXECUTING_TASK_STATUSES))
         ).all()
         self._log.info(
             "rescue.check_dead_worker", alive_worker_count=len(alive), running_task_count=len(rows)
         )
         for m in rows:
-            if m.worker is None or m.worker in alive:
+            if m.worker in alive or (m.worker is None and m.status == TaskStatus.RUNNING.value):
                 continue
             dead_worker_uuid = m.worker
             attempt = m.attempt
@@ -113,11 +113,14 @@ class RescueLoop:
                 .where(
                     TaskModel.uuid == m.uuid,
                     TaskModel.worker == dead_worker_uuid,
+                    TaskModel.attempt == attempt,
                     TaskModel.status == TaskStatus.RUNNING.value,
                 )
                 .values(**values)
             )
             if result.rowcount == 0:
+                # A cancel request can also arrive between the scan and the recovery CAS.
+                self.tasks.finish_cancellation(m.uuid, dead_worker_uuid, attempt, commit=False)
                 continue
             if limit_reached:
                 self._log.info(

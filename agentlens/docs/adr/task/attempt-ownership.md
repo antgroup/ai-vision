@@ -105,3 +105,69 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+## task-attempt-ownership@20261231-1810
+
+**Fence sample admission and terminal writes by attempt**
+
+```yaml
+record_id: task/attempt-ownership@20261231-1810
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:10+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task/lifecycle@20261231-1810
+  - task/judge-request-budget@20261231-1810
+affected_objects:
+  - scheduler
+  - task-runner
+  - task-stats
+  - diagnosis-record
+  - llm-judge
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+A recovered Worker or a queued retry can outlive a user's cancellation request.
+
+### Decision
+
+- The start transaction returns its own incremented attempt while it holds the Task lock.
+  The Runner keeps this identity through cleanup, including startup failures. A later
+  definition read with a different attempt stops execution even if the Worker ID matches.
+- The assigned Worker and attempt must still own a running Task for each new Judge dispatch.
+  A budget reservation alone cannot authorize transport. Use a short row transaction and
+  release it before network I/O. A local gate also closes before acknowledgment, checks
+  immediately before transport and wakes retry backoff. Calls past that gate are in flight.
+- The Runner polls fresh owner state at cooperative boundaries. An obsolete owner stops
+  scheduling work. A matching cancellation request closes admission and allows draining.
+  In-flight responses may complete their own accounting after ownership changes.
+- Worker, attempt and running status fence the single success or failure update with its
+  complete database statistics. Only the winner may publish TaskStats. A cancellation
+  finish must match a cancellation phase and the same owner and carries no quality statistics.
+- Physical DiagnosisRecord versions already written remain readable by logical identity,
+  highest attempt and then latest period. Recovery never relies on killing the old process.
+
+### Unchanged
+
+The Master lease token still screens stale dispatch requests. The snapshot and original
+Trace identity remain independent of the attempt.
+
+### Impact and risks
+
+A provider can receive a previously admitted request after the state changes. Finalization
+cannot guarantee that a remote provider has stopped processing a timed-out request.
+
+### Validation
+
+Race cancellation with a reserved ticket, a retry, ordinary completion and a stale owner's
+late response. Check that only accounting can change after a terminal transition.
+
+### Implementation notes
+
+Review together with the lifecycle and Judge accounting proposals.

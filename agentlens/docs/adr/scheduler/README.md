@@ -30,10 +30,15 @@ scope: Leader election, task dispatch, and failure recovery
 | Security → Scheduler | [security/service-authentication@20261020-1127](../security/service-authentication.md#security-service-authentication20261020-1127) | 匿名存活与数据库就绪探针，业务接口保留服务认证 |
 | Task → Scheduler | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Scheduler | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → Scheduler | [task/attempt-ownership@20261231-1810](../task/attempt-ownership.md#task-attempt-ownership20261231-1810) | Fence sample admission and terminal writes by attempt |
 | Task → Scheduler | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |
 | Task → Scheduler | [task/execution-snapshot@20261009-1945](../task/execution-snapshot.md#task-execution-snapshot20261009-1945) | 创建 Task 时冻结有效执行定义与语义版本：通用 Core 与可信有界执行 |
 | Task → Scheduler | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task → Scheduler | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Task → Scheduler | [task/lifecycle@20260823-0234](../task/lifecycle.md#task-lifecycle20260823-0234) | Task 使用明确状态机和非抢占式执行 |
+| Task → Scheduler | [task/lifecycle@20261231-1810](../task/lifecycle.md#task-lifecycle20261231-1810) | Accept cooperative cancellation from execution history |
 | Task → Scheduler | [task/retention@20260823-0234](../task/retention.md#task-retention20260823-0234) | Master 分批清理超过保留期的终态 Task |
+| Task Runner ↔ Scheduler | [task-runner/execution-pipeline@20261231-1810](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261231-1810) | Stop sample admission and drain in-flight evaluations |
+| Task ↔ Scheduler | [task/attempt-ownership@20261231-1810](../task/attempt-ownership.md#task-attempt-ownership20261231-1810) | Fence sample admission and terminal writes by attempt |
+| Task ↔ Scheduler | [task/lifecycle@20261231-1810](../task/lifecycle.md#task-lifecycle20261231-1810) | Accept cooperative cancellation from execution history |
 <!-- adr-related:end -->

@@ -6,6 +6,10 @@ AgentLens 是 AI Vision 的诊断后端，负责诊断器、数据集和任务�
 AI Vision 通过 AgentLens HTTP API 使用诊断能力，不直接访问 AgentLens 所依赖的 OceanBase、
 SigNoz 遥测库或 Antcollector。
 
+Job managers can request cancellation from **Execution History → Task Detail**. The
+[Worker cancellation contract](docs/scheduling.md#cooperative-cancellation) covers in-flight
+calls, terminal state and rollout.
+
 ## 架构概览
 
 ```text

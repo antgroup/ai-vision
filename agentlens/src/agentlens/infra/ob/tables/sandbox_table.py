@@ -12,6 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from agentlens.domain.enums import ACTIVE_TASK_STATUSES
 from agentlens.domain.errors import Conflict, NotFound
 from agentlens.domain.sandbox import (
     PROFILE_FIELDS,
@@ -287,7 +288,7 @@ class SandboxTable:
             _contains_connection(snapshot, uuid)
             for snapshot in self.s.scalars(
                 select(TaskModel.execution_snapshot).where(
-                    TaskModel.status.in_(("pending", "dispatched", "running"))
+                    TaskModel.status.in_(ACTIVE_TASK_STATUSES)
                 )
             )
         )

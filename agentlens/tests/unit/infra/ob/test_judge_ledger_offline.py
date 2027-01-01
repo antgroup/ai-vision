@@ -12,7 +12,12 @@ from sqlalchemy.dialects import mysql
 from agentlens.diagnoser.base import ExecutorFailure, execute_with_applicability
 from agentlens.domain.execution_policy import bounded_core_execution_policy
 from agentlens.infra.llm_judge import LLMJudge
-from agentlens.infra.llm_judge.attempts import AttemptObservation, AttemptRefused, TokenUsage
+from agentlens.infra.llm_judge.attempts import (
+    AttemptAuditError,
+    AttemptObservation,
+    AttemptRefused,
+    TokenUsage,
+)
 from agentlens.infra.ob.models import TaskModel
 from agentlens.kernel.worker.runner import Runner
 from agentlens.service.execution_snapshot import (
@@ -204,7 +209,6 @@ def test_case_cap_survives_rescue_and_first_vs_historical_refusal_are_distinct()
 
 def test_stale_and_commit_failure_do_not_issue_a_ticket():
     ledger, row, events = store()
-    from agentlens.infra.llm_judge.attempts import AttemptAuditError
 
     with pytest.raises(AttemptAuditError):
         ledger.reserve("task", "stale", 1, "case")
@@ -247,3 +251,65 @@ def test_network_failure_has_unknown_provider_receipt_even_when_transport_error_
     summary = ledger.summary("task")
     assert summary.request_error_attempts == 1 and summary.unknown_attempts == 1
     assert summary.response_confirmed_attempts == 0 and summary.total_tokens is None
+
+
+@pytest.mark.parametrize("status", ["cancel_requested", "canceling", "canceled", "pending"])
+def test_bounded_cancellation_between_reservation_and_dispatch_blocks_transport(status):
+    ledger, row, _ = store()
+    hooks = ledger.bind("task", "w", 1, "case")
+    ticket = hooks.claim()
+    row.status = status
+    with pytest.raises(AttemptAuditError):
+        hooks.dispatch(ticket)
+    with pytest.raises(AttemptAuditError):
+        hooks.claim()
+    summary = ledger.summary("task")
+    assert summary.reserved_slots == summary.unknown_attempts == 1
+    assert summary.total_tokens is None
+
+
+def test_window_usage_folds_finished_tickets_and_accepts_late_usage_once():
+    ledger, row, _ = store(snapshot={})
+    hooks = ledger.bind_window("task", "w", 1)
+    for _ in range(100):
+        ticket = hooks.claim()
+        hooks.dispatch(ticket)
+        hooks.finish(
+            ticket,
+            AttemptObservation(
+                "response",
+                200,
+                usage=TokenUsage.from_response(
+                    {"usage": {"prompt_tokens": 0, "completion_tokens": 1}}
+                ),
+            ),
+        )
+    assert not row.judge_request_ledger["outstanding"]
+    ticket = hooks.claim()
+    hooks.dispatch(ticket)
+    row.worker, row.attempt = "new", 2
+    with pytest.raises(AttemptAuditError):
+        hooks.dispatch(hooks.claim())
+    assert ledger.summary("task").output_tokens is None
+    row.status = "canceled"
+    reply = AttemptObservation(
+        "response", 200, usage=TokenUsage.from_response({"usage": {"prompt_tokens": 0}})
+    )
+    hooks.finish(ticket, reply)
+    hooks.finish(ticket, reply)
+    summary = ledger.summary("task")
+    assert summary.reserved_slots == summary.response_confirmed_attempts == 101
+    assert summary.total_cap is None and summary.per_case_cap is None
+    assert summary.input_tokens == 0
+    assert summary.output_tokens is None and summary.total_tokens is None
+    assert summary.known_token_totals["output_tokens"] == 100
+    assert summary.usage_known_attempts["output_tokens"] == 100
+    assert (row.status, row.worker, row.attempt) == ("canceled", "new", 2)
+
+
+def test_window_hooks_cannot_bypass_bounded_policy():
+    ledger, row, _ = store()
+    hooks = ledger.bind_window("task", "w", 1)
+    with pytest.raises(AttemptAuditError):
+        hooks.dispatch(hooks.claim())
+    assert row.judge_request_ledger is None

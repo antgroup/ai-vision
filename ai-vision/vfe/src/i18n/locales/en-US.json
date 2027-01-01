@@ -1543,6 +1543,8 @@
         "pending": "Queued",
         "dispatched": "Dispatched",
         "running": "Running",
+        "cancel_requested": "Cancellation requested",
+        "canceling": "Stopping",
         "succeeded": "Execution ended",
         "failed": "Diagnosis execution failed",
         "canceled": "Canceled"
@@ -1593,6 +1595,14 @@
         "delete": "Delete Task",
         "msg": "Message",
         "cancelSuccess": "Task canceled",
+        "cancelAccepted": "Cancellation request accepted",
+        "cancelConflict": "This task already finished.",
+        "cancelFailed": "Could not confirm cancellation. Check the task status and try again.",
+        "stopHint": {
+          "cancel_requested": "Waiting for the worker to confirm the cancellation request.",
+          "canceling": "The worker has stopped taking new samples and sending model requests. Calls in progress can finish or time out.",
+          "canceled": "This run is excluded from quality trends. Reported model usage is retained."
+        },
         "deleteTitle": "Delete Task",
         "deleteIrreversible": "This action cannot be undone. The execution record and diagnosis results will no longer be available.",
         "deleteConfirm": "Delete Task \"{{uuid}}\"?",
@@ -2070,6 +2080,8 @@
       "budget": {
         "title": "Model request observations",
         "reserved_slots": "Reserved capacity",
+        "attempts": "Request attempts",
+        "windowMeaning": "An attempt is counted when admitted for dispatch. Unconfirmed responses include request errors.",
         "response_confirmed_attempts": "Responses confirmed",
         "unknown_attempts": "Responses unconfirmed",
         "request_error_attempts": "Subset: request errors",
