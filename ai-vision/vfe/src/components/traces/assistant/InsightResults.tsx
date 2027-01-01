@@ -2,17 +2,22 @@ import { useTranslation } from "react-i18next"
 import type { Answer } from "./answers"
 import { AssistantPlot } from "./AssistantPlot"
 import { formatDurationMs } from "../../traces-otel/format"
+import type { EvidenceRow } from "./evidence"
+import { FailureRuns } from "./FailureRuns"
 import { groupMeasures, groupScore } from "./insights"
 
 export function InsightResults({
   answer,
-  total,
+  rows: records,
+  onInspect,
 }: {
   answer: Answer
-  total: number
+  rows: EvidenceRow[]
+  onInspect: (id: string) => void
 }) {
   const { t, i18n } = useTranslation()
   const { breakdown, coverage } = answer
+  const total = records.length
   if (coverage)
     return (
       <dl
@@ -107,6 +112,13 @@ export function InsightResults({
           </div>
         ))}
       </div>
+      {!!breakdown.runs?.length && (
+        <FailureRuns
+          runs={breakdown.runs}
+          rows={records}
+          onInspect={onInspect}
+        />
+      )}
     </>
   )
 }

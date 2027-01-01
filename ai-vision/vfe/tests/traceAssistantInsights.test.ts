@@ -141,6 +141,56 @@ test("only a supported tail and repeated failures are promoted, scoped to the cu
   assert.equal(page.breakdown, undefined)
 })
 
+test("consecutive failures accompany tool totals and stay label-free in archived results", async () => {
+  const timed = rows.slice(0, 7).map(
+    (row, i): EvidenceRow => ({
+      ...row,
+      parentId: "private-parent",
+      service: "private-service",
+      status: i === 6 ? "ok" : "error",
+      interval: { start: i * 10, end: i * 10 + 5 },
+    })
+  )
+  const ask = async (question: string, items = timed) =>
+    answerLocally({
+      question,
+      scope: "spans",
+      stats: await run(items),
+      rows: items,
+      t,
+    })
+  for (const question of [
+    "Compare failures by tool",
+    "Compare failure rates by tool",
+    "Which tools failed in a row?",
+    "哪些工具连续失败？",
+    "連続して失敗したツールは？",
+  ]) {
+    const { breakdown, text } = await ask(question)
+    assert.deepEqual(breakdown?.groups[0].errors, 6, question)
+    assert.deepEqual(breakdown?.runs?.[0].refs, [1, 2, 3, 4, 5, 6], question)
+    assert.match(text, /runs\.found{"n":1}/)
+  }
+  const archived = archivedMeasures(
+    await ask("Compare failures by tool"),
+    timed.length,
+    t
+  ).join("\n")
+  assert.match(
+    archived,
+    /range{"first":1,"last":6} · \[1\] \[2\] \[3\] \[4\] \[5\] … · .*next{"n":7} · \[7\]/
+  )
+  assert.doesNotMatch(archived, /private|first(?!")/)
+  // The same totals without a confirmed order say so instead of implying a run.
+  const untimed = timed.map((row) => ({ ...row, interval: undefined }))
+  const none = await ask("Compare failures by tool", untimed)
+  assert.equal(none.breakdown?.groups[0].errors, 6)
+  assert.match(none.text, /runs\.none/)
+  const calls = await ask("Compare call counts by tool")
+  assert.equal(calls.breakdown?.runs, undefined)
+  assert.equal(insightFor("Which tools were used in a row?"), undefined)
+})
+
 test("localized starters still resolve on reuse without persisting sample-specific counts", () => {
   for (const locale of ["zh-CN", "en-US", "ja-JP"]) {
     const strings = JSON.parse(

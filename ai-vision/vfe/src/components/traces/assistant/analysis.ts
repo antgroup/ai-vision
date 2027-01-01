@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { EvidenceRow } from "./evidence"
-import { groupRows, type GroupKind } from "./grouping.ts"
+import { failureRuns, groupRows, type GroupKind } from "./grouping.ts"
 
 export type { GroupKind }
 
@@ -219,6 +219,8 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     return {
       ...stats,
       groups,
+      // One entry per run would outgrow AVA's result limits on a dense trace.
+      failureRuns: failureRuns(rows),
       profile: {
         missingDuration:
           field("durationMs", "null_count") ?? total - summary.duration_count,

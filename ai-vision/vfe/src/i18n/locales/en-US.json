@@ -5084,7 +5084,18 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}} missing · {{n}}/{{total}}",
       "reads": "· Seen in {{n}} calls",
-      "reported": "Tokens reported for {{n}}/{{total}} model calls"
+      "reported": "Tokens reported for {{n}}/{{total}} model calls",
+      "runs": {
+        "title": "Consecutive failures",
+        "found": "Runs of consecutive failures: {{n}}.",
+        "none": "No consecutive failures of one tool were confirmed.",
+        "range": "Tool calls {{first}}–{{last}} failed",
+        "next": "Next call ({{n}}) succeeded",
+        "open": "Open call [{{ref}}] {{name}}",
+        "noService": "Service not reported",
+        "order": "Call numbers follow the start order of tool calls under one parent.",
+        "limit": "A success covers that call only. It does not show that the whole task recovered."
+      }
     },
     "starters": {
       "errors": "Which calls failed?",

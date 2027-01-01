@@ -112,6 +112,23 @@ missing values and is withheld for duplicate or nested reporting rows in a group
 Never add subtotals across overlapping groups. History and explicit bookmarks
 preserve the measurements and sample references without copying group labels.
 
+**Consecutive failures** accompany the tool failure and failure rate groups.
+You can also ask “Which tools failed in a row?”. A run is two or more explicit
+failures of the same tool and service, next to each other in start order under
+one parent. If the next tool call is a success of the same tool, the answer
+links it separately. That success does not show that the whole task recovered.
+Call numbers count the tool calls under that parent, while bracketed links are
+sample references. The totals above still include every failure.
+
+[Run detection](../../vfe/src/components/traces/assistant/grouping.ts) happens
+in the page and sends no request. Another tool, service or unknown status ends
+a run. So do overlapping sibling calls and equal start times, compared at
+nanosecond precision. A call with no recorded end overlaps every later sibling.
+If any tool call has no recorded start, no run is reported for that parent.
+Model calls and records with an unknown call type take no position and do not
+end a run. Calls that report no service match only each other. Masked details
+and calls without a parent never form a run.
+
 **Data coverage** checks reported duration, status and Token counts across the
 loaded rows, including explicit zeros. It uses AVA profile null counts and
 maximum duration, falling back to the fixed query and its ranking if profiling
@@ -620,7 +637,7 @@ follow-up questions, media citations and execution traces on synthetic data.
 | [Previous period](../../vfe/tests/e2e/traceAssistantPeriod.spec.ts) | Check filter and page fidelity, comparison deltas, lower bounds and explicit retry for both trace sources. |
 | [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, search previously saved answers, keep references inert and remove one answer. |
 | [Focused analysis](../../vfe/tests/traceAssistantAnalysis.test.ts) | Check measured denominators, sparse 500-call samples, ambiguous follow-ups, type-specific media and refusal to infer cause. |
-| [Local insights](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Compare 40 tool calls, open the fourth failure at its original position and check missing fields on a narrow display. |
+| [Local insights](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Compare 40 tool calls, open the fourth failure at its original position and check missing fields on a narrow display. Follow the links of consecutive failures and the next success, and confirm that another tool splits them. |
 | [Grouping](../../vfe/tests/traceAssistantGroups.test.ts) and [recommendations](../../vfe/tests/traceAssistantInsights.test.ts) | Verify the AVA query, safe labels, nulls, overlapping usage, ranking, localized questions and original references. |
 
 From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`
