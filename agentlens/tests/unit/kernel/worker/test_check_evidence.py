@@ -421,6 +421,7 @@ def test_managed_framework_selection_roundtrips_real_gates_and_independent_score
 
     from agentlens.domain.enums import ModelConnectionStatus
     from agentlens.domain.model_connection import ModelConnection
+    from agentlens.infra.llm_judge import LLMJudgeCoordinator
     from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
     from agentlens.infra.ob.tables.job_table import JobTable
     from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
@@ -510,7 +511,12 @@ def test_managed_framework_selection_roundtrips_real_gates_and_independent_score
             }
         ]
     }
-    monkeypatch.setattr("agentlens.diagnoser.executors.llm.base._build_judge", lambda spec: judge)
+
+    def build_judge(spec, *, coordinator):
+        assert isinstance(coordinator, LLMJudgeCoordinator)
+        return judge
+
+    monkeypatch.setattr("agentlens.diagnoser.executors.llm.base._build_judge", build_judge)
     jobs = JobTable(session)
     Runner(
         task_table=tasks,

@@ -17,7 +17,7 @@ from agentlens.diagnoser.base import (
 from agentlens.domain.diagnosis_record import DiagnosisResult, Execution, Metric
 from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
-from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
+from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge, LLMJudgeCoordinator
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
@@ -113,7 +113,9 @@ def _valid_attribution_text(value: Any) -> bool:
     return True
 
 
-def _build_judge(spec: dict[str, Any]) -> LLMJudge:
+def _build_judge(
+    spec: dict[str, Any], *, coordinator: LLMJudgeCoordinator | None = None
+) -> LLMJudge:
     model = spec.get("model") or {}
     base_url = model.get("endpoint")
     api_key = str(model.get("api_key") or "")
@@ -134,6 +136,12 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         raise JudgeUnavailable(f"LLM spec.{exc}") from exc
     if "request_timeout_sec" in runtime_options:
         runtime_options["timeout"] = runtime_options.pop("request_timeout_sec")
+    extra: dict[str, Any] = {}
+    if coordinator is not None:
+        extra["coordinator"] = coordinator
+    connection_uuid = spec.get("model_connection_uuid")
+    if isinstance(connection_uuid, str) and connection_uuid.strip():
+        extra["connection_uuid"] = connection_uuid.strip()
     return LLMJudge(
         base_url,
         api_key,
@@ -141,6 +149,7 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         enable_thinking=enable_thinking,
         temperature=float(temperature),
         **runtime_options,
+        **extra,
     )
 
 
@@ -212,14 +221,21 @@ def judge_prepared_input(
 class LlmMetricExecutor(Executor):
     """One Judge call parsed into the shared Metric protocol."""
 
-    def __init__(self, spec: dict[str, Any], *, judge: LLMJudge | None = None) -> None:
+    def __init__(
+        self,
+        spec: dict[str, Any],
+        *,
+        judge: LLMJudge | None = None,
+        judge_coordinator: LLMJudgeCoordinator | None = None,
+    ) -> None:
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
+        self.judge_coordinator: LLMJudgeCoordinator | None = judge_coordinator
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
-            self._judge = _build_judge(self.spec)
+            self._judge = _build_judge(self.spec, coordinator=self.judge_coordinator)
         return self._judge
 
     def close(self) -> None:

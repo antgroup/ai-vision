@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -26,6 +28,12 @@ from agentlens.infra.llm_judge.attempts import (
     AttemptObservation,
     AttemptRefused,
     TokenUsage,
+)
+from agentlens.infra.llm_judge.coordinator import (
+    JudgeAdmissionError,
+    LLMJudgeCoordinator,
+    connection_key,
+    parse_retry_after,
 )
 from agentlens.logging import get_logger
 
@@ -384,6 +392,10 @@ class LLMJudge:
         max_tokens: int | None = None,
         transport: httpx.BaseTransport | None = None,
         response_limit_bytes: int | None = None,
+        coordinator: LLMJudgeCoordinator | None = None,
+        connection_uuid: str | None = None,
+        max_wait_sec: float | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         normalized_endpoint = base_url.strip().rstrip("/")
         self._anthropic_compatible = normalized_endpoint == "https://api.anthropic.com/v1"
@@ -408,6 +420,13 @@ class LLMJudge:
         )
         self.reasoning_effort = reasoning_effort
         self.max_tokens = max_tokens
+        self._coordinator = coordinator
+        self._connection_uuid = connection_uuid
+        self._connection_key = connection_key(
+            self.base_url, connection_uuid=connection_uuid, api_key=api_key
+        )
+        self._max_wait_sec = max_wait_sec
+        self._cancel_event = cancel_event
         self._log = get_logger("llm_judge")
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
@@ -465,97 +484,173 @@ class LLMJudge:
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
-            ticket = None
-            if attempts is not None:
+            lease = None
+            if self._coordinator is not None:
                 try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
-            parsed = None
-            stop_retry = False
-            usage = TokenUsage()
+                    lease = self._coordinator.acquire(
+                        self._connection_key,
+                        max_wait_sec=self._max_wait_sec,
+                        cancel_event=self._cancel_event,
+                    )
+                except JudgeAdmissionError as exc:
+                    admission_code = (
+                        ModelConnectionTestError.TIMEOUT
+                        if exc.reason == "queue_timeout"
+                        else ModelConnectionTestError.RATE_LIMITED
+                        if exc.reason == "queue_full"
+                        else ModelConnectionTestError.UNAVAILABLE
+                    )
+                    error = JudgeUnavailable(
+                        f"judge dispatch paused ({exc.reason}): {exc}",
+                        code=admission_code,
+                    )
+                    error.observations = observations
+                    raise error from None
+            lease_outcome = "neutral"
             try:
-                resp = self._post(url, payload, headers)
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                last_err = "request error: " + type(exc).__name__
-                failure_kind = "request_error"
-                status_code = None
-                upstream_error = {}
-                error_code = (
-                    ModelConnectionTestError.TIMEOUT
-                    if isinstance(exc, httpx.TimeoutException)
-                    else ModelConnectionTestError.INVALID_REQUEST
-                    if isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol))
-                    else ModelConnectionTestError.CONNECTION_FAILED
-                    if isinstance(exc, httpx.TransportError)
-                    else ModelConnectionTestError.UNAVAILABLE
-                )
-                observation = AttemptObservation(
-                    "request_error", failure_kind="request_error", error_code=error_code
-                )
-            else:
-                status_code = resp.status_code
-                try:
-                    usage = TokenUsage.from_response(resp.json())
-                except (ValueError, json.JSONDecodeError, UnicodeError, RecursionError):
-                    pass
-                upstream_error = _safe_upstream_error_metadata(resp)
-                error_code = _probe_response_error(
-                    resp, self.base_url, body_limit_bytes=self.response_limit_bytes or 64 * 1024
-                )
-                output_limit = bool(resp.extensions.get("response_limit_reached"))
-                try:
-                    output_limit = output_limit or resp.json()["choices"][0].get(
-                        "finish_reason"
-                    ) in {"length", "max_tokens"}
-                except (
-                    ValueError,
-                    KeyError,
-                    IndexError,
-                    TypeError,
-                    AttributeError,
-                    UnicodeError,
-                    RecursionError,
-                ):
-                    pass
-                if resp.status_code >= 400:
-                    failure_kind = "http_error"
-                    last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
-                    stop_retry = resp.status_code < 500 and resp.status_code != 429
-                else:
-                    parsed = (
-                        self._parse_attribution(resp)
-                        if attribution
-                        else self._parse_response(resp, logprobs=logprobs)
-                    )
-                    failure_kind = "unparseable_response" if parsed is None else ""
-                    last_err = (
-                        f"unparseable response: {_unparseable_detail(resp)}"
-                        if parsed is None
-                        else ""
-                    )
-                observation = AttemptObservation(
-                    "response", status_code, failure_kind or None, usage, error_code, output_limit
-                )
-            observations.append(observation.to_dict())
-            if attempts is not None:
-                try:
-                    attempts.finish(ticket, observation)
-                except Exception:
-                    # HTTP must never be repeated merely to repair accounting.
-                    raise AttemptAuditError("request observation persistence failed") from None
-            if parsed is not None:
+                ticket = None
                 if attempts is not None:
-                    parsed["judge_requests"] = observations
-                return parsed
+                    try:
+                        ticket = attempts.claim()
+                        attempts.dispatch(ticket)
+                    except AttemptRefused:
+                        raise
+                    except Exception:
+                        raise AttemptAuditError("request permission persistence failed") from None
+                count += 1
+                parsed = None
+                stop_retry = False
+                usage = TokenUsage()
+                rate_limited = False
+                retry_after_header: str | None = None
+                try:
+                    on_rl = lease.record_rate_limit if lease is not None else None
+                    resp = self._post(url, payload, headers, on_rate_limit=on_rl)
+                except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                    last_err = "request error: " + type(exc).__name__
+                    failure_kind = "request_error"
+                    status_code = None
+                    upstream_error = {}
+                    error_code = (
+                        ModelConnectionTestError.TIMEOUT
+                        if isinstance(exc, httpx.TimeoutException)
+                        else ModelConnectionTestError.INVALID_REQUEST
+                        if isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol))
+                        else ModelConnectionTestError.CONNECTION_FAILED
+                        if isinstance(exc, httpx.TransportError)
+                        else ModelConnectionTestError.UNAVAILABLE
+                    )
+                    lease_outcome = (
+                        "timeout" if isinstance(exc, httpx.TimeoutException) else "transient_error"
+                    )
+                    observation = AttemptObservation(
+                        "request_error", failure_kind="request_error", error_code=error_code
+                    )
+                else:
+                    status_code = resp.status_code
+                    retry_after_header = resp.headers.get("Retry-After")
+                    try:
+                        usage = TokenUsage.from_response(resp.json())
+                    except (ValueError, json.JSONDecodeError, UnicodeError, RecursionError):
+                        pass
+                    upstream_error = _safe_upstream_error_metadata(resp)
+                    error_code = _probe_response_error(
+                        resp,
+                        self.base_url,
+                        body_limit_bytes=self.response_limit_bytes or 64 * 1024,
+                    )
+                    output_limit = bool(resp.extensions.get("response_limit_reached"))
+                    try:
+                        output_limit = output_limit or resp.json()["choices"][0].get(
+                            "finish_reason"
+                        ) in {"length", "max_tokens"}
+                    except (
+                        ValueError,
+                        KeyError,
+                        IndexError,
+                        TypeError,
+                        AttributeError,
+                        UnicodeError,
+                        RecursionError,
+                    ):
+                        pass
+                    if resp.status_code == 429:
+                        rate_limited = True
+                        lease_outcome = "rate_limited"
+                        if lease is not None:
+                            cfg = self._coordinator.config
+                            lease.record_rate_limit(
+                                parse_retry_after(
+                                    retry_after_header,
+                                    default_sec=cfg.default_retry_after_sec,
+                                    max_sec=cfg.max_retry_after_sec,
+                                )
+                            )
+                        failure_kind = "http_error"
+                        last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
+                    elif resp.status_code >= 400:
+                        failure_kind = "http_error"
+                        last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
+                        stop_retry = resp.status_code < 500
+                        lease_outcome = (
+                            "transient_error" if resp.status_code >= 500 else "client_error"
+                        )
+                    else:
+                        parsed = (
+                            self._parse_attribution(resp)
+                            if attribution
+                            else self._parse_response(resp, logprobs=logprobs)
+                        )
+                        failure_kind = "unparseable_response" if parsed is None else ""
+                        last_err = (
+                            f"unparseable response: {_unparseable_detail(resp)}"
+                            if parsed is None
+                            else ""
+                        )
+                        lease_outcome = "success" if parsed is not None else "transient_error"
+                    observation = AttemptObservation(
+                        "response",
+                        status_code,
+                        failure_kind or None,
+                        usage,
+                        error_code,
+                        output_limit,
+                    )
+                observations.append(observation.to_dict())
+                if attempts is not None:
+                    try:
+                        attempts.finish(ticket, observation)
+                    except Exception:
+                        # HTTP must never be repeated merely to repair accounting.
+                        raise AttemptAuditError("request observation persistence failed") from None
+                if parsed is not None:
+                    if attempts is not None:
+                        parsed["judge_requests"] = observations
+                    return parsed
+            except BaseException:
+                if lease_outcome == "neutral":
+                    lease_outcome = "exception"
+                raise
+            finally:
+                if lease is not None:
+                    lease.release(lease_outcome)
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                if rate_limited and self._coordinator is not None:
+                    # Next attempt waits on the coordinator cooldown for this connection.
+                    continue
+                delay = self.backoff_sec * (attempt + 1)
+                if self._cancel_event is not None:
+                    if self._cancel_event.wait(timeout=delay):
+                        error = JudgeUnavailable(
+                            "judge retry cancelled while waiting",
+                            code=ModelConnectionTestError.UNAVAILABLE,
+                        )
+                        error.observations = observations
+                        raise error
+                else:
+                    time.sleep(delay)
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,
@@ -571,23 +666,51 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
+    def _post(
+        self,
+        url: str,
+        payload: dict,
+        headers: dict,
+        *,
+        on_rate_limit: Callable[[float], None] | None = None,
+    ) -> httpx.Response:
+        if self.response_limit_bytes is None and on_rate_limit is None:
             return self._client.post(url, json=payload, headers=headers)
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
+            if response.status_code == 429 and on_rate_limit is not None:
+                cfg = self._coordinator.config if self._coordinator is not None else None
+                on_rate_limit(
+                    parse_retry_after(
+                        response.headers.get("Retry-After"),
+                        default_sec=cfg.default_retry_after_sec if cfg is not None else 0.5,
+                        max_sec=cfg.max_retry_after_sec if cfg is not None else 60.0,
+                    )
+                )
+            resp_headers = {
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() not in {"content-encoding", "content-length"}
+            }
             chunks = bytearray()
             for chunk in response.iter_bytes():
-                if len(chunks) + len(chunk) > self.response_limit_bytes:
+                if (
+                    self.response_limit_bytes is not None
+                    and len(chunks) + len(chunk) > self.response_limit_bytes
+                ):
                     # Preserve only transport success/failure, never the partial body.
                     return httpx.Response(
                         response.status_code,
+                        headers=resp_headers,
                         content=b"{}",
                         request=response.request,
                         extensions={"response_limit_reached": True},
                     )
                 chunks.extend(chunk)
             return httpx.Response(
-                response.status_code, content=bytes(chunks), request=response.request
+                response.status_code,
+                headers=resp_headers,
+                content=bytes(chunks),
+                request=response.request,
             )
 
     def probe(self) -> None:

@@ -444,11 +444,12 @@ def test_full_http_trial_budget_has_no_probe_no_write_and_at_most_three_attempts
     monkeypatch.setattr(
         base,
         "_build_judge",
-        lambda spec: LLMJudge(
+        lambda spec, *, coordinator: LLMJudge(
             "https://example.invalid/v1",
             "fixture",
             "fake",
             transport=httpx.MockTransport(handler),
+            coordinator=coordinator,
             max_tokens=spec["max_tokens"],
             backoff_sec=0,
         ),

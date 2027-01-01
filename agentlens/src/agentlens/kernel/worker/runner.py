@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import hashlib
+import threading
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -67,6 +68,7 @@ from agentlens.domain.task_stats import (
 )
 from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
+from agentlens.infra.llm_judge.coordinator import LLMJudgeCoordinator, connection_key
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -466,6 +468,9 @@ class Runner:
             TaskJudgeRequestLedger(session_factory) if session_factory is not None else None
         )
         self._log = get_logger("runner")
+        self._judge_coordinator = LLMJudgeCoordinator()
+        self._lane_pools: dict[str, ThreadPoolExecutor] = {}
+        self._lane_lock = threading.Lock()
         self._executor_cache: dict[str, Executor] = {}
         self._active_acc: _RunAcc | None = None
         self._execution_snapshot: dict | None = None
@@ -601,6 +606,37 @@ class Runner:
             except Exception as exc:  # noqa: BLE001
                 self._log.warning("runner.executor_close_failed", error=str(exc))
         self._executor_cache.clear()
+        with self._lane_lock:
+            pools = list(self._lane_pools.values())
+            self._lane_pools.clear()
+        for pool in pools:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def _lane_key_for(diagnoser, runtime_spec: dict) -> str:
+        if diagnoser.mode != DiagnoserMode.LLM:
+            return "default"
+        model = runtime_spec.get("model") or {}
+        endpoint = model.get("endpoint") or ""
+        conn_uuid = runtime_spec.get("model_connection_uuid")
+        if not endpoint and not conn_uuid:
+            return "default"
+        return connection_key(
+            str(endpoint),
+            connection_uuid=conn_uuid if isinstance(conn_uuid, str) else None,
+            api_key=str(model.get("api_key") or ""),
+        )
+
+    def _submit_in_lane(self, lane_key: str, fn, *args) -> Future:
+        if lane_key == "default":
+            return _DIAGNOSIS_POOL.submit(fn, *args)
+        with self._lane_lock:
+            pool = self._lane_pools.get(lane_key)
+            if pool is None:
+                prefix = hashlib.sha256(lane_key.encode("utf-8")).hexdigest()[:8]
+                pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix=f"judge-{prefix}")
+                self._lane_pools[lane_key] = pool
+        return pool.submit(fn, *args)
 
     def _write_terminal_stats(
         self,
@@ -762,6 +798,8 @@ class Runner:
             policy = validate_execution_policy(
                 (self._execution_snapshot or {}).get("execution_policy")
             )
+            if isinstance(executor, LlmMetricExecutor):
+                executor.judge_coordinator = self._judge_coordinator
             if policy is not None and isinstance(executor, LlmMetricExecutor):
                 if task is None or self._request_ledger is None:
                     raise AttemptAuditError("bounded Task requires independent request sessions")
@@ -835,6 +873,7 @@ class Runner:
                 {
                     "diagnoser": d,
                     "executor": executor,
+                    "lane_key": self._lane_key_for(d, runtime_spec),
                     "pre_evaluate_span_fields": span_fields,
                 }
             )
@@ -1301,7 +1340,15 @@ class Runner:
                     )
                     continue
                 pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                    (
+                        item,
+                        self._submit_in_lane(
+                            item.get("lane_key", "default"),
+                            execute_with_applicability,
+                            executor,
+                            trace,
+                        ),
+                    )
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
