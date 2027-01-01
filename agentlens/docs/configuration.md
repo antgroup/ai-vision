@@ -224,6 +224,8 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 | `MASTER_EXECUTE_TASKS` | `false` | Master 是否参与任务执行；`true` 时 master 也接收派单 |
 | `MASTER_EXECUTE_CONCURRENCY` | `10` | `MASTER_EXECUTE_TASKS=true` 时，本实例进程内同时执行的 task 数上限 |
 | `WORKER_EXECUTE_CONCURRENCY` | `10` | 普通 Worker 进程内同时执行的 task 数上限 |
+| `EVAL_CHECKPOINT_BATCH_SIZE` | `10` | 确定性规则评估检查点批次大小（每完成 N 条输入提交一次检查点，最小为 `1`） |
+| `EVAL_CHECKPOINT_TTL_SEC` | `86400` | 确定性规则评估检查点过期窗口（秒，最小为 `60`）；终态时立即删除，超期由 Master 清理协程回收 |
 
 ### 参数生效关系
 

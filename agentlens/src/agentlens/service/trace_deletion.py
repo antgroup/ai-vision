@@ -9,7 +9,7 @@ from hashlib import sha256
 from threading import Event, Thread
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import make_url
@@ -26,6 +26,7 @@ from agentlens.domain.trace_source import (
 from agentlens.infra.ob.models import (
     DatasetModel,
     JobModel,
+    TaskCheckpointModel,
     TaskModel,
     TraceDeletionActivityModel,
     TraceDeletionScopeModel,
@@ -316,10 +317,18 @@ class TraceDeletionGate:
                     .with_for_update()
                 )
                 dataset_ids = set()
+                retired_task_uuids = []
                 for task, job in session.execute(stmt):
                     _retire_task(task)
+                    retired_task_uuids.append(task.uuid)
                     if (job.spec or {}).get("managed_by") == _MANAGED_QUICK_RUN:
                         dataset_ids.add(job.dataset_uuid)
+                if retired_task_uuids:
+                    session.execute(
+                        delete(TaskCheckpointModel).where(
+                            TaskCheckpointModel.task_uuid.in_(retired_task_uuids)
+                        )
+                    )
                 for dataset in _locked_datasets(session, space, dataset_ids):
                     if dataset.spec.get("managed_by") == _MANAGED_QUICK_RUN:
                         dataset.spec = _retire_spec(dataset.spec)

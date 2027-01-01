@@ -14,6 +14,7 @@ def test_create_all_produces_expected_tables():
         "agentlens_dataset",
         "agentlens_job",
         "agentlens_task",
+        "agentlens_task_checkpoint",
         "agentlens_heartbeat",
         "agentlens_leader_lease",
         "agentlens_sandbox_connection",
@@ -74,3 +75,25 @@ def test_heartbeat_has_no_audit_user_columns():
     cols = {c["name"] for c in inspect(eng).get_columns("agentlens_heartbeat")}
     assert "creator" not in cols
     assert "modifier" not in cols
+
+
+def test_task_checkpoint_columns():
+    eng = make_engine("sqlite:///:memory:")
+    Base.metadata.create_all(eng)
+    cols = {c["name"] for c in inspect(eng).get_columns("agentlens_task_checkpoint")}
+    assert cols == {
+        "task_uuid",
+        "worker",
+        "attempt",
+        "schema_version",
+        "input_digest",
+        "config_digest",
+        "batch_size",
+        "total_inputs",
+        "completed_count",
+        "saved_records",
+        "state",
+        "expires_at",
+        "gmt_create",
+        "gmt_modified",
+    }

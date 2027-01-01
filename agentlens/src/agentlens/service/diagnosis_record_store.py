@@ -988,6 +988,15 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
+    def flush_records(self, *, timeout_millis: int = 30_000) -> None:
+        """Force-flush buffered diagnosis records before committing a batch checkpoint."""
+        try:
+            flushed = self.writer.force_flush(timeout_millis=timeout_millis)
+        except Exception as exc:
+            raise ExternalUnavailable("failed to flush diagnosis records") from exc
+        if not flushed:
+            raise ExternalUnavailable("failed to flush diagnosis records")
+
     def write_record_and_wait_visible(
         self,
         record: DiagnosisRecord,

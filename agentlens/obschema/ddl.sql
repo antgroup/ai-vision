@@ -244,6 +244,25 @@ CREATE TABLE `agentlens_space_admission_cancel` (
   PRIMARY KEY (`space_uuid`, `operation_id`)
 ) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Fresh schema includes migrations through the Space admission gate.
+CREATE TABLE `agentlens_task_checkpoint` (
+  `task_uuid` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '所属Task UUID',
+  `worker` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '最近提交检查点的Worker标识',
+  `attempt` int(11) NOT NULL COMMENT '单调递增的Task执行attempt防护令牌',
+  `schema_version` int(11) NOT NULL DEFAULT 1 COMMENT '检查点结构版本',
+  `input_digest` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '固定有序输入集SHA-256摘要',
+  `config_digest` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '冻结执行配置SHA-256摘要',
+  `batch_size` int(11) NOT NULL COMMENT '检查点批次大小',
+  `total_inputs` int(11) NOT NULL COMMENT '固定输入总样本数',
+  `completed_count` int(11) NOT NULL COMMENT '已提交完成的输入样本数',
+  `saved_records` int(11) NOT NULL DEFAULT 0 COMMENT '已入队的诊断明细数',
+  `state` json NOT NULL COMMENT '累计统计与有界执行状态',
+  `expires_at` datetime NOT NULL COMMENT '检查点过期时间',
+  `gmt_create` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `gmt_modified` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
+  PRIMARY KEY (`task_uuid`),
+  KEY `idx_task_checkpoint_expires_at` (`expires_at`, `task_uuid`) BLOCK_SIZE 16384 GLOBAL
+) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '确定性评估批次检查点表';
+
+-- Fresh schema includes migrations through deterministic evaluation checkpoints.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('015');

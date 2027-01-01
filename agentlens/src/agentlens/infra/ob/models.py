@@ -238,3 +238,26 @@ class SpaceAdmissionCancelModel(Base):
     __tablename__ = "agentlens_space_admission_cancel"
     space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
     operation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class TaskCheckpointModel(Base):
+    __tablename__ = "agentlens_task_checkpoint"
+    task_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    worker: Mapped[str] = mapped_column(String(200), nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    input_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    config_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    batch_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_inputs: Mapped[int] = mapped_column(Integer, nullable=False)
+    completed_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    saved_records: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    state: Mapped[dict] = mapped_column(JSON, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    gmt_create: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now()
+    )
+    gmt_modified: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(), onupdate=lambda: datetime.now()
+    )
+    __table_args__ = (Index("idx_task_checkpoint_expires_at", "expires_at", "task_uuid"),)

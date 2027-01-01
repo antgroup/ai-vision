@@ -58,6 +58,16 @@ from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxExecutionContext
 from agentlens.domain.specialist_privacy import protected_snapshot_copy
+from agentlens.domain.task_checkpoint import (
+    CHECKPOINT_SCHEMA_VERSION,
+    DEFAULT_CHECKPOINT_BATCH_SIZE,
+    DEFAULT_CHECKPOINT_TTL_SEC,
+    TaskCheckpoint,
+    compute_config_digest,
+    compute_input_digest,
+    is_deterministic_rule_evaluation,
+    validate_checkpoint,
+)
 from agentlens.domain.task_stats import (
     TaskStats,
     new_task_stats,
@@ -72,6 +82,7 @@ from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
+from agentlens.infra.ob.tables.task_checkpoint_table import TaskCheckpointTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
@@ -396,6 +407,58 @@ class _RunAcc:
     def is_circuit_open(self, diagnoser_uuid: str, threshold: int) -> bool:
         return self._consecutive_failures.get(diagnoser_uuid, 0) >= threshold
 
+    def clone(self) -> "_RunAcc":
+        copied = _RunAcc(
+            owner_enabled=self._owner_enabled,
+            business_time=self.business_time,
+        )
+        copied.stats = copy.deepcopy(self.stats)
+        copied.owner_stats = copy.deepcopy(self.owner_stats)
+        copied.check_examples = defaultdict(
+            CheckExamples,
+            {
+                scope: group.model_copy(deep=True)
+                for scope, group in self.check_examples.items()
+                if group.skipped or group.evaluated
+            },
+        )
+        copied.observed_window_ids = (
+            set(self.observed_window_ids) if self.observed_window_ids is not None else None
+        )
+        copied._consecutive_failures = dict(self._consecutive_failures)
+        return copied
+
+    def to_checkpoint_state(self) -> dict:
+        return {
+            "stats": copy.deepcopy(self.stats),
+            "owner_stats": copy.deepcopy(self.owner_stats),
+            "check_examples": {
+                scope: group.model_dump(mode="json")
+                for scope, group in self.check_examples.items()
+                if group.skipped or group.evaluated
+            },
+            "observed_window_ids": (
+                sorted(self.observed_window_ids) if self.observed_window_ids is not None else None
+            ),
+            "consecutive_failures": dict(self._consecutive_failures),
+        }
+
+    def restore_checkpoint_state(self, state: dict) -> None:
+        self.stats = copy.deepcopy(state["stats"])
+        self.owner_stats = copy.deepcopy(state["owner_stats"])
+        self.check_examples = defaultdict(
+            CheckExamples,
+            {
+                scope: CheckExamples.model_validate(raw_group)
+                for scope, raw_group in state["check_examples"].items()
+            },
+        )
+        observed = state["observed_window_ids"]
+        self.observed_window_ids = set(observed) if observed is not None else None
+        self._consecutive_failures = {
+            str(key): int(val) for key, val in state["consecutive_failures"].items()
+        }
+
 
 def _resolve_time_range(
     spec: TraceQuerySpec,
@@ -433,6 +496,24 @@ def _window_midpoint(start: str, end: str) -> datetime:
     return since + (until - since) / 2
 
 
+def _checkpoint_batch_size_setting() -> int:
+    try:
+        from agentlens.web.deps import get_settings
+
+        return get_settings().eval_checkpoint_batch_size
+    except Exception:
+        return DEFAULT_CHECKPOINT_BATCH_SIZE
+
+
+def _checkpoint_ttl_sec_setting() -> int:
+    try:
+        from agentlens.web.deps import get_settings
+
+        return get_settings().eval_checkpoint_ttl_sec
+    except Exception:
+        return DEFAULT_CHECKPOINT_TTL_SEC
+
+
 class Runner:
     def __init__(
         self,
@@ -448,6 +529,9 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        checkpoint_store: TaskCheckpointTable | None = None,
+        checkpoint_batch_size: int | None = None,
+        checkpoint_ttl_sec: int | None = None,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -465,11 +549,37 @@ class Runner:
         self._request_ledger = (
             TaskJudgeRequestLedger(session_factory) if session_factory is not None else None
         )
+        if checkpoint_store is not None:
+            self._checkpoints: TaskCheckpointTable | None = checkpoint_store
+        elif session_factory is not None:
+            self._checkpoints = TaskCheckpointTable(session_factory=session_factory)
+        elif isinstance(task_table, TaskTable):
+            self._checkpoints = TaskCheckpointTable(session=task_table.s)
+        else:
+            self._checkpoints = None
+        self._checkpoint_batch_size_override = checkpoint_batch_size
+        self._checkpoint_ttl_sec_override = checkpoint_ttl_sec
         self._log = get_logger("runner")
         self._executor_cache: dict[str, Executor] = {}
         self._active_acc: _RunAcc | None = None
         self._execution_snapshot: dict | None = None
         self._native_sources: dict[str, NativeTraceSource] = {}
+
+    def _resolve_checkpoint_batch_size(self) -> int:
+        size = (
+            self._checkpoint_batch_size_override
+            if self._checkpoint_batch_size_override is not None
+            else _checkpoint_batch_size_setting()
+        )
+        return max(1, int(size))
+
+    def _resolve_checkpoint_ttl_sec(self) -> int:
+        ttl = (
+            self._checkpoint_ttl_sec_override
+            if self._checkpoint_ttl_sec_override is not None
+            else _checkpoint_ttl_sec_setting()
+        )
+        return max(60, int(ttl))
 
     async def run(self, task_uuid: str) -> None:
         await asyncio.to_thread(self._run_sync, task_uuid)
@@ -1091,11 +1201,84 @@ class Runner:
             ).strftime("%Y-%m-%d %H:%M:%S")
 
         saved_records = 0
-        total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
+        start_idx = 0
+        checkpoint_enabled = self._checkpoints is not None and is_deterministic_rule_evaluation(
+            diagnosers,
+            dataset_spec=dataset.spec,
+            execution_policy=policy,
+        )
+        checkpoint_batch_size = (
+            self._resolve_checkpoint_batch_size() if checkpoint_enabled else pre_evaluate_batch_size
+        )
+        checkpoint_ttl_sec = self._resolve_checkpoint_ttl_sec() if checkpoint_enabled else 0
+        input_digest = ""
+        config_digest = ""
+        if checkpoint_enabled and keys:
+            assert self._checkpoints is not None
+            input_digest = compute_input_digest(
+                target_ids=[str(key) for key in keys],
+                window=(since, until),
+                phase1_rows_by_target=phase1_rows_by_target,
+                selector_metadata=selector_metadata,
+            )
+            config_digest = compute_config_digest(
+                execution_snapshot=self._execution_snapshot,
+                job=job,
+                dataset=dataset,
+                diagnosers=diagnosers,
+            )
+            existing_checkpoint = self._checkpoints.get_by_task_uuid(task.uuid)
+            if existing_checkpoint is not None:
+                if existing_checkpoint.attempt >= task.attempt:
+                    self._log.info(
+                        "runner.stale_attempt_checkpoint_abort",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        checkpoint_attempt=existing_checkpoint.attempt,
+                    )
+                    return
+                valid, reject_reason = validate_checkpoint(
+                    existing_checkpoint,
+                    task_uuid=task.uuid,
+                    input_digest=input_digest,
+                    config_digest=config_digest,
+                    total_inputs=len(keys),
+                    now=datetime.now(),
+                )
+                if valid:
+                    acc.restore_checkpoint_state(existing_checkpoint.state)
+                    saved_records = existing_checkpoint.saved_records
+                    start_idx = existing_checkpoint.completed_count
+                    self._log.info(
+                        "runner.checkpoint_resumed",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        source_attempt=existing_checkpoint.attempt,
+                        completed_count=start_idx,
+                        total_inputs=len(keys),
+                        saved_records=saved_records,
+                    )
+                else:
+                    self._checkpoints.invalidate_if_owned(
+                        task.uuid,
+                        worker=self.self_uuid,
+                        attempt=task.attempt,
+                    )
+                    self._log.warning(
+                        "runner.checkpoint_rejected",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        checkpoint_attempt=existing_checkpoint.attempt,
+                        reason=reject_reason,
+                    )
 
-        for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
-            batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
-            batch_num = batch_idx // pre_evaluate_batch_size + 1
+        outer_batch_size = checkpoint_batch_size if checkpoint_enabled else pre_evaluate_batch_size
+        total_batches = (len(keys) + outer_batch_size - 1) // outer_batch_size if keys else 0
+
+        for batch_idx in range(start_idx, len(keys), outer_batch_size):
+            batch = keys[batch_idx : batch_idx + outer_batch_size]
+            batch_num = batch_idx // outer_batch_size + 1
+            completed_after_batch = batch_idx + len(batch)
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
@@ -1152,7 +1335,9 @@ class Runner:
                 )
                 for key in batch
             ]
-            acc.record_source(
+            batch_acc = acc.clone() if checkpoint_enabled else acc
+            buffered_records: list[DiagnosisRecord] | None = [] if checkpoint_enabled else None
+            batch_acc.record_source(
                 "invalid",
                 sum(1 for target in eval_items if target.source_missing),
             )
@@ -1172,17 +1357,18 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
-            saved_records += self._evaluate_all(
+            batch_saved = self._evaluate_all(
                 task,
                 job,
                 diagnosers,
                 eval_items,
-                acc=acc,
+                acc=batch_acc,
                 prepared=prepared,
                 record_source_projection=True,
+                record_buffer=buffered_records,
             )
-            if stamps and acc.check_examples.get(""):
-                group = acc.check_examples[""]
+            if stamps and batch_acc.check_examples.get(""):
+                group = batch_acc.check_examples[""]
                 sampled = {
                     c.trace_id for entries in (group.skipped, group.evaluated) for c in entries
                 }
@@ -1193,7 +1379,74 @@ class Runner:
                         for rows in (target_rows, grouped.get(tid, []))
                         for row in rows
                     ):
-                        acc.observed_window_ids.add(tid)
+                        batch_acc.observed_window_ids.add(tid)
+
+            if checkpoint_enabled:
+                assert self._checkpoints is not None and buffered_records is not None
+                if not self._checkpoints.is_current_owner(
+                    task.uuid,
+                    worker=self.self_uuid,
+                    attempt=task.attempt,
+                ):
+                    self._log.info(
+                        "runner.stale_attempt_checkpoint_abort",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        completed_count=completed_after_batch,
+                    )
+                    return
+                for record in buffered_records:
+                    self.records.write_record(record, attempt=task.attempt)
+                    self._log.debug(
+                        "runner.record_written",
+                        task_uuid=task.uuid,
+                        record_uuid=record.uuid,
+                        target_id=record.target_id,
+                        verdict=record.verdict.value,
+                    )
+                if buffered_records:
+                    flush = getattr(self.records, "flush_records", None)
+                    if callable(flush):
+                        flush()
+                next_saved_records = saved_records + len(buffered_records)
+                now = datetime.now()
+                checkpoint = TaskCheckpoint(
+                    task_uuid=task.uuid,
+                    worker=self.self_uuid,
+                    attempt=task.attempt,
+                    schema_version=CHECKPOINT_SCHEMA_VERSION,
+                    input_digest=input_digest,
+                    config_digest=config_digest,
+                    batch_size=checkpoint_batch_size,
+                    total_inputs=len(keys),
+                    completed_count=completed_after_batch,
+                    saved_records=next_saved_records,
+                    state=batch_acc.to_checkpoint_state(),
+                    expires_at=now + timedelta(seconds=checkpoint_ttl_sec),
+                )
+                if not self._checkpoints.commit_checkpoint(checkpoint):
+                    self._log.info(
+                        "runner.stale_attempt_checkpoint_rejected",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        completed_count=completed_after_batch,
+                    )
+                    return
+                acc = batch_acc
+                self._active_acc = acc
+                saved_records = next_saved_records
+                self._log.info(
+                    "runner.checkpoint_committed",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    completed_count=completed_after_batch,
+                    total_inputs=len(keys),
+                    batch_saved_records=len(buffered_records),
+                    total_saved_records=saved_records,
+                )
+            else:
+                saved_records += batch_saved
+
             evaluate_elapsed_ms = round((time.perf_counter() - evaluate_started) * 1000)
             self._log.info(
                 "runner.batch_done",
@@ -1240,6 +1493,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        record_buffer: list[DiagnosisRecord] | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1452,13 +1706,17 @@ class Runner:
                     space_uuid=_job_space_uuid(job),
                     source=trace.native_source,
                 )
-                self.records.write_record(record, attempt=task.attempt)
-                saved_records += 1
-                self._log.debug(
-                    "runner.record_written",
-                    task_uuid=task.uuid,
-                    record_uuid=record.uuid,
-                    target_id=record.target_id,
-                    verdict=record.verdict.value,
-                )
+                if record_buffer is not None:
+                    record_buffer.append(record)
+                    saved_records += 1
+                else:
+                    self.records.write_record(record, attempt=task.attempt)
+                    saved_records += 1
+                    self._log.debug(
+                        "runner.record_written",
+                        task_uuid=task.uuid,
+                        record_uuid=record.uuid,
+                        target_id=record.target_id,
+                        verdict=record.verdict.value,
+                    )
         return saved_records

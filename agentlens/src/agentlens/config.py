@@ -138,6 +138,8 @@ class Settings(SandboxInputSettings):
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
     master_execute_concurrency: int = Field(10, ge=1, alias="MASTER_EXECUTE_CONCURRENCY")
     worker_execute_concurrency: int = Field(10, ge=1, alias="WORKER_EXECUTE_CONCURRENCY")
+    eval_checkpoint_batch_size: int = Field(10, ge=1, alias="EVAL_CHECKPOINT_BATCH_SIZE")
+    eval_checkpoint_ttl_sec: int = Field(86_400, ge=60, alias="EVAL_CHECKPOINT_TTL_SEC")
     # Custom Rule sandbox
     custom_rule_worker_pool_size: int = Field(
         3,
@@ -220,6 +222,8 @@ class Settings(SandboxInputSettings):
             "master_execute_tasks": self.master_execute_tasks,
             "master_execute_concurrency": self.master_execute_concurrency,
             "worker_execute_concurrency": self.worker_execute_concurrency,
+            "eval_checkpoint_batch_size": self.eval_checkpoint_batch_size,
+            "eval_checkpoint_ttl_sec": self.eval_checkpoint_ttl_sec,
             "log_dir": self.log_dir,
             "log_level": self.log_level,
             "log_stdout": self.log_stdout,

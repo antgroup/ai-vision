@@ -1,10 +1,10 @@
 import asyncio
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, func, select, text, update
 
 from agentlens.domain.enums import TaskStatus
-from agentlens.infra.ob.models import TaskModel
+from agentlens.infra.ob.models import TaskCheckpointModel, TaskModel
 from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.logging import get_logger
@@ -40,20 +40,42 @@ class RescueLoop:
     def _rescue_dispatched_timeout(self) -> None:
         now = datetime.now()
         before = now - timedelta(seconds=self.timeout)
-        failed = self.tasks.s.execute(
-            text("""
-            UPDATE agentlens_task
-            SET status='failed', finished_at=:now, stats=NULL, gmt_modified=:now,
-                msg=CONCAT(msg, '\n[', :now, '] failed attempt limit reached: dispatch timeout')
-            WHERE status='dispatched' AND gmt_modified < :before
-              AND attempt >= :max_task_attempts
-        """),
-            {
-                "now": now,
-                "before": before,
-                "max_task_attempts": self.max_task_attempts,
-            },
+        failed_uuids = list(
+            self.tasks.s.scalars(
+                select(TaskModel.uuid)
+                .where(
+                    TaskModel.status == TaskStatus.DISPATCHED.value,
+                    TaskModel.gmt_modified < before,
+                    TaskModel.attempt >= self.max_task_attempts,
+                )
+                .with_for_update()
+            )
         )
+        failed_count = 0
+        if failed_uuids:
+            failed = self.tasks.s.execute(
+                update(TaskModel)
+                .where(
+                    TaskModel.uuid.in_(failed_uuids),
+                    TaskModel.status == TaskStatus.DISPATCHED.value,
+                    TaskModel.gmt_modified < before,
+                    TaskModel.attempt >= self.max_task_attempts,
+                )
+                .values(
+                    status=TaskStatus.FAILED.value,
+                    finished_at=now,
+                    stats=None,
+                    gmt_modified=now,
+                    msg=func.concat(
+                        func.coalesce(TaskModel.msg, ""),
+                        f"\n[{now}] failed attempt limit reached: dispatch timeout",
+                    ),
+                )
+            )
+            failed_count = failed.rowcount
+            self.tasks.s.execute(
+                delete(TaskCheckpointModel).where(TaskCheckpointModel.task_uuid.in_(failed_uuids))
+            )
         rescued = self.tasks.s.execute(
             text("""
             UPDATE agentlens_task
@@ -74,7 +96,7 @@ class RescueLoop:
             dispatch_timeout_sec=self.timeout,
             max_task_attempts=self.max_task_attempts,
             rescued_tasks=rescued.rowcount,
-            failed_tasks=failed.rowcount,
+            failed_tasks=failed_count,
         )
 
     def _rescue_running_dead_worker(self) -> None:
@@ -120,6 +142,9 @@ class RescueLoop:
             if result.rowcount == 0:
                 continue
             if limit_reached:
+                self.tasks.s.execute(
+                    delete(TaskCheckpointModel).where(TaskCheckpointModel.task_uuid == m.uuid)
+                )
                 self._log.info(
                     "rescue.limit_exceeded",
                     task_uuid=m.uuid,
