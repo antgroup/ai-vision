@@ -40,6 +40,7 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  service?: string
   tool?: string
   mcp?: string
   skill?: string | null
@@ -82,6 +83,19 @@ function callType(
   )
     return "tool"
   return "unknown"
+}
+
+function spanService(
+  resource?: Record<string, unknown>,
+  attrs?: Record<string, unknown>
+): string | undefined {
+  const raw = resource?.["service.name"] ?? attrs?.["service.name"]
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  return trimmed &&
+    !/^(?:unknown|undefined|null|filtered|redacted)$/i.test(trimmed)
+    ? trimmed
+    : undefined
 }
 
 function callEvidence(
@@ -155,10 +169,12 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         attributes: attrs,
         model: decisionModel,
       })
+      const service = masked ? undefined : spanService(span.resource, attrs)
       return {
         id: span.span_id,
         name: span.name ?? "",
         parentId: normalizeParentSpanId(span.parent_span_id),
+        ...(service ? { service } : {}),
         ...call,
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
@@ -222,6 +238,7 @@ export function observationAttributes(
     if (
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
+      key === "service.name" ||
       /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(
         key
       )
@@ -238,21 +255,22 @@ export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
-    id: item.id,
-    name: item.name ?? "",
-    parentId: item.parentObservationId,
-    ...(item.parentMissing === true ? { parentMissing: true } : {}),
-    ...callEvidence(
-      item.statusCode ?? undefined,
-      observationAttributes(item, masked),
-      masked
-    ),
-    durationMs:
-      latencyMs(item.latency) ??
-      nanoDurationMs(item.startTime, item.endTime ?? undefined),
-    tokens: observationTokens(item),
-    model: getModelSpanPresentation(item).model,
-    startMs: ns === null ? null : Number(ns) / 1_000_000,
-  }))
+  return chronological(items, (item) => item.startTime).map(({ item, ns }) => {
+    const attrs = observationAttributes(item, masked)
+    const service = masked ? undefined : spanService(undefined, attrs)
+    return {
+      id: item.id,
+      name: item.name ?? "",
+      parentId: item.parentObservationId,
+      ...(item.parentMissing === true ? { parentMissing: true } : {}),
+      ...(service ? { service } : {}),
+      ...callEvidence(item.statusCode ?? undefined, attrs, masked),
+      durationMs:
+        latencyMs(item.latency) ??
+        nanoDurationMs(item.startTime, item.endTime ?? undefined),
+      tokens: observationTokens(item),
+      model: getModelSpanPresentation(item).model,
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
+    }
+  })
 }

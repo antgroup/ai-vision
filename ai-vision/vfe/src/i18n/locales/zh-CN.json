@@ -5072,7 +5072,15 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{n}}/{{total}} 条记录未上报 {{field}}",
       "reads": "· 出现在 {{n}} 次调用中",
-      "reported": "{{n}}/{{total}} 次模型调用上报了 Token"
+      "reported": "{{n}}/{{total}} 次模型调用上报了 Token",
+      "consecutiveAsk": "检查连续工具失败",
+      "consecutiveHint": "· 连续失败 {{n}} 次（[{{start}}]–[{{end}}]）",
+      "consecutiveSummary": "共检测到 {{tools}} 个工具出现 {{runs}} 段连续失败，以下保留原有失败总数。",
+      "noConsecutive": "未检测到同一父调用与同一服务下连续 2 次及以上的明确工具失败。",
+      "consecutiveRecoveryNote": "同一工具紧随其后的成功单独展示，仅凭该次成功不能证明整个任务已恢复。",
+      "consecutiveHeading": "连续工具失败区间",
+      "consecutiveRange": "连续失败 · {{n}} 次调用（[{{start}}]–[{{end}}]）",
+      "immediateSuccess": "紧随其后的同工具成功"
     },
     "starters": {
       "errors": "哪些调用出错了？",

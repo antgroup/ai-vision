@@ -2413,3 +2413,284 @@ test("a reference is resolved inside the previous selection with or without a qu
     assert.match(withoutSelection.text, /traceAssistant\.ambiguous/, question)
   }
 })
+
+test("consecutive tool failures retain totals, flag positions 1-2 only, report immediate success at 3 separately, and make no model requests", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("Local consecutive failure analysis must not call fetch")
+  })
+  const rows: EvidenceRow[] = [
+    {
+      ...empty,
+      id: "span-a-1",
+      name: "tool-A",
+      tool: "A",
+      service: "svc-alpha",
+      parentId: "agent-root",
+      callType: "tool",
+      status: "error",
+      startMs: 100,
+      durationMs: 20,
+    },
+    {
+      ...empty,
+      id: "span-a-2",
+      name: "tool-A",
+      tool: "A",
+      service: "svc-alpha",
+      parentId: "agent-root",
+      callType: "tool",
+      status: "error",
+      startMs: 120,
+      durationMs: 20,
+    },
+    {
+      ...empty,
+      id: "span-a-3",
+      name: "tool-A",
+      tool: "A",
+      service: "svc-alpha",
+      parentId: "agent-root",
+      callType: "tool",
+      status: "ok",
+      startMs: 140,
+      durationMs: 20,
+    },
+    {
+      ...empty,
+      id: "span-b-4",
+      name: "tool-B",
+      tool: "B",
+      service: "svc-alpha",
+      parentId: "agent-root",
+      callType: "tool",
+      status: "error",
+      startMs: 160,
+      durationMs: 20,
+    },
+    {
+      ...empty,
+      id: "span-a-5",
+      name: "tool-A",
+      tool: "A",
+      service: "svc-alpha",
+      parentId: "agent-root",
+      callType: "tool",
+      status: "error",
+      startMs: 180,
+      durationMs: 20,
+    },
+  ]
+  const stats = await run(rows)
+  const groupA = stats.groups.find((g) => g.kind === "tool" && g.label === "A")
+  assert.equal(groupA?.errors, 3)
+  assert.equal(groupA?.knownStatus, 4)
+  assert.deepEqual(stats.consecutiveToolFailures, [
+    {
+      tool: "A",
+      service: "svc-alpha",
+      refs: [1, 2],
+      immediateSuccessRef: 3,
+    },
+  ])
+  const translate = (key: string, values?: Record<string, unknown>) =>
+    key + JSON.stringify(values ?? {})
+  for (const question of [
+    "Check consecutive tool failures",
+    "检查连续工具失败",
+    "連続したツール失敗を確認",
+  ]) {
+    const answer = answerLocally({
+      question,
+      scope: "spans",
+      rows,
+      stats,
+      t: translate,
+    })
+    assert.equal(answer.supported, true, question)
+    assert.deepEqual(answer.refs, [1, 2, 3], question)
+    assert.deepEqual(answer.consecutiveFailures?.runs, [
+      {
+        tool: "A",
+        service: "svc-alpha",
+        refs: [1, 2],
+        immediateSuccessRef: 3,
+      },
+    ])
+    assert.deepEqual(answer.consecutiveFailures?.totals.A, {
+      errors: 3,
+      knownStatus: 4,
+      total: 4,
+    })
+    assert.match(answer.text, /consecutiveRecoveryNote/, question)
+  }
+  const byTool = answerLocally({
+    question: "Compare failures by tool",
+    scope: "spans",
+    rows,
+    stats,
+    t: translate,
+  })
+  assert.equal(byTool.breakdown?.groups[0].label, "A")
+  assert.equal(byTool.breakdown?.groups[0].errors, 3)
+  assert.deepEqual(byTool.consecutiveFailures?.runs, [
+    {
+      tool: "A",
+      service: "svc-alpha",
+      refs: [1, 2],
+      immediateSuccessRef: 3,
+    },
+  ])
+  assert.equal(fetchMock.mock.callCount(), 0)
+})
+
+test("consecutive tool failures do not join interleaved tools, different parents/services, unknown status, or concurrent calls", async () => {
+  const toolRow = (
+    id: string,
+    overrides: Partial<EvidenceRow> = {}
+  ): EvidenceRow => ({
+    ...empty,
+    id,
+    name: "A",
+    tool: "A",
+    service: "svc-1",
+    parentId: "p1",
+    callType: "tool",
+    status: "error",
+    durationMs: 10,
+    ...overrides,
+  })
+
+  // 1. Interleaved different tool: A fail, B fail, A fail
+  const interleaved = await run([
+    toolRow("1", { startMs: 100 }),
+    toolRow("2", { name: "B", tool: "B", startMs: 120 }),
+    toolRow("3", { startMs: 140 }),
+  ])
+  assert.equal(
+    interleaved.groups.find((g) => g.kind === "tool" && g.label === "A")
+      ?.errors,
+    2
+  )
+  assert.deepEqual(interleaved.consecutiveToolFailures, [])
+
+  // 2. Different parent spans & unresolved parentMissing
+  const diffParents = await run([
+    toolRow("1", { parentId: "p1", startMs: 100 }),
+    toolRow("2", { parentId: "p2", startMs: 120 }),
+    toolRow("3", { parentId: null, startMs: 140 }),
+    toolRow("4", { parentId: "p1", parentMissing: true, startMs: 160 }),
+    toolRow("5", { parentId: "p1", parentMissing: true, startMs: 180 }),
+  ])
+  assert.deepEqual(diffParents.consecutiveToolFailures, [])
+
+  // 3. Different services (including missing service vs named service)
+  const diffServices = await run([
+    toolRow("1", { service: "svc-1", startMs: 100 }),
+    toolRow("2", { service: "svc-2", startMs: 120 }),
+    toolRow("3", { service: undefined, startMs: 140 }),
+  ])
+  assert.deepEqual(diffServices.consecutiveToolFailures, [])
+
+  // 4. Unknown status splits failures and prevents immediate success attachment
+  const unknownSplit = await run([
+    toolRow("1", { startMs: 100 }),
+    toolRow("2", { status: "unknown", startMs: 120 }),
+    toolRow("3", { startMs: 140 }),
+  ])
+  assert.deepEqual(unknownSplit.consecutiveToolFailures, [])
+
+  const unknownBeforeSuccess = await run([
+    toolRow("1", { startMs: 100 }),
+    toolRow("2", { startMs: 120 }),
+    toolRow("3", { status: "unknown", startMs: 140 }),
+    toolRow("4", { status: "ok", startMs: 160 }),
+  ])
+  assert.deepEqual(unknownBeforeSuccess.consecutiveToolFailures, [
+    { tool: "A", service: "svc-1", refs: [1, 2] },
+  ])
+
+  // 5. Concurrent calls with ambiguous order: missing start, equal start, overlapping durations
+  const missingStart = await run([
+    toolRow("1", { startMs: null }),
+    toolRow("2", { startMs: null }),
+  ])
+  assert.deepEqual(missingStart.consecutiveToolFailures, [])
+
+  const equalStart = await run([
+    toolRow("1", { startMs: 100 }),
+    toolRow("2", { startMs: 100 }),
+    toolRow("3", { startMs: 200 }),
+  ])
+  assert.deepEqual(equalStart.consecutiveToolFailures, [])
+
+  const overlapping = await run([
+    toolRow("1", { startMs: 100, durationMs: 50 }),
+    toolRow("2", { startMs: 120, durationMs: 50 }),
+  ])
+  assert.deepEqual(overlapping.consecutiveToolFailures, [])
+
+  const concurrentSuccess = await run([
+    toolRow("1", { startMs: 100, durationMs: 10 }),
+    toolRow("2", { startMs: 120, durationMs: 50 }),
+    toolRow("3", { status: "ok", startMs: 140, durationMs: 10 }),
+  ])
+  assert.deepEqual(concurrentSuccess.consecutiveToolFailures, [
+    { tool: "A", service: "svc-1", refs: [1, 2] },
+  ])
+
+  // 6. Intermediate model span under the same parent does not break consecutive tool failures
+  const withModelBetween = await run([
+    toolRow("1", { startMs: 100, durationMs: 10 }),
+    {
+      ...empty,
+      id: "llm",
+      name: "chat",
+      parentId: "p1",
+      callType: "model",
+      status: "ok",
+      startMs: 115,
+      durationMs: 5,
+    },
+    toolRow("2", { startMs: 125, durationMs: 10 }),
+    toolRow("3", { status: "ok", startMs: 140, durationMs: 10 }),
+  ])
+  assert.deepEqual(withModelBetween.consecutiveToolFailures, [
+    { tool: "A", service: "svc-1", refs: [1, 3], immediateSuccessRef: 4 },
+  ])
+})
+
+test("dense traces with 1500 consecutive calls preserve existing totals and all 500 run span references", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 1500 }, (_, i) => ({
+    ...empty,
+    id: `span-${i + 1}`,
+    name: "dense-tool",
+    tool: "dense-tool",
+    service: "svc-dense",
+    parentId: "root-parent",
+    callType: "tool",
+    status: i % 3 === 2 ? "ok" : "error",
+    startMs: i * 10,
+    durationMs: 1,
+  }))
+  const stats = await run(rows)
+  assert.equal(stats.summary.error_count, 1000)
+  assert.equal(stats.byType.tool.summary.error_count, 1000)
+  const group = stats.groups.find(
+    (g) => g.kind === "tool" && g.label === "dense-tool"
+  )
+  assert.equal(group?.errors, 1000)
+  assert.equal(group?.knownStatus, 1500)
+  assert.equal(stats.consecutiveToolFailures.length, 500)
+  assert.deepEqual(stats.consecutiveToolFailures[0], {
+    tool: "dense-tool",
+    service: "svc-dense",
+    refs: [1, 2],
+    immediateSuccessRef: 3,
+  })
+  assert.deepEqual(stats.consecutiveToolFailures.at(-1), {
+    tool: "dense-tool",
+    service: "svc-dense",
+    refs: [1498, 1499],
+    immediateSuccessRef: 1500,
+  })
+})

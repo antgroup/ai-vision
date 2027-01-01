@@ -27,12 +27,20 @@ export function groupRows(rows: EvidenceRow[]) {
   const indexes = new Map<string, number>()
   const reporters: string[][] = []
   const parents = new Map(rows.map((row) => [row.id, row.parentId]))
+  const parentIndexes = new Map<string, number>()
+  const services: (string | undefined)[] = [undefined]
+  const serviceIndexes = new Map<string, number>()
+  const validLabel = (value?: string | null) => {
+    const label = value?.trim()
+    return label && !/^(unknown|undefined|null|filtered|redacted)$/i.test(label)
+      ? label
+      : undefined
+  }
   const data = rows.map((row, index) => {
     const memberships: number[] = []
-    function add(kind: GroupKind, value?: string | null) {
-      const label = value?.trim()
-      if (!label || /^(unknown|undefined|null|filtered|redacted)$/i.test(label))
-        return
+    function add(kind: GroupKind, value?: string | null): number | null {
+      const label = validLabel(value)
+      if (!label) return null
       const key = kind + ":" + label
       let id = indexes.get(key)
       if (id === undefined) {
@@ -43,14 +51,38 @@ export function groupRows(rows: EvidenceRow[]) {
       }
       memberships.push(id)
       if (row.tokens !== null) reporters[id].push(row.id)
+      return id
     }
+    let toolKey: number | null = null
     if (row.callType === "tool") {
-      add("tool", row.tool ?? row.name)
+      toolKey = add("tool", row.tool ?? row.name)
       add("mcp", row.mcp)
     }
     if (row.callType === "model") add("model", row.model)
     add("skill", row.skill)
     if (row.media) for (const kind of new Set(row.media)) add("media", kind)
+    let parentKey: number | null = 0
+    if (row.parentMissing) {
+      parentKey = null
+    } else if (row.parentId !== null) {
+      let id = parentIndexes.get(row.parentId)
+      if (id === undefined) {
+        id = parentIndexes.size + 1
+        parentIndexes.set(row.parentId, id)
+      }
+      parentKey = id
+    }
+    const serviceLabel = validLabel(row.service)
+    let serviceKey = 0
+    if (serviceLabel) {
+      let id = serviceIndexes.get(serviceLabel)
+      if (id === undefined) {
+        id = services.length
+        serviceIndexes.set(serviceLabel, id)
+        services.push(serviceLabel)
+      }
+      serviceKey = id
+    }
     return {
       ref: index + 1,
       callType: row.callType ?? "unknown",
@@ -60,12 +92,16 @@ export function groupRows(rows: EvidenceRow[]) {
       startMs: row.startMs,
       skill: !!row.skill,
       media: !!row.media?.length,
+      parentKey,
+      serviceKey,
+      toolKey,
       memberships,
     }
   })
   return {
     data,
     labels,
+    services,
     overlap: reporters.map((ids) => mayOverlap(ids, parents)),
   }
 }
