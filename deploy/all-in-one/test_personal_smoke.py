@@ -46,6 +46,7 @@ class InstallerTelemetryEnvironmentTests(unittest.TestCase):
             "AIVISION_TELEMETRY_IMPORT_ENABLED": "true",
             "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": "2",
         }, clear=True), patch.object(installer, "prepare_resource"), \
+             patch.object(installer, "engine_version", return_value=installer.NEW_ENGINE), \
              patch.object(installer, "output", side_effect=["container-id", healthy]) as docker, \
              redirect_stdout(StringIO()):
             installer.install(args, manifest, None, ({}, {}, "candidate-data"), image="sha256:fixture")

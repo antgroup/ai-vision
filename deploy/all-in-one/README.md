@@ -40,86 +40,153 @@ window limit and skew settings when recreating the container.
 
 ## Upgrade an existing Personal Edition instance
 
-The v0.8.1 installer targets healthy, installer-managed Docker instances with
-embedded seekdb on Linux amd64 and arm64. It can take v0.7.1 directly to v0.8.1
-or upgrade v0.8.0 to v0.8.1. Check the v0.8.1 Release for qualified paths before
-using this on a production instance. The v0.8.0 installer still requires a
-separate volume for a different release. An upgrade does not combine data from
-two installations.
+[seekdb 1.4.1 changes the local storage format](https://docs.seekdb.ai/seekdb/releasenote-v1.4.1/).
+The candidate installer migrates from `pylibseekdb 1.4.0.post2` to
+`1.4.1.post3`. The published v0.8.1 kit still contains the old engine.
+Use the installer and image from the same verified target bundle. Check the
+target Release for qualified platforms and upgrade paths before production use.
 
-Keep the old instance running for preflight. Record an existing Trace ID and
-the Web and OTLP ports. Allow a maintenance window for a full data copy,
-migrations and two service starts. Keep an independent backup for disk failure.
-Verify the new installer against the target Release's `SHA256SUMS`. Run it on
-the original host with the existing name (default `aiv-all-in-one`).
+The source must be a healthy installer-managed v0.7.1, v0.8.0 or v0.8.1
+container with a local volume. The installer checks
+the published source image config, target manifest and image, both wheel
+versions, architecture, ownership, exclusive volume use and loopback ports.
+The active mount determines which data to migrate.
+
+| Installation history | Active source volume | Stopped source after logical cutover |
+| --- | --- | --- |
+| Direct installation | `<name>-data` | `<name>-before-upgrade` |
+| Completed upgrade to v0.8.1 | `<name>-data-v0-8-1` | `<name>-before-seekdb-upgrade` |
+
+For the second path the v0.8.1 container and volume must identify the same
+previous source. The installer preserves the earlier `<name>-before-upgrade`
+container and `<name>-data` volume if present. Both may already have been
+retired. A partial backup, conflicting identity or pending upgrade blocks
+migration. Finish any pending recovery with the installer that started it.
+
+The supported data set is the application's base tables. The installer
+rejects views and incomplete exports. Custom databases, database users
+and grants are outside this migration.
+
+Keep an independent backup. Record the account, project, Agent settings,
+Trace IDs and Web and OTLP ports. Leave the instance running for preflight.
+Allow free volume space of at least three times the size of `/data` plus the
+larger of 20% of that size or 1 GiB. SQL expansion and growth of the new
+database can require more. Budget image and download space separately.
+Do not prune Docker resources or attach other containers during migration.
+
+Verify the installer against the bundle's `SHA256SUMS`. On the original host,
+use the existing instance name and a new path for the optional private report.
 
 ```sh
-python3 install-all-in-one.py --upgrade --tag v0.8.1 --name aiv-all-in-one
+python3 "$candidate_dir/install-all-in-one.py" --from-dir "$candidate_dir" \
+  --upgrade --name aiv-all-in-one --migration-report "$HOME/seekdb-migration.json"
 ```
 
-For a verified offline bundle, replace `--tag v0.8.1` with
-`--from-dir /path/to/v0.8.1`. The installer checks both image identities,
-ownership, architecture, port bindings and available volume storage before
-stopping the service. Allow space for the full data size plus the larger of
-20% or 1 GiB, in addition to image and download storage. Do not start other
-containers on these volumes or prune Docker resources during the upgrade.
+For a published target with the new engine, replace `--from-dir` and its
+argument with `--tag` and the exact versioned tag. The maintenance window
+includes the following operations.
 
-The installer stops writes and keeps the original `<name>-data` volume as a
-cold backup. It copies all of `/data`, including seekdb, the SigNoz metastore
-and `settings.json`, to `<name>-data-v0-8-1`. The new image runs migrations
-on that copy on an isolated network without published ports. After a health
-check and a clean shutdown, the installer checks that both original loopback
-ports are still free before switching the original name and ports to the new
-data. It carries over the installed telemetry options.
-
-**Never run an older installer with this instance name after upgrading.**
-It can recognize the original release label on `<name>-data` and start the cold
-backup when the active container is absent. Writes would then go to the old
-database. Use the v0.8.1 installer for recovery and recreation.
+1. Stop the active source cleanly to quiesce application writes and schema
+   changes. Mount its volume read-only in a copy helper. Copy only
+   `seekdb` to `<name>-upgrade-work`. Stage the other files, including
+   `settings.json` and the SigNoz metastore, in `<name>-upgrade-dump`.
+2. Run `pylibseekdb.dump` from the original image on the working copy. Export
+   `aivision`, `signoz` and `agentlens` in one consistent snapshot. Run
+   `pylibseekdb.restore` from the target image with the transfer volume
+   read-only and an empty `<name>-data-seekdb-1-4-1` volume. Neither physical
+   source directory is mounted in the new engine's containers.
+3. Before starting any application migrations, compare the running engine
+   versions, database and table definitions, table lists and exact per-table
+   row counts. The optional `0600` JSON report records these inventories and
+   definition hashes. It contains no SQL or row values. It describes this
+   checkpoint only. Application migrations and subsequent writes can change
+   the inventories.
+4. Run the candidate on the new volume on an internal network without
+   published ports. Require health and a clean shutdown. Remove temporary
+   helpers and scratch volumes, check exclusive mounts and recheck the ports.
+   **Cutover commits when the stopped source is renamed from
+   `<name>-upgrading` to the backup name in the table above.** Only then start the new
+   container with the original name, ports and installed telemetry options.
 
 ### Recovery and cleanup
 
-Before cutover, a failed migration or health check triggers recovery of the
-original instance. Before removing the migration container, the installer
-tries to save `$HOME/aiv-<name>-upgrade-*.json` with permissions `0600` and
-prints the path. The report contains recognized startup events and error
-classes, health, out-of-memory status and the exit code (`null` if still
-running). It excludes raw log messages and SQL. If the file cannot be
-written, recovery continues.
-
-If another process took either port during migration, free the original ports
-before retrying recovery. After an interruption or a failed restart, wait for
-the previous installer to exit and run the same v0.8.1 installer locally.
+A failure before cutover triggers automatic recovery. After an interruption
+or failed restart, wait for the previous installer to exit, free the original
+ports and run the same installer locally.
 
 ```sh
-python3 install-all-in-one.py --recover-upgrade --name aiv-all-in-one
+python3 "$candidate_dir/install-all-in-one.py" --recover-upgrade --name aiv-all-in-one
 ```
 
-While `<name>-upgrading` exists, recovery removes the upgrade helpers and
-checks that the unpublished volume belongs to this upgrade and is unused.
-It frees that space before restarting the original database. If the restart
-fails, keep the original `<name>-data` volume, resolve the startup error
-and run the recovery command again. Retry the upgrade after recovery.
-Once the source becomes `<name>-before-upgrade`, recovery only resumes the
-upgraded container. It may already have accepted new writes. If that fails,
-preserve both volumes, inspect `docker logs <name>` and resolve the startup
-error. Never restart the backup over the active instance.
+- While `<name>-upgrading` exists, recovery removes its helpers and checks
+  ownership and use before deleting unpublished migration volumes. It reclaims
+  space before restarting the same source on its active volume. Keep that volume, resolve
+  any startup error and retry recovery if necessary.
+- After the logical cutover rename, recovery only resumes the committed target.
+  Preserve all volumes if startup fails. The target might already
+  have accepted new writes. **Never start the cold backup or run an older
+  installer with this name.** If the active container has been removed,
+  recreate it with the target kit, the same name, ports and custom telemetry
+  options, omitting `--upgrade`. It selects `<name>-data-seekdb-1-4-1`.
+- The export and restore helpers suppress SQL diagnostics. Before removing
+  a failed application check container, the installer tries to save
+  `$HOME/aiv-<name>-upgrade-*.json` with permissions `0600`. This contains
+  recognized startup events and error classes, health, out-of-memory status
+  and the exit code (`null` if still running). A report failure does not
+  prevent recovery.
 
-Sign in with the original account. Check the Space, Agent settings, model
-pricing, diagnosis records and recorded Trace. Ingest and read a new Trace
-with the original credentials. For later same-version recreation, use the
-v0.8.1 installer without `--upgrade`, with the same name, ports and any custom
-telemetry options. It selects the upgraded volume. Repeat both Trace checks.
-Only after verification and your backup retention period, confirm the active
-`/data` mount is `<name>-data-v0-8-1` with `docker inspect <name>`. You may
-then remove the stopped `<name>-before-upgrade` container and its old
-`<name>-data` volume. Removing that volume permanently deletes the cold backup.
+Sign in with the original account. Check the Space, project, Agent settings,
+pricing, diagnosis records and recorded Traces. Ingest and read a new Trace
+with the original SpaceKey. Repeat these checks after recreation. Only after
+verification and your backup retention period, confirm the active `/data`
+mount with `docker inspect <name>`. Retire backups in pairs, oldest first,
+using the container and volume names above. Deleting a backup volume
+permanently removes its data.
 
 ### Reproduce the upgrade check
 
-The v0.8.1 release workflow runs this check on each native Linux architecture
-with both historical releases. For example, on Linux amd64 use a new receipt
-path and a complete v0.8.1 candidate directory.
+On an isolated native Linux amd64 Docker host with Python 3.11+ and `zstd`,
+run the following from the repository root. Use a temporary filesystem with
+room for the downloaded bundle and both image archive formats. The fixture
+uses the product's Docker archive builder with the classic image store.
+
+```sh
+work=$(mktemp -d)
+python3 -m pip download --no-deps --only-binary=:all: --platform manylinux_2_28_x86_64 \
+  --python-version 311 --abi cp311 --dest "$work" pylibseekdb==1.4.1.post3
+python3 deploy/all-in-one/seekdb_migration_smoke.py \
+  --rehearsal-wheel "$work"/pylibseekdb-*.whl --receipt "$work/seekdb.json"
+```
+
+The rehearsal verifies the pinned v0.8.1 release checksums and wheel,
+replaces the wheel on that application image and packages a local test kit
+with the current installer. It retains the v0.8.1 product identity and CLI.
+Never publish this fixture. To test a complete candidate, replace
+`--rehearsal-wheel` and its argument with `--target-dir "$candidate_dir"`.
+Use `--source-dir` for offline release files. Choose a fresh receipt path.
+
+To rehearse two consecutive upgrades, add `--v080-dir "$v080_dir"` with the
+published v0.8.0 bundle. The test uses the official v0.8.1 installer for the
+first upgrade, then creates the account and Traces on the v0.8.1 volume.
+It additionally injects a failing Django migration and interrupts the
+installer just before logical cutover. Each recovery must keep the first
+backup stopped and restore the newer v0.8.1 writes.
+
+The test creates a synthetic project, changes Agent settings and sends
+successful and failed OTLP Traces. It injects a hidden file in the empty
+target and, separately, invalid SQL after a complete dump. Each refusal must
+restore reads and settings writes on the original container. After a successful
+upgrade it checks both Traces, writes a third with the original SpaceKey,
+kills the target and exercises forward recovery. It kills and removes the
+container, verifies that the current installer rejects the old image, then
+recreates the target. It checks the original account, project, settings and
+each Trace ID, operation and status. The receipt includes synthetic IDs,
+elapsed times, the retained and active volumes, image identities and both
+database inventories. Keep receipts and logs outside the checkout.
+
+The broader release upgrade check also covers both historical releases
+on each qualified native architecture. For example, on Linux amd64 use a
+new receipt path and a complete target directory.
 
 ```sh
 python3 deploy/all-in-one/upgrade_smoke.py --source-tag v0.7.1 \
@@ -131,8 +198,11 @@ The check creates two disposable instances in sequence. On the first, it
 verifies that mismatched ownership, a shared volume and insufficient space
 block an upgrade without a restart.
 The space test measures a small tmpfs to avoid filling the host disk. The
-test injects a failing Django migration into the isolated container, forces a
-readiness timeout and interrupts the installer during a separate upgrade.
+test resolves the sole `core` migration leaf in the candidate image using
+Django's migration loader without a database connection. It injects a failing
+migration after that leaf and requires the abort marker. A missing or ambiguous
+leaf fails the check. Separate upgrades exercise a readiness timeout and an
+installer interruption.
 After each recovery it checks the original container, settings, private
 diagnostics, saved records and authenticated reads and writes. It then upgrades
 and recreates the instance. On the second instance it interrupts the installer

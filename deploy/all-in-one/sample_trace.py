@@ -151,7 +151,7 @@ def wait_for_trace(client, space_id, demo, *, comparison=False, timeout=75):
                 raise
         else:
             if detail and trace_complete(detail, trace_id, span_count):
-                return
+                return detail
         time.sleep(1)
     raise DemoError("The sample Trace did not become readable before the timeout.")
 
