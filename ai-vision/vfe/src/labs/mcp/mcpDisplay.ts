@@ -10,7 +10,13 @@ import { nanoDurationMs } from "@/components/traces-otel/format"
 import { hasExplicitErrorMarker } from "@/components/traces-otel/spanStatus"
 import type { OTelSpan } from "@/components/traces-otel/types"
 
-import type { McpDrawerTab, McpHealth, McpServerConfig } from "./types"
+import type {
+  McpDrawerTab,
+  McpHealth,
+  McpOverview,
+  McpServer,
+  McpServerConfig,
+} from "./types"
 
 const DRAWER_TABS: McpDrawerTab[] = ["tools", "calls", "config"]
 
@@ -256,4 +262,113 @@ export function mcpStatusCoverage(
   return (stats.errors ?? 0) > 0
     ? `${coverage} · ${t("labs.mcp.trace.failures", { count: stats.errors })}`
     : coverage
+}
+
+export interface McpFailureRankItem {
+  serverId: string
+  errors: number
+  share: number
+  calls: number
+  unknownStatusCalls: number
+}
+
+export interface McpFailureRanking {
+  totalKnownErrors: number
+  top: McpFailureRankItem[]
+  other: {
+    errors: number
+    share: number
+    serverCount: number
+  } | null
+  unknownStatusCalls: number
+  missingFailureData: boolean
+  showProportions: boolean
+}
+
+function knownNonNegativeCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null
+}
+
+/**
+ * Ranks up to three MCP services by known failed calls (`stats.errors`) and
+ * groups any remaining known failures into "Other". Unknown call outcomes are
+ * tracked separately and are never counted as successes.
+ */
+export function mcpFailureRanking(
+  servers: McpServer[],
+  overview?: Pick<McpOverview, "errors" | "unknownStatusCalls">
+): McpFailureRanking {
+  const failing: Array<{
+    serverId: string
+    errors: number
+    calls: number
+    unknownStatusCalls: number
+  }> = []
+  let missingFailureData = false
+  let summedUnknown = 0
+
+  for (const server of servers) {
+    const errors = knownNonNegativeCount(server.stats.errors)
+    const unknown = knownNonNegativeCount(server.stats.unknownStatusCalls)
+    if (unknown !== null) summedUnknown += unknown
+    if (errors === null) {
+      missingFailureData = true
+      continue
+    }
+    if (errors > 0) {
+      failing.push({
+        serverId: server.serverId,
+        errors,
+        calls: server.stats.calls,
+        unknownStatusCalls: unknown ?? 0,
+      })
+    }
+  }
+
+  failing.sort(
+    (a, b) => b.errors - a.errors || a.serverId.localeCompare(b.serverId)
+  )
+  const sumKnownErrors = failing.reduce((sum, item) => sum + item.errors, 0)
+  const apiErrors = knownNonNegativeCount(overview?.errors)
+  const totalKnownErrors =
+    apiErrors !== null ? Math.max(apiErrors, sumKnownErrors) : sumKnownErrors
+  const apiUnknown = knownNonNegativeCount(overview?.unknownStatusCalls)
+  const unknownStatusCalls = apiUnknown !== null ? apiUnknown : summedUnknown
+
+  if (totalKnownErrors <= 0) {
+    return {
+      totalKnownErrors: 0,
+      top: [],
+      other: null,
+      unknownStatusCalls,
+      missingFailureData,
+      showProportions: false,
+    }
+  }
+
+  const topSlice = failing.slice(0, 3)
+  const topErrors = topSlice.reduce((sum, item) => sum + item.errors, 0)
+  const restErrors = Math.max(0, totalKnownErrors - topErrors)
+  const otherServerCount = Math.max(0, failing.length - topSlice.length)
+
+  return {
+    totalKnownErrors,
+    top: topSlice.map((item) => ({
+      ...item,
+      share: item.errors / totalKnownErrors,
+    })),
+    other:
+      restErrors > 0
+        ? {
+            errors: restErrors,
+            share: restErrors / totalKnownErrors,
+            serverCount: otherServerCount,
+          }
+        : null,
+    unknownStatusCalls,
+    missingFailureData,
+    showProportions: true,
+  }
 }

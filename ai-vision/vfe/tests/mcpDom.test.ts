@@ -6900,3 +6900,213 @@ test("MCP local import confirms stored spellings and retries only unconfirmed co
     await ui.cleanup()
   }
 })
+
+test("MCP overview ranks top three services by failed calls, groups Other, hides zero-failure proportions, and discloses gaps", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const { mcpFailureRanking } = ui.load<{
+    mcpFailureRanking: (
+      servers: Array<{
+        serverId: string
+        health: "healthy" | "degraded" | "failing" | "unknown"
+        sourceAgents: string[]
+        lastSeen: string | null
+        stats: {
+          calledToolCount: number
+          calls: number
+          errors?: number
+          errorRate: number | null
+          measuredCalls: number | null
+          p50Ms: number | null
+          p95Ms: number | null
+          unknownStatusCalls?: number
+        }
+      }>,
+      overview?: { errors?: number; unknownStatusCalls?: number }
+    ) => {
+      totalKnownErrors: number
+      showProportions: boolean
+      top: Array<{ serverId: string; errors: number; share: number }>
+      other: { errors: number; share: number; serverCount: number } | null
+      missingFailureData: boolean
+      unknownStatusCalls: number
+    }
+  }>("labs/mcp/mcpDisplay.ts")
+
+  const makeServer = (
+    serverId: string,
+    calls: number,
+    errors?: number,
+    unknownStatusCalls = 0
+  ) => ({
+    serverId,
+    health: "unknown" as const,
+    sourceAgents: ["ClaudeCode"],
+    lastSeen: null,
+    stats: {
+      calledToolCount: 1,
+      calls,
+      ...(errors === undefined ? {} : { errors }),
+      errorRate: unknownStatusCalls ? null : calls ? (errors ?? 0) / calls : 0,
+      measuredCalls: calls,
+      p50Ms: 10,
+      p95Ms: 20,
+      unknownStatusCalls,
+    },
+  })
+
+  // Case 1: A(8/100), B(2/2), C(0/200) -> A ranks first at 80%, B at 20%.
+  const r1 = mcpFailureRanking(
+    [makeServer("A", 100, 8), makeServer("B", 2, 2), makeServer("C", 200, 0)],
+    { errors: 10, unknownStatusCalls: 0 }
+  )
+  assert.equal(r1.showProportions, true)
+  assert.deepEqual(
+    r1.top.map((item) => [item.serverId, item.errors, item.share]),
+    [
+      ["A", 8, 0.8],
+      ["B", 2, 0.2],
+    ]
+  )
+  assert.equal(r1.other, null)
+
+  // Case 2: Add D(5) and E(1) -> top 3 are A(8), D(5), B(2); Other = 1/16.
+  const r2 = mcpFailureRanking(
+    [
+      makeServer("A", 100, 8),
+      makeServer("B", 2, 2),
+      makeServer("C", 200, 0),
+      makeServer("D", 20, 5),
+      makeServer("E", 5, 1),
+    ],
+    { errors: 16, unknownStatusCalls: 0 }
+  )
+  assert.deepEqual(
+    r2.top.map((item) => [item.serverId, item.errors]),
+    [
+      ["A", 8],
+      ["D", 5],
+      ["B", 2],
+    ]
+  )
+  assert.deepEqual(r2.other, { errors: 1, share: 1 / 16, serverCount: 1 })
+
+  // Case 3: Zero known failures hide proportions; unknown/missing stays flagged.
+  const r3 = mcpFailureRanking(
+    [makeServer("A", 10, 0, 4), makeServer("B", 5, undefined, 0)],
+    { errors: 0, unknownStatusCalls: 4 }
+  )
+  assert.equal(r3.showProportions, false)
+  assert.equal(r3.missingFailureData, true)
+  assert.equal(r3.unknownStatusCalls, 4)
+
+  // DOM interaction: render 5 servers with truncated scan + unknown calls, open A -> tool & failed call link, hide link when absent.
+  ui.setResponder(async (path) => {
+    if (path.includes("/observations?")) {
+      return {
+        overview: {
+          ...observation.overview,
+          serverCount: 5,
+          calls: 327,
+          errors: 16,
+          unknownStatusCalls: 3,
+          errorRate: null,
+          scanned: 50,
+          truncated: true,
+          availableTraces: 100,
+        },
+        servers: [
+          {
+            ...makeServer("server-a", 100, 8, 2),
+            tools: [
+              {
+                toolName: "with-ref",
+                rawName: "mcp__server-a__with-ref",
+                stats: {
+                  calls: 10,
+                  errors: 5,
+                  errorRate: 0.5,
+                  measuredCalls: 10,
+                  p50Ms: 10,
+                  p95Ms: 20,
+                  lastError: "boom-1",
+                  lastErrorCall: {
+                    traceId: "trace-a1",
+                    spanId: "span-a1",
+                    toolName: "with-ref",
+                    status: "error",
+                    durationMs: 12,
+                    timestamp: "2027-01-01T01:00:00Z",
+                    agentProduct: "ClaudeCode",
+                  },
+                },
+              },
+              {
+                toolName: "no-ref",
+                rawName: "mcp__server-a__no-ref",
+                stats: {
+                  calls: 5,
+                  errors: 3,
+                  errorRate: 0.6,
+                  measuredCalls: 5,
+                  p50Ms: 10,
+                  p95Ms: 20,
+                  lastError: "boom-no-link",
+                  lastErrorCall: null,
+                },
+              },
+            ],
+            recentCalls: [],
+          },
+          makeServer("server-b", 2, 2, 0),
+          makeServer("server-c", 200, 0, 1),
+          makeServer("server-d", 20, 5, 0),
+          makeServer("server-e", 5, 1, 0),
+        ],
+      }
+    }
+    return []
+  })
+  try {
+    await ui.render(createElement(McpPage))
+    const section = ui.document.querySelector(
+      'section[aria-label="labs.mcp.overview.failureRanking"]'
+    )
+    assert.ok(section)
+    const text = section.textContent ?? ""
+    assert.match(text, /8 \/ 16 \(50%\)/)
+    assert.match(text, /5 \/ 16 \(31\.3%\)/)
+    assert.match(text, /2 \/ 16 \(12\.5%\)/)
+    assert.match(text, /labs\.mcp\.overview\.other/)
+    assert.match(text, /1 \/ 16 \(6\.3%\)/)
+    assert.match(
+      ui.document.body.textContent ?? "",
+      /labs\.mcp\.overview\.incompleteScan/
+    )
+    assert.match(
+      ui.document.body.textContent ?? "",
+      /labs\.mcp\.overview\.unknownStatusNote/
+    )
+
+    const serverAButton = [...section.querySelectorAll("button")].find(
+      (btn) => btn.textContent?.trim() === "server-a"
+    )
+    assert.ok(serverAButton)
+    await ui.click(serverAButton)
+    await ui.flush()
+    const dialog = ui.document.querySelector('[role="dialog"]')
+    assert.ok(dialog)
+    assert.match(dialog.textContent ?? "", /with-ref/)
+    assert.match(dialog.textContent ?? "", /no-ref/)
+    const links = [...dialog.querySelectorAll("a")].filter((a) =>
+      a.getAttribute("href")?.includes("trace-a1")
+    )
+    assert.equal(links.length, 1)
+  } finally {
+    await ui.cleanup()
+  }
+})
