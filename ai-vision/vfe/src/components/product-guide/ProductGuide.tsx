@@ -480,8 +480,12 @@ function GuideSession({
     demoOpener.current = document.activeElement as HTMLElement | null
     setDemoOfferScope(identityScope)
   }
-  const closeDemo = () => {
+  const closeDemo = (options?: { restoreFocus?: boolean }) => {
     setDemoOfferScope(null)
+    if (options?.restoreFocus === false) {
+      demoOpener.current = null
+      return
+    }
     requestAnimationFrame(() => {
       if (demoOpener.current?.isConnected) demoOpener.current.focus()
       else demoEntry.current?.focus()

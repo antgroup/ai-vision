@@ -2,6 +2,7 @@ import { writeClipboardText } from "@/lib/clipboard"
 import { toast } from "sonner"
 import {
   type CSSProperties,
+  type Ref,
   useCallback,
   useEffect,
   useRef,
@@ -75,6 +76,10 @@ import {
 import { HermesRelayGuide } from "./onboarding/HermesRelayGuide"
 import { MiniMaxDesktopGuide } from "./onboarding/MiniMaxDesktopGuide"
 import { InlinePilotSetupGuide } from "./onboarding/PilotSetupGuide"
+import {
+  ACCESS_SETUP_QUERY_KEY,
+  PILOT_CAPTURE_PREVIEW_CLIENT,
+} from "./onboarding/pilotCapturePreview"
 import { clientOptions, pilotPlatformChoices } from "./onboarding/pilotClients"
 import {
   agentOnboardingMetadata,
@@ -815,18 +820,53 @@ const variantPlatforms = (agent: ModalAgent) =>
     ? (agent.configGuide.pilot?.platforms ?? [])
     : []
 
+interface MarketAgentMaps {
+  connectedAgentMap: Map<string, number>
+  connectedAgentUuidMap: Map<string, string>
+  disabledAgentMap: Map<string, string>
+}
+
+function marketModalAgent(
+  agentType: AgentTypeData,
+  {
+    connectedAgentMap,
+    connectedAgentUuidMap,
+    disabledAgentMap,
+  }: MarketAgentMaps
+): ModalAgent {
+  const status = connectedAgentMap.get(agentType.agent_product)
+  const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
+  return {
+    name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
+    product: agentType.agent_product,
+    setupMode: agentType.setup_mode || "AUTO",
+    status: disabledAgentUuid
+      ? "disabled"
+      : status === 1
+        ? "connected"
+        : status === 2
+          ? "pending"
+          : "available",
+    desc: agentType.description,
+    cliCommand: agentType.cli_command || undefined,
+    disabledAgentUuid,
+    agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
+    configGuide: agentType.config_guide || undefined,
+    capabilities: agentType.capabilities,
+    fromMarket: true,
+  }
+}
+
 function AgentMarketContent({
   agentTypes,
-  connectedAgentMap,
-  connectedAgentUuidMap,
-  disabledAgentMap,
+  agentMaps,
+  setupTrigger,
   onViewGuide,
   isLoading,
 }: {
   agentTypes: AgentTypeData[]
-  connectedAgentMap: Map<string, number>
-  connectedAgentUuidMap: Map<string, string>
-  disabledAgentMap: Map<string, string>
+  agentMaps: MarketAgentMaps
+  setupTrigger: Ref<HTMLButtonElement>
   onViewGuide: (agent: ModalAgent, trigger: HTMLButtonElement) => void
   isLoading: boolean
 }) {
@@ -1004,38 +1044,16 @@ function AgentMarketContent({
       gradientCss: getMarketTheme(integration.product, index).gradientCss,
     })
 
-  const marketGuide = (agentType: AgentTypeData): ModalAgent => {
-    const status = connectedAgentMap.get(agentType.agent_product)
-    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
-    return {
-      name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
-      product: agentType.agent_product,
-      setupMode: agentType.setup_mode || "AUTO",
-      status: disabledAgentUuid
-        ? "disabled"
-        : status === 1
-          ? "connected"
-          : status === 2
-            ? "pending"
-            : "available",
-      desc: agentType.description,
-      cliCommand: agentType.cli_command || undefined,
-      disabledAgentUuid,
-      agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
-      configGuide: agentType.config_guide || undefined,
-      capabilities: agentType.capabilities,
-      fromMarket: true,
-    }
-  }
-
   const renderMarketCard = (
     agentType: AgentTypeData,
     gradientStyle: CSSProperties,
     displayName: string,
     variants?: AgentTypeData[]
   ) => {
-    const primary = marketGuide(agentType)
-    const pilotVariants = variants?.map(marketGuide)
+    const primary = marketModalAgent(agentType, agentMaps)
+    const pilotVariants = variants?.map((agent) =>
+      marketModalAgent(agent, agentMaps)
+    )
     const statuses = (pilotVariants ?? [primary]).map((agent) => agent.status)
     const isConnected = statuses.includes("connected")
     const partiallyConnected =
@@ -1117,6 +1135,11 @@ function AgentMarketContent({
             size="sm"
             className="mt-auto w-full bg-background font-normal"
             aria-haspopup="dialog"
+            ref={
+              primary.product === PILOT_CAPTURE_PREVIEW_CLIENT.product
+                ? setupTrigger
+                : undefined
+            }
             onClick={(event) =>
               onViewGuide(
                 { ...primary, name: displayName, pilotVariants },
@@ -2156,9 +2179,23 @@ function SpaceAgentsPage() {
   )
   const [modalAgent, setModalAgent] = useState<ModalAgent | null>(null)
   const guideTrigger = useRef<HTMLButtonElement | null>(null)
+  const setupTrigger = useRef<HTMLButtonElement>(null)
   const openGuide = (agent: ModalAgent, trigger: HTMLButtonElement) => {
     guideTrigger.current = trigger
     setModalAgent(agent)
+  }
+  const closeGuide = () => {
+    setModalAgent(null)
+    if (searchParams.has(ACCESS_SETUP_QUERY_KEY)) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete(ACCESS_SETUP_QUERY_KEY)
+          return next
+        },
+        { replace: true }
+      )
+    }
   }
 
   const agents: FleetAgent[] = contextAgents.map((a) => ({
@@ -2191,6 +2228,28 @@ function SpaceAgentsPage() {
   for (const da of contextDisabledAgents) {
     disabledAgentMap.set(da.agent_product, da.uuid)
   }
+
+  const agentMaps = {
+    connectedAgentMap,
+    connectedAgentUuidMap,
+    disabledAgentMap,
+  }
+  const client = PILOT_CAPTURE_PREVIEW_CLIENT
+  const setupRequested =
+    activeTab === "market" &&
+    searchParams.get(ACCESS_SETUP_QUERY_KEY) === client.product
+  const setupType = setupRequested
+    ? getAgentMarketGroups(agentTypes).pluginAgents.find(
+        (agent) =>
+          agent.agent_product === client.product &&
+          isConfigGuideV2(agent.config_guide) &&
+          agent.config_guide.pilot?.agent_id === client.agentId
+      )
+    : undefined
+  if (setupType && modalAgent) setModalAgent(null)
+  const activeModalAgent = setupType
+    ? marketModalAgent(setupType, agentMaps)
+    : modalAgent
 
   const handleRefresh = useCallback(
     (inventory?: V2SpaceAgentsResponse) =>
@@ -2252,6 +2311,11 @@ function SpaceAgentsPage() {
         </div>
 
         {/* Content */}
+        {setupRequested && !agentTypesLoading && !setupType && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("pilotCapturePreview.unavailable", { client: client.name })}
+          </p>
+        )}
         {activeTab === "fleet" ? (
           agentContextLoading ? (
             <div className={CARD_GRID}>
@@ -2271,20 +2335,22 @@ function SpaceAgentsPage() {
         ) : (
           <AgentMarketContent
             agentTypes={agentTypes}
-            connectedAgentMap={connectedAgentMap}
-            connectedAgentUuidMap={connectedAgentUuidMap}
-            disabledAgentMap={disabledAgentMap}
+            agentMaps={agentMaps}
+            setupTrigger={setupTrigger}
             onViewGuide={openGuide}
             isLoading={agentTypesLoading}
           />
         )}
 
         {/* Onboarding guide dialog */}
-        {modalAgent && (
+        {activeModalAgent && (
           <OnboardingDialog
-            modalAgent={modalAgent}
-            onClose={() => setModalAgent(null)}
-            onReturnFocus={() => guideTrigger.current?.focus()}
+            key={setupType && (activeModalAgent.disabledAgentUuid ?? "setup")}
+            modalAgent={activeModalAgent}
+            onClose={closeGuide}
+            onReturnFocus={() =>
+              (setupType ? setupTrigger : guideTrigger).current?.focus()
+            }
             onRefresh={handleRefresh}
           />
         )}

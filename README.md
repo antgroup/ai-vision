@@ -86,6 +86,8 @@ Regular input, cached input, and output can have different rates. Usage or prici
 
 In the built-in demo, both runs finish the task. In one run, a storage policy lookup times out and the agent retries it. [Compare the traces side by side](https://aivision.mintlify.site/en/guides/trace-compare) to check the failed call’s arguments and error, or compare skills, memory, and decisions. Use the call tree, graph, or timeline to see what the model received, what the tool returned, and what the agent did next.
 
+In **Demo examples**, choose **Preview capture** to see how LoongSuite Pilot records a simulated Codex task. Toggle content capture to compare the trace fields and both the Codex and OTLP settings. The preview uses placeholder credentials and leaves your projects and settings unchanged. To verify capture, open the Codex setup wizard and run a new task after setup.
+
 | What to inspect | What you can see |
 | --- | --- |
 | [Execution](https://aivision.mintlify.site/en/guides/trace-process) | Follow messages, model output, and tool interactions in order. Open steps with source records to check inputs and outputs, and see which tools were available when their definitions were captured. |

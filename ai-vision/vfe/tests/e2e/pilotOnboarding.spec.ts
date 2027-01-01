@@ -12,7 +12,7 @@ const spaceKey = "synthetic-pilot-ui-key"
 const deploymentUrl = "https://aivision.example.invalid"
 const text = (key: string) => uiText("en-US", key)
 
-async function openPilotMarket(page: Page, liveCatalog = false) {
+async function openPilotMarket(page: Page, liveCatalog = false, demo = false) {
   await prepare(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgentData", {
@@ -121,7 +121,11 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
             status: 1,
             gmt_create: "2026-12-08T00:00:00Z",
             role: 1,
-            permissions: ["agent.manage", "agent.ingest_token.mint"],
+            permissions: [
+              "agent.manage",
+              "agent.ingest_token.mint",
+              ...(demo ? ["diagnosis.execute"] : []),
+            ],
             collaboration_enabled: true,
           },
         ],
@@ -1763,4 +1767,106 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .click()
   await expect(page.getByText("Antigravity", { exact: true })).toBeVisible()
   await expect(page.getByText("Antigravity CLI", { exact: true })).toBeVisible()
+})
+
+test("the capture preview opens the Codex wizard without creating a project", async ({
+  page,
+}, testInfo) => {
+  const { card, dialog, guide, captureContent, mutations } =
+    await openPilotMarket(page, false, true)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const codex = card("Codex").getByRole("button")
+  await codex.click()
+  const title = dialog.getByRole("heading", { level: 2 })
+  const cardTitle = await title.innerText()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+
+  await page
+    .getByRole("button", { name: text("productGuide.demo.headerEntry") })
+    .click()
+  await dialog
+    .getByRole("button", { name: text("pilotCapturePreview.entryAction") })
+    .click()
+  await dialog.getByTestId("pilot-capture-toggle").check()
+  await dialog.getByTestId("pilot-capture-open-wizard").click()
+  await expect(guide).toBeVisible()
+  await expect(title).toHaveText(cardTitle)
+  const create = guide.getByRole("button", {
+    name: text("agentAccess.createManualProject"),
+  })
+  await expect(create).toBeVisible()
+  await expect(captureContent).toHaveCount(0)
+  expect(mutations).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("pilot-capture-setup.png"),
+  })
+
+  await page.goBack()
+  await expect(dialog).toBeHidden()
+  await card("OpenCode").getByRole("button").click()
+  await expect(title).toContainText("OpenCode")
+  await page.goForward()
+  await expect(title).toHaveText(cardTitle)
+  expect(mutations).toEqual([])
+  await create.click()
+  await expect(captureContent).toBeVisible()
+  await expect(captureContent).not.toBeChecked()
+  expect(mutations).toEqual([
+    [
+      "/api/v1/spaces/space-a/agents/create",
+      expect.objectContaining({ agent_product: "Codex" }),
+    ],
+  ])
+  await page.keyboard.press("Escape")
+  await expect(codex).toBeFocused()
+})
+
+test("the linked wizard drops the configuration when a pending project is disabled", async ({
+  page,
+}) => {
+  const { guide, reveal, copyConfig, pilotCredential, state } =
+    await openPilotMarket(page)
+  await page.goto("/access?tab=market&spaceId=space-a&setup=Codex")
+  const create = guide.getByRole("button", {
+    name: text("agentAccess.createManualProject"),
+  })
+  await create.click()
+  await reveal.click()
+  await expect(guide).toContainText(pilotCredential)
+  await expect(copyConfig).toBeEnabled()
+  state.removed = true
+  await expect(create).toBeVisible()
+  await expect(guide).not.toContainText(pilotCredential)
+  await expect(copyConfig).toHaveCount(0)
+})
+
+test("closing the deep-linked wizard clears setup and does not reopen", async ({
+  page,
+}) => {
+  const { card, dialog, guide, mutations } = await openPilotMarket(page)
+  await page.goto("/access?tab=market&spaceId=space-a&setup=Codex")
+  await expect(guide).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(card("Codex").getByRole("button")).toBeFocused()
+  await expect(page).toHaveURL((url) => !url.searchParams.has("setup"))
+  await page.reload()
+  await expect(card("Codex")).toBeVisible()
+  await expect(dialog).toBeHidden()
+  expect(mutations).toEqual([])
+})
+
+test("unknown or grouped setup products are ignored", async ({ page }) => {
+  const errors: Error[] = []
+  page.on("pageerror", (error) => errors.push(error))
+  const { card, dialog, mutations } = await openPilotMarket(page)
+  for (const product of ["NoSuchAgent", "DoubaoWork"]) {
+    await page.goto(`/access?tab=market&spaceId=space-a&setup=${product}`)
+    await expect(card("Codex")).toBeVisible()
+    await expect(dialog).toBeHidden()
+    expect(new URL(page.url()).searchParams.get("setup")).toBe(product)
+  }
+  expect(mutations).toEqual([])
+  expect(errors).toEqual([])
 })

@@ -27,7 +27,12 @@ import {
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
+import {
+  PILOT_CAPTURE_PREVIEW_CLIENT,
+  pilotSetupWizardPath,
+} from "@/pages/onboarding/pilotCapturePreview"
 import { getCurrentLocale } from "@/i18n"
+import { PilotCapturePreview } from "./PilotCapturePreview"
 
 export interface DemoReceipt {
   agent_uuid: string
@@ -201,7 +206,7 @@ export function DemoConsentDialog({
 }: {
   spaceId: string
   hasDemoAgent: boolean
-  onClose: () => void
+  onClose: (options?: { restoreFocus?: boolean }) => void
   onReady: (
     demo: DemoReceipt,
     scenario: DemoScenario,
@@ -211,6 +216,9 @@ export function DemoConsentDialog({
   const { t } = useTranslation()
   const radioGroup = useId()
   const request = useRef<AbortController | null>(null)
+  const [view, setView] = useState<"scenarios" | "pilotCapture" | "returned">(
+    "scenarios"
+  )
   const [scenario, setScenario] = useState<DemoScenario>("guided")
   const [status, setStatus] = useState<"confirm" | "working" | "error">(
     "confirm"
@@ -348,6 +356,51 @@ export function DemoConsentDialog({
     onClose()
   }
 
+  if (view === "pilotCapture")
+    return (
+      <Dialog open onOpenChange={(open) => !open && close()}>
+        <DialogContent
+          size="detail"
+          showCloseButton={false}
+          className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden [@media(max-height:420px)]:grid-rows-[auto_auto_auto] [@media(max-height:420px)]:overflow-y-auto"
+        >
+          <DialogHeader>
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              onClick={() => setView("returned")}
+            >
+              {t("pilotCapturePreview.back")}
+            </Button>
+            <DialogTitle>
+              {t("pilotCapturePreview.title", {
+                client: PILOT_CAPTURE_PREVIEW_CLIENT.name,
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("pilotCapturePreview.subtitle")}
+            </DialogDescription>
+          </DialogHeader>
+          <div
+            key="pilotCapture"
+            className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-1"
+          >
+            <PilotCapturePreview
+              setupHref={pilotSetupWizardPath(
+                PILOT_CAPTURE_PREVIEW_CLIENT.product,
+                spaceId
+              )}
+              onOpenSetup={() => onClose({ restoreFocus: false })}
+            />
+          </div>
+          <DialogFooter className="flex-row flex-wrap justify-end">
+            <Button onClick={close}>{t("common.close")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
+
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
@@ -412,6 +465,30 @@ export function DemoConsentDialog({
               ))}
             </div>
           </fieldset>
+          <div className="mt-2 flex flex-col items-start gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-sm font-medium text-balance">
+                {t("pilotCapturePreview.entryTitle")}
+              </h3>
+              <p
+                id={`${radioGroup}-pilot-capture-description`}
+                className="mt-0.5 text-xs leading-relaxed text-balance text-muted-foreground"
+              >
+                {t("pilotCapturePreview.entryDescription")}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              autoFocus={view === "returned"}
+              disabled={status === "working"}
+              aria-describedby={`${radioGroup}-pilot-capture-description`}
+              onClick={() => setView("pilotCapture")}
+            >
+              {t("pilotCapturePreview.entryAction")}
+            </Button>
+          </div>
         </div>
         <div className="space-y-2">
           {status === "working" && (
