@@ -557,7 +557,19 @@ def _validate_job_scoped_response(response, space_id):
     return job_error
 
 
+_TASK_UUID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_task_uuid(task_uuid):
+    if not isinstance(task_uuid, str) or not _TASK_UUID_RE.fullmatch(task_uuid):
+        return error_response("Invalid task_uuid", 4000, status=400)
+    return None
+
+
 def _get_scoped_remote_task(task_uuid, space_id):
+    invalid = _validate_task_uuid(task_uuid)
+    if invalid is not None:
+        return None, invalid
     response = _forward_get(f"/api/v1/task/{task_uuid}")
     return response, _validate_job_scoped_response(response, space_id)
 
@@ -1819,9 +1831,18 @@ class DiagnoseTaskCancelView(QuickGuardedAPIView):
         _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)
         if err:
             return err
+        invalid = _validate_task_uuid(task_uuid)
+        if invalid is not None:
+            return invalid
         _, scope_error = _get_scoped_remote_task(task_uuid, space_id)
         if scope_error is not None:
             return scope_error
+        _audit_log(
+            request,
+            space_id=space_id,
+            action="task.cancel",
+            target=f"task/{task_uuid}",
+        )
         return _forward_post(f"/api/v1/task/{task_uuid}/cancel")
 
 

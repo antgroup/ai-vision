@@ -1522,6 +1522,7 @@
         "pending": "待機中",
         "dispatched": "割り当て済み",
         "running": "実行中",
+        "canceling": "キャンセル中",
         "succeeded": "実行終了",
         "failed": "診断の実行失敗",
         "canceled": "キャンセル済み"
@@ -1564,6 +1565,7 @@
         "status": "状態",
         "scheduledAt": "実行要求時刻",
         "startedAt": "開始時刻",
+        "cancelRequestedAt": "キャンセル要求時刻",
         "finishedAt": "終了時刻",
         "duration": "所要時間",
         "worker": "Worker",
@@ -1571,6 +1573,7 @@
         "cancel": "タスクをキャンセル",
         "delete": "タスクを削除",
         "msg": "メッセージ",
+        "cancelRequested": "キャンセルを要求しました",
         "cancelSuccess": "タスクをキャンセルしました",
         "deleteTitle": "タスクの削除を確認",
         "deleteIrreversible": "この操作は元に戻せません。関連する実行記録と診断結果を表示できなくなります。",

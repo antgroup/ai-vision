@@ -114,6 +114,7 @@ class TaskModel(Base):
     worker: Mapped[str | None] = mapped_column(String(200), nullable=True)
     scheduled_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     msg: Mapped[str] = mapped_column(Text, nullable=False, default="")

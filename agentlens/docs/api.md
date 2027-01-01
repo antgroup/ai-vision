@@ -37,7 +37,7 @@ x-antmonitor-token: <your-token>
 | DiagnoserMode | `rule`, `llm` |
 | JobTriggerType | `schedule`, `manual` |
 | JobStatus | `enabled`, `disabled` |
-| TaskStatus | `pending`, `dispatched`, `running`, `succeeded`, `failed`, `canceled` |
+| TaskStatus | `pending`, `dispatched`, `running`, `canceling`, `succeeded`, `failed`, `canceled` |
 | Verdict | `good`, `bad`, `failed` |
 | ExecutionStatus | `succeeded`, `failed` |
 | ReviewStatus | `pending`, `skipped`, `confirmed`, `falsePositive`, `cannotJudge` |
@@ -1042,7 +1042,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| status | string | 否 | 按状态过滤（pending/dispatched/running/succeeded/failed/canceled） |
+| status | string | 否 | 按状态过滤（pending/dispatched/running/canceling/succeeded/failed/canceled） |
 | job_uuid | string | 是 | Job UUID |
 | start_time | datetime | 否 | `scheduled_at` 下界（含） |
 | end_time | datetime | 否 | `scheduled_at` 上界（含） |
@@ -1070,6 +1070,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "worker": null,
       "scheduled_at": "2026-06-07T10:00:00+08:00",
       "started_at": null,
+      "cancel_requested_at": null,
       "finished_at": null,
       "attempt": 0,
       "msg": "",
@@ -1136,13 +1137,20 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+取消 Task，采用幂等协作式取消状态机：
+
+- `pending` / `dispatched`：立即通过 CAS 转为终态 `canceled`（同时写入 `cancel_requested_at` 和 `finished_at`）。
+- `running`：通过 CAS 转为中间态 `canceling`（写入 `cancel_requested_at`，`finished_at` 保持 `null`）；
+  Worker 确认取消后立即停止启动新样本、新模型调用与重试，等待当前已在途的单次调用收尾并释放资源后，
+  通过 CAS 转为终态 `canceled`（写入 `finished_at`）。
+- `canceling` / `canceled`：幂等返回当前 `TaskOut`，不重复追加日志或覆盖时间戳。
+- `succeeded` / `failed`：保持已达成的终态不变，返回 `409 Conflict`。
 
 **请求体**：无
 
-**响应 200**：TaskOut（状态变为 canceled）
+**响应 200**：TaskOut（状态为 `canceling` 或 `canceled`）
 
-**错误**：`404` 不存在；`409` 当前状态不可取消
+**错误**：`404` 不存在；`409` 任务已到达 `succeeded` 或 `failed` 终态
 
 ---
 

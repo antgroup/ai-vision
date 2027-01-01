@@ -18,3 +18,7 @@ class InvalidTimeRange(DomainError): ...
 
 
 class ExternalUnavailable(DomainError): ...  # SigNoz / 下游 HTTP 失败
+
+
+class TaskCancelledError(DomainError):
+    """Internal control signal raised when a worker observes cooperative task cancellation."""

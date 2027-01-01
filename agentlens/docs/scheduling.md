@@ -119,15 +119,17 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                          │DISPATCHED│ ←── push 失败则回退 PENDING
                          └────┬─────┘
                               │ Worker CAS start_running
-                         ┌────▼─────┐
-                         │ RUNNING  │
-                         └──┬───┬───┘
-                   success  │   │  exception
-                    ┌───────▼┐ ┌▼────────┐
-                    │SUCCEED │ │ FAILED   │（终态，不自动重试）
-                    └────────┘ └─────────┘
+                         ┌────▼─────┐   cancel    ┌───────────┐
+                         │ RUNNING  │ ──────────→ │ CANCELING │
+                         └──┬───┬───┘             └─────┬─────┘
+                   success  │   │  exception            │ Worker 确认停止 / 死节点收口
+                    ┌───────▼┐ ┌▼────────┐         ┌────▼─────┐
+                    │SUCCEED │ │ FAILED   │         │ CANCELED │
+                    └────────┘ └─────────┘         └──────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING/DISPATCHED 取消直接进入 CANCELED；
+         RUNNING 取消先进入 CANCELING（记录 cancel_requested_at），Worker 停止派发新样本与新模型重试并在在途调用收尾后转为 CANCELED；
+         CANCELING/CANCELED 重复取消幂等返回；SUCCEEDED/FAILED 保持终态返回 409。
 ```
 
 ### 调度流程（Master 视角）
@@ -222,13 +224,15 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 | 检查项 | 条件 | 操作 |
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
-| 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| 死节点救援（执行中） | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| 死节点收口（取消中） | `status=canceling` 且 worker 心跳已过期 | 直接 CAS 转为 CANCELED（写入 `finished_at`），绝不重跑或回退 PENDING |
 
-上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
+上述两类 `DISPATCHED/RUNNING` 恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
-PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
+PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。遗留 `CANCELING` Task 在 Worker 重启或死节点
+救援时直接转为 `CANCELED` 并保留已有 `cancel_requested_at` 与请求用量账本，不重新执行。`attempt` 仍只在
 `DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
-消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
+消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 或 CANCELED 的 Task 不再自动重试；需要再次执行时由用户
 重新触发，生成新的 Task。
 
 #### 4. TaskCleanupLoop（默认每 10 分钟）
@@ -301,11 +305,16 @@ Worker 收到 `POST /internal/execute` 后：
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 支持协作式取消：API 通过原子 CAS 将 `RUNNING → CANCELING` 并记录
+   `cancel_requested_at`（同进程同步唤醒本地事件，跨进程由 Runner 在阶段/批次/样本/每次模型尝试与重试退避前读取已提交状态）。
+   Worker 确认取消后立即停止启动新样本、新模型尝试、重试与二次归因调用；已在途的单次模型调用等待自然完成（受单次 HTTP 超时约束）
+   并保留其已确认的 token/请求用量（未知用量保持 `null`，与 `0` 严格区分），随后释放执行器客户端、信号量与写锁，以
+   `worker + attempt + CANCELING` fence CAS 写入 `CANCELED`（`finished_at` 与 `source_complete=false`）。
 
-9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
-   fence 成功的 attempt 才上报全局终态 TaskStats。
+9. CAS: `RUNNING → SUCCEEDED`（或 `FAILED`）、`CANCELING → CANCELED`，同一条 UPDATE 写入 OB Stats 与用量汇总。
+   只有单个终态 CAS 能成功胜出；`SUCCEEDED` 与 `CANCELING` 并发竞争时严格由数据库原子更新决定唯一终态。
+   只有终态 CAS 成功的 attempt 上报 TaskStats，且质量趋势（`DiagnosisStatsService` / `TaskStatsStore.query_succeeded`）
+   严格只聚合 `status=succeeded` 的完整运行，排除所有 `canceling`/`canceled` 任务。
 ```
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享

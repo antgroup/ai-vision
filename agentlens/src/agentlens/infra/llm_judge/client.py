@@ -14,11 +14,13 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
 from agentlens.domain.enums import ModelConnectionTestError
+from agentlens.domain.errors import TaskCancelledError
 from agentlens.domain.llm_options import llm_generation_options
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
@@ -420,6 +422,9 @@ class LLMJudge:
         system_prompt: str | None = None,
         attribution: bool = False,
         logprobs: bool | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+        cancel_sleep: Callable[[float], None] | None = None,
+        on_observation: Callable[[AttemptObservation], None] | None = None,
     ) -> dict[str, Any]:
         """评判一条。耗尽重试仍失败 → JudgeUnavailable。"""
         if attribution:
@@ -465,6 +470,8 @@ class LLMJudge:
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
+            if cancel_check is not None and cancel_check():
+                raise TaskCancelledError("task canceled before judge attempt")
             ticket = None
             if attempts is not None:
                 try:
@@ -548,6 +555,8 @@ class LLMJudge:
                 except Exception:
                     # HTTP must never be repeated merely to repair accounting.
                     raise AttemptAuditError("request observation persistence failed") from None
+            if on_observation is not None:
+                on_observation(observation)
             if parsed is not None:
                 if attempts is not None:
                     parsed["judge_requests"] = observations
@@ -555,7 +564,13 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                if cancel_check is not None and cancel_check():
+                    raise TaskCancelledError("task canceled before judge retry")
+                self._sleep_with_cancel(
+                    self.backoff_sec * (attempt + 1),
+                    cancel_check=cancel_check,
+                    cancel_sleep=cancel_sleep,
+                )
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,
@@ -570,6 +585,28 @@ class LLMJudge:
         error = JudgeUnavailable(f"judge failed after {count} {attempt_label}: {last_err}")
         error.observations = observations
         raise error
+
+    @staticmethod
+    def _sleep_with_cancel(
+        seconds: float,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
+        cancel_sleep: Callable[[float], None] | None = None,
+    ) -> None:
+        if cancel_sleep is not None:
+            cancel_sleep(seconds)
+            return
+        if cancel_check is None:
+            time.sleep(seconds)
+            return
+        deadline = time.monotonic() + max(float(seconds), 0.0)
+        while True:
+            if cancel_check():
+                raise TaskCancelledError("task canceled during judge retry backoff")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(remaining, 0.5))
 
     def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
         if self.response_limit_bytes is None:

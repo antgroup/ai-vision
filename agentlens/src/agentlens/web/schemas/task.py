@@ -15,6 +15,7 @@ class TaskOut(BaseModel):
     worker: str | None
     scheduled_at: LocalDateTime
     started_at: LocalDateTime | None
+    cancel_requested_at: LocalDateTime | None = None
     finished_at: LocalDateTime | None
     attempt: int
     msg: str

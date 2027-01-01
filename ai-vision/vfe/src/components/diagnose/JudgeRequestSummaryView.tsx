@@ -43,10 +43,12 @@ export function JudgeRequestSummaryView({
           </div>
         ))}
       </dl>
-      <p>
-        {label("caps")}: {summary.reserved_slots}/{summary.total_cap};{" "}
-        {label("per_case")}: {summary.per_case_cap}
-      </p>
+      {summary.total_cap !== null && summary.per_case_cap !== null ? (
+        <p>
+          {label("caps")}: {summary.reserved_slots}/{summary.total_cap};{" "}
+          {label("per_case")}: {summary.per_case_cap}
+        </p>
+      ) : null}
       <p className="text-muted-foreground">{label("meaning")}</p>
       <dl className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
         {(["input_tokens", "output_tokens", "total_tokens"] as const).map(

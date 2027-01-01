@@ -250,11 +250,21 @@ def test_cancel_pending_task(client, session):
     assert r.json()["stats"] == stats
 
 
-def test_cancel_running_returns_409(client, session):
+def test_cancel_running_transitions_to_canceling_and_is_idempotent(client, session):
     uid = _seed(session, status=TaskStatus.RUNNING)
-    r = client.post(f"/api/v1/task/{uid}/cancel")
-    assert r.status_code == 409
-    assert TaskTable(session).get_by_uuid(uid).status == TaskStatus.RUNNING
+    first = client.post(f"/api/v1/task/{uid}/cancel")
+    assert first.status_code == 200
+    body = first.json()
+    assert body["status"] == "canceling"
+    assert body["cancel_requested_at"] is not None
+    assert body["finished_at"] is None
+    assert TaskTable(session).get_by_uuid(uid).status == TaskStatus.CANCELING
+
+    second = client.post(f"/api/v1/task/{uid}/cancel")
+    assert second.status_code == 200
+    assert second.json()["status"] == "canceling"
+    assert second.json()["cancel_requested_at"] == body["cancel_requested_at"]
+    assert second.json()["msg"] == body["msg"]
 
 
 def test_cancel_terminal_status_returns_409(client, session):

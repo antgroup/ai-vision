@@ -4,11 +4,11 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 
 from agentlens.domain.check_evidence import public_skip_reasons
-from agentlens.domain.enums import TaskStatus
-from agentlens.domain.errors import Conflict, NotFound, Validation
+from agentlens.domain.errors import NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
 from agentlens.domain.task import Task
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.kernel.worker.cancellation import signal_local_cancel
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.web.deps import get_task_table
 from agentlens.web.schemas.common import ListResponse
@@ -53,6 +53,7 @@ def _out(t: Task) -> TaskOut:
         worker=t.worker,
         scheduled_at=t.scheduled_at,
         started_at=t.started_at,
+        cancel_requested_at=getattr(t, "cancel_requested_at", None),
         finished_at=t.finished_at,
         attempt=t.attempt,
         msg=t.msg,
@@ -134,11 +135,8 @@ def cancel_task(
     uuid: str,
     table: TasksDep,
 ) -> TaskOut:
-    t = table.get_by_uuid(uuid)
-    if t is None:
+    task = table.request_cancel(uuid)
+    if task is None:
         raise NotFound(f"task {uuid!r} not found")
-    if t.status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED):
-        raise Conflict(f"task in {t.status.value} cannot be canceled")
-    if not table.cas_cancel(uuid):
-        raise Conflict("task status changed before cancellation")
-    return _out(table.get_by_uuid(uuid))
+    signal_local_cancel(uuid)
+    return _out(task)

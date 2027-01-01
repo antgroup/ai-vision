@@ -363,6 +363,7 @@ export function toTaskRecord(dto: TaskDTO): TaskRecord {
     },
     scheduledAt: dto.scheduled_at,
     startedAt: dto.started_at,
+    cancelRequestedAt: dto.cancel_requested_at ?? null,
     finishedAt: dto.finished_at,
     gmtCreate: dto.gmt_create,
   }

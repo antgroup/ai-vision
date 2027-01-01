@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import hashlib
+import threading
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -10,6 +11,7 @@ from types import MappingProxyType
 from typing import cast
 
 from pydantic import ValidationError
+from sqlalchemy import select
 
 from agentlens.diagnoser.base import (
     ApplicabilitySkipped,
@@ -52,9 +54,10 @@ from agentlens.domain.enums import (
     TaskStatus,
     Verdict,
 )
-from agentlens.domain.errors import Conflict
+from agentlens.domain.errors import Conflict, TaskCancelledError
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.job import job_saves_badcase_only
+from agentlens.domain.judge_usage import record_unbounded_usage
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxExecutionContext
 from agentlens.domain.specialist_privacy import protected_snapshot_copy
@@ -66,8 +69,9 @@ from agentlens.domain.task_stats import (
     record_source,
 )
 from agentlens.domain.trace_source import NativeTraceSource
-from agentlens.infra.llm_judge.attempts import AttemptAuditError
+from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptObservation
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
+from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
@@ -75,6 +79,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.cancellation import TaskCancellationMonitor
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -286,6 +291,7 @@ class _RunAcc:
         self.business_time = business_time
         self._owner_enabled = owner_enabled
         self._consecutive_failures: dict[str, int] = {}
+        self.saved_records: int = 0
 
     def _scopes(self, owner_id):
         yield "", self.stats
@@ -433,6 +439,23 @@ def _window_midpoint(start: str, end: str) -> datetime:
     return since + (until - since) / 2
 
 
+class _UsageTracker:
+    """Thread-safe O(1) LLM attempt/token usage accumulator for unbounded tasks."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._summary: dict | None = None
+
+    def record(self, observation: AttemptObservation) -> None:
+        payload = observation.to_dict()
+        with self._lock:
+            self._summary = record_unbounded_usage(self._summary, payload)
+
+    def snapshot(self) -> dict | None:
+        with self._lock:
+            return copy.deepcopy(self._summary) if self._summary is not None else None
+
+
 class Runner:
     def __init__(
         self,
@@ -458,6 +481,7 @@ class Runner:
         self.task_stats = task_stats_store
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
+        self._session_factory = session_factory
         self.trace_deletion = trace_deletion
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
@@ -470,6 +494,90 @@ class Runner:
         self._active_acc: _RunAcc | None = None
         self._execution_snapshot: dict | None = None
         self._native_sources: dict[str, NativeTraceSource] = {}
+        self._cancel_monitor: TaskCancellationMonitor | None = None
+        self._usage_tracker: _UsageTracker | None = None
+
+    def _poll_cancel_requested(self, task_uuid: str) -> bool:
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                status = session.scalar(select(TaskModel.status).where(TaskModel.uuid == task_uuid))
+            return status in (TaskStatus.CANCELING.value, TaskStatus.CANCELED.value)
+        checker = getattr(self.tasks, "is_cancel_requested", None)
+        return checker(task_uuid) is True if callable(checker) else False
+
+    def _is_cancelled(self) -> bool:
+        return self._cancel_monitor is not None and self._cancel_monitor.is_cancelled()
+
+    def _raise_if_cancelled(self, stage: str = "") -> None:
+        if self._cancel_monitor is not None:
+            self._cancel_monitor.raise_if_cancelled(stage)
+
+    def _unbounded_usage(self) -> dict | None:
+        return self._usage_tracker.snapshot() if self._usage_tracker is not None else None
+
+    def _finalize_canceled(
+        self,
+        task,
+        job_space_uuid: str,
+        acc: _RunAcc,
+        *,
+        saved_records: int | None = None,
+    ) -> bool:
+        acc.mark_source_incomplete()
+        mark_canceled = getattr(self.tasks, "mark_canceled", None)
+        if not callable(mark_canceled):
+            return False
+        resolved_saved_records = acc.saved_records if saved_records is None else saved_records
+        usage = self._unbounded_usage()
+        extra = {"judge_request_ledger": usage} if usage is not None else {}
+        marked = mark_canceled(
+            task.uuid,
+            worker=self.self_uuid,
+            attempt=task.attempt,
+            msg_append=f"saved_records={resolved_saved_records}" if resolved_saved_records else "",
+            stats=acc.stats,
+            **extra,
+        )
+        if marked:
+            try:
+                self._write_terminal_stats(
+                    task=task,
+                    job_uuid=task.job_uuid,
+                    acc=acc,
+                    status=TaskStatus.CANCELED,
+                    space_uuid=job_space_uuid,
+                )
+            except Conflict as exc:
+                if str(exc) == "source_writer_revoked":
+                    self._log.info("runner.source_writer_revoked", task_uuid=task.uuid)
+                    return True
+                raise
+            self._log.info(
+                "runner.canceled",
+                task_uuid=task.uuid,
+                attempt=task.attempt,
+                saved_records=resolved_saved_records,
+            )
+        else:
+            self._log.info(
+                "runner.stale_attempt_discard",
+                task_uuid=task.uuid,
+                attempt=task.attempt,
+            )
+        return bool(marked)
+
+    def _finalize_if_canceling(
+        self,
+        task,
+        job_space_uuid: str,
+        acc: _RunAcc,
+        *,
+        saved_records: int | None = None,
+    ) -> bool:
+        if not self._poll_cancel_requested(task.uuid):
+            return False
+        self._finalize_canceled(task, job_space_uuid, acc, saved_records=saved_records)
+        return True
 
     async def run(self, task_uuid: str) -> None:
         await asyncio.to_thread(self._run_sync, task_uuid)
@@ -514,63 +622,87 @@ class Runner:
             return
         task = None
         job_space_uuid = ""
+        cancel_monitor = TaskCancellationMonitor(
+            task_uuid,
+            poll_remote=lambda: self._poll_cancel_requested(task_uuid),
+            on_acknowledged=lambda: self._log.info(
+                "runner.cancel_acknowledged", task_uuid=task_uuid, worker=self.self_uuid
+            ),
+        )
+        self._cancel_monitor = cancel_monitor
+        self._usage_tracker = _UsageTracker()
         try:
-            task = self.tasks.get_by_uuid(task_uuid)
-            if task is None:
-                self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
-                return
-            if getattr(task, "execution_snapshot", None) is not None:
-                if task.execution_snapshot.get("source_data_deleted"):
-                    raise ValueError("diagnosis source deleted")
-                job, dataset, diagnosers = restore_execution_snapshot(
-                    getattr(task, "execution_snapshot", None)
-                )
-                # Only accepted snapshots may supply terminal stats metadata. A rejected
-                # future shape must not be parsed a second time in the failure handler.
-                snapshot_definitions(task.execution_snapshot)
-                self._execution_snapshot = task.execution_snapshot
-            else:
-                self._log.info("runner.legacy_definition", task_uuid=task.uuid)
-                job = self.jobs.get_by_uuid(task.job_uuid)
-                if job is None:
-                    raise ValueError("job not found")
-                dataset = cast(Dataset, self.datasets.get_by_uuid(job.dataset_uuid))
-                diagnosers = [
-                    cast(Diagnoser, self.diagnosers.get_by_uuid(uuid))
-                    for uuid in job.diagnoser_uuids
-                ]
-                validate_current_managed_definitions(diagnosers)
-                _validate_specialist_runtime(dataset, diagnosers)
-            job_space_uuid = _job_space_uuid(job)
-            runtime_type = dataset.spec["runtime_type"]
-            if dataset.type == DatasetType.SIGNOZ:
-                spec = dataset.trace_query_spec()
-                # 系统过滤(scope_type=username/agent_product)由 runner 拼入 where,
-                # 不依赖用户手写;spec.where 仅保留用户额外过滤。
-                predicates = dataset_scope_predicates(dataset.spec)
-                if spec.where:
-                    predicates.insert(0, f"({spec.where})")
-                spec.where = " AND ".join(predicates)
-                self._run_signoz(task, job, dataset, diagnosers, spec, runtime_type)
-            else:
-                raise ValueError(f"unsupported dataset type: {dataset.type}")
+            with cancel_monitor:
+                task = self.tasks.get_by_uuid(task_uuid)
+                if task is None:
+                    self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
+                    return
+                if getattr(task, "execution_snapshot", None) is not None:
+                    if task.execution_snapshot.get("source_data_deleted"):
+                        raise ValueError("diagnosis source deleted")
+                    job, dataset, diagnosers = restore_execution_snapshot(
+                        getattr(task, "execution_snapshot", None)
+                    )
+                    # Only accepted snapshots may supply terminal stats metadata. A rejected
+                    # future shape must not be parsed a second time in the failure handler.
+                    snapshot_definitions(task.execution_snapshot)
+                    self._execution_snapshot = task.execution_snapshot
+                else:
+                    self._log.info("runner.legacy_definition", task_uuid=task.uuid)
+                    job = self.jobs.get_by_uuid(task.job_uuid)
+                    if job is None:
+                        raise ValueError("job not found")
+                    dataset = cast(Dataset, self.datasets.get_by_uuid(job.dataset_uuid))
+                    diagnosers = [
+                        cast(Diagnoser, self.diagnosers.get_by_uuid(uuid))
+                        for uuid in job.diagnoser_uuids
+                    ]
+                    validate_current_managed_definitions(diagnosers)
+                    _validate_specialist_runtime(dataset, diagnosers)
+                job_space_uuid = _job_space_uuid(job)
+                runtime_type = dataset.spec["runtime_type"]
+                if dataset.type == DatasetType.SIGNOZ:
+                    spec = dataset.trace_query_spec()
+                    # 系统过滤(scope_type=username/agent_product)由 runner 拼入 where,
+                    # 不依赖用户手写;spec.where 仅保留用户额外过滤。
+                    predicates = dataset_scope_predicates(dataset.spec)
+                    if spec.where:
+                        predicates.insert(0, f"({spec.where})")
+                    spec.where = " AND ".join(predicates)
+                    self._run_signoz(task, job, dataset, diagnosers, spec, runtime_type)
+                else:
+                    raise ValueError(f"unsupported dataset type: {dataset.type}")
+
+        except TaskCancelledError:
+            acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
+            if task is not None:
+                self._finalize_canceled(task, job_space_uuid, acc)
 
         except Exception as e:  # noqa: BLE001
+            acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
+            if task is not None and cancel_monitor.is_cancelled(force=True):
+                self._finalize_canceled(task, job_space_uuid, acc)
+                return
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
+                if task is not None and self._finalize_if_canceling(task, job_space_uuid, acc):
+                    return
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
                 return
             if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
-                self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
+                if not self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt):
+                    self._finalize_if_canceling(task, job_space_uuid, acc)
                 return
-            acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
             acc.mark_source_incomplete()
             if task is not None:
+                usage = self._unbounded_usage()
+                extra = {"judge_request_ledger": usage} if usage is not None else {}
                 marked = self.tasks.mark_failed(
                     task_uuid,
                     worker=self.self_uuid,
                     attempt=task.attempt,
                     msg_append=f"err={type(e).__name__}: {e}",
                     stats=acc.stats,
+                    **extra,
                 )
                 if marked:
                     self._write_terminal_stats(
@@ -580,7 +712,7 @@ class Runner:
                         status=TaskStatus.FAILED,
                         space_uuid=job_space_uuid,
                     )
-                else:
+                elif not self._finalize_if_canceling(task, job_space_uuid, acc):
                     self._log.info(
                         "runner.stale_attempt_discard",
                         task_uuid=task.uuid,
@@ -589,6 +721,8 @@ class Runner:
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
+            self._cancel_monitor = None
+            self._usage_tracker = None
             self._active_acc = None
             self._execution_snapshot = None
             self._native_sources = {}
@@ -762,6 +896,18 @@ class Runner:
             policy = validate_execution_policy(
                 (self._execution_snapshot or {}).get("execution_policy")
             )
+            if isinstance(executor, LlmMetricExecutor):
+                if self._cancel_monitor is not None:
+                    executor.cancel_check = self._cancel_monitor.is_cancelled
+                    executor.cancel_sleep = self._cancel_monitor.sleep
+                else:
+                    executor.cancel_check = None
+                    executor.cancel_sleep = None
+                executor.on_judge_observation = (
+                    self._usage_tracker.record
+                    if policy is None and self._usage_tracker is not None
+                    else None
+                )
             if policy is not None and isinstance(executor, LlmMetricExecutor):
                 if task is None or self._request_ledger is None:
                     raise AttemptAuditError("bounded Task requires independent request sessions")
@@ -957,6 +1103,7 @@ class Runner:
         )
 
         prepared = self._prepare_executors(diagnosers, task=task)
+        self._raise_if_cancelled("before_phase1")
         selector_config = dataset.spec.get("selector")
         selector = None
         if selector_config is not None:
@@ -1036,6 +1183,7 @@ class Runner:
                 phase1_rows_by_target[str(target_id)].append(row)
         selector_metadata = {}
         scanned_trace_ids = len(keys)
+        self._raise_if_cancelled("after_phase1")
         if selector is not None:
             selector_visible = tuple(
                 dict.fromkeys(
@@ -1094,6 +1242,7 @@ class Runner:
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
         for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+            self._raise_if_cancelled("before_batch")
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1110,6 +1259,7 @@ class Runner:
             hydrate_started = time.perf_counter()
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
+                self._raise_if_cancelled("before_hydrate")
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
                 spans.extend(
                     [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
@@ -1203,13 +1353,23 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        usage = self._unbounded_usage()
+        extra = {"judge_request_ledger": usage} if usage is not None else {}
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
             attempt=task.attempt,
             msg_append=f"saved_records={saved_records}",
             stats=acc.stats,
+            **extra,
         ):
+            if self._finalize_if_canceling(
+                task,
+                _job_space_uuid(job),
+                acc,
+                saved_records=saved_records,
+            ):
+                return
             self._log.info(
                 "runner.stale_attempt_discard",
                 task_uuid=task.uuid,
@@ -1245,6 +1405,7 @@ class Runner:
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            self._raise_if_cancelled("before_sample")
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1275,7 +1436,11 @@ class Runner:
                     )
 
             pending = []
+            submission_cancelled = False
             for item in active:
+                if self._is_cancelled():
+                    submission_cancelled = True
+                    break
                 d = item["diagnoser"]
                 executor = item["executor"]
                 is_custom_rule = is_python_rule(d.type, d.mode, d.spec)
@@ -1305,6 +1470,7 @@ class Runner:
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
+            sample_cancelled = submission_cancelled
             for item, future in pending:
                 d = item["diagnoser"]
                 try:
@@ -1313,6 +1479,9 @@ class Runner:
                         full_trace_skips[d.uuid] = value
                         continue
                     result = _validate_result(value, d)
+                except TaskCancelledError:
+                    sample_cancelled = True
+                    continue
                 except Exception as exc:
                     self._log.exception(
                         "runner.executor_failed",
@@ -1322,6 +1491,8 @@ class Runner:
                     )
                     result = _failed_result(d, exc)
                 results_by_diagnoser[d.uuid] = result
+            if sample_cancelled or self._is_cancelled():
+                raise TaskCancelledError(f"task {task.uuid} canceled after in-flight drain")
 
             for item in prepared:
                 d = item["diagnoser"]
@@ -1454,6 +1625,7 @@ class Runner:
                 )
                 self.records.write_record(record, attempt=task.attempt)
                 saved_records += 1
+                acc.saved_records += 1
                 self._log.debug(
                     "runner.record_written",
                     task_uuid=task.uuid,

@@ -63,13 +63,17 @@ class DiagnosisStatsService:
         end_time: str | None = None,
     ) -> dict[str, Any]:
         point_filter = {"task_uuid": task_uuid} if task_uuid is not None else {}
-        snapshots = self.task_stats.query_succeeded(
-            job_uuid=job.uuid,
-            owner_id=owner_id,
-            start_time=start_time,
-            end_time=end_time,
-            **point_filter,
-        )
+        snapshots = [
+            snapshot
+            for snapshot in self.task_stats.query_succeeded(
+                job_uuid=job.uuid,
+                owner_id=owner_id,
+                start_time=start_time,
+                end_time=end_time,
+                **point_filter,
+            )
+            if snapshot.status == "succeeded"
+        ]
         snapshots.sort(key=lambda snapshot: snapshot.period)
         points = []
         for snapshot in snapshots:

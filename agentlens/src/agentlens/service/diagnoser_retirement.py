@@ -33,7 +33,7 @@ SCHEMA_VERSION = 1
 # New plans use TOOL_VERSION. Existing version-one retirement plans remain readable.
 # Preview copies the plan value so a stored journal digest does not change.
 TOOL_VERSION = "retired-diagnosis-v1"
-ACTIVE_STATUSES = {"pending", "dispatched", "running"}
+ACTIVE_STATUSES = {"pending", "dispatched", "running", "canceling"}
 TERMINAL_STATUSES = {"succeeded", "failed", "canceled"}
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 BusinessUUID = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]

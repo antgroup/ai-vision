@@ -91,10 +91,11 @@ CREATE TABLE `agentlens_task` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `uuid` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '业务唯一标识',
   `job_uuid` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '所属Job UUID',
-  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT '状态: pending/dispatched/running/succeeded/failed/canceled',
+  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT '状态: pending/dispatched/running/canceling/succeeded/failed/canceled',
   `worker` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '执行节点标识',
   `scheduled_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'cron逻辑时间或手动触发时间',
   `started_at` timestamp NULL DEFAULT NULL COMMENT '开始执行时间',
+  `cancel_requested_at` timestamp NULL DEFAULT NULL COMMENT '请求取消时间',
   `finished_at` timestamp NULL DEFAULT NULL COMMENT '完成时间',
   `attempt` int(11) NOT NULL DEFAULT 0 COMMENT '已执行次数',
   `msg` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '执行日志',
@@ -244,6 +245,6 @@ CREATE TABLE `agentlens_space_admission_cancel` (
   PRIMARY KEY (`space_uuid`, `operation_id`)
 ) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Fresh schema includes migrations through the Space admission gate.
+-- Fresh schema includes migrations through cooperative task cancellation.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('015');

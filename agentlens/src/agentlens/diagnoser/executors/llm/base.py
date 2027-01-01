@@ -15,10 +15,16 @@ from agentlens.diagnoser.base import (
     parse_user_metrics,
 )
 from agentlens.domain.diagnosis_record import DiagnosisResult, Execution, Metric
+from agentlens.domain.errors import TaskCancelledError
 from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
 from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
-from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
+from agentlens.infra.llm_judge.attempts import (
+    AttemptAuditError,
+    AttemptHooks,
+    AttemptObservation,
+    AttemptRefused,
+)
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
     FanOutResult,
@@ -194,10 +200,16 @@ def prepare_llm_input(
 
 
 def judge_prepared_input(
-    judge: LLMJudge, prepared: PreparedLlmInput, *, attempts: AttemptHooks | None = None
+    judge: LLMJudge,
+    prepared: PreparedLlmInput,
+    *,
+    attempts: AttemptHooks | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    cancel_sleep: Callable[[float], None] | None = None,
+    on_observation: Callable[[AttemptObservation], None] | None = None,
 ) -> dict[str, Any]:
     """Call Judge without changing the legacy pure-text method shape."""
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if prepared.system_prompt:
         kwargs["system_prompt"] = prepared.system_prompt
     if prepared.logprobs is not None:
@@ -206,6 +218,12 @@ def judge_prepared_input(
         kwargs["image_urls"] = prepared.image_urls
     if attempts is not None:
         kwargs["attempts"] = attempts
+    if cancel_check is not None:
+        kwargs["cancel_check"] = cancel_check
+    if cancel_sleep is not None:
+        kwargs["cancel_sleep"] = cancel_sleep
+    if on_observation is not None:
+        kwargs["on_observation"] = on_observation
     return judge.judge(prepared.rendered_prompt, **kwargs)
 
 
@@ -216,6 +234,9 @@ class LlmMetricExecutor(Executor):
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+        self.cancel_check: Callable[[], bool] | None = None
+        self.cancel_sleep: Callable[[float], None] | None = None
+        self.on_judge_observation: Callable[[AttemptObservation], None] | None = None
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
@@ -238,6 +259,8 @@ class LlmMetricExecutor(Executor):
         return {}
 
     def evaluate(self, trace: Trace) -> DiagnosisResult:
+        if self.cancel_check is not None and self.cancel_check():
+            raise TaskCancelledError("task canceled before llm evaluate")
         projection = self._projection_for_evaluation(trace)
         definitions = metric_definitions(self.spec)
         names = [definition.name for definition in definitions]
@@ -255,7 +278,14 @@ class LlmMetricExecutor(Executor):
         execution_evidence = prepared.execution_evidence
         try:
             hooks = self.attempt_hooks_for(trace.trace_id) if self.attempt_hooks_for else None
-            output = judge_prepared_input(self._judge_client(), prepared, attempts=hooks)
+            output = judge_prepared_input(
+                self._judge_client(),
+                prepared,
+                attempts=hooks,
+                cancel_check=self.cancel_check,
+                cancel_sleep=self.cancel_sleep,
+                on_observation=self.on_judge_observation,
+            )
             if "judge_requests" in output:
                 execution_evidence["judge_requests"] = output["judge_requests"]
             metrics = self._parse_judge_output(output, definitions)
@@ -295,6 +325,8 @@ class LlmMetricExecutor(Executor):
         bad = [item for item in metrics if item.verdict.value == "bad"]
         if not bad:
             return
+        if self.cancel_check is not None and self.cancel_check():
+            raise TaskCancelledError("task canceled before attribution")
         entries = []
         code = "invalid_response"
         try:
@@ -316,12 +348,18 @@ class LlmMetricExecutor(Executor):
                 + '\nReturn {"classifications":[{"name":"...","classification":"...","'
                 'classification_reason":"..."}]} with one entry per finding.'
             )
-            output = self._judge_client().judge(
-                prompt,
-                system_prompt=_render_prompt(system, inputs),
-                attribution=True,
-                attempts=hooks,
-            )
+            classify_kwargs: dict[str, Any] = {
+                "system_prompt": _render_prompt(system, inputs),
+                "attribution": True,
+                "attempts": hooks,
+            }
+            if self.cancel_check is not None:
+                classify_kwargs["cancel_check"] = self.cancel_check
+            if self.cancel_sleep is not None:
+                classify_kwargs["cancel_sleep"] = self.cancel_sleep
+            if self.on_judge_observation is not None:
+                classify_kwargs["on_observation"] = self.on_judge_observation
+            output = self._judge_client().judge(prompt, **classify_kwargs)
             entries = output["classifications"]
             if "judge_requests" in output:
                 evidence.setdefault("judge_requests", []).extend(output["judge_requests"])

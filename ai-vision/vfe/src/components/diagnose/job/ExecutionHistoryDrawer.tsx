@@ -1,7 +1,8 @@
 import { useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { useQuery } from "@tanstack/react-query"
-import { Loader2 } from "lucide-react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Loader2, X } from "lucide-react"
+import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -15,11 +16,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { useSpace } from "@/contexts/SpaceContext"
 import { useUser } from "@/contexts/UserContext"
 import { getCurrentLocale } from "@/i18n"
 import { cn } from "@/lib/utils"
 
-import { listTasks, toTaskRecord } from "../diagnoseApi"
+import { cancelTask, listTasks, toTaskRecord } from "../diagnoseApi"
 import type { JobDTO, TaskRecord, TaskStats, TaskStatus } from "../types"
 import { TaskDetailDialog } from "./TaskDetailDialog"
 import { TaskOutcomeContent } from "./TaskOutcomeContent"
@@ -51,6 +53,11 @@ export function ExecutionHistoryDrawer({
 }: ExecutionHistoryDrawerProps) {
   const { t } = useTranslation()
   const { user } = useUser()
+  const { currentSpace } = useSpace()
+  const queryClient = useQueryClient()
+  const canManage =
+    currentSpace?.id === spaceId &&
+    currentSpace.permissions.includes("diagnosis.job.manage")
   const readId = useId()
   const scopeKey = JSON.stringify([
     open,
@@ -117,8 +124,28 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
+      if (items.some((task) => task.status === "canceling")) return 2_000
       return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
     },
+  })
+
+  const cancelMutation = useMutation({
+    mutationFn: (taskUuid: string) => cancelTask(spaceId, taskUuid),
+    onSuccess: (updated) => {
+      toast.success(
+        t(
+          updated.status === "canceling"
+            ? "diagnose.job.task.cancelRequested"
+            : "diagnose.job.task.cancelSuccess"
+        )
+      )
+      void queryClient.invalidateQueries({ queryKey: ["diagnose-tasks"] })
+      void queryClient.invalidateQueries({
+        queryKey: ["diagnose-task", spaceId, updated.uuid],
+      })
+      void queryClient.invalidateQueries({ queryKey: ["settings"] })
+    },
+    onError: (e: Error) => toast.error(e.message),
   })
 
   // A revisited page can still contain rows and totals from before a deletion.
@@ -167,14 +194,14 @@ export function ExecutionHistoryDrawer({
   }
 
   const thCls =
-    "whitespace-nowrap border-b border-border bg-[var(--color-bg-subtle)] px-3 py-2 text-left text-[length:var(--font-size-base)] leading-[var(--line-height-base)] font-medium text-[var(--color-text-secondary)]"
+    "whitespace-nowrap border-b border-border bg-[var(--color-bg-subtle)] px-2.5 py-2 text-left text-[length:var(--font-size-base)] leading-[var(--line-height-base)] font-medium text-[var(--color-text-secondary)]"
 
   return (
     <>
       <Sheet open={open && canView} onOpenChange={onOpenChange}>
         <SheetContent
           showCloseButton={false}
-          className="flex flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[max(640px,50vw)]"
+          className="flex flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[max(820px,58vw)]"
         >
           <div className="shrink-0 border-b px-4 py-4 sm:px-6">
             <div className="flex items-start justify-between gap-2">
@@ -283,6 +310,11 @@ export function ExecutionHistoryDrawer({
                         <th className={cn(thCls, "w-[90px]")}>
                           {t("diagnose.job.task.status")}
                         </th>
+                        {canManage ? (
+                          <th className={cn(thCls, "w-[96px] text-right")}>
+                            {t("diagnose.job.col.actions")}
+                          </th>
+                        ) : null}
                       </tr>
                     </thead>
                     <tbody>
@@ -292,7 +324,7 @@ export function ExecutionHistoryDrawer({
                           className="cursor-pointer border-b border-border transition-colors hover:bg-accent"
                           onClick={() => setSelectedTaskUuid(task.uuid)}
                         >
-                          <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
+                          <td className="px-2.5 py-2 font-mono text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
                             <button
                               type="button"
                               aria-label={t(
@@ -308,20 +340,20 @@ export function ExecutionHistoryDrawer({
                               {task.uuid.slice(0, 12)}
                             </button>
                           </td>
-                          <td className="px-3 py-2 text-xs whitespace-nowrap text-[var(--color-text-secondary)] tabular-nums">
+                          <td className="px-2.5 py-2 text-xs whitespace-nowrap text-[var(--color-text-secondary)] tabular-nums">
                             {formatAbsoluteTime(task.scheduledAt)}
                           </td>
-                          <td className="px-3 py-2 text-xs whitespace-nowrap text-[var(--color-text-secondary)] tabular-nums">
+                          <td className="px-2.5 py-2 text-xs whitespace-nowrap text-[var(--color-text-secondary)] tabular-nums">
                             {task.startedAt
                               ? formatAbsoluteTime(task.startedAt)
                               : "-"}
                           </td>
-                          <td className="px-3 py-2 text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
+                          <td className="px-2.5 py-2 text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
                             {task.startedAt && task.finishedAt
                               ? formatDuration(task.startedAt, task.finishedAt)
                               : "-"}
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
+                          <td className="px-2.5 py-2 whitespace-nowrap">
                             <TaskStatusText
                               status={task.status}
                               message={
@@ -338,6 +370,39 @@ export function ExecutionHistoryDrawer({
                               sourceDataDeleted={task.sourceDataDeleted}
                             />
                           </td>
+                          {canManage ? (
+                            <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                              {!task.quickRun && isCancelable(task.status) ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-6 px-2 text-xs text-destructive hover:text-destructive"
+                                  disabled={
+                                    cancelMutation.isPending &&
+                                    cancelMutation.variables === task.uuid
+                                  }
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    cancelMutation.mutate(task.uuid)
+                                  }}
+                                >
+                                  {cancelMutation.isPending &&
+                                  cancelMutation.variables === task.uuid ? (
+                                    <Loader2
+                                      aria-hidden="true"
+                                      className="mr-1 size-3 animate-spin"
+                                    />
+                                  ) : (
+                                    <X
+                                      aria-hidden="true"
+                                      className="mr-1 size-3"
+                                    />
+                                  )}
+                                  {t("diagnose.job.task.cancel")}
+                                </Button>
+                              ) : null}
+                            </td>
+                          ) : null}
                         </tr>
                       ))}
                     </tbody>
@@ -414,6 +479,10 @@ export function TaskStatusText({
       label: t("diagnose.job.taskStatus.running"),
       cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
     },
+    canceling: {
+      label: t("diagnose.job.taskStatus.canceling"),
+      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+    },
     succeeded: {
       label: t("diagnose.scope.executionEnded"),
       cls: "bg-[var(--color-bg-success)] text-[var(--color-success)]",
@@ -430,11 +499,15 @@ export function TaskStatusText({
 
   const content = (
     <span
+      data-task-status={status}
       className={cn(
         "inline-flex h-5 items-center rounded-full px-2 text-xs font-medium",
         config.cls
       )}
     >
+      {status === "canceling" ? (
+        <Loader2 aria-hidden="true" className="mr-1 size-3 animate-spin" />
+      ) : null}
       {config.label}
     </span>
   )
@@ -485,6 +558,15 @@ function historyWindow(timeRange: TimeRange) {
 }
 
 function isUnfinished(status: TaskStatus): boolean {
+  return (
+    status === "pending" ||
+    status === "dispatched" ||
+    status === "running" ||
+    status === "canceling"
+  )
+}
+
+function isCancelable(status: TaskStatus): boolean {
   return status === "pending" || status === "dispatched" || status === "running"
 }
 

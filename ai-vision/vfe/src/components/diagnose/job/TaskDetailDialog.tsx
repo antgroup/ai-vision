@@ -3,7 +3,7 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
- * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
+ * 底部：取消按钮（pending/dispatched/running 状态可点）+ 关闭
  */
 
 import { Link } from "react-router-dom"
@@ -76,15 +76,32 @@ export function TaskDetailDialog({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: (q) => {
+      if (q.state.error) return false
+      const status = q.state.data?.status
+      if (status === "canceling") return 2_000
+      return status === "pending" ||
+        status === "dispatched" ||
+        status === "running"
+        ? 5_000
+        : false
+    },
   })
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
+    onSuccess: (updated) => {
+      toast.success(
+        t(
+          updated.status === "canceling"
+            ? "diagnose.job.task.cancelRequested"
+            : "diagnose.job.task.cancelSuccess"
+        )
+      )
       queryClient.invalidateQueries({
         queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
       })
+      queryClient.invalidateQueries({ queryKey: ["diagnose-tasks"] })
       queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
     onError: (e: Error) => toast.error(e.message),
@@ -118,12 +135,15 @@ export function TaskDetailDialog({
   const canCancel =
     canManage &&
     !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+    (task?.status === "pending" ||
+      task?.status === "dispatched" ||
+      task?.status === "running")
   const canDelete =
     canManage &&
     task &&
     !task.quick_run &&
     task.status !== "running" &&
+    task.status !== "canceling" &&
     task.status !== "pending" &&
     task.status !== "dispatched"
   const taskDuration =
@@ -177,7 +197,7 @@ export function TaskDetailDialog({
                 <Badge variant="outline" className="text-xs">
                   {t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
-                {!taskQuery.isFetching && task.source_data_deleted ? (
+                {!taskQuery.isPending && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
                     {t("diagnose.overview.sourceDataDeleted")}
                   </span>
@@ -199,6 +219,20 @@ export function TaskDetailDialog({
                   ? formatAbsoluteTime(task.started_at, i18n?.resolvedLanguage)
                   : "—"}
               </dd>
+
+              {task.cancel_requested_at ? (
+                <>
+                  <dt className="text-muted-foreground">
+                    {t("diagnose.job.task.cancelRequestedAt")}
+                  </dt>
+                  <dd className="font-mono">
+                    {formatAbsoluteTime(
+                      task.cancel_requested_at,
+                      i18n?.resolvedLanguage
+                    )}
+                  </dd>
+                </>
+              ) : null}
 
               <dt className="text-muted-foreground">
                 {t("diagnose.job.task.finishedAt")}
@@ -228,7 +262,7 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
-              {!taskQuery.isFetching &&
+              {!taskQuery.isPending &&
               !task.source_data_deleted &&
               task.status === "failed" &&
               task.msg ? (
@@ -240,7 +274,7 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
+              {scope && !taskQuery.isPending && !task.source_data_deleted ? (
                 <>
                   <dt className="text-muted-foreground">{t("nav.trace")}</dt>
                   <dd>
@@ -249,14 +283,20 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {!taskQuery.isFetching &&
+              {!taskQuery.isPending &&
               !task.source_data_deleted &&
               (task.stats ||
+                task.judge_request_summary_state === "available" ||
                 task.status === "succeeded" ||
-                task.status === "failed") ? (
+                task.status === "failed" ||
+                task.status === "canceled") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
-                    <TaskStatsContent stats={task.stats} metadata={task} />
+                    {task.stats ||
+                    task.status === "succeeded" ||
+                    task.status === "failed" ? (
+                      <TaskStatsContent stats={task.stats} metadata={task} />
+                    ) : null}
                     <JudgeRequestSummaryView
                       summary={task.judge_request_summary}
                       state={task.judge_request_summary_state}

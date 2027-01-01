@@ -1543,6 +1543,7 @@
         "pending": "Queued",
         "dispatched": "Dispatched",
         "running": "Running",
+        "canceling": "Canceling",
         "succeeded": "Execution ended",
         "failed": "Diagnosis execution failed",
         "canceled": "Canceled"
@@ -1585,6 +1586,7 @@
         "status": "Status",
         "scheduledAt": "Triggered At",
         "startedAt": "Started At",
+        "cancelRequestedAt": "Cancel Requested",
         "finishedAt": "Finished At",
         "duration": "Duration",
         "worker": "Worker",
@@ -1592,6 +1594,7 @@
         "cancel": "Cancel Task",
         "delete": "Delete Task",
         "msg": "Message",
+        "cancelRequested": "Cancellation requested",
         "cancelSuccess": "Task canceled",
         "deleteTitle": "Delete Task",
         "deleteIrreversible": "This action cannot be undone. The execution record and diagnosis results will no longer be available.",

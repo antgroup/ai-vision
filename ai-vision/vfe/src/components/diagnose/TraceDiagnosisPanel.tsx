@@ -30,7 +30,12 @@ type QuickRecords = {
 }
 
 function isTaskInProgress(status?: TaskStatus) {
-  return status === "pending" || status === "dispatched" || status === "running"
+  return (
+    status === "pending" ||
+    status === "dispatched" ||
+    status === "running" ||
+    status === "canceling"
+  )
 }
 
 function errorKey(error: unknown): string {

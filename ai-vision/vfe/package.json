@@ -33,7 +33,7 @@
     "preview": "vite preview",
     "test:framework-lifecycle": "node --experimental-strip-types --test tests/frameworkLifecycleDom.test.ts tests/frameworkModuleLoading.test.ts",
     "test:trial-result": "node --experimental-strip-types --test tests/trialResult.test.ts tests/enhancedRules.test.ts tests/ruleInputBudgetDom.test.ts",
-    "test:diagnosis-scope": "node --experimental-strip-types --test tests/diagnosisScope.test.ts",
+    "test:diagnosis-scope": "node --experimental-strip-types --test tests/diagnosisScope.test.ts tests/executionHistoryCancel.test.ts",
     "test:builtin-rule-labels": "node --experimental-strip-types --test tests/builtinRuleLabels.test.ts",
     "test:quick-diagnosis": "node --experimental-strip-types --test tests/quickDiagnosis.test.ts tests/quickDiagnosisDom.test.ts",
     "test:specialist-diagnosis": "node --experimental-strip-types --test tests/specialistDiagnosisDom.test.ts",

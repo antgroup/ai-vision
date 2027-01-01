@@ -80,7 +80,9 @@ class RescueLoop:
     def _rescue_running_dead_worker(self) -> None:
         alive = {h.uuid for h in self.heartbeats.list_alive(self.alive_threshold)}
         rows = self.tasks.s.scalars(
-            select(TaskModel).where(TaskModel.status == TaskStatus.RUNNING.value)
+            select(TaskModel).where(
+                TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.CANCELING.value])
+            )
         ).all()
         self._log.info(
             "rescue.check_dead_worker", alive_worker_count=len(alive), running_task_count=len(rows)
@@ -90,8 +92,31 @@ class RescueLoop:
                 continue
             dead_worker_uuid = m.worker
             attempt = m.attempt
-            limit_reached = attempt >= self.max_task_attempts
             now = datetime.now()
+            if m.status == TaskStatus.CANCELING.value:
+                result = self.tasks.s.execute(
+                    update(TaskModel)
+                    .where(
+                        TaskModel.uuid == m.uuid,
+                        TaskModel.worker == dead_worker_uuid,
+                        TaskModel.status == TaskStatus.CANCELING.value,
+                    )
+                    .values(
+                        status=TaskStatus.CANCELED.value,
+                        finished_at=now,
+                        gmt_modified=now,
+                        msg=(m.msg or "") + f"\n[{now.isoformat()}] canceled: worker dead",
+                    )
+                )
+                if result.rowcount > 0:
+                    self._log.info(
+                        "rescue.canceled_dead_worker",
+                        task_uuid=m.uuid,
+                        dead_worker_uuid=dead_worker_uuid,
+                        attempt=attempt,
+                    )
+                continue
+            limit_reached = attempt >= self.max_task_attempts
             values = {
                 "status": (TaskStatus.FAILED.value if limit_reached else TaskStatus.PENDING.value),
                 "stats": None,

@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
+from agentlens.domain.errors import Conflict
 from agentlens.domain.task import Task
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
@@ -19,6 +20,7 @@ def _to_domain(m: TaskModel) -> Task:
         worker=m.worker,
         scheduled_at=m.scheduled_at,
         started_at=m.started_at,
+        cancel_requested_at=m.cancel_requested_at,
         finished_at=m.finished_at,
         attempt=m.attempt,
         msg=m.msg or "",
@@ -55,6 +57,7 @@ class TaskTable:
             worker=t.worker,
             scheduled_at=t.scheduled_at,
             started_at=t.started_at,
+            cancel_requested_at=t.cancel_requested_at,
             finished_at=t.finished_at,
             attempt=t.attempt,
             msg=t.msg,
@@ -174,7 +177,7 @@ class TaskTable:
         return [_to_domain(m) for m in self.s.scalars(stmt)]
 
     def count_assigned_by_workers(self, worker_uuids: list[str]) -> dict[str, int]:
-        """Count RUNNING and DISPATCHED Tasks occupying worker capacity."""
+        """Count RUNNING, CANCELING, and DISPATCHED Tasks occupying worker capacity."""
         if not worker_uuids:
             return {}
         counts = dict.fromkeys(worker_uuids, 0)
@@ -182,7 +185,13 @@ class TaskTable:
             select(TaskModel.worker, func.count(TaskModel.id))
             .where(
                 TaskModel.worker.in_(worker_uuids),
-                TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.status.in_(
+                    [
+                        TaskStatus.RUNNING.value,
+                        TaskStatus.CANCELING.value,
+                        TaskStatus.DISPATCHED.value,
+                    ]
+                ),
             )
             .group_by(TaskModel.worker)
         ).all()
@@ -222,6 +231,7 @@ class TaskTable:
         TaskStatus.PENDING.value,
         TaskStatus.DISPATCHED.value,
         TaskStatus.RUNNING.value,
+        TaskStatus.CANCELING.value,
     )
 
     def find_active_by_job(self, job_uuid: str) -> Task | None:
@@ -280,8 +290,8 @@ class TaskTable:
         )
         self.s.commit()
 
-    def defer_running(self, uuid: str, worker: str, attempt: int) -> None:
-        self.s.execute(
+    def defer_running(self, uuid: str, worker: str, attempt: int) -> bool:
+        r = self.s.execute(
             update(TaskModel)
             .where(
                 TaskModel.uuid == uuid,
@@ -297,6 +307,7 @@ class TaskTable:
             )
         )
         self.s.commit()
+        return r.rowcount > 0
 
     def mark_succeeded(
         self,
@@ -305,11 +316,12 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        judge_request_ledger: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → SUCCEEDED."""
         require_current_trace_writers(self.s)
         now = datetime.now()
-        values = {
+        values: dict = {
             "status": TaskStatus.SUCCEEDED.value,
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
@@ -317,6 +329,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if judge_request_ledger is not None:
+            values["judge_request_ledger"] = judge_request_ledger
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -337,11 +351,12 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        judge_request_ledger: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → FAILED."""
         require_current_trace_writers(self.s)
         now = datetime.now()
-        values = {
+        values: dict = {
             "status": TaskStatus.FAILED.value,
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
@@ -349,6 +364,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if judge_request_ledger is not None:
+            values["judge_request_ledger"] = judge_request_ledger
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -361,6 +378,46 @@ class TaskTable:
         )
         self.s.commit()
         return r.rowcount > 0
+
+    def mark_canceled(
+        self,
+        uuid: str,
+        worker: str,
+        attempt: int,
+        msg_append: str = "",
+        stats: TaskStats | None = None,
+        judge_request_ledger: dict | None = None,
+    ) -> bool:
+        """Fence: uuid + worker + attempt + CANCELING → CANCELED."""
+        now = datetime.now()
+        values: dict = {
+            "status": TaskStatus.CANCELED.value,
+            "finished_at": now,
+            "msg": _append_expr(f"canceled {msg_append}".strip()),
+            "gmt_modified": now,
+        }
+        if stats is not None:
+            values["stats"] = stats
+        if judge_request_ledger is not None:
+            values["judge_request_ledger"] = judge_request_ledger
+        r = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == attempt,
+                TaskModel.status == TaskStatus.CANCELING.value,
+            )
+            .values(**values)
+        )
+        self.s.commit()
+        return r.rowcount > 0
+
+    def is_cancel_requested(self, uuid: str) -> bool:
+        """Check committed Task status for cooperative cancellation."""
+        self.s.commit()
+        status = self.s.scalar(select(TaskModel.status).where(TaskModel.uuid == uuid))
+        return status in (TaskStatus.CANCELING.value, TaskStatus.CANCELED.value)
 
     def delete_by_uuid(self, uuid: str) -> bool:
         r = self.s.execute(delete(TaskModel).where(TaskModel.uuid == uuid))
@@ -404,8 +461,21 @@ class TaskTable:
         *,
         max_task_attempts: int = 2,
     ) -> tuple[int, int]:
-        """Recover this worker's orphaned tasks within the attempt limit."""
+        """Recover this worker's orphaned tasks; finalize CANCELING as CANCELED without restart."""
         now = datetime.now()
+        self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.worker == worker,
+                TaskModel.status == TaskStatus.CANCELING.value,
+            )
+            .values(
+                status=TaskStatus.CANCELED.value,
+                finished_at=now,
+                msg=_append_expr("canceled: worker restarted"),
+                gmt_modified=now,
+            )
+        )
         failed = self.s.execute(
             update(TaskModel)
             .where(
@@ -448,6 +518,7 @@ class TaskTable:
             .where(TaskModel.uuid == uuid, TaskModel.status.in_([s.value for s in allowed]))
             .values(
                 status=TaskStatus.CANCELED.value,
+                cancel_requested_at=func.coalesce(TaskModel.cancel_requested_at, now),
                 finished_at=now,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,
@@ -455,3 +526,43 @@ class TaskTable:
         )
         self.s.commit()
         return r.rowcount > 0
+
+    def cas_request_cancel(self, uuid: str) -> bool:
+        """status = RUNNING → CANCELING."""
+        now = datetime.now()
+        r = self.s.execute(
+            update(TaskModel)
+            .where(TaskModel.uuid == uuid, TaskModel.status == TaskStatus.RUNNING.value)
+            .values(
+                status=TaskStatus.CANCELING.value,
+                cancel_requested_at=func.coalesce(TaskModel.cancel_requested_at, now),
+                msg=_append_expr("cancel requested"),
+                gmt_modified=now,
+            )
+        )
+        self.s.commit()
+        return r.rowcount > 0
+
+    def request_cancel(self, uuid: str) -> Task | None:
+        """Cancel PENDING/DISPATCHED immediately or request cooperative cancel of RUNNING.
+
+        Idempotent for CANCELING and CANCELED. Raises Conflict for SUCCEEDED/FAILED.
+        Returns None if the task does not exist.
+        """
+        for _ in range(2):
+            if self.cas_cancel(uuid) or self.cas_request_cancel(uuid):
+                return self.get_by_uuid(uuid)
+            self.s.commit()
+            current = self.get_by_uuid(uuid)
+            if current is None:
+                return None
+            if current.status in (TaskStatus.CANCELING, TaskStatus.CANCELED):
+                return current
+            if current.status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED):
+                raise Conflict(f"task in {current.status.value} cannot be canceled")
+        current = self.get_by_uuid(uuid)
+        if current is None:
+            return None
+        if current.status in (TaskStatus.CANCELING, TaskStatus.CANCELED):
+            return current
+        raise Conflict("task status changed before cancellation")
