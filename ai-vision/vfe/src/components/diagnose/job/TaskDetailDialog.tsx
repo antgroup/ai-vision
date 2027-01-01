@@ -3,7 +3,7 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
- * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
+ * 底部：取消按钮（pending/dispatched 立即取消；running 请求协作取消）+ 关闭
  */
 
 import { Link } from "react-router-dom"
@@ -36,13 +36,21 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskStatus } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
+import { TaskUsageSummaryView } from "../TaskUsageSummaryView"
 import { TaskStatsContent } from "./TaskOutcomeContent"
+
+const ACTIVE_STATUSES = new Set<TaskStatus>([
+  "pending",
+  "dispatched",
+  "running",
+  "canceling",
+])
 
 interface TaskDetailDialogProps {
   spaceId: string
@@ -76,15 +84,27 @@ export function TaskDetailDialog({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: (q) =>
+      !q.state.error && q.state.data && ACTIVE_STATUSES.has(q.state.data.status)
+        ? 2000
+        : false,
   })
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
+    onSuccess: (updated) => {
+      // The returned status is authoritative: canceling means the Worker is still stopping.
+      toast.success(
+        t(
+          updated.status === "canceling"
+            ? "diagnose.job.task.cancelRequested"
+            : "diagnose.job.task.cancelSuccess"
+        )
+      )
       queryClient.invalidateQueries({
         queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
       })
+      queryClient.invalidateQueries({ queryKey: ["diagnose-tasks"] })
       queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
     onError: (e: Error) => toast.error(e.message),
@@ -118,14 +138,17 @@ export function TaskDetailDialog({
   const canCancel =
     canManage &&
     !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+    (task?.status === "pending" ||
+      task?.status === "dispatched" ||
+      task?.status === "running")
+  const isCanceling =
+    canManage && !task?.quick_run && task?.status === "canceling"
   const canDelete =
-    canManage &&
-    task &&
-    !task.quick_run &&
-    task.status !== "running" &&
-    task.status !== "pending" &&
-    task.status !== "dispatched"
+    canManage && task && !task.quick_run && !ACTIVE_STATUSES.has(task.status)
+  const showUsage =
+    !!task?.usage_summary ||
+    task?.status === "canceling" ||
+    task?.status === "canceled"
   const taskDuration =
     task?.started_at && task?.finished_at
       ? formatDuration(task.started_at, task.finished_at)
@@ -218,6 +241,33 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
+              {task.cancel_requested_at ? (
+                <>
+                  <dt className="text-muted-foreground">
+                    {t("diagnose.job.task.cancelRequestedAt")}
+                  </dt>
+                  <dd className="font-mono">
+                    {formatAbsoluteTime(
+                      task.cancel_requested_at,
+                      i18n?.resolvedLanguage
+                    )}
+                  </dd>
+                  <dt className="text-muted-foreground">
+                    {t("diagnose.job.task.cancelAcknowledgedAt")}
+                  </dt>
+                  <dd className="font-mono">
+                    {task.cancel_acknowledged_at
+                      ? formatAbsoluteTime(
+                          task.cancel_acknowledged_at,
+                          i18n?.resolvedLanguage
+                        )
+                      : task.status === "canceling"
+                        ? t("diagnose.job.task.cancelAwaitingWorker")
+                        : "—"}
+                  </dd>
+                </>
+              ) : null}
+
               <dt className="text-muted-foreground">
                 {t("diagnose.job.task.worker")}
               </dt>
@@ -253,14 +303,25 @@ export function TaskDetailDialog({
               !task.source_data_deleted &&
               (task.stats ||
                 task.status === "succeeded" ||
-                task.status === "failed") ? (
+                task.status === "failed" ||
+                task.status === "canceling" ||
+                task.status === "canceled") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />
-                    <JudgeRequestSummaryView
-                      summary={task.judge_request_summary}
-                      state={task.judge_request_summary_state}
-                    />
+                    {showUsage &&
+                    (task.judge_request_summary_state !== "available" ||
+                      !task.judge_request_summary) ? null : (
+                      <JudgeRequestSummaryView
+                        summary={task.judge_request_summary}
+                        state={task.judge_request_summary_state}
+                      />
+                    )}
+                    {showUsage ? (
+                      <div className="mt-2">
+                        <TaskUsageSummaryView summary={task.usage_summary} />
+                      </div>
+                    ) : null}
                   </dd>
                 </>
               ) : null}
@@ -289,6 +350,12 @@ export function TaskDetailDialog({
                 <X className="mr-1 size-3" />
               )}
               {t("diagnose.job.task.cancel")}
+            </Button>
+          ) : null}
+          {isCanceling ? (
+            <Button variant="destructive" size="sm" disabled>
+              <Loader2 className="mr-1 size-3 animate-spin" />
+              {t("diagnose.job.task.canceling")}
             </Button>
           ) : null}
           {canDelete ? (

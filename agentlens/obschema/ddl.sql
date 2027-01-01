@@ -91,7 +91,7 @@ CREATE TABLE `agentlens_task` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `uuid` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '业务唯一标识',
   `job_uuid` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '所属Job UUID',
-  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT '状态: pending/dispatched/running/succeeded/failed/canceled',
+  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT '状态: pending/dispatched/running/canceling/succeeded/failed/canceled',
   `worker` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '执行节点标识',
   `scheduled_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'cron逻辑时间或手动触发时间',
   `started_at` timestamp NULL DEFAULT NULL COMMENT '开始执行时间',
@@ -101,6 +101,9 @@ CREATE TABLE `agentlens_task` (
   `execution_snapshot` json DEFAULT NULL COMMENT '冻结有效执行定义，不含运行时凭证',
   `judge_request_ledger` json DEFAULT NULL COMMENT '有界请求认领与响应usage，不含请求正文',
   `stats` json DEFAULT NULL COMMENT '一次触发统计: {source,diagnosers}，诊断器下按 metric 分组计数',
+  `cancel_requested_at` timestamp NULL DEFAULT NULL COMMENT '运行中取消请求被接受的时间',
+  `cancel_acknowledged_at` timestamp NULL DEFAULT NULL COMMENT 'Worker 确认取消、停止派发新样本的时间',
+  `usage_summary` json DEFAULT NULL COMMENT '模型请求次数与已知 token 汇总，NULL 表示未知',
   `gmt_create` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `gmt_modified` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
   `creator` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '创建人',
@@ -244,6 +247,6 @@ CREATE TABLE `agentlens_space_admission_cancel` (
   PRIMARY KEY (`space_uuid`, `operation_id`)
 ) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Fresh schema includes migrations through the Space admission gate.
+-- Fresh schema includes migrations through cooperative Task cancellation.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('015');

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
@@ -16,6 +17,13 @@ class AttemptRefused(RuntimeError):
 
 class AttemptAuditError(RuntimeError):
     """No durable request permission or request accounting could be established."""
+
+
+class AttemptCanceled(RuntimeError):
+    """The owner canceled further attempts; an already sent request is never aborted."""
+
+    def __init__(self) -> None:
+        super().__init__("further model attempts were canceled")
 
 
 @dataclass(frozen=True)
@@ -58,6 +66,12 @@ class AttemptObservation:
         if not self.output_limit_reached:
             value.pop("output_limit_reached")
         return value
+
+
+class CancelGate(Protocol):
+    def is_set(self) -> bool: ...
+    def dispatch(self) -> AbstractContextManager[None]: ...
+    def wait(self, seconds: float) -> bool: ...
 
 
 class AttemptHooks(Protocol):

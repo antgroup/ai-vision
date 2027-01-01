@@ -4286,7 +4286,9 @@ for (const current of [
               ? /overview.batchLoadError/
               : current.startsWith("metadata")
                 ? /overview.loadError/
-                : /states.failed/
+                : current === "canceled"
+                  ? /overview.batchCanceled/
+                  : /states.failed/
       )
       assert.equal(
         pointReads,

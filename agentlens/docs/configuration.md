@@ -224,6 +224,7 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 | `MASTER_EXECUTE_TASKS` | `false` | Master 是否参与任务执行；`true` 时 master 也接收派单 |
 | `MASTER_EXECUTE_CONCURRENCY` | `10` | `MASTER_EXECUTE_TASKS=true` 时，本实例进程内同时执行的 task 数上限 |
 | `WORKER_EXECUTE_CONCURRENCY` | `10` | 普通 Worker 进程内同时执行的 task 数上限 |
+| `CANCEL_POLL_INTERVAL_SEC` | `1.0` | 运行中 Task 轮询协作取消的最小间隔（秒），必须大于 `0`；每次轮询使用独立短会话，模型派发前的状态检查不受此间隔限制 |
 
 ### 参数生效关系
 
@@ -237,7 +238,7 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 - FAILED Task 为终态，不自动重试
 - Master 当选后立即清理一批 30 天前的终态 Task，之后默认每 10 分钟最多清理 1000 条
 - 清理只匹配 `succeeded`、`failed`、`canceled` 且 `finished_at` 超过保留周期的 Task
-- `pending`、`dispatched`、`running` 不清理；关闭 `TASK_CLEANUP_ENABLED` 只停止后续删除
+- `pending`、`dispatched`、`running`、`canceling` 不清理；关闭 `TASK_CLEANUP_ENABLED` 只停止后续删除
 - Master 自执行时默认一次最多拉起 **10** 个本地 runner；需要提高吞吐可调大 `MASTER_EXECUTE_CONCURRENCY`
 - 普通 Worker 默认最多同时执行 **10** 个 Task，满载时 Master 停止派单，入口同时返回 429 作为兜底
 - Master 按 `RUNNING + DISPATCHED` 统计普通 Worker 已占容量，每次派单前检查批内预计负载，

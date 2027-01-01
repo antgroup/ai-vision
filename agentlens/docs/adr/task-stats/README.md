@@ -59,6 +59,7 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | Task → Task Stats | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Task → Task Stats | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → Task Stats | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
+| Task → Task Stats | [task/lifecycle@20261231-1838](../task/lifecycle.md#task-lifecycle20261231-1838) | Cancel running Tasks cooperatively through an explicit CANCELING state |
 | Trace Retrieval → Task Stats | [trace-retrieval/query-window@20260823-0234](../trace-retrieval/query-window.md#trace-retrieval-query-window20260823-0234) | 在读取前固定数据源查询窗口与业务时间 |
 | Dataset ↔ Task Stats | [dataset/target-selection@20261009-2200](../dataset/target-selection.md#dataset-target-selection20261009-2200) | 保留 Selector 合同并增加可信固定 Trace 选择 |
 | Diagnoser ↔ Task Stats | [diagnoser/metric-definition@20260823-1933](../diagnoser/metric-definition.md#diagnoser-metric-definition20260823-1933) | Diagnoser metrics 只声明稳定指标身份 |

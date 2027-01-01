@@ -390,7 +390,7 @@ def test_atomic_remap_preserves_common_custom_order_and_every_old_fact(migration
     assert "PRIVATE-MARKER-LITERAL" not in migration.journal.path.read_text()
 
 
-@pytest.mark.parametrize("status", ["pending", "dispatched", "running"])
+@pytest.mark.parametrize("status", ["pending", "dispatched", "running", "canceling"])
 @pytest.mark.parametrize(
     "snapshot", [None, {"executor_revision": "1.3.0", "diagnosers": ["unbound-old"]}]
 )

@@ -71,5 +71,6 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | Task Stats → HTTP API | [task-stats/query-contract@20261009-2321](../task-stats/query-contract.md#task-stats-query-contract20261009-2321) | 保留趋势查询并提供精确持久 Task 统计点 |
 | Task → HTTP API | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Task → HTTP API | [task/lifecycle@20260823-0234](../task/lifecycle.md#task-lifecycle20260823-0234) | Task 使用明确状态机和非抢占式执行 |
+| Task → HTTP API | [task/lifecycle@20261231-1838](../task/lifecycle.md#task-lifecycle20261231-1838) | Cancel running Tasks cooperatively through an explicit CANCELING state |
 | Trace Retrieval → HTTP API | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
 <!-- adr-related:end -->

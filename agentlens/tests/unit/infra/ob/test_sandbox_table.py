@@ -273,3 +273,51 @@ def test_real_task_attempt_is_fenced_before_lease_insert(session):
             session.execute(delete(model))
         session.execute(delete(TaskModel).where(TaskModel.uuid == "sandbox-real-task"))
         session.commit()
+
+
+def test_canceling_task_snapshot_blocks_connection_delete(session):
+    from agentlens.infra.ob.models import TaskModel
+
+    table = SandboxTable(session)
+    now = datetime.now()
+    connection = SandboxConnection(
+        uuid="sb-canceling-delete-test",
+        space_uuid="sandbox-canceling-space",
+        name="Sandbox canceling test",
+        provider="openshell",
+        endpoint="http://sandbox-plugin.invalid",
+        api_key="inert-test-token",
+        image="fixture:approved",
+        cpu=1,
+        memory="512Mi",
+        timeout_seconds=5,
+        config_revision=1,
+        status=SandboxStatus.READY,
+        gmt_create=now,
+        gmt_modified=now,
+    )
+    try:
+        table.insert(connection)
+        session.add(
+            TaskModel(
+                uuid="sandbox-canceling-task",
+                job_uuid="fixture-job",
+                status="canceling",
+                worker="worker-one",
+                attempt=1,
+                scheduled_at=now,
+                gmt_create=now,
+                gmt_modified=now,
+                execution_snapshot={"diagnosers": [{"connection_uuid": connection.uuid}]},
+            )
+        )
+        session.commit()
+        with pytest.raises(Conflict):
+            table.delete(connection.uuid, connection.space_uuid)
+    finally:
+        session.rollback()
+        session.execute(delete(TaskModel).where(TaskModel.uuid == "sandbox-canceling-task"))
+        session.execute(
+            delete(SandboxConnectionModel).where(SandboxConnectionModel.uuid == connection.uuid)
+        )
+        session.commit()

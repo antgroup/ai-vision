@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query, Response
 
 from agentlens.domain.check_evidence import public_skip_reasons
 from agentlens.domain.enums import TaskStatus
@@ -12,7 +12,7 @@ from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.web.deps import get_task_table
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.task import TaskOut
+from agentlens.web.schemas.task import TaskCancelIn, TaskOut, TaskUsageSummaryOut
 
 router = APIRouter(prefix="/api/v1", tags=["task"])
 TasksDep = Annotated[TaskTable, Depends(get_task_table)]
@@ -44,6 +44,13 @@ def _out(t: Task) -> TaskOut:
             **stats,
             "skip_reasons": public_skip_reasons(reasons) if isinstance(reasons, dict) else {},
         }
+    usage_summary = None
+    raw_usage = getattr(t, "usage_summary", None)
+    if isinstance(raw_usage, dict):
+        try:
+            usage_summary = TaskUsageSummaryOut.model_validate(raw_usage)
+        except ValueError:
+            usage_summary = None
     return TaskOut(
         judge_request_summary=request_summary,
         judge_request_summary_state=summary_state,
@@ -60,6 +67,9 @@ def _out(t: Task) -> TaskOut:
         source_data_deleted=bool(snapshot.get("source_data_deleted")),
         definition_source=definition_source,
         diagnoser_definitions=definitions,
+        cancel_requested_at=getattr(t, "cancel_requested_at", None),
+        cancel_acknowledged_at=getattr(t, "cancel_acknowledged_at", None),
+        usage_summary=usage_summary,
         gmt_create=t.gmt_create,
         gmt_modified=t.gmt_modified,
     )
@@ -122,23 +132,29 @@ def delete_task(
     uuid: str,
     table: TasksDep,
 ) -> None:
-    t = table.get_by_uuid(uuid)
-    if t is None:
-        raise NotFound(f"task {uuid!r} not found")
     if not table.delete_by_uuid(uuid):
-        raise NotFound(f"task {uuid!r} not found")
+        if table.get_by_uuid(uuid) is None:
+            raise NotFound(f"task {uuid!r} not found")
+        raise Conflict("active task cannot be deleted")
 
 
-@router.post("/task/{uuid}/cancel", response_model=TaskOut)
+@router.post(
+    "/task/{uuid}/cancel",
+    response_model=TaskOut,
+    responses={202: {"model": TaskOut, "description": "Cancellation accepted while running"}},
+)
 def cancel_task(
     uuid: str,
     table: TasksDep,
+    response: Response,
+    body: Annotated[TaskCancelIn | None, Body()] = None,
 ) -> TaskOut:
-    t = table.get_by_uuid(uuid)
-    if t is None:
+    """The returned ``status`` is authoritative; 202 only means the Worker has not stopped."""
+    task = table.request_cancel(uuid, modifier=body.modifier if body else None)
+    if task is None:
         raise NotFound(f"task {uuid!r} not found")
-    if t.status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED):
-        raise Conflict(f"task in {t.status.value} cannot be canceled")
-    if not table.cas_cancel(uuid):
-        raise Conflict("task status changed before cancellation")
-    return _out(table.get_by_uuid(uuid))
+    if task.status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED):
+        raise Conflict(f"task in {task.status.value} cannot be canceled")
+    if task.status == TaskStatus.CANCELING:
+        response.status_code = 202
+    return _out(task)

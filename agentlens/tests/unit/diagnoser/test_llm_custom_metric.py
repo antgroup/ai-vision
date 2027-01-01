@@ -728,3 +728,72 @@ def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
             assert requests[1]["messages"][0]["content"].strip()
             assert "Categorize trace-1" in requests[1]["messages"][1]["content"]
             assert "logprobs" not in requests[1]
+
+
+class _Gate:
+    def dispatch(self):
+        from contextlib import nullcontext
+
+        return nullcontext()
+
+    def __init__(self):
+        self.set_ = False
+
+    def is_set(self):
+        return self.set_
+
+    def wait(self, _seconds):
+        return self.set_
+
+
+def test_attempt_canceled_propagates_not_executor_failure():
+    from unittest.mock import Mock
+
+    from agentlens.infra.llm_judge.attempts import AttemptCanceled
+
+    judge = Mock()
+    judge.judge.side_effect = AttemptCanceled()
+    executor = LlmCustomExecutor(_spec(), judge=judge)
+    gate, observer = _Gate(), Mock()
+    executor.cancel_gate, executor.usage_observer = gate, observer
+
+    with pytest.raises(AttemptCanceled):
+        executor.evaluate(_trace())
+    assert judge.judge.call_args.kwargs["cancel"] is gate
+    assert judge.judge.call_args.kwargs["observer"] is observer
+
+
+def test_classify_not_called_after_cancel():
+    import json
+
+    import httpx
+
+    from agentlens.infra.llm_judge import LLMJudge
+    from agentlens.infra.llm_judge.attempts import AttemptCanceled
+
+    gate, requests = _Gate(), []
+
+    def handler(request):
+        requests.append(request)
+        # Cancellation is acknowledged while the evaluation request is in flight.
+        gate.set_ = True
+        content = json.dumps({"metrics": [{"name": "quality", "verdict": "bad", "reason": "gap"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    judge = LLMJudge("https://example.test/v1", "k", "m", transport=httpx.MockTransport(handler))
+    executor = LlmCustomExecutor(
+        {
+            "prompt": "Review {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+            "classification_enabled": True,
+            "classification_user_prompt": "Use {{trace_id}}",
+        },
+        judge=judge,
+    )
+    observed = []
+    executor.cancel_gate, executor.usage_observer = gate, observed.append
+
+    with pytest.raises(AttemptCanceled):
+        executor.evaluate(_trace())
+    assert len(requests) == 1
+    assert len(observed) == 1

@@ -138,6 +138,7 @@ class Settings(SandboxInputSettings):
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
     master_execute_concurrency: int = Field(10, ge=1, alias="MASTER_EXECUTE_CONCURRENCY")
     worker_execute_concurrency: int = Field(10, ge=1, alias="WORKER_EXECUTE_CONCURRENCY")
+    cancel_poll_interval_sec: float = Field(1.0, gt=0, alias="CANCEL_POLL_INTERVAL_SEC")
     # Custom Rule sandbox
     custom_rule_worker_pool_size: int = Field(
         3,

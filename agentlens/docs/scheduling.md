@@ -104,7 +104,7 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
 
 心跳用于：
 - Master 判断哪些 Worker 存活（`gmt_modified > NOW - threshold`）
-- Rescue 判断 running 任务的 worker 是否已死
+- Rescue 判断 running 和 canceling 任务的 worker 是否已死
 
 ## 三、任务调度
 
@@ -119,16 +119,41 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                          │DISPATCHED│ ←── push 失败则回退 PENDING
                          └────┬─────┘
                               │ Worker CAS start_running
-                         ┌────▼─────┐
-                         │ RUNNING  │
-                         └──┬───┬───┘
+                         ┌────▼─────┐   cancel    ┌──────────┐  Worker 确认并收尾  ┌──────────┐
+                         │ RUNNING  │ ──────────→ │CANCELING │ ─────────────────→ │ CANCELED │
+                         └──┬───┬───┘             └──────────┘  （或 worker 失联）  └──────────┘
                    success  │   │  exception
                     ┌───────▼┐ ┌▼────────┐
                     │SUCCEED │ │ FAILED   │（终态，不自动重试）
                     └────────┘ └─────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING/DISPATCHED 可 cancel → 立即 CANCELED；RUNNING 可 cancel → CANCELING（协作取消）
 ```
+
+#### 运行中任务的协作取消
+
+- `POST /api/v1/task/{uuid}/cancel` 在行锁内判定：`pending/dispatched` 立即 CANCELED；`running`
+  转为 CANCELING 并记录 `cancel_requested_at`，不改 worker/attempt；已是 CANCELING/CANCELED 的重复
+  请求不写库；SUCCEEDED/FAILED 返回 409。响应体中的 `status` 是权威结果。
+- 取消只通过数据库传递，不推送 Worker。Runner 用独立短会话轮询，间隔由 `CANCEL_POLL_INTERVAL_SEC`
+  （默认 1 秒）节流。轮询点：加载 Task 后、phase1 查询前、每个 phase2 批次的 pre_evaluate 与补拉前、
+  每条 Trace 开始前与全部诊断器完成后、每次模型请求前以及重试退避期间。
+- Worker 读到属于本 worker/attempt 的 CANCELING 即确认：写入 `cancel_acknowledged_at` 和当时的
+  `usage_summary`，此后不再开始新的样本、模型请求、重试或归因调用。phase1 查询、补拉或在途请求可能推迟确认。
+- 模型派发和取消确认共用同一把锁。在每次派发前，独立短事务核对 RUNNING、worker、attempt 并记录
+  本次尝试，不受轮询间隔限制。代理 CONNECT 期间保持锁，发送完模型 POST 请求体后释放锁，等待响应时其他诊断器仍可确认取消。
+  不提供发送事件的传输层在请求返回或出错时释放锁。
+- 已发出的模型 HTTP 请求不会被中止，会正常返回或在自身 `request_timeout_sec` 后超时，其 usage 计入
+  `usage_summary`。确认时仍在执行的那条 Trace 结果整体丢弃，不写 DiagnosisRecord、不计入 Stats；
+  Runner 等该 Trace 的全部诊断器返回后才收尾并关闭 Executor。
+- 收尾：CAS `CANCELING → CANCELED`（fence 为 uuid + worker + attempt），同一 UPDATE 写入 Stats
+  （带快照的 Task 标记 `source_complete=false`）和 `usage_summary`，并只上报
+  `status=canceled` 的 TaskStats。canceled 快照不进入成功批次，因而不计入质量趋势。
+- 与终态竞争只会有一个结果：取消先提交时 `mark_succeeded`/`mark_failed`/`defer_running` 的
+  RUNNING fence 失败，Runner 改写 CANCELED；成功或失败先提交时取消请求返回 409。
+- Trace 写入权被撤销时，Runner 回滚后按 worker 和 attempt 将 RUNNING 置为 FAILED，已接受取消的
+  CANCELING 置为 CANCELED。两者都释放槽位、保留用量，不写入或发布 Trace 统计。
+- `usage_summary` 为空表示从未持久化，即用量未知，不等于 0；只有全部请求都报告某字段时公开总量才非空。
 
 ### 调度流程（Master 视角）
 
@@ -176,14 +201,14 @@ scheduled_at=10:10 -> [09:05, 09:10)
    - MASTER_EXECUTE_TASKS=false: 排除自己
    - MASTER_EXECUTE_TASKS=true: 包含自己
 
-2. 按 worker 聚合当前 RUNNING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
+2. 按 worker 聚合当前 RUNNING + CANCELING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
 
 3. 查询 PENDING 状态的 Task（按 scheduled_at 排序，最多 50 条）
 
 4. 逐条选择 worker，CAS 更新为 DISPATCHED 后交付，再处理下一条：
    - 每条派单前排除预计负载达到 WORKER_EXECUTE_CONCURRENCY 的远端 Worker
    - Master 本地执行仍按进程内剩余槽位限制；全部候选满载时结束本批，剩余 Task 保持 PENDING
-   - RUNNING + DISPATCHED Task 数最少优先
+   - RUNNING + CANCELING + DISPATCHED Task 数最少优先
    - 数量相同时非 master 优先
    - 再按 worker UUID 稳定排序
    - 每次 CAS 成功后在当前批次内将该 worker 的预计负载加 1，后续 Task 基于新负载继续选择
@@ -210,26 +235,28 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 
 #### 3. RescueLoop（每 60 秒）
 
-> Runner 在内存累计 `task.stats`，只在成功或失败终态 CAS 中一次性写入 OB。结构为 `source` +
+> Runner 在内存累计 `task.stats`，只在终态 CAS 中一次性写入 OB。结构为 `source` +
 > 可选 `selector` + `diagnosers`；SigNoz 的全局 `source` 固定为
 > `{total, invalid, projection_failed}`，owner 快照的 `source={}`。Diagnoser 只记录 spec 中声明的
 > 原子指标计数；SigNoz pre_evaluate 路径可额外包含 `evaluate` 和 `skipped`，分别表示请求进入完整
 > 诊断和由当前 Diagnoser 局部跳过的数量，都不参与质量算分。owner 快照不包含 Selector。终态 CAS 成功后，
 > Runner 另将完整快照以 `name=task_stats` 上报 SigNoz，统一 `diagnosis-stats` 从原子指标逐级计算。
 
-两项执行恢复检查：
+执行恢复检查：
 
 | 检查项 | 条件 | 操作 |
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
 | 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| 取消中死节点 | `status=canceling` 且 worker 心跳已过期 | 直接 CANCELED，保留已持久化的 `usage_summary`，不回退 PENDING |
 
-上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
+前两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
 PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
 `DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
 消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
-重新触发，生成新的 Task。
+重新触发，生成新的 Task。Worker 启动时先处理 DISPATCHED/RUNNING，最后将本 Worker 遗留及并发转入的
+CANCELING 直接置为 CANCELED，不论 attempt 多少都不再派发。救援保留实际确认时间，未确认则留空。
 
 #### 4. TaskCleanupLoop（默认每 10 分钟）
 
@@ -294,18 +321,19 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
+   - Runner 在上述协作取消轮询点读取 Task 控制状态，模型派发前另行核对所有权
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. 嵌套 Stats 在内存中累计。模型派发前和响应或出错后，分别在短事务中锁定 Task 行并更新
+   `usage_summary`。救援后新 attempt 从头执行，清空 Stats，保留所有 attempt 的请求数和已知用量。
+   在途请求计入尝试数，其用量未知。Worker 正常收尾且所有在途请求均已结算后，`final=true`。
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 支持协作取消（见上文“运行中任务的协作取消”）。只有当前 worker/attempt 会确认取消；
+   旧 attempt 发现失去所有权即停止派发，只能为自己已登记的在途请求补记用量。
 
-9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
-   fence 成功的 attempt 才上报全局终态 TaskStats。
+9. CAS: RUNNING → SUCCEEDED（或 FAILED）、CANCELING → CANCELED，同一条 UPDATE 写入完整 OB Stats 和
+   `usage_summary`。只有 worker/attempt/status fence 成功的 attempt 才上报全局终态 TaskStats。
 ```
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享

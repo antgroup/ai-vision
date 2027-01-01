@@ -14,6 +14,8 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from typing import Any
 
 import httpx
@@ -22,9 +24,11 @@ from agentlens.domain.enums import ModelConnectionTestError
 from agentlens.domain.llm_options import llm_generation_options
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
+    AttemptCanceled,
     AttemptHooks,
     AttemptObservation,
     AttemptRefused,
+    CancelGate,
     TokenUsage,
 )
 from agentlens.logging import get_logger
@@ -420,8 +424,14 @@ class LLMJudge:
         system_prompt: str | None = None,
         attribution: bool = False,
         logprobs: bool | None = None,
+        cancel: CancelGate | None = None,
+        observer: Callable[[AttemptObservation], None] | None = None,
     ) -> dict[str, Any]:
-        """评判一条。耗尽重试仍失败 → JudgeUnavailable。"""
+        """评判一条。耗尽重试仍失败 → JudgeUnavailable。
+
+        ``cancel`` is checked before every attempt and during backoff; an accepted
+        cancellation raises AttemptCanceled without sending or claiming another request.
+        """
         if attribution:
             messages = [
                 {
@@ -465,6 +475,8 @@ class LLMJudge:
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
+            if cancel is not None and cancel.is_set():
+                raise AttemptCanceled()
             ticket = None
             if attempts is not None:
                 try:
@@ -479,7 +491,7 @@ class LLMJudge:
             stop_retry = False
             usage = TokenUsage()
             try:
-                resp = self._post(url, payload, headers)
+                resp = self._post(url, payload, headers, cancel)
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
@@ -542,6 +554,12 @@ class LLMJudge:
                     "response", status_code, failure_kind or None, usage, error_code, output_limit
                 )
             observations.append(observation.to_dict())
+            if observer is not None:
+                try:
+                    observer(observation)
+                except Exception:  # noqa: BLE001
+                    # Accounting must never cause the request to be repeated.
+                    self._log.warning("llm_judge.observer_failed")
             if attempts is not None:
                 try:
                     attempts.finish(ticket, observation)
@@ -555,7 +573,11 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                delay = self.backoff_sec * (attempt + 1)
+                if cancel is None:
+                    time.sleep(delay)
+                elif cancel.wait(delay):
+                    raise AttemptCanceled()
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,
@@ -571,10 +593,31 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
-            return self._client.post(url, json=payload, headers=headers)
-        with self._client.stream("POST", url, json=payload, headers=headers) as response:
+    def _post(
+        self, url: str, payload: dict, headers: dict, cancel: CancelGate | None
+    ) -> httpx.Response:
+        with ExitStack() as dispatch:
+            extensions = {}
+            if cancel is not None:
+                dispatch.enter_context(cancel.dispatch())
+
+                def sent(event, info):
+                    # Proxy CONNECT shares this trace. Body completion omits the method.
+                    if (
+                        event.endswith(".receive_response_headers.started")
+                        and info["request"].method == b"POST"
+                    ):
+                        dispatch.close()
+
+                extensions["trace"] = sent
+            if self.response_limit_bytes is None:
+                return self._client.post(url, json=payload, headers=headers, extensions=extensions)
+            return self._limited_post(url, payload, headers, extensions)
+
+    def _limited_post(self, url, payload, headers, extensions) -> httpx.Response:
+        with self._client.stream(
+            "POST", url, json=payload, headers=headers, extensions=extensions
+        ) as response:
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:

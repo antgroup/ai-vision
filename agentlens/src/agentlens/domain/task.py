@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task_stats import TaskStats
@@ -24,3 +25,6 @@ class Task:
     stats: TaskStats | None = None
     execution_snapshot: dict | None = None
     judge_request_ledger: dict | None = None
+    cancel_requested_at: datetime | None = None
+    cancel_acknowledged_at: datetime | None = None
+    usage_summary: dict[str, Any] | None = None

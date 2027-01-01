@@ -18,7 +18,13 @@ from agentlens.domain.diagnosis_record import DiagnosisResult, Execution, Metric
 from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
 from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
-from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
+from agentlens.infra.llm_judge.attempts import (
+    AttemptAuditError,
+    AttemptHooks,
+    AttemptObservation,
+    AttemptRefused,
+    CancelGate,
+)
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
     FanOutResult,
@@ -194,10 +200,15 @@ def prepare_llm_input(
 
 
 def judge_prepared_input(
-    judge: LLMJudge, prepared: PreparedLlmInput, *, attempts: AttemptHooks | None = None
+    judge: LLMJudge,
+    prepared: PreparedLlmInput,
+    *,
+    attempts: AttemptHooks | None = None,
+    cancel: CancelGate | None = None,
+    observer: Callable[[AttemptObservation], None] | None = None,
 ) -> dict[str, Any]:
     """Call Judge without changing the legacy pure-text method shape."""
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if prepared.system_prompt:
         kwargs["system_prompt"] = prepared.system_prompt
     if prepared.logprobs is not None:
@@ -206,6 +217,10 @@ def judge_prepared_input(
         kwargs["image_urls"] = prepared.image_urls
     if attempts is not None:
         kwargs["attempts"] = attempts
+    if cancel is not None:
+        kwargs["cancel"] = cancel
+    if observer is not None:
+        kwargs["observer"] = observer
     return judge.judge(prepared.rendered_prompt, **kwargs)
 
 
@@ -216,6 +231,8 @@ class LlmMetricExecutor(Executor):
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+        self.cancel_gate: CancelGate | None = None
+        self.usage_observer: Callable[[AttemptObservation], None] | None = None
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
@@ -255,7 +272,13 @@ class LlmMetricExecutor(Executor):
         execution_evidence = prepared.execution_evidence
         try:
             hooks = self.attempt_hooks_for(trace.trace_id) if self.attempt_hooks_for else None
-            output = judge_prepared_input(self._judge_client(), prepared, attempts=hooks)
+            output = judge_prepared_input(
+                self._judge_client(),
+                prepared,
+                attempts=hooks,
+                cancel=self.cancel_gate,
+                observer=self.usage_observer,
+            )
             if "judge_requests" in output:
                 execution_evidence["judge_requests"] = output["judge_requests"]
             metrics = self._parse_judge_output(output, definitions)
@@ -321,6 +344,11 @@ class LlmMetricExecutor(Executor):
                 system_prompt=_render_prompt(system, inputs),
                 attribution=True,
                 attempts=hooks,
+                **(
+                    {"cancel": self.cancel_gate, "observer": self.usage_observer}
+                    if self.cancel_gate is not None or self.usage_observer is not None
+                    else {}
+                ),
             )
             entries = output["classifications"]
             if "judge_requests" in output:

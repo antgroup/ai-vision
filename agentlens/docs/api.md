@@ -37,7 +37,7 @@ x-antmonitor-token: <your-token>
 | DiagnoserMode | `rule`, `llm` |
 | JobTriggerType | `schedule`, `manual` |
 | JobStatus | `enabled`, `disabled` |
-| TaskStatus | `pending`, `dispatched`, `running`, `succeeded`, `failed`, `canceled` |
+| TaskStatus | `pending`, `dispatched`, `running`, `canceling`, `succeeded`, `failed`, `canceled` |
 | Verdict | `good`, `bad`, `failed` |
 | ExecutionStatus | `succeeded`, `failed` |
 | ReviewStatus | `pending`, `skipped`, `confirmed`, `falsePositive`, `cannotJudge` |
@@ -952,7 +952,7 @@ Task 和 DiagnosisRecord。
 ### PATCH /api/v1/job/{uuid}
 
 按 Job UUID 更新 Job（部分更新），不需要 `space_uuid`、`agent_uuid` 查询参数。
-即使 Job 存在 `pending`、`dispatched` 或 `running` Task，也允许更新全部字段。
+即使 Job 存在 `pending`、`dispatched`、`running` 或 `canceling` Task，也允许更新全部字段。
 Task 执行配置：手动/调度创建 Task 时冻结有效 Job/Dataset/Diagnoser 定义、语义 revision、生成参数
 与非敏感模型身份，重试保留原快照。凭证运行时解析，但当前连接 endpoint/model_name 必须匹配冻结身份
 （仅归一化尾斜杠），身份改变则模型不可用。Task GET/List 返回 `definition_source` 与
@@ -1004,12 +1004,12 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 **响应 204**：空
 
-**错误**：`404`
+**错误**：`404` 不存在，`409` 仍有活动 Task（包括 `canceling`）
 
 ### POST /api/v1/job/{uuid}/trigger
 
 按 Job UUID 手动触发执行并创建一个 pending 状态的 Task，不需要 `space_uuid`、
-`agent_uuid` 查询参数。
+`agent_uuid` 查询参数。已有活动 Task（包括 `canceling`）时返回其 UUID。
 
 **请求体**：无
 
@@ -1024,6 +1024,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后,每 3s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
+> - `status=canceling` → 继续轮询，直到 `canceled` 后停止，不刷新成功批次。
 >
 > 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
 
@@ -1042,7 +1043,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| status | string | 否 | 按状态过滤（pending/dispatched/running/succeeded/failed/canceled） |
+| status | string | 否 | 按状态过滤（pending/dispatched/running/canceling/succeeded/failed/canceled） |
 | job_uuid | string | 是 | Job UUID |
 | start_time | datetime | 否 | `scheduled_at` 下界（含） |
 | end_time | datetime | 否 | `scheduled_at` 上界（含） |
@@ -1074,6 +1075,9 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "attempt": 0,
       "msg": "",
       "stats": null,
+      "cancel_requested_at": null,
+      "cancel_acknowledged_at": null,
+      "usage_summary": null,
       "gmt_create": "2026-06-07T10:00:00+08:00",
       "gmt_modified": "2026-06-07T10:00:00+08:00"
     }
@@ -1118,6 +1122,23 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
 > （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
 
+> **取消与用量字段**：`cancel_requested_at` 是运行中取消被接受的时间，`cancel_acknowledged_at` 是
+> Worker 确认取消并停止派发新样本和模型请求的时间。若确认前 Worker 失联，救援收尾后仍为 `null`。`usage_summary`
+> 汇总同一 Task 所有 attempt 的模型请求，接管后保留已有计数。`null` 表示从未持久化、用量未知，不能当作 0：
+>   ```json
+>   {
+>     "schema_version": 1, "attempt": 1, "final": true,
+>     "attempted_requests": 12, "response_confirmed_attempts": 11, "request_error_attempts": 1,
+>     "usage_known_attempts": {"input_tokens": 10, "output_tokens": 10, "total_tokens": 10},
+>     "known_token_totals": {"input_tokens": 9000, "output_tokens": 1400, "total_tokens": 10400},
+>     "input_tokens": null, "output_tokens": null, "total_tokens": null
+>   }
+>   ```
+> `attempted_requests` 在派发前计入已获准的 HTTP 尝试，包括在途请求，不代表服务商已收到请求。某字段只有在全部尝试都报告时才给出公开总量，否则为
+> `null`，`known_token_totals` 与 `usage_known_attempts` 一起表示已知小计；Provider 明确返回的 `0`
+> 保持为 `0`。未发出任何请求就结束的 Task 记为 `attempted_requests=0`、`final=true`，即已知为 0。若仍有在途请求，任务结束后也会显示 `final=false`。旧 Worker 可为已登记的请求补记迟到响应，不改变任务状态。
+> 该字段独立于 `judge_request_summary`，不改变有界请求预算。
+
 ### GET /api/v1/task/{uuid}
 
 获取 Task 详情（前端触发后轮询此端点拿 `status`，见 §4 trigger 动线）。
@@ -1128,21 +1149,33 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### DELETE /api/v1/task/{uuid}
 
-删除 Task。
+删除终态 Task。
 
 **响应 204**：空
 
-**错误**：`404` 不存在
+**错误**：`404` 不存在，`409` 仍在 `pending`、`dispatched`、`running` 或 `canceling` 状态
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+取消 Task。`pending`/`dispatched` 立即取消；`running` 进入协作取消：请求被接受后 Worker 在下一个检查点
+确认，此后不再派发新样本、模型请求、重试或归因调用。已经发出的模型请求不会被中止，会正常完成或按其
+`request_timeout_sec` 超时，用量计入 `usage_summary`；确认时仍在执行的那条 Trace 结果被丢弃。
+重复请求幂等，不覆盖 `cancel_requested_at`。
 
-**请求体**：无
+**请求体**（可选）：`{"modifier": "<操作人 UUID>"}`，写入 Task `modifier`。
 
-**响应 200**：TaskOut（状态变为 canceled）
+**响应**（以响应体 `status` 为准，HTTP 状态码仅用于区分）：
 
-**错误**：`404` 不存在；`409` 当前状态不可取消
+| HTTP | `status` | 含义 |
+|---|---|---|
+| `200` | `canceled` | 原为 pending/dispatched，已取消；或重复请求时已是 canceled |
+| `202` | `canceling` | 原为 running，取消已接受、尚未停止；或重复请求时仍在 canceling |
+
+团队空间中具有 `diagnosis.job.manage` 权限的用户可在执行历史的任务详情中取消运行中的任务，快速诊断除外。
+前端轮询 `GET /api/v1/task/{uuid}` 直到 `canceled`。canceled Task 只上报 `status=canceled` 的
+TaskStats，不进入成功批次和质量趋势。
+
+**错误**：`404` 不存在；`409` 已是 `succeeded` 或 `failed`
 
 ---
 
@@ -1662,7 +1695,7 @@ READ。空的精确点响应不缓存，非空点可沿用 30 秒缓存；省略
 | GET | `/api/v1/tasks` | 200 | 是 | 列出指定 Job 的 Task（job_uuid 必填） |
 | GET | `/api/v1/task/{uuid}` | 200 | 是 | 获取 Task |
 | DELETE | `/api/v1/task/{uuid}` | 204 | 是 | 删除 Task |
-| POST | `/api/v1/task/{uuid}/cancel` | 200 | 是 | 取消 Task |
+| POST | `/api/v1/task/{uuid}/cancel` | 200/202 | 是 | 取消 Task（202 表示运行中取消已接受） |
 | GET | `/api/v1/diagnosis-records` | 200 | 是 | 查询诊断记录 |
 | GET | `/api/v1/diagnosis-record/{uuid}` | 200 | 是 | 获取诊断记录 |
 | POST | `/api/v1/diagnosis-record/{uuid}/feedback` | 200 | 是 | 提交反馈 |

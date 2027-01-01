@@ -313,7 +313,7 @@ export function QualityOverviewView({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : ["pending", "dispatched", "running"].includes(
+        : ["pending", "dispatched", "running", "canceling"].includes(
               q.state.data?.status ?? ""
             )
           ? 2000
@@ -840,11 +840,13 @@ export function QualityOverviewView({
                     ? "diagnose.overview.batchLoadError"
                     : "diagnose.overview.loadError"
                 )
-              : task?.status === "failed" || task?.status === "canceled"
-                ? t("diagnose.quick.states.failed")
-                : pointReadExhausted
-                  ? t("diagnose.quick.states.unknown")
-                  : t("common.loading")}
+              : task?.status === "canceled"
+                ? t("diagnose.overview.batchCanceled")
+                : task?.status === "failed"
+                  ? t("diagnose.quick.states.failed")
+                  : pointReadExhausted
+                    ? t("diagnose.quick.states.unknown")
+                    : t("common.loading")}
           </span>
           {!pointRevoked &&
           !denied &&

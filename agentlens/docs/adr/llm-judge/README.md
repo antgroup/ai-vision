@@ -53,6 +53,7 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 | Task → LLM Judge | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
 | Task → LLM Judge | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → LLM Judge | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
+| Task → LLM Judge | [task/lifecycle@20261231-1838](../task/lifecycle.md#task-lifecycle20261231-1838) | Cancel running Tasks cooperatively through an explicit CANCELING state |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2220](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2220) | 保留字符串预算并支持数值推理强度 |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |

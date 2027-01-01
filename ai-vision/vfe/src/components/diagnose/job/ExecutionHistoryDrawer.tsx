@@ -117,6 +117,7 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
+      if (items.some((task) => task.status === "canceling")) return 2_000
       return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
     },
   })
@@ -414,6 +415,10 @@ export function TaskStatusText({
       label: t("diagnose.job.taskStatus.running"),
       cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
     },
+    canceling: {
+      label: t("diagnose.job.taskStatus.canceling"),
+      cls: "gap-1 bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+    },
     succeeded: {
       label: t("diagnose.scope.executionEnded"),
       cls: "bg-[var(--color-bg-success)] text-[var(--color-success)]",
@@ -435,6 +440,9 @@ export function TaskStatusText({
         config.cls
       )}
     >
+      {status === "canceling" ? (
+        <Loader2 aria-hidden className="size-3 animate-spin" />
+      ) : null}
       {config.label}
     </span>
   )
@@ -485,7 +493,12 @@ function historyWindow(timeRange: TimeRange) {
 }
 
 function isUnfinished(status: TaskStatus): boolean {
-  return status === "pending" || status === "dispatched" || status === "running"
+  return (
+    status === "pending" ||
+    status === "dispatched" ||
+    status === "running" ||
+    status === "canceling"
+  )
 }
 
 function formatAbsoluteTime(iso: string): string {

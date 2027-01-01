@@ -50,3 +50,62 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20261231-1838
+
+**Recover abnormal Tasks by timeout, heartbeat and attempt limit, and never restart a canceled run**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-1838
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:38+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/lifecycle@20261231-1838
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+Lost dispatches, Worker crashes and restarts leave DISPATCHED, RUNNING and now CANCELING Tasks
+behind. Recovery must be bounded and must not turn an accepted cancellation back into work.
+
+### Decision
+
+- RescueLoop detects DISPATCHED timeouts and RUNNING or CANCELING Tasks of dead Workers; a Worker
+  also recovers its own leftovers at startup.
+- Below the attempt limit a DISPATCHED/RUNNING Task keeps `scheduled_at`, clears worker and old OB
+  Stats and returns to PENDING; at `MAX_TASK_ATTEMPTS` it clears Stats and becomes FAILED.
+- A CANCELING Task of a dead or restarted Worker becomes CANCELED regardless of attempt, fenced on
+  worker and status at startup, plus uuid and attempt for individual dead-worker updates. Startup
+  handles CANCELING last to include cancellations accepted during recovery. Set `finished_at`,
+  preserve usage and leave missing Worker acknowledgment times null. Never return it to PENDING.
+- FAILED written by the Runner is not recovered automatically.
+
+### Unchanged
+
+Recovery of RUNNING restarts from the beginning without checkpoints. Stale attempts cannot publish
+terminal statistics.
+
+### Impact and risks
+
+A resumed Worker stops dispatching when it sees recovery. Takeover preserves request counts and
+known tokens. A late response can settle only a request registered by its worker and attempt,
+even after another attempt finishes. It cannot reopen the Task or change its statistics.
+
+### Validation
+
+Dead-worker and startup recovery tests for CANCELING below and at the attempt limit, plus the
+existing dispatch-timeout and attempt-limit tests.
+
+### Implementation notes
+
+The implementation is on the branch for issue #673 and awaits review of this record; update the
+status fields when it is accepted and merged.

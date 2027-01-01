@@ -144,8 +144,28 @@ export interface TaskDTO {
   stats: TaskStats | null
   definition_source?: DiagnosisDefinitionSource
   diagnoser_definitions?: Record<string, DiagnosisDefinition>
+  cancel_requested_at?: string | null
+  cancel_acknowledged_at?: string | null
+  usage_summary?: TaskUsageSummary | null
   gmt_create: string
   gmt_modified: string
+}
+
+export type TaskUsageField = "input_tokens" | "output_tokens" | "total_tokens"
+
+/** Model requests across all attempts of one Task; a null total means unknown, never zero. */
+export interface TaskUsageSummary {
+  schema_version: number
+  attempt: number
+  final: boolean
+  attempted_requests: number
+  response_confirmed_attempts: number
+  request_error_attempts: number
+  usage_known_attempts: Record<TaskUsageField, number>
+  known_token_totals: Record<TaskUsageField, number>
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
 }
 
 export interface TaskMetricCounters {
@@ -233,6 +253,7 @@ export type TaskStatus =
   | "pending"
   | "dispatched"
   | "running"
+  | "canceling"
   | "succeeded"
   | "failed"
   | "canceled"

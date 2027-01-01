@@ -204,3 +204,49 @@ async def test_failed_task_stays_failed(session):
     t = TaskTable(session).get_by_uuid(uid)
     assert t.status == TaskStatus.FAILED
     assert t.attempt == 1
+
+
+def _dead_worker_loop(session) -> RescueLoop:
+    return RescueLoop(
+        task_table=TaskTable(session),
+        heartbeat_table=HeartbeatTable(session),
+        dispatch_timeout_sec=60,
+        alive_threshold_sec=30,
+        max_task_attempts=2,
+    )
+
+
+@pytest.mark.asyncio
+async def test_dead_worker_canceling_becomes_canceled_not_pending(session):
+    # Below the attempt limit a RUNNING Task would be rescued; CANCELING never is.
+    uid = _insert_task(session, TaskStatus.CANCELING, worker="dead/9.9.9.9", attempt=1)
+
+    await _dead_worker_loop(session).tick()
+
+    task = TaskTable(session).get_by_uuid(uid)
+    assert task.status == TaskStatus.CANCELED
+    assert task.worker == "dead/9.9.9.9"
+    assert task.attempt == 1
+    assert task.finished_at is not None
+    assert task.cancel_acknowledged_at is None
+    assert "canceled: worker dead" in task.msg
+    assert all(t.uuid != uid for t in TaskTable(session).list_pending(limit=500))
+
+
+@pytest.mark.asyncio
+async def test_dead_worker_canceling_keeps_usage_summary(session):
+    uid = _insert_task(session, TaskStatus.CANCELING, worker="dead/9.9.9.9", attempt=1)
+    session.execute(
+        text(
+            "UPDATE agentlens_task SET usage_summary=JSON_OBJECT('attempted_requests', 4, "
+            "'final', false) WHERE uuid=:u"
+        ),
+        {"u": uid},
+    )
+    session.commit()
+
+    await _dead_worker_loop(session).tick()
+
+    task = TaskTable(session).get_by_uuid(uid)
+    assert task.status == TaskStatus.CANCELED
+    assert task.usage_summary == {"attempted_requests": 4, "final": False}

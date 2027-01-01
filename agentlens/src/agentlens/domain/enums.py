@@ -47,6 +47,7 @@ class TaskStatus(str, Enum):
     PENDING = "pending"
     DISPATCHED = "dispatched"
     RUNNING = "running"
+    CANCELING = "canceling"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELED = "canceled"

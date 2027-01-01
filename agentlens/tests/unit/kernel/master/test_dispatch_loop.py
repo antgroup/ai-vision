@@ -597,7 +597,7 @@ async def test_released_capacity_is_available_on_next_scan(session, release):
         assert table.cas_start_running(pending[0], worker)
         assert table.mark_succeeded(pending[0], worker, 1)
     elif release == "canceled":
-        assert table.cas_cancel(pending[0])
+        assert table.request_cancel(pending[0]).status == TaskStatus.CANCELED
     notifier.ok = True
     notifier.calls.clear()
 

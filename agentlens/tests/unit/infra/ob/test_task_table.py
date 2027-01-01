@@ -4,6 +4,7 @@ import pytest
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
+from agentlens.infra.llm_judge.attempts import AttemptObservation, TokenUsage
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.utils.uuid_gen import new_task_uuid
 
@@ -160,37 +161,233 @@ def test_latest_scheduled_by_jobs_uses_upper_bound(session):
     }
 
 
-def test_cas_cancel_only_from_pending_and_dispatched(session):
-    t = TaskTable(session)
-    # PENDING → CANCELED OK
+def _running(t: TaskTable, worker: str = "h/i") -> Task:
     x = _make()
     t.insert(x)
-    assert t.cas_cancel(x.uuid) is True
-    assert t.get_by_uuid(x.uuid).status == TaskStatus.CANCELED
-    assert "canceled" in t.get_by_uuid(x.uuid).msg
+    t.cas_dispatch(x.uuid, worker)
+    t.cas_start_running(x.uuid, worker)
+    return t.get_by_uuid(x.uuid)
 
-    # DISPATCHED → CANCELED OK
+
+def _canceling(t: TaskTable, worker: str = "h/i", *, requests: int = 0) -> Task:
+    x = _running(t, worker)
+    for _ in range(requests):
+        assert t.record_usage(x.uuid, worker, x.attempt)
+    t.request_cancel(x.uuid)
+    return t.get_by_uuid(x.uuid)
+
+
+def test_request_cancel_pending_and_dispatched_become_canceled(session):
+    t = TaskTable(session)
+    x = _make()
+    t.insert(x)
+    task = t.request_cancel(x.uuid, modifier="u-1")
+    assert task.status == TaskStatus.CANCELED
+    assert task.finished_at is not None
+    assert task.modifier == "u-1"
+    assert task.cancel_requested_at is None
+    assert "canceled" in task.msg
+
     y = _make()
     t.insert(y)
     t.cas_dispatch(y.uuid, "h/i")
-    assert t.cas_cancel(y.uuid) is True
+    assert t.request_cancel(y.uuid).status == TaskStatus.CANCELED
+    # A late start after cancellation cannot revive the Task.
+    assert t.cas_start_running(y.uuid, "h/i") is False
 
-    # RUNNING is non-preemptive and cannot be canceled.
-    z = _make()
-    t.insert(z)
-    t.cas_dispatch(z.uuid, "h/i")
-    t.cas_start_running(z.uuid, "h/i")
-    assert t.cas_cancel(z.uuid) is False
-    assert t.get_by_uuid(z.uuid).status == TaskStatus.RUNNING
-    assert t.get_by_uuid(z.uuid).finished_at is None
+    assert t.request_cancel("t-deadbeef") is None
 
-    # Terminal statuses → not cancelable
-    s = _make(status=TaskStatus.SUCCEEDED)
-    t.insert(s)
-    assert t.cas_cancel(s.uuid) is False
 
-    # Unknown uuid → False
-    assert t.cas_cancel("t-deadbeef") is False
+def test_request_cancel_running_becomes_canceling_and_keeps_owner(session):
+    t = TaskTable(session)
+    x = _running(t)
+    task = t.request_cancel(x.uuid, modifier="u-2")
+    assert task.status == TaskStatus.CANCELING
+    assert (task.worker, task.attempt, task.started_at) == (x.worker, x.attempt, x.started_at)
+    assert task.cancel_requested_at is not None
+    assert task.cancel_acknowledged_at is None
+    assert task.finished_at is None
+    assert task.modifier == "u-2"
+
+
+def test_request_cancel_returns_accepted_state_if_worker_finishes_at_commit(session, monkeypatch):
+    table = TaskTable(session)
+    task = _running(table)
+    commit = session.commit
+
+    def finish_on_commit():
+        monkeypatch.setattr(session, "commit", commit)
+        commit()
+        assert table.mark_canceled(task.uuid, task.worker, task.attempt)
+
+    monkeypatch.setattr(session, "commit", finish_on_commit)
+    accepted = table.request_cancel(task.uuid)
+    assert accepted.status == TaskStatus.CANCELING
+    assert table.get_by_uuid(task.uuid).status == TaskStatus.CANCELED
+
+
+def test_request_cancel_is_idempotent_for_canceling_and_canceled(session):
+    t = TaskTable(session)
+    x = _canceling(t)
+    task = t.request_cancel(x.uuid)
+    assert task.status == TaskStatus.CANCELING
+    assert task.cancel_requested_at == x.cancel_requested_at
+    assert task.msg == x.msg
+
+    y = _make()
+    t.insert(y)
+    t.request_cancel(y.uuid)
+    first = t.get_by_uuid(y.uuid)
+    task = t.request_cancel(y.uuid)
+    assert task.status == TaskStatus.CANCELED
+    assert (task.finished_at, task.msg) == (first.finished_at, first.msg)
+
+
+def test_request_cancel_terminal_returns_unchanged_task(session):
+    t = TaskTable(session)
+    for status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED):
+        x = _make(status=status)
+        t.insert(x)
+        assert t.request_cancel(x.uuid).status == status
+        assert t.get_by_uuid(x.uuid).status == status
+
+
+def test_acknowledge_cancel_fenced_by_worker_attempt_and_once(session):
+    t = TaskTable(session)
+    x = _canceling(t, requests=2)
+    assert t.acknowledge_cancel(x.uuid, "other/w", x.attempt) is False
+    assert t.acknowledge_cancel(x.uuid, x.worker, x.attempt + 1) is False
+    assert t.acknowledge_cancel(x.uuid, x.worker, x.attempt) is True
+    acked = t.get_by_uuid(x.uuid)
+    assert acked.cancel_acknowledged_at is not None
+    assert acked.usage_summary == x.usage_summary
+    assert t.acknowledge_cancel(x.uuid, x.worker, x.attempt) is False
+    assert t.get_by_uuid(x.uuid).cancel_acknowledged_at == acked.cancel_acknowledged_at
+    # Running Tasks have nothing to acknowledge.
+    y = _running(t)
+    assert t.acknowledge_cancel(y.uuid, y.worker, y.attempt) is False
+
+
+def test_mark_canceled_fenced_and_preserves_usage_summary(session):
+    t = TaskTable(session)
+    x = _canceling(t, requests=1)
+    t.acknowledge_cancel(x.uuid, x.worker, x.attempt)
+    assert t.mark_canceled(x.uuid, "other/w", x.attempt) is False
+    assert t.mark_canceled(x.uuid, x.worker, x.attempt) is True
+    done = t.get_by_uuid(x.uuid)
+    assert done.status == TaskStatus.CANCELED
+    assert done.finished_at is not None
+    assert done.usage_summary == x.usage_summary
+    assert t.mark_canceled(x.uuid, x.worker, x.attempt) is False
+
+    # Without an earlier acknowledgment, the terminal write records it.
+    y = _canceling(t)
+    assert t.mark_canceled(y.uuid, y.worker, y.attempt, finalize_usage=True) is True
+    done = t.get_by_uuid(y.uuid)
+    assert done.cancel_acknowledged_at is not None
+    assert done.usage_summary["final"] is True
+    assert done.usage_summary["attempted_requests"] == 0
+    # A running Task cannot be marked canceled without an accepted request.
+    z = _running(t)
+    assert t.mark_canceled(z.uuid, z.worker, z.attempt) is False
+
+
+def test_mark_succeeded_and_failed_reject_canceling(session):
+    t = TaskTable(session)
+    x = _canceling(t)
+    assert t.mark_succeeded(x.uuid, x.worker, x.attempt) is False
+    assert t.mark_failed(x.uuid, x.worker, x.attempt) is False
+    assert t.get_by_uuid(x.uuid).status == TaskStatus.CANCELING
+
+
+def test_defer_running_returns_false_when_canceling(session):
+    t = TaskTable(session)
+    x = _canceling(t)
+    assert t.defer_running(x.uuid, x.worker, x.attempt) is False
+    assert t.get_by_uuid(x.uuid).status == TaskStatus.CANCELING
+    y = _running(t)
+    assert t.defer_running(y.uuid, y.worker, y.attempt) is True
+
+
+def test_takeover_settles_only_outstanding_requests_from_each_owner(session):
+    t = TaskTable(session)
+    x = _running(t, "first")
+    reply = AttemptObservation(
+        "response", usage=TokenUsage(total_tokens=10, known_fields=("total_tokens",))
+    )
+    assert t.record_usage(x.uuid, "first", 1)
+    assert t.reset_orphaned_by_worker("first") == (1, 0)
+    assert t.cas_dispatch(x.uuid, "second")
+    assert t.cas_start_running(x.uuid, "second")
+    assert not t.record_usage(x.uuid, "first", 1)
+    assert t.record_usage(x.uuid, "second", 2)
+    assert not t.record_usage(x.uuid, "second", 1, AttemptObservation("request_error"))
+    assert not t.record_usage(x.uuid, "first", 1, reply)
+    assert not t.record_usage(x.uuid, "first", 1, AttemptObservation("request_error"))
+    usage = t.get_by_uuid(x.uuid).usage_summary
+    assert usage["attempted_requests"] == 2
+    assert usage["response_confirmed_attempts"] == 1
+    assert usage["total_tokens"] is None
+    assert usage["known_token_totals"]["total_tokens"] == 10
+    assert "_pending" not in usage
+    assert t.record_usage(x.uuid, "second", 2, reply)
+    assert t.mark_succeeded(x.uuid, "second", 2, finalize_usage=True)
+    assert t.get_by_uuid(x.uuid).usage_summary["total_tokens"] == 20
+
+
+@pytest.mark.parametrize("attempt_limit", [1, 3])
+def test_reset_orphaned_by_worker_closes_canceling_as_canceled(session, attempt_limit):
+    t = TaskTable(session)
+    worker = f"restart-{attempt_limit}/w"
+    x = _canceling(t, worker, requests=3)
+    t.acknowledge_cancel(x.uuid, worker, x.attempt)
+    acknowledged_at = t.get_by_uuid(x.uuid).cancel_acknowledged_at
+    t.reset_orphaned_by_worker(worker, max_task_attempts=attempt_limit)
+    done = t.get_by_uuid(x.uuid)
+    assert done.status == TaskStatus.CANCELED
+    assert done.finished_at is not None
+    assert done.cancel_acknowledged_at == acknowledged_at
+    assert done.usage_summary == x.usage_summary
+
+
+def test_cancel_during_worker_restart_is_closed_without_acknowledgment(session, monkeypatch):
+    from sqlalchemy import update
+
+    from agentlens.infra.ob.models import TaskModel
+
+    table = TaskTable(session)
+    task = _running(table)
+    execute = session.execute
+
+    def cancel_after_first_update(statement):
+        monkeypatch.setattr(session, "execute", execute)
+        result = execute(statement)
+        execute(
+            update(TaskModel)
+            .where(TaskModel.uuid == task.uuid, TaskModel.status == TaskStatus.RUNNING.value)
+            .values(status=TaskStatus.CANCELING.value, cancel_requested_at=datetime.now())
+        )
+        return result
+
+    monkeypatch.setattr(session, "execute", cancel_after_first_update)
+    assert table.reset_orphaned_by_worker(task.worker) == (0, 0)
+    done = table.get_by_uuid(task.uuid)
+    assert done.status == TaskStatus.CANCELED
+    assert done.cancel_acknowledged_at is None
+    assert done.finished_at >= done.cancel_requested_at
+
+
+def test_active_statuses_and_assigned_counts_include_canceling(session):
+    t = TaskTable(session)
+    x = _canceling(t, "count/w")
+    assert t.find_active_by_job(x.job_uuid).status in {
+        TaskStatus.PENDING,
+        TaskStatus.DISPATCHED,
+        TaskStatus.RUNNING,
+        TaskStatus.CANCELING,
+    }
+    assert t.count_assigned_by_workers(["count/w"]) == {"count/w": 1}
+    assert t.get_control_state(x.uuid) == ("canceling", "count/w", x.attempt)
 
 
 def test_mark_succeeded_fails_if_not_running(session):

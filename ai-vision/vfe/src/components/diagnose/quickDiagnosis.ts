@@ -123,7 +123,7 @@ export function quickOutcome(
   filterEmpty = false
 ): string {
   if (!task) return "not_run"
-  if (["pending", "dispatched", "running"].includes(task.status))
+  if (["pending", "dispatched", "running", "canceling"].includes(task.status))
     return "running"
   if (task.status === "failed" || task.status === "canceled") return "failed"
   if (task.stats?.source.total === 0) return "no_sample"

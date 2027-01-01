@@ -431,6 +431,7 @@ def _forward_post(
     timeout: int | float = _FORWARD_TIMEOUT,
     timeout_status: int = 400,
     preserve_accepted: bool = False,
+    preserve_status: bool = False,
     safe_transport_errors: bool = False,
 ):
     try:
@@ -469,6 +470,11 @@ def _forward_post(
                 "meta": {"visibility": "pending"},
             },
             status=202,
+        )
+    if preserve_status:
+        return Response(
+            {"code": 0, "message": "success", "data": resp.json()},
+            status=resp.status_code,
         )
     return success_response(resp.json())
 
@@ -1822,7 +1828,18 @@ class DiagnoseTaskCancelView(QuickGuardedAPIView):
         _, scope_error = _get_scoped_remote_task(task_uuid, space_id)
         if scope_error is not None:
             return scope_error
-        return _forward_post(f"/api/v1/task/{task_uuid}/cancel")
+        _audit_log(
+            request,
+            space_id=space_id,
+            action="task.cancel",
+            target=f"task/{task_uuid}",
+        )
+        # 200 = canceled; 202 = cancellation accepted while the Worker is still running.
+        return _forward_post(
+            f"/api/v1/task/{task_uuid}/cancel",
+            {"modifier": _request_operator(request)},
+            preserve_status=True,
+        )
 
 
 # ── System (Admin-only observability) ──

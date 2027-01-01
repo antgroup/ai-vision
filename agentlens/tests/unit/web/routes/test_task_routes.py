@@ -241,6 +241,23 @@ def test_get_task_404(client):
     assert client.get("/api/v1/task/t-deadbeef").status_code == 404
 
 
+def test_delete_task_waits_for_cancellation(client, session):
+    uid = _seed(session)
+    path = f"/api/v1/task/{uid}"
+    tasks = TaskTable(session)
+    assert client.delete(path).status_code == 409
+    assert tasks.cas_dispatch(uid, "worker")
+    assert client.delete(path).status_code == 409
+    assert tasks.cas_start_running(uid, "worker")
+    assert client.delete(path).status_code == 409
+    assert client.post(f"{path}/cancel").status_code == 202
+    assert client.delete(path).status_code == 409
+    assert client.get(path).json()["status"] == "canceling"
+    assert tasks.mark_canceled(uid, "worker", 1)
+    assert client.delete(path).status_code == 204
+    assert client.delete(path).status_code == 404
+
+
 def test_cancel_pending_task(client, session):
     stats = {"partial": True}
     uid = _seed(session, stats=stats)
@@ -250,11 +267,140 @@ def test_cancel_pending_task(client, session):
     assert r.json()["stats"] == stats
 
 
-def test_cancel_running_returns_409(client, session):
+def test_cancel_running_returns_202_canceling(client, session):
     uid = _seed(session, status=TaskStatus.RUNNING)
     r = client.post(f"/api/v1/task/{uid}/cancel")
-    assert r.status_code == 409
-    assert TaskTable(session).get_by_uuid(uid).status == TaskStatus.RUNNING
+    assert r.status_code == 202
+    body = r.json()
+    assert body["status"] == "canceling"
+    assert body["cancel_requested_at"] is not None
+    assert body["cancel_acknowledged_at"] is None
+    assert body["finished_at"] is None
+    assert TaskTable(session).get_by_uuid(uid).status == TaskStatus.CANCELING
+
+
+def test_cancel_repeat_canceling_returns_202(client, session):
+    uid = _seed(session, status=TaskStatus.RUNNING)
+    first = client.post(f"/api/v1/task/{uid}/cancel").json()
+    again = client.post(f"/api/v1/task/{uid}/cancel")
+    assert again.status_code == 202
+    assert again.json()["status"] == "canceling"
+    assert again.json()["cancel_requested_at"] == first["cancel_requested_at"]
+
+
+def test_cancel_repeat_canceled_returns_200(client, session):
+    uid = _seed(session)
+    first = client.post(f"/api/v1/task/{uid}/cancel").json()
+    again = client.post(f"/api/v1/task/{uid}/cancel")
+    assert again.status_code == 200
+    assert again.json()["status"] == "canceled"
+    assert again.json()["finished_at"] == first["finished_at"]
+
+
+def test_cancel_records_modifier(client, session):
+    uid = _seed(session, status=TaskStatus.RUNNING)
+    r = client.post(f"/api/v1/task/{uid}/cancel", json={"modifier": "u-operator"})
+    assert r.status_code == 202
+    assert TaskTable(session).get_by_uuid(uid).modifier == "u-operator"
+
+
+def test_cancel_unknown_task_returns_404(client):
+    assert client.post("/api/v1/task/t-deadbeef/cancel").status_code == 404
+
+
+def test_cancel_route_maps_task_status_to_status_codes_offline():
+    from fastapi import Response
+
+    from agentlens.domain.errors import Conflict, NotFound
+    from agentlens.web.routes.task import cancel_task
+    from agentlens.web.schemas.task import TaskCancelIn
+
+    def task(status):
+        now = datetime.now()
+        return Task(
+            uuid="t-cancel",
+            job_uuid="j",
+            status=status,
+            worker="w",
+            scheduled_at=now,
+            started_at=now,
+            finished_at=None,
+            attempt=1,
+            msg="",
+            gmt_create=now,
+            gmt_modified=now,
+            creator=None,
+            modifier=None,
+        )
+
+    class _Table:
+        def __init__(self, result):
+            self.result = result
+            self.calls = []
+
+        def request_cancel(self, uuid, *, modifier=None):
+            self.calls.append((uuid, modifier))
+            return self.result
+
+    for status, code in ((TaskStatus.CANCELED, 200), (TaskStatus.CANCELING, 202)):
+        table, response = _Table(task(status)), Response()
+        out = cancel_task("t-cancel", table, response, TaskCancelIn(modifier="u-1"))
+        assert out.status == status
+        assert (response.status_code or 200) == code
+        assert table.calls == [("t-cancel", "u-1")]
+    for status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED):
+        with pytest.raises(Conflict):
+            cancel_task("t-cancel", _Table(task(status)), Response(), None)
+    with pytest.raises(NotFound):
+        cancel_task("t-cancel", _Table(None), Response(), None)
+
+
+def test_task_out_exposes_cancel_timestamps_and_usage_summary():
+    from agentlens.web.routes.task import _out
+
+    now = datetime.now()
+    usage = {
+        "schema_version": 1,
+        "attempt": 1,
+        "final": True,
+        "attempted_requests": 3,
+        "response_confirmed_attempts": 3,
+        "request_error_attempts": 0,
+        "usage_known_attempts": {"input_tokens": 3, "output_tokens": 3, "total_tokens": 2},
+        "known_token_totals": {"input_tokens": 30, "output_tokens": 0, "total_tokens": 20},
+        "input_tokens": 30,
+        "output_tokens": 0,
+        "total_tokens": None,
+    }
+    task = Task(
+        uuid="t-usage",
+        job_uuid="j",
+        status=TaskStatus.CANCELED,
+        worker="w",
+        scheduled_at=now,
+        started_at=now,
+        finished_at=now,
+        attempt=1,
+        msg="",
+        gmt_create=now,
+        gmt_modified=now,
+        creator=None,
+        modifier=None,
+        cancel_requested_at=now,
+        cancel_acknowledged_at=now,
+        usage_summary=usage,
+    )
+    body = _out(task).model_dump(mode="json")
+    assert body["cancel_requested_at"] is not None
+    assert body["cancel_acknowledged_at"] is not None
+    assert body["usage_summary"] == usage
+    assert body["usage_summary"]["output_tokens"] == 0
+    assert body["usage_summary"]["total_tokens"] is None
+
+    task.usage_summary = {"unexpected": "shape"}
+    assert _out(task).usage_summary is None
+    task.usage_summary = None
+    assert _out(task).usage_summary is None
 
 
 def test_cancel_terminal_status_returns_409(client, session):
