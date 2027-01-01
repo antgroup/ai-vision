@@ -25,7 +25,7 @@ def record_table(engine):
         conn.execute(
             text("""CREATE TABLE history_records (
             id BIGINT AUTO_INCREMENT PRIMARY KEY, org_id VARCHAR(64),
-            space_id VARCHAR(64), span_name VARCHAR(64),
+            space_id VARCHAR(64), trace_id VARCHAR(64), span_id VARCHAR(32), span_name VARCHAR(64),
             `timestamp` BIGINT, attributes JSON)""")
         )
     try:
@@ -192,7 +192,15 @@ def test_history_link_resolves_the_standard_detail_version(executions, engine, c
     }
 
     def insert(
-        changes, *, org="local", space=None, age_days=0, body=None, ts=None, legacy_attempt=False
+        changes,
+        *,
+        org="local",
+        space=None,
+        age_days=0,
+        body=None,
+        ts=None,
+        legacy_attempt=False,
+        span_id=None,
     ):
         attrs = common | changes
         canonical = {
@@ -220,11 +228,12 @@ def test_history_link_resolves_the_standard_detail_version(executions, engine, c
         with engine.begin() as conn:
             conn.execute(
                 text("""INSERT INTO history_records
-                       (org_id, space_id, span_name, `timestamp`, attributes)
-                       VALUES (:org, :space, 'diagnosis_record', :ts, :attrs)"""),
+                       (org_id, space_id, trace_id, span_id, span_name, `timestamp`, attributes)
+                       VALUES (:org, :space, 'trace', :span, 'diagnosis_record', :ts, :attrs)"""),
                 {
                     "org": org,
                     "space": space,
+                    "span": span_id or uuid4().hex,
                     "ts": ts or time.time_ns() - age_days * 86400 * 10**9,
                     "attrs": json.dumps(attrs),
                 },
@@ -296,10 +305,11 @@ def test_history_link_resolves_the_standard_detail_version(executions, engine, c
     insert({}, body={"metrics": [{"name": "score", "verdict": "bad", "reason": "Body verdict"}]})
     assert client.get("/api/v1/diagnosis-record/matching").json()["verdict"] == "bad"
     unavailable()
-    # Standard detail has no tie breaker for different versions with the same rank.
+    # History must reject ambiguous attempts/writes even when detail breaks the tie.
     tied = time.time_ns()
-    insert({}, ts=tied)
-    insert({"verdict": "bad"}, ts=tied)
+    insert({}, ts=tied, span_id="b")
+    insert({"verdict": "bad"}, ts=tied, span_id="a")
+    assert client.get("/api/v1/diagnosis-record/matching").json()["verdict"] == "bad"
     unavailable()
     insert({}, space="s")
     linked("good")

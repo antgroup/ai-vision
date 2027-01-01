@@ -1,5 +1,6 @@
 import re
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -29,6 +30,10 @@ class SignozClient(Protocol):
         preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]: ...
 
+    def iter_query(
+        self, sql: str, *, parameters: dict[str, Any], batch_size: int
+    ) -> Iterator[dict[str, Any]]: ...
+
     def query_select(
         self,
         statement: Select[Any],
@@ -52,7 +57,7 @@ class InMemorySignozClient:
         sql: str,
         *,
         log_sql: bool = True,
-        parameters: dict[str, Any] | None = None,
+        parameters: Mapping[str, Any] | None = None,
         preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         if parameters is not None:
@@ -102,7 +107,9 @@ class InMemorySignozClient:
             result = [
                 {"trace_id": key} for key in dict.fromkeys(row.get("trace_id") for row in result)
             ]
-        if "ORDER BY attributes.attempt DESC, end_time_unix_nano DESC" in order_sql:
+        if "ORDER BY attributes.uuid ASC" in order_sql:
+            result.sort(key=lambda row: row["attributes.uuid"])
+        elif "ORDER BY attributes.attempt DESC, end_time_unix_nano DESC" in order_sql:
             result.sort(
                 key=lambda row: (
                     int(row.get("attributes.attempt") or 0),
@@ -130,10 +137,16 @@ class InMemorySignozClient:
                     str(row.get("span_id") or ""),
                 )
             )
-        limit_match = re.search(r"\bLIMIT\s+(\d+)", sql, flags=re.IGNORECASE)
+        limit_match = re.search(r"\bLIMIT\s+(\d+)(?:\s+OFFSET\s+(\d+))?", sql, flags=re.IGNORECASE)
         if limit_match:
-            result = result[: int(limit_match.group(1))]
+            start = int(limit_match.group(2) or 0)
+            result = result[start : start + int(limit_match.group(1))]
         return result
+
+    def iter_query(
+        self, sql: str, *, parameters: dict[str, Any], batch_size: int
+    ) -> Iterator[dict[str, Any]]:
+        yield from self.query(sql, parameters=parameters)
 
     def seed(self, table: str, records: list[dict]) -> None:
         self._tables[table].extend(records)
@@ -223,6 +236,9 @@ def _compare_value(left: Any, right: str) -> int:
     try:
         left_value: Any = datetime.fromisoformat(left_text)
         right_value: Any = datetime.fromisoformat(right)
+        if (left_value.tzinfo is None) != (right_value.tzinfo is None):
+            # A local feedback lookup can also encounter older offset-bearing values.
+            return (left_text > right) - (left_text < right)
     except ValueError:
         left_value = left_text
         right_value = right

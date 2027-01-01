@@ -367,3 +367,101 @@ Implemented under the current user authorization after review of this decision. 
 limited to record time predicates, proxy defaults and the fixed-Task frontend request. No artificial
 wide dates, collector limits, TaskStats semantics or source Trace data are changed. Targeted tests
 first reproduced the implicit-window and overwritten-endpoint failures, then passed after the fix.
+
+## diagnosis-record-query-contract@20261231-1816
+
+**Page the complete set of logical diagnosis records across Jobs**
+
+```yaml
+record_id: diagnosis-record/query-contract@20261231-1816
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:16+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - diagnosis-record/query-contract@20261028-1518
+related_records:
+  - task/attempt-ownership@20261009-1945
+  - diagnosis-record/verdict-derivation@20260823-1933
+  - metric-result/evidence@20260823-1933
+  - executor/result-parsing@20261009-1345
+affected_objects:
+  - http-api
+  - security
+  - trace-retrieval
+canonical_doc: docs/api.md
+```
+
+### Background
+
+Reviews append physical spans. A limit of 50,000 before deduplication can hide both a Record and its
+latest review, so even the first page can report a stale status or a partial total.
+
+### Decision
+
+- Require one or more Job UUIDs. An exact nonempty Task UUID without either time endpoint selects
+  its retained batch across source and write times. Django forwards that request without dates.
+  Otherwise default missing endpoints to seven days ago and now, use the half-open source interval
+  on `target_created_at` and bound physical writes by the start and the time of the read.
+- Select candidates in SigNoz within the organization, Jobs, Task, time, Diagnoser and optional
+  exact owner, experiment-token OR and model filters. Keep the explicit verdict predicate here,
+  including its ability to select a prior attempt with that verdict.
+- For each logical UUID, select the highest numeric attempt and then the latest write period.
+  On a tie, prefer a reviewed version and then the latest review instant, with missing times
+  last. Break equal review times by terminal status first, then status descending and stable
+  physical identity. Use the same order for UUID detail and the feedback pre-check so a
+  pending span cannot reopen a terminal review. Trace history still requires a unique latest
+  attempt/write pair. Apply review state, keyword and historical category tests to the list
+  winner. Count every match, order across Jobs with missing times last and UUID
+  ascending for ties, then apply the requested offset and limit. An empty deep page retains the
+  exact total. Bound reader batches independently of the number of matching physical spans.
+- A page observes a fresh SigNoz statement snapshot. Subsequent requests can see newly visible
+  reviews. A changed filter membership or sort key can shift offsets between requests.
+- Read promoted fields and the same version's body to project `space_uuid` and a public frozen
+  definition. Check Record, Job, Task, Diagnoser, version and target identity. Accept only
+  schema 3, `lightweight-v1` and an allowlisted definition with matching UUID and version.
+  Invalid bodies yield no definition. The compact list excludes raw Trace, Prompt, spec, policy,
+  evidence and feedback bodies. Use the saved category first, then the same Task's frozen
+  definition where applicable, with current-category fallback restricted to unstamped legacy data.
+- Django checks end-user permission and each Job's Space. Only an expired ordinary Task context may
+  use an authorized Record's definition as `record_snapshot` after Space and Agent checks.
+  Expired Quick receipts and scope mismatches remain denied. Preserve historical labels and scores.
+- Store execution, metrics, Trace snapshot, feedback and metadata. Derive summary and verdict for
+  promoted fields on write and from the body on detail reads. When both metrics and execution are
+  absent, adapt legacy results into good/bad/failed Metrics with their reasons and evidence.
+  All-failed results yield `legacy_execution_failed`, otherwise execution succeeds. Retain old
+  top-level evidence as execution evidence. Feedback writes the current body, with optional
+  `remark` and review states pending, confirmed, falsePositive, skipped and cannotJudge.
+  Retire the adapter only after the old production records expire.
+
+### Unchanged
+
+Job authorization belongs to Django. AgentLens uses service authentication and the configured
+SigNoz reader. Record persistence, detail scope, TaskStats, retention and the HTTP fields keep
+their existing contracts.
+
+### Impact and risks
+
+An exact total requires inspecting all relevant candidates on each read. Large scopes increase
+database work, and filters that need application validation require a pass over the winners.
+Rolling back restores truncated lists and totals without a data migration.
+
+### Alternatives
+
+Raising the physical limit moves the failure to a larger dataset. Keeping all bodies in the
+application makes memory proportional to the entire query window. A snapshot token spanning
+multiple requests would require a new client contract and retention policy.
+
+### Validation
+
+Traverse 60,000 logical Records and 40,000 reviews through the list endpoint. Verify page size,
+unique coverage, totals, the pending-to-confirmed transition, mixed attempts, tied and missing
+times, legacy fields, owner and Space isolation, and reviews appended between requests.
+Reverse the insertion order of tied versions and check offset-aware reviews, detail identity,
+terminal HTTP 409 responses and the ability to review skipped or inconclusive Records again.
+
+### Implementation notes
+
+Proposed for [issue #675](https://github.com/antgroup/ai-vision/issues/675). Maintainer review
+of the change to the physical candidate cap is pending.
