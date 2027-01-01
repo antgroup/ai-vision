@@ -16,8 +16,8 @@ function RetryWait({
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    const remaining = until - Date.now()
-    if (remaining <= 0) return
+    if (now >= until) return
+    const remaining = Math.max(0, until - Date.now())
     const timer = setTimeout(
       () => setNow(Date.now()),
       Math.min(remaining, 1_000)
@@ -29,8 +29,10 @@ function RetryWait({
   const retryAt = new Date(retryAfter.retryAt)
   return (
     <span aria-live="off">
-      {t("traceLabels.retryAfterSeconds", { seconds: retrySeconds })}
-      {retryAfter.source === "http-date" ? (
+      {retrySeconds > 0
+        ? t("traceLabels.retryAfterSeconds", { seconds: retrySeconds })
+        : t("traceLabels.retryWhenReady")}
+      {retrySeconds > 0 && retryAfter.source === "http-date" ? (
         <>
           {" "}
           <time dateTime={retryAt.toISOString()}>

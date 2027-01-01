@@ -137,6 +137,12 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
     await expect(capacity).toHaveCount(0)
     await expect(rows).toHaveCount(0)
     await expect.poll(() => responses).toEqual([3037, 3037])
+    await expect(busy).toContainText(label("traceLabels.retryWhenReady"), {
+      timeout: 5_000,
+    })
+    await expect(busy).not.toContainText(
+      label("traceLabels.retryAfterSeconds").replace("{{seconds}}", "0")
+    )
     const retry = page.getByRole("button", {
       name: label("common.retry"),
       exact: true,

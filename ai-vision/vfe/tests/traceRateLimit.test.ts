@@ -343,6 +343,42 @@ test("retry notice marks stale rows, shows the supplied wait, and falls back to 
   }
 })
 
+test("retry notice switches from one second to ready for both Retry-After formats", async (context) => {
+  const dom = withDom()
+  const react = require("react")
+  const { TraceListRetryNotice } = loadRetryNotice()
+  const root = createRoot(dom.dom.window.document.getElementById("root")!)
+  const host = dom.dom.window.document.getElementById("root")!
+  const now = Date.UTC(2026, 11, 15)
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now })
+  try {
+    for (const source of ["delta-seconds", "http-date"] as const) {
+      const retryAt = Date.now() + 1_000
+      await act(async () => {
+        root.render(
+          react.createElement(TraceListRetryNotice, {
+            retryAfter: { raw: source, delayMs: 1_000, retryAt, source },
+            cooldownUntil: retryAt,
+            onRetry: () => {},
+          })
+        )
+      })
+      assert.match(host.textContent ?? "", /Retry in 1s\./)
+      if (source === "http-date") {
+        assert.ok(host.querySelector("time"))
+      }
+      await act(async () => context.mock.timers.tick(1_000))
+      assert.match(host.textContent ?? "", /Retry when you are ready\./)
+      assert.doesNotMatch(host.textContent ?? "", /Retry in 0s\./)
+      assert.equal(host.querySelector("time"), null)
+    }
+  } finally {
+    await act(async () => root.unmount())
+    context.mock.timers.reset()
+    dom.close()
+  }
+})
+
 test("API errors preserve Retry-After for JSON and plain HTTP failures", async () => {
   const dom = withDom()
   const previousFetch = globalThis.fetch
