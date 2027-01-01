@@ -20,6 +20,7 @@ import { getCurrentLocale } from "@/i18n"
 import { cn } from "@/lib/utils"
 
 import { listTasks, toTaskRecord } from "../diagnoseApi"
+import { isTaskUnfinished } from "../taskStatus"
 import type { JobDTO, TaskRecord, TaskStats, TaskStatus } from "../types"
 import { TaskDetailDialog } from "./TaskDetailDialog"
 import { TaskOutcomeContent } from "./TaskOutcomeContent"
@@ -117,7 +118,9 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
-      return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
+      return items.some((task) => isTaskUnfinished(task.status))
+        ? 10_000
+        : false
     },
   })
 
@@ -414,6 +417,10 @@ export function TaskStatusText({
       label: t("diagnose.job.taskStatus.running"),
       cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
     },
+    canceling: {
+      label: t("diagnose.job.taskStatus.canceling"),
+      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+    },
     succeeded: {
       label: t("diagnose.scope.executionEnded"),
       cls: "bg-[var(--color-bg-success)] text-[var(--color-success)]",
@@ -482,10 +489,6 @@ function historyWindow(timeRange: TimeRange) {
     startTime: start.toISOString(),
     endTime: now.toISOString(),
   }
-}
-
-function isUnfinished(status: TaskStatus): boolean {
-  return status === "pending" || status === "dispatched" || status === "running"
 }
 
 function formatAbsoluteTime(iso: string): string {

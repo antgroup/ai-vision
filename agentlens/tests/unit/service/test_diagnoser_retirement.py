@@ -390,7 +390,7 @@ def test_atomic_remap_preserves_common_custom_order_and_every_old_fact(migration
     assert "PRIVATE-MARKER-LITERAL" not in migration.journal.path.read_text()
 
 
-@pytest.mark.parametrize("status", ["pending", "dispatched", "running"])
+@pytest.mark.parametrize("status", ["pending", "dispatched", "running", "canceling"])
 @pytest.mark.parametrize(
     "snapshot", [None, {"executor_revision": "1.3.0", "diagnosers": ["unbound-old"]}]
 )
@@ -426,6 +426,20 @@ def test_task_snapshot_drift_during_drain_is_not_reinterpreted(migration):
     )
     with pytest.raises(RetirementError, match="immutable"):
         migration.preview("ready")
+
+
+def test_late_usage_of_a_canceled_task_is_not_drift():
+    from agentlens.infra.ob.models import TaskModel
+    from agentlens.service.diagnoser_retirement import _row, safe_image
+
+    # The columns are absent from plans reviewed before they existed.
+    before = TaskModel(uuid=TASK, status="canceled")
+    after = TaskModel(
+        uuid=TASK, status="canceled", cancelable_attempt=1, judge_usage={"attempts": 2}
+    )
+    images = [safe_image({"tasks": {TASK: _row(row)}}) for row in (before, after)]
+    assert images[0] == images[1]
+    assert {"judge_usage", "cancelable_attempt"}.isdisjoint(_row(after))
 
 
 def test_unowned_reference_or_cross_scope_is_rejected_without_writes(migration):

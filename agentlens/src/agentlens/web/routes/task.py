@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from agentlens.domain.check_evidence import public_skip_reasons
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
-from agentlens.domain.judge_usage import judge_request_summary
+from agentlens.domain.judge_usage import JudgeUsage, judge_request_summary
 from agentlens.domain.task import Task
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
@@ -30,6 +30,7 @@ def _out(t: Task) -> TaskOut:
     request_summary = None
     summary_state = "not_enabled"
     ledger = getattr(t, "judge_request_ledger", None)
+    usage = getattr(t, "judge_usage", None)
     snapshot = t.execution_snapshot if isinstance(t.execution_snapshot, dict) else {}
     if ledger is not None or snapshot.get("execution_policy") is not None:
         try:
@@ -47,6 +48,7 @@ def _out(t: Task) -> TaskOut:
     return TaskOut(
         judge_request_summary=request_summary,
         judge_request_summary_state=summary_state,
+        judge_usage=JudgeUsage.load(usage).summary() if usage else None,
         uuid=t.uuid,
         job_uuid=t.job_uuid,
         status=t.status,
@@ -134,11 +136,12 @@ def cancel_task(
     uuid: str,
     table: TasksDep,
 ) -> TaskOut:
+    table.cas_cancel(uuid)
     t = table.get_by_uuid(uuid)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
-    if t.status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED):
+    if t.status == TaskStatus.RUNNING:
+        raise Conflict("task is running on a Worker that cannot stop it; upgrade Workers first")
+    if t.status not in (TaskStatus.CANCELING, TaskStatus.CANCELED):
         raise Conflict(f"task in {t.status.value} cannot be canceled")
-    if not table.cas_cancel(uuid):
-        raise Conflict("task status changed before cancellation")
-    return _out(table.get_by_uuid(uuid))
+    return _out(t)

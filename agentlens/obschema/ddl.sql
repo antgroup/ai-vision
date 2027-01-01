@@ -91,7 +91,7 @@ CREATE TABLE `agentlens_task` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `uuid` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '业务唯一标识',
   `job_uuid` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '所属Job UUID',
-  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT '状态: pending/dispatched/running/succeeded/failed/canceled',
+  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT '状态: pending/dispatched/running/canceling/succeeded/failed/canceled',
   `worker` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '执行节点标识',
   `scheduled_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'cron逻辑时间或手动触发时间',
   `started_at` timestamp NULL DEFAULT NULL COMMENT '开始执行时间',
@@ -100,6 +100,8 @@ CREATE TABLE `agentlens_task` (
   `msg` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '执行日志',
   `execution_snapshot` json DEFAULT NULL COMMENT '冻结有效执行定义，不含运行时凭证',
   `judge_request_ledger` json DEFAULT NULL COMMENT '有界请求认领与响应usage，不含请求正文',
+  `judge_usage` json DEFAULT NULL COMMENT '无请求预算任务的模型调用次数与已知usage汇总',
+  `cancelable_attempt` int(11) DEFAULT NULL COMMENT '所属Worker支持运行中取消的attempt',
   `stats` json DEFAULT NULL COMMENT '一次触发统计: {source,diagnosers}，诊断器下按 metric 分组计数',
   `gmt_create` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `gmt_modified` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
@@ -246,4 +248,4 @@ CREATE TABLE `agentlens_space_admission_cancel` (
 
 -- Fresh schema includes migrations through the Space admission gate.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('015');

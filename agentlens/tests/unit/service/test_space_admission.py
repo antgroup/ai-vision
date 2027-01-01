@@ -76,6 +76,12 @@ def test_seal_counts_live_states_and_blocks_until_cleared(session):
     assert running["sealed"] is False
     assert running["running"] == 1
 
+    task.status = "canceling"
+    session.commit()
+    stopping = seal_space(session, "admission-space")
+    assert stopping["sealed"] is False
+    assert stopping["running"] == 1
+
     task.status = "succeeded"
     session.commit()
     assert seal_space(session, "admission-space")["sealed"] is True

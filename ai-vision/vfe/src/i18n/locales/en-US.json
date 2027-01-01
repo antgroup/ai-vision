@@ -1543,6 +1543,7 @@
         "pending": "Queued",
         "dispatched": "Dispatched",
         "running": "Running",
+        "canceling": "Canceling",
         "succeeded": "Execution ended",
         "failed": "Diagnosis execution failed",
         "canceled": "Canceled"
@@ -1593,6 +1594,15 @@
         "delete": "Delete Task",
         "msg": "Message",
         "cancelSuccess": "Task canceled",
+        "cancelRequested": "Cancellation requested. The execution stops after the model requests in progress finish.",
+        "cancelConflict": "The execution was not canceled. It has already ended, or it runs on an older Worker that cannot stop it.",
+        "cancelingHint": "No new samples or model requests start. The execution stops when the requests in progress finish.",
+        "canceledHint": "This execution stopped before it finished. It is not included in quality trends.",
+        "modelUsage": {
+          "title": "Model usage",
+          "attempts": "Requests sent",
+          "finished_attempts": "Requests finished"
+        },
         "deleteTitle": "Delete Task",
         "deleteIrreversible": "This action cannot be undone. The execution record and diagnosis results will no longer be available.",
         "deleteConfirm": "Delete Task \"{{uuid}}\"?",

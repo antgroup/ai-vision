@@ -250,7 +250,7 @@ def test_cancel_pending_task(client, session):
     assert r.json()["stats"] == stats
 
 
-def test_cancel_running_returns_409(client, session):
+def test_cancel_running_attempt_of_an_older_worker_returns_409(client, session):
     uid = _seed(session, status=TaskStatus.RUNNING)
     r = client.post(f"/api/v1/task/{uid}/cancel")
     assert r.status_code == 409

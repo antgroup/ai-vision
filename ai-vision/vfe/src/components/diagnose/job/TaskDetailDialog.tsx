@@ -3,7 +3,7 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
- * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
+ * 底部：取消按钮（pending/dispatched/running 状态可点）+ 关闭
  */
 
 import { Link } from "react-router-dom"
@@ -34,14 +34,19 @@ import {
 import { DialogContent } from "@/components/dialogs/DialogContent"
 
 import { useAgent } from "@/contexts/AgentContext"
+import { ApiBusinessError } from "@/lib/api"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
+import { isTaskUnfinished } from "../taskStatus"
 import type { JobDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
-import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
+import {
+  JudgeRequestSummaryView,
+  JudgeUsageView,
+} from "../JudgeRequestSummaryView"
 import { TaskStatsContent } from "./TaskOutcomeContent"
 
 interface TaskDetailDialogProps {
@@ -76,18 +81,34 @@ export function TaskDetailDialog({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: (q) =>
+      !q.state.error && q.state.data?.status === "canceling" ? 2000 : false,
   })
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
+    onSuccess: (canceled) =>
+      toast.success(
+        t(
+          canceled.status === "canceling"
+            ? "diagnose.job.task.cancelRequested"
+            : "diagnose.job.task.cancelSuccess"
+        )
+      ),
+    // A refused request usually means the execution has already moved on.
+    onError: (e: Error) =>
+      toast.error(
+        e instanceof ApiBusinessError && e.statusCode === 409
+          ? t("diagnose.job.task.cancelConflict")
+          : e.message
+      ),
+    onSettled: () => {
       queryClient.invalidateQueries({
         queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
       })
+      queryClient.invalidateQueries({ queryKey: ["diagnose-tasks"] })
       queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
-    onError: (e: Error) => toast.error(e.message),
   })
 
   const deleteMutation = useMutation({
@@ -118,14 +139,19 @@ export function TaskDetailDialog({
   const canCancel =
     canManage &&
     !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+    isTaskUnfinished(task?.status) &&
+    task?.status !== "canceling"
   const canDelete =
-    canManage &&
-    task &&
-    !task.quick_run &&
-    task.status !== "running" &&
-    task.status !== "pending" &&
-    task.status !== "dispatched"
+    canManage && task && !task.quick_run && !isTaskUnfinished(task.status)
+  const stopped = task?.status === "canceling" || task?.status === "canceled"
+  const usage = task?.judge_usage ? (
+    <JudgeUsageView usage={task.judge_usage} />
+  ) : (
+    <JudgeRequestSummaryView
+      summary={task?.judge_request_summary}
+      state={task?.judge_request_summary_state}
+    />
+  )
   const taskDuration =
     task?.started_at && task?.finished_at
       ? formatDuration(task.started_at, task.finished_at)
@@ -181,6 +207,12 @@ export function TaskDetailDialog({
                   <span role="status" className="ml-2 text-muted-foreground">
                     {t("diagnose.overview.sourceDataDeleted")}
                   </span>
+                ) : null}
+                {task.status === "canceling" ||
+                (task.status === "canceled" && task.started_at) ? (
+                  <p role="status" className="mt-1 text-muted-foreground">
+                    {t(`diagnose.job.task.${task.status}Hint`)}
+                  </p>
                 ) : null}
               </dd>
 
@@ -257,12 +289,13 @@ export function TaskDetailDialog({
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />
-                    <JudgeRequestSummaryView
-                      summary={task.judge_request_summary}
-                      state={task.judge_request_summary_state}
-                    />
+                    {usage}
                   </dd>
                 </>
+              ) : stopped &&
+                !task.source_data_deleted &&
+                (task.judge_usage || task.judge_request_summary) ? (
+                <dd className="col-span-full mt-2 min-w-0 text-xs">{usage}</dd>
               ) : null}
             </dl>
           )}

@@ -50,3 +50,60 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20261231-2120
+
+**Recovery finishes a requested cancellation instead of restarting the Task**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-2120
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T21:20+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/lifecycle@20261231-2120
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+Lost dispatch requests, crashed Workers and restarts leave DISPATCHED and RUNNING Tasks behind. A
+running Task can also be in CANCELING when its Worker disappears, and restarting it would repeat work
+the user asked to stop.
+
+### Decision
+
+- RescueLoop detects DISPATCHED Tasks that timed out and RUNNING or CANCELING Tasks on dead Workers. A
+  starting Worker also recovers the Tasks left under its own UUID.
+- A DISPATCHED or RUNNING Task below `MAX_TASK_ATTEMPTS` keeps `scheduled_at`, clears its worker and old
+  OB Stats and returns to PENDING. At the limit it becomes FAILED. The default allows two starts.
+- A CANCELING Task becomes CANCELED whatever attempts it has left. It never returns to PENDING.
+- FAILED written by a Runner is not recovered.
+
+### Unchanged
+
+Recovery starts from the beginning without a checkpoint and does not terminate an old attempt that may
+still be alive.
+
+### Impact and risks
+
+A Worker retries the final write for about ten minutes. If the database is unavailable for longer, the
+Task stays in CANCELING until that Worker restarts or its heartbeat expires. A Master that predates CANCELING ignores such Tasks, so one on a dead Worker
+waits for an upgraded Master.
+
+### Validation
+
+Cover dispatch timeout, dead Worker, restarted Worker, the attempt limit and stale Runners, each with and
+without a cancellation, and race recovery against cancellation on a real database.
+
+### Implementation notes
+
+The change that adds this record contains the implementation. Acceptance moves this record to `accepted`
+and `implemented`, and its predecessor to `superseded` and `retired`.

@@ -1522,6 +1522,7 @@
         "pending": "待機中",
         "dispatched": "割り当て済み",
         "running": "実行中",
+        "canceling": "キャンセル中",
         "succeeded": "実行終了",
         "failed": "診断の実行失敗",
         "canceled": "キャンセル済み"
@@ -1572,6 +1573,15 @@
         "delete": "タスクを削除",
         "msg": "メッセージ",
         "cancelSuccess": "タスクをキャンセルしました",
+        "cancelRequested": "キャンセルを要求しました。実行中のモデルリクエストが終わると停止します。",
+        "cancelConflict": "実行はキャンセルされませんでした。すでに終了しているか、途中停止に対応していない古い Worker で実行されています。",
+        "cancelingHint": "新しいサンプルとモデルリクエストは開始されません。実行中のリクエストが終わると停止します。",
+        "canceledHint": "この実行は完了前に停止しました。品質の推移には含まれません。",
+        "modelUsage": {
+          "title": "モデルの使用量",
+          "attempts": "送信したリクエスト",
+          "finished_attempts": "終了したリクエスト"
+        },
         "deleteTitle": "タスクの削除を確認",
         "deleteIrreversible": "この操作は元に戻せません。関連する実行記録と診断結果を表示できなくなります。",
         "deleteConfirm": "タスク「{{uuid}}」を削除しますか？",

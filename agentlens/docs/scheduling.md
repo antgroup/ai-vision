@@ -120,14 +120,17 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                          └────┬─────┘
                               │ Worker CAS start_running
                          ┌────▼─────┐
-                         │ RUNNING  │
-                         └──┬───┬───┘
-                   success  │   │  exception
-                    ┌───────▼┐ ┌▼────────┐
-                    │SUCCEED │ │ FAILED   │（终态，不自动重试）
-                    └────────┘ └─────────┘
+                         │ RUNNING  │ ──── cancel ────┐
+                         └──┬───┬───┘                 │
+                   success  │   │  exception     ┌────▼─────┐
+                    ┌───────▼┐ ┌▼────────┐       │CANCELING │（已受理，Worker 正在收尾）
+                    │SUCCEED │ │ FAILED   │       └────┬─────┘
+                    └────────┘ └─────────┘            │ Worker 已停止 / 死节点救援
+                   （终态，不自动重试）             ┌────▼─────┐
+                                                 │ CANCELED │（终态，不再执行）
+         PENDING/DISPATCHED 直接 cancel ───────→ └──────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         CANCELING 只能进入 CANCELED，见「运行中取消」
 ```
 
 ### 调度流程（Master 视角）
@@ -176,14 +179,14 @@ scheduled_at=10:10 -> [09:05, 09:10)
    - MASTER_EXECUTE_TASKS=false: 排除自己
    - MASTER_EXECUTE_TASKS=true: 包含自己
 
-2. 按 worker 聚合当前 RUNNING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
+2. 按 worker 聚合当前 RUNNING + CANCELING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
 
 3. 查询 PENDING 状态的 Task（按 scheduled_at 排序，最多 50 条）
 
 4. 逐条选择 worker，CAS 更新为 DISPATCHED 后交付，再处理下一条：
    - 每条派单前排除预计负载达到 WORKER_EXECUTE_CONCURRENCY 的远端 Worker
    - Master 本地执行仍按进程内剩余槽位限制；全部候选满载时结束本批，剩余 Task 保持 PENDING
-   - RUNNING + DISPATCHED Task 数最少优先
+   - RUNNING + CANCELING + DISPATCHED Task 数最少优先
    - 数量相同时非 master 优先
    - 再按 worker UUID 稳定排序
    - 每次 CAS 成功后在当前批次内将该 worker 的预计负载加 1，后续 Task 基于新负载继续选择
@@ -223,11 +226,13 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
 | 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| 死节点救援（取消中） | `status=canceling` 且 worker 心跳已过期 | 转为 CANCELED，不回退 PENDING |
 
 上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
 PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
-`DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
+`DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。本 worker 遗留的 `CANCELING` Task 在启动时直接
+转为 CANCELED，与剩余 attempt 次数无关。未进入 RUNNING 的重复 dispatch 超时不会
 消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
 重新触发，生成新的 Task。
 
@@ -294,19 +299,63 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
+   - 每条 Trace、每个 pre_evaluate 批次和完整 Trace 补拉批次开始前只查询 Task 是否已取消或删除，不查询
+     worker/attempt 所有权；旧 attempt 仍可写物理记录
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 可以协作式取消，见「运行中取消」。未取消时，Rescue 后旧 attempt 可以自然跑完并
+   继续写 DiagnosisRecord；Task 已取消或删除时，任何 attempt 都不再开始新样本和新模型请求
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
 ```
+
+### 运行中取消
+
+取消是协作式的：不中断线程，也不断开已发出的请求。API 和执行历史用两个状态区分“已受理”和“已停止”。
+
+| 状态 | 含义 | `finished_at` |
+|---|---|---|
+| `canceling` | 取消已受理并提交，Worker 正在收尾 | null |
+| `canceled` | Worker 已停止，或已确认失联；终态 | 停止时间 |
+
+**确认点。** 取消请求在 Task 行锁下把 `running` 改为 `canceling`。每次模型请求（含重试）发出前都在同一行锁下
+检查状态并记录次数，因此取消提交后不会再有新请求发出；提交前已登记的请求视为在途。每条 Trace、每个
+pre_evaluate 批次和完整 Trace 补拉批次开始前也检查状态。Worker 观察到取消后写
+`runner.cancel_acknowledged` 日志。
+
+**在途工作如何结束。**
+
+- 已发出的模型请求正常返回或按 `request_timeout_sec` 超时，之后不再重试；返回的 usage 照常累计。
+- 当前 Trace 的全部检查都已完成时，结果按 Job 设置保存。任一检查因取消未能发出请求时，这条 Trace 的结果都不保存。
+- 不调用模型的 Rule、自定义代码和 Sandbox 执行不会中断，运行到自身结束或超时。
+- 收尾最长时间取决于最慢的在途检查；取消不会缩短它的超时时间。
+- 在途工作返回后关闭 Executor 和模型客户端，再执行 CAS `CANCELING -> CANCELED`。Task 在此之前继续占用
+  Worker 容量，也仍是 Job 和 Space 的活动 Task，页面不提供删除。直接调用 API 删除运行中的 Task 时，Worker 同样停止开始新工作。
+
+**重复与竞争。**
+
+- 对 `canceling`、`canceled` 重复取消返回当前状态，不修改 Task。
+- 正常完成与取消竞争时先提交者生效：完成先提交则保持 `succeeded`/`failed`，取消返回 409；取消先提交则完成 CAS
+  因 `status=running` 条件不成立而失败，Task 转为 `canceled`。
+- Worker 失联、同名 Worker 重启和 Master 切换都只把 `canceling` 转为 `canceled`，不会回退 PENDING。
+- 被 Rescue 取代但仍存活的旧 attempt 同样受行锁检查约束，取消后不再发出请求。
+- 数据库在模型请求发出前不可用时，该请求不会发出，对应检查记为 `request_accounting_failed`。
+
+**统计与 usage。** 取消的 Task 不写 `stats`，不上报 SigNoz TaskStats，因此不进入成功批次和质量趋势；已保存的
+DiagnosisRecord 仍可按 Task 查询。无请求预算的 Task 用 `judge_usage` 记录请求次数和已知 token：请求发出时计数，
+响应返回后补 token。任一请求没有返回某字段时，该字段的合计为 null，已知部分见 `known_token_totals`，与真实的 0
+区分。有请求预算的 Task 继续使用 `judge_request_summary`。
+
+**滚动升级。** 先执行 migration 015，再升级实例。Worker 开始执行时写入 `cancelable_attempt`；取消只接受与当前
+`attempt` 一致的运行中 Task。旧 Worker 不写该值，它正在执行的 Task 被取消时返回 409 并照常完成，不会停在
+`canceling`。旧 Master 的恢复和完成语句只匹配 `running`，不会重新排队取消中的 Task；Worker 失联后由新版 Master
+完成收尾。旧 API 实例无法解析 `canceling`，应先升级全部 API 实例再使用运行中取消。回滚代码前等待所有
+`canceling` Task 结束；回滚 migration 会丢弃这两列的数据。
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
@@ -405,7 +454,8 @@ metadata 保留原版本/名称/角色，读取历史不表示当前 Worker 可�
 
 bounded_core_v1 由服务端 snapshot builder 的 execution_policy 参数冻结，含 1–10 fixed_trace_ids、total=30、
 per_case=3 与 scoped model availability；browser/Job/spec 不提供任意 policy。Runner 按该选择过滤，逐 Judge
-hook 再核对 Trace membership。legacy window Task 保持原路径，没有伪造的 cap/usage。
+hook 再核对 Trace membership。legacy window Task 没有 cap，只在 judge_usage
+中累计请求次数和已知 usage。
 
 The trusted `bounded_diagnosis_v1` policy runs one saved Diagnoser over the same 1–10 exact-ID
 selection and 30/3 request budget. It supports existing builtin/CUSTOM and configured Specialist

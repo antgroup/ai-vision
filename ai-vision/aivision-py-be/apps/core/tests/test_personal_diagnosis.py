@@ -311,6 +311,44 @@ class PersonalDiagnosisTests(TestCase):
             )
         self.assertEqual(post.call_count, 2)
 
+    @patch("apps.core.views.agentlens_proxy._forward_post")
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    def test_running_task_cancel_needs_job_management_in_the_task_space(
+        self, get, post
+    ):
+        from apps.core.views.common import error_response, success_response
+
+        self.space.type = 2
+        self.space.save()
+        job = {"space_uuid": self.space.uuid, "agent_uuid": self.agent.uuid}
+        foreign_job = {**job, "space_uuid": "other-space"}
+        path = "/api/v1/task/t-1"
+        running = {"uuid": "t-1", "job_uuid": "j-1", "status": "running"}
+        canceling = success_response({**running, "status": "canceling"})
+        too_old = error_response("upgrade Workers first", 4090, 409)
+        url = self.base + "/tasks/t-1/cancel"
+        for role, owner, upstream, expected in (
+            (1, job, canceling, 200),
+            (2, job, canceling, 200),
+            (2, job, too_old, 409),
+            (2, foreign_job, canceling, 404),
+            (3, job, canceling, 403),
+        ):
+            with self.subTest(role=role, expected=expected):
+                self.space.members.filter(user=self.user).update(role=role)
+                get.side_effect = lambda target, *_args, found=owner, **_kwargs: (
+                    success_response(running if target == path else found)
+                )
+                post.reset_mock()
+                post.return_value = upstream
+                response = self.client.post(url, {}, format="json")
+                self.assertEqual(response.status_code, expected, response.data)
+                if expected in (200, 409):
+                    post.assert_called_once_with(f"{path}/cancel")
+                    self.assertEqual(response.data, upstream.data)
+                else:
+                    post.assert_not_called()
+
     @patch("apps.core.views.agentlens_proxy._forward_get")
     def test_personal_history_is_readable_only_for_jobs_in_its_space(self, forward):
         from apps.core.views.common import success_response

@@ -15,22 +15,18 @@ import {
   sourceSpanId,
 } from "./quickDiagnosis"
 import { TraceDiagnosisResult } from "./TraceDiagnosisResult"
+import { isTaskUnfinished } from "./taskStatus"
 import type {
   DiagnosisRecordDTO,
   DiagnosisRunInput,
   QuickRunResponse,
   DiagnosisRunSelection,
-  TaskStatus,
 } from "./types"
 
 type QuickRecords = {
   total: number
   items: DiagnosisRecordDTO[]
   terminalReads: number
-}
-
-function isTaskInProgress(status?: TaskStatus) {
-  return status === "pending" || status === "dispatched" || status === "running"
 }
 
 function errorKey(error: unknown): string {
@@ -179,10 +175,10 @@ function TraceDiagnosisPanelContent({
     staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
-      !q.state.error && isTaskInProgress(q.state.data?.status) ? 2000 : false,
+      !q.state.error && isTaskUnfinished(q.state.data?.status) ? 2000 : false,
   })
   const task = taskQuery.data
-  const taskInProgress = isTaskInProgress(task?.status)
+  const taskInProgress = isTaskUnfinished(task?.status)
   const blocked =
     authorizationRevoked ||
     revoked ||

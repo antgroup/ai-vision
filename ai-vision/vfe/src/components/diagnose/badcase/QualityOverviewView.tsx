@@ -35,6 +35,7 @@ import { DiagnosisScopeSummary } from "../DiagnosisScopeSummary"
 import { localizedStatsTask } from "../diagnosisResultLabels"
 import { scopeFromQuality } from "../diagnosisScope"
 import { isUserSharedSpace } from "../resourceScopes"
+import { isTaskUnfinished } from "../taskStatus"
 import type {
   DiagnosisStatsCategory,
   DiagnosisStatsDiagnoser,
@@ -313,9 +314,7 @@ export function QualityOverviewView({
     refetchInterval: (q) =>
       q.state.error
         ? false
-        : ["pending", "dispatched", "running"].includes(
-              q.state.data?.status ?? ""
-            )
+        : isTaskUnfinished(q.state.data?.status)
           ? 2000
           : false,
   })

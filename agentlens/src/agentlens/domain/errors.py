@@ -18,3 +18,7 @@ class InvalidTimeRange(DomainError): ...
 
 
 class ExternalUnavailable(DomainError): ...  # SigNoz / 下游 HTTP 失败
+
+
+class EvaluationStopped(Exception):
+    """The Task was canceled or removed, so its Worker must not start more work."""

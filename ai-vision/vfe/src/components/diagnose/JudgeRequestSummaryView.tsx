@@ -1,5 +1,10 @@
 import { useTranslation } from "react-i18next"
-import type { JudgeRequestSummary, JudgeRequestSummaryState } from "./types"
+import type {
+  JudgeRequestSummary,
+  JudgeRequestSummaryState,
+  JudgeTokenTotals,
+  JudgeUsage,
+} from "./types"
 export function JudgeRequestSummaryView({
   summary,
   state,
@@ -48,27 +53,60 @@ export function JudgeRequestSummaryView({
         {label("per_case")}: {summary.per_case_cap}
       </p>
       <p className="text-muted-foreground">{label("meaning")}</p>
-      <dl className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
-        {(["input_tokens", "output_tokens", "total_tokens"] as const).map(
-          (field) => (
-            <div key={field}>
-              <dt>{label(field)}</dt>
-              <dd>
-                {summary[field] === null ? label("unknown") : summary[field]}
-                {summary[field] === null &&
-                summary.usage_known_attempts[field] > 0 ? (
-                  <span>
-                    {" "}
-                    · {label("partial")}: {summary.known_token_totals[field]} (
-                    {summary.usage_known_attempts[field]}/
-                    {summary.reserved_slots})
-                  </span>
-                ) : null}
-              </dd>
-            </div>
-          )
-        )}
-      </dl>
+      {tokenTotals(summary, summary.reserved_slots, label)}
     </section>
+  )
+}
+
+export function JudgeUsageView({ usage }: { usage: JudgeUsage }) {
+  const { t } = useTranslation()
+  return (
+    <section className="space-y-2 rounded-lg border p-3 text-xs">
+      <h3 className="text-sm font-medium">
+        {t("diagnose.job.task.modelUsage.title")}
+      </h3>
+      <dl className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
+        {(["attempts", "finished_attempts"] as const).map((field) => (
+          <div key={field}>
+            <dt className="text-muted-foreground">
+              {t(`diagnose.job.task.modelUsage.${field}`)}
+            </dt>
+            <dd>{usage[field]}</dd>
+          </div>
+        ))}
+      </dl>
+      {tokenTotals(usage, usage.attempts, (key) =>
+        t(`diagnose.quick.budget.${key}`)
+      )}
+    </section>
+  )
+}
+
+function tokenTotals(
+  usage: JudgeTokenTotals,
+  requests: number,
+  label: (key: string) => string
+) {
+  return (
+    <dl className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
+      {(["input_tokens", "output_tokens", "total_tokens"] as const).map(
+        (field) => (
+          <div key={field}>
+            <dt>{label(field)}</dt>
+            <dd>
+              {usage[field] === null ? label("unknown") : usage[field]}
+              {usage[field] === null &&
+              usage.usage_known_attempts[field] > 0 ? (
+                <span>
+                  {" "}
+                  · {label("partial")}: {usage.known_token_totals[field]} (
+                  {usage.usage_known_attempts[field]}/{requests})
+                </span>
+              ) : null}
+            </dd>
+          </div>
+        )
+      )}
+    </dl>
   )
 }

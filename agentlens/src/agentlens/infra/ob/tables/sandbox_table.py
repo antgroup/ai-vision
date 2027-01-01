@@ -287,7 +287,7 @@ class SandboxTable:
             _contains_connection(snapshot, uuid)
             for snapshot in self.s.scalars(
                 select(TaskModel.execution_snapshot).where(
-                    TaskModel.status.in_(("pending", "dispatched", "running"))
+                    TaskModel.status.in_(("pending", "dispatched", "running", "canceling"))
                 )
             )
         )
