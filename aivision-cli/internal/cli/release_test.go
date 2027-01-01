@@ -25,6 +25,7 @@ import (
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/runtime"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/releasekit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -93,7 +94,7 @@ func fixtureCLIArchive(t *testing.T, exe string) string {
 func TestStagedVersionPreparationDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
-	err := verifyStagedCLIVersion(ctx, filepath.Join(t.TempDir(), "aiv"), "0.8.0", 30*time.Second)
+	err := releasekit.VerifyCLIVersion(ctx, filepath.Join(t.TempDir(), "aiv"), "0.8.0", 30*time.Second)
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "release preparation timed out") || strings.Contains(err.Error(), "Check host load") {
 		t.Fatalf("expected preparation deadline diagnostic, got %v", err)
 	}
@@ -108,7 +109,7 @@ exec sleep 60
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	err := verifyStagedCLIVersion(context.Background(), binary, "0.8.0", time.Second)
+	err := releasekit.VerifyCLIVersion(context.Background(), binary, "0.8.0", time.Second)
 	if arg, readErr := os.ReadFile(binary + ".started"); readErr != nil || string(arg) != "--version" {
 		t.Fatalf("staged CLI did not start with --version: %q, %v (check returned %v)", arg, readErr, err)
 	}
@@ -169,7 +170,7 @@ func TestPrepareReleaseVerifiesBeforePublishing(t *testing.T) {
 			a["SHA256SUMS"] = makeReleaseChecksums(a)
 		}, wantErr: "digest for FE_IMAGE"},
 		{name: "different embedded manifest", change: func(a releaseTransport) {
-			a[vars] = strings.Replace(a[vars], releaseManifestVar+": ", releaseManifestVar+": QQ", 1)
+			a[vars] = strings.Replace(a[vars], releasekit.ManifestVar+": ", releasekit.ManifestVar+": QQ", 1)
 			a["SHA256SUMS"] = makeReleaseChecksums(a)
 		}, wantErr: "does not match release-manifest.json"},
 	} {
@@ -251,11 +252,11 @@ func testReleaseVars(t *testing.T, tag, version string) (string, string) {
 		values[key] = pin
 		images[component.DockerName] = pin
 	}
-	manifest, err := json.Marshal(map[string]any{"source_repository": officialReleaseRepository, "release_tag": tag, "product_version": version, "images": images})
+	manifest, err := json.Marshal(map[string]any{"source_repository": releasekit.Repository, "release_tag": tag, "product_version": version, "images": images})
 	if err != nil {
 		t.Fatal(err)
 	}
-	values[releaseManifestVar] = base64.StdEncoding.EncodeToString(manifest)
+	values[releasekit.ManifestVar] = base64.StdEncoding.EncodeToString(manifest)
 	data, err := yaml.Marshal(values)
 	if err != nil {
 		t.Fatal(err)
@@ -284,7 +285,7 @@ func TestUpgradeVarsPreserveEffectiveSavedSettings(t *testing.T) {
 	}
 	overlay := filepath.Join(stage, "upgrade.vars.yaml")
 	overrides, err := loadVarsFile(overlay)
-	if err != nil || len(overrides) != 6 || overrides[releaseManifestVar] == "" || !strings.HasPrefix(overrides["FE_IMAGE"], "ghcr.io/") {
+	if err != nil || len(overrides) != 6 || overrides[releasekit.ManifestVar] == "" || !strings.HasPrefix(overrides["FE_IMAGE"], "ghcr.io/") {
 		t.Fatalf("expected five release pins and the manifest: %v", err)
 	}
 	g := &globalOpts{file: "../../blueprints/aivision.yaml", namespace: "existing", workdir: t.TempDir(), varsFile: overlay}

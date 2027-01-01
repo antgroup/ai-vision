@@ -14,6 +14,10 @@
 
 复用已有 OceanBase 或 seekdb 的账号、权限与连接要求见 [CLI 数据库参考](../../../aivision-cli/README.md#existing-oceanbase)。权威[变量文件示例](../../../deploy/config/aivision.vars.example.yaml)位于 `deploy/config/`；含凭证的实际配置放在版本控制之外。
 
+## 升级托管 OceanBase CE 的 Docker 部署
+
+内置蓝图部署从 `v0.7.1` 起可使用同一次 release-images 构建中支持升级的目标 CLI 和完整发布包。按[引导与恢复步骤](../../../aivision-cli/README.md#upgrade-managed-docker-from-a-local-kit)，用原 `--workdir` 和 `--namespace` 执行 `./aiv upgrade --from-dir DIR --dry-run`。升级前请确认备份可恢复、独占维护窗口和本地镜像齐备。若仅 CLI 替换失败，先复查预检结果，修复 PATH 后使用同一目标重试。重试会复核运行中的服务和持久化配置，随后只安装 CLI，避免再次停机。
+
 ## 产品资产与可选 Compose
 
 默认 Docker 保持受支持的 Go CLI 运行时。可选 Compose 同样由 Go CLI 通过 `--target compose` 调用原生 Docker Compose；需要 Compose 2.27+ 与 Docker，无额外宿主 Python 或控制脚本。容器 bootstrap 的 Python 仍在应用镜像内运行。CLI 私有不可变 bundle 与已有文件的 `--compose-file`／`--compose-env-file` 方式见[Go／原生 Compose 契约](../../../deploy/docker/README.md)。

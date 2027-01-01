@@ -35,6 +35,12 @@ func NewLogger(verbose bool) *Logger {
 	return &Logger{color: useColor, w: os.Stdout, verb: verbose}
 }
 
+// SilentLogger is for operations that report their own checked outcomes.
+// Container output and failed probes can contain private configuration.
+func SilentLogger() *Logger {
+	return &Logger{w: io.Discard}
+}
+
 func isTTY(f *os.File) bool {
 	fi, err := f.Stat()
 	if err != nil {

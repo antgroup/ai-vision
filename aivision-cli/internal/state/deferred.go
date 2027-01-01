@@ -86,7 +86,7 @@ func (s *State) LoadDeferred() (*DeferredDeployment, error) {
 }
 
 func (s *State) SaveDeferred(deployment *DeferredDeployment) error {
-	return writePrivateJSON(s.StateDir, DeferredStateFile, deployment)
+	return WritePrivateJSON(s.StateDir, DeferredStateFile, deployment)
 }
 
 // Separate the base installation secrets from the successful database credential.
@@ -133,10 +133,12 @@ func (s *State) SaveDeferredSecrets(values map[string]string, connection bool) e
 	if connection {
 		name = "database.json"
 	}
-	return writePrivateJSON(dir, name, values)
+	return WritePrivateJSON(dir, name, values)
 }
 
-func writePrivateJSON(dir, name string, value any) error {
+// WritePrivateJSON atomically replaces a private record under the caller's
+// deployment lock and syncs the file and directory before returning.
+func WritePrivateJSON(dir, name string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
@@ -173,6 +175,20 @@ func writePrivateJSON(dir, name string, value any) error {
 	}
 	defer directory.Close()
 	return directory.Sync()
+}
+
+// InspectDeploymentLock participates in an established deployment lock without
+// creating lock files in old (v0.7.1) workdirs during a read-only inspection.
+// A nil release function means the caller must acquire a new deployment
+// lock before applying, then revalidate under the driver ownership lock.
+func (s *State) InspectDeploymentLock() (func(), error) {
+	path := filepath.Join(s.Workdir, ".aivision-deployment-locks", namespaceKey(s.Namespace)+".lock")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return s.AcquireDeploymentLock()
 }
 
 // AcquireDeploymentLock serializes a deployment's CLI mutations. This lock

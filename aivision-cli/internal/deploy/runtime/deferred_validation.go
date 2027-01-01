@@ -67,10 +67,12 @@ func (a *App) ValidateDeferredDeployment() error {
 	if a.Deferred != nil && (a.Deferred.BlueprintHash == "" || a.Deferred.BlueprintHash != a.deferredBlueprintHash()) {
 		return fmt.Errorf("deployment blueprint differs from the recorded deferred installation")
 	}
-	return a.validateDeferredConnections()
+	return a.ValidateDatabaseConnections()
 }
 
-func (a *App) validateDeferredConnections() error {
+// ValidateDatabaseConnections checks that all product consumers resolve the
+// same datastore before installing or upgrading them.
+func (a *App) ValidateDatabaseConnections() error {
 	expectedDSN := fmt.Sprintf("%s:%s@tcp(%s:%s)/signoz?charset=utf8mb4", a.Vars["OB_USER"], a.Vars["OB_TENANT_PASSWORD"], a.Vars["OB_HOST"], a.Vars["OB_HOST_PORT"])
 	if a.Vars["OCEANBASE_DSN"] != expectedDSN {
 		return fmt.Errorf("OCEANBASE_DSN must be derived from the configured OceanBase target")
