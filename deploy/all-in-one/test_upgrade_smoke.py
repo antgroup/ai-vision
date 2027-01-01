@@ -21,7 +21,7 @@ class UpgradeSmokeTests(unittest.TestCase):
         self.data.web, self.data.otlp = 5174, 4318
         self.data.email, self.data.password, self.data.user_id = "user", "password", "account"
         self.data.scope, self.data.space = "/spaces/space", "space"
-        self.data.key = "original-key"
+        self.data.key, self.data.project = "original-key", "project"
         self.data.agent = {"name": "Personal app", "agent_product": "langfuse", "agent_uuid": "agent",
                            "metadata": {"framework": "LlamaIndex", "owner": "Personal app"}}
         self.data.price = {"uuid": "rule", "rates": {"input": "1.5", "output": "2"}}
@@ -29,11 +29,11 @@ class UpgradeSmokeTests(unittest.TestCase):
         self.data.task, self.data.record = {}, "diagnosis"
         self.data.traces = []
         self.rows = {
-            "/spaces": {"items": [{"space_id": "space", "type": 1}]},
-            "/spaces/space/agents": [self.data.agent.copy()],
+            "/spaces": {"items": [{"space_id": "space", "type": 1}, {"space_id": "project", "type": 2}]},
+            "/spaces/project/agents": [self.data.agent.copy()],
             "/spaces/space/model-pricing": {"rules": [self.data.price]},
         }
-        self.traces = {"demo": ["a" * 16]}
+        self.traces = {"demo": [{"spanId": "a" * 16, "name": "demo", "status": {"code": 1}}]}
         self.client = self.start_patch("Platform").return_value
         self.client.origin = "http://127.0.0.1:5174"
         self.client.login.return_value = {"user_uuid": "account"}
@@ -53,10 +53,11 @@ class UpgradeSmokeTests(unittest.TestCase):
         trace_id = path.split("/")[-2]
         if trace_id not in self.traces:
             raise DemoError("Lost a persisted Trace.")
-        ids = self.traces[trace_id]
+        spans = self.traces[trace_id]
         return {
-            "traceId": trace_id, "meta": {"complete": True, "expectedSpanCount": len(ids)},
-            "spans": [{"trace_id": trace_id, "span_id": span_id} for span_id in ids],
+            "traceId": trace_id, "meta": {"complete": True, "expectedSpanCount": len(spans)},
+            "spans": [{"trace_id": trace_id, "span_id": span["spanId"], "name": span["name"],
+                       "status": {"code": {1: "OK", 2: "ERROR"}[span["status"]["code"]]}} for span in spans],
         }
 
     def ingest(self, client, path, *, body, origin, headers):
@@ -64,22 +65,31 @@ class UpgradeSmokeTests(unittest.TestCase):
             self.assertEqual(origin, client.origin)
             self.assertEqual(headers, {"Authorization": "Bearer original-key"})
             self.assertEqual(body, {"agent_uuid": "agent"})
-            return 200, {"code": 0, "data": {"token": "token", "space_id": "space",
+            return 200, {"code": 0, "data": {"token": "token", "space_id": "project",
                                              "agent_uuid": "agent", "agent_product": "langfuse"}}
         self.assertEqual((path, origin), ("/v1/traces", "http://127.0.0.1:4318"))
         self.assertEqual(headers, {"Authorization": "Bearer token"})
         spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
-        self.traces[spans[0]["traceId"]] = [row["spanId"] for row in spans]
+        self.traces[spans[0]["traceId"]] = spans
         return 200, {}
 
     def test_recreation_cannot_pass_with_only_the_new_trace(self):
-        self.data.ingest(self.client)
-        self.data.ingest(self.data.read())
+        self.data.ingest(self.client, "first")
+        self.data.ingest(self.data.read(), "second", failed=True)
         self.data.read()
         self.assertEqual(len(self.traces), 3)
         del self.traces[self.data.traces[0]["trace_id"]]
         with self.assertRaisesRegex(DemoError, "Lost a persisted Trace"):
             self.data.read()
+
+    def test_failed_trace_cannot_come_back_as_successful_or_renamed(self):
+        self.data.ingest(self.client, "refund", failed=True)
+        root = self.traces[self.data.traces[0]["trace_id"]][0]
+        for change in ({"status": {"code": 1}}, {"name": "other"}):
+            with self.subTest(change=change), patch.dict(root, change), \
+                    self.assertRaisesRegex(smoke.QualificationError, "operation names or statuses"):
+                self.data.read()
+        self.data.read()
 
     def test_misdirected_credential_never_reaches_the_gateway(self):
         self.request.side_effect = None
@@ -87,7 +97,7 @@ class UpgradeSmokeTests(unittest.TestCase):
             "token": "token", "space_id": "other", "agent_product": "langfuse", "agent_uuid": "agent",
         }}
         with self.assertRaisesRegex(smoke.QualificationError, "SpaceKey"):
-            self.data.ingest(self.client)
+            self.data.ingest(self.client, "misdirected")
         self.assertEqual(self.request.call_count, 1)
 
     def test_account_login_alone_cannot_hide_lost_configuration(self):
@@ -97,7 +107,7 @@ class UpgradeSmokeTests(unittest.TestCase):
 
     def test_agent_identity_alone_cannot_hide_reset_configuration(self):
         self.data.read()
-        self.rows["/spaces/space/agents"][0]["metadata"] = {"framework": "LangChain"}
+        self.rows["/spaces/project/agents"][0]["metadata"] = {"framework": "LangChain"}
         with self.assertRaisesRegex(smoke.QualificationError, "Agent configuration"):
             self.data.read()
 
@@ -107,7 +117,7 @@ class UpgradeSmokeTests(unittest.TestCase):
             [{"Type": "volume", "Name": "smoke-data", "Destination": "/data"}],
         ]), patch("smoke.verify_image", return_value="target-image"):
             with self.assertRaisesRegex(smoke.QualificationError, "volume"):
-                smoke.verify_running("smoke", {}, 5174, 4318, volume="smoke-data-v0-8-1")
+                smoke.verify_running("smoke", {}, 5174, 4318, volume="smoke-data-seekdb-1-4-1")
 
     def test_existing_receipt_blocks_installation(self):
         with TemporaryDirectory() as tmp, patch.object(smoke, "qualify") as qualify:
@@ -169,14 +179,14 @@ esac
             for fault, marker in (("before_cutover", "smoke-upgrading"), ("after_cutover", "smoke-before-upgrade")):
                 with self.subTest(fault=fault), patch.object(upgrade_faults, "inspect", side_effect=inspect), \
                         patch.object(upgrade_faults.shutil, "which", return_value=str(engine)):
-                    upgrade_faults.fail_upgrade(["sh", str(installer)], root, "smoke", "old", fault, env)
+                    upgrade_faults.fail_upgrade(["sh", str(installer)], root, "smoke", "old", fault, env, "smoke-data")
                     self.assertEqual((root / "state.recovered").read_text().strip(), marker)
 
     def test_unrelated_installer_error_does_not_count_as_a_refusal(self):
         failed = subprocess.CompletedProcess([], 1, stderr="Failed to load image.")
         with patch.object(subprocess, "run", return_value=failed):
             with self.assertRaisesRegex(smoke.QualificationError, "shared_volume"):
-                upgrade_faults.fail_upgrade(["installer"], ".", "smoke", "original", "shared_volume", {})
+                upgrade_faults.fail_upgrade(["installer"], ".", "smoke", "original", "shared_volume", {}, "smoke-data")
 
     def test_an_unrelated_crash_cannot_substitute_for_the_injected_migration(self):
         with TemporaryDirectory() as tmp:
@@ -193,6 +203,28 @@ esac
             report.chmod(0o644)
             with self.assertRaisesRegex(smoke.QualificationError, "private"):
                 upgrade_faults.verify_diagnostics(home, "smoke", message, "migration_failure")
+
+    def test_injected_migration_follows_whatever_history_the_target_ships(self):
+        chain = {"0062_a": [("core", "0061_x"), ("auth", "0001_y")], "0063_b": [("core", "0062_a")], "0064_c": [("core", "0063_b")]}
+        for names, leaf in ((["0062_a"], "0062_a"), (list(chain), "0064_c"), (["0063_b", "0064_c", "0064_d"], None)):
+            with self.subTest(names=names), TemporaryDirectory() as tmp:
+                package = Path(tmp) / "history"
+                (Path(tmp) / "django/db").mkdir(parents=True)
+                (Path(tmp) / "django/db/__init__.py").write_text(
+                    "class migrations:\n    class Migration: pass\n    RunPython = staticmethod(lambda f: f)\n")
+                package.mkdir()
+                (package / "__init__.py").touch()
+                for name in names:
+                    (package / f"{name}.py").write_text(
+                        f"class Migration:\n    dependencies = {chain.get(name, chain['0064_c'])}\n")
+                (package / "9999_upgrade_probe.py").write_text(upgrade_faults.MIGRATION)
+                result = subprocess.run([smoke.sys.executable, "-c", "from importlib import import_module; print("
+                                         "import_module('history.9999_upgrade_probe').Migration.dependencies)"],
+                                        cwd=tmp, capture_output=True, text=True)
+                if leaf:
+                    self.assertEqual(result.stdout.strip(), str([("core", leaf)]), result.stderr)
+                else:
+                    self.assertIn("ValueError", result.stderr)
 
     def test_host_overrides_cannot_replace_installed_telemetry(self):
         with patch.object(smoke, "inspect", return_value=["AIVISION_NATIVE_TRACE_MAX_WINDOWS=42"]):

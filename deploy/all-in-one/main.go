@@ -39,6 +39,36 @@ const traceMaxWindowsEnv = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
 
 var utcTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|\+00:00)$`)
 
+// seekdb 1.4.1 cannot open data written by an earlier engine, and the failed
+// attempt still modifies the directory. The installer writes the same marker
+// after a verified import. A copy of older data has none.
+const storageFormat = "1.4.1"
+
+func claimStorage(dir string) error {
+	marker := filepath.Join(dir, "seekdb-format")
+	raw, err := os.ReadFile(marker)
+	if err == nil {
+		if format := strings.TrimSpace(string(raw)); format != storageFormat {
+			return fmt.Errorf("the data uses seekdb storage format %q, this image needs %s", format, storageFormat)
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "seekdb"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(entries) > 0 {
+		return errors.New("the data uses an earlier seekdb storage format, run the installer with --upgrade")
+	}
+	return writeFile(marker, func(file *os.File) error {
+		_, err := file.WriteString(storageFormat + "\n")
+		return err
+	})
+}
+
 type settings struct {
 	SecretKey         string
 	IngestSecret      string
@@ -167,12 +197,16 @@ func historyWindowEnvInt(key string, fallback int64) (int64, error) {
 }
 
 func writeSettings(path string, state settings) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".settings-")
+	return writeFile(path, func(file *os.File) error { return json.NewEncoder(file).Encode(state) })
+}
+
+func writeFile(path string, write func(*os.File) error) error {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(state)
+	err = write(file)
 	if err == nil {
 		err = file.Sync()
 	}
@@ -378,6 +412,10 @@ func nginxConfig() error {
 }
 
 func run(ctx context.Context) (result error) {
+	// Check before anything else writes to the volume.
+	if err := claimStorage(dataDir); err != nil {
+		return err
+	}
 	for _, path := range []string{dataDir + "/seekdb", dataDir + "/signoz", dataDir + "/logs/backend",
 		dataDir + "/logs/agentlens", runDir} {
 		if err := os.MkdirAll(path, 0700); err != nil {

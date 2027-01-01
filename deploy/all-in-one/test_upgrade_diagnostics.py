@@ -23,7 +23,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         self.directory = stack.enter_context(patch.object(Path, "home", return_value=self.home))
         self.helper = {
             "Id": "stage",
-            "Config": {"Labels": aio.upgrade_labels("personal", "original"), "Env": ["PASSWORD=private"]},
+            "Config": {"Labels": aio.upgrade_labels("personal", "original", "v0.9.0"), "Env": ["PASSWORD=private"]},
             "State": {"Status": "exited", "ExitCode": 1, "OOMKilled": False, "Error": "private",
                       "Health": {"Status": "unhealthy", "Log": [{"Output": "private"}]}},
         }
@@ -32,7 +32,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
             "personal-upgrade-check": self.helper,
         }
         stack.enter_context(patch.object(aio, "container_info", side_effect=containers.get))
-        stack.enter_context(patch.object(aio, "check_source"))
+        stack.enter_context(patch.object(aio, "check_source", return_value=("v0.8.0", "personal-data")))
         stack.enter_context(patch.object(aio, "require_exclusive_volume"))
         self.logs = stack.enter_context(patch.object(subprocess, "run"))
         self.logs.return_value.stdout = (
@@ -48,7 +48,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
     def recover(self):
         with patch.object(aio, "wait_healthy"):
             aio.recover_upgrade("personal", "linux/arm64", 60)
-        self.docker.assert_any_call("docker", "container", "rm", "--force", "stage")
+        self.docker.assert_any_call("docker", "container", "rm", "--force", "--volumes", "stage")
         self.docker.assert_any_call("docker", "start", "original")
         self.assertNotIn("private", self.stderr.getvalue())
         self.assertNotIn("AIV501_TEST_MIGRATION_ABORT", self.stderr.getvalue())
@@ -79,10 +79,14 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
 
     def test_running_timeout_has_no_exit_code_or_stale_log_advice(self):
         self.helper["State"].update(Status="running", ExitCode=0)
+        migrated = subprocess.CompletedProcess([], 0, stdout=json.dumps({
+            "server": "seekdb", "databases": {schema: {"t": {"rows": 1}} for schema in aio.DATABASES}}))
+        logs, self.logs.side_effect = self.logs.return_value, lambda command, **_: (
+            logs if command[1] == "logs" else migrated)
         with patch.object(aio, "upgrade_origin", return_value="original"), \
                 patch.object(aio, "launch", return_value="stage"), \
                 self.assertRaisesRegex(ValueError, "during migration") as error:
-            aio.migrate_copy("personal", "original", "image", "linux/arm64", (), 0)
+            aio.migrate_data("personal", "original", "personal-data", "old", "image", "v0.9.0", "linux/arm64", (), 0)
         self.assertNotIn("docker logs", str(error.exception))
         self.recover()
         self.assertIsNone(self.report()["exit_code"])

@@ -27,6 +27,12 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
+def local_tag(product_version, architecture):
+    """Name the engine too, so a rebuild of one version never takes the tag of an image with the other format."""
+    engine, = [name.split("-")[1] for name in PLATFORMS[architecture]["wheels"] if name.startswith("pylibseekdb-")]
+    return f"aiv-all-in-one:{product_version.lower()}-{architecture}-seekdb-{engine}"
+
+
 def build(architecture, assets, acceptance, output):
     if platform.system() != "Linux" or platform.machine() != MACHINES[architecture]:
         raise ValueError(f"Personal Edition requires a native Linux {architecture} runner")
@@ -68,7 +74,7 @@ def build(architecture, assets, acceptance, output):
             "--wheel", str(work / wheel), "--pymysql-wheel", str(work / pymysql),
             "--supervisor", str(supervisor), "--db-owner", str(work / "aivision-seekdb"),
             "--context", str(context))
-        image_tag = f"aiv-all-in-one:{manifest['product_version'].lower()}-{architecture}"
+        image_tag = local_tag(manifest["product_version"], architecture)
         archive = work / "image.tar.gz"
         run(*command, "build", "--context", str(context), "--tag", image_tag, "--archive", str(archive))
         run(*command, "package-daily", *frozen, "--archive", str(archive), "--output", str(output))
