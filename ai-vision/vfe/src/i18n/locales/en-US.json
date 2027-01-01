@@ -1545,6 +1545,7 @@
         "running": "Running",
         "succeeded": "Execution ended",
         "failed": "Diagnosis execution failed",
+        "canceling": "Canceling",
         "canceled": "Canceled"
       },
       "form": {
@@ -1592,6 +1593,7 @@
         "cancel": "Cancel Task",
         "delete": "Delete Task",
         "msg": "Message",
+        "cancelAccepted": "Cancellation requested. In-flight requests can finish.",
         "cancelSuccess": "Task canceled",
         "deleteTitle": "Delete Task",
         "deleteIrreversible": "This action cannot be undone. The execution record and diagnosis results will no longer be available.",
@@ -2069,6 +2071,7 @@
       "permissionLost": "This check is no longer accessible. Permission or ownership changed; previous results were cleared.",
       "budget": {
         "title": "Model request observations",
+        "dispatches": "Requests started",
         "reserved_slots": "Reserved capacity",
         "response_confirmed_attempts": "Responses confirmed",
         "unknown_attempts": "Responses unconfirmed",

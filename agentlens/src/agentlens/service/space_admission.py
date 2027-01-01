@@ -22,13 +22,11 @@ from agentlens.infra.ob.models import (
     TaskModel,
 )
 
-_LIVE_TASK_STATUSES = ("pending", "dispatched", "running")
+_LIVE_TASK_STATUSES = ("pending", "dispatched", "running", "canceling")
 
 
 def _select_admission(session, space_uuid: str, *, nowait: bool):
-    query = select(SpaceAdmissionModel).where(
-        SpaceAdmissionModel.space_uuid == space_uuid
-    )
+    query = select(SpaceAdmissionModel).where(SpaceAdmissionModel.space_uuid == space_uuid)
     query = query.with_for_update(nowait=nowait) if nowait else query.with_for_update()
     try:
         return session.scalar(query)
@@ -46,13 +44,15 @@ def _lock_admission(session, space_uuid: str, *, nowait: bool = False):
         return row
     table = SpaceAdmissionModel.__table__
     if session.get_bind().dialect.name == "sqlite":
-        statement = sqlite_insert(table).values(
-            space_uuid=space_uuid, archived=False
-        ).on_conflict_do_nothing()
+        statement = (
+            sqlite_insert(table)
+            .values(space_uuid=space_uuid, archived=False)
+            .on_conflict_do_nothing()
+        )
     else:
-        statement = mysql_insert(table).values(
-            space_uuid=space_uuid, archived=False
-        ).prefix_with("IGNORE")
+        statement = (
+            mysql_insert(table).values(space_uuid=space_uuid, archived=False).prefix_with("IGNORE")
+        )
     session.execute(statement)
     return _select_admission(session, space_uuid, nowait=nowait)
 
@@ -84,9 +84,7 @@ def space_work_summary(session, space_uuid: str) -> dict:
     job_present = JobModel.uuid.is_not(None)
     snapshot_space = TaskModel.execution_snapshot["job"]["space_uuid"].as_string()
     snapshot_agent = TaskModel.execution_snapshot["job"]["agent_uuid"].as_string()
-    agent_expr = case(
-        (job_present, JobModel.agent_uuid), else_=snapshot_agent
-    )
+    agent_expr = case((job_present, JobModel.agent_uuid), else_=snapshot_agent)
     counts: dict[str, dict[str, int]] = {}
     for agent_uuid, status, total in session.execute(
         select(agent_expr, TaskModel.status, func.count())
@@ -106,7 +104,7 @@ def space_work_summary(session, space_uuid: str) -> dict:
     ):
         agent_uuid = agent_uuid or ""
         counts.setdefault(agent_uuid, {"queued": 0, "running": 0})
-        if status == "running":
+        if status in ("running", "canceling"):
             counts[agent_uuid]["running"] += total
         else:
             counts[agent_uuid]["queued"] += total
@@ -155,10 +153,7 @@ def read_space_work(session, space_uuid: str) -> dict:
 def _cancelled(session, space_uuid: str, operation_id: str | None) -> bool:
     return (
         operation_id is not None
-        and session.get(
-            SpaceAdmissionCancelModel, (space_uuid, operation_id)
-        )
-        is not None
+        and session.get(SpaceAdmissionCancelModel, (space_uuid, operation_id)) is not None
     )
 
 
@@ -166,11 +161,7 @@ def _remember_cancel(session, space_uuid: str, operation_id: str | None) -> None
     if operation_id is None:
         return
     if not _cancelled(session, space_uuid, operation_id):
-        session.add(
-            SpaceAdmissionCancelModel(
-                space_uuid=space_uuid, operation_id=operation_id
-            )
-        )
+        session.add(SpaceAdmissionCancelModel(space_uuid=space_uuid, operation_id=operation_id))
 
 
 def seal_space(session, space_uuid: str, operation_id: str | None = None) -> dict:
@@ -186,11 +177,7 @@ def seal_space(session, space_uuid: str, operation_id: str | None = None) -> dic
             "agents": [],
         }
     summary = space_work_summary(session, space_uuid)
-    if (
-        summary["active_schedules"]
-        or summary["queued"]
-        or summary["running"]
-    ):
+    if summary["active_schedules"] or summary["queued"] or summary["running"]:
         return {"sealed": False, **summary}
     if row.archived:
         if row.seal_id == operation_id:
@@ -214,9 +201,7 @@ def seal_space(session, space_uuid: str, operation_id: str | None = None) -> dic
     }
 
 
-def unseal_space(
-    session, space_uuid: str, operation_id: str | None = None
-) -> dict:
+def unseal_space(session, space_uuid: str, operation_id: str | None = None) -> dict:
     row = _lock_admission(session, space_uuid)
     if operation_id is not None and row.seal_id != operation_id:
         _remember_cancel(session, space_uuid, operation_id)

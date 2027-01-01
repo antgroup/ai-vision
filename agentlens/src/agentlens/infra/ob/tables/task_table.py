@@ -174,7 +174,7 @@ class TaskTable:
         return [_to_domain(m) for m in self.s.scalars(stmt)]
 
     def count_assigned_by_workers(self, worker_uuids: list[str]) -> dict[str, int]:
-        """Count RUNNING and DISPATCHED Tasks occupying worker capacity."""
+        """统计仍占用 Worker 容量的任务，包括正在取消的任务。"""
         if not worker_uuids:
             return {}
         counts = dict.fromkeys(worker_uuids, 0)
@@ -182,7 +182,13 @@ class TaskTable:
             select(TaskModel.worker, func.count(TaskModel.id))
             .where(
                 TaskModel.worker.in_(worker_uuids),
-                TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.status.in_(
+                    [
+                        TaskStatus.RUNNING.value,
+                        TaskStatus.CANCELING.value,
+                        TaskStatus.DISPATCHED.value,
+                    ]
+                ),
             )
             .group_by(TaskModel.worker)
         ).all()
@@ -222,10 +228,11 @@ class TaskTable:
         TaskStatus.PENDING.value,
         TaskStatus.DISPATCHED.value,
         TaskStatus.RUNNING.value,
+        TaskStatus.CANCELING.value,
     )
 
     def find_active_by_job(self, job_uuid: str) -> Task | None:
-        """Return the one active Task (pending/dispatched/running) for a Job, or None."""
+        """Return the one active Task (pending/dispatched/running/canceling) for a Job, or None."""
         stmt = (
             select(TaskModel)
             .where(
@@ -436,22 +443,68 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
+        # 重启时处理残留的取消请求，不能把它们重新交给调度器。
+        self.s.execute(self._canceling_for_worker(worker))
         self.s.commit()
         return rescued.rowcount, failed.rowcount
 
     def cas_cancel(self, uuid: str) -> bool:
-        """status ∈ {PENDING, DISPATCHED} → CANCELED."""
+        """只持有任务行锁到请求落库。重复取消不重写时间或日志。"""
+        status = self.s.scalar(
+            select(TaskModel.status).where(TaskModel.uuid == uuid).with_for_update()
+        )
+        if status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED, TaskStatus.RUNNING):
+            self.s.commit()
+            return status in (TaskStatus.CANCELING, TaskStatus.CANCELED)
+        running = status == TaskStatus.RUNNING
         now = datetime.now()
-        allowed = (TaskStatus.PENDING, TaskStatus.DISPATCHED)
-        r = self.s.execute(
+        result = self.s.execute(
             update(TaskModel)
-            .where(TaskModel.uuid == uuid, TaskModel.status.in_([s.value for s in allowed]))
+            .where(TaskModel.uuid == uuid, TaskModel.status == status)
             .values(
-                status=TaskStatus.CANCELED.value,
-                finished_at=now,
-                msg=_append_expr("canceled"),
+                status=TaskStatus.CANCELING.value if running else TaskStatus.CANCELED.value,
+                finished_at=None if running else now,
+                msg=_append_expr("cancellation requested" if running else "canceled"),
                 gmt_modified=now,
             )
         )
         self.s.commit()
-        return r.rowcount > 0
+        if result.rowcount:
+            return True
+        # 无行锁的本地适配器可能在读写之间收到同一任务的另一次取消。
+        current = self.s.scalar(select(TaskModel.status).where(TaskModel.uuid == uuid))
+        return current in (TaskStatus.CANCELING, TaskStatus.CANCELED)
+
+    @staticmethod
+    def _canceling_for_worker(worker: str):
+        now = datetime.now()
+        return (
+            update(TaskModel)
+            .where(TaskModel.worker == worker, TaskModel.status == TaskStatus.CANCELING.value)
+            .values(
+                status=TaskStatus.CANCELED.value,
+                finished_at=now,
+                stats=None,
+                msg=_append_expr("canceled"),
+                gmt_modified=now,
+            )
+        )
+
+    def finish_cancellation(self, uuid: str, worker: str, attempt: int) -> bool:
+        result = self.s.execute(
+            self._canceling_for_worker(worker).where(
+                TaskModel.uuid == uuid, TaskModel.attempt == attempt
+            )
+        )
+        self.s.commit()
+        return result.rowcount > 0
+
+    def owns_running(self, uuid: str, worker: str, attempt: int) -> bool:
+        return (
+            self.s.scalar(
+                select(TaskModel.status).where(
+                    TaskModel.uuid == uuid, TaskModel.worker == worker, TaskModel.attempt == attempt
+                )
+            )
+            == TaskStatus.RUNNING
+        )

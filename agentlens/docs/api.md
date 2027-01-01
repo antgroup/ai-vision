@@ -37,7 +37,7 @@ x-antmonitor-token: <your-token>
 | DiagnoserMode | `rule`, `llm` |
 | JobTriggerType | `schedule`, `manual` |
 | JobStatus | `enabled`, `disabled` |
-| TaskStatus | `pending`, `dispatched`, `running`, `succeeded`, `failed`, `canceled` |
+| TaskStatus | `pending`, `dispatched`, `running`, `canceling`, `succeeded`, `failed`, `canceled` |
 | Verdict | `good`, `bad`, `failed` |
 | ExecutionStatus | `succeeded`, `failed` |
 | ReviewStatus | `pending`, `skipped`, `confirmed`, `falsePositive`, `cannotJudge` |
@@ -1042,7 +1042,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| status | string | 否 | 按状态过滤（pending/dispatched/running/succeeded/failed/canceled） |
+| status | string | 否 | 按状态过滤（pending/dispatched/running/canceling/succeeded/failed/canceled） |
 | job_uuid | string | 是 | Job UUID |
 | start_time | datetime | 否 | `scheduled_at` 下界（含） |
 | end_time | datetime | 否 | `scheduled_at` 上界（含） |
@@ -1136,11 +1136,22 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+The platform checks the current Space's `diagnosis.job.manage` permission and the Task's
+parent Job. Existing quick-run restrictions still apply.
 
 **请求体**：无
 
-**响应 200**：TaskOut（状态变为 canceled）
+**200** returns the current TaskOut. Pending and dispatched Tasks become `canceled`
+immediately. A running Task first enters `canceling` with a null `finished_at`. This
+acknowledges the request. Poll GET or execution history for `canceled` and its completion
+time after the Worker drains admitted requests or recovery detects Worker loss. Repeating
+cancellation returns the current state without another log entry. Success and failure
+are final.
+
+For ordinary model Tasks, the cancellation response exposes `judge_request_summary`.
+Here `reserved_slots` counts committed dispatch intents and both caps are null.
+Missing usage stays null. Interpret partial sums together with their coverage counts.
+An observed zero remains zero.
 
 **错误**：`404` 不存在；`409` 当前状态不可取消
 

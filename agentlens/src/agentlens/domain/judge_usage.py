@@ -11,8 +11,8 @@ class JudgeRequestSummary:
     response_confirmed_attempts: int = 0
     unknown_attempts: int = 0
     request_error_attempts: int = 0
-    total_cap: int = 30
-    per_case_cap: int = 3
+    total_cap: int | None = 30
+    per_case_cap: int | None = 3
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
@@ -61,7 +61,57 @@ def validate_ledger(ledger: dict | None) -> dict:
     return ledger
 
 
+_TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
+
+
+def new_window_usage() -> dict:
+    """普通任务只累计计数，保留待收尾的票据，避免账本随样本数线性增长。"""
+    return {
+        "schema_version": "window_usage_v1",
+        "pending": [],
+        "responses": 0,
+        "errors": 0,
+        "counts": dict.fromkeys(_TOKEN_FIELDS, 0),
+        "totals": dict.fromkeys(_TOKEN_FIELDS, 0),
+    }
+
+
+def _window_summary(ledger: dict) -> JudgeRequestSummary:
+    responses, errors = ledger["responses"], ledger["errors"]
+    counts, totals = ledger["counts"], ledger["totals"]
+    pending = ledger["pending"]
+    if (
+        not isinstance(pending, list)
+        or not all(isinstance(ticket, str) for ticket in pending)
+        or len(set(pending)) != len(pending)
+        or not isinstance(counts, dict)
+        or not isinstance(totals, dict)
+        or set(counts) != set(_TOKEN_FIELDS)
+        or set(totals) != set(_TOKEN_FIELDS)
+        or any(
+            type(n) is not int or n < 0
+            for n in (responses, errors, *counts.values(), *totals.values())
+        )
+        or any(n > responses for n in counts.values())
+    ):
+        raise ValueError("invalid window request usage")
+    total = len(pending) + responses + errors
+    return JudgeRequestSummary(
+        reserved_slots=total,
+        response_confirmed_attempts=responses,
+        unknown_attempts=len(pending) + errors,
+        request_error_attempts=errors,
+        total_cap=None,
+        per_case_cap=None,
+        usage_known_attempts=counts,
+        known_token_totals=totals,
+        **{key: totals[key] if total and counts[key] == total else None for key in _TOKEN_FIELDS},
+    )
+
+
 def judge_request_summary(ledger: dict | None) -> JudgeRequestSummary:
+    if isinstance(ledger, dict) and ledger.get("schema_version") == "window_usage_v1":
+        return _window_summary(ledger)
     entries = validate_ledger(ledger)["entries"]
     counts, known_totals, aggregate = {}, {}, {}
     for key in ("input_tokens", "output_tokens", "total_tokens"):

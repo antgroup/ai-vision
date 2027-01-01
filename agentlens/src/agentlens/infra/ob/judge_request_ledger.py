@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import SUPPORTED_EXECUTOR_REVISIONS
-from agentlens.domain.judge_usage import judge_request_summary, validate_ledger
+from agentlens.domain.judge_usage import judge_request_summary, new_window_usage, validate_ledger
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptObservation, AttemptRefused
 from agentlens.infra.ob.models import TaskModel
 
@@ -92,6 +92,12 @@ class TaskJudgeRequestLedger:
                 entry = next((e for e in ledger["entries"] if e["request_uuid"] == ticket), None)
                 if entry is None:
                     raise AttemptAuditError("request ticket not found")
+                if updates["outcome"] == "dispatch_unknown" and (
+                    row.status,
+                    row.worker,
+                    row.attempt,
+                ) != ("running", entry["worker_uuid"], entry["task_attempt"]):
+                    raise AttemptAuditError("Task request dispatch ownership fence rejected")
                 if entry["outcome"] in {"response", "request_error"}:
                     # A completed observation is immutable; repeat completion is idempotent.
                     if all(entry.get(k) == v for k, v in updates.items() if k != "finished_at"):
@@ -140,6 +146,54 @@ class TaskJudgeRequestLedger:
                 return judge_request_summary(self._row(session, task_uuid).judge_request_ledger)
         except Exception:
             raise AttemptAuditError("Task request summary unavailable") from None
+
+    def window_hooks(self, task_uuid: str, worker_uuid: str, task_attempt: int):
+        ledger = self
+
+        class WindowHooks:
+            def claim(self):
+                return uuid4().hex
+
+            def dispatch(self, ticket):
+                with ledger._sf() as session:
+                    row = ledger._row(session, task_uuid)
+                    if (row.status, row.worker, row.attempt) != (
+                        "running",
+                        worker_uuid,
+                        task_attempt,
+                    ):
+                        raise AttemptAuditError("Task request dispatch ownership fence rejected")
+                    if (row.execution_snapshot or {}).get("execution_policy") is not None:
+                        raise AttemptAuditError("bounded Task requires a request reservation")
+                    usage = (
+                        deepcopy(row.judge_request_ledger)
+                        if row.judge_request_ledger is not None
+                        else new_window_usage()
+                    )
+                    if usage.get("schema_version") != "window_usage_v1":
+                        raise AttemptAuditError("invalid window request usage")
+                    usage["pending"].append(ticket)
+                    judge_request_summary(usage)
+                    row.judge_request_ledger = usage
+                    session.commit()
+
+            def finish(self, ticket, observation):
+                with ledger._sf() as session:
+                    row = ledger._row(session, task_uuid)
+                    usage = deepcopy(row.judge_request_ledger)
+                    if ticket not in usage["pending"]:
+                        return
+                    usage["pending"].remove(ticket)
+                    usage["responses" if observation.outcome == "response" else "errors"] += 1
+                    for key in observation.usage.known_fields:
+                        usage["counts"][key] += 1
+                        usage["totals"][key] += getattr(observation.usage, key)
+                    judge_request_summary(usage)
+                    row.judge_request_ledger = usage
+                    session.commit()
+
+        hooks = WindowHooks()
+        return lambda _trace_id: hooks
 
     def bind(self, task_uuid: str, worker_uuid: str, task_attempt: int, case_key: str):
         ledger = self

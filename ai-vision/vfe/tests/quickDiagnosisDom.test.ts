@@ -4180,6 +4180,7 @@ test("a changed principal/Agent cannot consume another Agent's Task point or a l
 
 for (const current of [
   "running",
+  "canceling",
   "failed",
   "canceled",
   "sourceDeleted",
@@ -4278,7 +4279,7 @@ for (const current of [
       }
       assert.match(
         status,
-        current === "running"
+        current === "running" || current === "canceling"
           ? /common.loading/
           : current === "sourceDeleted"
             ? /overview.sourceDataDeleted/
@@ -5873,5 +5874,84 @@ test("switching away from a one-shot trace_run job and back preserves Quality Ov
         ),
       "switching back queries exact task_uuid point for one-shot trace_run job"
     )
+  })
+})
+
+test("running task cancellation requires scoped management and shows the drain before completion", async () => {
+  await withQuickDOM(async ({ dom, client, render, settle, button }) => {
+    const permissions: string[] = []
+    const job = { uuid: "job", agent_uuid: "agent" }
+    const notices: string[] = []
+    let status = "running"
+    const read = () => ({
+      uuid: "task",
+      job_uuid: job.uuid,
+      scheduled_at: "2026-12-01T12:00:00Z",
+      status,
+    })
+    const { TaskDetailDialog } = load(
+      "components/diagnose/job/TaskDetailDialog.tsx",
+      new Map(),
+      {
+        "@/contexts/SpaceContext": {
+          useSpace: () => ({ currentSpace: { id: "space", permissions } }),
+        },
+        "@/contexts/UserContext": {
+          useUser: () => ({ user: { user_uuid: "user" } }),
+        },
+        "@/contexts/AgentContext": {
+          useAgent: () => ({ currentAgent: { uuid: "agent" } }),
+        },
+        "../diagnoseApi": {
+          getTask: async () => read(),
+          cancelTask: async (space: string, id: string) => {
+            assert.deepEqual([space, id], ["space", "task"])
+            status = "canceling"
+            return read()
+          },
+        },
+        "../qualityResultsUrl": { qualityResultsUrl: () => "/quality" },
+        "../ExecutionTraceLinks": { ExecutionTraceLinks: () => null },
+        "./TaskOutcomeContent": { TaskStatsContent: () => "quality stats" },
+        sonner: { toast: { success: (msg: string) => notices.push(msg) } },
+      }
+    )
+    const view = (agent = "agent") =>
+      createElement(TaskDetailDialog as React.ComponentType<object>, {
+        spaceId: "space",
+        job: { ...job, agent_uuid: agent },
+        taskUuid: "task",
+        onClose: () => {},
+      })
+    await render(view())
+    assert.equal(button("diagnose.job.task.cancel"), undefined)
+    permissions.push("diagnosis.job.manage")
+    await render(view("other"))
+    assert.equal(button("diagnose.job.task.cancel"), undefined)
+    await render(view())
+    await act(async () => button("diagnose.job.task.cancel").click())
+    await settle()
+    assert.deepEqual(notices, ["diagnose.job.task.cancelAccepted"])
+    assert.match(
+      dom.window.document.body.textContent ?? "",
+      /taskStatus.canceling/
+    )
+    assert.equal(button("diagnose.job.task.cancel"), undefined)
+    assert.equal(button("diagnose.job.task.delete"), undefined)
+    assert.equal(dom.window.document.querySelector("a"), null)
+    status = "canceled"
+    await act(async () =>
+      client.invalidateQueries({ queryKey: ["diagnose-task"] })
+    )
+    await settle()
+    assert.match(
+      dom.window.document.body.textContent ?? "",
+      /taskStatus.canceled/
+    )
+    assert.doesNotMatch(
+      dom.window.document.body.textContent ?? "",
+      /quality stats/
+    )
+    assert.ok(button("diagnose.job.task.delete"))
   })
 })

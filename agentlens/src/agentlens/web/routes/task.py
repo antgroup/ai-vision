@@ -4,7 +4,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 
 from agentlens.domain.check_evidence import public_skip_reasons
-from agentlens.domain.enums import TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
 from agentlens.domain.task import Task
@@ -31,6 +30,13 @@ def _out(t: Task) -> TaskOut:
     summary_state = "not_enabled"
     ledger = getattr(t, "judge_request_ledger", None)
     snapshot = t.execution_snapshot if isinstance(t.execution_snapshot, dict) else {}
+    # 普通任务沿用原有成功与失败响应，仅在取消路径公开无额度的用量汇总。
+    if (
+        isinstance(ledger, dict)
+        and ledger.get("schema_version") == "window_usage_v1"
+        and t.status not in ("canceling", "canceled")
+    ):
+        ledger = None
     if ledger is not None or snapshot.get("execution_policy") is not None:
         try:
             request_summary = judge_request_summary(ledger)
@@ -137,8 +143,6 @@ def cancel_task(
     t = table.get_by_uuid(uuid)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
-    if t.status not in (TaskStatus.PENDING, TaskStatus.DISPATCHED):
-        raise Conflict(f"task in {t.status.value} cannot be canceled")
     if not table.cas_cancel(uuid):
         raise Conflict("task status changed before cancellation")
-    return _out(table.get_by_uuid(uuid))
+    return get_task(uuid, table)

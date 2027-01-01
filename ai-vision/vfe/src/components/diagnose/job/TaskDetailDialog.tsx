@@ -3,7 +3,7 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
- * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
+ * 底部：取消按钮（排队、已调度和运行中可点）+ 关闭
  */
 
 import { Link } from "react-router-dom"
@@ -76,12 +76,24 @@ export function TaskDetailDialog({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: (q) => {
+      if (q.state.error) return false
+      if (q.state.data?.status === "canceling") return 1000
+      return q.state.data?.status === "running" ? 3000 : false
+    },
   })
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
+    onSuccess: (result) => {
+      toast.success(
+        t(
+          result.status === "canceling"
+            ? "diagnose.job.task.cancelAccepted"
+            : "diagnose.job.task.cancelSuccess"
+        )
+      )
+      queryClient.invalidateQueries({ queryKey: ["diagnose-tasks", spaceId] })
       queryClient.invalidateQueries({
         queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
       })
@@ -117,13 +129,19 @@ export function TaskDetailDialog({
       : null
   const canCancel =
     canManage &&
+    !!scope &&
     !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+    (task?.status === "pending" ||
+      task?.status === "dispatched" ||
+      task?.status === "running")
+  const cancellation =
+    task?.status === "canceling" || task?.status === "canceled"
   const canDelete =
     canManage &&
     task &&
     !task.quick_run &&
     task.status !== "running" &&
+    task.status !== "canceling" &&
     task.status !== "pending" &&
     task.status !== "dispatched"
   const taskDuration =
@@ -177,6 +195,11 @@ export function TaskDetailDialog({
                 <Badge variant="outline" className="text-xs">
                   {t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
+                {task.status === "canceling" ? (
+                  <span role="status" className="ml-2 text-muted-foreground">
+                    {t("diagnose.job.task.cancelAccepted")}
+                  </span>
+                ) : null}
                 {!taskQuery.isFetching && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
                     {t("diagnose.overview.sourceDataDeleted")}
@@ -251,25 +274,26 @@ export function TaskDetailDialog({
 
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
-              (task.stats ||
+              (cancellation ||
+                task.stats ||
                 task.status === "succeeded" ||
                 task.status === "failed") ? (
-                <>
-                  <dd className="col-span-full mt-2 min-w-0 text-xs">
+                <dd className="col-span-full mt-2 min-w-0 text-xs">
+                  {!cancellation ? (
                     <TaskStatsContent stats={task.stats} metadata={task} />
-                    <JudgeRequestSummaryView
-                      summary={task.judge_request_summary}
-                      state={task.judge_request_summary_state}
-                    />
-                  </dd>
-                </>
+                  ) : null}
+                  <JudgeRequestSummaryView
+                    summary={task.judge_request_summary}
+                    state={task.judge_request_summary_state}
+                  />
+                </dd>
               ) : null}
             </dl>
           )}
         </div>
 
         <DialogFooter className="shrink-0">
-          {scope && task ? (
+          {scope && task && !cancellation ? (
             <Button asChild size="sm">
               <Link to={qualityResultsUrl(scope, task.job_uuid, task.uuid)}>
                 {t("diagnose.quick.openQualityResults")}

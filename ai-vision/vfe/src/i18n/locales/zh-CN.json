@@ -1540,6 +1540,7 @@
         "running": "执行中",
         "succeeded": "执行结束",
         "failed": "诊断执行失败",
+        "canceling": "取消中",
         "canceled": "已取消"
       },
       "form": {
@@ -1586,6 +1587,7 @@
         "attempt": "尝试次数",
         "msg": "消息",
         "cancel": "取消执行",
+        "cancelAccepted": "已收到取消请求，正在等待已发出的请求结束。",
         "cancelSuccess": "已取消执行",
         "delete": "删除执行记录",
         "deleteTitle": "确认删除执行记录",
@@ -2061,6 +2063,7 @@
       "permissionLost": "当前无法访问此检查。权限或本人绑定已变化，原结果已清除。",
       "budget": {
         "title": "模型请求观测",
+        "dispatches": "已发起请求",
         "reserved_slots": "占用额度",
         "response_confirmed_attempts": "已确认响应",
         "unknown_attempts": "响应未确认",

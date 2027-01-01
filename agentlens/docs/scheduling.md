@@ -127,7 +127,8 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                     │SUCCEED │ │ FAILED   │（终态，不自动重试）
                     └────────┘ └─────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING/DISPATCHED → CANCELED
+         RUNNING → CANCELING → CANCELED
 ```
 
 ### 调度流程（Master 视角）
@@ -176,14 +177,14 @@ scheduled_at=10:10 -> [09:05, 09:10)
    - MASTER_EXECUTE_TASKS=false: 排除自己
    - MASTER_EXECUTE_TASKS=true: 包含自己
 
-2. 按 worker 聚合当前 RUNNING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
+2. 按 worker 聚合当前 RUNNING + CANCELING + DISPATCHED Task 数；没有已分配 Task 的存活实例按 0 处理
 
 3. 查询 PENDING 状态的 Task（按 scheduled_at 排序，最多 50 条）
 
 4. 逐条选择 worker，CAS 更新为 DISPATCHED 后交付，再处理下一条：
    - 每条派单前排除预计负载达到 WORKER_EXECUTE_CONCURRENCY 的远端 Worker
    - Master 本地执行仍按进程内剩余槽位限制；全部候选满载时结束本批，剩余 Task 保持 PENDING
-   - RUNNING + DISPATCHED Task 数最少优先
+   - RUNNING + CANCELING + DISPATCHED Task 数最少优先
    - 数量相同时非 master 优先
    - 再按 worker UUID 稳定排序
    - 每次 CAS 成功后在当前批次内将该 worker 的预计负载加 1，后续 Task 基于新负载继续选择
@@ -223,6 +224,10 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
 | 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+
+CANCELING continues to occupy Worker capacity and keeps its Job, Space and sandbox references
+active. If the Worker heartbeat expires or the same Worker restarts, recovery finalizes
+CANCELED directly. It never returns an accepted cancellation to PENDING.
 
 上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
@@ -298,11 +303,18 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. Accumulate stats in memory. After rescue, the replacement starts from the beginning.
+   The old attempt stops at the next ownership check.
+   FAILED Tasks do not automatically retry.
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING transitions to CANCELING on request. Check RUNNING, Worker and attempt in
+   fresh sessions before pre-evaluation and full evaluation of each sample and after
+   all its executors settle. The first failed ownership check stops further samples.
+   Check the same tuple under the Task lock before each model attempt, retry and
+   classification request. A committed dispatch intent marks an in-flight attempt.
+   Release the lock before HTTP. In-flight work can return or time out and record its
+   usage. After closing executors the owner finalizes CANCELED. Existing records
+   follow normal retention. No successful quality snapshots are published.
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -400,6 +412,14 @@ Common/Coding 八 Rule 的受管定义版本与 score_role 在新 Task 冻结和
 校验当前受管定义，仍明确标记 `legacy_current_definition`，不承诺创建时定义可重现。历史安全
 metadata 保留原版本/名称/角色，读取历史不表示当前 Worker 可以执行旧 ABI。
 
+
+## Model usage during cancellation
+
+Window Tasks use a separate `window_usage_v1` format in the existing `judge_request_ledger`
+column. It stores outstanding ticket IDs and counters for responses, errors, per-field token
+coverage and subtotals. Completion removes the ticket so a repeated response cannot count
+twice. This format imposes no budget. The summary is public during and after cancellation.
+Upgrade the API, Workers and scheduler together. Drain cancellations before rollback.
 
 ## 可信 Core 请求预算与复测
 
