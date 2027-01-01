@@ -211,8 +211,9 @@ def run_installer(directory, name, web, otlp, archive_format, registry_reference
         raise
 
 
-def verify_running(name, manifest, web, otlp):
+def verify_running(name, manifest, web, otlp, *, volume=None):
     # Compare the running container's content identity, platform and attached named-volume identity.
+    volume = volume or name + "-data"
     state = inspect("container", name, ".State")
     require(state.get("Running") is True and state.get("Health", {}).get("Status") == "healthy",
             "The installed container is not healthy.")
@@ -226,10 +227,10 @@ def verify_running(name, manifest, web, otlp):
         raise QualificationError("The installed image does not match the candidate's config and platform.") from error
     mounts = inspect("container", name, ".Mounts")
     require(any(
-        mount["Type"] == "volume" and mount["Name"] == name + "-data" and mount["Destination"] == "/data"
+        mount["Type"] == "volume" and mount["Name"] == volume and mount["Destination"] == "/data"
         for mount in mounts
     ), "The candidate has no owned named data volume.")
-    labels = inspect("volume", name + "-data", ".Labels")
+    labels = inspect("volume", volume, ".Labels")
     require(labels.get(OWNER) == name and labels.get(RELEASE) == manifest["release_tag"],
             "The candidate volume belongs to a different run or release.")
     ports = inspect("container", name, ".NetworkSettings.Ports")

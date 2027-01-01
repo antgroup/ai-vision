@@ -14,22 +14,26 @@ from ..content import CONTENT_PARAMS, parse_content_filter
 from ..native_projection import PREVIEW_CHARS, PREVIEW_VERSION
 from ..native_query import (
     ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, TOTAL_TOKEN_FIELDS, TRACE_FIELDS,
-    NativeTraceWindow, _decode, requests_input_evidence, validate_params, normalized_agent_params,
+    NativeTraceWindow, _decode, requests_input_evidence, trace_filters, validate_params, normalized_agent_params,
 )
 from ..types import TraceListQuery, TraceQueryServiceError
 
 PATH = "/api/v1/ai-vision/traces/read-model"
 CONTRACT = "native-trace-read-model-v1"
 SEMANTICS_VERSION = 1
+SUMMARY_SEMANTICS = "native-trace-summary-v36-multimodal-tariffs"
 MODEL_FIELD = "attributes.gen_ai.request.model"
 
 
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    # Previously truncated previews can lose the attachment descriptor needed
-    # for redaction. Regenerate them from source before they can be reused.
-    data = {"semantics": "native-trace-summary-v29-pilot-semantics", "prices": prices}
+    # Invalidate both prepared user-ID matches and stored summaries that
+    # predate supplier tariffs and reported billing evidence.
+    data = {
+        "semantics": SUMMARY_SEMANTICS,
+        "prices": prices,
+    }
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -159,12 +163,7 @@ def _prepared_params(query):
         raise TraceQueryServiceError("orderBy must be a string", 3027)
     if order.removeprefix("-").removesuffix(".desc").removesuffix(".asc") not in FIELDS:
         return None
-    filters = _decode(params.get("filters") or [])
-    if isinstance(filters, dict):
-        filters = [filters] if "field" in filters else [{"field": key, "op": "=", "value": value} for key, value in filters.items()]
-    if not isinstance(filters, list) or any(not isinstance(item, dict) for item in filters):
-        raise TraceQueryServiceError("filters must be an array of objects", 3027)
-    filters = fold_scene_equality(params, filters)
+    filters = fold_scene_equality(params, trace_filters(params))
     # Other any-observation predicates require the complete source.
     if any(not isinstance(item.get("field"), str)
            or item["field"] not in TRACE_FIELDS and item["field"] != MODEL_FIELD for item in filters):

@@ -248,6 +248,10 @@ import {
 } from "@/agents/traces/traceListThresholds"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
+import {
   isTraceBusyError,
   isTraceCapacityError,
   isTraceContentInspectionLimit,
@@ -313,8 +317,18 @@ function nativeListNotice(
       retryable: false,
       clearContent: true,
     }
-  if (isTracePreparationFailed(error))
+  if (isTracePreparationFailed(error)) {
+    const capacity = classifyCapacityError(error)
+    if (capacity && capacity.category !== "generic_capacity") {
+      return {
+        kind: "error",
+        label: capacityErrorMessageKey(capacity, "traceList"),
+        retryable: false,
+        reducePageSize: capacity.category === "page_encoded_limit",
+      }
+    }
     return { kind: "error", label: "traceLabels.listPreparationFailed" }
+  }
   if (isTracePreparationRangeError(error))
     return {
       kind: "error",
@@ -327,6 +341,7 @@ function nativeListNotice(
 type NativeTracePageProps = TracePageContext & {
   sourceSystem: NativeTraceSourceSystem
   demoCost?: boolean
+  initialAssistantView?: "page" | "window" | "cost"
   onAssistantRange?: (from: string, to: string) => void
   listRefresh?: TraceListRefresh
   onTraceTimeRangeChange?: (timeRange: TraceQueryTimeRange) => void
@@ -351,6 +366,7 @@ export default function NativeTracePage({
   onAssistantRange,
   sourceSystem,
   demoCost,
+  initialAssistantView,
 }: NativeTracePageProps) {
   const { t } = useTranslation()
   const markerLabels = useTraceContentMarkerLabels(t)
@@ -367,7 +383,9 @@ export default function NativeTracePage({
 
   const [view, setView] = useState<TraceViewMode>(initialView)
   const [page, setPage] = useState(1)
-  const [assistantOpen, setAssistantOpen] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState(
+    Boolean(initialAssistantView && initialView === "trace")
+  )
   const pageTimeKey = `${timeRangeProp.fromTimestamp}/${timeRangeProp.toTimestamp}`
   const [previousPageTimeKey, setPreviousPageTimeKey] = useState(pageTimeKey)
   if (previousPageTimeKey !== pageTimeKey) {
@@ -445,11 +463,22 @@ export default function NativeTracePage({
   )
 
   // Multi-dimension filters (env/scene/username/tags)
+  const effectiveParsedFilters = useCallback(
+    (params: URLSearchParams): TraceListFilters => {
+      const restored = restoreTraceListThresholdInputs(
+        params,
+        parseTraceListFilters(params)
+      )
+      const demoCostScene = params.get("demo_cost_scene")
+      if (!demoCost && demoCostScene && restored.scene === demoCostScene) {
+        return { ...restored, scene: undefined }
+      }
+      return restored
+    },
+    [demoCost]
+  )
   const [listFilters, setListFilters] = useState<TraceListFilters>(() => {
-    const restored = restoreTraceListThresholdInputs(
-      searchParams,
-      parseTraceListFilters(searchParams)
-    )
+    const restored = effectiveParsedFilters(searchParams)
     return initialView === "session"
       ? sessionListFilters(restored)
       : traceListFilters(restored)
@@ -571,41 +600,6 @@ export default function NativeTracePage({
     detailNavigation.clear()
   }
 
-  // Shared exit for in-detail cards that switch to another trace (MCP drawer
-  // recent calls): reuses the page's own navigation instead of same-URL
-  // links, which would not remount the detail state.
-  const navigateToTrace = (
-    traceId: string,
-    spanId?: string,
-    createdAt?: string | null,
-    sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
-  ) => {
-    setFocusSpanId(spanId ?? null)
-    const traceFilters = changeView("trace")
-    const traceSessionTimeRange =
-      sourceWindow ??
-      (currentDetail?.kind === "trace" && currentDetail.id === traceId
-        ? currentDetail.sessionTimeRange
-        : null)
-    detailNavigation.openRelated({
-      kind: "trace",
-      id: traceId,
-      timeRange: sourceWindow,
-      sessionTimeRange: traceSessionTimeRange,
-      focusSpanId: spanId ?? null,
-    })
-    const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
-    onTraceSelect?.(
-      traceId,
-      Number.isFinite(startMs) ? startMs : undefined,
-      undefined,
-      sourceWindow,
-      spanId,
-      traceFilters,
-      ...(traceSessionTimeRange ? [traceSessionTimeRange] : [])
-    )
-  }
-
   const fromTimestamp = timeRangeProp.fromTimestamp
   const toTimestamp = timeRangeProp.toTimestamp
   const lastSyncedUrlRef = useRef(traceViewUrlKeys(searchParams))
@@ -636,10 +630,7 @@ export default function NativeTracePage({
         setSessionIdKeyword(sessionKeyword)
         setSessionIdDraft(sessionKeyword)
         const restoredView = traceViewFromUrl(searchParams)
-        const restoredFilters = restoreTraceListThresholdInputs(
-          searchParams,
-          parseTraceListFilters(searchParams)
-        )
+        const restoredFilters = effectiveParsedFilters(searchParams)
         setListFilters(
           restoredView === "session"
             ? sessionListFilters(restoredFilters)
@@ -672,6 +663,16 @@ export default function NativeTracePage({
       toTimestamp,
       filters: listFilters,
     })
+    if (!demoCost) {
+      next.delete("demo_cost_scene")
+      next.delete("demo_assistant")
+      next.delete("demo_scene")
+    } else if (
+      next.has("demo_cost_scene") &&
+      listFilters.scene !== next.get("demo_cost_scene")
+    ) {
+      next.delete("demo_cost_scene")
+    }
     if (next.toString() === currentUrl) return
     lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
@@ -679,6 +680,8 @@ export default function NativeTracePage({
     pathname,
     search,
     searchParams,
+    demoCost,
+    effectiveParsedFilters,
     view,
     selectedSessionId,
     sessionTimeRange,
@@ -871,6 +874,7 @@ export default function NativeTracePage({
 
   const {
     data: sessionsData,
+    isPlaceholderData: sessionPagePlaceholder,
     isLoading: sessionQueryLoading,
     isError: sessionsError,
     error: sessionsQueryError,
@@ -1001,7 +1005,11 @@ export default function NativeTracePage({
     (traceQueryLoading ||
       traceFetchStatus === "fetching" ||
       traceFetchStatus === "paused")
+  const traceCapacityInfo = classifyCapacityError(tracesQueryError)
+  const sessionCapacityInfo = classifyCapacityError(sessionsQueryError)
   const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
+  const sessionCapacityExceeded = isTraceCapacityError(sessionsQueryError)
+  const smallerPageSize = [10, 20, 50].filter((n) => n < limit).at(-1)
   const activeListKey = view === "trace" ? traceQueryKey : sessionQueryKey
   const refetchList = view === "trace" ? refetchTraces : refetchSessions
   const activeListError = view === "trace" ? tracesError : sessionsError
@@ -1035,7 +1043,9 @@ export default function NativeTracePage({
     enabled: listEnabled,
     suspendTimer:
       activeListError &&
-      (!!rawNotice || (view === "trace" && traceCapacityExceeded)),
+      (!!rawNotice ||
+        (view === "trace" && traceCapacityExceeded) ||
+        (view === "session" && sessionCapacityExceeded)),
   })
 
   const submitContentSearch = (value: TraceSearchValue): Promise<void> => {
@@ -1522,6 +1532,50 @@ export default function NativeTracePage({
     toTimestamp,
     traces,
   ])
+  // Shared exit for in-detail cards that switch to another trace (MCP drawer
+  // recent calls): reuses the page's own navigation instead of same-URL
+  // links, which would not remount the detail state.
+  const navigateToTrace = (
+    traceId: string,
+    spanId?: string,
+    createdAt?: string | null,
+    sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
+  ) => {
+    setFocusSpanId(spanId ?? null)
+    const traceFilters = changeView("trace")
+    // Opening evidence on the current Trace keeps its verified or adjusted
+    // window. A diagnosis record's timestamp alone cannot describe its extent.
+    const currentTraceWindow =
+      !sourceWindow &&
+      traceId === selectedTraceId &&
+      detailTimeRange.from &&
+      detailTimeRange.to
+        ? { from: detailTimeRange.from, to: detailTimeRange.to }
+        : undefined
+    const traceSessionTimeRange =
+      sourceWindow ??
+      (currentDetail?.kind === "trace" && currentDetail.id === traceId
+        ? currentDetail.sessionTimeRange
+        : null)
+    detailNavigation.openRelated({
+      kind: "trace",
+      id: traceId,
+      timeRange: sourceWindow ?? currentTraceWindow,
+      sessionTimeRange: traceSessionTimeRange,
+      focusSpanId: spanId ?? null,
+    })
+    const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
+    onTraceSelect?.(
+      traceId,
+      currentTraceWindow ?? (Number.isFinite(startMs) ? startMs : undefined),
+      undefined,
+      sourceWindow,
+      spanId,
+      traceFilters,
+      ...(traceSessionTimeRange ? [traceSessionTimeRange] : [])
+    )
+  }
+
   // A full Trace ID already inspected this window. Retrying it through
   // the drawer's equality filter would repeat the same over-budget read.
   const exactContentReadExceeded =
@@ -1550,7 +1604,10 @@ export default function NativeTracePage({
   const tokenSortCapacityExceeded =
     traceCapacityExceeded &&
     sortField === "total_tokens" &&
-    !listFilters.content
+    !listFilters.content &&
+    (!traceCapacityInfo?.reason ||
+      traceCapacityInfo.category === "window_source_limit" ||
+      traceCapacityInfo.category === "generic_capacity")
 
   const columns = [
     "Timestamp",
@@ -1566,6 +1623,7 @@ export default function NativeTracePage({
   ]
 
   const activeMeta = view === "trace" ? meta : sessionMeta
+  const activeResponse = view === "trace" ? tracesResp : sessionResponse
   const activeListLoading = view === "trace" ? isLoading : sessionsLoading
   const activeRowCount = view === "trace" ? traces.length : sessions.length
   const activeDisplayError =
@@ -1580,10 +1638,10 @@ export default function NativeTracePage({
   // A refresh can shrink the result set. Only a settled response for the
   // current selection can move us back to its last confirmed page.
   if (
-    view === "trace" &&
     listEnabled &&
-    !tracePagePlaceholder &&
-    tracesResp?.data.length === 0 &&
+    !activeRetention.isStale &&
+    !(view === "trace" ? tracePagePlaceholder : sessionPagePlaceholder) &&
+    activeResponse?.data.length === 0 &&
     hasPaginationMeta &&
     page > activeMeta.totalPages
   ) {
@@ -1592,7 +1650,9 @@ export default function NativeTracePage({
   const showPagination =
     !thresholdErrors.length &&
     !activeDisplayError &&
-    (activeListLoading ? hasPaginationMeta : activeRowCount > 0)
+    (activeListLoading || (page > 1 && activeRowCount === 0)
+      ? hasPaginationMeta
+      : activeRowCount > 0)
   const hasActiveContentSearch =
     (traceSearch.type === "input" || traceSearch.type === "output") &&
     traceSearch.keyword.trim().length > 0
@@ -1752,6 +1812,7 @@ export default function NativeTracePage({
               }
             }
             demoCost={demoCost}
+            initialView={initialAssistantView}
             items={listEnabled && !isLoading && !tracesError ? rawTraces : []}
             period={
               listEnabled &&
@@ -2168,6 +2229,19 @@ export default function NativeTracePage({
                   >
                     {t("traceContentFilter.clear")}
                   </Button>
+                ) : notice.reducePageSize && smallerPageSize !== undefined ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setLimit(smallerPageSize)
+                      setPage(1)
+                    }}
+                  >
+                    {t("queryCapacity.reducePageSize", {
+                      count: smallerPageSize,
+                    })}
+                  </Button>
                 ) : notice.retryable !== false ? (
                   <Button
                     variant="outline"
@@ -2232,12 +2306,18 @@ export default function NativeTracePage({
               ) : (
                 <div className="flex flex-col items-center gap-2 py-16 text-center">
                   <OctagonAlert className="size-5 text-destructive" />
-                  <p className="text-sm text-muted-foreground">
+                  <p
+                    role="alert"
+                    className="max-w-xl text-sm text-muted-foreground"
+                  >
                     {t(
                       tokenSortCapacityExceeded
                         ? "traceFilters.tokenSortCapacity"
-                        : traceCapacityExceeded
-                          ? "traceFilters.queryCapacity"
+                        : traceCapacityInfo
+                          ? capacityErrorMessageKey(
+                              traceCapacityInfo,
+                              "traceList"
+                            )
                           : "traceLabels.dataLoadFailed"
                     )}
                   </p>
@@ -2252,6 +2332,20 @@ export default function NativeTracePage({
                       }}
                     >
                       {t("traceFilters.sortByTime")}
+                    </Button>
+                  ) : traceCapacityInfo?.category === "page_encoded_limit" &&
+                    smallerPageSize !== undefined ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setLimit(smallerPageSize)
+                        setPage(1)
+                      }}
+                    >
+                      {t("queryCapacity.reducePageSize", {
+                        count: smallerPageSize,
+                      })}
                     </Button>
                   ) : !traceCapacityExceeded ? (
                     <Button
@@ -2518,16 +2612,39 @@ export default function NativeTracePage({
           ) : sessionDisplayError ? (
             <div className="flex flex-col items-center gap-2 py-16 text-center">
               <OctagonAlert className="size-5 text-destructive" />
-              <p className="text-sm text-muted-foreground">
-                {t("traceLabels.dataLoadFailed")}
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void refetchSessions()}
+              <p
+                role="alert"
+                className="max-w-xl text-sm text-muted-foreground"
               >
-                {t("common.retry")}
-              </Button>
+                {t(
+                  sessionCapacityInfo
+                    ? capacityErrorMessageKey(sessionCapacityInfo, "traceList")
+                    : "traceLabels.dataLoadFailed"
+                )}
+              </p>
+              {sessionCapacityInfo?.category === "page_encoded_limit" &&
+              smallerPageSize !== undefined ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLimit(smallerPageSize)
+                    setPage(1)
+                  }}
+                >
+                  {t("queryCapacity.reducePageSize", {
+                    count: smallerPageSize,
+                  })}
+                </Button>
+              ) : !sessionCapacityExceeded ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refetchSessions()}
+                >
+                  {t("common.retry")}
+                </Button>
+              ) : null}
             </div>
           ) : sessionsLoading ? (
             <div className="flex flex-col gap-3">
@@ -2689,6 +2806,7 @@ export default function NativeTracePage({
                 const params = new URLSearchParams({
                   a: checkedIds[0],
                   b: checkedIds[1],
+                  source_system: "signoz",
                 })
                 // Personal Spaces omit spaceId from the canonical URL.
                 if (searchParams.has("spaceId")) params.set("spaceId", spaceId)

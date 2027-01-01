@@ -38,23 +38,31 @@ def erase_job_credentials(job):
     job.save(update_fields=["credentials_ciphertext", "gmt_modified"])
 
 
-def resolve_source_datasource(space, source_type, datasource_id=None, *, user=None):
-    """Select an enabled source attached to this Space through an active Agent."""
+def scoped_import_agents(space, user):
     agents = active_ingest_agents(space)
     if space.type != 2 and user is not None:
         agents = agents.filter(observation_subject_binding__user_id=user.pk)
-    candidates = DataSource.objects.filter(
+    return agents
+
+
+def source_datasources(agents, source_types):
+    return DataSource.objects.filter(
         datasource_type="traces",
-        source_system=source_type,
+        source_system__in=source_types,
         enabled=1,
         gmt_deleted__isnull=True,
         agent_type__status=1,
         agent_type__gmt_deleted__isnull=True,
         agent_type_id__in=agents.order_by().values("agent_type_id"),
-    )
+    ).order_by("-is_default", "pk")
+
+
+def resolve_source_datasource(space, source_type, datasource_id=None, *, user=None):
+    """Select an enabled source attached to this Space through an active Agent."""
+    candidates = source_datasources(scoped_import_agents(space, user), (source_type,))
     if datasource_id is not None:
         candidates = candidates.filter(pk=datasource_id)
-    matches = list(candidates.order_by("-is_default", "pk")[:2])
+    matches = list(candidates[:2])
     if not matches:
         raise JobCredentialsError("source_datasource_unavailable")
     if len(matches) > 1 and matches[0].is_default == matches[1].is_default:

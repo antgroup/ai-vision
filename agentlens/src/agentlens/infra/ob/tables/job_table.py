@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -15,6 +15,22 @@ def _job_status(value: str) -> JobStatus:
 
 
 def _to_domain(m: JobModel) -> Job:
+    if m.spec is None:
+        spec: dict[str, Any] = {}
+    elif isinstance(m.spec, dict):
+        spec = dict(m.spec)
+    else:
+        raise ValueError("job spec must be an object")
+
+    if m.diagnoser_uuids is None:
+        diagnoser_uuids: list[str] = []
+    elif isinstance(m.diagnoser_uuids, list) and all(
+        isinstance(item, str) for item in m.diagnoser_uuids
+    ):
+        diagnoser_uuids = list(m.diagnoser_uuids)
+    else:
+        raise ValueError("job diagnoser_uuids must be a list of strings")
+
     return Job(
         uuid=m.uuid,
         space_uuid=m.space_uuid,
@@ -25,12 +41,12 @@ def _to_domain(m: JobModel) -> Job:
         schedule_cron=m.schedule_cron,
         status=_job_status(m.status),
         dataset_uuid=m.dataset_uuid,
-        diagnoser_uuids=list(m.diagnoser_uuids or []),
+        diagnoser_uuids=diagnoser_uuids,
         gmt_create=m.gmt_create,
         gmt_modified=m.gmt_modified,
         creator=m.creator,
         modifier=m.modifier,
-        spec=dict(m.spec or {}),
+        spec=spec,
     )
 
 
@@ -73,12 +89,25 @@ class JobTable:
         m = self.s.scalar(select(JobModel).where(JobModel.uuid == uuid))
         return _to_domain(m) if m else None
 
-    def list_enabled_schedule_jobs(self) -> list[Job]:
+    def list_enabled_schedule_jobs(
+        self,
+        *,
+        on_row_error: Callable[[JobModel, Exception], None] | None = None,
+    ) -> list[Job]:
         stmt = select(JobModel).where(
             JobModel.status == JobStatus.ENABLED.value,
             JobModel.trigger_type == JobTriggerType.SCHEDULE.value,
         )
-        return [_to_domain(m) for m in self.s.scalars(stmt)]
+        rows = list(self.s.scalars(stmt))
+        jobs: list[Job] = []
+        for m in rows:
+            try:
+                jobs.append(_to_domain(m))
+            except (ValueError, TypeError) as exc:
+                if on_row_error is None:
+                    raise
+                on_row_error(m, exc)
+        return jobs
 
     def list_all(
         self,

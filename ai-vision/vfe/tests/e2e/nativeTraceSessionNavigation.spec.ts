@@ -530,6 +530,61 @@ async function crossTraceSessionFixture(page: Page, source: "skill" | "mcp") {
 const sessionDrawer = (page: Page) =>
   page.getByRole("dialog", { name: label("traceLabels.sessionDetail") })
 
+test("a scoped historical Trace opens with its exact observed window outside the list range", async ({
+  page,
+}) => {
+  const fixture = await traceListFixture(page)
+  await page.route("**/spaces/space-a/signoz/traces/list", (route) =>
+    route.fulfill({
+      json: { code: 0, data: { data: [], meta: { totalItems: 0 } } },
+    })
+  )
+  const bounds = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    source_system: "signoz",
+    traceId: trace.traceId,
+    trace_from: historicalFrom,
+    trace_to: historicalTo,
+  })
+  await page.goto(`/trace?${bounds}`)
+  await expect(
+    page
+      .getByTestId("native-trace-detail")
+      .getByRole("heading", { name: "MCP decision workflow" })
+  ).toBeVisible()
+  expect(fixture.traceRequests).toHaveLength(1)
+  const request = fixture.traceRequests[0]
+  expect(request.searchParams.get("agent_uuid")).toBe("agent")
+  expect(request.searchParams.get("from")).toBe(historicalFrom)
+  expect(request.searchParams.get("to")).toBe(historicalTo)
+  expect(new URL(page.url()).searchParams.has("from")).toBe(false)
+})
+
+test("a scoped historical Trace with an unavailable Agent UUID never reads under another Agent", async ({
+  page,
+}) => {
+  const fixture = await traceListFixture(page)
+  const bounds = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "disabled-agent-uuid",
+    source_system: "signoz",
+    traceId: trace.traceId,
+    trace_from: historicalFrom,
+    trace_to: historicalTo,
+  })
+  await page.goto(`/trace?${bounds}`)
+  await expect(
+    page.getByText(label("error.agentNotInSpaceTitle"), { exact: true })
+  ).toBeVisible()
+  expect(fixture.traceRequests).toHaveLength(0)
+  expect(new URL(page.url()).searchParams.get("agent_uuid")).toBe(
+    "disabled-agent-uuid"
+  )
+})
+
 for (const entry of ["header", "preview"] as const) {
   test(`Trace to Session from the ${entry} keeps the trace detail window`, async ({
     page,

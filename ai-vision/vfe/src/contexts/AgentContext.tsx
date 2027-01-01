@@ -22,9 +22,12 @@ import {
   getAgentProductFromSearch,
   getAgentUuidFromDashboardPath,
   getAgentUuidFromSearch,
+  getScopedNativeTraceAgentUuid,
   setAgentProductInSearch,
   shouldSyncAgentUrl,
 } from "@/agents/lib/agentDashboardRoute"
+import { isOnboardingDemoAgent } from "@/agents/lib/agent-display"
+import { stripDemoTraceQueryParams } from "@/components/product-guide/state"
 
 export interface Agent {
   id?: number
@@ -62,13 +65,15 @@ export interface AgentType {
   sort_order?: number
 }
 
+type DisabledAgents = NonNullable<V2SpaceAgentsResponse["disabled_agents"]>
+
 type AgentContextState = {
   agents: Agent[]
   agentTypes: AgentType[]
   currentAgent: Agent | null
   loading: boolean
   error: string | null
-  disabledAgents: { uuid: string; agent_product: string }[]
+  disabledAgents: DisabledAgents
   switchAgent: (agent: Agent | null) => void
   refreshAgents: (options?: AgentRefreshOptions) => Promise<Agent[] | undefined>
 }
@@ -199,9 +204,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   const [initialized, setInitialized] = useState(false)
   const [errorKey, setError] = useState<string | null>(null)
   const error = errorKey ? t(errorKey) : null
-  const [disabledAgents, setDisabledAgents] = useState<
-    { uuid: string; agent_product: string }[]
-  >([])
+  const [disabledAgents, setDisabledAgents] = useState<DisabledAgents>([])
   const lastSyncedAgent = useRef<string | null>(null)
   const pendingAgentSelection = useRef<string | null | undefined>(undefined)
   const spaceSwitchRef = useRef(false)
@@ -445,11 +448,15 @@ export function AgentProvider({ children }: { children: ReactNode }) {
         pendingAgentSelection.current = value
         setSearchParams(
           (prev) => {
-            return new URLSearchParams(
+            const next = new URLSearchParams(
               setAgentProductInSearch(prev.toString(), value, {
                 agentUuid,
               })
             )
+            if (!isOnboardingDemoAgent(agent)) {
+              stripDemoTraceQueryParams(next)
+            }
+            return next
           },
           { replace: true, state: location.state }
         )
@@ -572,6 +579,10 @@ export function AgentProvider({ children }: { children: ReactNode }) {
     const currentUrlUuid = getAgentUuidFromSearch(location.search)
     const currentUrlIdentity = currentUrlUuid || currentUrlAgent
 
+    // A scoped detail may outlive its Agent. Keep that URL for access checks.
+    if (getScopedNativeTraceAgentUuid(location.pathname, location.search))
+      return
+
     if (urlIdentity === currentUrlIdentity) {
       lastSyncedAgent.current = urlIdentity
       return
@@ -583,8 +594,15 @@ export function AgentProvider({ children }: { children: ReactNode }) {
 
     if (agentValue) {
       setSearchParams(
-        (prev) =>
-          setAgentProductInSearch(prev.toString(), agentValue, { agentUuid }),
+        (prev) => {
+          const next = new URLSearchParams(
+            setAgentProductInSearch(prev.toString(), agentValue, { agentUuid })
+          )
+          if (!isOnboardingDemoAgent(currentAgent)) {
+            stripDemoTraceQueryParams(next)
+          }
+          return next
+        },
         { replace: true, state: location.state }
       )
     } else {
@@ -593,6 +611,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
           const next = new URLSearchParams(prev)
           next.delete("agent")
           next.delete("agent_uuid")
+          stripDemoTraceQueryParams(next)
           return next
         },
         { replace: true, state: location.state }

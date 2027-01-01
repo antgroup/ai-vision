@@ -726,6 +726,9 @@ func cmdGen(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if len(fs.Args()) != 0 {
+		return errUnexpectedDeployArgs
+	}
 	content := defaultBlueprintYAML
 	next := "Edit config.vars (IMAGE_REGISTRY/IMAGE_TAG/ports/secrets), then run: aiv cast -f %s\n"
 	if *out == "" {
@@ -856,7 +859,7 @@ Agent onboarding:
 
 Query (AI Vision OpenAPI; uses the current space's SpaceKey and Agent context):
   query trace     List/get/export traces     (aiv query trace list --limit 5)
-  query span      List/get spans of a trace  (aiv query span list <traceId>)
+  query span      Fetch spans by ID          (aiv query span list TRACE_ID SPAN_ID)
   query session   List/get/io/usage sessions (aiv query session list)
   query log       List/query/export events   (aiv query log list --since 30m)
   query metric    Run a timeseries query     (aiv query metric query --sql ...)

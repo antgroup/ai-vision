@@ -9,9 +9,26 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+)
+from rest_framework.test import APIClient
 
-from apps.core.trace_query.native_sessions import NativeSessionWindow
+from apps.core.models import (
+    AgentTypeConfig,
+    DataSource,
+    Space,
+    SpaceKey,
+    SpaceMember,
+)
+from apps.core.tests.helpers import (
+    SpaceKeyTestCase,
+    create_local_user,
+    create_test_agent,
+)
+from apps.core.trace_query.native_sessions import NativeSessionWindow, _io_candidates
 from apps.core.trace_query.types import TraceQueryServiceError
+from apps.core.views.langfuse_ingest import _normalize_langfuse_span
 
 
 START = 1790985600000000000
@@ -84,6 +101,29 @@ def detail(session_id, index=0, *, attrs=None, **kwargs):
             )
         ],
     }
+
+
+def normalized_langfuse_attrs(raw_attrs):
+    request = ExportTraceServiceRequest()
+    pb_span = request.resource_spans.add().scope_spans.add().spans.add()
+    pb_span.trace_id = b"0123456789abcdef"
+    pb_span.span_id = b"01234567"
+    pb_span.name = "Chat"
+    for key, value in raw_attrs.items():
+        item = pb_span.attributes.add()
+        item.key = key
+        if isinstance(value, bool):
+            item.value.bool_value = value
+        elif isinstance(value, int):
+            item.value.int_value = value
+        else:
+            item.value.string_value = str(value)
+    _normalize_langfuse_span(pb_span)
+    attrs = {}
+    for item in pb_span.attributes:
+        which = item.value.WhichOneof("value")
+        attrs[item.key] = getattr(item.value, which)
+    return attrs
 
 
 class NativeSessionWindowTests(SimpleTestCase):
@@ -575,3 +615,539 @@ class NativeSessionWindowTests(SimpleTestCase):
         self.assertIn("coverage", result["data"][0])
         self.assertEqual(result["data"][0]["usage"]["total"], 433)
         self.assertEqual(result["data"][0]["coverage"]["knownTokens"], 433)
+
+    def test_langfuse_fallback_matches_escaped_and_utf8_json_in_both_directions(self):
+        input_messages = [{"role": "user", "content": "中文问题"}]
+        output_messages = [{"role": "assistant", "content": "中文回答"}]
+        escaped_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-escaped",
+                "langfuse.observation.input": json.dumps(
+                    input_messages, ensure_ascii=True
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=True
+                ),
+            }
+        )
+        utf8_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-utf8",
+                "langfuse.observation.input": json.dumps(
+                    input_messages, ensure_ascii=False
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=False
+                ),
+            }
+        )
+        input_only_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-input-only",
+                "langfuse.observation.input": json.dumps(
+                    input_messages, ensure_ascii=True
+                ),
+                "langfuse.observation.output": json.dumps(
+                    [{"role": "assistant", "content": "english reply"}],
+                    ensure_ascii=True,
+                ),
+            }
+        )
+        output_only_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-output-only",
+                "langfuse.observation.input": json.dumps(
+                    [{"role": "user", "content": "english prompt"}],
+                    ensure_ascii=True,
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=True
+                ),
+            }
+        )
+        for attrs in (escaped_attrs, utf8_attrs, input_only_attrs, output_only_attrs):
+            self.assertNotIn("gen_ai.input.messages", attrs)
+            self.assertNotIn("gen_ai.output.messages", attrs)
+
+        window = self.window(
+            [
+                detail("session-escaped", 0, attrs=escaped_attrs),
+                detail("session-utf8", 1, attrs=utf8_attrs),
+                detail("session-input-only", 2, attrs=input_only_attrs),
+                detail("session-output-only", 3, attrs=output_only_attrs),
+            ]
+        )
+
+        self.assertEqual(
+            {
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": "中文问题"}
+                )["data"]
+            },
+            {"session-escaped", "session-utf8", "session-input-only"},
+        )
+        self.assertEqual(
+            {
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "output", "keyword": "中文回答"}
+                )["data"]
+            },
+            {"session-escaped", "session-utf8", "session-output-only"},
+        )
+        self.assertEqual(
+            {row["session_id"] for row in window.list({"input_keyword": "中文"})["data"]},
+            {
+                "session-escaped",
+                "session-utf8",
+                "session-input-only",
+                "session-output-only",
+            },
+        )
+        # Raw escaped text stays searchable alongside decoded UTF-8 text.
+        self.assertEqual(
+            {
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": r"\u4e2d"}
+                )["data"]
+            },
+            {"session-escaped", "session-input-only"},
+        )
+        for params in (
+            {"searchType": "input", "keyword": "中文回答"},
+            {"searchType": "output", "keyword": "中文问题"},
+            {"searchType": "input", "keyword": "无关关键词"},
+            {"searchType": "output", "keyword": "无关关键词"},
+            {"input_keyword": "无关关键词"},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(window.list(params)["data"], [])
+
+    def test_explicit_genai_messages_take_precedence_over_langfuse_io(self):
+        explicit_input = json.dumps(
+            [{"role": "user", "content": "明确输入"}], ensure_ascii=False
+        )
+        explicit_output = json.dumps(
+            [{"role": "assistant", "content": "明确回答"}], ensure_ascii=False
+        )
+        stale_input = [{"role": "user", "content": "陈旧问题"}]
+        stale_output = [{"role": "assistant", "content": "陈旧回答"}]
+
+        escaped_stale = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "session.id": "explicit-over-escaped",
+                "gen_ai.input.messages": explicit_input,
+                "gen_ai.output.messages": explicit_output,
+                "langfuse.observation.input": json.dumps(
+                    stale_input, ensure_ascii=True
+                ),
+                "langfuse.observation.output": json.dumps(
+                    stale_output, ensure_ascii=True
+                ),
+            }
+        )
+        utf8_stale = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "session.id": "explicit-over-utf8",
+                "gen_ai.input.messages": explicit_input,
+                "gen_ai.output.messages": explicit_output,
+                "langfuse.observation.input": json.dumps(
+                    stale_input, ensure_ascii=False
+                ),
+                "langfuse.observation.output": json.dumps(
+                    stale_output, ensure_ascii=False
+                ),
+            }
+        )
+
+        window = self.window(
+            [
+                detail("explicit-over-escaped", 0, attrs=escaped_stale),
+                detail("explicit-over-utf8", 1, attrs=utf8_stale),
+            ]
+        )
+
+        self.assertEqual(
+            {
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": "明确输入"}
+                )["data"]
+            },
+            {"explicit-over-escaped", "explicit-over-utf8"},
+        )
+        self.assertEqual(
+            {
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "output", "keyword": "明确回答"}
+                )["data"]
+            },
+            {"explicit-over-escaped", "explicit-over-utf8"},
+        )
+        self.assertEqual(
+            {row["session_id"] for row in window.list({"input_keyword": "明确"})["data"]},
+            {"explicit-over-escaped", "explicit-over-utf8"},
+        )
+        for params in (
+            {"searchType": "input", "keyword": "陈旧问题"},
+            {"searchType": "output", "keyword": "陈旧回答"},
+            {"input_keyword": "陈旧"},
+            {"searchType": "input", "keyword": r"\u9648"},
+            {"searchType": "output", "keyword": r"\u9648"},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(window.list(params)["data"], [])
+
+    def test_langfuse_plain_text_scalar_json_dedup_and_recursion_fallback(self):
+        plain_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "session.id": "plain-text",
+                "langfuse.observation.input": "中文 plain text {not valid json",
+                "langfuse.observation.output": "纯文本答复 [broken",
+            }
+        )
+        scalar_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "session.id": "json-scalar",
+                "langfuse.observation.input": json.dumps("中文标量", ensure_ascii=True),
+                "langfuse.observation.output": json.dumps("答复标量", ensure_ascii=True),
+            }
+        )
+        dict_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "session.id": "json-dict",
+                "langfuse.observation.input": json.dumps(
+                    {"prompt": "中文对象输入"}, ensure_ascii=True
+                ),
+                "langfuse.observation.output": json.dumps(
+                    {"answer": "中文对象输出"}, ensure_ascii=True
+                ),
+            }
+        )
+        fallback_attrs = {
+            "gen_ai.input.messages": "",
+            "langfuse.observation.input": "",
+            "input": "兜底输入",
+            "output": "兜底输出",
+        }
+        window = self.window(
+            [
+                detail("plain-text", 0, attrs=plain_attrs),
+                detail("json-scalar", 1, attrs=scalar_attrs),
+                detail("json-dict", 2, attrs=dict_attrs),
+                detail("raw-fallback", 3, attrs=fallback_attrs),
+            ]
+        )
+
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": "中文 plain"}
+                )["data"]
+            ],
+            ["plain-text"],
+        )
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "output", "keyword": "纯文本答复"}
+                )["data"]
+            ],
+            ["plain-text"],
+        )
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": "中文标量"}
+                )["data"]
+            ],
+            ["json-scalar"],
+        )
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "output", "keyword": "答复标量"}
+                )["data"]
+            ],
+            ["json-scalar"],
+        )
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": "中文对象输入"}
+                )["data"]
+            ],
+            ["json-dict"],
+        )
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "output", "keyword": "中文对象输出"}
+                )["data"]
+            ],
+            ["json-dict"],
+        )
+        self.assertEqual(
+            {
+                row["session_id"]
+                for row in window.list(
+                    {"searchType": "input", "keyword": r"\u4e2d"}
+                )["data"]
+            },
+            {"json-scalar", "json-dict"},
+        )
+        self.assertEqual(
+            [
+                row["session_id"]
+                for row in window.list({"input_keyword": "兜底输出"})["data"]
+            ],
+            ["raw-fallback"],
+        )
+
+        compact_utf8 = json.dumps(
+            [{"role": "user", "content": "中文"}],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        self.assertEqual(
+            _io_candidates({"langfuse.observation.input": compact_utf8}, "input"),
+            (compact_utf8,),
+        )
+        with patch(
+            "apps.core.trace_query.native_sessions.json.loads",
+            side_effect=RecursionError("deep json"),
+        ):
+            self.assertEqual(
+                _io_candidates(
+                    {"langfuse.observation.input": '{"nested":"中文"}'}, "input"
+                ),
+                ('{"nested":"中文"}',),
+            )
+
+
+class NativeSessionListRouteSearchTests(SpaceKeyTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = create_local_user("session-search-user")
+        self.space = Space.objects.create(
+            name="Session Search Space", type=2, scope=1, creator=self.user, status=1
+        )
+        SpaceMember.objects.create(space=self.space, user=self.user, role=1)
+        self.agent_type = AgentTypeConfig.objects.create(
+            agent_name="LANGFUSE_SESSION_SEARCH_TEST",
+            agent_product="langfuse",
+            category="FRAMEWORK",
+            setup_mode="LANGFUSE",
+            status=1,
+        )
+        self.agent = create_test_agent(
+            space=self.space,
+            agent_type=self.agent_type,
+            agent_product="langfuse",
+            name="Langfuse Search Agent",
+            status=1,
+        )
+        DataSource.objects.create(
+            agent_type=self.agent_type,
+            datasource_type="traces",
+            source_system="signoz",
+            enabled=1,
+            is_default=1,
+            config={
+                "endpoint": "http://signoz-query:8080",
+                "api_key": "signoz-key",
+                "agent_product_filter": "langfuse",
+            },
+        )
+        raw_key, key_prefix, key_hash = SpaceKey.generate_key()
+        self.raw_key = raw_key
+        SpaceKey.objects.create(
+            space=self.space,
+            creator=self.user,
+            key_prefix=key_prefix,
+            key_hash=key_hash,
+            enabled=True,
+            name="session-search-key",
+        )
+
+        input_messages = [{"role": "user", "content": "中文问题"}]
+        output_messages = [{"role": "assistant", "content": "中文回答"}]
+        escaped_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-escaped",
+                "langfuse.observation.input": json.dumps(
+                    input_messages, ensure_ascii=True
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=True
+                ),
+            }
+        )
+        utf8_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-utf8",
+                "langfuse.observation.input": json.dumps(
+                    input_messages, ensure_ascii=False
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=False
+                ),
+            }
+        )
+        output_only_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-output-only",
+                "langfuse.observation.input": json.dumps(
+                    [{"role": "user", "content": "english prompt"}],
+                    ensure_ascii=True,
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=True
+                ),
+            }
+        )
+        explicit_attrs = normalized_langfuse_attrs(
+            {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "session.id": "session-explicit",
+                "gen_ai.input.messages": json.dumps(
+                    [{"role": "user", "content": "明确输入"}], ensure_ascii=False
+                ),
+                "gen_ai.output.messages": json.dumps(
+                    [{"role": "assistant", "content": "明确回答"}], ensure_ascii=False
+                ),
+                "langfuse.observation.input": json.dumps(
+                    input_messages, ensure_ascii=True
+                ),
+                "langfuse.observation.output": json.dumps(
+                    output_messages, ensure_ascii=True
+                ),
+            }
+        )
+        for attrs in (escaped_attrs, utf8_attrs, output_only_attrs):
+            self.assertNotIn("gen_ai.input.messages", attrs)
+            self.assertNotIn("gen_ai.output.messages", attrs)
+
+        resource = {
+            "aivision.space.id": str(self.space.uuid),
+            "aivision.agent.id": str(self.agent.uuid),
+            "ant.agent.product": "langfuse",
+        }
+        self.details = [
+            detail("session-escaped", 0, attrs=escaped_attrs, resource=resource),
+            detail("session-utf8", 1, attrs=utf8_attrs, resource=resource),
+            detail(
+                "session-output-only", 2, attrs=output_only_attrs, resource=resource
+            ),
+            detail("session-explicit", 3, attrs=explicit_attrs, resource=resource),
+        ]
+        self.window_params = {
+            "from": START // 1000000 - 1000,
+            "to": START // 1000000 + 10000,
+        }
+
+    def _post_route(self, route_kind, body, query_string=""):
+        client = APIClient()
+        if route_kind == "signoz":
+            client.force_authenticate(user=self.user)
+            url = f"/api/v1/spaces/{self.space.uuid}/signoz/sessions/list"
+            headers = {}
+        else:
+            url = (
+                f"/openapi/v1/spaces/{self.space.uuid}"
+                "/agents/langfuse/sessions/list"
+            )
+            headers = {"HTTP_AUTHORIZATION": f"Bearer {self.raw_key}"}
+        if query_string:
+            url = f"{url}?{query_string}"
+        return client.post(url, body, format="json", **headers)
+
+    def test_both_session_list_routes_match_escaped_and_utf8_langfuse_io(self):
+        with patch(
+            "apps.core.trace_query.signoz.provider.SignozTraceProvider.collect_traces",
+            return_value={"data": self.details, "meta": {"complete": True}},
+        ):
+            for route_kind in ("signoz", "openapi"):
+                cases = (
+                    (
+                        "input_keyword_search",
+                        {**self.window_params, "searchType": "input", "keyword": "中文问题"},
+                        "",
+                        {"session-escaped", "session-utf8"},
+                    ),
+                    (
+                        "output_keyword_search",
+                        {**self.window_params, "searchType": "output", "keyword": "中文回答"},
+                        "",
+                        {"session-escaped", "session-utf8", "session-output-only"},
+                    ),
+                    (
+                        "fuzzy_input_keyword_query_param",
+                        dict(self.window_params),
+                        "input_keyword=中文",
+                        {"session-escaped", "session-utf8", "session-output-only"},
+                    ),
+                    (
+                        "explicit_genai_input_precedence",
+                        {**self.window_params, "searchType": "input", "keyword": "明确输入"},
+                        "",
+                        {"session-explicit"},
+                    ),
+                    (
+                        "explicit_genai_output_precedence",
+                        {**self.window_params, "searchType": "output", "keyword": "明确回答"},
+                        "",
+                        {"session-explicit"},
+                    ),
+                    (
+                        "unrelated_keyword_returns_empty",
+                        {**self.window_params, "searchType": "input", "keyword": "无关关键词"},
+                        "",
+                        set(),
+                    ),
+                    (
+                        "unrelated_input_keyword_returns_empty",
+                        dict(self.window_params),
+                        "input_keyword=无关关键词",
+                        set(),
+                    ),
+                )
+                for label, body, query_string, expected in cases:
+                    with self.subTest(route=route_kind, case=label):
+                        response = self._post_route(route_kind, body, query_string)
+                        self.assertEqual(response.status_code, 200, response.content)
+                        payload = response.json()
+                        self.assertEqual(payload["code"], 0, payload)
+                        matched = {
+                            row["session_id"] for row in payload["data"]["data"]
+                        }
+                        self.assertEqual(matched, expected)

@@ -338,3 +338,28 @@ def test_dataset_runtime_type_is_required_and_preserved(client):
     )
     assert bad.status_code == 200
     assert bad.json()["spec"]["runtime_type"] == "nope"
+
+
+def test_dataset_patch_rejects_null_and_non_object_spec(client):
+    original_spec = {
+        "query": {"table": "trace", "time_range": "10m"},
+        "runtime_type": "custom-runtime",
+    }
+    created = client.post(
+        "/api/v1/dataset",
+        json={
+            "space_uuid": "s",
+            "agent_uuid": "a",
+            "name": "null-spec-guard",
+            "type": "signoz",
+            "spec": original_spec,
+        },
+    )
+    assert created.status_code == 201, created.text
+    dataset_url = f"/api/v1/dataset/{created.json()['uuid']}"
+
+    for bad_spec in (None, [], "invalid", 123):
+        rejected = client.patch(dataset_url, json={"spec": bad_spec})
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["code"] == "validation"
+        assert client.get(dataset_url).json()["spec"] == original_spec

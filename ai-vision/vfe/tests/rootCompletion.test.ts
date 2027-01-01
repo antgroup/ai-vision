@@ -18,6 +18,9 @@ const {
 } = nativeUiHarness().load<
   typeof import("../src/components/traces-otel/rootCompletion.ts")
 >("components/traces-otel/rootCompletion.ts")
+const { createSpanFilters, filterSpans } = nativeUiHarness().load<
+  typeof import("../src/components/traces-otel/spanFilters.ts")
+>("components/traces-otel/spanFilters.ts")
 
 const END = "2026-10-16T00:00:01Z"
 
@@ -420,6 +423,37 @@ test("child tool errors become unavailable when parent membership is uncertain",
     ),
     { state: "verified", count: 0, spanIds: [] }
   )
+})
+
+test("Preview and Errors keep the failed Pilot call after a successful retry", () => {
+  const root = span("root", {
+    status: { code: "UNSET", message: "" },
+    end_time_unix_nano: END,
+  })
+  const tool = (id: string, outcome: string) =>
+    span(id, {
+      parent_span_id: "root",
+      status: { code: "UNSET", message: "" },
+      end_time_unix_nano: END,
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "exec",
+        "pilot.tool.outcome": outcome,
+      },
+    })
+  const value = trace([root, tool("read", "error"), tool("retry", "ok")])
+
+  assert.deepEqual(summarizeChildToolErrors(value, "root"), {
+    state: "verified",
+    count: 1,
+    spanIds: ["read"],
+  })
+  const errors = filterSpans(value.spans, {
+    ...createSpanFilters(),
+    errorOnly: true,
+  })
+  assert.deepEqual([...errors], ["read"])
+  assert.equal(rootCompletionEvidence(root)?.errorMarked, false)
 })
 
 test("child tool errors count only verified root descendants and never clear earlier errors", () => {

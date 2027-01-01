@@ -2,7 +2,13 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from .semantics.usage import ambiguous_call_ids, combine_cost_coverage, cost_coverage, pricing_identity
+from .semantics.usage import (
+    ambiguous_call_ids,
+    combine_cost_coverage,
+    cost_coverage,
+    pricing_identity,
+    unverified_boundary_coverage,
+)
 from .types import TraceQueryServiceError
 
 CONTRACT = 'native-agent-pricing-inventory-v1'
@@ -48,7 +54,7 @@ def project_pricing_groups(observations, *, ambiguous=None, trace_coverage=None)
     return rows
 
 
-def decode_pricing_inventory(payload, wire):
+def decode_pricing_inventory(payload, wire, *, allow_pricing_context=True):
     def invalid():
         raise TraceQueryServiceError('Invalid complete Agent pricing inventory', 3035)
 
@@ -62,6 +68,12 @@ def decode_pricing_inventory(payload, wire):
             or (meta['traceCount'] == 0) != (meta['spanCount'] == 0)
             or not 0 <= meta['billableCalls'] <= meta['spanCount'] or len(groups) > meta['billableCalls']):
         invalid()
+    if 'pricingContext' in meta or 'contextSpanCount' in meta:
+        if (not allow_pricing_context
+                or meta.get('pricingContext') != 'v1'
+                or type(meta.get('contextSpanCount')) is not int
+                or meta['contextSpanCount'] != 0):
+            invalid()
     seen, models = set(), []
     for row in groups:
         if not isinstance(row, dict) or not isinstance(row.get('values'), dict):
@@ -120,14 +132,17 @@ def _invalid_mixed():
     raise TraceQueryServiceError('Invalid complete mixed Agent pricing inventory', 3035)
 
 
-def _residual_observations(details, expected_spans, wire, query, provider, prices):
+def _residual_observations(details, expected_spans, expected_context_spans, wire, query, provider, prices):
     from .semantics.observations import project_observation, timestamp_ns
     from .semantics.usage import indexed_model_prices
 
     seen = set()
     observations = []
+    context_observations = []
     span_count = 0
+    context_span_count = 0
     prices = indexed_model_prices(prices)
+    from_ns, to_ns = wire['from'] * 1000000, wire['to'] * 1000000
     for detail in details:
         if not isinstance(detail, dict):
             _invalid_mixed()
@@ -136,7 +151,16 @@ def _residual_observations(details, expected_spans, wire, query, provider, price
                 or not isinstance(spans, list) or not spans):
             _invalid_mixed()
         seen.add(trace_id)
+        if expected_context_spans is not None:
+            if 'contextSpans' not in detail or not isinstance(detail['contextSpans'], list):
+                _invalid_mixed()
+            context_spans = detail['contextSpans']
+        else:
+            if 'contextSpans' in detail:
+                _invalid_mixed()
+            context_spans = []
         span_count += len(spans)
+        context_span_count += len(context_spans)
         span_ids, owners = set(), set()
         for span in spans:
             if not isinstance(span, dict):
@@ -144,11 +168,33 @@ def _residual_observations(details, expected_spans, wire, query, provider, price
             sid = span.get('span_id')
             start = timestamp_ns(span.get('start_time_unix_nano'))
             if (not isinstance(sid, str) or not sid or sid in span_ids or span.get('trace_id') != trace_id
-                    or start is None or not wire['from'] * 1000000 <= start < wire['to'] * 1000000):
+                    or start is None or not from_ns <= start < to_ns):
+                _invalid_mixed()
+            if expected_context_spans is not None and (
+                not isinstance(span.get('attributes'), dict)
+                or not isinstance(span.get('parent_span_id'), str)
+            ):
                 _invalid_mixed()
             span_ids.add(sid)
             owners.add(str(provider._span_resource(span).get('aivision.agent.id') or ''))
-        provider._verify_scope(query, spans, verify_agent=False)
+        for span in context_spans:
+            if not isinstance(span, dict):
+                _invalid_mixed()
+            sid = span.get('span_id')
+            start = timestamp_ns(span.get('start_time_unix_nano'))
+            end_raw = span.get('end_time_unix_nano')
+            end = timestamp_ns(end_raw) if end_raw not in (None, '') else 0
+            if (not isinstance(sid, str) or not sid or sid in span_ids or span.get('trace_id') != trace_id
+                    or start is None or not 0 <= start < 2**64 or from_ns <= start < to_ns
+                    or end is None or not 0 <= end < 2**64
+                    or not isinstance(span.get('attributes'), dict)
+                    or not isinstance(span.get('resource_attributes'), dict)
+                    or not isinstance(span.get('parent_span_id'), str)):
+                _invalid_mixed()
+            span_ids.add(sid)
+            owners.add(str(provider._span_resource(span).get('aivision.agent.id') or ''))
+        all_spans = [*spans, *context_spans]
+        provider._verify_scope(query, all_spans, verify_agent=False)
         if len(owners) != 1 or '' in owners:
             _invalid_mixed()
         if owners != {wire['agent_uuid']}:
@@ -157,28 +203,72 @@ def _residual_observations(details, expected_spans, wire, query, provider, price
             calls = [project_observation(span, project_id=wire['space_id'], trace_id=trace_id, prices=prices)
                      for span in spans]
             observations.extend(sorted(calls, key=lambda item: (item['startTime'], item['id'])))
-        except (KeyError, TypeError, ValueError):
+            for span in context_spans:
+                context_observations.append(
+                    project_observation(span, project_id=wire['space_id'], trace_id=trace_id, prices=())
+                )
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
             _invalid_mixed()
     if span_count != expected_spans:
         _invalid_mixed()
-    return observations
+    if expected_context_spans is not None and context_span_count != expected_context_spans:
+        _invalid_mixed()
+    return observations, context_observations
 
 
-def read_mixed_pricing(payload, wire, query, provider, prices):
+def read_mixed_pricing(payload, wire, query, provider, prices, *, allow_pricing_context=True):
     """Reduce residual Spans without building Trace previews, lists or metrics."""
     projected = payload.get('projected')
     details = payload.get('raw')
     if (payload.get('complete') is not True or payload.get('supported') is not True
             or not isinstance(projected, dict) or not isinstance(details, list) or not details):
         _invalid_mixed()
-    decode_pricing_inventory(projected, wire)
+    projected_result = decode_pricing_inventory(projected, wire, allow_pricing_context=allow_pricing_context)
     meta = projected['meta']
     if (type(payload.get('traceCount')) is not int or type(payload.get('spanCount')) is not int
             or payload['traceCount'] != meta['traceCount'] + len(details)
             or not payload['traceCount'] <= payload['spanCount'] <= 500000 or payload['traceCount'] > 50000):
         _invalid_mixed()
-    observations = _residual_observations(details, payload['spanCount'] - meta['spanCount'], wire, query, provider, prices)
-    ambiguous = ambiguous_call_ids(observations)
+    top_has_ctx = 'pricingContext' in payload or 'contextSpanCount' in payload
+    proj_has_ctx = 'pricingContext' in meta or 'contextSpanCount' in meta
+    if top_has_ctx != proj_has_ctx or top_has_ctx and not allow_pricing_context:
+        _invalid_mixed()
+    if top_has_ctx:
+        expected_context_spans = payload.get('contextSpanCount')
+        if (payload.get('pricingContext') != 'v1'
+                or type(expected_context_spans) is not int
+                or not 0 <= expected_context_spans <= 500000 - payload['spanCount']):
+            _invalid_mixed()
+        verified_context = True
+    else:
+        expected_context_spans = None
+        verified_context = False
+    observations, context_observations = _residual_observations(
+        details, payload['spanCount'] - meta['spanCount'], expected_context_spans, wire, query, provider, prices,
+    )
+    ambiguous = ambiguous_call_ids([*observations, *context_observations])
+    if not verified_context:
+        raw_groups = defaultdict(list)
+        for call in observations:
+            if call['type'] in {'GENERATION', 'EMBEDDING'}:
+                raw_groups[pricing_identity(call['provider']), pricing_identity(call['model'])].append(call)
+        models_by_key = {(row['provider'], row['model']): row for row in projected_result['models']}
+        for (provider_name, model), calls in raw_groups.items():
+            raw_cov = cost_coverage(calls, _ambiguous_calls=ambiguous)
+            if raw_cov['additive']:
+                raw_cov = unverified_boundary_coverage(raw_cov)
+            existing = models_by_key.get((provider_name, model))
+            if existing is not None:
+                merged = combine_cost_coverage([existing['costCoverage'], raw_cov])
+                models_by_key[(provider_name, model)] = {
+                    'provider': provider_name, 'model': model, 'calls': merged['billableCalls'], 'costCoverage': merged,
+                }
+            else:
+                models_by_key[(provider_name, model)] = {
+                    'provider': provider_name, 'model': model, 'calls': raw_cov['billableCalls'], 'costCoverage': raw_cov,
+                }
+        models = sorted(models_by_key.values(), key=lambda row: (row['provider'] or '', row['model'] or ''))
+        return {'models': models, 'costCoverage': combine_cost_coverage(row['costCoverage'] for row in models)}
     if meta['billableCalls']:
         # Reuse integer receipts only when the residual amounts satisfy the
         # same precision bound as the already reduced observations.

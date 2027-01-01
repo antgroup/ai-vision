@@ -205,7 +205,9 @@ export function DiagnoserCard({
               </span>
             ) : (
               <span className="inline-flex h-5 items-center rounded bg-amber-500/8 px-1.5 text-xs text-amber-600 dark:text-amber-400">
-                {t("diagnose.diagnoser.modelUnconfigured")}
+                {diagnoser.modelConnectionUuid
+                  ? t("diagnose.diagnoser.modelUnknown")
+                  : t("diagnose.diagnoser.modelUnconfigured")}
               </span>
             ))}
         </div>

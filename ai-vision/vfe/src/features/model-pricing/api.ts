@@ -2,6 +2,7 @@ import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { scheduleNativeQuery } from "@/components/traces-otel/nativeQueryScheduler"
 import type {
   CatalogStatus,
+  ModelPricingExplain,
   PricingCandidate,
   PricingInventory,
   PricingRule,
@@ -53,12 +54,37 @@ export async function syncPricingCatalog(
     await api.post<Envelope<unknown>>(`${base(spaceId)}/sync`, { source })
   ).data
 }
+export function isPricingRuleConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiBusinessError &&
+    typeof error.data === "object" &&
+    error.data !== null &&
+    "error_key" in error.data &&
+    error.data.error_key === "PRICING_RULE_CONFLICT"
+  )
+}
+
 export async function createPricingRule(
   spaceId: string,
   input: PricingRuleInput
 ) {
   return throwOnApiError(
     await api.post<Envelope<PricingRule>>(`${base(spaceId)}/rules`, input)
+  ).data
+}
+export async function importPricingRules(
+  spaceId: string,
+  input: {
+    format: "json" | "yaml"
+    document: string
+    preview: boolean
+    catalogSnapshot?: string
+  }
+) {
+  return throwOnApiError(
+    await api.post<
+      Envelope<{ count: number; preview: boolean; rules: PricingRule[] }>
+    >(`${base(spaceId)}/rules/import`, input)
   ).data
 }
 export async function deletePricingRule(spaceId: string, uuid: string) {
@@ -71,14 +97,17 @@ export async function deletePricingRule(spaceId: string, uuid: string) {
 
 export const inventoryRetry = {
   retry: (failureCount: number, error: Error) =>
-    failureCount === 0 && error instanceof ApiBusinessError &&
-    error.statusCode === 429 && error.code === 3037 &&
+    failureCount === 0 &&
+    error instanceof ApiBusinessError &&
+    error.statusCode === 429 &&
+    error.code === 3037 &&
     inventoryRetryDelay(error) <= 30_000,
   retryDelay: (_attempt: number, error: Error) => inventoryRetryDelay(error),
 }
 
 function inventoryRetryDelay(error: Error) {
-  const header = error instanceof ApiBusinessError ? error.retryAfter?.trim() : undefined
+  const header =
+    error instanceof ApiBusinessError ? error.retryAfter?.trim() : undefined
   if (!header) return 1000
   if (/^\d+$/.test(header)) return Number(header) * 1000
   const date = Date.parse(header)
@@ -110,4 +139,31 @@ export async function getPricingInventory(
   if (data.complete !== true || data.provider !== "signoz")
     throw new Error("Incomplete native pricing inventory")
   return data
+}
+
+export interface ExplainModelPricingParams {
+  provider: string
+  model: string
+  at?: string
+  billingMode?: "pay_as_you_go" | "subscription"
+  responseModel?: string
+}
+
+export async function explainModelPricing(
+  spaceId: string,
+  params: ExplainModelPricingParams,
+  signal?: AbortSignal
+): Promise<ModelPricingExplain> {
+  const query = new URLSearchParams()
+  query.set("provider", params.provider)
+  query.set("model", params.model)
+  if (params.at) query.set("at", params.at)
+  if (params.billingMode) query.set("billingMode", params.billingMode)
+  if (params.responseModel) query.set("responseModel", params.responseModel)
+  return throwOnApiError(
+    await api.get<Envelope<ModelPricingExplain>>(
+      `${base(spaceId)}/explain?${query}`,
+      { signal }
+    )
+  ).data
 }

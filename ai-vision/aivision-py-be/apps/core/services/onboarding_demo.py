@@ -38,11 +38,26 @@ DEMO_AGENT_NAMES = {
 }
 _SAMPLE = Path(__file__).resolve().parent.parent / "fixtures" / "onboarding_demo.otlp"
 _SECOND_NS = 1_000_000_000
+_HOUR_NS = 60 * 60 * _SECOND_NS
 _SCENARIO_ATTRIBUTE = "aivision.demo.scenario"
-_SCENARIOS = {"session", "mcp", "skill", "decision", "memory"}
+_SCENARIOS = {
+    "session",
+    "mcp",
+    "skill",
+    "decision",
+    "memory",
+    "subagent",
+    "unknown_usage",
+}
 _SESSION_ATTRIBUTES = ("gen_ai.conversation.id", "langfuse.session.id", "session.id")
-# Keep the sample's roughly six-hour history inside the 24-hour demo dashboard.
-_MAX_SAMPLE_AGE_NS = 16 * 60 * 60 * _SECOND_NS
+_SCENE_ATTRIBUTE = "ant.agent.scene"
+# Current runs span about six hours and prior-period runs are 28-30 hours old.
+# Renewing the anchor after 16 hours keeps both cohorts inside the current and
+# previous 24-hour windows for the dashboard and Trace Assistant comparison.
+_MAX_SAMPLE_AGE_NS = 16 * _HOUR_NS
+_PERIOD_NS = 24 * _HOUR_NS
+# Allow for clock skew between the anchor and the query service.
+_READBACK_MARGIN_MS = 60_000
 
 
 class OnboardingDemoError(Exception):
@@ -274,9 +289,54 @@ def rebase_demo_sample(request, agent_uuid, state):
         scenarios[name] = entry
 
     offset = anchor - max(span.end_time_unix_nano for span in spans)
+    trace_ends = {}
+    for span in spans:
+        trace_ends[span.trace_id] = max(
+            trace_ends.get(span.trace_id, 0), span.end_time_unix_nano + offset
+        )
+    # The guided spend comparison needs complete pricing in both 24-hour
+    # periods. The unreported-usage example must stay older than both.
+    unknown = anchors["unknown_usage"].trace_id
+    oldest_priced = anchor - 2 * _PERIOD_NS
+    previous = [
+        trace_id
+        for trace_id in trace_counts
+        if trace_id != unknown
+        and oldest_priced <= trace_ends[trace_id] < anchor - _PERIOD_NS
+    ]
+    if (
+        not previous
+        or trace_ends[unknown] >= oldest_priced
+        or any(
+            end < oldest_priced
+            for trace_id, end in trace_ends.items()
+            if trace_id != unknown
+        )
+    ):
+        raise OnboardingDemoError("Sample comparison periods are incomplete")
+    previous_trace = previous[0]
+    traces_to_check[previous_trace] = trace_counts[previous_trace]
+    # Each anchored batch has its own scene. Renewed or upgraded batches can
+    # remain in the Space without inflating the active comparison.
+    batch = sha256(namespace).hexdigest()[:12]
+    priced_scene = f"demo-{batch}"
+    unknown_scene = f"demo-unknown-{batch}"
     for resource in request.resource_spans:
-        resource.resource.attributes.add(
-            key="aivision.onboarding.demo", value={"bool_value": True}
+        trace_ids = {
+            span.trace_id for scope in resource.scope_spans for span in scope.spans
+        }
+        if unknown in trace_ids and len(trace_ids) != 1:
+            raise OnboardingDemoError("Sample resources mix comparison scopes")
+        attributes = resource.resource.attributes
+        for index in reversed(range(len(attributes))):
+            if attributes[index].key == _SCENE_ATTRIBUTE:
+                del attributes[index]
+        attributes.add(key="aivision.onboarding.demo", value={"bool_value": True})
+        attributes.add(
+            key=_SCENE_ATTRIBUTE,
+            value={
+                "string_value": unknown_scene if unknown in trace_ids else priced_scene
+            },
         )
     for span in spans:
         span.trace_id = rebase_id(span.trace_id)
@@ -301,4 +361,26 @@ def rebase_demo_sample(request, agent_uuid, state):
         "comparison_trace_id": rebase_id(comparison).hex(),
         "comparison_span_count": trace_counts[comparison],
         "scenarios": scenarios,
+        "cost_comparison": {
+            "scene": priced_scene,
+            "previous_trace_id": rebase_id(previous_trace).hex(),
+            "previous_span_count": trace_counts[previous_trace],
+        },
     }, {rebase_id(trace_id).hex(): count for trace_id, count in traces_to_check.items()}
+
+
+def demo_readback_window(request):
+    """Epoch-millisecond bounds that cover every span of a rebased sample."""
+    spans = [
+        span
+        for resource in request.resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+    ]
+    if not spans:
+        raise OnboardingDemoError("Sample Trace export is incomplete")
+    return {
+        "from": min(span.start_time_unix_nano for span in spans) // 1_000_000
+        - _READBACK_MARGIN_MS,
+        "to": max(span.end_time_unix_nano for span in spans) // 1_000_000 + 1,
+    }

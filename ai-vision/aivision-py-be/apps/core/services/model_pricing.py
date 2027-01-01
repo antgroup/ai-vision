@@ -11,12 +11,15 @@ import re
 import stat
 import zipfile
 import zlib
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 
 import requests as http_requests
+import yaml
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -27,6 +30,7 @@ from apps.core.trace_query.routing import resolve_signoz_runtime_config
 from apps.core.trace_query.semantics.usage import pricing_identity
 from apps.core.trace_query.types import BaseTraceQuery, TraceQueryServiceError
 from apps.core.models.model_pricing import ModelPricingCatalogSnapshot, ModelPricingCatalogState, ModelPricingRule
+from apps.core.services.tariffs import TariffError, normalize_supplier_defaults, normalize_tariff
 from apps.core.services.official_model_pricing import CATALOG_PRICE_PRIORITY
 from apps.core.services.publisher_subscription_prices import subscription_price_supplements
 
@@ -61,8 +65,13 @@ class PricingValidationError(PricingError):
         self.public_message = public_message
 
 
+class PricingRuleConflict(PricingValidationError):
+    """An active rule already occupies the requested effective time."""
+
+
 def _identity(value, name, maximum):
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum or any(ord(c) < 32 for c in value):
+    if (not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum
+            or any(ord(c) < 32 or 0xd800 <= ord(c) <= 0xdfff for c in value)):
         raise PricingValidationError(f'Invalid {name}')
     return value.strip()
 
@@ -388,22 +397,33 @@ def search_catalog(*, provider='', model='', q='', reference=False):
 
 def serialize_rule(rule):
     return {'uuid': rule.uuid, 'provider': rule.provider, 'model': rule.model, 'kind': rule.kind,
-            'rates': rule.rates, 'estimateListPrice': rule.estimate_list_price,
+            'rates': {key: value for key, value in rule.rates.items() if key != 'tariff'},
+            **({'tariff': rule.rates['tariff']} if 'tariff' in rule.rates else {}),
+            'estimateListPrice': rule.estimate_list_price,
             'effectiveFrom': rule.effective_from.isoformat(), 'version': rule.uuid,
             'catalogProvider': rule.catalog_provider or None, 'catalogModel': rule.catalog_model or None,
             'catalogSnapshot': rule.catalog_snapshot or None, 'active': rule.gmt_deleted is None,
             'createdAt': rule.gmt_create.isoformat()}
 
 
-@transaction.atomic
-def create_rule(*, space, user, data):
+def _lock_pricing_space(space, user):
     from apps.core.permissions.constants import MODEL_PRICING_MANAGE
     from apps.core.permissions.space import require_space_permission
     space = Space.objects.select_for_update().get(pk=space.pk)
     require_space_permission(user=user, space_id=space.uuid, permission=MODEL_PRICING_MANAGE, lock=True)
+    return space
+
+
+@transaction.atomic
+def create_rule(*, space, user, data):
+    return _create_locked_rule(space=_lock_pricing_space(space, user), user=user, data=data,
+                               get_snapshot=_current_snapshot)
+
+
+def _create_locked_rule(*, space, user, data, get_snapshot):
     if not isinstance(data, dict):
         raise PricingValidationError('Rule must be an object')
-    allowed = {'provider', 'model', 'kind', 'rates', 'effectiveFrom', 'catalogProvider', 'catalogModel', 'catalogSnapshot', 'estimateListPrice'}
+    allowed = {'provider', 'model', 'kind', 'rates', 'effectiveFrom', 'catalogProvider', 'catalogModel', 'catalogSnapshot', 'estimateListPrice', 'tariff'}
     if set(data) - allowed:
         raise PricingValidationError('Unknown pricing rule fields')
     provider = _identity(data.get('provider'), 'provider', 128)
@@ -415,6 +435,8 @@ def create_rule(*, space, user, data):
     kind = data.get('kind')
     if kind not in ('manual', 'alias', 'reference', 'subscription'):
         raise PricingValidationError('Invalid pricing rule kind')
+    if 'tariff' in data and (kind != 'manual' or 'rates' in data):
+        raise PricingValidationError('Tariffs are a manual rule alternative to token rates')
     estimate_list_price = data.get('estimateListPrice', False)
     if type(estimate_list_price) is not bool or (estimate_list_price and kind != 'subscription'):
         raise PricingValidationError(
@@ -430,7 +452,7 @@ def create_rule(*, space, user, data):
         )
     if ModelPricingRule.objects.filter(space=space, provider=provider, model=model, kind=kind,
             effective_from=effective, gmt_deleted__isnull=True).exists():
-        raise PricingValidationError(
+        raise PricingRuleConflict(
             'Deactivate the existing rule for this model, kind and effective time before replacing it'
         )
     catalog_provider = catalog_model = catalog_snapshot = ''
@@ -445,14 +467,20 @@ def create_rule(*, space, user, data):
             )
         rates = {}
     elif kind == 'manual':
-        material = data.get('rates')
-        if not isinstance(material, dict) or set(material) - set(RATE_KEYS):
-            raise PricingValidationError('Unsupported rate fields')
-        rates = {key: _rate(material.get(key)) for key in RATE_KEYS}
-        if rates['input'] is None or rates['output'] is None:
-            raise PricingValidationError(
-                'Manual input and output rates are required; use explicit zero for free tokens'
-            )
+        if 'tariff' in data:
+            try:
+                rates = {'tariff': normalize_tariff(data['tariff'])}
+            except TariffError as exc:
+                raise PricingValidationError(str(exc)) from None
+        else:
+            material = data.get('rates')
+            if not isinstance(material, dict) or set(material) - set(RATE_KEYS):
+                raise PricingValidationError('Unsupported rate fields')
+            rates = {key: _rate(material.get(key)) for key in RATE_KEYS}
+            if rates['input'] is None or rates['output'] is None:
+                raise PricingValidationError(
+                    'Manual input and output rates are required; use explicit zero for free tokens'
+                )
         if any(data.get(key) for key in ('catalogProvider', 'catalogModel', 'catalogSnapshot')):
             raise PricingValidationError('Manual rules cannot select a catalog model')
     else:
@@ -462,7 +490,7 @@ def create_rule(*, space, user, data):
             raise PricingValidationError(
                 'Aliases require the same billing provider; explicitly use reference for another host'
             )
-        snapshot = _current_snapshot()
+        snapshot = get_snapshot()
         if not snapshot or (data.get('catalogSnapshot') and data['catalogSnapshot'] != snapshot.snapshot_id):
             raise PricingValidationError(
                 'Catalog changed or is unavailable; refresh candidates before saving'
@@ -478,6 +506,125 @@ def create_rule(*, space, user, data):
         effective_from=effective, rates=rates, estimate_list_price=estimate_list_price,
         catalog_provider=catalog_provider, catalog_model=catalog_model,
         catalog_snapshot=catalog_snapshot)
+
+
+MAX_RULE_IMPORT_BYTES = 1024 * 1024
+MAX_RULE_IMPORT_COUNT = 500
+
+
+def _unique_rule_mapping(pairs):
+    result = {}
+    for key, value in pairs:
+        if not isinstance(key, str) or key in result:
+            raise PricingValidationError('Rule document keys must be unique strings')
+        result[key] = value
+    return result
+
+
+def _parse_rule_yaml(material):
+    """Read plain data nodes without dispatching to document-selected constructors."""
+    for token in yaml.scan(material, Loader=yaml.SafeLoader):
+        if isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken, yaml.tokens.TagToken)):
+            raise PricingValidationError('YAML anchors, aliases and explicit tags are unsupported')
+
+    loader = yaml.SafeLoader(material)
+
+    def read(node):
+        if isinstance(node, yaml.MappingNode):
+            return _unique_rule_mapping((read(key), read(value)) for key, value in node.value)
+        if isinstance(node, yaml.SequenceNode):
+            return [read(item) for item in node.value]
+        if not isinstance(node, yaml.ScalarNode):
+            raise PricingValidationError('Invalid YAML rule document')
+        if node.tag in ('tag:yaml.org,2002:str', 'tag:yaml.org,2002:timestamp'):
+            return node.value
+        if node.tag == 'tag:yaml.org,2002:float':
+            return Decimal(node.value)
+        if node.tag == 'tag:yaml.org,2002:int':
+            return loader.construct_yaml_int(node)
+        if node.tag == 'tag:yaml.org,2002:bool':
+            return loader.construct_yaml_bool(node)
+        if node.tag == 'tag:yaml.org,2002:null':
+            return None
+        raise PricingValidationError('Unsupported YAML scalar')
+
+    try:
+        return read(loader.get_single_node())
+    finally:
+        loader.dispose()
+
+
+def parse_rule_import(data):
+    """Accept a bounded, credential-free JSON or YAML rule document."""
+    if not isinstance(data, dict) or set(data) - {'catalogSnapshot'} != {'format', 'document', 'preview'}:
+        raise PricingValidationError('Expected format, document and preview')
+    if 'catalogSnapshot' in data:
+        _identity(data['catalogSnapshot'], 'catalog snapshot', 64)
+    material, format_name, preview = data['document'], data['format'], data['preview']
+    try:
+        if (not isinstance(material, str) or len(material.encode('utf-8')) > MAX_RULE_IMPORT_BYTES
+                or format_name not in ('json', 'yaml') or type(preview) is not bool):
+            raise PricingValidationError('Invalid import format or document size')
+        if format_name == 'json':
+            parsed = json.loads(material, parse_float=Decimal, object_pairs_hook=_unique_rule_mapping)
+        else:
+            parsed = _parse_rule_yaml(material)
+    except (ValueError, InvalidOperation, yaml.YAMLError, RecursionError) as exc:
+        if isinstance(exc, PricingValidationError):
+            raise
+        raise PricingValidationError('Invalid rule import document') from None
+    if (not isinstance(parsed, dict) or set(parsed) - {'rules', 'supplierDefaults'}
+            or not isinstance(parsed.get('rules'), list) or not 1 <= len(parsed['rules']) <= MAX_RULE_IMPORT_COUNT):
+        raise PricingValidationError('Expected a rules array of 1 to 500 entries')
+    defaults = parsed.get('supplierDefaults', {})
+    if not isinstance(defaults, dict) or len(defaults) > MAX_RULE_IMPORT_COUNT:
+        raise PricingValidationError('Invalid supplier defaults')
+    normalized_defaults = {}
+    for provider, fields in defaults.items():
+        provider = _identity(provider, 'supplier default provider', 128)
+        if provider in normalized_defaults or not pricing_identity(provider):
+            raise PricingValidationError('Supplier defaults require unique known providers')
+        if not isinstance(fields, dict) or set(fields) - {'currency', 'usdPerCurrencyUnit', 'discount'}:
+            raise PricingValidationError('Supplier defaults allow currency, conversion and discount only')
+        try:
+            normalized_defaults[provider] = normalize_supplier_defaults(fields)
+        except TariffError as exc:
+            raise PricingValidationError(f'Invalid supplier defaults: {exc}') from None
+    rules = []
+    for rule in parsed['rules']:
+        if isinstance(rule, dict) and isinstance(rule.get('provider'), str) and isinstance(rule.get('tariff'), dict):
+            fields = normalized_defaults.get(rule['provider'].strip(), {}).copy()
+            if 'currency' in rule['tariff'] and rule['tariff']['currency'] != fields.get('currency'):
+                fields.pop('usdPerCurrencyUnit', None)
+            rule = {**rule, 'tariff': {**fields, **rule['tariff']}}
+        rules.append(rule)
+    return rules, preview
+
+
+@transaction.atomic
+def import_rules(*, space, user, data):
+    rules, preview = parse_rule_import(data)
+    space = _lock_pricing_space(space, user)
+    # All catalog-backed rows in this transaction use the same immutable rates.
+    get_snapshot = cache(_current_snapshot)
+    reviewed = data.get('catalogSnapshot')
+    serialized = []
+    for index, rule in enumerate(rules, start=1):
+        try:
+            if isinstance(rule, dict) and rule.get('kind') in ('alias', 'reference'):
+                pin = rule.get('catalogSnapshot')
+                if reviewed and pin and pin != reviewed:
+                    raise PricingValidationError('Catalog snapshot differs from the preview')
+                if not preview and not (reviewed or pin):
+                    raise PricingValidationError('Preview catalog prices before importing')
+                rule = {**rule, 'catalogSnapshot': reviewed or pin}
+            saved = _create_locked_rule(space=space, user=user, data=rule, get_snapshot=get_snapshot)
+            serialized.append(serialize_rule(saved))
+        except PricingValidationError as exc:
+            raise PricingValidationError(f'Rule {index}: {exc.public_message}') from None
+    if preview:
+        transaction.set_rollback(True)
+    return {'count': len(serialized), 'preview': preview, 'rules': serialized}
 
 
 def get_space_model_prices(space):
@@ -517,12 +664,126 @@ def get_space_model_prices(space):
     return IndexedModelPrices(prices)
 
 
+_MAX_EPOCH_MS = 253402300799999
+
+
+def _parse_explain_time(params):
+    if 'at' not in params:
+        return timezone.now().astimezone(UTC), None
+    raw = params.get('at')
+    if not isinstance(raw, str) or not raw.strip():
+        raise PricingValidationError('at must be an explicit ISO timestamp with timezone or epoch milliseconds')
+    text = raw.strip()
+    if text.isascii() and text.isdigit():
+        try:
+            ms = int(text)
+            if ms > _MAX_EPOCH_MS:
+                raise OverflowError
+            seconds, millis = divmod(ms, 1000)
+            return datetime.fromtimestamp(seconds, tz=UTC).replace(microsecond=millis * 1000), text
+        except (ValueError, TypeError, OverflowError, OSError):
+            raise PricingValidationError('at must be a valid epoch millisecond timestamp') from None
+    try:
+        parsed = parse_datetime(text)
+        if parsed is None or timezone.is_naive(parsed):
+            raise ValueError
+        return parsed.astimezone(UTC), text
+    except (TypeError, ValueError, OverflowError, OSError):
+        raise PricingValidationError('at must be an explicit ISO timestamp with timezone or epoch milliseconds') from None
+
+
+def space_rule_history(*, space, rules, params=None):
+    """Evaluate server-resolved history for all active Space rule groups in one pass."""
+    from apps.core.services.model_pricing_explain import explain_model_price
+
+    at_dt, _ = _parse_explain_time(params or {})
+    history_at = at_dt.isoformat()
+    if not rules:
+        return history_at, []
+
+    groups = {}
+    for rule in rules:
+        groups.setdefault((rule.provider, rule.model), {})[rule.uuid] = rule.gmt_create
+
+    prices = get_space_model_prices(space)
+    history = []
+    for provider, model in sorted(
+        groups, key=lambda item: (item[0].casefold(), item[1].casefold(), item[0], item[1])
+    ):
+        explained = explain_model_price(
+            provider=provider,
+            model=model,
+            prices=prices,
+            at=at_dt,
+            space_rule_meta=groups[provider, model],
+        )
+        history.append({
+            'provider': explained['provider'],
+            'model': explained['model'],
+            'requestedProvider': explained['requestedProvider'],
+            'requestedModel': explained['requestedModel'],
+            'at': explained['at'],
+            'valuationContext': explained['valuationContext'],
+            'hasInvalidPriceConfiguration': explained['hasInvalidPriceConfiguration'],
+            'resolution': explained['resolution'],
+            'savedVersions': explained['savedVersions'],
+            'intervals': explained['intervals'],
+        })
+    return history_at, history
+
+
+def explain_model_pricing(*, space, params):
+    """Explain the effective price rule and history for a provider/model at a time."""
+    from apps.core.services.model_pricing_explain import explain_model_price
+
+    allowed = {'provider', 'model', 'at', 'billingMode', 'responseModel'}
+    if set(params) - allowed:
+        raise PricingValidationError('Unknown explain query parameter')
+    provider = _identity(params.get('provider'), 'provider', 128)
+    model = _identity(params.get('model'), 'model', 256)
+    at_dt, requested_at = _parse_explain_time(params)
+    billing_mode = None
+    if 'billingMode' in params:
+        raw_mode = params.get('billingMode')
+        if raw_mode not in ('pay_as_you_go', 'subscription'):
+            raise PricingValidationError('billingMode must be pay_as_you_go or subscription')
+        billing_mode = raw_mode
+    response_model = None
+    if 'responseModel' in params:
+        response_model = _identity(params.get('responseModel'), 'responseModel', 256)
+
+    prices = get_space_model_prices(space)
+    norm_provider, norm_model = pricing_identity(provider), pricing_identity(model)
+    lookup_provider, lookup_model = (
+        (norm_provider, norm_model) if norm_provider and norm_model else (provider, model)
+    )
+    space_rule_meta = dict(
+        ModelPricingRule.objects.filter(
+            space=space,
+            provider=lookup_provider,
+            model=lookup_model,
+            gmt_deleted__isnull=True,
+        ).values_list('uuid', 'gmt_create')
+    )
+    result = explain_model_price(
+        provider=provider,
+        model=model,
+        prices=prices,
+        at=at_dt,
+        requested_at=requested_at,
+        billing_mode=billing_mode,
+        response_model=response_model,
+        space_rule_meta=space_rule_meta,
+    )
+    return {**result, 'warnings': list(WARNINGS)}
+
+
 def native_inventory(*, space, user, params):
     """Only complete native windows may establish observed model coverage."""
     from collections import defaultdict
     from apps.core.services.onboarding_demo import reserved_demo_agent_uuid
     from apps.core.trace_query.signoz.provider import SignozTraceProvider
-    from apps.core.trace_query.semantics.usage import aggregate_usage
+    from apps.core.trace_query.semantics.usage import aggregate_usage, ambiguous_call_ids, unverified_boundary_coverage
     from apps.core.trace_query.semantics.observations import timestamp_ns
     allowed = {'from', 'to', 'agent_product', 'agent_uuid'}
     if set(params) - allowed:
@@ -571,7 +832,9 @@ def native_inventory(*, space, user, params):
     # provider retains its verified raw fallback for older data planes.
     provider = SignozTraceProvider()
     try:
-        window, meta = provider._window(query, _metrics=True, _pricing_inventory=bool(query.agent_uuid))
+        window, meta = provider._window(
+            query, _metrics=True, _pricing_inventory=bool(query.agent_uuid), _pricing_context=True,
+        )
     except TraceQueryServiceError as exc:
         if exc.code != 3036 or not query.agent_uuid:
             raise
@@ -607,19 +870,42 @@ def native_inventory(*, space, user, params):
                 if owner == demo_uuid:
                     continue
             observations.append(observation)
+    context_observations = []
+    for observation in meta.get('pricingContextObservations', ()):
+        if demo_uuid is not None:
+            resource = observation.get('resourceAttributes') or {}
+            if resource.get('aivision.agent.id') == demo_uuid:
+                continue
+        context_observations.append(observation)
+    # A call inside the time window can have a billable parent outside it.
+    ambiguous = ambiguous_call_ids([*observations, *context_observations])
     selected = [observation for observation in observations
                 if (stamp := timestamp_ns(observation.get('startTime'))) is not None
                 and frozen['from'] * 1000000 <= stamp < frozen['to'] * 1000000]
+    if meta.get('pricingContext') == 'v1':
+        unverified_trace_ids = frozenset()
+    elif 'unverifiedRawTraceIds' in meta:
+        unverified_trace_ids = frozenset(meta['unverifiedRawTraceIds'])
+    else:
+        unverified_trace_ids = frozenset(
+            trace.get('id') or row.get('trace_id')
+            for row, trace in zip(window.rows, window.traces, strict=True)
+        )
     groups = defaultdict(list)
     for observation in selected:
         if observation.get('type') in {'GENERATION', 'EMBEDDING'}:
             groups[(pricing_identity(observation.get('provider')), pricing_identity(observation.get('model')))].append(observation)
     models = []
-    for (provider, model), calls in sorted(groups.items(), key=lambda row: (row[0][0] or '', row[0][1] or '')):
-        usage = aggregate_usage(calls, context=observations)
+    for (provider_name, model), calls in sorted(groups.items(), key=lambda row: (row[0][0] or '', row[0][1] or '')):
+        usage = aggregate_usage(calls, _ambiguous_calls=ambiguous)
         coverage = usage['costCoverage']
-        models.append({'provider': provider, 'model': model, 'calls': coverage['billableCalls'], 'costCoverage': coverage})
-    return {**result, 'models': models, 'costCoverage': aggregate_usage(selected, context=observations)['costCoverage']}
+        if coverage['additive'] and any(call.get('traceId') in unverified_trace_ids for call in calls):
+            coverage = unverified_boundary_coverage(coverage)
+        models.append({'provider': provider_name, 'model': model, 'calls': coverage['billableCalls'], 'costCoverage': coverage})
+    overall = aggregate_usage(selected, _ambiguous_calls=ambiguous)['costCoverage']
+    if overall['additive'] and any(obs.get('type') in {'GENERATION', 'EMBEDDING'} and obs.get('traceId') in unverified_trace_ids for obs in selected):
+        overall = unverified_boundary_coverage(overall)
+    return {**result, 'models': models, 'costCoverage': overall}
 
 
 class InventoryScopeNotFound(PricingError):

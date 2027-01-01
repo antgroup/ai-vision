@@ -53,6 +53,7 @@ from apps.core.telemetry_import.service import (
 )
 from apps.core.telemetry_import.testing import FixtureTelemetryImportAdapter
 from apps.core.telemetry_import.wake import check_wake_path_writable, resolve_wake_path
+from apps.core.telemetry_import.worker import claim_job
 from apps.core.tests.helpers import (
     create_local_user,
     create_test_agent,
@@ -327,6 +328,110 @@ class TelemetryImportAPITests(TestCase):
                                 self.request(method, endpoint).status_code, status
                             )
 
+    def test_team_readiness_lists_unique_source_metadata_and_eligible_agents(self):
+        self.source.config["langfuse_host"] += "/subpath?token=private#secret"
+        self.source.save(update_fields=["config"])
+        pending = create_test_agent(
+            space=self.space,
+            agent_type=self.agent_type,
+            agent_product="import",
+            name="Pending",
+            custom_name="Checkout Agent",
+            status=2,
+        )
+        invalid_type = AgentTypeConfig.objects.create(
+            agent_name="invalid-readiness", agent_product="invalid-readiness"
+        )
+        create_test_agent(
+            space=self.space,
+            agent_type=invalid_type,
+            agent_product="invalid-readiness",
+            name="Missing filter",
+        )
+        DataSource.objects.create(
+            agent_type=invalid_type,
+            datasource_type="traces",
+            source_system="signoz",
+            enabled=1,
+            config={"agent_product_filter": " "},
+        )
+        default_source = DataSource.objects.create(
+            agent_type=invalid_type,
+            datasource_type="traces",
+            source_system="langfuse",
+            enabled=1,
+            is_default=1,
+            config={"langfuse_host": "https://name:password@hidden.example"},
+        )
+
+        response = self.request(suffix="/readiness")
+        self.assertEqual(response.status_code, 200)
+        readiness = response.json()["data"]
+        self.assertEqual(
+            readiness["reusable_datasources"],
+            [
+                {
+                    "id": default_source.pk,
+                    "source_type": "langfuse",
+                    "name": invalid_type.agent_name,
+                    "host": "",
+                    "is_default": True,
+                },
+                {
+                    "id": self.source.pk,
+                    "source_type": "langfuse",
+                    "name": self.agent_type.agent_name,
+                    "host": "https://fixture.example",
+                    "is_default": bool(self.source.is_default),
+                },
+            ],
+        )
+        for secret in ("public_key", "secret_key", "token=private", "password"):
+            self.assertNotContains(response, secret)
+        self.assertEqual(
+            readiness["eligible_agents"],
+            [
+                {
+                    "uuid": agent.uuid,
+                    "name": agent.name,
+                    "custom_name": custom_name,
+                    "agent_product": agent.agent_product,
+                    "status": agent.status,
+                }
+                for agent, custom_name in (
+                    (pending, "Checkout Agent"),
+                    (self.agent, None),
+                )
+            ],
+        )
+
+    def test_personal_readiness_only_lists_sources_and_agents_owned_by_caller(self):
+        foreign_type = AgentTypeConfig.objects.create(
+            agent_name="foreign-readiness", agent_product="foreign-readiness"
+        )
+        self.foreign_agent.agent_type = foreign_type
+        self.foreign_agent.save(update_fields=["agent_type"])
+        for source in (self.source, self.target_source):
+            DataSource.objects.create(
+                agent_type=foreign_type,
+                datasource_type=source.datasource_type,
+                source_system=source.source_system,
+                enabled=1,
+                config=source.config,
+            )
+
+        response = self.request(suffix="/readiness", space=self.personal)
+        self.assertEqual(response.status_code, 200)
+        readiness = response.json()["data"]
+        self.assertEqual(
+            [source["id"] for source in readiness["reusable_datasources"]],
+            [self.source.pk],
+        )
+        self.assertEqual(
+            [agent["uuid"] for agent in readiness["eligible_agents"]],
+            [self.personal_agent.uuid],
+        )
+
     def test_personal_owner_has_access_and_must_own_the_agent(self):
         self.assertEqual(
             self.request(suffix="/readiness", space=self.personal).status_code, 200
@@ -440,6 +545,24 @@ class TelemetryImportAPITests(TestCase):
                 self.assertEqual(job.credentials_ciphertext, "")
         self.source.refresh_from_db()
         self.assertEqual(self.source.config, source_config)
+
+    def test_historical_job_exposes_target_product_when_agent_is_disabled(self):
+        job = self.job()
+        self.set_state(job, State.CLOSED)
+        self.agent.status = 0
+        self.agent.save(update_fields=["status"])
+
+        detail = self.request(suffix=f"/{job.uuid}")
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(
+            detail.data["data"]["target_agent_product"], self.agent.agent_product
+        )
+        jobs = self.request()
+        self.assertEqual(jobs.status_code, 200, jobs.data)
+        self.assertEqual(
+            jobs.data["data"]["items"][0]["target_agent_product"],
+            self.agent.agent_product,
+        )
 
     def test_unknown_source_and_illegal_transitions(self):
         self.assert_error(
@@ -1245,6 +1368,130 @@ class TelemetryImportAPITests(TestCase):
         self.assertFalse(TelemetryImportJob.objects.exists())
         job = self.job(rate_limit_rps=0.1)
         self.assertEqual(job.rate_limit_rps, 0.1)
+
+    def test_create_with_replace_job_uuid_retires_only_unstarted_scoped_drafts(self):
+        # Unstarted draft -> retired atomically when replacement is created (before /check).
+        draft_a = self.job()
+        self.assertEqual(draft_a.state, State.DRAFT)
+        self.assertNotEqual(draft_a.credentials_ciphertext, "")
+
+        draft_b = self.job(replace_job_uuid=draft_a.uuid)
+        draft_a.refresh_from_db()
+        self.assertEqual(draft_a.state, State.CANCELLED)
+        self.assertIsNotNone(draft_a.finished_at)
+        self.assertEqual(draft_a.credentials_ciphertext, "")
+        self.assertTrue(
+            SpaceOperationLog.objects.filter(
+                space=self.space,
+                action="cancel_telemetry_import",
+                target_display=draft_a.uuid,
+            ).exists()
+        )
+        self.assertEqual(draft_b.state, State.DRAFT)
+        self.assertNotEqual(draft_b.credentials_ciphertext, "")
+
+        # Unstarted ready job -> retired atomically when replacement is created.
+        self.assertEqual(self.action(draft_b, "check").status_code, 200)
+        draft_b.refresh_from_db()
+        self.assertEqual(draft_b.state, State.READY)
+
+        draft_c = self.job(replace_job_uuid=draft_b.uuid)
+        draft_b.refresh_from_db()
+        self.assertEqual(draft_b.state, State.CANCELLED)
+        self.assertIsNotNone(draft_b.finished_at)
+        self.assertEqual(draft_b.credentials_ciphertext, "")
+        self.assertTrue(
+            SpaceOperationLog.objects.filter(
+                space=self.space,
+                action="cancel_telemetry_import",
+                target_display=draft_b.uuid,
+            ).exists()
+        )
+
+        # Queued job (started via real transition_job) -> untouched with credentials intact.
+        self.assertEqual(self.action(draft_c, "check").status_code, 200)
+        queued_c = transition_job(self.space, self.admin, draft_c.uuid, "start")
+        self.assertEqual(queued_c.state, State.QUEUED)
+        queued_creds = queued_c.credentials_ciphertext
+        self.assertNotEqual(queued_creds, "")
+
+        draft_d = self.job(replace_job_uuid=queued_c.uuid)
+        queued_c.refresh_from_db()
+        self.assertEqual(queued_c.state, State.QUEUED)
+        self.assertIsNone(queued_c.finished_at)
+        self.assertEqual(queued_c.credentials_ciphertext, queued_creds)
+        self.assertEqual(draft_d.state, State.DRAFT)
+
+        # Running job (claimed via real worker claim_job) -> untouched with credentials intact.
+        claimed = claim_job()
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.pk, queued_c.pk)
+        self.assertEqual(claimed.state, State.RUNNING)
+
+        draft_e = self.job(replace_job_uuid=claimed.uuid)
+        claimed.refresh_from_db()
+        self.assertEqual(claimed.state, State.RUNNING)
+        self.assertIsNone(claimed.finished_at)
+        self.assertEqual(claimed.credentials_ciphertext, queued_creds)
+        self.assertEqual(draft_e.state, State.DRAFT)
+
+        # Cross-space and other Personal Space user jobs -> untouched.
+        personal_draft = self.job(space=self.personal, agent=self.personal_agent)
+        personal_creds = personal_draft.credentials_ciphertext
+        self.job(replace_job_uuid=personal_draft.uuid)
+        personal_draft.refresh_from_db()
+        self.assertEqual(personal_draft.state, State.DRAFT)
+        self.assertEqual(personal_draft.credentials_ciphertext, personal_creds)
+
+        foreign_draft = TelemetryImportJob.objects.create(
+            space=self.personal,
+            creator=self.developer,
+            target_agent=self.foreign_agent,
+            source_type="langfuse",
+            credential_source=TelemetryImportJob.CredentialSource.MANUAL,
+            source_host="https://fixture.example",
+            source_project_id="fixture-project",
+            credentials_ciphertext=personal_creds,
+            window_from=self.start,
+            window_to=self.end,
+            rate_limit_rps=5.0,
+            state=State.READY,
+        )
+        self.job(
+            space=self.personal,
+            agent=self.personal_agent,
+            replace_job_uuid=foreign_draft.uuid,
+        )
+        foreign_draft.refresh_from_db()
+        self.assertEqual(foreign_draft.state, State.READY)
+        self.assertEqual(foreign_draft.credentials_ciphertext, personal_creds)
+
+        # Failed replacement creation -> target ready job stays untouched with credentials intact.
+        self.set_state(claimed, State.CANCELLED)
+        self.assertEqual(self.action(draft_e, "check").status_code, 200)
+        draft_e.refresh_from_db()
+        self.assertEqual(draft_e.state, State.READY)
+        ready_creds = draft_e.credentials_ciphertext
+
+        self.assert_error(
+            self.create(replace_job_uuid=draft_e.uuid, rate_limit_rps=0.01),
+            400,
+            "invalid_rate_limit",
+        )
+        with patch.object(
+            self.adapter,
+            "test_connection",
+            side_effect=ValueError("bad credentials"),
+        ):
+            self.assert_error(
+                self.create(replace_job_uuid=draft_e.uuid),
+                400,
+                "source_connection_failed",
+            )
+        draft_e.refresh_from_db()
+        self.assertEqual(draft_e.state, State.READY)
+        self.assertIsNone(draft_e.finished_at)
+        self.assertEqual(draft_e.credentials_ciphertext, ready_creds)
 
     def test_lifecycle_and_progress(self):
         probe = self.request("post", "/test-connection", self.source_payload())

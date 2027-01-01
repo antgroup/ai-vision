@@ -8,6 +8,7 @@ const spacePositions = new Map<string, number>([
   ["model-pricing", 1],
   [PRICING_INVENTORY_QUERY, 1],
   ["model-pricing-catalog", 1],
+  ["model-pricing-explain", 1],
   ["nativeTraceList", 1],
   ["nativeTraceDetail", 1],
   ["nativeSpanDetail", 1],

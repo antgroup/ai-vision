@@ -52,6 +52,10 @@ type persistentQueue[T any] struct {
 	logger *zap.Logger
 	client storage.Client
 
+	// In-flight requests already own a durable dispatch entry. Replay them
+	// directly without competing with waiting requests for queue capacity.
+	replay chan uint64
+
 	// isRequestSized indicates whether the queue is sized by the number of requests.
 	isRequestSized bool
 
@@ -65,10 +69,6 @@ type persistentQueue[T any] struct {
 }
 
 const (
-	zapKey           = "key"
-	zapErrorCount    = "errorCount"
-	zapNumberOfItems = "numberOfItems"
-
 	readIndexKey                = "ri"
 	writeIndexKey               = "wi"
 	currentlyDispatchedItemsKey = "di"
@@ -102,23 +102,36 @@ func NewPersistentQueue[T any](set PersistentQueueSettings[T]) Queue[T] {
 	}
 }
 
+// IsPersistent reports whether the queue leaves shutdown-interrupted items in storage.
+func IsPersistent[T any](q Queue[T]) bool {
+	_, ok := q.(*persistentQueue[T])
+	return ok
+}
+
 // Start starts the persistentQueue with the given number of consumers.
 func (pq *persistentQueue[T]) Start(ctx context.Context, host component.Host) error {
 	storageClient, err := toStorageClient(ctx, pq.set.StorageID, host, pq.set.ExporterSettings.ID, pq.set.DataType)
 	if err != nil {
 		return err
 	}
-	pq.initClient(ctx, storageClient)
-	return nil
-}
-
-func (pq *persistentQueue[T]) initClient(ctx context.Context, client storage.Client) {
-	pq.client = client
-	// Start with a reference 1 which is the reference we use for the producer goroutines and initialization.
+	raw, err := storageClient.Get(ctx, currentlyDispatchedItemsKey)
+	if err != nil {
+		return multierr.Combine(err, storageClient.Close(ctx))
+	}
+	dispatched, err := bytesToItemIndexArray(raw)
+	if err != nil {
+		return multierr.Combine(err, storageClient.Close(ctx))
+	}
+	pq.client = storageClient
 	pq.refClient = 1
 	pq.initPersistentContiguousStorage(ctx)
-	// Make sure the leftover requests are handled
-	pq.retrieveAndEnqueueNotDispatchedReqs(ctx)
+	pq.currentlyDispatchedItems = dispatched
+	pq.replay = make(chan uint64, len(dispatched))
+	for _, index := range dispatched {
+		pq.replay <- index
+	}
+	close(pq.replay)
+	return nil
 }
 
 func (pq *persistentQueue[T]) initPersistentContiguousStorage(ctx context.Context) {
@@ -192,6 +205,13 @@ func (pq *persistentQueue[T]) restoreQueueSizeFromStorage(ctx context.Context) (
 // The call blocks until there is an item available or the queue is stopped.
 // The function returns true when an item is consumed or false if the queue is stopped.
 func (pq *persistentQueue[T]) Consume(consumeFunc func(context.Context, T) error) bool {
+	for index := range pq.replay {
+		req, finish, ok := pq.getNextItem(context.Background(), &index)
+		if ok {
+			finish(consumeFunc(context.Background(), req))
+			return true
+		}
+	}
 	for {
 		var (
 			req                  T
@@ -202,7 +222,7 @@ func (pq *persistentQueue[T]) Consume(consumeFunc func(context.Context, T) error
 		// If we are stopped we still process all the other events in the channel before, but we
 		// return fast in the `getNextItem`, so we will free the channel fast and get to the stop.
 		_, ok := pq.sizedChannel.pop(func(permanentQueueEl) int64 {
-			req, onProcessingFinished, consumed = pq.getNextItem(context.Background())
+			req, onProcessingFinished, consumed = pq.getNextItem(context.Background(), nil)
 			if !consumed {
 				return 0
 			}
@@ -304,7 +324,7 @@ func (pq *persistentQueue[T]) putInternal(ctx context.Context, req T) error {
 
 // getNextItem pulls the next available item from the persistent storage along with a callback function that should be
 // called after the item is processed to clean up the storage. If no new item is available, returns false.
-func (pq *persistentQueue[T]) getNextItem(ctx context.Context) (T, func(error), bool) {
+func (pq *persistentQueue[T]) getNextItem(ctx context.Context, replay *uint64) (T, func(error), bool) {
 	pq.mu.Lock()
 	defer pq.mu.Unlock()
 
@@ -314,22 +334,38 @@ func (pq *persistentQueue[T]) getNextItem(ctx context.Context) (T, func(error), 
 		return request, nil, false
 	}
 
-	if pq.readIndex == pq.writeIndex {
-		return request, nil, false
+	var index uint64
+	var data []byte
+	var err error
+	if replay != nil {
+		// Keep the original key and dispatch index until the usual completion
+		// callback succeeds. Another interrupted retry can replay it again.
+		index = *replay
+		data, err = pq.client.Get(ctx, getItemKey(index))
+		if err != nil {
+			pq.logger.Error("Failed reading interrupted request, retaining it for restart", zap.Error(err))
+			return request, nil, false
+		}
+		if data == nil {
+			err = errValueNotSet
+		}
+	} else {
+		if pq.readIndex == pq.writeIndex {
+			return request, nil, false
+		}
+		index = pq.readIndex
+		pq.readIndex++
+		pq.currentlyDispatchedItems = append(pq.currentlyDispatchedItems, index)
+		getOp := storage.GetOperation(getItemKey(index))
+		err = pq.client.Batch(ctx,
+			storage.SetOperation(readIndexKey, itemIndexToBytes(pq.readIndex)),
+			storage.SetOperation(currentlyDispatchedItemsKey, itemIndexArrayToBytes(pq.currentlyDispatchedItems)),
+			getOp)
+		data = getOp.Value
 	}
 
-	index := pq.readIndex
-	// Increase here, so even if errors happen below, it always iterates
-	pq.readIndex++
-	pq.currentlyDispatchedItems = append(pq.currentlyDispatchedItems, index)
-	getOp := storage.GetOperation(getItemKey(index))
-	err := pq.client.Batch(ctx,
-		storage.SetOperation(readIndexKey, itemIndexToBytes(pq.readIndex)),
-		storage.SetOperation(currentlyDispatchedItemsKey, itemIndexArrayToBytes(pq.currentlyDispatchedItems)),
-		getOp)
-
 	if err == nil {
-		request, err = pq.set.Unmarshaler(getOp.Value)
+		request, err = pq.set.Unmarshaler(data)
 	}
 
 	if err != nil {
@@ -378,75 +414,6 @@ func (pq *persistentQueue[T]) getNextItem(ctx context.Context) (T, func(error), 
 		pq.sizedChannel.syncSize()
 
 	}, true
-}
-
-// retrieveAndEnqueueNotDispatchedReqs gets the items for which sending was not finished, cleans the storage
-// and moves the items at the back of the queue.
-func (pq *persistentQueue[T]) retrieveAndEnqueueNotDispatchedReqs(ctx context.Context) {
-	var dispatchedItems []uint64
-
-	pq.mu.Lock()
-	defer pq.mu.Unlock()
-	pq.logger.Debug("Checking if there are items left for dispatch by consumers")
-	itemKeysBuf, err := pq.client.Get(ctx, currentlyDispatchedItemsKey)
-	if err == nil {
-		dispatchedItems, err = bytesToItemIndexArray(itemKeysBuf)
-	}
-	if err != nil {
-		pq.logger.Error("Could not fetch items left for dispatch by consumers", zap.Error(err))
-		return
-	}
-
-	if len(dispatchedItems) == 0 {
-		pq.logger.Debug("No items left for dispatch by consumers")
-		return
-	}
-
-	pq.logger.Info("Fetching items left for dispatch by consumers", zap.Int(zapNumberOfItems,
-		len(dispatchedItems)))
-	retrieveBatch := make([]storage.Operation, len(dispatchedItems))
-	cleanupBatch := make([]storage.Operation, len(dispatchedItems))
-	for i, it := range dispatchedItems {
-		key := getItemKey(it)
-		retrieveBatch[i] = storage.GetOperation(key)
-		cleanupBatch[i] = storage.DeleteOperation(key)
-	}
-	retrieveErr := pq.client.Batch(ctx, retrieveBatch...)
-	cleanupErr := pq.client.Batch(ctx, cleanupBatch...)
-
-	if cleanupErr != nil {
-		pq.logger.Debug("Failed cleaning items left by consumers", zap.Error(cleanupErr))
-	}
-
-	if retrieveErr != nil {
-		pq.logger.Warn("Failed retrieving items left by consumers", zap.Error(retrieveErr))
-		return
-	}
-
-	errCount := 0
-	for _, op := range retrieveBatch {
-		if op.Value == nil {
-			pq.logger.Warn("Failed retrieving item", zap.String(zapKey, op.Key), zap.Error(errValueNotSet))
-			continue
-		}
-		req, err := pq.set.Unmarshaler(op.Value)
-		// If error happened or item is nil, it will be efficiently ignored
-		if err != nil {
-			pq.logger.Warn("Failed unmarshalling item", zap.String(zapKey, op.Key), zap.Error(err))
-			continue
-		}
-		if pq.putInternal(ctx, req) != nil {
-			errCount++
-		}
-	}
-
-	if errCount > 0 {
-		pq.logger.Error("Errors occurred while moving items for dispatching back to queue",
-			zap.Int(zapNumberOfItems, len(retrieveBatch)), zap.Int(zapErrorCount, errCount))
-	} else {
-		pq.logger.Info("Moved items for dispatching back to queue",
-			zap.Int(zapNumberOfItems, len(retrieveBatch)))
-	}
 }
 
 // itemDispatchingFinish removes the item from the list of currently dispatched items and deletes it from the persistent queue

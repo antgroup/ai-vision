@@ -9,6 +9,16 @@ export type GuideControls = {
   browse: () => void
   openDemo: () => void
   openRuleEvidence: (ruleUuid: string, traceId: string, spanId: string) => void
+  registerGuidedDiagnosisRun: (
+    requestId: string,
+    diagnoserUuid: string,
+    traceIds: readonly string[]
+  ) => void
+  recordDiagnosisQualityUrl: (
+    traceIds: readonly string[],
+    url: string,
+    requestId: string
+  ) => void
   resumable: boolean
 }
 export const ProductGuideContext = createContext<GuideControls | null>(null)

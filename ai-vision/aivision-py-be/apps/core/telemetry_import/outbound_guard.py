@@ -371,6 +371,7 @@ def _read_bounded_body(
     *,
     max_bytes: int,
     content_encoding: str,
+    on_progress: Callable[[], None] | None = None,
 ) -> bytes:
     encoding = content_encoding.strip().lower()
     if encoding not in {"", "identity", "gzip"}:
@@ -384,6 +385,8 @@ def _read_bounded_body(
         out = bytearray()
         while True:
             chunk = response.read(_READ_CHUNK_BYTES)
+            if on_progress is not None:
+                on_progress()
             if not chunk:
                 break
             raw_total += len(chunk)
@@ -415,6 +418,8 @@ def _read_bounded_body(
     out = bytearray()
     while True:
         chunk = response.read(_READ_CHUNK_BYTES)
+        if on_progress is not None:
+            on_progress()
         if not chunk:
             break
         out.extend(chunk)
@@ -440,6 +445,7 @@ class GuardedHttpClient:
         socket_factory: SocketFactoryFn | None = None,
         ssl_context: ssl.SSLContext | None = None,
         before_request: Callable[[], None] | None = None,
+        on_progress: Callable[[], None] | None = None,
     ) -> None:
         self._allowed_http_methods = frozenset(
             method.upper() for method in allowed_http_methods
@@ -454,6 +460,7 @@ class GuardedHttpClient:
         self._socket_factory = socket_factory or _default_socket_factory
         self._ssl_context = ssl_context
         self._before_request = before_request
+        self._on_progress = on_progress
 
     @property
     def allowed_http_methods(self) -> frozenset[str]:
@@ -632,7 +639,9 @@ class GuardedHttpClient:
                 SOURCE_UNREACHABLE, "Telemetry import requires TLS 1.2 or newer"
             )
         last_error: Exception | None = None
-        for family, socktype, proto, sockaddr, _ip_obj in endpoints:
+        for index, (family, socktype, proto, sockaddr, _ip_obj) in enumerate(endpoints):
+            if index > 0 and self._on_progress is not None:
+                self._on_progress()
             sock: socket.socket | None = None
             try:
                 sock = self._socket_factory(family, socktype, proto, sockaddr, timeout)
@@ -736,6 +745,8 @@ class GuardedHttpClient:
                 conn.endheaders(body)
 
                 raw_response = conn.getresponse()
+                if self._on_progress is not None:
+                    self._on_progress()
                 status_code = int(raw_response.status)
                 response_headers = dict(raw_response.getheaders())
                 location = raw_response.getheader("Location")
@@ -766,6 +777,7 @@ class GuardedHttpClient:
                     raw_response,
                     max_bytes=effective_max_bytes,
                     content_encoding=raw_response.getheader("Content-Encoding") or "",
+                    on_progress=self._on_progress,
                 )
                 rtt_ms = (time.monotonic() - started) * 1000.0
                 return SourceHttpResponse(

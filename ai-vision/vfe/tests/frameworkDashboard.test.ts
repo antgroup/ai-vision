@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import test from "node:test"
 import ts from "typescript"
+import * as queryCapacityError from "../src/lib/queryCapacityError.ts"
+import * as traceRetryAfter from "../src/agents/traces/traceRetryAfter.ts"
 import * as metricsModel from "../src/agents/dashboards/framework/frameworkMetrics.ts"
 import * as nativeFormat from "../src/components/traces-otel/format.ts"
 import * as timeFilter from "../src/lib/timeFilter.ts"
@@ -210,7 +212,8 @@ function dashboardTree(
   error?: Error,
   events: unknown[] = [],
   agentProduct = "LangChain",
-  locale?: "zh-CN" | "en-US"
+  locale?: "zh-CN" | "en-US",
+  activeEventType = "all"
 ) {
   const translations = locale
     ? JSON.parse(
@@ -248,7 +251,10 @@ function dashboardTree(
     if (name === "react")
       return {
         useMemo: (callback: () => unknown) => callback(),
-        useState: (value: unknown) => [value, () => {}],
+        useState: (value: unknown) => [
+          value === "all" ? activeEventType : value,
+          () => {},
+        ],
         useEffect: () => {},
         useRef: (value: unknown) => ({ current: value }),
         useId: () => "fixture-dashboard",
@@ -306,6 +312,15 @@ function dashboardTree(
     if (name.endsWith("traces-otel/format")) return nativeFormat
     if (name.endsWith("lib/utils"))
       return { cn: (...items: unknown[]) => items.filter(Boolean).join(" ") }
+    if (name.endsWith("lib/queryCapacityError")) return queryCapacityError
+    if (name.endsWith("traces/traceRetryAfter")) return traceRetryAfter
+    if (name.endsWith("traces/tracePreparation"))
+      return {
+        isTraceCapacityError: (e: unknown) =>
+          queryCapacityError.classifyCapacityError(e)?.retryable === false,
+        isTraceBusyError: (e: unknown) =>
+          queryCapacityError.classifyCapacityError(e)?.category === "busy",
+      }
     if (name.endsWith("traces-otel/api")) return {}
     throw new Error(`Unexpected import ${name}`)
   }
@@ -920,3 +935,33 @@ test("closed Session header offers the complete list without fetching the option
   assert.equal(target.searchParams.get("to"), "2000")
   assert.equal(elements(tree, "data-table").length, 0)
 })
+
+for (const locale of ["en-US", "zh-CN"] as const) {
+  test(`framework keeps a localized active event option when no rows match (${locale})`, () => {
+    const tree = dashboardTree(
+      response,
+      undefined,
+      [{ span_id: "model", name: "Chat", kind: "llm" }],
+      "LangChain",
+      locale,
+      "tool"
+    )
+    const eventTable = elements(tree, "event-table")[0]
+    assert.equal(eventTable.eventType, "tool")
+    assert.equal(eventTable.total, 0)
+    assert.deepEqual(
+      eventTable.eventTypeOptions,
+      locale === "en-US"
+        ? [
+            { label: "All Events", value: "all" },
+            { label: "Model calls", value: "llm" },
+            { label: "Tool calls", value: "tool" },
+          ]
+        : [
+            { label: "全部事件", value: "all" },
+            { label: "模型调用", value: "llm" },
+            { label: "工具调用", value: "tool" },
+          ]
+    )
+  })
+}

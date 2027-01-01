@@ -21,6 +21,7 @@ import { LangfuseOnboardingPage } from "@/pages/LangfuseOnboardingPage"
 import { LoongSuiteOnboardingPage } from "@/pages/LoongSuiteOnboardingPage"
 import { RelayOnboardingPage } from "@/pages/RelayOnboardingPage"
 import SettingsPage from "@/pages/settings/SettingsPage"
+import { TelemetryImportPage } from "@/features/telemetry-import/TelemetryImportPage"
 import ModelConnectionsPage from "@/pages/ModelConnectionsPage"
 import SandboxConnectionsPage from "@/pages/SandboxConnectionsPage"
 import PluginsPage, {
@@ -225,6 +226,10 @@ const routes: RouteObject[] = [
       {
         path: "model-connections/:connectionUuid",
         element: <ModelConnectionDetailPage />,
+      },
+      {
+        path: "settings/telemetry-import",
+        element: <TelemetryImportPage />,
       },
       {
         path: "settings",

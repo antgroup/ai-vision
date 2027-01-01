@@ -27,6 +27,7 @@ from apps.core.telemetry_import.report import (
     JournalExpiredError,
     NavigationBoundsUnavailable,
     build_audit_export_response,
+    count_non_success_deliveries,
     list_verified_traces,
 )
 
@@ -62,6 +63,7 @@ class CreateJobSerializer(SourceSerializer):
     window_from = serializers.DateTimeField(default_timezone=UTC)
     window_to = serializers.DateTimeField(default_timezone=UTC)
     rate_limit_rps = serializers.FloatField(required=False)
+    replace_job_uuid = serializers.CharField(required=False, max_length=36)
 
     def to_internal_value(self, data):
         if isinstance(data, dict):
@@ -85,10 +87,29 @@ def _payload(request, serializer_class):
 
 
 def _job_payload(job, *, detail=False):
+    recorded_delivery = job.report_summary.get("delivery_breakdown") or (
+        job.report_summary.get("compact_report", {}).get("delivery")
+    )
+    counters = job.counters
+    if (
+        recorded_delivery
+        and job.state in (*service.TERMINAL_STATES, "closed")
+        and (not detail or job.journal_pruned_at is not None)
+    ):
+        # History and pruned jobs have no live delivery breakdown in the payload.
+        counters = {
+            **counters,
+            "discovered": sum(recorded_delivery.values()),
+            "verified": recorded_delivery.get("verified", 0),
+            "already_present": recorded_delivery.get("already_present", 0),
+            "accepted_unverified": recorded_delivery.get("accepted_unverified", 0),
+            "failed": count_non_success_deliveries(recorded_delivery),
+        }
     result = {
         "uuid": job.uuid,
         "space_uuid": job.space.uuid,
         "target_agent_uuid": job.target_agent.uuid,
+        "target_agent_product": job.target_agent.agent_product,
         "source_type": job.source_type,
         "source_host": job.source_host,
         "source_project_id": job.source_project_id,
@@ -106,7 +127,7 @@ def _job_payload(job, *, detail=False):
         "mapping_version": job.mapping_version,
         "id_scheme": job.id_scheme,
         "state": job.state,
-        "counters": job.counters,
+        "counters": counters,
         "last_error_code": job.last_error_code,
         "gmt_create": job.gmt_create,
         "gmt_modified": job.gmt_modified,
@@ -191,7 +212,9 @@ class TelemetryImportView(APIView):
 
 class TelemetryImportReadinessView(TelemetryImportView):
     def get(self, request, space_id):
-        return success_response(build_readiness_payload())
+        return success_response(
+            build_readiness_payload(space=self.space, user=request.user)
+        )
 
 
 class TelemetryImportConnectionThrottle(UserRateThrottle):

@@ -4,6 +4,7 @@ import {
   TraceListWorkspace,
 } from "@/components/traces/assistant/TraceAssistant"
 import { ReportedCost } from "@/features/model-pricing/ReportedCost"
+import { ExternalLangfuseNotice } from "@/features/telemetry-import/TelemetryImportShortcut"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
 import { TraceDisplaySwitch } from "@/components/traces/shared/TraceDisplaySwitch"
@@ -96,6 +97,10 @@ import {
   type TraceListWindow,
 } from "@/agents/traces/useTraceListRefresh"
 import { TraceListRetryNotice } from "@/agents/traces/TraceListRetryNotice"
+import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
 import {
   isTraceBusyError,
   isTraceCapacityError,
@@ -1325,6 +1330,8 @@ export default function TracePage({
         </div>
       </div>
 
+      <ExternalLangfuseNotice space={currentSpace} spaceId={spaceId} />
+
       <EmptyDataBanner
         agentKey={agentKey}
         visible={showEmptyBanner}
@@ -1603,10 +1610,15 @@ export default function TracePage({
             ) : (
               <div className="flex flex-col items-center gap-2 py-16 text-center">
                 <OctagonAlert className="size-5 text-destructive" />
-                <p className="text-sm text-muted-foreground">
+                <p className="max-w-xl text-sm text-muted-foreground">
                   {t(
                     contentQueryCapacityExceeded
-                      ? "traceFilters.queryCapacity"
+                      ? (() => {
+                          const info = classifyCapacityError(activeQueryError)
+                          return info
+                            ? capacityErrorMessageKey(info, "traceList")
+                            : "traceFilters.queryCapacity"
+                        })()
                       : "traceLabels.dataLoadFailed"
                   )}
                 </p>

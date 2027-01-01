@@ -1025,9 +1025,34 @@ function spanExpressionAt(index: number, path: string): ExpressionPair {
   }
 }
 
+type SpanExpressionCandidate =
+  | string
+  | {
+      path: string
+      match?: (span: JsonRecord) => boolean
+    }
+
+function isLangfuseGenerationSpan(span: JsonRecord): boolean {
+  const normalize = (value: unknown) =>
+    typeof value === "string" ? value.trim().toLowerCase() : ""
+  const obsType = normalize(
+    readNested(span, "attributes.langfuse.observation.type")
+  )
+  const oiType = normalize(
+    readNested(span, "attributes.openinference.span.kind")
+  )
+  const normalizedType = obsType || oiType
+  if (normalizedType === "embedding") return false
+  if (normalizedType === "generation" || oiType === "llm") return true
+  if (!normalizedType) {
+    return normalize(readNested(span, "attributes.gen_ai.span.kind")) === "llm"
+  }
+  return false
+}
+
 function firstObservedSpanExpression(
   spans: JsonRecord[],
-  paths: string[],
+  candidates: SpanExpressionCandidate[],
   options: { fromEnd?: boolean } = {}
 ): ExpressionPair | null {
   const { fromEnd = false } = options
@@ -1036,7 +1061,10 @@ function firstObservedSpanExpression(
   for (const index of indexes) {
     const span = spans[index]
     if (!span) continue
-    for (const path of paths) {
+    for (const candidate of candidates) {
+      const path = typeof candidate === "string" ? candidate : candidate.path
+      const match = typeof candidate === "string" ? undefined : candidate.match
+      if (match && !match(span)) continue
       if (hasResolvedValue(readNested(span, path))) {
         return spanExpressionAt(index, path)
       }
@@ -1109,6 +1137,10 @@ function buildQuickExpressions(
     firstObservedSpanExpression(spans, [
       "attributes.gen_ai.input.messages",
       "attributes.gen_ai.input",
+      {
+        path: "attributes.langfuse.observation.input",
+        match: isLangfuseGenerationSpan,
+      },
       "input",
     ]),
     "var(--color-success)"
@@ -1120,6 +1152,10 @@ function buildQuickExpressions(
       [
         "attributes.gen_ai.output.messages",
         "attributes.gen_ai.output",
+        {
+          path: "attributes.langfuse.observation.output",
+          match: isLangfuseGenerationSpan,
+        },
         "output",
       ],
       { fromEnd: true }

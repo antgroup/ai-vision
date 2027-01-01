@@ -1,6 +1,12 @@
 import type { OTelSpan } from "./types"
 import { getModelSpanPresentation } from "../traces/shared/modelSpanPresentation.ts"
-import { messageRole, messageText, resolveToolOutcome } from "./spanContent.ts"
+import {
+  messageRole,
+  messageText,
+  resolveToolOutcome,
+  resolveToolSpanOutcome,
+} from "./spanContent.ts"
+import { resolveMcpSpanInfo } from "../../labs/mcp/mcpSpanInfo.ts"
 import { nanoDurationMs } from "./format.ts"
 import { spanIO, type SpanIOValue } from "./spanIO.ts"
 import {
@@ -133,6 +139,13 @@ function body(value: ObjectValue): ObjectValue {
       : value
 }
 
+// A tool message can report a failure outside the body holding a partial result.
+function toolOutcomeSource(message: ObjectValue, payload = body(message)) {
+  return message !== payload && resolveToolOutcome(message) === "error"
+    ? message
+    : payload
+}
+
 const sequence = recordedMessageSequence
 
 interface ToolCall {
@@ -154,6 +167,7 @@ interface Message {
 
 function normalize(raw: ObjectValue): Message {
   const value = body(raw)
+  const role = messageRole(raw)!
   const additional = record(value.additional_kwargs)
     ? value.additional_kwargs
     : {}
@@ -175,7 +189,7 @@ function normalize(raw: ObjectValue): Message {
     value.content === "" ||
     (Array.isArray(value.content) && value.content.length === 0)
   return {
-    role: messageRole(raw)!,
+    role,
     content:
       emptyContent && contentParts.length
         ? contentParts
@@ -209,7 +223,7 @@ function normalize(raw: ObjectValue): Message {
         content: part.response,
         raw: part,
       })),
-    raw: value,
+    raw: role === "tool" ? toolOutcomeSource(raw, value) : value,
   }
 }
 
@@ -250,6 +264,21 @@ function signature(message: Message, hermesRelay: boolean): string {
   })
 }
 
+// Pilot records reasoning alongside a Codex call, then replays only the calls
+// in the next model input. Keep the output intact for display and source links.
+function codexReplaySignature(message: Message): string | undefined {
+  if (
+    message.role !== "assistant" ||
+    !message.calls.length ||
+    !message.calls.every((call) => call.id?.trim()) ||
+    !Array.isArray(message.content) ||
+    !message.content.length ||
+    !message.content.every((part) => record(part) && part.type === "reasoning")
+  )
+    return undefined
+  return signature({ ...message, content: undefined }, false)
+}
+
 function declaredTool(span: OTelSpan): boolean {
   const kind = resolveReportedInputKind(span.attributes ?? {})
   return kind === "TOOL" || kind === "MCP"
@@ -284,17 +313,29 @@ function reportedModelOutcome(span: OTelSpan): Outcome {
 function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
   if (span && error(span)) return "error"
   const protocol = raw ? resolveToolOutcome(raw) : "unknown"
+  if (protocol === "error") return "error"
+  if (span) {
+    const attrs = span.attributes ?? {}
+    const reported = resolveToolSpanOutcome(span, result)
+    if (reported === "error") return "error"
+    // As in the call card, a generic OK span alone cannot prove completion.
+    if (
+      result !== undefined &&
+      result !== null &&
+      reported === "ok" &&
+      (attrs["pilot.tool.outcome"] === "ok" || resolveMcpSpanInfo(attrs))
+    )
+      return "ok"
+  }
   const value = resolveToolOutcome(result)
-  return protocol === "error" || value === "error"
-    ? "error"
-    : value === "ok" || protocol === "ok"
-      ? "ok"
-      : "unknown"
+  if (value === "error") return "error"
+  return value === "ok" || protocol === "ok" ? "ok" : "unknown"
 }
 
 interface Observed {
   message: Message
   signature: string
+  codexReplaySignature?: string
   entries: TraceProcessEntry[]
 }
 
@@ -576,13 +617,11 @@ export function buildTraceProcess(
         })
       }
     }
+    const codex = isCodexProducer(span.attributes, span.resource)
     const conversation = indexed.filter(({ message, index }) => {
       if (toolDefinition(message)) return false
       if (field !== "input" || message.role !== "user") return true
-      const content = requestContent(
-        message.content,
-        isCodexProducer(span.attributes, span.resource)
-      )
+      const content = requestContent(message.content, codex)
       if (content === null && message.content !== null) {
         context.push({ role: message.role, content: message.content, source: sourceFor(index) })
         return false
@@ -598,8 +637,13 @@ export function buildTraceProcess(
     const signatures = incoming.map((message) =>
       signature(message, hermesRelay)
     )
+    const isCodexReplay = (observed: Observed, index: number) =>
+      codex &&
+      field === "input" &&
+      observed.codexReplaySignature === signatures[index]
     const sameEvent = (observed: Observed, index: number) =>
       (observed.signature === signatures[index] ||
+        isCodexReplay(observed, index) ||
         (hermesBranch &&
           signature(observed.message, true) ===
             signature(incoming[index], true))) &&
@@ -659,7 +703,11 @@ export function buildTraceProcess(
               if (entry.kind === "tool") callMessageIds.set(entry, message.id)
             })
         }
-        prior.entries.forEach((entry) => addSource(entry, source))
+        // Only the tool call has a source in a replay that omits reasoning.
+        const callsOnly = isCodexReplay(prior, index)
+        prior.entries.forEach((entry) => {
+          if (!callsOnly || entry.kind === "tool") addSource(entry, source)
+        })
         // Payload overlap does not erase a later explicit protocol failure.
         // Keep the same result content and attach the new source for inspection.
         if (message.role === "tool")
@@ -680,6 +728,10 @@ export function buildTraceProcess(
       const observed: Observed = {
         message,
         signature: signatures[index],
+        codexReplaySignature:
+          codex && field === "output"
+            ? codexReplaySignature(message)
+            : undefined,
         entries: [],
       }
       stream.history.push(observed)
@@ -932,10 +984,11 @@ export function buildTraceProcess(
         field: "input",
         attributeKey: input.attributeKey,
       })
-    const rawResult =
+    const toolMessage =
       output && record(output.value) && messageRole(output.value) === "tool"
-        ? body(output.value)
+        ? output.value
         : undefined
+    const rawResult = toolMessage && body(toolMessage)
     const result =
       rawResult && Object.hasOwn(rawResult, "content")
         ? rawResult.content
@@ -947,7 +1000,11 @@ export function buildTraceProcess(
         field: "output",
         attributeKey: output.attributeKey,
       })
-    const reported = outcome(result, rawResult, span)
+    const reported = outcome(
+      result,
+      toolMessage && toolOutcomeSource(toolMessage, rawResult),
+      span
+    )
     if (reported === "error" || entry.outcome !== "error")
       entry.outcome = reported
   }

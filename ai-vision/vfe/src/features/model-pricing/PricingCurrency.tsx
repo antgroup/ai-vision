@@ -50,6 +50,7 @@ type CurrencyContextValue = {
   exchangeRates?: DisplayExchangeRates
   status: ExchangeRateStatus["status"] | "loading"
   canManage: boolean
+  readableSpaceId?: string
   pending: boolean
   error: boolean
   sync: () => Promise<unknown>
@@ -115,6 +116,7 @@ export function PricingCurrencyProvider({
     exchangeRates,
     status: rates.isLoading ? "loading" : rates.error || refreshError ? "error" : exchangeRates?.status ?? "empty",
     canManage: rates.data?.canManage ?? false,
+    readableSpaceId: spaceId,
     pending: currentRefresh && refresh.isPending, error: Boolean(rates.error || refreshError),
     sync: () => spaceId ? refresh.mutateAsync(spaceId) : Promise.resolve(),
   }

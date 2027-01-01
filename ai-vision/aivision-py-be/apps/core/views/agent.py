@@ -127,6 +127,13 @@ def _is_market_origin(config):
     )
 
 
+class PilotSupportView(APIView):
+    def get(self, request):
+        from ..services.pilot_catalog import platform_support
+
+        return success_response(platform_support())
+
+
 class AgentTypeListView(APIView):
     def get(self, request):
         from ..cache import cached_query

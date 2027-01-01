@@ -51,6 +51,7 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 
 | 事件 | 字段 | 说明 |
 |---|---|---|
+| `schedule.job_unavailable` | `job_uuid`, `space_uuid`, `dataset_uuid`, `error_type` | `WARNING`；单个定时 Job 在持久化行转换、五段 cron 校验/解析、快照冻结或锁冲突时不可用，回滚当前 Job 并继续调度其他 Job/Space；只记录安全资源 UUID 和异常类型，不记录原始异常文本 |
 | `dispatch.scan` | `available_workers`, `pending_tasks`, `assigned_tasks_by_worker` | 本轮候选实例数、待派发 Task 数和各实例当前 RUNNING + DISPATCHED Task 数；容量检查在每条派单前执行 |
 | `runner.query_window` | `task_uuid`, `job_uuid`, `scheduled_at`, `window_start`, `window_end`, `business_time` | 本次 Task 的不可变逻辑时间、最终 `[start,end)` 查询窗口及其中点业务时间 |
 | `runner.phase1_done` | `task_uuid`, `job_uuid`, `diagnoser_count`, `trace_id_count`, `scanned_trace_ids`, `selector_type`, `selector_status`, `time_range`, `elapsed_ms` | phase1 扫描 target 数和 Selector 门禁后的样本数；未配置 Selector 时 type/status 为空 |

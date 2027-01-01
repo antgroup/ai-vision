@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import ts from "typescript"
+import * as operationLogTime from "../src/pages/settings/operationLogTime.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -103,6 +104,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       TraceDocumentPreviews: ({ children }: { children?: unknown }) =>
         children ?? null,
     },
+    "@/features/telemetry-import/TelemetryImportShortcut": {
+      ExternalLangfuseNotice: "ExternalLangfuseNotice",
+    },
+    "./operationLogTime": operationLogTime,
     "radix-ui": require("radix-ui"),
     ...boundaries,
   }
@@ -125,6 +130,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceContentIndexData":
       "components/traces-otel/traceContentIndexData.ts",
     "@/labs/mcp/mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
+    "../../labs/mcp/mcpSpanInfo.ts": "labs/mcp/mcpSpanInfo.ts",
     "@/components/traces/shared/TraceDisplaySwitch":
       "components/traces/shared/TraceDisplaySwitch.tsx",
     "@/agents/traces/useTraceListRefresh":
@@ -186,10 +192,26 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/shared/hooks/useEventWindow":
       "agents/shared/hooks/useEventWindow.tsx",
     "@/agents/lib/agentDashboardRoute": "agents/lib/agentDashboardRoute.ts",
+    "@/lib/schemas/space": "lib/schemas/space.ts",
     "@/components/bizcharts/QueryStateNotice":
       "components/bizcharts/QueryStateNotice.tsx",
     "@/features/model-pricing/CostSummary":
       "features/model-pricing/CostSummary.tsx",
+    "@/features/model-pricing/SpanPricingExplanation":
+      "features/model-pricing/SpanPricingExplanation.tsx",
+    "@/features/model-pricing/PricingExplainView":
+      "features/model-pricing/PricingExplainView.tsx",
+    "./PricingExplainView": "features/model-pricing/PricingExplainView.tsx",
+    "./PricingLabel": "features/model-pricing/PricingLabel.tsx",
+    "./PricingRuleForm": "features/model-pricing/PricingRuleForm.tsx",
+    "./PricingRuleImport": "features/model-pricing/PricingRuleImport.tsx",
+    "./spanBilling": "features/model-pricing/spanBilling.ts",
+    "./spanBilling.ts": "features/model-pricing/spanBilling.ts",
+    "./timeFormat": "features/model-pricing/timeFormat.ts",
+    "./timeFormat.ts": "features/model-pricing/timeFormat.ts",
+    "./ruleGrouping": "features/model-pricing/ruleGrouping.ts",
+    "./ruleGrouping.ts": "features/model-pricing/ruleGrouping.ts",
+    "./presentation.ts": "features/model-pricing/presentation.ts",
     "@/features/model-pricing/ReportedCost":
       "features/model-pricing/ReportedCost.tsx",
     "./presentation": "features/model-pricing/presentation.ts",
@@ -272,6 +294,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./rootCompletion.ts": "components/traces-otel/rootCompletion.ts",
     "./spanStatus": "components/traces-otel/spanStatus.ts",
     "./spanStatus.ts": "components/traces-otel/spanStatus.ts",
+    "@/components/traces-otel/spanStatus":
+      "components/traces-otel/spanStatus.ts",
     "./toolSpanPresentation": "components/traces-otel/toolSpanPresentation.ts",
     "./toolSpanPresentation.ts":
       "components/traces-otel/toolSpanPresentation.ts",
@@ -291,6 +315,16 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces/shared/modelSpanPresentation":
       "components/traces/shared/modelSpanPresentation.ts",
     "./diagnosisScope": "components/diagnose/diagnosisScope.ts",
+    "../diagnosisEvidence": "components/diagnose/diagnosisEvidence.ts",
+    "./diagnosisEvidence": "components/diagnose/diagnosisEvidence.ts",
+    "./common/DiagnosisAttribution":
+      "components/diagnose/common/DiagnosisAttribution.tsx",
+    "../common/DiagnosisAttribution":
+      "components/diagnose/common/DiagnosisAttribution.tsx",
+    "./common/VerdictProbability":
+      "components/diagnose/common/VerdictProbability.tsx",
+    "../common/VerdictProbability":
+      "components/diagnose/common/VerdictProbability.tsx",
     "./ManagementFields": "components/diagnose/diagnoser/ManagementFields.tsx",
     "./management": "components/diagnose/diagnoser/management.ts",
     "./diagnoser/management": "components/diagnose/diagnoser/management.ts",
@@ -302,6 +336,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./SpecialistTrialEvidence":
       "components/diagnose/diagnoser/SpecialistTrialEvidence.tsx",
     "../specialistPolicy": "components/diagnose/specialistPolicy.ts",
+    "./specialistPolicy": "components/diagnose/specialistPolicy.ts",
+    "./specialistLabels": "components/diagnose/specialistLabels.ts",
+    "../specialistLabels": "components/diagnose/specialistLabels.ts",
     "./trialResult": "components/diagnose/diagnoser/trialResult.ts",
     "./utils": "components/traces-otel/shared/utils.ts",
     "./JsonDetailWidgets":
@@ -365,6 +402,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/traces/traceListThresholds":
       "agents/traces/traceListThresholds.ts",
     "@/agents/traces/tracePreparation": "agents/traces/tracePreparation.ts",
+    "@/agents/traces/traceRetryAfter": "agents/traces/traceRetryAfter.ts",
+    "@/lib/queryCapacityError": "lib/queryCapacityError.ts",
     "./traceListThresholds": "agents/traces/traceListThresholds.ts",
     "./traceToolbarStyles": "agents/traces/traceToolbarStyles.ts",
     "@/components/traces/shared/traceMediaOutput":
@@ -398,6 +437,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./shared/shareExpiration": "components/traces/shared/shareExpiration.ts",
     "@/lib/formatters": "lib/formatters.ts",
     "./builtinDiagnoserPolicy": "components/diagnose/builtinDiagnoserPolicy.ts",
+    "./diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
+    "../diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
   }
   const shells = new Set([

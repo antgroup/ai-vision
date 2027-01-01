@@ -4,6 +4,10 @@ import { scopeFromTask, skipReasonLabelKey } from "./diagnosisScope"
 import { BadCaseStatusBadge } from "./badcase/BadCaseStatusBadge"
 import { quickOutcome, sourceSpanId } from "./quickDiagnosis"
 import { diagnosisExecutionMessage } from "./executionMessage"
+import { builtinResultLabels } from "./diagnosisResultLabels"
+import { diagnosisEvidence } from "./diagnosisEvidence"
+import { DiagnosisAttribution } from "./common/DiagnosisAttribution"
+import { VerdictProbability } from "./common/VerdictProbability"
 import type { DiagnosisRecordDTO, TaskDTO } from "./types"
 
 export function TraceDiagnosisResult({
@@ -85,10 +89,12 @@ export function TraceDiagnosisResult({
               ? record.definition
               : null
           const spanId = sourceSpanId(record)
+          const resultLabels = builtinResultLabels(record, t)
+          const { probability, attributions } = diagnosisEvidence(record)
           const failed = record.execution.status === "failed"
           const summary = failed
             ? diagnosisExecutionMessage(record.execution, t)
-            : record.summary
+            : (resultLabels?.summary ?? record.summary)
           const role =
             frozen?.score_role === "quality" || frozen?.score_role === "signal"
               ? frozen.score_role
@@ -111,7 +117,7 @@ export function TraceDiagnosisResult({
             <article key={record.uuid} className="space-y-1.5 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h4 className="max-w-full min-w-0 text-sm font-medium break-words">
-                  {frozen?.name ?? record.diagnoser_uuid}
+                  {resultLabels?.name ?? frozen?.name ?? record.diagnoser_uuid}
                 </h4>
                 <span className="text-xs text-muted-foreground">
                   {label(`roles.${role}`)} ·{" "}
@@ -134,6 +140,14 @@ export function TraceDiagnosisResult({
                 >
                   {reason}
                 </p>
+              ))}
+              <VerdictProbability value={probability} />
+              {Array.from(attributions, ([name, attribution]) => (
+                <DiagnosisAttribution
+                  key={name}
+                  metric={record.metrics.length > 1 ? name : undefined}
+                  attribution={attribution}
+                />
               ))}
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <button

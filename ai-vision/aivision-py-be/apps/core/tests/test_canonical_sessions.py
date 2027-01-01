@@ -249,6 +249,35 @@ class CanonicalSessionTests(SimpleTestCase):
                 selected = self.read([row], **{field: value})
                 self.assertEqual([item["session_id"] for item in selected["data"]], [" session "])
 
+    def test_mixed_numeric_and_text_user_ids_match_both_turns_once(self):
+        traces = [
+            detail("session", 0, attrs={**usage(4, 1, 5), "user.id": 42}),
+            detail("session", 1, attrs={**usage(6, 2, 8), "user.id": "42"}),
+        ]
+        result = self.read(traces, username="42")
+        self.assertEqual(len(result["data"]), 1)
+        row = result["data"][0]
+        self.assertEqual(row["matched_trace_ids"], ["trace-0", "trace-1"])
+        self.assertEqual(row["user_ids"], ["42"])
+        self.assertEqual(row["username"], "42")
+        self.assertEqual(row["total_tokens"], 13)
+        self.assertEqual(result["facets"]["username"], [{"value": "42", "count": 1}])
+
+    def test_zero_and_false_remain_distinct_session_users(self):
+        traces = [
+            detail("session", 0, attrs={"gen_ai.user.id": 0}),
+            detail("session", 1, attrs={"langfuse.user.id": False}),
+        ]
+        result = self.read(traces, username="false")
+        self.assertEqual(len(result["data"]), 1)
+        row = result["data"][0]
+        self.assertEqual(row["matched_trace_ids"], ["trace-1"])
+        self.assertEqual(row["user_ids"], ["0", "false"])
+        self.assertIsNone(row["username"])
+        self.assertEqual(result["facets"]["username"], [
+            {"value": "0", "count": 1}, {"value": "false", "count": 1},
+        ])
+
     def test_facets_count_sessions_and_exclude_only_own_dimension(self):
         traces = [detail("one", 0, attrs={"gen_ai.user.id": "alice", "langfuse.trace.tags": ["a"]}),
                   detail("one", 1, attrs={"gen_ai.user.id": "bob", "langfuse.trace.tags": ["b"]}),

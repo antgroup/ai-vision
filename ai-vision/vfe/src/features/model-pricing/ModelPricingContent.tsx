@@ -5,17 +5,24 @@ import { useSearchParams } from "react-router-dom"
 import {
   Check,
   ChevronRight,
+  History,
   Loader2,
   Plus,
   Search,
   Settings2,
   Trash2,
 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FeatureBetaBadge } from "@/components/FeatureBetaBadge"
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
+import {
+  capacityErrorMessageKey,
+  classifyCapacityError,
+} from "@/lib/queryCapacityError"
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import {
   Table,
@@ -39,8 +46,12 @@ import {
   PricingModelResolver,
   type ModelIdentity,
 } from "./PricingModelResolver"
+import { PricingRuleImport, TariffSummary } from "./PricingRuleImport"
 import { PricingSettingsDialog } from "./PricingSettingsDialog"
+import { PricingExplainPanel } from "./PricingExplainView"
 import { pricingModelState, pricingNeedsAttention } from "./presentation"
+import { groupPricingRules, versionStatusBadgeClass } from "./ruleGrouping"
+import { formatHalfOpenInterval, formatTimestampWithOffset } from "./timeFormat"
 import { isValidPricingWindow } from "./timeRange"
 import {
   invalidateModelPricingQueries,
@@ -84,7 +95,15 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
   const [resolver, setResolver] = useState<
     (ModelIdentity & { coverage?: CostCoverage }) | null
   >(null)
+  const [importing, setImporting] = useState(false)
   const [deleting, setDeleting] = useState<PricingRule | null>(null)
+  const [explainTarget, setExplainTarget] = useState<{
+    groupKey: string | null
+    provider: string
+    model: string
+    autoSubmit: boolean
+    requestKey: number
+  } | null>(null)
   const [filter, setFilter] = useState<"all" | "attention">("all")
   const criteria = useMemo(
     () => ({
@@ -110,6 +129,20 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
     ...inventoryRetry,
   })
   const refetchInventory = inventory.refetch
+  const inventoryCapacityError = classifyCapacityError(inventory.error)
+  const inventoryErrorLabel = inventoryCapacityError
+    ? t(capacityErrorMessageKey(inventoryCapacityError, "pricing"))
+    : t("modelPricing.inventory.error")
+  const inventoryRetryAfter =
+    inventoryCapacityError?.category === "busy"
+      ? parseTraceErrorRetryAfter(inventory.error)
+      : null
+  const inventoryRetryHint = inventoryRetryAfter
+    ? t("traceLabels.retryAfterSeconds", {
+        seconds: Math.max(0, Math.ceil(inventoryRetryAfter.delayMs / 1_000)),
+      })
+    : undefined
+  const inventoryRetryable = inventoryCapacityError?.retryable !== false
   const previousCriteria = useRef(criteria)
   useEffect(() => {
     const previous = previousCriteria.current
@@ -144,8 +177,32 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
       await refresh()
     },
   })
-  const date = (value: string) =>
-    new Date(value).toLocaleString(i18n.resolvedLanguage || i18n.language)
+  const locale = i18n.resolvedLanguage || i18n.language
+  const summaryData = summary.data
+  const ruleGroups = useMemo(
+    () =>
+      groupPricingRules(summaryData?.rules ?? [], {
+        ruleHistory: summaryData?.ruleHistory,
+        now: summaryData?.historyAt
+          ? new Date(summaryData.historyAt)
+          : undefined,
+      }),
+    [summaryData]
+  )
+  const openExplain = (
+    provider = "",
+    model = "",
+    autoSubmit = false,
+    groupKey: string | null = null
+  ) => {
+    setExplainTarget((current) => ({
+      groupKey,
+      provider,
+      model,
+      autoSubmit,
+      requestKey: (current?.requestKey ?? 0) + 1,
+    }))
+  }
   const models = [...(inventory.data?.models ?? [])].sort(
     (a, b) =>
       Number(needsAttention(b)) - Number(needsAttention(a)) || b.calls - a.calls
@@ -295,16 +352,28 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
             </p>
           ) : inventory.isError && !inventory.data ? (
             <ErrorState
-              label={t("modelPricing.inventory.error")}
-              retry={() => void refetchInventory()}
+              label={inventoryErrorLabel}
+              hint={inventoryRetryHint}
+              retry={
+                inventoryRetryable ? () => void refetchInventory() : undefined
+              }
             />
           ) : (
             inventory.data && (
               <>
                 {inventory.isError && (
                   <ErrorState
-                    label={t("modelPricing.workspace.inventoryStale")}
-                    retry={() => void refetchInventory()}
+                    label={
+                      inventoryCapacityError
+                        ? inventoryErrorLabel
+                        : t("modelPricing.workspace.inventoryStale")
+                    }
+                    hint={inventoryRetryHint}
+                    retry={
+                      inventoryRetryable
+                        ? () => void refetchInventory()
+                        : undefined
+                    }
                   />
                 )}
                 {models.length > 0 ? (
@@ -564,9 +633,32 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
               {t("modelPricing.rules.description")}
             </p>
             <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="pricing-open-explain"
+                onClick={() => {
+                  const first = ruleGroups[0]
+                  openExplain(first?.provider ?? "", first?.model ?? "", false)
+                }}
+              >
+                <History className="size-3.5" />
+                {t("modelPricing.explain.openButton")}
+              </Button>
               <Button size="sm" variant="outline" onClick={browse}>
                 <Search className="size-3.5" />
                 {t("modelPricing.workspace.browse")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canManage}
+                onClick={() => {
+                  rememberFocus()
+                  setImporting(true)
+                }}
+              >
+                {t("modelPricing.import.title")}
               </Button>
               <Button
                 size="sm"
@@ -581,6 +673,25 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
               </Button>
             </div>
           </div>
+          {explainTarget && explainTarget.groupKey === null && (
+            <PricingExplainPanel
+              key={explainTarget.requestKey}
+              spaceId={spaceId}
+              initialProvider={explainTarget.provider}
+              initialModel={explainTarget.model}
+              autoSubmit={explainTarget.autoSubmit}
+              scrollIntoViewOnMount
+              onClose={() => setExplainTarget(null)}
+            />
+          )}
+          {importing && (
+            <PricingRuleImport
+              spaceId={spaceId}
+              onClose={() => setImporting(false)}
+              onSaved={refresh}
+              onReturnFocus={restoreFocus}
+            />
+          )}
           {summary.isLoading ? (
             <p role="status" className="py-8 text-sm text-muted-foreground">
               {t("common.loading")}
@@ -592,72 +703,337 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
             />
           ) : (
             summary.data && (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("modelPricing.model")}</TableHead>
-                      <TableHead>{t("modelPricing.rules.kind")}</TableHead>
-                      <TableHead>
-                        {t("modelPricing.workspace.unitPrice")}
-                      </TableHead>
-                      <TableHead>{t("modelPricing.rule.effective")}</TableHead>
-                      <TableHead className="text-right">
-                        <span className="sr-only">
-                          {t("modelPricing.actions")}
-                        </span>
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {summary.data.rules.map((rule) => (
-                      <TableRow key={rule.uuid}>
-                        <TableCell className="max-w-80 min-w-44 py-3 whitespace-normal">
-                          <p className="font-medium break-all">{rule.model}</p>
-                          <p className="mt-1 text-xs break-all text-muted-foreground">
-                            {rule.provider}
-                          </p>
-                          {rule.catalogModel && (
-                            <p className="mt-2 text-xs break-all text-muted-foreground">
-                              {t("modelPricing.rule.selectedCatalog")}:{" "}
-                              {rule.catalogProvider} / {rule.catalogModel}
-                            </p>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs whitespace-nowrap">
-                          {t(`modelPricing.kinds.${rule.kind}`)}
-                        </TableCell>
-                        <TableCell className="min-w-48">
-                          {rule.kind === "subscription" ? (
-                            <span className="text-muted-foreground">—</span>
-                          ) : (
-                            <RateSummary rates={rule.rates} />
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs whitespace-nowrap">
-                          {date(rule.effectiveFrom)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t("modelPricing.rules.deleteLabel", {
-                              model: rule.model,
+              <div className="space-y-4">
+                {ruleGroups.map((group) => {
+                  const isGroupExplainOpen =
+                    explainTarget?.groupKey === group.key
+                  return (
+                    <section
+                      key={group.key}
+                      data-pricing-rule-group
+                      data-provider={group.provider}
+                      data-model={group.model}
+                      className="min-w-0 overflow-hidden rounded-xl border bg-background"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <h3 className="min-w-0 font-mono text-sm font-medium break-all">
+                            {group.provider} / {group.model}
+                          </h3>
+                          <Badge variant="secondary" className="font-normal">
+                            {t("modelPricing.rules.versionCount", {
+                              count: group.rules.length,
                             })}
-                            disabled={!canManage}
-                            onClick={() => {
-                              remove.reset()
-                              rememberFocus()
-                              setDeleting(rule)
-                            }}
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                          </Badge>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isGroupExplainOpen ? "secondary" : "outline"}
+                          data-pricing-group-explain
+                          onClick={() =>
+                            isGroupExplainOpen
+                              ? setExplainTarget(null)
+                              : openExplain(
+                                  group.provider,
+                                  group.model,
+                                  true,
+                                  group.key
+                                )
+                          }
+                        >
+                          <History className="size-3.5" />
+                          {t("modelPricing.explain.inspectHistory")}
+                        </Button>
+                      </div>
+                      {group.externalWinner && (
+                        <div
+                          data-pricing-external-winner={
+                            group.externalWinner.kind
+                          }
+                          className="space-y-1.5 border-b bg-muted/15 px-4 py-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge
+                                variant="outline"
+                                className={versionStatusBadgeClass(
+                                  group.externalWinner.origin === "catalog"
+                                    ? "fallback"
+                                    : "current"
+                                )}
+                              >
+                                {t(
+                                  `modelPricing.explain.versionStatuses.${
+                                    group.externalWinner.origin === "catalog"
+                                      ? "fallback"
+                                      : "current"
+                                  }`
+                                )}
+                              </Badge>
+                              <span className="font-medium text-foreground">
+                                {t(
+                                  "modelPricing.rules.currentEffectiveExternal",
+                                  {
+                                    source: t(
+                                      `modelPricing.explain.sources.${group.externalWinner.kind}`,
+                                      {
+                                        defaultValue: group.externalWinner.kind,
+                                      }
+                                    ),
+                                  }
+                                )}
+                              </span>
+                            </div>
+                            <span className="font-mono text-muted-foreground tabular-nums">
+                              {group.externalWinner.effectiveFrom
+                                ? formatTimestampWithOffset(
+                                    group.externalWinner.effectiveFrom,
+                                    locale
+                                  )
+                                : t(
+                                    "modelPricing.explain.noEffectiveDateCatalog"
+                                  )}
+                            </span>
+                          </div>
+                          {group.externalWinner.tariff ? (
+                            <TariffSummary
+                              tariff={group.externalWinner.tariff}
+                            />
+                          ) : (
+                            <RateSummary
+                              rates={group.externalWinner.rates}
+                              unitTokens={group.externalWinner.unitTokens}
+                              preserveUsd
+                            />
+                          )}
+                        </div>
+                      )}
+                      {group.hasInvalidPriceConfiguration && (
+                        <div
+                          data-pricing-group-invalid
+                          role="status"
+                          className="border-b bg-destructive/5 px-4 py-2.5 text-xs text-destructive"
+                        >
+                          {t(
+                            "modelPricing.reasons.invalid_price_configuration"
+                          )}
+                        </div>
+                      )}
+                      <div className="overflow-x-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>{t("modelPricing.model")}</TableHead>
+                              <TableHead>
+                                {t("modelPricing.rules.kind")}
+                              </TableHead>
+                              <TableHead>
+                                {t("modelPricing.workspace.unitPrice")}
+                              </TableHead>
+                              <TableHead>
+                                {t("modelPricing.rules.effectiveInterval")}
+                              </TableHead>
+                              <TableHead className="text-right">
+                                <span className="sr-only">
+                                  {t("modelPricing.actions")}
+                                </span>
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {group.versions.map(
+                              ({
+                                rule,
+                                status,
+                                effectiveIntervals,
+                                overriddenBy,
+                                overrideReason,
+                                unitTokens,
+                              }) => {
+                                const overrideLabel = overrideReason
+                                  ? overriddenBy
+                                    ? overriddenBy.effectiveFrom
+                                      ? t(
+                                          "modelPricing.explain.overriddenByDated",
+                                          {
+                                            winner: t(
+                                              `modelPricing.explain.sources.${overriddenBy.kind}`,
+                                              {
+                                                defaultValue: overriddenBy.kind,
+                                              }
+                                            ),
+                                            effectiveFrom:
+                                              formatTimestampWithOffset(
+                                                overriddenBy.effectiveFrom,
+                                                locale
+                                              ),
+                                            reason: t(
+                                              `modelPricing.explain.overrideReasons.${overrideReason}`,
+                                              { defaultValue: overrideReason }
+                                            ),
+                                          }
+                                        )
+                                      : t(
+                                          "modelPricing.explain.overriddenByUndated",
+                                          {
+                                            winner: t(
+                                              `modelPricing.explain.sources.${overriddenBy.kind}`,
+                                              {
+                                                defaultValue: overriddenBy.kind,
+                                              }
+                                            ),
+                                            reason: t(
+                                              `modelPricing.explain.overrideReasons.${overrideReason}`,
+                                              { defaultValue: overrideReason }
+                                            ),
+                                          }
+                                        )
+                                    : t(
+                                        `modelPricing.explain.overrideReasons.${overrideReason}`,
+                                        { defaultValue: overrideReason }
+                                      )
+                                  : null
+                                return (
+                                  <TableRow
+                                    key={rule.uuid}
+                                    data-rule-version-status={status}
+                                  >
+                                    <TableCell className="max-w-80 min-w-40 py-3 whitespace-normal">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <p className="font-medium break-all">
+                                          {rule.model}
+                                        </p>
+                                        <Badge
+                                          variant="outline"
+                                          className={versionStatusBadgeClass(
+                                            status
+                                          )}
+                                        >
+                                          {t(
+                                            `modelPricing.explain.versionStatuses.${status}`
+                                          )}
+                                        </Badge>
+                                      </div>
+                                      <p className="mt-1 text-xs break-all text-muted-foreground">
+                                        {rule.provider}
+                                      </p>
+                                      {rule.catalogModel && (
+                                        <p className="mt-2 text-xs break-all text-muted-foreground">
+                                          {t(
+                                            "modelPricing.rule.selectedCatalog"
+                                          )}
+                                          : {rule.catalogProvider} /{" "}
+                                          {rule.catalogModel}
+                                        </p>
+                                      )}
+                                    </TableCell>
+                                    <TableCell className="text-xs whitespace-nowrap">
+                                      {t(`modelPricing.kinds.${rule.kind}`)}
+                                    </TableCell>
+                                    <TableCell className="min-w-48">
+                                      {rule.tariff ? (
+                                        <TariffSummary tariff={rule.tariff} />
+                                      ) : rule.kind === "subscription" ? (
+                                        <span className="text-muted-foreground">
+                                          —
+                                        </span>
+                                      ) : (
+                                        <RateSummary
+                                          rates={rule.rates}
+                                          unitTokens={unitTokens}
+                                          preserveUsd
+                                        />
+                                      )}
+                                    </TableCell>
+                                    <TableCell className="min-w-52 py-3 text-xs whitespace-normal">
+                                      {effectiveIntervals.length > 0 ? (
+                                        <div className="space-y-1 font-mono tabular-nums">
+                                          {effectiveIntervals.map(
+                                            (interval, idx) => (
+                                              <p
+                                                key={`${interval.start ?? "s"}-${interval.end ?? "e"}-${idx}`}
+                                              >
+                                                {formatHalfOpenInterval(
+                                                  interval.start,
+                                                  interval.end,
+                                                  locale,
+                                                  {
+                                                    openStart: t(
+                                                      "modelPricing.explain.openStart"
+                                                    ),
+                                                    openEnd: t(
+                                                      "modelPricing.explain.openEnd"
+                                                    ),
+                                                  }
+                                                )}
+                                              </p>
+                                            )
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <p className="font-mono tabular-nums">
+                                          {formatTimestampWithOffset(
+                                            rule.effectiveFrom,
+                                            locale
+                                          )}
+                                        </p>
+                                      )}
+                                      {overrideLabel ? (
+                                        <p className="mt-1 text-muted-foreground">
+                                          {overrideLabel}
+                                        </p>
+                                      ) : effectiveIntervals.length === 0 ? (
+                                        <p className="mt-1 text-muted-foreground">
+                                          {t(
+                                            "modelPricing.rules.shadowedFromStart"
+                                          )}
+                                        </p>
+                                      ) : null}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={t(
+                                          "modelPricing.rules.deleteLabel",
+                                          {
+                                            model: rule.model,
+                                          }
+                                        )}
+                                        disabled={!canManage}
+                                        onClick={() => {
+                                          remove.reset()
+                                          rememberFocus()
+                                          setDeleting(rule)
+                                        }}
+                                      >
+                                        <Trash2 className="size-4" />
+                                      </Button>
+                                    </TableCell>
+                                  </TableRow>
+                                )
+                              }
+                            )}
+                          </TableBody>
+                        </Table>
+                      </div>
+                      {isGroupExplainOpen && explainTarget && (
+                        <div className="border-t bg-muted/10 p-4">
+                          <PricingExplainPanel
+                            key={explainTarget.requestKey}
+                            spaceId={spaceId}
+                            initialProvider={explainTarget.provider}
+                            initialModel={explainTarget.model}
+                            autoSubmit={explainTarget.autoSubmit}
+                            scrollIntoViewOnMount
+                            onClose={() => setExplainTarget(null)}
+                          />
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
               </div>
             )
           )}
@@ -775,17 +1151,30 @@ function EmptyState({
     </div>
   )
 }
-function ErrorState({ label, retry }: { label: string; retry: () => void }) {
+function ErrorState({
+  label,
+  hint,
+  retry,
+}: {
+  label: string
+  hint?: string
+  retry?: () => void
+}) {
   const { t } = useTranslation()
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-4"
     >
-      <p className="text-sm">{label}</p>
-      <Button size="sm" variant="outline" onClick={retry}>
-        {t("common.retry")}
-      </Button>
+      <div className="space-y-1">
+        <p className="text-sm">{label}</p>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      </div>
+      {retry ? (
+        <Button size="sm" variant="outline" onClick={retry}>
+          {t("common.retry")}
+        </Button>
+      ) : null}
     </div>
   )
 }

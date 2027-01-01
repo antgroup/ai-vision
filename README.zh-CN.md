@@ -15,9 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/antgroup/ai-vision/releases/latest"><img src="https://img.shields.io/github/v/release/antgroup/ai-vision?display_name=tag&amp;label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&amp;color=287A52&amp;style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 当前版本"></a>
-  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 功能版发布计划（Tick）"></a>
+  <a href="https://github.com/antgroup/ai-vision/releases/latest"><img src="https://img.shields.io/github/v/release/antgroup/ai-vision?display_name=tag&amp;label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&amp;color=287A52&amp;style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 当前稳定版"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/3"><img src="https://img.shields.io/badge/%E4%BF%AE%E8%AE%A2%E8%AE%A1%E5%88%92-0.9-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.9 修订版发布计划（Tock）"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/4"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.10-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.10 功能版发布计划（Tick）"></a>
   <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E9%83%A8%E7%BD%B2-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="个人部署，All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/%E5%9B%A2%E9%98%9F%E9%83%A8%E7%BD%B2-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="团队部署，支持 Docker 或 Kubernetes"></a>
@@ -138,7 +138,7 @@ Ant AI Vision 目前更侧重从实际运行里排查问题，改完再用同类
 
 <a id="langfuse-integration"></a>
 
-**已有 Langfuse 埋点？** 可以沿用受支持的 SDK 和埋点，把新的 Trace 发到 Ant AI Vision。版本、采集配置和查询范围见[接入指南](https://aivision.mintlify.site/zh-CN/integrations/langfuse)。历史数据迁移需要另行评估。
+**已有 Langfuse 埋点？** 可以沿用受支持的 SDK 和埋点，把新的 Trace 发到 Ant AI Vision。版本、采集配置和查询范围见[接入指南](https://aivision.mintlify.site/zh-CN/integrations/langfuse)。空间管理员可以在 **空间设置 → 历史数据导入**（`/settings/telemetry-import`）中，按指定时间范围导入自托管 Langfuse v3 的历史数据。部署开关（`AIVISION_TELEMETRY_IMPORT_ENABLED`）默认关闭。
 
 <a id="self-hosting"></a>
 

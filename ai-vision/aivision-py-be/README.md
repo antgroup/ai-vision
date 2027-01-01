@@ -1,5 +1,7 @@
 # AI Vision Django Backend
 
+`GET /api/v1/pilot-support` serves the latest validated LoongSuite Pilot client matrix, the last synced cache, or the bundled snapshot (`updated_at: null`) on an offline first start. With `AIVISION_PILOT_CATALOG_REFRESH_ENABLED` enabled, `serve_with_projector` refreshes the matrix from the upstream `main` branch at startup and every six hours. A download that returns fewer than half of the known clients is rejected, so a partial upstream file never replaces the last good matrix. Run `python manage.py sync_pilot_catalog --support-only` to refresh manually, and `python manage.py sync_pilot_catalog --write-snapshot` to regenerate the bundled snapshot from the validated matrix instead of editing it by hand. The published release catalog still controls installation; a release that declares `platforms: []` removes the client from that platform.
+
 Django REST API 后端，提供邮箱账号、空间管理、Agent 接入、SigNoz 与 Langfuse 查询和诊断代理。
 
 ## 本地运行
@@ -25,6 +27,20 @@ uv sync --frozen --python 3.12
 MySQL 探针使用现有驱动与连接配置创建独立连接，连接、读取、写入 socket 超时分别为 1 秒，
 不修改业务查询的超时。
 就绪不代表 SigNoz、网关和诊断全链路可用；需另用写入和回读验证。
+
+## Optional database and projection limits
+
+For MySQL Connector/Python and its OceanBase backend, set
+`AIVISION_DB_CONNECTION_TIMEOUT`, `AIVISION_DB_READ_TIMEOUT` and
+`AIVISION_DB_WRITE_TIMEOUT` independently in positive whole seconds.
+Unset values keep driver defaults. These socket limits also affect management
+commands. `AIVISION_DB_CONN_MAX_AGE` defaults to zero. A positive lifetime in
+seconds enables connection reuse with Django health checks.
+
+`AIVISION_PROJECTION_PUBLISH_LIMIT` caps traces per route for each managed
+backfill and dirty projection batch (1–500, default 500). A smaller
+`maintain_trace_read_model --limit` still applies. List preparation retains
+its own budget. Smaller batches can reduce contention and slow backlog recovery.
 
 ## 账号和数据源
 

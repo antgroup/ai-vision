@@ -31,7 +31,9 @@ def _validate_cost(cost):
         if cost.get(field) is not None and not isinstance(cost[field], str):
             raise ValueError('invalid metrics cost evidence')
     if cost.get('knownSubtotal') is not None and (
-            cost['total'] is not None or cost.get('reason') != 'price_bucket_missing'):
+            cost['total'] is not None or cost.get('reason') not in {
+                'price_bucket_missing', 'usage_missing', 'tariff_condition_missing',
+            }):
         raise ValueError('invalid metrics cost subtotal')
     for field in ('total', 'input', 'output', 'knownSubtotal'):
         value = cost.get(field)

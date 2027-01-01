@@ -9,6 +9,11 @@ import {
 } from "./analysis"
 import type { Breakdown } from "./insights"
 import type { EvidenceRow } from "./evidence"
+import {
+  usageAnswer,
+  type UsageDisplayResult,
+  type VerifiedValueParts,
+} from "./tokenSummary"
 
 export type Excerpts = Partial<Record<"input" | "output", string>>
 
@@ -27,6 +32,9 @@ export type Answer = {
   model?: string
   sampled?: number
   supported?: boolean
+  verifiedUsage?: boolean
+  displayResult?: UsageDisplayResult
+  verifiedValueParts?: VerifiedValueParts
 }
 
 export async function askModel({
@@ -40,6 +48,7 @@ export async function askModel({
   excerpts,
   signal,
   trace,
+  t,
 }: {
   spaceId: string
   connection: { uuid: string; modelName: string }
@@ -51,6 +60,7 @@ export async function askModel({
   excerpts: Excerpts
   signal: AbortSignal
   trace?: AssistantTrace
+  t: (key: string, values?: Record<string, unknown>) => string
 }): Promise<Answer> {
   const attached = Object.keys(excerpts).length
   // Excerpt-based answers may quote private text. Never include them in history.
@@ -62,7 +72,8 @@ export async function askModel({
     stats,
     question,
     [...previous].reverse().flatMap((a) => a.refs),
-    scope
+    scope,
+    !previous.length && !attached
   )
   const history = previous.map(({ question, text }) => ({
     question,
@@ -93,20 +104,31 @@ export async function askModel({
   const result: {
     code: number
     message: string
-    data: { answer: string; supported: boolean }
+    data: { answer: string; supported: boolean; token_summary?: unknown }
   } = await response.json()
-  const { answer, supported } = throwOnApiError(result).data
+  const { answer, supported, token_summary } = throwOnApiError(result).data
   if (!answer?.trim()) throw new Error("Missing trace answer")
+  // Select one answer before rendering, saving or passing it to a follow-up.
+  // The verdict still belongs to the model's explanation.
+  const usage =
+    scope === "spans" && !previous.length && !attached && token_summary
+      ? usageAnswer(token_summary, question, sample, stats, t)
+      : undefined
   const valid = new Set(sample.map((row) => row.ref))
   const cited = Array.from(answer.matchAll(/\[(\d+)\]/g), (m) => Number(m[1]))
   return {
     question,
-    text: answer,
+    text: usage?.text ?? answer,
     attached,
     topic: null,
     model: connection.modelName,
     connection: connection.uuid,
-    refs: [...new Set(cited.filter((ref) => valid.has(ref)))],
+    refs: usage?.refs ?? [...new Set(cited.filter((ref) => valid.has(ref)))],
+    ...(usage && {
+      verifiedUsage: true,
+      displayResult: usage.displayResult,
+      ...(usage.valueParts && { verifiedValueParts: usage.valueParts }),
+    }),
     sampled: sample.length,
     supported,
   }

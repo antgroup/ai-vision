@@ -24,9 +24,11 @@ def positive_setting(name, default):
 
 
 class QueryMemoryBudget:
-    def __init__(self, *, max_bytes=None):
+    def __init__(self, *, max_bytes=None, share_admission=False, allow_child_budgets=False):
         self.max_bytes = max_bytes
-        self.admitted = False
+        self.share_admission = share_admission
+        self.allow_child_budgets = allow_child_budgets
+        self.admitted = share_admission
         self.bytes_read = 0
         self.lock = Lock()
 
@@ -58,9 +60,9 @@ class QueryMemoryBudget:
     def close(self):
         global _active
         with self.lock, _lock:
-            if self.admitted:
+            if self.admitted and not self.share_admission:
                 _active -= 1
-                self.admitted = False
+            self.admitted = False
 
 
 def admit_query():
@@ -103,12 +105,21 @@ class TraceQueryMemoryMiddleware:
 
 
 @contextmanager
-def query_memory_scope(*, max_bytes=None):
+def query_memory_scope(*, max_bytes=None, allow_child_budgets=False):
     """Explicit budget for a background source batch; preserve HTTP parents."""
-    if _current.get() is not None:
+    parent = _current.get()
+    if parent is not None and not parent.allow_child_budgets:
         yield
         return
-    budget = QueryMemoryBudget(max_bytes=max_bytes)
+    if parent is not None:
+        parent.admit()
+        if max_bytes is not None and parent.max_bytes is not None:
+            child_max = min(max_bytes, parent.max_bytes)
+        else:
+            child_max = max_bytes if max_bytes is not None else parent.max_bytes
+        budget = QueryMemoryBudget(max_bytes=child_max, share_admission=True)
+    else:
+        budget = QueryMemoryBudget(max_bytes=max_bytes, allow_child_budgets=allow_child_budgets)
     token = _current.set(budget)
     try:
         budget.admit()

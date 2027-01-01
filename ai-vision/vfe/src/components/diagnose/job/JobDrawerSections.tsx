@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
+import { matchesDiagnoserName } from "../diagnoser/management"
 import {
   isPlatformManagedJob,
   PLATFORM_MANAGED_ACTOR_NAME,
@@ -206,8 +207,7 @@ export function DetectorSelector({
   const [collapsed, setCollapsed] = useState<Set<DimKey>>(
     () => new Set(["process", "safety", "system"])
   )
-  const keyword = search.trim().toLowerCase()
-  const isSearching = keyword.length > 0
+  const isSearching = search.trim().length > 0
 
   const grouped = useMemo(() => {
     const next: Record<DimKey, Diagnoser[]> = {
@@ -283,7 +283,7 @@ export function DetectorSelector({
         ) : (
           DIM_ORDER.map((dim) => {
             const items = grouped[dim].filter((item) =>
-              keyword ? item.name.toLowerCase().includes(keyword) : true
+              matchesDiagnoserName(item, search)
             )
             if (items.length === 0) return null
             const isCollapsed = !isSearching && collapsed.has(dim)
@@ -331,7 +331,7 @@ export function DetectorSelector({
                   </button>
                 </div>
                 {!isCollapsed ? (
-                  <div className="grid grid-cols-2 gap-x-2 px-1 py-1">
+                  <div className="grid grid-cols-1 gap-x-2 px-1 py-1 sm:grid-cols-2">
                     {items.map((diagnoser) => {
                       return (
                         <label
@@ -346,7 +346,7 @@ export function DetectorSelector({
                             disabled={readonly}
                             onCheckedChange={() => onToggle(diagnoser.uuid)}
                           />
-                          <span className="flex-1 truncate text-sm">
+                          <span className="min-w-0 flex-1 text-sm wrap-anywhere">
                             {diagnoser.name}
                           </span>
                           <span
@@ -357,7 +357,9 @@ export function DetectorSelector({
                                 : "bg-[var(--color-bg-success)] text-[var(--color-success)]"
                             )}
                           >
-                            {diagnoser.engine === "llm" ? "LLM" : "Rule"}
+                            {diagnoser.engine === "llm"
+                              ? "LLM"
+                              : t("diagnose.diagnoser.engineRule")}
                           </span>
                         </label>
                       )

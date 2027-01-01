@@ -14,7 +14,11 @@ from .usage import aggregate_usage, indexed_model_prices, normalize_usage, repor
 _TIME = re.compile(
     r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?$"
 )
-_EXPLICIT_BILLING_OPERATIONS = ("generate_content", "realtime_inference")
+_EXPLICIT_BILLING_OPERATIONS = (
+    "generate_content", "realtime_inference",
+    "image_generation", "video_generation", "audio_generation",
+    "speech_synthesis", "speech_recognition", "model_request",
+)
 _OPERATIONS = {
     "chat": "GENERATION",
     **dict.fromkeys(_EXPLICIT_BILLING_OPERATIONS, "GENERATION"),
@@ -48,11 +52,15 @@ def timestamp_ns(value):
         match = _TIME.match(value)
         if match:
             whole, fraction, offset = match.groups()
-            parsed = datetime.fromisoformat(
-                whole + (offset or "+00:00").replace("Z", "+00:00")
-            )
-            epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-            delta = parsed.astimezone(timezone.utc) - epoch
+            try:
+                parsed = datetime.fromisoformat(
+                    whole + (offset or "+00:00").replace("Z", "+00:00")
+                )
+                delta = parsed.astimezone(timezone.utc) - datetime(
+                    1970, 1, 1, tzinfo=timezone.utc
+                )
+            except (ValueError, OverflowError):
+                return None
             return (delta.days * 86400 + delta.seconds) * 1000000000 + int(
                 (fraction or "").ljust(9, "0")
             )
@@ -203,7 +211,7 @@ def span_resource(span):
     return resource
 
 
-def project_observation(span, *, project_id, trace_id=None, prices=None):
+def project_observation(span, *, project_id, trace_id=None, prices=None, unverified_billing=False):
     merged, attrs = observation_source(span)
     resource = span_resource(merged)
     if span.get("payload"):
@@ -246,7 +254,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         and compatibility_kind not in {"GENERATION", "EMBEDDING", "LLM"}
     )
     usage_context = {"model": model, "provider": provider, "prices": prices, "observed_at": iso_timestamp(start_ns)}
-    usage = normalize_usage(attrs, **usage_context, require_billing_mode=require_billing_mode)
+    usage = normalize_usage(attrs, **usage_context, require_billing_mode=require_billing_mode or unverified_billing)
     # Explicit model-backed decisions are calls, not generic parent rollups.
     # Reuse GENERATION so every usage consumer retains its dedup/ancestry rules.
     generic_decision = kind in {"SPAN", "DECISION"} or (
@@ -262,7 +270,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         if require_billing_mode:
             # This decision already qualified as a model call before the new
             # operation mapping. Preserve its established pricing behavior.
-            usage = normalize_usage(attrs, **usage_context)
+            usage = normalize_usage(attrs, **usage_context, require_billing_mode=unverified_billing)
     metadata = _metadata(attrs, "langfuse.observation.metadata")
     trace_metadata = _metadata(attrs, "langfuse.trace.metadata")
     level = str(attrs.get("langfuse.observation.level") or "DEFAULT").upper()
@@ -337,12 +345,13 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
     return result
 
 
-def project_trace(detail, *, project_id, prices=None):
+def project_trace(detail, *, project_id, prices=None, unverified_billing_ids=frozenset()):
     prices = indexed_model_prices(prices)
     trace_id = str(_first(detail, "traceId", "trace_id", "id") or "")
     observations = [
         project_observation(
-            item, project_id=project_id, trace_id=trace_id, prices=prices
+            item, project_id=project_id, trace_id=trace_id, prices=prices,
+            unverified_billing=item.get("span_id") in unverified_billing_ids,
         )
         for item in detail.get("spans", [])
     ]
@@ -501,6 +510,67 @@ def pilot_terminal_finish_reason(messages):
     return None
 
 
+def _normalized_kind(value):
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _is_langfuse_generation_observation(attrs):
+    """Match generation/LLM eligibility used by Langfuse message normalization."""
+    obs_type = _normalized_kind(attrs.get("langfuse.observation.type"))
+    oi_type = _normalized_kind(attrs.get("openinference.span.kind"))
+    normalized_type = obs_type or oi_type
+    if normalized_type == "embedding":
+        return False
+    if normalized_type == "generation" or oi_type == "llm":
+        return True
+    if not normalized_type:
+        return _normalized_kind(attrs.get("gen_ai.span.kind")) == "llm"
+    return False
+
+
+def _langfuse_output_finish_reason(attrs):
+    if not _is_langfuse_generation_observation(attrs):
+        return None
+    raw = attrs.get("langfuse.observation.output")
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, RecursionError):
+            return None
+    else:
+        parsed = raw
+    messages = parsed.get("messages") if isinstance(parsed, dict) else parsed
+    if (
+        isinstance(messages, list)
+        and messages
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("role"), str)
+            and bool(item["role"].strip())
+            for item in messages
+        )
+    ):
+        return pilot_terminal_finish_reason(messages)
+    return None
+
+
+def _observation_output_finish_reason(observation):
+    attrs = observation["attributes"]
+    sources = _json(attrs.get("aivision.normalization.sources"))
+    sources = sources if isinstance(sources, dict) else {}
+    standard = "gen_ai.output.messages"
+    if standard in attrs and standard not in sources:
+        return pilot_terminal_finish_reason(attrs.get(standard))
+    if standard in attrs and not (
+        sources.get(standard) == "langfuse.observation.output"
+        and "langfuse.observation.output" in attrs
+    ):
+        finish_reason = pilot_terminal_finish_reason(attrs.get(standard))
+        if finish_reason is not None:
+            return finish_reason
+    return _langfuse_output_finish_reason(attrs)
+
+
 def _value_state(value):
     return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
 
@@ -509,9 +579,7 @@ def trace_output_state(value, observation):
     if observation is None:
         return _value_state(value)
 
-    finish_reason = pilot_terminal_finish_reason(
-        observation["attributes"].get("gen_ai.output.messages")
-    )
+    finish_reason = _observation_output_finish_reason(observation)
     if finish_reason in PILOT_CANCELLED_FINISH_REASONS:
         return "cancelled"
     if finish_reason in PILOT_NON_FINAL_FINISH_REASONS:
@@ -703,14 +771,15 @@ def _pilot_turn_io(trace):
             trace.setdefault("ioSources", {})["output"] = None
 
 
-def project_native_trace(detail, *, project_id, prices=None, include_unanswered_input=False):
+def project_native_trace(detail, *, project_id, prices=None, include_unanswered_input=False,
+                         unverified_billing_ids=frozenset()):
     """Add native summaries without changing the public Langfuse v1 facade.
 
     Environment belongs to the selected root. Children resolve their own
     environment and never supply a trace fallback. Keep raw aliases intact so
     observation predicates and provenance remain inspectable.
     """
-    trace = project_trace(detail, project_id=project_id, prices=prices)
+    trace = project_trace(detail, project_id=project_id, prices=prices, unverified_billing_ids=unverified_billing_ids)
     _pilot_turn_io(trace)
     from .primary_agent_io import apply_primary_agent_io
 

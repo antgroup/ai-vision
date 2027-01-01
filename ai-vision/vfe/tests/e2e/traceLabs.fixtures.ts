@@ -255,6 +255,7 @@ export async function mcpPage(
     spaceType = 2,
     spacePermissions = [],
     navigate = true,
+    routeAcrossPages = false,
   }: {
     traceDetail?: boolean
     spaceType?: 1 | 2
@@ -262,6 +263,7 @@ export async function mcpPage(
     spaceRole?: number
     spacePermissions?: string[]
     navigate?: boolean
+    routeAcrossPages?: boolean
   } = {}
 ) {
   let configs: Record<string, unknown>[] = traceDetail
@@ -295,7 +297,8 @@ export async function mcpPage(
       path: "/",
     },
   ])
-  await page.route("**/api/**", async (route) => {
+  const target = routeAcrossPages ? page.context() : page
+  await target.route("**/api/**", async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     const method = request.method()

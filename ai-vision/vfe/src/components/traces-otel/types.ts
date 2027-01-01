@@ -38,14 +38,49 @@ export interface OTelSpan {
   links?: unknown[]
   /** Server-projected call evidence; raw attributes remain unchanged. */
   usage?: {
+    total?: number | null
     cost?: {
       total: string | null
+      input?: string | null
+      output?: string | null
       source?: string | null
       currency?: string
+      nativeCurrency?: string
+      nativeTotal?: string
       reason?: string | null
+      knownSubtotal?: string | null
+      pricingVersion?: string | null
+      pricingEffectiveFrom?: string | null
       pricingSource?: string | null
+      valuationBasis?: string | null
+      catalogProvider?: string | null
+      catalogModel?: string | null
+      catalogSnapshot?: string | null
       billingMode?: string | null
-      listPriceEquivalent?: { total: string | null; currency?: string } | null
+      estimateListPrice?: boolean
+      details?: Record<string, string> | null
+      reportedCost?: {
+        input?: string | null
+        output?: string | null
+        total?: string | null
+        currency?: string
+        source?: string | null
+        details?: Record<string, string> | null
+        nativeCurrency?: string
+        nativeTotal?: string
+      } | null
+      listPriceEquivalent?: {
+        total: string | null
+        knownSubtotal?: string | null
+        currency?: string
+        reason?: string | null
+        pricingSource?: string | null
+        valuationBasis?: string | null
+        catalogProvider?: string | null
+        catalogModel?: string | null
+        catalogSnapshot?: string | null
+        publisherTariff?: Record<string, unknown> | null
+      } | null
     }
   }
   costCoverage?: CostCoverage | null

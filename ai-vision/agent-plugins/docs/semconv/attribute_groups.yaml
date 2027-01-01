@@ -26,6 +26,29 @@ groups:
         note: "Omit when unknown. A model name or a protocol-compatible client does not identify its billing mode."
         examples: ["subscription", "pay_as_you_go"]
 
+      - id: aivision.billing.usage
+        type: string
+        stability: experimental
+        requirement_level: opt_in
+        brief: "JSON object of measured quantities billed for this call."
+        note: "Keep text and cache token counts in gen_ai.usage.*. Report explicit zero when known and omit unknown quantities."
+        examples: ['{"images":2}']
+
+      - id: aivision.billing.dimensions
+        type: string
+        stability: experimental
+        requirement_level: opt_in
+        brief: "JSON object of attributes that select a tariff for this call."
+        examples: ['{"resolution":"2048x2048"}']
+
+      - id: aivision.billing.cost
+        type: string
+        stability: experimental
+        requirement_level: opt_in
+        brief: "JSON object containing the final settled amount and currency of this call."
+        note: "Report once on the billed span. Include usdPerCurrencyUnit for non-USD amounts."
+        examples: ['{"currency":"CNY","total":"3.20","usdPerCurrencyUnit":"0.125"}']
+
       - id: aivision.billing.estimate_list_price
         type: boolean
         stability: experimental
@@ -214,6 +237,30 @@ groups:
             - id: generate_content
               value: "generate_content"
               brief: "Multimodal content generation"
+              stability: experimental
+            - id: image_generation
+              value: "image_generation"
+              brief: "Image generation"
+              stability: experimental
+            - id: video_generation
+              value: "video_generation"
+              brief: "Video generation"
+              stability: experimental
+            - id: audio_generation
+              value: "audio_generation"
+              brief: "Audio generation"
+              stability: experimental
+            - id: speech_synthesis
+              value: "speech_synthesis"
+              brief: "Text-to-speech synthesis"
+              stability: experimental
+            - id: speech_recognition
+              value: "speech_recognition"
+              brief: "Speech recognition"
+              stability: experimental
+            - id: model_request
+              value: "model_request"
+              brief: "Model request without a more specific operation name"
               stability: experimental
             - id: invoke_agent
               value: "invoke_agent"

@@ -6,6 +6,7 @@ import { AggregateComposer } from "./AggregateComposer"
 import type { AggregateQuestion, AggregateReply } from "./aggregateTypes"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import { AssistantPlot } from "./AssistantPlot"
+import { CostComparisonChart } from "./CostComparisonChart"
 import { ExecutionLink } from "./ExecutionLink"
 
 import { appendTurn, type AggregateThread } from "./useAggregateSession"
@@ -29,6 +30,7 @@ type Props = AggregateControls & {
   total: number
   receipt?: TraceReceipt
   prompts?: string[]
+  guideAttributes?: Record<string, string>
   answer: (question: string, previous?: AggregateReply) => AggregateReply
   children: (select: (topic: string) => void) => ReactNode
 }
@@ -46,6 +48,7 @@ export function AggregateChat({
   total,
   receipt,
   prompts,
+  guideAttributes,
   answer,
   route,
   children,
@@ -103,7 +106,11 @@ export function AggregateChat({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="aggregate-chat">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      data-testid="aggregate-chat"
+      {...guideAttributes}
+    >
       <div
         ref={viewport}
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -136,7 +143,11 @@ export function AggregateChat({
                 >
                   {reply.text}
                 </p>
-                {reply.chart && <AssistantPlot {...reply.chart} />}
+                {reply.comparison ? (
+                  <CostComparisonChart {...reply.comparison} />
+                ) : (
+                  reply.chart && <AssistantPlot {...reply.chart} />
+                )}
                 {turnReceipt && (
                   <div className="min-h-7">
                     <ExecutionLink receipt={turnReceipt} />
