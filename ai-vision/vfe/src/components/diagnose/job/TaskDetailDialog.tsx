@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, X, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,12 +44,34 @@ import { useSpace } from "@/contexts/SpaceContext"
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
 import { TaskStatsContent } from "./TaskOutcomeContent"
+import {
+  acceptProgressSnapshot,
+  isProgressStale,
+  progressAgeMs,
+  type TaskProgressDTO,
+} from "./taskProgress"
 
 interface TaskDetailDialogProps {
   spaceId: string
   job: JobDTO | null
   taskUuid: string | null
   onClose: () => void
+}
+
+// Only retain a running task after transient failures. A denied or missing
+// task must disappear immediately even if React Query still has cached data.
+function taskPollInterval(status: string | undefined, error: Error | null) {
+  if (status !== "running") return false
+  if (!error) return 2_000
+  const code = "statusCode" in error ? error.statusCode : undefined
+  if (typeof code === "number") {
+    if (![408, 429, 500, 502, 503, 504].includes(code)) return false
+  } else if (!(error instanceof TypeError)) {
+    return false
+  }
+  const delay = parseTraceErrorRetryAfter(error)?.delayMs ?? 0
+  // A larger interval would overflow the browser timer and retry immediately.
+  return delay > 2_147_483_647 ? false : Math.max(2_000, delay)
 }
 
 export function TaskDetailDialog({
@@ -68,6 +91,10 @@ export function TaskDetailDialog({
   const taskReadId = useId()
   const open = !!taskUuid
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [liveProgress, setLiveProgress] = useState<{
+    taskUuid: string | null
+    snapshot: TaskProgressDTO | null
+  }>({ taskUuid: null, snapshot: null })
 
   const taskQuery = useQuery({
     queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
@@ -76,6 +103,8 @@ export function TaskDetailDialog({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: ({ state }) =>
+      taskPollInterval(state.data?.status, state.error),
   })
 
   const cancelMutation = useMutation({
@@ -101,7 +130,30 @@ export function TaskDetailDialog({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const task = taskQuery.isError ? undefined : taskQuery.data
+  const task =
+    taskQuery.isError &&
+    taskPollInterval(taskQuery.data?.status, taskQuery.error) === false
+      ? undefined
+      : taskQuery.data
+  const acceptedProgress = acceptProgressSnapshot(
+    liveProgress.taskUuid === taskUuid ? liveProgress.snapshot : null,
+    task?.progress
+  )
+  if (
+    taskUuid &&
+    acceptedProgress &&
+    (liveProgress.taskUuid !== taskUuid ||
+      liveProgress.snapshot !== acceptedProgress)
+  ) {
+    setLiveProgress({ taskUuid, snapshot: acceptedProgress })
+  }
+  const pollNowMs = Math.max(taskQuery.dataUpdatedAt, taskQuery.errorUpdatedAt)
+  const staleProgress =
+    task?.status === "running" &&
+    pollNowMs > 0 &&
+    (taskQuery.isError || isProgressStale(acceptedProgress, pollNowMs))
+  const updatedAge =
+    pollNowMs > 0 ? progressAgeMs(acceptedProgress, pollNowMs) : null
   const scope =
     currentSpace?.id === spaceId &&
     job &&
@@ -159,7 +211,7 @@ export function TaskDetailDialog({
               <Loader2 className="size-4 animate-spin" />
               {t("common.loading")}
             </div>
-          ) : taskQuery.error || !task ? (
+          ) : !task ? (
             <div className="rounded border border-dashed p-4 text-center text-xs text-muted-foreground">
               {t("diagnose.job.task.loadFailed")}
             </div>
@@ -227,6 +279,111 @@ export function TaskDetailDialog({
                 {t("diagnose.job.task.attempt")}
               </dt>
               <dd>{task.attempt}</dd>
+
+              {task.status === "running" && acceptedProgress ? (
+                <dd
+                  className="col-span-full mt-2 rounded-md border bg-muted/20 p-3 text-xs"
+                  data-testid="task-live-progress"
+                >
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">
+                      {t("diagnose.job.task.progress.title")}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {staleProgress ? (
+                        <Badge
+                          variant="outline"
+                          data-testid="task-progress-stale"
+                          className="border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                        >
+                          {t("diagnose.job.task.progress.stale")}
+                        </Badge>
+                      ) : null}
+                      <span className="text-muted-foreground tabular-nums">
+                        {updatedAge !== null
+                          ? t("diagnose.job.task.progress.updatedAgo", {
+                              age: formatMs(updatedAge),
+                            })
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div>
+                      <div className="text-muted-foreground">
+                        {t("diagnose.job.task.progress.samples")}
+                      </div>
+                      <div
+                        className="font-mono font-medium tabular-nums"
+                        data-testid="task-progress-samples"
+                      >
+                        {acceptedProgress.samples.completed}/
+                        {acceptedProgress.samples.total}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">
+                        {t("diagnose.job.task.progress.checks")}
+                      </div>
+                      <div
+                        className="font-mono font-medium tabular-nums"
+                        data-testid="task-progress-checks"
+                      >
+                        {acceptedProgress.checks.completed}/
+                        {acceptedProgress.checks.total}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">
+                        {t("diagnose.job.task.progress.throughput")}
+                      </div>
+                      <div className="font-mono font-medium tabular-nums">
+                        {acceptedProgress.throughput_samples_per_sec}/s
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">
+                        {t("diagnose.job.task.progress.attempt")}
+                      </div>
+                      <div className="font-mono font-medium tabular-nums">
+                        #{acceptedProgress.attempt}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                    <span className="tabular-nums">
+                      {t("diagnose.job.task.progress.wallElapsed")}:{" "}
+                      {formatMs(acceptedProgress.wall_elapsed_ms)}
+                    </span>
+                    <span className="tabular-nums">
+                      {t("diagnose.job.task.progress.cumulativeWork")}:{" "}
+                      {formatMs(acceptedProgress.cumulative_work_ms)}
+                    </span>
+                  </div>
+                  {acceptedProgress.bottleneck ? (
+                    <div
+                      className="mt-2 rounded border border-amber-300 bg-amber-50/70 px-2 py-1 text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200"
+                      data-testid="task-progress-bottleneck"
+                    >
+                      {t("diagnose.job.task.progress.bottleneck", {
+                        label: acceptedProgress.bottleneck.label,
+                        duration: formatMs(
+                          acceptedProgress.bottleneck.duration_ms
+                        ),
+                      })}
+                    </div>
+                  ) : null}
+                  <div className="mt-2 grid grid-cols-2 gap-1 text-[11px] text-muted-foreground sm:grid-cols-4">
+                    {Object.entries(acceptedProgress.stages).map(
+                      ([stage, ms]) => (
+                        <div key={stage} className="font-mono tabular-nums">
+                          {stage}: {formatMs(ms)}
+                        </div>
+                      )
+                    )}
+                  </div>
+                </dd>
+              ) : null}
 
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
@@ -367,6 +524,15 @@ function formatAbsoluteTime(iso: string, locale: string | undefined): string {
     minute: "2-digit",
     second: "2-digit",
   })
+}
+
+function formatMs(ms: number): string {
+  if (ms <= 0) return "0ms"
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  const s = ms / 1000
+  if (s < 60) return `${s.toFixed(1)}s`
+  const whole = Math.floor(s)
+  return `${Math.floor(whole / 60)}m${whole % 60}s`
 }
 
 function formatDuration(startIso: string, endIso: string): string {

@@ -5875,3 +5875,97 @@ test("switching away from a one-shot trace_run job and back preserves Quality Ov
     )
   })
 })
+
+for (const status of [429, 503, 403, 404])
+  test(`task detail handles HTTP ${status} during a running evaluation`, async (context) => {
+    context.mock.timers.enable({
+      apis: ["Date", "setInterval"],
+      now: Date.parse("2027-01-01T00:00:00Z"),
+    })
+    await withQuickDOM(async ({ dom, render, settle }) => {
+      const content = ({ children }: { children: React.ReactNode }) => children
+      const { TaskDetailDialog } = load(
+        "components/diagnose/job/TaskDetailDialog.tsx",
+        new Map(),
+        {
+          "@/contexts/UserContext": {
+            useUser: () => ({ user: { user_uuid: "user" } }),
+          },
+          "@/contexts/SpaceContext": { useSpace: () => ({}) },
+          "@/contexts/AgentContext": { useAgent: () => ({}) },
+          "@/components/dialogs/DialogContent": { DialogContent: content },
+          "@/components/dialogs/AlertDialogContent": {
+            AlertDialogContent: () => null,
+          },
+          "../ExecutionTraceLinks": {},
+          "./TaskOutcomeContent": { TaskStatsContent: () => "final stats" },
+          "../JudgeRequestSummaryView": { JudgeRequestSummaryView: () => null },
+        }
+      ) as { TaskDetailDialog: React.ComponentType<Record<string, unknown>> }
+      let reads = 0
+      globalThis.fetch = async (url) => {
+        assert.match(String(url), /\/tasks\/task$/)
+        if (++reads === 2)
+          return new Response("unavailable", {
+            status,
+            headers: { "Retry-After": "4" },
+          })
+        return success({
+          uuid: "task",
+          job_uuid: "job",
+          status: reads === 1 ? "running" : "succeeded",
+          scheduled_at: "2027-01-01T00:00:00Z",
+          attempt: 1,
+          progress: {
+            attempt: 1,
+            sequence: 2,
+            samples: { completed: 2, total: 10 },
+            checks: { completed: 6, total: 30 },
+            stages: {},
+            updated_at: "2027-01-01T00:00:00Z",
+          },
+        })
+      }
+      const advance = async (ms: number) => {
+        await act(async () => {
+          context.mock.timers.tick(ms)
+          await tick()
+        })
+        await settle()
+      }
+      const document = dom.window.document
+      const samples = () =>
+        document.querySelector("[data-testid=task-progress-samples]")
+          ?.textContent
+      await render(
+        createElement(TaskDetailDialog, {
+          spaceId: "space",
+          taskUuid: "task",
+          job: null,
+          onClose: () => {},
+        })
+      )
+      assert.equal(samples(), "2/10")
+      await advance(2000)
+      assert.equal(reads, 2)
+      if (status === 403 || status === 404) {
+        assert.equal(samples(), undefined)
+        assert.match(document.body.textContent!, /diagnose.job.task.loadFailed/)
+        await advance(10000)
+        assert.equal(reads, 2)
+        return
+      }
+      assert.equal(samples(), "2/10")
+      assert.match(
+        document.body.textContent!,
+        /diagnose.job.task.progress.stale/
+      )
+      await advance(3000)
+      assert.equal(reads, 2, "honor Retry-After")
+      await advance(1000)
+      assert.equal(samples(), undefined)
+      assert.match(document.body.textContent!, /final stats/)
+      await advance(10000)
+      assert.equal(reads, 3, "stop after completion")
+    })
+  })

@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import datetime
 from types import SimpleNamespace
 
 import httpx
@@ -12,6 +13,7 @@ from agentlens.diagnoser.definitions.catalog import get_core_definition, validat
 from agentlens.diagnoser.executors.llm.builtin.general import GeneralLlmExecutor
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.execution_policy import bounded_core_execution_policy
+from agentlens.domain.task import Task
 from agentlens.infra.llm_judge import LLMJudge
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
 from agentlens.kernel.worker.runner import Runner
@@ -59,20 +61,23 @@ def test_source_metadata_cannot_be_used_as_quoted_answer_evidence():
 
 
 def test_public_task_summary_is_typed_coverage_and_never_includes_machine_ledger():
-    task = SimpleNamespace(
+    now = datetime(2026, 10, 9, 10)
+    task = Task(
         uuid="t",
         job_uuid="j",
         status=TaskStatus.FAILED,
         worker="w",
-        scheduled_at="2026-10-09T10:00:00",
+        scheduled_at=now,
         started_at=None,
         finished_at=None,
         attempt=2,
         msg="",
         stats=None,
         execution_snapshot=None,
-        gmt_create="2026-10-09T10:00:00",
-        gmt_modified="2026-10-09T10:00:00",
+        gmt_create=now,
+        gmt_modified=now,
+        creator=None,
+        modifier=None,
         judge_request_ledger={
             "schema_version": 1,
             "entries": [

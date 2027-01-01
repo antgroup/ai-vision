@@ -1593,7 +1593,19 @@
         "deleteConfirm": "确定删除执行记录“{{uuid}}”？",
         "confirmDelete": "确认删除",
         "deleteSuccess": "执行记录已删除",
-        "loadFailed": "执行记录不存在或已失效"
+        "loadFailed": "执行记录不存在或已失效",
+        "progress": {
+          "title": "实时进度",
+          "samples": "样本数",
+          "checks": "检查项",
+          "throughput": "吞吐速率",
+          "attempt": "尝试轮次",
+          "wallElapsed": "实际耗时",
+          "cumulativeWork": "累计并行耗时",
+          "stale": "更新延迟",
+          "updatedAgo": "{{age}} 前更新",
+          "bottleneck": "最慢阶段/评估器：{{label}}（{{duration}}）"
+        }
       },
       "detail": {
         "title": "诊断任务详情",

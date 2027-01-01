@@ -1598,7 +1598,19 @@
         "deleteConfirm": "Delete Task \"{{uuid}}\"?",
         "confirmDelete": "Delete",
         "deleteSuccess": "Task deleted",
-        "loadFailed": "Task does not exist or is invalid"
+        "loadFailed": "Task does not exist or is invalid",
+        "progress": {
+          "title": "Live Progress",
+          "samples": "Samples",
+          "checks": "Checks",
+          "throughput": "Throughput",
+          "attempt": "Attempt",
+          "wallElapsed": "Elapsed (wall)",
+          "cumulativeWork": "Cumulative work",
+          "stale": "Stale update",
+          "updatedAgo": "Updated {{age}} ago",
+          "bottleneck": "Slowest stage/evaluator: {{label}} ({{duration}})"
+        }
       },
       "detail": {
         "title": "Job Detail",

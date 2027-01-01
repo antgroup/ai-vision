@@ -1,4 +1,5 @@
 import type { ModelConnection } from "@/features/model-connections/types"
+import type { TaskProgressDTO } from "./job/taskProgress"
 export type {
   ModelConnectionStatus,
   ModelConnectionTestErrorReason,
@@ -142,6 +143,7 @@ export interface TaskDTO {
   attempt: number
   msg: string
   stats: TaskStats | null
+  progress?: TaskProgressDTO | null
   definition_source?: DiagnosisDefinitionSource
   diagnoser_definitions?: Record<string, DiagnosisDefinition>
   gmt_create: string

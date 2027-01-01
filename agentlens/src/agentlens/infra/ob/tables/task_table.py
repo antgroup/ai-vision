@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        progress=m.progress,
     )
 
 
@@ -61,6 +62,7 @@ class TaskTable:
             stats=t.stats,
             execution_snapshot=t.execution_snapshot,
             judge_request_ledger=t.judge_request_ledger,
+            progress=t.progress,
             gmt_create=now,
             gmt_modified=now,
             creator=t.creator,
@@ -262,6 +264,7 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                progress=None,
                 gmt_modified=now,
             )
         )
@@ -438,6 +441,42 @@ class TaskTable:
         )
         self.s.commit()
         return rescued.rowcount, failed.rowcount
+
+    def update_progress(
+        self,
+        uuid: str,
+        worker: str,
+        attempt: int,
+        progress: dict,
+    ) -> bool:
+        """Fence live progress by (running, worker, attempt) and monotonic sequence."""
+        row = self.s.scalar(
+            select(TaskModel)
+            .where(TaskModel.uuid == uuid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None or (row.status, row.worker, row.attempt) != (
+            TaskStatus.RUNNING.value,
+            worker,
+            attempt,
+        ):
+            return False
+        new_seq = progress.get("sequence")
+        if type(new_seq) is not int or new_seq < 1:
+            return False
+        existing = row.progress
+        if isinstance(existing, dict):
+            prev_attempt = existing.get("attempt")
+            prev_seq = existing.get("sequence")
+            if prev_attempt is not None and type(prev_attempt) is int and prev_attempt > attempt:
+                return False
+            if prev_attempt == attempt and type(prev_seq) is int and new_seq <= prev_seq:
+                return False
+        row.progress = dict(progress)
+        row.gmt_modified = datetime.now()
+        self.s.commit()
+        return True
 
     def cas_cancel(self, uuid: str) -> bool:
         """status ∈ {PENDING, DISPATCHED} → CANCELED."""

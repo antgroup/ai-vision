@@ -1577,7 +1577,19 @@
         "deleteConfirm": "タスク「{{uuid}}」を削除しますか？",
         "confirmDelete": "削除",
         "deleteSuccess": "タスクを削除しました",
-        "loadFailed": "タスクが存在しないか、無効です"
+        "loadFailed": "タスクが存在しないか、無効です",
+        "progress": {
+          "title": "リアルタイム進捗",
+          "samples": "サンプル",
+          "checks": "チェック",
+          "throughput": "スループット",
+          "attempt": "試行回数",
+          "wallElapsed": "経過時間",
+          "cumulativeWork": "累積並列時間",
+          "stale": "更新遅延",
+          "updatedAgo": "{{age}} 前に更新",
+          "bottleneck": "最も遅いステージ/評価器: {{label}} ({{duration}})"
+        }
       },
       "detail": {
         "title": "ジョブの詳細",

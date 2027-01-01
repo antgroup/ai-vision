@@ -19,6 +19,7 @@ class TaskOut(BaseModel):
     attempt: int
     msg: str
     stats: TaskStats | None = None
+    progress: dict | None = None
     source_data_deleted: bool = False
     judge_request_summary: JudgeRequestSummary | None = None
     judge_request_summary_state: Literal["not_enabled", "available", "unavailable"] = "not_enabled"

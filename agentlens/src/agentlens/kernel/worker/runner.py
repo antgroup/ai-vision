@@ -58,6 +58,7 @@ from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxExecutionContext
 from agentlens.domain.specialist_privacy import protected_snapshot_copy
+from agentlens.domain.task_progress import TaskProgressTracker
 from agentlens.domain.task_stats import (
     TaskStats,
     new_task_stats,
@@ -903,6 +904,27 @@ class Runner:
             }
         return plans
 
+    def _emit_progress(
+        self, tracker: TaskProgressTracker | None, task, *, force: bool = False
+    ) -> None:
+        if tracker is None:
+            return
+        updater = getattr(self.tasks, "update_progress", None)
+        if updater is None:
+            return
+        payload = tracker.snapshot(force=force)
+        if payload is None:
+            return
+        try:
+            updater(task.uuid, self.self_uuid, task.attempt, payload)
+        except Exception as exc:  # noqa: BLE001
+            self._log.warning(
+                "runner.progress_update_failed",
+                task_uuid=task.uuid,
+                attempt=task.attempt,
+                error=str(exc),
+            )
+
     def _run_signoz(self, task, job, dataset, diagnosers, spec, runtime_type: str):
         bind_native = bool(
             self.trace_deletion
@@ -936,6 +958,16 @@ class Runner:
             execution_snapshot=getattr(task, "execution_snapshot", None),
         )
         self._active_acc = acc
+        tracker = (
+            TaskProgressTracker(
+                task_uuid=task.uuid,
+                worker_uuid=self.self_uuid,
+                attempt=task.attempt,
+                min_interval_sec=getattr(self, "_progress_min_interval_sec", 2.0),
+            )
+            if hasattr(self.tasks, "update_progress")
+            else None
+        )
         for key in ("total", "invalid", "projection_failed"):
             acc.record_source(key, 0)
         self._log.info(
@@ -976,6 +1008,9 @@ class Runner:
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
+        retrieval_tok = tracker.begin_stage("retrieval") if tracker else 0.0
+        if tracker is not None:
+            self._emit_progress(tracker, task, force=True)
         explicit_rows = None
         stamps = {}
         if explicit is not None:
@@ -1020,6 +1055,8 @@ class Runner:
                     spec, fields, pre_evaluate_span_names
                 )
         phase1_elapsed_ms = round((time.perf_counter() - phase1_started) * 1000)
+        if tracker is not None:
+            tracker.end_stage("retrieval", retrieval_tok)
         policy = validate_execution_policy((self._execution_snapshot or {}).get("execution_policy"))
         if policy is not None:
             selected = set(policy["fixed_trace_ids"])
@@ -1068,6 +1105,13 @@ class Runner:
             selector_metadata = selection.target_metadata
             acc.set_selector(selection.stats)
         acc.record_source("total", len(keys))
+        if tracker is not None:
+            active_diag_count = len([d for d in diagnosers if d])
+            tracker.set_totals(
+                total_samples=len(keys),
+                total_checks=len(keys) * active_diag_count,
+            )
+            self._emit_progress(tracker, task, force=True)
         self._log.info(
             "runner.phase1_done",
             task_uuid=task.uuid,
@@ -1100,7 +1144,10 @@ class Runner:
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
             pre_evaluate_started = time.perf_counter()
+            pre_tok = tracker.begin_stage("pre_evaluate") if tracker else 0.0
             plans = self._pre_evaluate_batch(task, prepared, batch, pre_evaluate_rows)
+            if tracker is not None:
+                tracker.end_stage("pre_evaluate", pre_tok)
             pre_evaluate_elapsed_ms = round((time.perf_counter() - pre_evaluate_started) * 1000)
 
             evaluate_target_ids = [
@@ -1108,6 +1155,9 @@ class Runner:
             ]
             stats_only_batch = not evaluate_target_ids
             hydrate_started = time.perf_counter()
+            hydrate_tok = (
+                tracker.begin_stage("retrieval") if tracker and evaluate_target_ids else 0.0
+            )
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
@@ -1118,6 +1168,8 @@ class Runner:
                         trace_scope_spec, hydrate_ids, start, end
                     )
                 )
+            if tracker is not None and evaluate_target_ids:
+                tracker.end_stage("retrieval", hydrate_tok)
             hydrate_elapsed_ms = round((time.perf_counter() - hydrate_started) * 1000)
 
             grouped: dict[str, list[dict]] = defaultdict(list)
@@ -1180,6 +1232,7 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
+                tracker=tracker,
             )
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]
@@ -1203,6 +1256,8 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        if tracker is not None:
+            self._emit_progress(tracker, task, force=True)
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
@@ -1240,6 +1295,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        tracker: TaskProgressTracker | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1261,7 +1317,10 @@ class Runner:
             pre_evaluate_results = dict(target.pre_evaluate_results)
             full_trace_skips: dict[str, ApplicabilitySkipped] = {}
             if active and not source_missing:
+                proj_tok = tracker.begin_stage("projection") if tracker else 0.0
                 trace = project_trace(trace)
+                if tracker is not None:
+                    tracker.end_stage("projection", proj_tok)
                 target.trace = trace
                 if trace.projection is None:
                     if record_source_projection:
@@ -1300,9 +1359,17 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
-                )
+
+                def _run_tracked(exec_obj, tr, diag_uuid=d.uuid, diag_name=d.name):
+                    if tracker is None:
+                        return execute_with_applicability(exec_obj, tr)
+                    tok = tracker.begin_check(diag_uuid, diag_name)
+                    try:
+                        return execute_with_applicability(exec_obj, tr)
+                    finally:
+                        tracker.end_check(diag_uuid, tok)
+
+                pending.append((item, _DIAGNOSIS_POOL.submit(_run_tracked, executor, trace)))
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:
@@ -1327,6 +1394,8 @@ class Runner:
                 d = item["diagnoser"]
                 skip = full_trace_skips.get(d.uuid)
                 if skip is not None or d.uuid in target.skipped_diagnosers:
+                    if tracker is not None:
+                        tracker.record_skipped_check(d.uuid, d.name)
                     code = acc.record_skip(
                         d.uuid,
                         _metric_names(d.spec or {}),
@@ -1461,4 +1530,7 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
+            if tracker is not None:
+                tracker.complete_sample()
+                self._emit_progress(tracker, task)
         return saved_records
