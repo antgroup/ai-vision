@@ -44,6 +44,8 @@ func platformCommand(cmd string, args []string) (bool, error) {
 		err = cmdCast(args)
 	case "release":
 		err = cmdRelease(args)
+	case "upgrade":
+		err = cmdUpgrade(args)
 	case "generate":
 		err = cmdGenerate(args)
 	case "destroy":
@@ -871,6 +873,7 @@ Native Trace deletion:
 
 Deploy:
   release     Download and verify a versioned release for an upgrade
+  upgrade     Upgrade a managed Docker OceanBase CE deployment from a local bundle
   plugin      Install/status/logs/remove an optional OpenShell Sandbox plugin
   gauge       Validate the selected target's prerequisites and configuration
   forge       Docker: clone/update repos and build declared source artifacts
