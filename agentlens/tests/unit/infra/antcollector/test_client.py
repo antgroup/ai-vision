@@ -294,3 +294,31 @@ def test_dry_run_write_logs_allowlisted_metadata_only(capsys):
     log_text = capsys.readouterr().out
     for expected in ("r-abc12345", "t-def67890", "j-ghi11111"):
         assert expected in log_text
+
+
+def test_shared_writer_counts_only_exported_records_for_the_matching_attempt(monkeypatch):
+    from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+    class _Exporter(SpanExporter):
+        def export(self, spans):
+            return SpanExportResult.SUCCESS
+
+        def force_flush(self, timeout_millis=30_000):
+            return True
+
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    client = HttpAntcollectorClient("http://collector.invalid/v1/traces", span_exporter=_Exporter())
+    try:
+        stale = client.track_record_exports("task", 1)
+        active = client.track_record_exports("task", 2)
+        other = client.track_record_exports("other", 2)
+        attrs = {"task_uuid": "task", "attempt": 2}
+        client.write_span("traces", "task_stats", attrs, {})
+        client.write_span("traces", "diagnosis_record", {**attrs, "reviewed_at": "later"}, {})
+        client.write_span("traces", "diagnosis_record", {**attrs, "attempt": 1}, {})
+        client.write_span("traces", "diagnosis_record", attrs, {})
+        client.write_span("traces", "diagnosis_record", attrs, {})
+        assert client.force_flush()
+        assert (stale.count, active.count, other.count) == (1, 2, 0)
+    finally:
+        client.close()

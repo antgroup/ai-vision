@@ -298,11 +298,17 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. 在内存累计嵌套 stats。仅包含确定性 Rule 的 Task 默认每完成 10 个输入样本提交一次断点，
+   与实际保存的明细数量无关。提交前刷新明细队列，核对当前 Task 和 attempt 成功导出的记录数。
+   不足一个间隔的尾批在写入成功终态前也要核对。导出失败或遗漏时保留上一断点。
+   未配置上报地址时，日志无法代替明细导出。导出成功不保证 SigNoz 已可查询。
+   - 提交时锁定 Task 行，校验 RUNNING、worker 和 attempt，旧 Worker 无法覆盖新进度。
+   - Rescue 后校验 Task、输入顺序、冻结配置和断点间隔，匹配时恢复累计统计并从下一样本继续。
+     断点默认 7 天过期，过期后从头执行，随 Task 行清理。明细保留策略不变。
+   - 未启用断点的 Task 从头执行。FAILED Task 不自动重试。
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 不接受取消。Rescue 不主动中止旧 attempt。旧 attempt 可能继续写入物理明细，
+   查询按逻辑 UUID 选取最高 attempt 的最新版本。
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。

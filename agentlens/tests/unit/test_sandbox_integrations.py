@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
@@ -993,13 +994,15 @@ def test_readiness_probe_and_disable_do_not_expose_credentials(sandbox_sf, monke
 
 
 def test_canonical_schema_tracks_sandbox_tables_before_current_head():
-    ddl = (Path(__file__).resolve().parents[2] / "obschema/ddl.sql").read_text()
-    assert "VALUES ('014')" in ddl
-    assert ddl.index("CREATE TABLE `agentlens_sandbox_lease`") < ddl.index("VALUES ('014')")
-    assert ddl.index("CREATE TABLE `agentlens_space_admission`") < ddl.index("VALUES ('014')")
-    assert ddl.index("CREATE TABLE `agentlens_space_admission_cancel`") < ddl.index(
-        "VALUES ('014')"
-    )
+    schema = Path(__file__).resolve().parents[2] / "obschema"
+    ddl = (schema / "ddl.sql").read_text()
+    # Fresh installs must stamp the same single head as an Alembic upgrade.
+    (head,) = ScriptDirectory(str(schema / "migrations")).get_heads()
+    stamp = f"INSERT INTO `alembic_version` (`version_num`) VALUES ('{head}');"
+    assert ddl.count("INSERT INTO `alembic_version`") == 1
+    assert stamp in ddl
+    for table in ("sandbox_lease", "space_admission", "space_admission_cancel"):
+        assert ddl.index(f"CREATE TABLE `agentlens_{table}`") < ddl.index(stamp)
     for column in (
         "execution_snapshot",
         "judge_request_ledger",

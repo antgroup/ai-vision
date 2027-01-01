@@ -1,11 +1,15 @@
 from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from threading import Lock
 from typing import Any, Protocol
+from weakref import WeakValueDictionary
 
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 
 from agentlens.logging import get_logger
 
@@ -66,6 +70,47 @@ class InMemoryAntcollectorClient:
         return dict(self._tables)
 
 
+@dataclass
+class _RecordExports:
+    count: int = 0
+
+
+class _TrackingExporter(SpanExporter):
+    """The SDK drains failed batches too. Count only successful exports per active attempt."""
+
+    def __init__(self, delegate: SpanExporter) -> None:
+        self.delegate = delegate
+        self._lock = Lock()
+        # Runners share this exporter. Only the live Runner retains its counter,
+        # so interrupted tasks require no explicit deregistration.
+        self._attempts: WeakValueDictionary[tuple[str, int], _RecordExports] = WeakValueDictionary()
+
+    def track(self, task_uuid: str, attempt: int) -> _RecordExports:
+        counter = _RecordExports()
+        with self._lock:
+            self._attempts[task_uuid, attempt] = counter
+        return counter
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        result = self.delegate.export(spans)
+        if result is SpanExportResult.SUCCESS:
+            with self._lock:
+                for span in spans:
+                    attrs = span.attributes or {}
+                    if span.name != "diagnosis_record" or attrs.get("reviewed_at"):
+                        continue
+                    counter = self._attempts.get((attrs.get("task_uuid"), attrs.get("attempt")))
+                    if counter is not None:
+                        counter.count += 1
+        return result
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        return self.delegate.force_flush(timeout_millis)
+
+    def shutdown(self) -> None:
+        self.delegate.shutdown()
+
+
 class HttpAntcollectorClient:
     """通过 OTel Trace SDK 上报诊断记录到 Antcollector。"""
 
@@ -93,9 +138,9 @@ class HttpAntcollectorClient:
                 endpoint=self.otlp_endpoint,
                 headers=headers,
             )
-            self._span_exporter = exporter
+            self._span_exporter = _TrackingExporter(exporter)
             self._tracer_provider = TracerProvider(resource=resource)
-            self._tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
+            self._tracer_provider.add_span_processor(BatchSpanProcessor(self._span_exporter))
             self._tracer = self._tracer_provider.get_tracer("agentlens.records")
 
     def write_span(
@@ -148,6 +193,12 @@ class HttpAntcollectorClient:
             uuid=attributes.get("uuid", ""),
             task_uuid=attributes.get("task_uuid", ""),
         )
+
+    def track_record_exports(self, task_uuid: str, attempt: int) -> _RecordExports:
+        if not self.otlp_endpoint:
+            # Dry-run logging never acknowledges a record for checkpoint reuse.
+            return _RecordExports()
+        return self._span_exporter.track(task_uuid, attempt)
 
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
         provider = self._tracer_provider
