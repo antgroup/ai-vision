@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from .skill_recognition import trace_skill_tag_changes
-from .sdk_metadata import langfuse_metadata_is_json
-from .usage import aggregate_usage, indexed_model_prices, normalize_usage, reported_usage, usage_coverage
+from .sdk_metadata import OTLP_SCOPE_NAME, langfuse_metadata_is_json
+from .usage import FIELDS, aggregate_usage, indexed_model_prices, normalize_usage, reported_usage, usage_coverage
 
 _TIME = re.compile(
     r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?$"
@@ -345,6 +346,45 @@ def project_observation(span, *, project_id, trace_id=None, prices=None, unverif
     return result
 
 
+def _loongsuite_model_wrapper(parent, child):
+    if any(
+        item["type"] != "GENERATION" or item.get("pricingEvidenceClipped")
+        or item["resourceAttributes"].get("ant.agent.product") != "loongsuite"
+        or not item["endTime"] or item["level"] == "ERROR"
+        or item["otelStatus"].get("code") in (2, "ERROR", "STATUS_CODE_ERROR")
+        for item in (parent, child)
+    ):
+        return False
+    outer, inner = parent["attributes"], child["attributes"]
+    model = outer.get("gen_ai.request.model")
+    usage = child["usage"]
+    if (
+        not isinstance(model, str) or not model.strip() or model != inner.get("gen_ai.request.model")
+        or inner.get("gen_ai.operation.name") != "chat"
+        or not parent["startTime"] <= child["startTime"] < child["endTime"] <= parent["endTime"]
+        or usage["input"] is None or usage["output"] is None
+        or usage["total"] != usage["input"] + usage["output"]
+        or "langfuse.observation.cost_details" in outer
+        or (outer.get("gen_ai.response.id") and outer["gen_ai.response.id"] != inner.get("gen_ai.response.id"))
+    ):
+        return False
+    scopes = outer.get(OTLP_SCOPE_NAME), inner.get(OTLP_SCOPE_NAME)
+    if scopes == ("opentelemetry.util.genai.handler", "opentelemetry.instrumentation.openai_v2"):
+        return (
+            outer.get("gen_ai.operation.name") == "chat"
+            and outer.get("gen_ai.span.kind") == "LLM"
+            and parent["provider"] == child["provider"] == "openai"
+            and not parent["usage"]["raw"]
+        )
+    if scopes == ("gcp.vertex.agent", "loongsuite.instrumentation.adk-go"):
+        return (
+            outer.get("gen_ai.operation.name") == "generate_content"
+            and inner.get("gen_ai.system") == "google_adk"
+            and all(parent["usage"][field] == usage[field] for field in FIELDS)
+        )
+    return False
+
+
 def project_trace(detail, *, project_id, prices=None, unverified_billing_ids=frozenset()):
     prices = indexed_model_prices(prices)
     trace_id = str(_first(detail, "traceId", "trace_id", "id") or "")
@@ -370,6 +410,12 @@ def project_trace(detail, *, project_id, prices=None, unverified_billing_ids=fro
         raise ValueError("Trace has no observations")
     if any(item["traceId"] != trace_id for item in observations):
         raise ValueError("Observation belongs to another trace")
+    if any(item["resourceAttributes"].get("ant.agent.product") == "loongsuite" for item in observations):
+        child_counts = Counter(item["parentObservationId"] for item in observations)
+        for child in observations:
+            parent = unique.get(child["parentObservationId"])
+            if parent and child_counts[parent["id"]] == 1 and _loongsuite_model_wrapper(parent, child):
+                parent["type"] = "SPAN"
     roots = [item for item in observations if not item["parentObservationId"]]
     explicit = [
         item

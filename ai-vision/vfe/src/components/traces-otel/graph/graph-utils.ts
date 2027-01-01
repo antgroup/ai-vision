@@ -55,6 +55,7 @@ const GRAPH_TYPE_LABELS: Record<SpanKind, string> = {
   span: "Span",
   skill: "Skill",
   mcp: "MCP",
+  memory: "Memory",
   routing: "Decision",
   approval: "Decision",
   decision: "Decision",

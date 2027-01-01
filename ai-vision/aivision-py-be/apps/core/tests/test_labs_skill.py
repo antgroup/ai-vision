@@ -1628,6 +1628,19 @@ class SkillConfigApiTests(SpaceKeyTestCase):
         self.space.save(update_fields=["status"])
         self.assertEqual(self.client.get(base, params).json()["code"], 3001)
 
+    def test_sdk_skill_loads_exclude_resource_access(self):
+        for tool in ("get_skill_instructions", "read_file", "get_skill_reference", "get_skill_script"):
+            span = _skill_span("call", "root", "invoice-check")
+            span["attributes"] = {
+                "aivision.otlp.scope.name": "opentelemetry.util.genai.handler",
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": tool,
+                "gen_ai.skill.name": "invoice-check",
+            }
+            tags, _ = trace_skill_tag_changes([span])
+            expected = ["skill:invoice-check"] if tool in ("get_skill_instructions", "read_file") else []
+            self.assertEqual(tags, expected, tool)
+
     def test_named_otel_loads_are_reported_in_overview_history_and_tags(self):
         named = {
             "gen_ai.operation.name": "execute_tool",

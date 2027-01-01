@@ -1791,6 +1791,42 @@ test("span config drawer scans the custom time window carried by trace links", a
   }
 })
 
+test("SDK trace cards preserve MCP detail, count one RPC and show native memory separately", async () => {
+  const ui = await fixture("/trace?agent=loongsuite&spaceId=space-a")
+  const props = { spaceId: "space-a", overviewLinks: false, labsApi: false }
+  const attrs = {
+    "mcp.method.name": "tools/call",
+    "mcp.tool.name": "multiply",
+    "rpc.jsonrpc.request_id": "1",
+  }
+  const client = { ...span, kind: "3", attributes: { ...attrs, "component.name": "mcp.client" } }
+  const server = { ...span, kind: "2", span_id: "server", parent_span_id: client.span_id, attributes: attrs }
+  const memory = { ...span, span_id: "search", attributes: {
+    "gen_ai.operation.name": "memory_operation",
+    "gen_ai.memory.operation": "search",
+    "gen_ai.memory.result_count": 1,
+  } }
+  const spans = [server, client, memory, { ...span, span_id: "list", attributes: { ...attrs, "mcp.method.name": "tools/list" } }]
+  try {
+    for (const [feature, title, target, label] of [["mcp", "Mcp", server, "multiply"], ["memory", "Memory", memory, "search"]] as const) {
+      const loadCard = (suffix: string) => {
+        const name = title + suffix
+        return ui.load<Record<string, ComponentType<Record<string, unknown>>>>(`labs/${feature}/${name}.tsx`)[name]
+      }
+      await ui.render(createElement(loadCard("TraceSummary"), { ...props, spans }))
+      const rows = ui.document.querySelectorAll("tbody > tr")
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].querySelectorAll("td")[1].textContent, label)
+      assert.equal(rows[0].querySelectorAll("td")[2].textContent, "1")
+      await ui.render(createElement(loadCard("SpanCard"), { ...props, span: target }))
+      assert.ok(ui.document.body.textContent?.includes(label))
+      assert.ok(!ui.document.body.textContent?.includes("viewConfig"))
+    }
+  } finally {
+    await ui.cleanup()
+  }
+})
+
 test("trace MCP summary expands calls in start order and selects the exact span", async () => {
   const ui = await fixture("/trace?agent=ClaudeCode&spaceId=space-a&range=3h")
   const { McpTraceSummary } = ui.load<{

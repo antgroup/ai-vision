@@ -73,6 +73,11 @@
     "bind": "Verify and save"
   },
   "loongsuite": {
+    "dependencies": "View dependencies and version requirements",
+    "goRuntime": "Download the otel executable for your platform from the LoongSuite Go release linked above. Add it to PATH and run otel version to verify the installation.",
+    "goModel": "Set OPENAI_API_KEY. For a compatible provider, set OPENAI_BASE_URL to a trusted model API endpoint, usually ending in /v1.",
+    "claudeRuntime": "This Claude Agent SDK version requires Claude Code CLI 2.0 or later. Run claude --version and configure model access.",
+    "singleCapture": "Use an isolated virtual environment. The framework already captures model calls in this example. Adding the OpenAI instrumentation plugin can record each call twice.",
     "not_verified": "Preview",
     "verified": "Verified",
     "alternative_path": "View source setup instructions",
@@ -86,7 +91,8 @@
     "vertex": "Pass a GenerateContentRequest object to PredictionServiceClient. A dictionary causes instrumentation to fail.",
     "javaLibrary": "Use JDK 17 and Maven in an empty directory. This GenAI Utils 0.3.0 example manually traces a workflow, a mock model and a multiplication tool, then prints the trace ID and 42. Reuse your existing SDK in an application.",
     "nodeLibrary": "Run app.mjs in an empty directory with Node.js 20 or later and npm. This GenAI Utils 0.1.1 example manually traces an agent, a mock model and a multiplication tool, then prints the trace ID and 42. Reuse your existing SDK in TypeScript projects.",
-    "goPrivacy": "Use Go 1.25 or later and synthetic data only. Some Go plugins, including go-openai, export prompts and responses even when content capture is off. Filter content locally and inspect outgoing data before connecting a real workload.",
+    "toolPrivacy": "Tool errors can include arguments even when content capture is off. Trigger an error with test data and verify that sensitive information is filtered before export.",
+    "goPrivacy": "Use Go 1.25 or later and synthetic data. Plugins such as Eino and go-openai may export messages, tool arguments or error details even when content capture is off. Filter sensitive information locally and inspect outgoing data before connecting a real workload.",
     "verifyHelp": "Run a task and copy its trace ID from the terminal or the trace details in this project. Verification checks only this space and project, not whether content was redacted.",
     "offline": "Use an isolated Python environment and cache sentence-transformers/all-MiniLM-L6-v2, BAAI/bge-small-en-v1.5 and TinyLlama/TinyLlama-1.1B-Chat-v1.0 locally in Hugging Face first. Offline retrieval and BGE similarity reranking feed two agents that extract and repeat the price (42).",
     "workflow": "Manual spans, not automatic instrumentation. Two rule-based roles use memory, term vectors, retrieval, reranking, in-process MCP and a price extraction skill. Expected output: 42. Add spans around actual operations in existing projects. Content is omitted by default, so AgentLens cannot assess answer quality from this trace.",
@@ -100,6 +106,8 @@
     "supportIntro": "Choose a language and integration type, then select a framework, SDK, tool or plugin to see the setup steps.",
     "existing": "Run in your existing project. Replace app.py with your entry point and disable duplicate instrumentation first.",
     "adk": "Google ADK 2.17.1 includes tracing. The command disables the duplicate ADK plugin only for this process to avoid counting tokens twice.",
+    "adkGo": "Keep Google ADK's built-in tracing enabled and build with the command below. To avoid duplicate token counts, do not manually trace the same model call.",
+    "qwenAgent": "The install command includes both the Qwen-Agent and OpenAI plugins. When you use the OpenAI client, the latter captures token usage returned by the model.",
     "source": "Use a separate virtual environment and install one OpenAI Agents plugin variant. The example calls a real model; configure the provider’s model and credentials. If a custom model has no generation span, verify usage and avoid recording a duplicate.",
     "example": "Save the named file in an empty directory. Use a fresh virtual environment for Python. Set the model SDK’s API key and endpoint for your provider before running the example."
   },
@@ -6219,6 +6227,7 @@
       "span": "Span",
       "skill": "Skill",
       "mcp": "MCP",
+      "memory": "Memory",
       "routing": "Model routing",
       "approval": "Approval",
       "decision": "Decision",

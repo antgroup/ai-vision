@@ -400,9 +400,18 @@ def _reported_skill_name(attributes: object) -> str | None:
 
 
 def _otel_skill_load_name(attributes: dict) -> str | None:
-    if (
-        attributes.get("gen_ai.operation.name") == "execute_tool"
-        and attributes.get("gen_ai.tool.name") == "load_skill"
+    operation = _attribute_text(attributes, "gen_ai.operation.name")
+    kind = _attribute_text(attributes, "gen_ai.span.kind") or ""
+    if operation in ("invoke_skill", "skill") or kind.upper() == "SKILL":
+        return _attribute_text(attributes, "gen_ai.skill.name")
+    if operation != "execute_tool":
+        return None
+    tool = _attribute_text(attributes, "gen_ai.tool.name") or ""
+    if tool in ("load_skill", "get_skill_instructions") or (
+        attributes.get("aivision.otlp.scope.name") == "opentelemetry.util.genai.handler"
+        and not attributes.get("agentic.tool.type")
+        and not attributes.get("gen_ai.skill.resource.name")
+        and tool.lower() in ("read_file", "read_text_file", "skill", "read_skill")
     ):
         return _attribute_text(attributes, "gen_ai.skill.name")
     return None

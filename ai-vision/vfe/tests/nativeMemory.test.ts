@@ -1,7 +1,19 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { nativeMemoryOperations } from "../src/labs/memory/nativeMemory.ts"
+import { nativeMemoryOperations, sdkMemoryOperation } from "../src/labs/memory/nativeMemory.ts"
 import type { OTelSpan } from "../src/components/traces-otel/types.ts"
+
+test("SDK memory counts search hits but never turns writes into hits", () => {
+  const attrs = {
+    "gen_ai.operation.name": "memory_operation",
+    "gen_ai.memory.operation": "search",
+    "gen_ai.memory.result_count": 0,
+  }
+  assert.equal(sdkMemoryOperation(attrs)?.hits, 0)
+  assert.equal(sdkMemoryOperation({ ...attrs, "gen_ai.memory.result_count": -1 })?.hits, null)
+  assert.equal(sdkMemoryOperation({ ...attrs, "gen_ai.memory.operation": "add", "gen_ai.memory.result_count": 1 })?.hits, null)
+  assert.equal(sdkMemoryOperation({ "gen_ai.tool.name": "memory_search" }), null)
+})
 
 function span(
   id: string,

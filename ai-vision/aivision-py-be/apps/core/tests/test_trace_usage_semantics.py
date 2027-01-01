@@ -2,8 +2,75 @@ import json
 import unittest
 from pathlib import Path
 
-from apps.core.trace_query.semantics.observations import reported_observation_kinds
+from apps.core.trace_query.semantics.observations import project_trace, reported_observation_kinds
 from apps.core.trace_query.semantics.usage import aggregate_usage, normalize_usage
+from apps.core.trace_query.statistics_projection import project_statistics
+
+
+class LoongSuiteWrapperTests(unittest.TestCase):
+    def spans(self, *, adk=False):
+        def span(identifier, scope, operation, **attributes):
+            return {
+                "span_id": identifier, "start_time_unix_nano": 100, "end_time_unix_nano": 900,
+                "resource_attributes": {"ant.agent.product": "loongsuite"},
+                "attributes": {
+                    "aivision.otlp.scope.name": scope, "gen_ai.operation.name": operation,
+                    "gen_ai.request.model": "test-model", **attributes,
+                },
+            }
+
+        tokens = {"gen_ai.usage.input_tokens": 18, "gen_ai.usage.output_tokens": 4}
+        if adk:
+            parent = span("outer", "gcp.vertex.agent", "generate_content", **tokens)
+            child = span("inner", "loongsuite.instrumentation.adk-go", "chat",
+                         **{"gen_ai.system": "google_adk", **tokens})
+        else:
+            parent = span("outer", "opentelemetry.util.genai.handler", "chat",
+                          **{"gen_ai.span.kind": "LLM", "gen_ai.provider.name": "openai"})
+            child = span("inner", "opentelemetry.instrumentation.openai_v2", "chat",
+                         **{"gen_ai.system": "openai", **tokens})
+        child.update(parent_span_id="outer", start_time_unix_nano=200, end_time_unix_nano=800)
+        return parent, child
+
+    def project(self, *spans):
+        return project_trace({"trace_id": "trace", "spans": spans}, project_id="project")
+
+    def test_matching_wrapper_preserves_raw_evidence_and_counts_one_call(self):
+        for adk in (False, True):
+            parent, child = self.spans(adk=adk)
+            trace = self.project(child, parent)
+            self.assertEqual(trace["usage"]["total"], 22)
+            self.assertEqual(trace["usage"]["observationCount"], 1)
+            self.assertEqual(trace["observations"][0]["attributes"], parent["attributes"])
+            stats = project_statistics(trace)
+            self.assertEqual(stats["trace"]["span_count"], 2)
+            self.assertEqual(stats["trace"]["generation_count"], 1)
+            self.assertEqual([call["id"] for call in stats["calls"]], ["inner"])
+            self.assertFalse(stats["calls"][0]["ambiguous"])
+
+    def test_unproven_wrappers_stay_ambiguous(self):
+        for change in (
+            {"aivision.otlp.scope.name": "another-sdk"}, {"gen_ai.request.model": "different"},
+            {"gen_ai.usage.input_tokens": 0}, {"gen_ai.response.id": "other-response"},
+        ):
+            for adk in (False, True):
+                with self.subTest(change=change, adk=adk):
+                    parent, child = self.spans(adk=adk)
+                    parent["attributes"].update(change)
+                    self.assertEqual(self.project(parent, child)["usage"]["unknownReason"],
+                                     "ambiguous_nested_generations")
+
+    def test_other_products_errors_incomplete_usage_and_multiple_children_are_not_collapsed(self):
+        for override in ({"resource_attributes": {"ant.agent.product": "langfuse"}},
+                         {"status": {"code": "ERROR"}}, {"end_time_unix_nano": 901}):
+            parent, child = self.spans()
+            self.assertIsNone(self.project(parent, {**child, **override})["usage"]["total"])
+        parent, child = self.spans()
+        sibling = {**child, "span_id": "second"}
+        self.assertIsNone(self.project(parent, child, sibling)["usage"]["total"])
+        self.assertEqual(self.project(child, sibling)["usage"]["total"], 44)
+        del child["attributes"]["gen_ai.usage.input_tokens"]
+        self.assertEqual(self.project(parent, child)["usage"]["unknownReason"], "ambiguous_nested_generations")
 
 
 class TraceUsageSemanticsTests(unittest.TestCase):

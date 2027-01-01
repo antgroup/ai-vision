@@ -84,6 +84,10 @@ class FrameworkGuideTests(SimpleTestCase):
             if plugin.get("source_install") or plugin.get("examples_dir"):
                 continue
             guide = plugin_config_guide(plugin)
+            if plugin.get("integration", {}).get("kind") == "observability_sdk":
+                self.assertEqual(guide["integration"]["kind"], "observability_sdk")
+                self.assertNotIn("host", guide)
+                continue
             found[plugin["key"]] = guide.get("host")
         self.assertEqual(found, expected)
 

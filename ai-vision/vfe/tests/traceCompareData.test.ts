@@ -423,6 +423,36 @@ test("Compare keeps user-facing native Memory operations and deduplicates techni
   assert.deepEqual(model.memoryEvidence, { A: [], B: [] })
 })
 
+test("SDK comparison merges only matched RPC pairs and retains standalone operations", () => {
+  const attrs = {
+    "mcp.method.name": "tools/call",
+    "mcp.tool.name": "multiply",
+    "rpc.jsonrpc.request_id": "1",
+  }
+  const server = {
+    ...mkSpan({ startMs: 1, spanId: "server", parentId: "client", attrs }),
+    kind: "2",
+  }
+  const model = buildCompareModel(
+    mkDetail([
+      mkSpan({ startMs: 0, spanId: "client", attrs: { ...attrs, "component.name": "mcp.client" } }),
+      server,
+      { ...server, span_id: "other", attributes: { ...attrs, "rpc.jsonrpc.request_id": "2" } },
+      mkSpan({ startMs: 3, spanId: "memory", attrs: {
+        "gen_ai.operation.name": "memory_operation",
+        "gen_ai.memory.operation": "search",
+        "gen_ai.memory.result_count": 1,
+      } }),
+    ]),
+    mkDetail([server]),
+    {}
+  )
+  assert.deepEqual(model.sideA.calls.map(call => [call.spanId, call.group, call.hits]), [
+    ["client", "mcp", null], ["other", "mcp", null], ["memory", "memory", 1],
+  ])
+  assert.equal(model.sideB.calls[0]?.spanId, "server")
+})
+
 test("undeclared MCP without evidence stays in the mcp group", () => {
   const model = buildCompareModel(
     mkDetail([

@@ -7,9 +7,12 @@ const GENERIC_TOOL_TITLES = new Set(["execute_tool", "tool"])
 /** A tool name is evidence only on a declared tool call, not a wrapper or decision. */
 export function reportedToolName(span: OTelSpan): string | null {
   const attrs = span.attributes ?? {}
+  const rpcTool = attrs["mcp.method.name"] === "tools/call" ? attrs["mcp.tool.name"] : null
   const value = attrs["gen_ai.tool.name"]
-  if (typeof value !== "string" || !value.trim()) return null
+  if (typeof rpcTool !== "string" && typeof value !== "string") return null
   const kind = resolveSpanKind(span)
+  if (kind === "mcp" && typeof rpcTool === "string") return rpcTool.trim() || null
+  if (typeof value !== "string" || !value.trim()) return null
   if (kind !== "tool" && kind !== "mcp" && kind !== "skill") return null
   const text = (key: string) =>
     typeof attrs[key] === "string" ? attrs[key].trim().toLowerCase() : ""

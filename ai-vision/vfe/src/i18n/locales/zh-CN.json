@@ -73,6 +73,11 @@
     "bind": "验证并保存"
   },
   "loongsuite": {
+    "dependencies": "查看依赖和版本要求",
+    "goRuntime": "从上方 LoongSuite Go 发行页下载适配系统的 otel 可执行文件，将其加入 PATH，运行 otel version 确认安装成功。",
+    "goModel": "请设置 OPENAI_API_KEY。使用兼容服务时，将 OPENAI_BASE_URL 设为可信的模型 API 地址（通常以 /v1 结尾）。",
+    "claudeRuntime": "此版本的 Claude Agent SDK 需要 Claude Code CLI 2.0 或更高版本。请先运行 claude --version 并配置模型访问权限。",
+    "singleCapture": "建议使用独立虚拟环境。示例已在框架层采集模型调用，无需额外安装 OpenAI 采集插件，否则同一次调用可能记录两次。",
     "not_verified": "预览",
     "verified": "已验证",
     "alternative_path": "查看源码接入说明",
@@ -86,7 +91,8 @@
     "vertex": "请向 PredictionServiceClient 传入 GenerateContentRequest 对象，直接传字典会导致插桩失败。",
     "javaLibrary": "使用 JDK 17 和 Maven，在空目录中保存以下文件。GenAI Utils 0.3.0 示例手动记录工作流、模拟模型和乘法工具调用，输出轨迹 ID 和 42。已有项目请复用现有 SDK。",
     "nodeLibrary": "使用 Node.js 20 或更高版本和 npm，在空目录运行 app.mjs。GenAI Utils 0.1.1 示例手动记录 Agent、模拟模型和乘法工具调用，输出轨迹 ID 和 42。已有 TypeScript 项目请复用现有 SDK。",
-    "goPrivacy": "请使用 Go 1.25 或更高版本和独立测试数据。部分 Go 插件（如 go-openai）即使关闭内容采集，仍会上报输入和回答。接入业务前请在本地过滤正文并检查实际发送的数据。",
+    "toolPrivacy": "关闭正文采集后，工具报错信息仍可能包含调用参数。请先用测试数据触发一次错误，确认上报前已过滤敏感信息。",
+    "goPrivacy": "请使用 Go 1.25 或更高版本和测试数据。即使关闭正文采集，Eino、go-openai 等插件仍可能上报对话内容、工具参数或错误详情。接入业务前请在本地过滤敏感信息并检查实际发送的数据。",
     "verifyHelp": "运行任务后，从终端输出或当前项目的轨迹详情复制本次轨迹 ID。验证只查询当前空间和项目，不会校验正文是否脱敏。",
     "offline": "使用独立 Python 环境。请先在 Hugging Face 本地缓存中准备 sentence-transformers/all-MiniLM-L6-v2、BAAI/bge-small-en-v1.5 和 TinyLlama/TinyLlama-1.1B-Chat-v1.0。示例离线检索、按 BGE 相似度重排，由两个 Agent 依次提取和复述价格，预期为 42。",
     "workflow": "手动埋点，非自动采集。示例用两个规则角色完成记忆读写、词频向量检索、重排、进程内 MCP 调用和技能提取，预期输出 42。已有项目需按示例在实际操作处创建 Span。默认不上传正文，AgentLens 无法据此判断回答质量。",
@@ -100,6 +106,8 @@
     "supportIntro": "选择开发语言和接入类型，再选择对应的框架、SDK、工具或插件，查看接入步骤。",
     "existing": "在已有项目中运行，按实际入口替换 app.py。请先关闭重复插桩。",
     "adk": "Google ADK 2.17.1 自带追踪。启动命令仅对当前进程禁用重复的 ADK 插件，避免同一次调用计算两次 Token。",
+    "adkGo": "保留 Google ADK 自带的追踪，使用下方命令编译即可。不要再手动记录同一次模型调用，以免重复统计 Token。",
+    "qwenAgent": "安装命令包含 Qwen-Agent 和 OpenAI 两个采集插件。通过 OpenAI 客户端调用模型时，后者采集模型返回的 Token 用量。",
     "source": "请使用独立虚拟环境，只安装一种 OpenAI Agents 插件。示例调用真实模型服务，使用前请配置服务商的模型和凭据。自定义模型若没有模型节点，请核对实际用量，避免重复记录。",
     "example": "在空目录中按文件名保存示例，Python 请用独立虚拟环境。运行前配置模型 SDK 对应服务商的 API Key 和接口地址。"
   },
@@ -6205,6 +6213,7 @@
       "span": "Span",
       "skill": "Skill",
       "mcp": "MCP",
+      "memory": "记忆",
       "routing": "模型路由",
       "approval": "审批",
       "decision": "决策",

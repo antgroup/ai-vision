@@ -47,9 +47,13 @@ result = agent.invoke({"messages": [{"role": "user", "content": "hello"}]})
 print(result["messages"][-1].content)` },
   { id: "openai-agents", name: "OpenAI Agents SDK", dependency: "openai-agents==0.28.0", example: `import asyncio
 
-from agents import Agent, Runner
+from agents import Agent, Runner, set_default_openai_api
+from agents.tracing import remove_trace_processor
+from agents.tracing.processors import default_processor
 
 async def main():
+    remove_trace_processor(default_processor())
+    set_default_openai_api("chat_completions")
     agent = Agent(name="Assistant", instructions="Answer briefly.", model="gpt-4o-mini")
     result = await Runner.run(agent, "hello")
     print(result.final_output)
@@ -85,7 +89,7 @@ from agentscope.model import OpenAIChatModel
 from agentscope.formatter import OpenAIChatFormatter
 
 async def main():
-    agent = ReActAgent(name="demo", sys_prompt="Answer briefly.", model=OpenAIChatModel(model_name="gpt-4o-mini"), formatter=OpenAIChatFormatter())
+    agent = ReActAgent(name="demo", sys_prompt="Answer briefly.", model=OpenAIChatModel(model_name="gpt-4o-mini", stream=False), formatter=OpenAIChatFormatter())
     await agent(Msg("user", "hello", "user"))
 
 asyncio.run(main())` },
@@ -107,19 +111,40 @@ export const guides: Guide[] = [
     category: "tools",
     dependency: "mcp==1.25.0",
     example: `import asyncio
+import socket
+import uvicorn
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
-from mcp.shared.memory import create_connected_server_and_client_session
 
-server = FastMCP("catalog")
+server = FastMCP("catalog", stateless_http=True, json_response=True)
 
 @server.tool()
 def lookup(query: str) -> str:
     return "42" if query == "price" else "unknown"
 
+async def query_catalog(url):
+    async with streamable_http_client(url) as (reader, writer, _):
+        async with ClientSession(reader, writer) as client:
+            await client.initialize()
+            result = await client.call_tool("lookup", {"query": "price"})
+            print(result.content[0].text)
+
 async def run():
-    async with create_connected_server_and_client_session(server) as client:
-        result = await client.call_tool("lookup", {"query": "price"})
-        print(result.content[0].text)
+    http = uvicorn.Server(uvicorn.Config(server.streamable_http_app()))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        task = asyncio.create_task(http.serve(sockets=[listener]))
+        try:
+            while not http.started:
+                if task.done():
+                    raise RuntimeError("MCP server failed to start")
+                await asyncio.sleep(0.01)
+            await query_catalog(f"http://127.0.0.1:{port}/mcp")
+        finally:
+            http.should_exit = True
+            await task
 
 asyncio.run(run())`,
   },
@@ -153,12 +178,19 @@ asyncio.run(run())`,
 import (
     "context"
     "fmt"
+    "os"
 
     "github.com/sashabaranov/go-openai"
 )
 
 func main() {
-    client := openai.NewClient("API_KEY")
+    key := os.Getenv("OPENAI_API_KEY")
+    if key == "" { panic("OPENAI_API_KEY is required") }
+    config := openai.DefaultConfig(key)
+    if endpoint := os.Getenv("OPENAI_BASE_URL"); endpoint != "" {
+        config.BaseURL = endpoint
+    }
+    client := openai.NewClientWithConfig(config)
     result, err := client.CreateChatCompletion(context.Background(), openai.ChatCompletionRequest{
         Model: "gpt-4o-mini",
         Messages: []openai.ChatCompletionMessage{{Role: "user", Content: "hello"}},
@@ -224,7 +256,7 @@ export function environment(origin: string, uuid: string, key: string | null, la
     "export OTEL_TRACES_EXPORTER=otlp",
     "export OTEL_METRICS_EXPORTER=none",
     "export OTEL_LOGS_EXPORTER=none",
-    `export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=${language === "TypeScript" ? "NO_CONTENT" : "false"}`,
+    `export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=${language === "Python" || language === "TypeScript" ? "NO_CONTENT" : "false"}`,
     ...(language === "Python" ? [
       "export OTEL_INSTRUMENTATION_MCP_CAPTURE_INPUT=false",
       "export ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false",
@@ -249,6 +281,7 @@ const releasePlugins: Record<string, string> = {
   "llama-index": "llama-index",
   mcp: "mcp",
   openai: "openai-v2",
+  "qwen-agent": "openai-v2",
   "openai-agents": "openai-agents",
 }
 
@@ -259,8 +292,15 @@ import hashlib, io, pathlib, subprocess, sys, tarfile, tempfile, urllib.request
 
 url = "https://api.github.com/repos/alibaba/loongsuite-python/releases/assets/931989205"
 request = urllib.request.Request(url, headers={"Accept": "application/octet-stream"})
-with urllib.request.urlopen(request, timeout=60) as response:
-    data = response.read()
+archive_path = pathlib.Path("loongsuite-python-${pythonRelease}.tar.gz")
+if archive_path.is_file():
+    data = archive_path.read_bytes()
+else:
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+    except OSError as error:
+        raise SystemExit(f"{error}. Download {archive_path} from https://github.com/alibaba/loongsuite-python/releases/tag/v${pythonRelease} into this directory and retry.")
 if hashlib.sha256(data).hexdigest() != "a4d6a9bb0d80fb3caf56fda2ef5568bf1de1ccf4d0ecb7e0c01be37fb99376f0":
     raise SystemExit("LoongSuite release checksum mismatch")
 with tempfile.TemporaryDirectory() as directory, tarfile.open(fileobj=io.BytesIO(data)) as archive:
@@ -275,14 +315,11 @@ export function setupCommands(guide: Guide, complete = false) {
   if (complete && !guide.example) return null
   if (guide.language === "Go") {
     const build = "otel go build -o ./instrumented-app . && ./instrumented-app"
-    const initialize = guide.id === "eino" && complete
+    const initialize = complete
       ? `go mod init example.org/tracecheck && go get ${guide.dependency}`
       : null
     return { install: initialize, run: build }
   }
-  const plugins = guide.id === "google-adk" ? [] : [guide.id]
-  if (["deepagents", "langgraph"].includes(guide.id)) plugins.push("langchain")
-  if (["deepagents", "langchain"].includes(guide.id)) plugins.push("langgraph")
   const packages = [
     ...(complete ? [guide.dependency] : []),
     `loongsuite-distro==${pythonRelease}`,
@@ -290,15 +327,19 @@ export function setupCommands(guide: Guide, complete = false) {
   ]
   const releasePlugin = releasePlugins[guide.id]
   if (releasePlugin) {
-    if (guide.id === "openai") packages.push("wrapt==1.17.3")
+    if (guide.id === "qwen-agent") packages.push(`loongsuite-instrumentation-qwen-agent==${pythonRelease}`)
+    if (guide.id === "openai") packages.push("wrapt==1.17.3", "httpx>=0.28.1,<1")
     return {
       install: installReleasePlugin(releasePlugin, packages),
       run: guide.id === "mem0" ? "MEM0_TELEMETRY=false loongsuite-instrument python app.py" : "loongsuite-instrument python app.py",
     }
   }
+  const plugins = guide.id === "google-adk" ? [] : [guide.id]
+  if (["deepagents", "langgraph"].includes(guide.id)) plugins.push("langchain")
+  if (["deepagents", "langchain"].includes(guide.id)) plugins.push("langgraph")
   packages.push(...plugins.map((name) => `'loongsuite-instrumentation-${name}${complete ? "[instruments]" : ""}==${pythonRelease}'`))
   if (guide.id === "agentscope" && complete) {
-    packages.push("mcp==1.30.0", "greenlet==3.5.6", "tqdm==4.70.2")
+    packages.push("mcp==1.30.0", "greenlet==3.5.6", "tqdm==4.70.2", "openai==2.25.0", "httpx==0.28.1")
   }
   const disabled = guide.id === "google-adk" ? "google-adk" : guide.id === "deepagents" ? "langchain,langgraph" : null
   const runtime = disabled

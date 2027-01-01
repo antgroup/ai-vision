@@ -1,3 +1,5 @@
+import type { OTelSpan } from "../../components/traces-otel/types"
+
 export interface McpSpanInfo {
   serverId: string | null
   toolName: string | null
@@ -29,8 +31,11 @@ export function resolveMcpSpanInfo(
     text("mcp.server_id") ??
     text("mcp.server.name") ??
     text("gen_ai.mcp.server.name")
-  const explicitTool = text("mcp.tool_name")
+  const rpcTool =
+    text("mcp.method.name") === "tools/call" ? text("mcp.tool.name") : null
+  const explicitTool = text("mcp.tool_name") ?? rpcTool
   const isMcp =
+    Boolean(rpcTool) ||
     text("agentic.tool.type")?.toLowerCase() === "mcp" ||
     text("gen_ai.span.kind")?.toUpperCase() === "MCP" ||
     rawName?.startsWith("mcp__") === true ||
@@ -77,5 +82,39 @@ export function resolveMcpSpanInfo(
       }
     }
   }
-  return { serverId: null, toolName: null, description }
+  return { serverId: null, toolName: rpcTool, description }
+}
+
+export function pairedMcpServerSpans(spans: OTelSpan[]) {
+  const clients = new Map<string, OTelSpan>()
+  for (const span of spans) {
+    const attrs = span.attributes
+    if (
+      attrs?.["mcp.method.name"] === "tools/call" &&
+      attrs["component.name"] === "mcp.client" &&
+      resolveMcpSpanInfo(attrs)
+    ) {
+      clients.set(`${span.trace_id}:${span.span_id}`, span)
+    }
+  }
+  const paired = new Set<OTelSpan>()
+  for (const span of spans) {
+    const attrs = span.attributes
+    if (!span.parent_span_id || attrs?.["mcp.method.name"] !== "tools/call")
+      continue
+    const parent = clients.get(`${span.trace_id}:${span.parent_span_id}`)?.attributes
+    const requestId = attrs["rpc.jsonrpc.request_id"]
+    if (
+      parent &&
+      (["2", "SERVER", "SPAN_KIND_SERVER"].includes(String(span.kind)) ||
+        attrs["component.name"] === "mcp.server") &&
+      attrs["mcp.tool.name"] &&
+      attrs["mcp.tool.name"] === parent["mcp.tool.name"] &&
+      (typeof requestId === "number" || (typeof requestId === "string" && requestId.trim())) &&
+      requestId === parent["rpc.jsonrpc.request_id"]
+    ) {
+      paired.add(span)
+    }
+  }
+  return paired
 }

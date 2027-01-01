@@ -193,6 +193,24 @@ test("Skill file evidence is scoped to a unique successful entry and literal pat
   )
 })
 
+test("SDK skill loaders keep the reported identity without counting related resources", () => {
+  const attrs = {
+    "aivision.otlp.scope.name": "opentelemetry.util.genai.handler",
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.skill.name": "invoice-check",
+    "gen_ai.skill.id": "invoice-v2",
+  }
+  for (const tool of ["get_skill_instructions", "read_file"]) {
+    assert.deepEqual(resolveSkillSpanInfo({ ...attrs, "gen_ai.tool.name": tool }), {
+      name: "invoice-check", id: "invoice-v2", derived: false,
+    })
+  }
+  for (const tool of ["get_skill_reference", "get_skill_script", "search"]) {
+    assert.equal(resolveSkillSpanInfo({ ...attrs, "gen_ai.tool.name": tool }), null)
+  }
+  assert.equal(resolveSkillSpanInfo({ ...attrs, "gen_ai.tool.name": "read_file", "gen_ai.skill.resource.name": "notes.md" }), null)
+})
+
 test("named OpenTelemetry loads are reported without an entry path or arguments", () => {
   const attrs = {
     "gen_ai.operation.name": "execute_tool",

@@ -41,7 +41,8 @@ import {
   memoryHitLinesFromResult,
   type MemorySemanticsByServer,
 } from "@/labs/memory/memoryDisplay"
-import { nativeMemoryOperations } from "@/labs/memory/nativeMemory"
+import { nativeMemoryOperations, sdkMemoryOperation } from "@/labs/memory/nativeMemory"
+import { pairedMcpServerSpans } from "@/labs/mcp/mcpSpanInfo"
 import {
   powerContextSpanStateKey,
   powerContextSpanStatus,
@@ -309,6 +310,16 @@ function recognizeSpan(
         hits: null,
       }
     }
+    const memory = sdkMemoryOperation(attrs)
+    if (memory) {
+      return {
+        ...base,
+        group: "memory",
+        tool: memory.toolName,
+        argsSummary: "",
+        hits: base.status === "error" ? null : memory.hits,
+      }
+    }
     const skill = resolveSkillSpanInfo(attrs)
     if (skill) {
       if (skill.name && resolveSkillUsage(span, skill.name) !== "counted")
@@ -470,7 +481,9 @@ function buildSideModel(
   const decisionCalls: CompareDecisionCall[] = []
   const decisionContexts = enrichDecisionSpans(detail.spans)
   const seenDecisions = new Set<string>()
+  const paired = pairedMcpServerSpans(detail.spans)
   for (const span of detail.spans) {
+    if (paired.has(span)) continue
     const contexts = decisionContexts.get(span.span_id)
     // Match the native decision summary's innermost-call deduplication.
     if (

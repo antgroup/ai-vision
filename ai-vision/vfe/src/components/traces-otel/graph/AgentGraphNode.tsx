@@ -29,6 +29,7 @@ const TYPE_COLORS: Record<string, string> = {
   Agent: "#a855f7",
   Tool: "#ef4444",
   MCP: "#ef4444",
+  Memory: "#0d9488",
   Chain: "#6366f1",
   Retriever: "#06b6d4",
   Event: "#f59e0b",

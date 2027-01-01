@@ -10,6 +10,7 @@ import {
   ToolResultBody,
 } from "@/components/traces-otel/SpanContentEnhancement"
 import { MemoryResultContent } from "./MemoryResultContent"
+import { sdkMemoryOperation } from "./nativeMemory"
 import type { SpanContentModel } from "@/components/traces-otel/spanContent"
 import { resolveToolSpanOutcome } from "@/components/traces-otel/spanContent"
 import { spanIO } from "@/components/traces-otel/spanIO"
@@ -81,19 +82,22 @@ export function MemorySpanCard({
   // because the page never navigated away.
   const [configOpen, setConfigOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const info = resolveMcpSpanInfo(span.attributes ?? {})
+  const mcp = resolveMcpSpanInfo(span.attributes ?? {})
+  const sdk = mcp ? null : sdkMemoryOperation(span.attributes)
+  const canManageMcp = !!mcp && labsApi && overviewLinks
+  const info = mcp ?? sdk
   const { data: configs = [] } = useQuery({
     queryKey: ["labs", "mcp", "configs", spaceId],
     queryFn: ({ signal }) => listMcpConfigs(spaceId, signal),
     staleTime: 60_000,
-    enabled: labsApi && !!info && !!spaceId,
+    enabled: labsApi && !!mcp && !!spaceId,
   })
   if (!info) return null
   // Same predicate as MemoryTraceSummary: declared memory servers always
   // count, undeclared ones join only on a verified memory result shape.
   if (
-    !isMemorySpanCall(
-      info,
+    mcp && !isMemorySpanCall(
+      mcp,
       declaredMemorySemantics(labsApi ? configs : undefined),
       span.attributes?.["gen_ai.tool.call.result"],
       span.attributes?.["agentic.tool.category"]
@@ -103,8 +107,8 @@ export function MemorySpanCard({
   }
 
   const config =
-    labsApi && info.serverId
-      ? configs.find((item) => item.serverId === info.serverId)
+    labsApi && mcp?.serverId
+      ? configs.find((item) => item.serverId === mcp.serverId)
       : undefined
   const outcome = resolveToolSpanOutcome(
     span,
@@ -114,9 +118,7 @@ export function MemorySpanCard({
   const durationMs = mcpCallDurationMs(span)
   // Outcome line: only when the hit count is actually parseable from the
   // result; hidden otherwise instead of guessing a number.
-  const hits = failed
-    ? 0
-    : (memoryHitsFromResult(span.attributes?.["gen_ai.tool.call.result"]) ?? 0)
+  const hits = failed ? null : sdk ? sdk.hits : memoryHitsFromResult(span.attributes?.["gen_ai.tool.call.result"])
 
   return (
     <LabsSection
@@ -148,7 +150,7 @@ export function MemorySpanCard({
                   : t("spanContent.statusUnknown")}
             </span>
           )}
-          {labsApi && overviewLinks && info.serverId ? (
+          {canManageMcp && mcp.serverId ? (
             <button
               type="button"
               onClick={() => setConfigOpen(true)}
@@ -172,9 +174,9 @@ export function MemorySpanCard({
         </>
       }
     >
-      {info.serverId ? (
+      {mcp?.serverId ? (
         <McpServerDescription
-          server={{ serverId: info.serverId }}
+          server={{ serverId: mcp.serverId }}
           config={config}
           feature="memory"
         />
@@ -227,7 +229,7 @@ export function MemorySpanCard({
         children
       )}
 
-      {!contentModel && hits > 0 ? (
+      {!contentModel && hits !== null && (sdk || hits > 0) ? (
         <p className="text-xs leading-5 text-[var(--color-text-description)]">
           {t("labs.memory.trace.hits", { count: hits })}
         </p>
@@ -237,12 +239,12 @@ export function MemorySpanCard({
           by default and the stored config is read-only (sync/reimport/delete
           stay on the overview page). In-trace recent calls locate their span;
           closing the drawer lands back on the trace detail. */}
-      {labsApi && overviewLinks ? (
+      {canManageMcp ? (
         <>
           <McpSpanConfigDrawer
             feature="memory"
             spaceId={spaceId}
-            serverId={configOpen ? (info.serverId ?? null) : null}
+            serverId={configOpen ? mcp.serverId : null}
             config={config}
             initialTab="config"
             onClose={() => setConfigOpen(false)}
@@ -272,7 +274,7 @@ export function MemorySpanCard({
             open={importOpen}
             onOpenChange={setImportOpen}
             spaceId={spaceId}
-            observedServerIds={info.serverId ? [info.serverId] : []}
+            observedServerIds={mcp.serverId ? [mcp.serverId] : []}
           />
         </>
       ) : null}

@@ -1,4 +1,5 @@
-import { nativeMemoryOperations } from "./nativeMemory"
+import { nativeMemoryOperations, sdkMemoryOperation } from "./nativeMemory"
+import { pairedMcpServerSpans } from "../mcp/mcpSpanInfo"
 import { resolvePowerContextSpan } from "./powerContextSpans"
 import { Fragment, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -71,17 +72,19 @@ function summarize(
     nativeMemoryOperations(spans).map((call) => [call.span.span_id, call])
   )
   const byServer = new Map<string, ServerUsage>()
+  const paired = pairedMcpServerSpans(spans)
   for (const span of spans) {
+    if (paired.has(span)) continue
     const nativeCall = native.get(span.span_id)
+    const mcp = span.attributes ? resolveMcpSpanInfo(span.attributes) : null
+    const sdk = nativeCall || mcp ? null : sdkMemoryOperation(span.attributes)
     const info = nativeCall
       ? { serverId: "powercontext", toolName: nativeCall.operation }
-      : span.attributes
-        ? resolveMcpSpanInfo(span.attributes)
-        : null
+      : mcp ?? sdk
     if (!info) continue
     // Share the exact classification rule with the span card and MCP summary.
     if (
-      !nativeCall &&
+      !nativeCall && !sdk &&
       !isMemorySpanCall(
         info,
         declared,
@@ -140,7 +143,7 @@ function summarize(
         ? null
         : nativeCall
           ? nativeCall.hits
-          : memoryHitsFromResult(span.attributes?.["gen_ai.tool.call.result"]),
+          : sdk ? sdk.hits : memoryHitsFromResult(span.attributes?.["gen_ai.tool.call.result"]),
       startMs: startKey,
     })
     if (startKey < usage.firstStart) {

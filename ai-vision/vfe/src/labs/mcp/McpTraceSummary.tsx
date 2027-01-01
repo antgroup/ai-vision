@@ -20,6 +20,7 @@ import {
 } from "@/labs/memory/memoryDisplay"
 
 import { McpServerDescription } from "./McpServerDescription"
+import { pairedMcpServerSpans } from "./mcpSpanInfo"
 import { listMcpConfigs } from "./mcpApi"
 import {
   isErrorSpan,
@@ -61,7 +62,9 @@ function summarize(
   declared: MemorySemanticsByServer
 ): ServerUsage[] {
   const byServer = new Map<string, ServerUsage>()
+  const paired = pairedMcpServerSpans(spans)
   for (const span of spans) {
+    if (paired.has(span)) continue
     const info = span.attributes ? resolveMcpSpanInfo(span.attributes) : null
     if (!info) continue
     // Memory-registry members render in MemoryTraceSummary; drop them here

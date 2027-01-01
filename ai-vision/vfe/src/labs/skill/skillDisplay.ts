@@ -908,7 +908,7 @@ export function resolveSkillSpanInfo(
     if (isFallbackInvocation(attrs)) return null
     return {
       name: reportedName,
-      id: text(attrs, "agentic.skill.id"),
+      id: text(attrs, "agentic.skill.id") ?? text(attrs, "gen_ai.skill.id"),
       derived: false,
     }
   }
@@ -1051,10 +1051,20 @@ function reportedSkillName(attrs: Record<string, unknown>): string | null {
 }
 
 function otelSkillLoadName(attrs: Record<string, unknown>): string | null {
+  const operation = text(attrs, "gen_ai.operation.name")
   if (
-    attrs["gen_ai.operation.name"] === "execute_tool" &&
-    attrs["gen_ai.tool.name"] === "load_skill"
-  )
+    operation === "invoke_skill" ||
+    operation === "skill" ||
+    text(attrs, "gen_ai.span.kind")?.toUpperCase() === "SKILL"
+  ) return text(attrs, "gen_ai.skill.name")
+  if (operation !== "execute_tool") return null
+  const tool = text(attrs, "gen_ai.tool.name") ?? ""
+  const sdkLoader =
+    attrs["aivision.otlp.scope.name"] === "opentelemetry.util.genai.handler" &&
+    !attrs["agentic.tool.type"] &&
+    !attrs["gen_ai.skill.resource.name"] &&
+    ["read_file", "read_text_file", "skill", "read_skill"].includes(tool.toLowerCase())
+  if (tool === "load_skill" || tool === "get_skill_instructions" || sdkLoader)
     return text(attrs, "gen_ai.skill.name")
   return null
 }

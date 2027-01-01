@@ -122,6 +122,11 @@ does not promise that every physical column is publicly queryable.
   or provider filters select traces; groups include all billable observations
   in those traces. Grouped and time-bucket usage retain the full ancestry so
   ambiguous nested generation totals remain unknown across groups.
+- For LoongSuite traces, a single contained SDK call can identify a framework
+  wrapper before aggregation. The Python GenAI handler / OpenAI v2 pair needs
+  an empty outer usage report; the Vertex Agent / ADK Go pair needs matching
+  usage. Both require a matching request model and complete inner counts. Only
+  the inner call is billable; the outer span and its raw attributes remain.
 - Canonical usage and costs come from `semantics/usage.py`. Null is unknown,
   zero is a reported zero. Coverage describes reported measurements and is not
   a provider invoice. Missing SDK telemetry cannot be inferred from receipts.
@@ -443,6 +448,12 @@ identifies tool spans when the legacy `gen_ai.span.kind` attribute is absent.
 For an explicit OpenTelemetry GenAI load by name, emit `gen_ai.operation.name=execute_tool`,
 `gen_ai.tool.name=load_skill`, and a non-blank `gen_ai.skill.name` on the same span.
 No arguments, `SKILL.md` path, or AI Vision-specific classification are required.
+Trace cards also recognize named `skill`/`invoke_skill` operations, `SKILL`
+spans, and Agno's `get_skill_instructions`. LoongSuite GenAI handler reads
+with explicit Skill metadata count only for supported loaders, not reference
+or script tools. MCP `tools/call` uses `mcp.tool.name`; matching client/server
+spans remain individually inspectable but count once in the trace summary.
+SDK memory cards use `gen_ai.memory.operation`; only search result counts are hits.
 An explicitly linked, inferred entry read for the same Skill in the same Trace
 is evidence, not another usage; the named load carries the count and history.
 SigNoz returns the linked load's identifying attributes with the read candidate

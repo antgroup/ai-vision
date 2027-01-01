@@ -1,6 +1,29 @@
 import type { OTelSpan } from "../../components/traces-otel/types"
 import { resolveMcpSpanInfo } from "../mcp/mcpSpanInfo.ts"
 
+export function sdkMemoryOperation(attrs: Record<string, unknown> | undefined) {
+  if (
+    !attrs ||
+    (attrs["gen_ai.operation.name"] !== "memory_operation" &&
+      attrs["gen_ai.operation.name"] !== "memory" &&
+      attrs["gen_ai.span.kind"] !== "MEMORY")
+  ) return null
+  const operation = attrs["gen_ai.memory.operation"]
+  if (typeof operation !== "string" || !operation.trim()) return null
+  const toolName = operation.trim()
+  const provider = attrs["gen_ai.provider.name"]
+  const count = attrs["gen_ai.memory.result_count"]
+  const hits =
+    toolName === "search" && typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+      ? count
+      : null
+  return {
+    serverId: typeof provider === "string" ? provider.trim() || null : null,
+    toolName,
+    hits,
+  }
+}
+
 /** Business calls only: retain the full source chain without counting its layers. */
 export function nativeMemoryOperations(spans: OTelSpan[]) {
   const key = (span: OTelSpan) => `${span.trace_id}:${span.span_id}`

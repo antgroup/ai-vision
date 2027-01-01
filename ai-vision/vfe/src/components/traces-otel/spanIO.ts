@@ -48,6 +48,8 @@ export function spanIO(
     `${field}.value`,
     standard,
     toolKey,
+    ...(field === "input" && attrs["mcp.method.name"] === "tools/call" ? ["mcp.parameters"] : []),
+    `gen_ai.memory.${field}.messages`,
     `aivision.request.${field}`,
   ].find(
     (candidate) =>

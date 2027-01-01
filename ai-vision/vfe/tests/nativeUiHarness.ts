@@ -239,6 +239,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/labs/memory/PowerContextRunCard": "labs/memory/PowerContextRunCard.tsx",
     "./powerContextRun": "labs/memory/powerContextRun.ts",
     "@/labs/memory/powerContextSpans": "labs/memory/powerContextSpans.ts",
+    "@/labs/memory/nativeMemory": "labs/memory/nativeMemory.ts",
     "./powerContextSpans": "labs/memory/powerContextSpans.ts",
     "@/labs/memory/powerContextSpanIcons":
       "labs/memory/powerContextSpanIcons.ts",

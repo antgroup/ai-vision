@@ -11,6 +11,7 @@ import {
 import { resolveReportedInputKind } from "@/components/traces/shared/traceUserInput"
 import { resolveMcpSpanInfo } from "@/labs/mcp/mcpSpanInfo"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
+import { sdkMemoryOperation } from "@/labs/memory/nativeMemory"
 import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
 import { spanIO, spanIOAttribute } from "./spanIO"
 import type { OTelSpan } from "./types"
@@ -477,6 +478,7 @@ export function traceContentSources(
     const context = resolvePowerContextSpan(span)
     if (
       kind === "MEMORY" ||
+      sdkMemoryOperation(attrs) ||
       (context &&
         context.layer !== "stage" &&
         context.operation !== "resolve_scope_binding") ||

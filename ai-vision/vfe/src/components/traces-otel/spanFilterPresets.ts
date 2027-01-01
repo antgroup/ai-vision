@@ -35,6 +35,7 @@ const KIND_NAMES: Record<SpanFilterKind, true> = {
   span: true,
   skill: true,
   mcp: true,
+  memory: true,
   routing: true,
   approval: true,
   decision: true,

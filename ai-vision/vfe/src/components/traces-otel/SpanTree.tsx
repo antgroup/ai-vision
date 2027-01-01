@@ -14,6 +14,7 @@ import {
   Hash,
   Blocks,
   Plug,
+  Database,
   Route,
   ShieldCheck,
   Split,
@@ -182,6 +183,7 @@ const SPAN_KIND_ICON: Record<string, LucideIcon> = {
   span: Layers,
   skill: Blocks,
   mcp: Plug,
+  memory: Database,
   routing: Route,
   approval: ShieldCheck,
   decision: Split,
@@ -200,6 +202,7 @@ const SPAN_KIND_COLOR: Record<string, string> = {
   span: "var(--chart-2)",
   skill: "var(--chart-3)",
   mcp: "var(--chart-4)",
+  memory: "var(--chart-3)",
   routing: "var(--chart-2)",
   approval: "var(--chart-2)",
   decision: "var(--chart-2)",
@@ -207,6 +210,7 @@ const SPAN_KIND_COLOR: Record<string, string> = {
 
 const SPECIALIZED_KINDS = new Set([
   "mcp",
+  "memory",
   "skill",
   "decision",
   "routing",

@@ -394,7 +394,13 @@ function LoongSuiteGuide({
           : undefined,
         projects: projects.projects,
         selectedId: uuid,
-        onSelect: projects.setSelectedProjectId,
+        onSelect: (projectId) => {
+          if (projectId !== uuid) {
+            select(undefined)
+            setHttpProject(null)
+          }
+          projects.setSelectedProjectId(projectId)
+        },
         selectLabel: t("langfuseOnboarding.selectProject"),
         searchLabel: t("langfuseOnboarding.searchProject"),
         emptyLabel: t("langfuseOnboarding.projectSearchEmpty"),
@@ -422,19 +428,35 @@ function LoongSuiteGuide({
         ) : (
           <div className="space-y-2">
             <p>{t("frameworkOnboarding.envHelp")}</p>
-            <p className="break-words">
-              {guide.id === "mcp" && !complete
-                ? "mcp >=1.3.0, <=1.25.0"
-                : guide.dependency}
-            </p>
+            <details>
+              <summary className="cursor-pointer">
+                {t("loongsuite.dependencies")}
+              </summary>
+              <code className="break-all">
+                {guide.id === "mcp" && !complete
+                  ? "mcp >=1.3.0, <=1.25.0"
+                  : guide.dependency}
+              </code>
+            </details>
             {guide.id === "agentscope" && <p>{t("loongsuite.scope")}</p>}
+            {guide.id === "claude-agent-sdk" && <p>{t("loongsuite.claudeRuntime")}</p>}
+            {["langchain", "langgraph"].includes(guide.id) && (
+              <p>{t("loongsuite.singleCapture")}</p>
+            )}
             {guide.id === "vertexai" && <p>{t("loongsuite.vertex")}</p>}
+            {["langchain", "langgraph", "deepagents"].includes(guide.id) && (
+              <p>{t("loongsuite.toolPrivacy")}</p>
+            )}
+            {go && <p>{t("loongsuite.goRuntime")}</p>}
+            {guide.id === "go-openai" && <p>{t("loongsuite.goModel")}</p>}
             {go && <p>{t("loongsuite.goPrivacy")}</p>}
             {guide.language === "Python" && (!complete || !guide.example) && (
               <p>{t("loongsuite.existing")}</p>
             )}
             {guide.id === "openai-agents" && <p>{t("loongsuite.source")}</p>}
             {guide.id === "google-adk" && <p>{t("loongsuite.adk")}</p>}
+            {guide.id === "adk-go" && <p>{t("loongsuite.adkGo")}</p>}
+            {guide.id === "qwen-agent" && <p>{t("loongsuite.qwenAgent")}</p>}
           </div>
         )
       }

@@ -9,9 +9,13 @@ test("recommendations require matching versions and acceptance evidence", () => 
   assert.equal(status({ ...record, dependency: "langchain==1.6.0" }), "not_verified")
   assert.equal(status({ ...record, evidence: " " }), "not_verified")
   assert.equal(status({ ...record, version: "0.9.0" }), "not_verified")
-  assert.equal(status({ ...record, evidence: " " }), "not_verified")
+})
+
+test("go-openai initializes only a new module and reads the model key from the environment", () => {
   const go = guides.find(item => item.id === "go-openai")!
-  assert.equal(install(go, true), install(go))
+  assert.match(install(go, true)!, /^go mod init example\.org\/tracecheck && go get /)
+  assert.doesNotMatch(install(go)!, /go mod init|go get/)
+  assert.match(go.example!, /os\.Getenv\("OPENAI_API_KEY"\)/)
 })
 
 test("upstream alternatives link out instead of exposing setup commands", () => {
@@ -49,7 +53,7 @@ test("OTLP headers select only the requested project and use HTTP protobuf", () 
   assert.ok(first.includes("https://example.org/api/public/otel/v1/traces"))
   assert.ok(first.includes("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf"))
   assert.ok(first.includes("OTEL_METRICS_EXPORTER=none"))
-  assert.ok(first.includes("CAPTURE_MESSAGE_CONTENT=false"))
+  assert.ok(first.includes("CAPTURE_MESSAGE_CONTENT=NO_CONTENT"))
   assert.ok(first.includes("OTEL_INSTRUMENTATION_MCP_CAPTURE_INPUT=false"))
   assert.ok(first.includes("ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false"))
   assert.ok(first.includes("ADK_CAPTURE_MCP_HTTP_BODIES=false"))
@@ -74,6 +78,7 @@ test("release-only Python integrations install only their verified wheel, not th
     "llama-index": "llama_index",
     mcp: "mcp",
     openai: "openai_v2",
+    "qwen-agent": "openai_v2",
     "openai-agents": "openai_agents",
   })) {
     const command = install(guides.find(item => item.id === id)!)!
@@ -82,8 +87,12 @@ test("release-only Python integrations install only their verified wheel, not th
       `loongsuite_instrumentation_${wheel}-0.10.0-py3-none-any.whl`,
     ])
     assert.doesNotMatch(command, /extractall|subdirectory=|loongsuite-bootstrap/)
-    if (id === "openai") assert.ok(command.includes("wrapt==1.17.3"))
+    if (id === "openai") {
+      assert.ok(command.includes("wrapt==1.17.3"))
+      assert.ok(command.includes("httpx>=0.28.1,<1"))
+    }
     if (id === "mem0") assert.ok(command.includes("MEM0_TELEMETRY=false"))
+    if (id === "qwen-agent") assert.match(command, /loongsuite-instrumentation-qwen-agent==0\.10\.0/)
   }
 })
 
@@ -127,7 +136,7 @@ test("only standalone examples initialize modules or pin SDK versions", () => {
     if (guide.example) {
       const command = install(guide, true)
       assert.ok(command)
-      for (const dependency of guide.dependency.split(" ")) assert.ok(command.includes(dependency) || guide.id === "go-openai", `${guide.id}: ${dependency}`)
+      for (const dependency of guide.dependency.split(" ")) assert.ok(command.includes(dependency), `${guide.id}: ${dependency}`)
     }
     else assert.equal(install(guide, true), null)
     if (guide.mode === "unavailable") assert.equal(existing, null)
@@ -159,5 +168,6 @@ test("LoongSuite Java receives literal Basic headers while other exporters decod
 test("AgentScope example pins compatible MCP without modifying existing SDK versions", () => {
   const scope = guides.find(item => item.id === "agentscope")!
   assert.match(install(scope, true)!, /mcp==1\.30\.0 greenlet==3\.5\.6 tqdm==4\.70\.2/)
-  assert.doesNotMatch(install(scope)!, /mcp==|agentscope==1\./)
+  assert.match(install(scope, true)!, /openai==2\.25\.0 httpx==0\.28\.1/)
+  assert.doesNotMatch(install(scope)!, /mcp==|agentscope==1\.|openai==|httpx==/)
 })
