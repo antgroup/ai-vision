@@ -783,7 +783,9 @@ function JobTableRow({
       ? parseJobSchedule(job.schedule_cron, t)
       : null
   const upcomingScheduledAt =
-    !latestTask && schedule ? getNextScheduledTime(schedule) : null
+    job.status === "enabled" && !latestTask && schedule
+      ? getNextScheduledTime(schedule)
+      : null
 
   const toggleMutation = useMutation({
     mutationFn: async () => {
@@ -896,7 +898,7 @@ function JobTableRow({
           </div>
         ) : tasksQuery.isSuccess ? (
           <span className="text-muted-foreground">
-            {job.trigger_type === "schedule"
+            {job.status === "enabled" && job.trigger_type === "schedule"
               ? t("diagnose.job.awaitFirstRun")
               : "-"}
           </span>
