@@ -9,6 +9,7 @@ from rest_framework.test import APIClient, APIRequestFactory
 
 from apps.core.models import (
     AgentTypeConfig,
+    DiagnosisQuickRunRequest,
     ObservationSubjectBinding,
     Space,
     SpaceMember,
@@ -848,6 +849,135 @@ class AgentLensAuthorizationTests(TestCase):
         self.space.save(update_fields=["type"])
         self.space.members.filter(user=self.developer).update(role=1)
         self.client.force_authenticate(user=self.developer)
+
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    def test_task_progress_polls_recheck_job_space_and_read_access(self, get):
+        self.client.force_authenticate(user=self.member)
+        url = f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/t-running"
+
+        def read(sequence, space):
+            task = {
+                "uuid": "t-running",
+                "job_uuid": "job",
+                "status": "running",
+                "attempt": 1,
+                "stats": None,
+                "progress": {"attempt": 1, "sequence": sequence},
+            }
+            get.side_effect = [
+                Response({"code": 0, "data": task}),
+                Response({"code": 0, "data": {"space_uuid": space.uuid}}),
+            ]
+            return self.client.get(url)
+
+        for sequence in (1, 2):
+            response = read(sequence, self.space)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["data"]["progress"]["sequence"], sequence)
+            self.assertIsNone(response.data["data"]["stats"])
+
+        foreign = read(3, self.other_space)
+        self.assertEqual(foreign.status_code, 404)
+        self.assertNotIn("progress", foreign.data["data"])
+        self.space.members.filter(user=self.member).delete()
+        get.reset_mock()
+        self.assertEqual(self.client.get(url).status_code, 404)
+        get.assert_not_called()
+
+    @patch("apps.core.views.agentlens_proxy.http_requests.get")
+    def test_task_progress_preserves_retry_hints_and_distinguishes_transport_failure(
+        self, get
+    ):
+        self.client.force_authenticate(user=self.member)
+        url = f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks/t-running"
+        for status, hint in ((429, "12"), (503, "30"), (429, "1\r\nInvalid: extra")):
+            get.return_value = SimpleNamespace(
+                ok=False,
+                status_code=status,
+                headers={"retry-after": hint},
+                json=lambda: {"code": "busy"},
+                text="busy",
+            )
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(
+                response.get("Retry-After"), hint if hint.isdigit() else None
+            )
+        get.side_effect = requests.ConnectionError("local fixture")
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"code": 5001, "message": "AgentLens request failed", "data": None},
+        )
+
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    @patch("apps.core.services.diagnosis_quick_run.requests.request")
+    def test_only_quick_task_detail_get_forwards_context_retry_hints(
+        self, request, forward
+    ):
+        receipt = DiagnosisQuickRunRequest.objects.create(
+            space=self.space,
+            user=self.developer,
+            agent=self.agent,
+            request_id="poll",
+            canonical_input={"trace_ids": ["trace-a"]},
+            resolved_plan={},
+            provisioning_step="accepted",
+        )
+        tasks = f"/api/v1/spaces/{self.space.uuid}/diagnose/tasks"
+        detail = f"{tasks}/{receipt.task_uuid}"
+        self.client.force_authenticate(user=self.developer)
+        upstream = requests.Response()
+        upstream.headers["X-Private"] = "private"
+        request.return_value = upstream
+        for status, hint, body, expected in (
+            (429, "30", b'{"msg":"private"}', "30"),
+            (429, " 30 ", b"busy", "30"),
+            (503, "12", b"", "12"),
+            (429, "", b"{}", None),
+            (429, "1\r\nInvalid: extra", b"{}", None),
+        ):
+            with self.subTest(status=status, hint=hint):
+                request.reset_mock()
+                upstream.status_code = status
+                upstream.headers["retry-after"] = hint
+                upstream._content = body
+                response = self.client.get(detail)
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.get("Retry-After"), expected)
+                self.assertIsNone(response.get("X-Private"))
+                self.assertEqual(response.data["code"], status * 10)
+                self.assertEqual(response.data["message"], "QUICK_UPSTREAM_UNAVAILABLE")
+                self.assertTrue(response.data["data"]["retryable"])
+                self.assertNotIn("private", str(response.data))
+                request.assert_called_once()
+                self.assertTrue(
+                    request.call_args.args[1].endswith(
+                        f"/quick-runs/tasks/{receipt.task_uuid}/context"
+                    )
+                )
+
+        upstream.headers["retry-after"] = "30"
+        upstream.status_code = 404
+        upstream._content = b'{"msg":"QUICK_RESOURCE_EXPIRED"}'
+        expired = self.client.get(detail)
+        self.assertEqual(expired.status_code, 410)
+        self.assertIsNone(expired.get("Retry-After"))
+
+        upstream.status_code = 429
+        upstream._content = b"{}"
+        for response in (
+            self.client.get(tasks, {"job_uuid": receipt.job_uuid}),
+            self.client.delete(detail),
+        ):
+            self.assertEqual(response.status_code, 503)
+            self.assertIsNone(response.get("Retry-After"))
+        self.client.force_authenticate(user=self.member)
+        request.reset_mock()
+        self.assertEqual(self.client.get(detail).status_code, 403)
+        request.assert_not_called()
+        forward.assert_not_called()
 
     @patch("apps.core.views.agentlens_proxy.http_requests.post")
     def test_member_write_is_rejected_before_agentlens_call(self, downstream_post):

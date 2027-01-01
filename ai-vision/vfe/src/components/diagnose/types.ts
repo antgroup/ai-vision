@@ -127,6 +127,44 @@ export interface JobDTO {
   modifier: string | null
 }
 
+// Database JSON object keys may arrive in a different order from the pipeline.
+export const progressStages = [
+  "preparing",
+  "trace_query",
+  "selection",
+  "pre_evaluate",
+  "hydration",
+  "projection",
+  "evaluation",
+  "recording",
+  "finalizing",
+] as const
+
+type ProgressStage = (typeof progressStages)[number]
+
+export interface TaskProgress {
+  attempt: number
+  sequence: number
+  updated_at: string
+  completed_samples: number
+  total_samples: number | null
+  completed_checks: number
+  total_checks: number | null
+  recent_window_ms: number
+  samples_per_second: number
+  checks_per_second: number
+  elapsed_ms: number
+  stage: ProgressStage
+  stage_ms: Partial<Record<ProgressStage, number>>
+  cumulative_work_ms: number
+  evaluators: {
+    diagnoser_uuid: string
+    mode: DiagnoserEngine
+    work_ms: number
+    active_ms: number | null
+  }[]
+}
+
 export interface TaskDTO {
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
@@ -141,6 +179,7 @@ export interface TaskDTO {
   finished_at: string | null
   attempt: number
   msg: string
+  progress?: TaskProgress | null
   stats: TaskStats | null
   definition_source?: DiagnosisDefinitionSource
   diagnoser_definitions?: Record<string, DiagnosisDefinition>

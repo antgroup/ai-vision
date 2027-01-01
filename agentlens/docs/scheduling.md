@@ -255,12 +255,15 @@ Worker 收到 `POST /internal/execute` 后：
 ```
 1. 将 fenced_token 与本实例 Elector 最近观察到的租约 token 比较，拒绝更小值
 
-2. CAS: DISPATCHED → RUNNING（attempt +1）
+2. Claim DISPATCHED → RUNNING, increment the attempt and read the Task under the
+   same row lock. Commit before running any checks. A previous process resuming
+   after rescue keeps its own attempt even when the worker ID is reused.
 
-3. 从 OB 加载 Task；新 Task 恢复创建时的 execution_snapshot，旧无快照 Task 按显式 legacy 合同
-   读取当前 Job/Dataset/Diagnosers，不伪造原始配置。新任务的 Dataset 查询、Job 策略、诊断定义与
-   生成参数已经冻结，模型 endpoint/model_name 固定，凭证在执行时按连接 UUID/Space 解析，且当前 endpoint/model_name 必须匹配冻结身份；仅同身份允许 key 轮换。
-   unsupported executor_revision 在读取 Trace/调用模型前明确 FAILED。
+3. Restore execution_snapshot from the claimed Task. Legacy Tasks without a snapshot
+   use the current Job, Dataset and Diagnosers. New Tasks freeze the query, Job policy,
+   diagnoser definitions, generation parameters and model identity. Resolve credentials
+   by connection UUID and Space at runtime. Only matching endpoint and model_name allow
+   key rotation. Reject unsupported executor_revision before Trace reads or model calls.
 
 4. 根据 dataset.type 读取数据
    - signoz: 固定以 `trace_id` 为目标执行两阶段查询；phase1 使用 Dataset 的
@@ -310,6 +313,24 @@ Worker 收到 `POST /internal/execute` 后：
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
+
+### Running Task observations
+
+An independent observer samples each active Runner at most once every two seconds,
+including during blocking Trace reads and parallel checks. One short transaction replaces
+`agentlens_task.progress` only for the current UUID, worker, running state, attempt and a
+newer sequence. It preserves `gmt_modified`, so observations cannot reorder history or
+extend scheduling timeouts. A rejected update stops the observer. A failed write can
+retry at the next tick without retrying a check. Finalization proceeds independently.
+Rescue, deferral, attempt start, source retirement and terminal writes clear the
+observation. [Task reads](api.md#live-task-progress) also enforce status and attempt.
+
+Apply [the additive migration](../obschema/migrations/versions/015_live_progress.py)
+with `.venv/bin/alembic -c obschema/alembic.ini upgrade head` before deploying the
+service. Existing rows start with SQL NULL. Older readers ignore the column and older
+workers can finish with no progress. To roll back, restore the old service first.
+The nullable column can stay in place. On this revision chain, downgrading to `014`
+discards only the live observations.
 
 ### 手动触发流程
 

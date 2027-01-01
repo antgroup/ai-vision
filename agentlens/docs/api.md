@@ -1021,11 +1021,8 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 **错误**：`404` job 不存在，`409` 冻结配置发生锁冲突，可重试，`422` job 已 disabled
 
-> **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后,每 3s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
-> - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
-> - `status=failed` → 显示失败(`msg` 有错误信息)。
->
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+Use the returned `task_uuid` to read [execution progress](#live-task-progress).
+Task status determines completion, including when a short Task finishes before its first update.
 
 ---
 
@@ -1116,15 +1113,47 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
 
 ### GET /api/v1/task/{uuid}
 
-获取 Task 详情（前端触发后轮询此端点拿 `status`，见 §4 trigger 动线）。
+Returns the same TaskOut shape as the list, or `404` for a missing Task.
 
-**响应 200**：TaskOut（结构同上，含 `stats`）
+#### Live Task progress
 
-**错误**：`404`
+Task detail and list entries can carry a nullable `progress` object while running. The
+platform forwards it through `GET /api/v1/spaces/{spaceId}/diagnose/tasks/{uuid}` after
+checking read access and Job ownership. The browser polls this route every three seconds
+while the details dialog is open and the Task is pending, dispatched or running.
+
+| Field | Meaning |
+| --- | --- |
+| `attempt`, `sequence` | Match the enclosing Task attempt. Sequence increases within that attempt and can have gaps. |
+| `updated_at` | Worker observation time with local UTC offset. Repeated reads of the same snapshot preserve this time. |
+| `completed_samples`, `total_samples` | Traces processed through result handling and Traces selected after filtering. The total is null until selection completes. |
+| `completed_checks`, `total_checks` | Resolved Trace–diagnoser pairs and selected samples times bound diagnosers. One resolution covers all metrics for the pair. Skips and failures also resolve a check. The total is null during selection. |
+| `samples_per_second`, `checks_per_second`, `recent_window_ms` | Recent completions per second in one-second buckets over up to 30 seconds, using the shorter observation interval during warm-up. Idle rates reach zero. |
+| `elapsed_ms`, `stage`, `stage_ms` | Monotonic elapsed time, current stage and accumulated wall time by visited stage, including the current interval. |
+| `evaluators[]` | Each entry identifies a `diagnoser_uuid` and `mode` (`llm` or `rule`). `work_ms` includes calls in flight. `active_ms` is the longest current invocation or null when idle. Resolve names from the Task's public `diagnoser_definitions`. |
+| `cumulative_work_ms` | Sum of evaluator work across parallel pool threads. It may exceed elapsed time. |
+
+Stages are `preparing`, `trace_query` (candidate and lightweight reads or explicit reads),
+`selection`, `pre_evaluate`, `hydration` (full Trace retrieval), `projection`, `evaluation`,
+`recording` and `finalizing`. Evaluator timing covers the complete applicability and
+execution call, including any judge retries. Queueing contributes to evaluation wall
+time. A check can finish before its sample. Pre-evaluation can resolve a whole batch of
+checks before the first full Trace read. For 100 selected Traces and three diagnosers,
+the totals are 100 samples and 300 checks, regardless of how many records are saved.
+
+On reconnect, read the latest Task and discard lower attempts and older sequences. A
+new attempt starts from empty counters. The dialog flags ten seconds without a new
+observation, even offline. Missing or null progress is expected for older workers,
+before the first report, after source retirement and on terminal Tasks. Use terminal
+`stats` for the execution outcome and successful TaskStats for quality scores.
+
+To reproduce the delayed Trace and judge paths with the same synthetic inputs, run
+`.venv/bin/pytest tests/unit/kernel/worker/test_task_progress.py -q` from `agentlens/`.
+The test uses a disposable SQLite Task table, in-memory telemetry and a mock HTTP
+judge transport. It shortens the publication interval and also fails one write.
 
 ### DELETE /api/v1/task/{uuid}
 

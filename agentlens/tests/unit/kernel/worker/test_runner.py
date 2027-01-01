@@ -31,6 +31,7 @@ from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.signoz.client import InMemorySignozClient
+from agentlens.kernel.worker.progress import AttemptProgress
 from agentlens.kernel.worker.runner import (
     Runner,
     _EvaluationTarget,
@@ -1878,6 +1879,7 @@ def test_grouped_pre_evaluate_routes_each_executor_and_hydrates_trace_union_once
         limit=100,
     )
 
+    runner._progress = AttemptProgress()
     runner._run_signoz(
         task,
         SimpleNamespace(
@@ -1890,6 +1892,10 @@ def test_grouped_pre_evaluate_routes_each_executor_and_hydrates_trace_union_once
         "custom-runtime",
     )
 
+    observed = runner._progress.snapshot(task.attempt)
+    assert observed.completed_samples == observed.total_samples == 5
+    # Two skips, four pre-evaluation results and four full checks. Only four records persist.
+    assert observed.completed_checks == observed.total_checks == 10
     assert traces.target_calls == [({"signal_a", "signal_b"}, {"span-first", "span-second"})]
     assert traces.full_calls == [("`attributes.user` = 'u1'", ["trace-1", "trace-2", "trace-3"])]
     assert evaluated == {
@@ -2228,8 +2234,7 @@ def test_task_snapshot_survives_definition_update(monkeypatch):
     )
     captured = []
     tasks = SimpleNamespace(
-        cas_start_running=lambda *a, **k: True,
-        get_by_uuid=lambda uuid: task,
+        claim_running=lambda *a, **k: task,
         mark_failed=lambda *a, **k: pytest.fail(str(k)),
     )
     # Change every live resource after Task creation. Runner must not load them.
@@ -2452,8 +2457,7 @@ def test_runner_fails_unsupported_revision_before_loading_live_definition():
     )
     failed = []
     tasks = SimpleNamespace(
-        cas_start_running=lambda *a, **k: True,
-        get_by_uuid=lambda _: task,
+        claim_running=lambda *a, **k: task,
         mark_failed=lambda *a, **k: failed.append(k) or True,
     )
     runner = Runner(
@@ -2499,8 +2503,7 @@ def test_runner_rejected_snapshot_marks_failed_without_parsing_metadata(snapshot
     failed = []
     runner = Runner(
         task_table=SimpleNamespace(
-            cas_start_running=lambda *a, **k: True,
-            get_by_uuid=lambda _: task,
+            claim_running=lambda *a, **k: task,
             mark_failed=lambda *a, **k: failed.append(k) or True,
         ),
         job_table=SimpleNamespace(get_by_uuid=forbidden),

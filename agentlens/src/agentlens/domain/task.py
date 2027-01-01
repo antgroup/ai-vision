@@ -24,3 +24,4 @@ class Task:
     stats: TaskStats | None = None
     execution_snapshot: dict | None = None
     judge_request_ledger: dict | None = None
+    progress: dict | None = None

@@ -33,6 +33,7 @@ from apps.core.services.diagnosis_quick_input import QuickRunError
 class QuickOfflineTests(unittest.TestCase):
     def test_job_configuration_scopes_write_and_sets_trusted_modifier(self):
         from rest_framework.response import Response
+
         from apps.core.views import agentlens_proxy as proxy
 
         request = SimpleNamespace(
@@ -382,6 +383,10 @@ class QuickOfflineTests(unittest.TestCase):
                 ),
             }
 
+        def read_context(method, path, *, forward_retry_after):
+            self.assertFalse(forward_retry_after)
+            return contexts[path]
+
         request = APIRequestFactory().get("/fixture", {"agent_uuid": agent.uuid})
         force_authenticate(request, user=user)
         with (
@@ -401,9 +406,7 @@ class QuickOfflineTests(unittest.TestCase):
             patch.object(
                 service, "authorize", return_value=(SimpleNamespace(space=space), agent)
             ),
-            patch.object(
-                service, "remote", side_effect=lambda method, path: contexts[path]
-            ) as remote,
+            patch.object(service, "remote", side_effect=read_context) as remote,
             patch.object(views.DiagnosisQuickRunRequest, "objects") as objects,
         ):
             objects.select_related.return_value.filter.side_effect = (

@@ -2,12 +2,14 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import ValidationError
 
 from agentlens.domain.check_evidence import public_skip_reasons
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
 from agentlens.domain.task import Task
+from agentlens.domain.task_progress import TaskProgress
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.web.deps import get_task_table
@@ -37,6 +39,15 @@ def _out(t: Task) -> TaskOut:
             summary_state = "available"
         except (TypeError, ValueError, KeyError):
             summary_state = "unavailable"
+    progress = None
+    if t.status == TaskStatus.RUNNING and t.progress and not snapshot.get("source_data_deleted"):
+        try:
+            observation = TaskProgress.model_validate(t.progress)
+            if observation.attempt == t.attempt:
+                progress = observation
+        except ValidationError:
+            # An unreadable observation must not hide the authoritative Task state.
+            pass
     stats = t.stats
     if isinstance(stats, dict) and "skip_reasons" in stats:
         reasons = stats["skip_reasons"]
@@ -57,6 +68,7 @@ def _out(t: Task) -> TaskOut:
         attempt=t.attempt,
         msg=t.msg,
         stats=stats,
+        progress=progress,
         source_data_deleted=bool(snapshot.get("source_data_deleted")),
         definition_source=definition_source,
         diagnoser_definitions=definitions,

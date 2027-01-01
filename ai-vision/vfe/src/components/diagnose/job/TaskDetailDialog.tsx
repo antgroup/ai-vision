@@ -36,13 +36,71 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
+import { ApiBusinessError } from "@/lib/api"
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
 import { TaskStatsContent } from "./TaskOutcomeContent"
+import { TaskProgressPanel } from "./TaskProgressPanel"
+
+const pollIntervalMs = 3000
+
+function isActive(task: TaskDTO) {
+  return ["pending", "dispatched", "running"].includes(task.status)
+}
+
+function canReconnect(error: unknown) {
+  if (!(error instanceof Error)) return false
+  if (error instanceof ApiBusinessError && error.statusCode === 400) {
+    // The Django proxy reports an upstream transport failure as 400 / 5001.
+    return (
+      error.code === 5001 &&
+      error.message === "AgentLens request failed" &&
+      error.data === null
+    )
+  }
+  if ("statusCode" in error && typeof error.statusCode === "number") {
+    return error.statusCode >= 500 || [408, 429].includes(error.statusCode)
+  }
+  return (
+    error instanceof TypeError ||
+    error.name === "TimeoutError" ||
+    error.message === "Token refresh unavailable"
+  )
+}
+
+function latestTask(
+  previous: TaskDTO | null | undefined,
+  next: TaskDTO
+): TaskDTO {
+  if (!previous || next.source_data_deleted) return next
+  if (previous.source_data_deleted || next.attempt < previous.attempt)
+    return previous
+  if (next.attempt > previous.attempt || !isActive(next)) return next
+  if (!isActive(previous)) return previous
+  // Rescue returns to the queue before the next attempt number is allocated.
+  if (
+    next.status === "running" &&
+    previous.status !== "running" &&
+    previous.attempt > 0
+  ) {
+    return previous
+  }
+  const last = previous.progress
+  if (
+    next.status === "running" &&
+    last?.attempt === next.attempt &&
+    (next.progress?.attempt !== next.attempt ||
+      next.progress.sequence <= last.sequence)
+  ) {
+    return { ...next, progress: last }
+  }
+  return next
+}
 
 interface TaskDetailDialogProps {
   spaceId: string
@@ -70,12 +128,52 @@ export function TaskDetailDialog({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   const taskQuery = useQuery({
-    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
-    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
-    enabled: !!taskUuid && !!user?.user_uuid,
+    queryKey: [
+      "diagnose-task",
+      spaceId,
+      taskUuid,
+      user?.user_uuid,
+      job?.uuid,
+      taskReadId,
+    ],
+    queryFn: async ({ signal, queryKey }) => {
+      let next
+      try {
+        next = await getTask(
+          spaceId,
+          taskUuid!,
+          AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+        )
+      } catch (error) {
+        if (signal.aborted || canReconnect(error)) throw error
+        // Replace cached details after access loss, even if a manual retry then goes offline.
+        return null
+      }
+      if (next?.uuid !== taskUuid || next.job_uuid !== job?.uuid) {
+        return null
+      }
+      return latestTask(
+        queryClient.getQueryData<TaskDTO | null>(queryKey),
+        next
+      )
+    },
+    enabled: !!taskUuid && !!job && !!user?.user_uuid,
     gcTime: 0,
-    staleTime: 0,
-    retry: false,
+    staleTime: pollIntervalMs,
+    // Only transient failures escape queryFn. Keep one retry chain per open dialog.
+    retry: true,
+    retryDelay: (failures, error) => {
+      const backoff = pollIntervalMs * 2 ** Math.min(failures, 3)
+      const delay = parseTraceErrorRetryAfter(error)?.delayMs ?? 0
+      // Larger values overflow browser timers and cause immediate retries.
+      return Math.min(2_147_483_647, Math.max(backoff, delay))
+    },
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: ({ state }) =>
+      state.fetchStatus === "idle" && state.data && isActive(state.data)
+        ? pollIntervalMs
+        : false,
   })
 
   const cancelMutation = useMutation({
@@ -101,7 +199,8 @@ export function TaskDetailDialog({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const task = taskQuery.isError ? undefined : taskQuery.data
+  const reconnecting = taskQuery.isPaused || taskQuery.failureCount > 0
+  const task = taskQuery.data
   const scope =
     currentSpace?.id === spaceId &&
     job &&
@@ -117,10 +216,12 @@ export function TaskDetailDialog({
       : null
   const canCancel =
     canManage &&
+    !reconnecting &&
     !task?.quick_run &&
     (task?.status === "pending" || task?.status === "dispatched")
   const canDelete =
     canManage &&
+    !reconnecting &&
     task &&
     !task.quick_run &&
     task.status !== "running" &&
@@ -154,15 +255,33 @@ export function TaskDetailDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+          {reconnecting ? (
+            <p
+              role="status"
+              className="mb-2 text-xs text-[var(--color-warning)]"
+            >
+              {t("diagnose.job.task.progress.reconnecting")}
+            </p>
+          ) : null}
           {taskQuery.isLoading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
               {t("common.loading")}
             </div>
-          ) : taskQuery.error || !task ? (
-            <div className="rounded border border-dashed p-4 text-center text-xs text-muted-foreground">
-              {t("diagnose.job.task.loadFailed")}
-            </div>
+          ) : !task ? (
+            reconnecting ? null : (
+              <div className="space-y-2 rounded border border-dashed p-4 text-center text-xs text-muted-foreground">
+                <p>{t("diagnose.job.task.loadFailed")}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void taskQuery.refetch()}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )
           ) : (
             <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-[max-content_minmax(0,1fr)] [&>dd]:[overflow-wrap:anywhere]">
               <dt className="text-muted-foreground">
@@ -228,6 +347,19 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
+              {scope &&
+              task.status === "running" &&
+              !task.source_data_deleted ? (
+                <>
+                  <dt className="sr-only">
+                    {t("diagnose.job.task.progress.title")}
+                  </dt>
+                  <dd className="col-span-full my-1 min-w-0">
+                    <TaskProgressPanel task={task} />
+                  </dd>
+                </>
+              ) : null}
+
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
               task.status === "failed" &&
@@ -240,7 +372,10 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
+              {scope &&
+              !reconnecting &&
+              (!taskQuery.isFetching || (isActive(task) && !task.quick_run)) &&
+              !task.source_data_deleted ? (
                 <>
                   <dt className="text-muted-foreground">{t("nav.trace")}</dt>
                   <dd>
@@ -251,9 +386,7 @@ export function TaskDetailDialog({
 
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
-              (task.stats ||
-                task.status === "succeeded" ||
-                task.status === "failed") ? (
+              (task.status === "succeeded" || task.status === "failed") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />

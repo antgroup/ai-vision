@@ -58,6 +58,7 @@ from ..services.trace_assistant import (
 )
 from ..services.trace_deletion import trace_deletion_visibility_required
 from ..trace_query.dataset_spec import UnsupportedDataSourceError
+from ..trace_query.rate_limit import retry_after_header
 from .common import error_response, success_response
 from .diagnosis_quick_run import QuickGuardedAPIView
 
@@ -364,7 +365,12 @@ def _forward_get(
     if not resp.ok:
         if model_test:
             return _model_connection_test_http_error(resp.status_code)
-        return _agentlens_error_response(resp, agentlens_path)
+        response = _agentlens_error_response(resp, agentlens_path)
+        if resp.status_code in (429, 503):
+            retry_after = retry_after_header(getattr(resp, "headers", None))
+            if retry_after is not None:
+                response["Retry-After"] = retry_after
+        return response
     if model_test:
         try:
             return success_response(resp.json())
@@ -1788,6 +1794,7 @@ class DiagnoseTaskListView(QuickGuardedAPIView):
 
 class DiagnoseTaskDetailView(QuickGuardedAPIView):
     quick_mutation_permission = DIAGNOSIS_JOB_MANAGE
+    forward_context_retry_after = True
 
     def get(self, request, space_id, task_uuid):
         _, err = _check_space(request, space_id)
