@@ -133,6 +133,7 @@ restore Task execution snapshot (legacy: load current Job/Dataset/Diagnosers)
     -> resolve source query window and business midpoint
     -> phase1 reads Trace candidates and lightweight fields
     -> optional Dataset Selector gates the shared sample set
+    -> verify and restore an eligible checkpoint on retry
     -> Executor pre_evaluate plans final / skip / complete evaluation
     -> hydrate complete Trace when needed
     -> project once
@@ -140,7 +141,7 @@ restore Task execution snapshot (legacy: load current Job/Dataset/Diagnosers)
     -> normalize DiagnosisResult(metrics, execution)
     -> accumulate TaskStats in memory
     -> Runner builds and selects DiagnosisRecord by Job spec
-    -> report selected DiagnosisRecord
+    -> report selected DiagnosisRecord and commit eligible ten-target batches
     -> terminal Task CAS writes OB Stats
     -> report terminal TaskStats after CAS success
 ```
@@ -167,8 +168,8 @@ DiagnosisRecord 不存入 AgentLens 业务表。Runner 生成记录后通过 Ant
 SigNoz 遥测库。pre_evaluate final 结果始终只进入 TaskStats；skip 不产生 Metric 或 DiagnosisRecord，只在
 TaskStats 中累计 `skipped`；`evaluate()` 结果由 Job
 `spec.save_badcase_only` 控制明细保存，缺省只保存 BAD，显式设为 `false` 时保存 GOOD、BAD、FAILED。
-该筛选发生在 TaskStats 累计之后。Runner 执行期间不查询 Task 状态或 attempt 所有权；Rescue 后旧
-attempt 仍可写物理记录，查询按逻辑 UUID 选择最高 attempt、同 attempt 最新写入 `period`。Runner
+该筛选发生在 TaskStats 累计之后。Rescue 后旧 attempt 仍可写物理记录，查询按逻辑 UUID 选择最高
+attempt、同 attempt 最新写入 `period`。Runner
 优先用 Trace 精确时间填写 `target_created_at`，缺失时回退 Task 的数据窗口中点；列表时间范围始终按该
 对象时间过滤，指定 `task_uuid` 时同时按批次和对象时间范围过滤。SigNoz 遥测库 查询另附加从对象时间范围
 起点到当前时间的 `period` 物理扫描边界，用于查询规划并覆盖延迟写入和反馈版本，不改变业务过滤口径。
@@ -213,8 +214,13 @@ SigNoz 数据集在读取数据前确定本次查询窗口，TaskStats 使用窗
 仍写 OB 失败终态，但不写 SigNoz 遥测库 TaskStats。同一 Task 按 attempt 和上报时间选物理版本；同一
 业务 `period` 的重复成功 Task 只展示上报时间最新者。
 
-RUNNING 期间统计只存在 Runner 内存，Task GET/List 不展示持续增长的进度。分析接口不会回退到
-OceanBase，也不会从 DiagnosisRecord 重新推导完整 TaskStats。
+For [deterministic Rule checkpoints](scheduling.md#deterministic-rule-checkpoints), the Worker
+verifies the full selected input of a frozen window Task and retains private accumulator
+state in a nullable Task column every ten completed inputs. It checks ownership before
+exporting a batch and again after confirming its record UUIDs in telemetry.
+The checkpoint contains counts and input fingerprints. Record details stay in telemetry.
+Task GET/List expose terminal stats. Analytics read the winning TaskStats span independently
+of record selection.
 
 ## Scope 与资源引用
 

@@ -44,5 +44,10 @@ scope: Diagnostic candidate queries, full Trace retrieval, and detail replay
 | Task Runner → Trace Retrieval | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner → Trace Retrieval | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |
 | Task Runner → Trace Retrieval | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
+| Task Runner → Trace Retrieval | [task-runner/execution-pipeline@20261231-2225](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261231-2225) | Verify the selected input before evaluating the remaining targets |
 | Task Stats → Trace Retrieval | [task-stats/business-time@20260823-0234](../task-stats/business-time.md#task-stats-business-time20260823-0234) | 统计时间使用诊断数据窗口而非执行时间 |
+| Task → Trace Retrieval | [task/evaluation-checkpoint@20261231-1826](../task/evaluation-checkpoint.md#task-evaluation-checkpoint20261231-1826) | Retain one attempt-fenced prefix of a fixed Rule evaluation |
+| Dataset ↔ Trace Retrieval | [dataset/target-selection@20261009-2200](../dataset/target-selection.md#dataset-target-selection20261009-2200) | 保留 Selector 合同并增加可信固定 Trace 选择 |
+| Task Runner ↔ Trace Retrieval | [task-runner/execution-pipeline@20261231-2225](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261231-2225) | Verify the selected input before evaluating the remaining targets |
+| Task ↔ Trace Retrieval | [task/evaluation-checkpoint@20261231-1826](../task/evaluation-checkpoint.md#task-evaluation-checkpoint20261231-1826) | Retain one attempt-fenced prefix of a fixed Rule evaluation |
 <!-- adr-related:end -->

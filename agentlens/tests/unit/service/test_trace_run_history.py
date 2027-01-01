@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 from copy import deepcopy
@@ -8,13 +9,17 @@ import pytest
 from sqlalchemy import select, text
 
 from agentlens.domain.task_stats import new_task_stats
+from agentlens.infra.antcollector import InMemoryAntcollectorClient
 from agentlens.infra.ob.models import TaskModel
-from agentlens.infra.signoz.dialect import SignozObDialect
+from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.infra.signoz.dialect import FlatColumnDialect, SignozObDialect
 from agentlens.infra.signoz.ob_client import SignozObClient
+from agentlens.service.datasource.signoz import TraceStore
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.execution_snapshot import snapshot_definitions
-from agentlens.service.quick_runs import digest, preflight
+from agentlens.service.quick_runs import digest, preflight, run_quick
 from agentlens.web import deps
+from agentlens.web.routes import internal
 from tests.unit.service.test_quick_runs import scoped_payload
 
 
@@ -174,6 +179,97 @@ def test_accepted_selection_and_frozen_source(executions, session):
     session.delete(skipped)
     session.commit()
     assert list(history()) == [mixed.uuid]
+
+
+def test_explicit_rule_replay_preserves_all_current_attempt_history_links(
+    session, engine, record_table, client, signoz_inmem, monkeypatch
+):
+    ids = [f"fixed-{i}" for i in range(10)]
+    request = scoped_payload() | {"trace_ids": ids, "builtin_keys": ["total_latency"]}
+    request["dataset_spec"]["runtime_type"] = "langchain"
+    signoz_inmem.seed(
+        "signoz_traces",
+        [
+            {
+                "trace_id": tid,
+                "span_id": "root",
+                "name": "AGENT",
+                "space_id": "s",
+                "user_id": "u",
+                "agent_product": "p",
+                "start_time_unix_nano": 1_000_000,
+                "end_time_unix_nano": 2_000_000,
+            }
+            for tid in ids
+        ],
+    )
+    traces = TraceStore(signoz_inmem)
+    writer = InMemoryAntcollectorClient()
+    tasks = TaskTable(session)
+    receipts = []
+
+    def execute(task_id):
+        runner = internal._make_runner(signoz_inmem, writer, FlatColumnDialect(), session)
+        assert tasks.cas_dispatch(task_id, runner.self_uuid)
+        runner._run_sync(task_id)
+
+    for interrupt in (False, True):
+        plan = preflight(session, traces, request)
+        receipt = {
+            k: uuid4().hex for k in ("receipt_uuid", "dataset_uuid", "job_uuid", "task_uuid")
+        }
+        run_quick(
+            session,
+            traces,
+            {
+                **plan,
+                **receipt,
+                "request_identity": digest(receipt),
+                "input_digest": digest(request),
+            },
+        )
+        receipts.append({**receipt, "trace_ids": ids, "dataset_spec": plan["plan"]["dataset_spec"]})
+        task_id = receipt["task_uuid"]
+        if interrupt:
+            with monkeypatch.context() as first:
+                first.setattr(TaskTable, "mark_succeeded", Mock(side_effect=asyncio.CancelledError))
+                with pytest.raises(asyncio.CancelledError):
+                    execute(task_id)
+            assert tasks.reset_orphaned_by_worker(deps.get_settings().instance_uuid) == (1, 0)
+        execute(task_id)
+        task = tasks.get_by_uuid(task_id)
+        assert task.status.value == "succeeded" and task.attempt == (2 if interrupt else 1)
+
+    # Supply real Runner output to the same SQL history reader as the API.
+    with engine.begin() as conn:
+        for row in writer.records[deps.get_settings().diagnosis_record_table]:
+            if row["name"] == "diagnosis_record":
+                attrs = {
+                    k.removeprefix("attributes."): v
+                    for k, v in row.items()
+                    if k.startswith("attributes.")
+                }
+                conn.execute(
+                    text("""INSERT INTO history_records
+                    (org_id, space_id, span_name, `timestamp`, attributes)
+                    VALUES ('local','s','diagnosis_record',:ts,:attrs)"""),
+                    {"ts": time.time_ns(), "attrs": json.dumps(attrs)},
+                )
+    client.app.dependency_overrides[deps.get_record_store] = lambda: record_table
+    for tid in ids:
+        response = client.post(
+            "/api/v1/runs/trace-history",
+            json={
+                "space_uuid": "s",
+                "agent_uuid": "a",
+                "trace_id": tid,
+                "receipts": receipts,
+            },
+        )
+        assert response.status_code == 200, response.text
+        for receipt in receipts:
+            (check,) = response.json()[receipt["task_uuid"]]["checks"]
+            assert check["outcome"] == "good" and check["record_uuid"]
 
 
 def test_history_link_resolves_the_standard_detail_version(executions, engine, client):

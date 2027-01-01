@@ -1,8 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task_stats import TaskStats
+
+EVALUATION_BATCH_SIZE = 10
 
 
 @dataclass
@@ -24,3 +26,5 @@ class Task:
     stats: TaskStats | None = None
     execution_snapshot: dict | None = None
     judge_request_ledger: dict | None = None
+    # Only populated when a Worker claims an attempt.
+    evaluation_checkpoint: dict | None = field(default=None, repr=False)

@@ -103,6 +103,12 @@ docker compose -f docker/docker-compose.cluster.yml down
 
 部署账号没有 DDL 权限时，由数据库管理员执行迁移或审核后的 `obschema/ddl.sql`，不要在应用启动时自动改表。migration 和 `ddl.sql` 必须表达同一最终 schema。
 
+Migration `015_eval_checkpoint` adds a nullable JSON column to `agentlens_task`. Install it
+before starting updated workers. Use the Alembic path for seekdb. Existing rows begin with
+an empty checkpoint. Drain active
+evaluations before switching worker versions. Older workers ignore the column and restart at
+the first input. A schema downgrade drops the column and any active recovery state.
+
 Task 自动清理默认启用。按照
 [task/retention@20260823-0234](adr/task/retention.md#task-retention20260823-0234)
 的约束，启用该能力前必须通过迁移或管理员创建
@@ -175,10 +181,12 @@ MySQL 连接、读取、写入 socket 超时分别为 1 秒。应用数据库可
 
 应用退出时先停止 Master 循环并等待已接收的 Runner 收尾，再关闭 Antcollector Client，尽量刷新本地
 OTLP 队列。上报进入本地队列不等于 SigNoz 已可查询，部署和排障时需要考虑异步写入延迟。
-整套产品部署给 diagnosis 300 秒容器停止宽限。该宽限是部署平台强制结束进程的上界，
-并不使应用内 Runner 排空变成有界操作。升级前应暂停任务提交并确认无长任务在途；
-超过宽限的执行可能被中断，重启后由既有 startup recovery / RescueLoop 按 attempt 上限从头恢复，
-可能达到上限后 FAILED，不提供断点续跑或无损退出保证。单纯取消等待协程无法停止 Runner 的同步执行线程。
+The product deployment grants diagnosis 300 seconds to stop before forced termination.
+Pause submissions and drain long-running Tasks before an upgrade.
+Startup recovery and RescueLoop apply the attempt limit after an interruption. Eligible
+[deterministic Rule evaluations](scheduling.md#deterministic-rule-checkpoints) resume from
+a verified checkpoint. Other executions restart at the first input. Canceling an await
+leaves the synchronous Runner thread running.
 
 ## 相关文档
 

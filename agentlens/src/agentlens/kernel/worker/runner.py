@@ -58,6 +58,7 @@ from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxExecutionContext
 from agentlens.domain.specialist_privacy import protected_snapshot_copy
+from agentlens.domain.task import EVALUATION_BATCH_SIZE
 from agentlens.domain.task_stats import (
     TaskStats,
     new_task_stats,
@@ -75,6 +76,11 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.checkpoint import (
+    EvaluationCheckpoints,
+    deterministic_rules,
+    validate_checkpoint_task,
+)
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -495,36 +501,34 @@ class Runner:
             if str(exc) == "source_busy":
                 self.tasks.defer_dispatched(task_uuid, self.self_uuid)
             elif str(exc) == "source_data_deleted":
-                if self.tasks.cas_start_running(task_uuid, self.self_uuid):
-                    admitted = self.tasks.get_by_uuid(task_uuid)
-                    if admitted is not None:
-                        self.tasks.mark_failed(
-                            task_uuid,
-                            worker=self.self_uuid,
-                            attempt=admitted.attempt,
-                            msg_append="diagnosis source deleted",
-                        )
+                admitted = self.tasks.claim_running(task_uuid, self.self_uuid)
+                if admitted is not None:
+                    self.tasks.mark_failed(
+                        task_uuid,
+                        worker=self.self_uuid,
+                        attempt=admitted.attempt,
+                        msg_append="diagnosis source deleted",
+                    )
             else:
                 raise
 
     def _run_admitted(self, task_uuid: str) -> None:
         self._log.info("runner.start", task_uuid=task_uuid)
-        if not self.tasks.cas_start_running(task_uuid, worker=self.self_uuid):
+        task = self.tasks.claim_running(task_uuid, worker=self.self_uuid)
+        if task is None:
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
             return
-        task = None
         job_space_uuid = ""
         try:
-            task = self.tasks.get_by_uuid(task_uuid)
-            if task is None:
-                self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
-                return
+            validate_checkpoint_task(task)
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
                 job, dataset, diagnosers = restore_execution_snapshot(
                     getattr(task, "execution_snapshot", None)
                 )
+                if job.uuid != task.job_uuid:
+                    raise ValueError("execution snapshot Job does not match Task")
                 # Only accepted snapshots may supply terminal stats metadata. A rejected
                 # future shape must not be parsed a second time in the failure handler.
                 snapshot_definitions(task.execution_snapshot)
@@ -559,33 +563,28 @@ class Runner:
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
                 return
-            if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
+            if isinstance(e, Conflict) and str(e) == "source_busy":
                 self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
                 return
             acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
             acc.mark_source_incomplete()
-            if task is not None:
-                marked = self.tasks.mark_failed(
-                    task_uuid,
-                    worker=self.self_uuid,
-                    attempt=task.attempt,
-                    msg_append=f"err={type(e).__name__}: {e}",
-                    stats=acc.stats,
+            marked = self.tasks.mark_failed(
+                task_uuid,
+                worker=self.self_uuid,
+                attempt=task.attempt,
+                msg_append=f"err={type(e).__name__}: {e}",
+                stats=acc.stats,
+            )
+            if marked:
+                self._write_terminal_stats(
+                    task=task,
+                    job_uuid=task.job_uuid,
+                    acc=acc,
+                    status=TaskStatus.FAILED,
+                    space_uuid=job_space_uuid,
                 )
-                if marked:
-                    self._write_terminal_stats(
-                        task=task,
-                        job_uuid=task.job_uuid,
-                        acc=acc,
-                        status=TaskStatus.FAILED,
-                        space_uuid=job_space_uuid,
-                    )
-                else:
-                    self._log.info(
-                        "runner.stale_attempt_discard",
-                        task_uuid=task.uuid,
-                        attempt=task.attempt,
-                    )
+            else:
+                self._discard_stale(task)
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
@@ -593,6 +592,9 @@ class Runner:
             self._execution_snapshot = None
             self._native_sources = {}
             self._close_executors()
+
+    def _discard_stale(self, task) -> None:
+        self._log.info("runner.stale_attempt_discard", task_uuid=task.uuid, attempt=task.attempt)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():
@@ -1090,17 +1092,71 @@ class Runner:
                 datetime.strptime(until, "%Y-%m-%d %H:%M:%S") + timedelta(minutes=window)
             ).strftime("%Y-%m-%d %H:%M:%S")
 
-        saved_records = 0
+        def hydrate(target_ids: list[str]) -> dict[str, list[dict]]:
+            grouped = defaultdict(list)
+            for offset in range(0, len(target_ids), batch_size):
+                ids = target_ids[offset : offset + batch_size]
+                rows = (
+                    [row for row in explicit_rows if str(row.get("trace_id")) in ids]
+                    if explicit_rows is not None
+                    else self.traces.read_trace_spans_batch_range(trace_scope_spec, ids, start, end)
+                )
+                for row in rows:
+                    if key := row.get("trace_id"):
+                        grouped[str(key)].append(row)
+            return grouped
+
+        checkpoints = None
+        initial_plans = None
+        # Explicit selections use successful-attempt-only Trace history. Replaying them
+        # keeps that history complete without authorizing records from earlier attempts.
+        if (
+            self._execution_snapshot is not None
+            and explicit is None
+            and len(keys) >= EVALUATION_BATCH_SIZE
+            and deterministic_rules(diagnosers)
+            and self.records.can_confirm_writes
+        ):
+            pre_evaluate_batch_size = EVALUATION_BATCH_SIZE
+            checkpoints = EvaluationCheckpoints(
+                task,
+                keys,
+                phase1_rows_by_target,
+                selector_metadata,
+                self._native_sources,
+                acc,
+                org_id=getattr(self.traces.dialect, "org_id", None),
+            )
+            if task.evaluation_checkpoint is None:
+                initial_plans = self._pre_evaluate_batch(
+                    task, prepared, keys, phase1_pre_evaluate_rows
+                )
+            checkpoints.prepare(hydrate, initial_plans, self.records)
+        elif getattr(task, "evaluation_checkpoint", None) is not None:
+            raise ValueError("evaluation checkpoint no longer matches this execution")
+
+        completed = checkpoints.completed if checkpoints else 0
+        saved_records = checkpoints.saved_records if checkpoints else 0
+        if completed:
+            self._log.info(
+                "runner.checkpoint_resumed",
+                task_uuid=task.uuid,
+                attempt=task.attempt,
+                completed=completed,
+                saved_records=saved_records,
+            )
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
-        for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+        for batch_idx in range(completed, len(keys), pre_evaluate_batch_size):
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
             pre_evaluate_started = time.perf_counter()
-            plans = self._pre_evaluate_batch(task, prepared, batch, pre_evaluate_rows)
+            plans = initial_plans or self._pre_evaluate_batch(
+                task, prepared, batch, pre_evaluate_rows
+            )
             pre_evaluate_elapsed_ms = round((time.perf_counter() - pre_evaluate_started) * 1000)
 
             evaluate_target_ids = [
@@ -1108,23 +1164,10 @@ class Runner:
             ]
             stats_only_batch = not evaluate_target_ids
             hydrate_started = time.perf_counter()
-            spans = []
-            for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
-                hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
-                spans.extend(
-                    [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
-                    if explicit_rows is not None
-                    else self.traces.read_trace_spans_batch_range(
-                        trace_scope_spec, hydrate_ids, start, end
-                    )
-                )
+            grouped = hydrate(evaluate_target_ids)
+            if checkpoints:
+                checkpoints.verify_batch(batch, grouped, evaluate_target_ids)
             hydrate_elapsed_ms = round((time.perf_counter() - hydrate_started) * 1000)
-
-            grouped: dict[str, list[dict]] = defaultdict(list)
-            for span in spans:
-                gk = span.get("trace_id")
-                if gk:
-                    grouped[str(gk)].append(span)
 
             eval_items = [
                 _EvaluationTarget(
@@ -1165,13 +1208,14 @@ class Runner:
                 pre_evaluate_rows=len(pre_evaluate_rows),
                 hydrated_trace_ids=len(evaluate_target_ids),
                 hydration_batches=(len(evaluate_target_ids) + batch_size - 1) // batch_size,
-                spans=len(spans),
+                spans=sum(map(len, grouped.values())),
                 grouped_traces=len(eval_items),
                 pre_evaluate_elapsed_ms=pre_evaluate_elapsed_ms,
                 hydrate_elapsed_ms=hydrate_elapsed_ms,
             )
 
             evaluate_started = time.perf_counter()
+            pending_records: list[DiagnosisRecord] = []
             saved_records += self._evaluate_all(
                 task,
                 job,
@@ -1180,6 +1224,7 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
+                pending_records=pending_records if checkpoints else None,
             )
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]
@@ -1194,6 +1239,16 @@ class Runner:
                         for row in rows
                     ):
                         acc.observed_window_ids.add(tid)
+            if pending_records:
+                if not self.tasks.fence_evaluation_batch(task, self.self_uuid):
+                    return self._discard_stale(task)
+                self.records.write_checkpoint_batch(pending_records, attempt=task.attempt)
+            if checkpoints and len(batch) == EVALUATION_BATCH_SIZE:
+                checkpoint = checkpoints.advance(pending_records, saved_records)
+                if not self.tasks.fence_evaluation_batch(
+                    task, self.self_uuid, checkpoint=checkpoint
+                ):
+                    return self._discard_stale(task)
             evaluate_elapsed_ms = round((time.perf_counter() - evaluate_started) * 1000)
             self._log.info(
                 "runner.batch_done",
@@ -1210,12 +1265,7 @@ class Runner:
             msg_append=f"saved_records={saved_records}",
             stats=acc.stats,
         ):
-            self._log.info(
-                "runner.stale_attempt_discard",
-                task_uuid=task.uuid,
-                attempt=task.attempt,
-            )
-            return
+            return self._discard_stale(task)
         self._write_terminal_stats(
             task=task,
             job_uuid=job.uuid,
@@ -1240,6 +1290,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        pending_records: list[DiagnosisRecord] | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1452,8 +1503,11 @@ class Runner:
                     space_uuid=_job_space_uuid(job),
                     source=trace.native_source,
                 )
-                self.records.write_record(record, attempt=task.attempt)
                 saved_records += 1
+                if pending_records is not None:
+                    pending_records.append(record)
+                    continue
+                self.records.write_record(record, attempt=task.attempt)
                 self._log.debug(
                     "runner.record_written",
                     task_uuid=task.uuid,

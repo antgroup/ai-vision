@@ -45,4 +45,5 @@ scope: Dataset definitions and diagnostic target selection
 | Security ↔ Dataset | [security/authorization-boundary@20261010-0350](../security/authorization-boundary.md#security-authorization-boundary20261010-0350) | 保持 Django 最终用户授权；专项与 owned CLI 显式授权 |
 | Task Stats ↔ Dataset | [task-stats/business-time@20261009-2240](../task-stats/business-time.md#task-stats-business-time20261009-2240) | 按选择模式固定统计业务时间 |
 | Task ↔ Dataset | [task/execution-snapshot@20261009-1945](../task/execution-snapshot.md#task-execution-snapshot20261009-1945) | 创建 Task 时冻结有效执行定义与语义版本：通用 Core 与可信有界执行 |
+| Trace Retrieval ↔ Dataset | [trace-retrieval/candidate-hydration@20261231-2225](../trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20261231-2225) | Share Trace hydration and verify checkpoint inputs in a separate bounded pass |
 <!-- adr-related:end -->

@@ -321,11 +321,16 @@ expanded full Trace window. No matching IDs skips that query. Fixed explicit Tra
 bypasses this sampling path. See the
 [candidate retrieval decision](../adr/trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20261028-1728).
 
-Selector 只看到身份字段和自己的字段；
-每个 Executor 只看到自己声明的 exact span 行和字段。多个 Executor 分别过滤后，Runner
-对所有待 `evaluate()` 的 target ID 取并集，完整 Trace
-只查询、清洗和投影一次，再按 target-diagnoser 路由。phase1 任一查询失败会直接让 Task
-FAILED，不再降级查询 target key；单个 pre_evaluate 抛异常时仍回退该诊断器的完整 `evaluate()`。
+The Selector sees identity and its requested fields. Each Executor sees identity and only
+its declared fields on matching Spans. The Runner hydrates the union of targets requiring
+`evaluate()` and shares each target's Trace and projection across Diagnosers. Checkpointed
+Rule windows also read the required spans in bounded batches to verify the entire input.
+This pass performs no projection or evaluation. See the
+[proposed hydration contract](../adr/trace-retrieval/candidate-hydration.md#trace-retrieval-candidate-hydration20261231-2225).
+
+A phase1 query failure fails the Task. A single `pre_evaluate()` exception falls back to
+full evaluation for that Diagnoser.
+
 Executor 不能把缺材料静默判 GOOD。专项在完整 Trace 补拉和投影后按有限政策检查：
 合法缺失、遮蔽、不支持或超界材料零 Judge SKIP；结构、来源查询、配置和协议故障 FAILED。
 
@@ -393,11 +398,12 @@ Trace/Projection 的精确对象时间，无法提取时回退到所属 Task 的
 非空 good reason，没有可用 reason 才为“全部诊断项通过”。Executor 和 Runner 都不单独输入
 verdict/summary。
 
-pre_evaluate 直接完成的 GOOD/BAD/FAILED 都只计入 TaskStats，不保存 DiagnosisRecord。完整
-`evaluate()` 结果先通过 cancellation/attempt fence 并累计 TaskStats，再由 Job
-`spec.save_badcase_only` 决定是否保存：缺省 `true` 时只保存 BAD，显式为 `false` 时保存
-GOOD/BAD/FAILED。共享样本不适用时由 Dataset Selector 排除；诊断器局部输入无效可由 SigNoz
-pre_evaluate skip。已经完成判断并确认无问题时返回 good，进入 evaluate 后无法判断时返回 failed。
+Pre-evaluation finals contribute only to TaskStats. The Runner counts full `evaluate()`
+results before applying Job `spec.save_badcase_only`. The default retains BAD details.
+Setting it to `false` also retains GOOD and FAILED. A Dataset Selector can exclude shared
+targets. A pre-evaluation skip affects only one Diagnoser. Use GOOD for a confirmed pass
+and FAILED for an evaluation that could not decide. Eligible [Rule checkpoints](../scheduling.md#deterministic-rule-checkpoints)
+count completed targets across all of these outcomes after selection.
 
 TaskStats 直接按每个 `Metric.verdict` 累计 `total/good/bad/failed`；局部 skip 对该 Diagnoser 的全部
 声明指标累计可选 `skipped`，但不增加 total。legacy 质量分保持 `good / (good + bad)`。

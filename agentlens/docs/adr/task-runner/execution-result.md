@@ -51,3 +51,76 @@ RUNNING Task 不展示持续进度；分析接口不从 DiagnosisRecord 反推�
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/architecture.md` 核对为已实施行为。
+
+## task-runner-execution-result@20261231-2225
+
+**Confirm selected records before committing each Rule batch**
+
+```yaml
+record_id: task-runner/execution-result@20261231-2225
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T22:25+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-runner/execution-result@20260823-0234
+related_records:
+  - task/evaluation-checkpoint@20261231-1826
+  - task/attempt-ownership@20261231-2225
+  - task-runner/execution-pipeline@20261231-2225
+  - task-stats/persistence@20261231-2225
+  - diagnosis-record/persistence-policy@20260823-0234
+affected_objects:
+  - task
+  - diagnosis-record
+  - task-stats
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+An asynchronous enqueue can succeed even when a record never reaches telemetry.
+Skipping that target on recovery would leave a permanent gap in an otherwise successful run.
+
+### Decision
+
+- Accumulate every completed check in memory before applying the Job's detail policy.
+  Ordinary runs enqueue selected DiagnosisRecords asynchronously. Eligible Rule windows
+  start with any verified counters and saved-record count, then buffer selected records
+  for one group of up to ten targets at a time.
+- For eligible windows, verify ownership before exporting a nonempty group. Flush the
+  OTLP writer and confirm every expected record UUID in the current organization, Space,
+  Job, Task and attempt. A flush failure, read error or visibility timeout fails the run.
+  A group with zero selected records needs no telemetry round trip.
+- Commit each complete group under the attempt fence, including groups with skips,
+  failures, pre-evaluation finals or filtered results. Confirm any records in a short
+  tail before success. Only full groups advance the checkpoint.
+- On success, `saved_records=<N>` counts selected details across the logical run,
+  including the reused prefix. It can differ from the number of targets and from the
+  number of physical telemetry rows.
+- Write SUCCEEDED or FAILED and the accumulated OceanBase stats together under the
+  Worker, attempt and RUNNING CAS. Only the winner may report global and applicable
+  owner TaskStats from those same facts once business time is known.
+
+### Unchanged
+
+RUNNING Tasks expose no checkpoint progress. Analytics use terminal TaskStats.
+The Job's sparse save policy and record retention remain independent of the batch size.
+
+### Impact and risks
+
+Records can become visible before the terminal state. A crash after export can leave
+an uncommitted tail. Replaying it reuses the logical record UUIDs, and readers select
+the highest attempt and latest period.
+
+### Validation
+
+Compare dense, BAD-only and empty groups with uninterrupted runs. Exercise multiple
+records per target, partial visibility despite a successful flush, an interrupted commit,
+a short tail, stale completion and terminal publication failure.
+
+### Implementation notes
+
+`DiagnosisRecordStore.write_checkpoint_batch` confirms visibility. The Runner advances
+the checkpoint only after confirmation and uses the existing terminal publication path.

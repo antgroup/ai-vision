@@ -521,6 +521,39 @@ def test_write_record_and_wait_visible_uses_deadline(monkeypatch):
     assert read_count == 4
 
 
+@pytest.mark.parametrize("different", ["attempt", "job_uuid", "space_id", "task_uuid", "uuid"])
+def test_checkpoint_requires_every_current_record_identity(different, monkeypatch):
+    store = _make_store()
+    records = [_make(uuid="r-first"), _make(uuid="r-last")]
+    flush = store.writer.force_flush
+
+    def partial_delivery(**kwargs):
+        first, last = store.writer.records[store.table]
+        store.writer.records[store.table].append(first.copy())
+        last["attributes." + different] = 1 if different == "attempt" else "other"
+        return flush(**kwargs)
+
+    monkeypatch.setattr(store.writer, "force_flush", partial_delivery)
+    with pytest.raises(ExternalUnavailable, match="incomplete"):
+        store.write_checkpoint_batch(records, attempt=2, visibility_timeout_seconds=0)
+
+
+def test_checkpoint_waits_for_visibility_and_skips_empty_batches(monkeypatch):
+    store = _make_store()
+    read = store.reader.query
+    calls = []
+
+    def delayed(*args, **kwargs):
+        calls.append(1)
+        return [] if len(calls) == 1 else read(*args, **kwargs)
+
+    monkeypatch.setattr(store.reader, "query", delayed)
+    store.write_checkpoint_batch([], attempt=1)
+    assert not calls
+    store.write_checkpoint_batch([_make()], attempt=1)
+    assert len(calls) == 2
+
+
 def test_write_record_and_wait_visible_distinguishes_flush_failure():
     import pytest
 
@@ -540,6 +573,8 @@ def test_write_record_and_wait_visible_distinguishes_flush_failure():
 
     with pytest.raises(ExternalUnavailable, match="failed to flush"):
         store.write_record_and_wait_visible(record, visibility_timeout_seconds=0)
+    with pytest.raises(ExternalUnavailable, match="failed to flush"):
+        store.write_checkpoint_batch([record], attempt=2, visibility_timeout_seconds=0)
 
 
 def test_write_promotes_compact_list_fields_to_attributes():
