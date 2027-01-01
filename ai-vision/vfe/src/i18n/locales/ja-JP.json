@@ -562,6 +562,7 @@
     "selectEventType": "イベントの種類を選択",
     "viewHelp": "説明を表示",
     "granularity": "集計間隔：",
+    "avaExerciseQuestion": "どのツールが失敗しましたか？",
     "steps": {
       "PT5M": "5 分",
       "PT10M": "10 分",
@@ -4952,6 +4953,7 @@
     "result": "ステータス",
     "parent": "親スパン",
     "timing": "サーバーの計測は独立しており、リクエスト内での位置は目安です。ブラウザーで待機を停止しても処理が続く場合があります。",
+    "avaExerciseQuestion": "どのツールが失敗しましたか？",
     "steps": {
       "turn": "アシスタントの実行",
       "analyze": "AVA 分析",
@@ -7182,6 +7184,7 @@
       "totalElapsed": "合計経過時間：{{duration}}",
       "completedStages": "{{total}} 段階中 {{count}} 段階完了",
       "stepsLabel": "インストール手順",
+      "avaExerciseQuestion": "どのツールが失敗しましたか？",
       "steps": {
         "copy": "インストールコマンドをコピー",
         "run": "AI Vision のデプロイ先ホストで実行し、この画面で進行状況を確認",
@@ -7906,6 +7909,7 @@
     "saveChoiceError": "ガイドの設定を保存できませんでした。もう一度お試しください。",
     "pause": "ガイドを一時停止",
     "restart": "最初から",
+    "avaExerciseQuestion": "どのツールが失敗しましたか？",
     "steps": {
       "demoOtherTrace": "このトレースを閉じて、サンプルトレースを開きます。",
       "enhancedMode": "「{{enhancedAction}}」に切り替えて、MCP サーバーと呼び出しを確認します。",
@@ -7981,7 +7985,18 @@
       "demoSelectUnknownSpan": "Legacy gateway completion スパンを選択して、未報告の使用量が不明のまま表示される点を確認してください。",
       "mcpSearch": "fetch などで MCP レジストリを検索します。公式レジストリから設定を生成できます。ディレクトリの結果からは元のプロジェクトの手順を確認できます。",
       "mcpRegistrySelect": "公式レジストリの検索結果からサービスを選び、「設定」をクリックします。",
-      "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。"
+      "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。",
+      "avaExerciseOpen": "タイムアウトを直接示す前に、モデルを設定せずローカル AVA でこのトレースを調査してみましょう。トレースアシスタントを開くか、スキップして元のガイドに戻れます。",
+      "avaExerciseAskB": "ローカル分析モードで AVA に「{{question}}」と質問してください。モデルキーや推論リクエストは不要です。",
+      "avaExerciseInspectB": "AVA は最初に失敗した retrieve_policy 呼び出しのみを引用しました（成功したリトライは除外）。引用をクリックして元のスパンを開いてください。",
+      "avaExerciseInspectBNamed": "AVA は失敗した {{tool}} 呼び出しを引用しました。引用をクリックして元のスパンを開いてください。",
+      "avaExerciseInspectBNeutral": "AVA は失敗したツール呼び出しを引用しました。引用をクリックして元のスパンを開いてください。",
+      "avaExerciseSwitchA": "元のスパンに {{evidence}} が表示されています。次にトレース A に切り替え、「{{question}}」を独立して確認しましょう。",
+      "avaExerciseSwitchANeutral": "元のスパンのエラー詳細を確認してください。次にトレース A に切り替え、「{{question}}」を独立して確認しましょう。",
+      "avaExerciseOpenA": "トレース A でトレースアシスタント（AVA）を開き、独立して確認してください。",
+      "avaExerciseAskA": "トレース A で「{{question}}」と質問してください。AVA はトレース B の結果や引用を引き継がず独立して分析します。",
+      "avaExerciseLocalOnly": "モデル推論リクエストを送らずこのトレースから直接回答できるよう、ローカル分析に切り替えてください。",
+      "avaExerciseDone": "モデルを設定せずにローカル AVA で 2 つのトレースを独立して調査できました。自分のプロジェクトでも同じ手順を試すか、元のデモガイドを続けられます。"
     },
     "actions": {
       "retryDashboard": "ダッシュボードを更新",
@@ -8005,7 +8020,12 @@
       "viewQualityBoard": "品質ダッシュボードを開く",
       "openReleaseReview": "Orion レビューを確認",
       "openTraceAssistant": "トレースアシスタントを開く",
-      "openUnknownUsage": "未報告の使用量を確認"
+      "openUnknownUsage": "未報告の使用量を確認",
+      "skipExercise": "練習をスキップ",
+      "switchToTraceA": "トレース A に切り替え",
+      "openYourProject": "自分のプロジェクトを開く",
+      "connectYourProject": "自分のプロジェクトを接続",
+      "continueOriginalGuide": "元のガイドを続ける"
     },
     "continue": "ガイドを続ける",
     "browse": "既存データを見る",
@@ -8018,7 +8038,8 @@
       "assistant": "ローカルトレースアシスタント",
       "subagent": "Orion リリースレビュー",
       "skill": "Skill 容量チェック",
-      "unknownUsage": "未報告の使用量"
+      "unknownUsage": "未報告の使用量",
+      "avaExercise": "ローカル AVA 調査練習"
     }
   },
   "telemetryImport": {

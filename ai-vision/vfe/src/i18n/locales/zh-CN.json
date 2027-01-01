@@ -584,6 +584,7 @@
     "selectEventType": "选择事件类型",
     "viewHelp": "查看说明",
     "granularity": "粒度：",
+    "avaExerciseQuestion": "哪些工具失败了？",
     "steps": {
       "PT5M": "5 分钟",
       "PT10M": "10 分钟",
@@ -4938,6 +4939,7 @@
     "result": "状态",
     "parent": "父调用",
     "timing": "服务端独立计时，步骤在请求中的位置为估算值。浏览器停止等待后，服务端可能继续执行。",
+    "avaExerciseQuestion": "哪些工具失败了？",
     "steps": {
       "turn": "助手执行",
       "analyze": "AVA 分析",
@@ -7168,6 +7170,7 @@
       "totalElapsed": "累计用时：{{duration}}",
       "completedStages": "已完成 {{count}} / {{total}} 个阶段",
       "stepsLabel": "安装操作",
+      "avaExerciseQuestion": "哪些工具失败了？",
       "steps": {
         "copy": "复制安装命令",
         "run": "在 AI Vision 部署主机执行，页面自动显示进度",
@@ -7892,6 +7895,7 @@
     "saveChoiceError": "未能保存引导选择，请重试。",
     "pause": "暂停引导",
     "restart": "重新开始",
+    "avaExerciseQuestion": "哪些工具失败了？",
     "steps": {
       "demoOtherTrace": "请关闭当前轨迹，再打开示例轨迹。",
       "enhancedMode": "切换到「{{enhancedAction}}」查看 MCP 服务和调用。",
@@ -7967,7 +7971,18 @@
       "demoSelectUnknownSpan": "选择 Legacy gateway completion 节点，确认未上报用量保持未知而非归零。",
       "mcpSearch": "搜索 MCP 仓库，例如 fetch。官方仓库支持选择服务并生成配置；目录结果可以打开原项目了解接入方式。",
       "mcpRegistrySelect": "从官方仓库的结果中选择一个服务，点击「配置」。",
-      "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
+      "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。",
+      "avaExerciseOpen": "在直接揭示超时之前，先试着用本地 AVA 排查这条轨迹（无需配置模型）。打开轨迹助手开始练习，或跳过并返回原引导。",
+      "avaExerciseAskB": "在「本地分析」模式下向 AVA 提问「{{question}}」，无需模型密钥或模型推理请求。",
+      "avaExerciseInspectB": "AVA 仅引用了首次失败的 retrieve_policy 调用（已排除成功的重试）。点击该引用以打开原始调用并查看证据。",
+      "avaExerciseInspectBNamed": "AVA 引用了失败的 {{tool}} 调用。点击该引用以打开原始调用并查看证据。",
+      "avaExerciseInspectBNeutral": "AVA 引用了失败的工具调用。点击该引用以打开原始调用并查看证据。",
+      "avaExerciseSwitchA": "原始调用显示了 {{evidence}}。接下来切换到轨迹 A，独立提出「{{question}}」进行核对。",
+      "avaExerciseSwitchANeutral": "请查看原始调用中的错误信息。接下来切换到轨迹 A，独立提出「{{question}}」进行核对。",
+      "avaExerciseOpenA": "在轨迹 A 上打开轨迹助手（AVA），独立检查该轨迹。",
+      "avaExerciseAskA": "在轨迹 A 上再次提问「{{question}}」。AVA 会独立分析轨迹 A，不会残留轨迹 B 的结果或引用。",
+      "avaExerciseLocalOnly": "请切回「本地分析」，让 AVA 直接基于当前轨迹作答而不发起模型推理请求。",
+      "avaExerciseDone": "你已在未配置模型的情况下用本地 AVA 独立排查了两条轨迹。现在可以将这一方法应用到自己的项目，或继续原演示引导。"
     },
     "actions": {
       "retryDashboard": "刷新看板",
@@ -7991,7 +8006,12 @@
       "viewQualityBoard": "查看质量看板",
       "openReleaseReview": "查看 Orion 发布评审",
       "openTraceAssistant": "打开轨迹助手",
-      "openUnknownUsage": "查看未上报用量"
+      "openUnknownUsage": "查看未上报用量",
+      "skipExercise": "跳过练习",
+      "switchToTraceA": "切换到轨迹 A",
+      "openYourProject": "前往我的项目",
+      "connectYourProject": "接入我的项目",
+      "continueOriginalGuide": "继续原引导"
     },
     "continue": "继续引导",
     "browse": "直接看数据",
@@ -8004,7 +8024,8 @@
       "assistant": "本地轨迹助手",
       "subagent": "Orion 发布评审",
       "skill": "Skill 容量检查",
-      "unknownUsage": "未上报用量"
+      "unknownUsage": "未上报用量",
+      "avaExercise": "本地 AVA 排查练习"
     }
   },
   "telemetryImport": {

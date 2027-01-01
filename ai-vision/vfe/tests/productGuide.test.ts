@@ -127,6 +127,7 @@ test("paused demo retains the exact comparison pair and evidence across reload",
 
     const enrichedDemo = {
       ...demo,
+      avaExerciseSpanId: "f".repeat(16),
       subagentTraceId: "d".repeat(32),
       subagentSpanId: "e".repeat(16),
       skillTraceId: "c".repeat(32),
@@ -137,6 +138,12 @@ test("paused demo retains the exact comparison pair and evidence across reload",
       qualityUrl: "/badcase?view=overview&job=job-a&task=task-a",
     }
     for (const step of [
+      "avaExerciseOpen",
+      "avaExerciseAskB",
+      "avaExerciseInspectB",
+      "avaExerciseSwitchA",
+      "avaExerciseAskA",
+      "avaExerciseDone",
       "qualityBoard",
       "assistantTotals",
       "assistantDrivers",
@@ -157,6 +164,7 @@ test("paused demo retains the exact comparison pair and evidence across reload",
       })
     }
     for (const invalid of [
+      { ...enrichedDemo, avaExerciseSpanId: "bad-span" },
       { ...enrichedDemo, subagentTraceId: "bad-trace" },
       { ...enrichedDemo, subagentSpanId: "bad-span" },
       { ...enrichedDemo, skillTraceId: "bad-trace" },

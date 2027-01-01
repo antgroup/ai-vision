@@ -241,6 +241,13 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await openDemoTrace()
   const detail = page.getByTestId("native-trace-detail")
   await expect(detail).toHaveAttribute("data-guide-state", "ready")
+  await expect(card).toContainText(label("productGuide.steps.avaExerciseOpen"))
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.skipExercise"),
+      exact: true,
+    })
+    .click()
   const mcpSummary = detail.locator('[data-product-guide="mcp-summary"]')
   const mcpService = mcpSummary
     .getByRole("row")
@@ -475,6 +482,13 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   expect((await list(agentPath)).agents).toHaveLength(1)
   await expect(metrics).toHaveAttribute("data-guide-state", "ready")
   await openDemoTrace()
+  await expect(card).toContainText(label("productGuide.steps.avaExerciseOpen"))
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.skipExercise"),
+      exact: true,
+    })
+    .click()
   await expect(mcpService).toBeVisible()
   await expect(card).toContainText(label("productGuide.steps.enhanced"))
   await capture("07-mcp-replay")

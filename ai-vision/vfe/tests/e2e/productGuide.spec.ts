@@ -1321,6 +1321,10 @@ test("demo consent, MCP config readback, diagnosis evidence and comparison requi
     content: '[data-product-guide="mcp-summary"] { visibility: hidden; }',
   })
   await page.locator('[data-product-guide="trace-row"]').click()
+  await expect(card).toContainText(text("steps.avaExerciseOpen"))
+  await card
+    .getByRole("button", { name: text("actions.skipExercise"), exact: true })
+    .click()
   const mcp = page.locator('[data-product-guide="mcp-summary"]')
   await expect(card).toContainText(text("steps.enhanced"))
   await expect(mcp).toBeHidden()
@@ -1682,6 +1686,10 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
     await route.fallback()
   })
   await page.locator('[data-product-guide="trace-row"]').click()
+  await expect(card).toContainText(text("steps.avaExerciseOpen"))
+  await card
+    .getByRole("button", { name: text("actions.skipExercise"), exact: true })
+    .click()
   await page
     .locator('[data-product-guide="mcp-summary"]')
     .getByRole("row")
