@@ -89,7 +89,7 @@ In the built-in demo, both runs finish the task. In one run, a storage policy lo
 | What to inspect | What you can see |
 | --- | --- |
 | [Execution](https://aivision.mintlify.site/en/guides/trace-process) | Follow messages, model output, and tool interactions in order. Open steps with source records to check inputs and outputs, and see which tools were available when their definitions were captured. |
-| [MCP](https://aivision.mintlify.site/en/guides/mcp-observability) | Group calls by server and tool, then check arguments, status, latency, and errors. |
+| [MCP](https://aivision.mintlify.site/en/guides/mcp-observability) | Group calls by server and tool, rank servers by failed calls, then check arguments, status, latency, and errors. |
 | [Skills](https://aivision.mintlify.site/en/guides/skill-observability) | See which skills loaded and tell reported calls apart from reads inferred from execution records. |
 | [Memory](https://aivision.mintlify.site/en/guides/memory-observability) | See what was retrieved and where it came from. When the data is available, check whether it made it into the model input. |
 | [Decisions](https://aivision.mintlify.site/en/guides/decision-traces) | Review routing or approval options and their outcomes. Look for follow-up steps linked by an explicit ID or inferred from nearby records. |

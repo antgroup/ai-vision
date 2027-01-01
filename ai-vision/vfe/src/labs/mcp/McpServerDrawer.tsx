@@ -56,6 +56,7 @@ import type {
   McpServerConfig,
   McpServerDetail,
   McpToolInfo,
+  McpToolSort,
   McpToolStat,
 } from "./types"
 
@@ -81,6 +82,7 @@ interface McpServerDrawerProps {
   detail: McpServerDetail | null
   config?: McpServerConfig
   initialTab?: McpDrawerTab
+  initialToolSort?: McpToolSort
   /** Topic hosts control this with their URL; Trace hosts keep local tabs. */
   tab?: string
   onTabChange?: (tab: string) => void
@@ -135,6 +137,7 @@ function McpServerDrawerContent({
   detail,
   config,
   initialTab = "tools",
+  initialToolSort = "calls",
   tab,
   onTabChange,
   leadingTab,
@@ -167,6 +170,7 @@ function McpServerDrawerContent({
   const queryClient = useQueryClient()
   const [syncOpen, setSyncOpen] = useState(false)
   const [localTab, setLocalTab] = useState<string>(initialTab)
+  const [toolSort, setToolSort] = useState(initialToolSort)
   const syncSession = useRef(0)
   const server = detail
   const historyUnavailable =
@@ -436,6 +440,8 @@ function McpServerDrawerContent({
                 {observationsStatus === "ready" ? (
                   <ToolTable
                     callEntity={server.callEntity}
+                    sort={toolSort}
+                    onSortChange={setToolSort}
                     tools={server.tools}
                     toolInfoByName={toolInfoByName}
                     queryParams={queryParams}
@@ -578,11 +584,15 @@ function McpServerDrawerContent({
 
 function ToolTable({
   callEntity,
+  sort,
+  onSortChange,
   tools,
   toolInfoByName,
   queryParams,
 }: {
   callEntity?: McpServerDetail["callEntity"]
+  sort: McpToolSort
+  onSortChange: (sort: McpToolSort) => void
   tools: McpToolStat[]
   toolInfoByName?: Map<string, McpToolInfo>
   queryParams?: McpQueryParams
@@ -590,7 +600,6 @@ function ToolTable({
   const { t } = useTranslation()
   const location = useLocation()
   const [keyword, setKeyword] = useState("")
-  const [sort, setSort] = useState("calls")
   const [limit, setLimit] = useState(5)
   const matches = useMemo(
     () =>
@@ -600,15 +609,19 @@ function ToolTable({
             .toLowerCase()
             .includes(keyword.trim().toLowerCase())
         )
-        .sort((a, b) =>
-          sort === "name"
-            ? a.toolName.localeCompare(b.toolName)
-            : sort === "errors"
-              ? (b.errorRate ?? -1) - (a.errorRate ?? -1)
-              : sort === "p95"
-                ? (b.p95Ms ?? -1) - (a.p95Ms ?? -1)
-                : b.calls - a.calls
-        ),
+        .sort((a, b) => {
+          if (sort === "name") return a.toolName.localeCompare(b.toolName)
+          if (sort === "failures")
+            return (
+              (b.errors ?? -1) - (a.errors ?? -1) ||
+              b.calls - a.calls ||
+              a.toolName.localeCompare(b.toolName)
+            )
+          if (sort === "errors")
+            return (b.errorRate ?? -1) - (a.errorRate ?? -1)
+          if (sort === "p95") return (b.p95Ms ?? -1) - (a.p95Ms ?? -1)
+          return b.calls - a.calls
+        }),
     [tools, toolInfoByName, keyword, sort]
   )
   return (
@@ -629,12 +642,12 @@ function ToolTable({
           aria-label={t("labs.mcp.topic.sortLabel")}
           value={sort}
           onChange={(e) => {
-            setSort(e.target.value)
+            onSortChange(e.target.value as McpToolSort)
             setLimit(5)
           }}
           className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-[var(--color-labs)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-labs)]"
         >
-          {["name", "calls", "errors", "p95"].map((value) => (
+          {["name", "calls", "failures", "errors", "p95"].map((value) => (
             <option key={value} value={value}>
               {t(`labs.mcp.topic.sort.${value}`)}
             </option>
@@ -723,7 +736,7 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {hasCallRef(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -822,6 +835,10 @@ function ToolTable({
   )
 }
 
+function hasCallRef(call?: McpCallRef | null): call is McpCallRef {
+  return Boolean(call?.traceId?.trim() && call?.spanId?.trim())
+}
+
 function mcpTraceHref(
   search: string,
   call: McpCallRef,
@@ -830,7 +847,10 @@ function mcpTraceHref(
   >
 ) {
   const params = new URLSearchParams(search)
-  if ((queryParams?.agentProduct ?? params.get("agent")) !== call.agentProduct)
+  if (
+    call.agentProduct &&
+    (queryParams?.agentProduct ?? params.get("agent")) !== call.agentProduct
+  )
     params.delete("agent_uuid")
   const source =
     queryParams?.sourceSystem ||
@@ -850,7 +870,7 @@ function mcpTraceHref(
     params.delete("trace_from")
     params.delete("trace_to")
   }
-  params.set("agent", call.agentProduct)
+  if (call.agentProduct) params.set("agent", call.agentProduct)
   params.set("traceId", call.traceId)
   params.set("focus_span", call.spanId)
   for (const key of ["query_traceid", "server", "tab"]) params.delete(key)
@@ -1090,7 +1110,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasCallRef(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

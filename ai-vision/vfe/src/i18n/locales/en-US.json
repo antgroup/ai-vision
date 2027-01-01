@@ -3349,6 +3349,17 @@
         "slowestP95Hint": "Highest P95 across servers",
         "slowestP50": "Slowest P50",
         "slowestP50Hint": "Highest P50 across servers",
+        "failureRanking": {
+          "title": "Failed calls by MCP service",
+          "help": "Up to 3 MCP services with the most known failed calls in the selected project and time window, with each one's share of all known failures. Other failing services are grouped as Other. Calls with unknown status are not counted as successes or failures.",
+          "total_one": "{{count}} known failure",
+          "total_other": "{{count}} known failures",
+          "otherServices_one": "Other ({{count}} service)",
+          "otherServices_other": "Other ({{count}} services)",
+          "inspectServer": "Inspect {{server}}: {{errors}} of {{total}} known failures ({{share}})",
+          "noFailures": "No known failed calls in the selected time window.",
+          "partial": "Partial data: truncated scans, missing failure counts or calls with unknown status may leave failures out of this ranking."
+        },
         "p50Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P50 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete.",
         "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete."
       },
@@ -3577,6 +3588,7 @@
         "sort": {
           "name": "Name",
           "calls": "Most calls",
+          "failures": "Most failed calls",
           "errors": "Highest error rate",
           "p95": "Highest P95"
         },

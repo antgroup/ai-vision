@@ -1,3 +1,4 @@
+import { useMemo } from "react"
 import { useTranslation } from "react-i18next"
 
 import { LabsStatStrip } from "@/components/labs/shared/LabsStatStrip"
@@ -9,18 +10,36 @@ import {
   mcpMeasurementCoverage,
   mcpStatusCoverage,
 } from "./mcpDisplay"
-import type { McpOverview as McpOverviewData } from "./types"
+import { McpFailedCallsRanking } from "./McpFailedCallsRanking"
+import { rankMcpFailedCalls } from "./mcpFailureRanking"
+import type {
+  McpOverview as McpOverviewData,
+  McpScanMeta,
+  McpServer,
+} from "./types"
 
 export function McpOverview({
   overview,
+  servers,
+  scan,
+  onOpenServer,
+  isFetching,
   slowestServerId,
   slowestP50ServerId,
 }: {
   overview: McpOverviewData
+  servers?: readonly McpServer[]
+  scan?: McpScanMeta
+  onOpenServer?: (serverId: string) => void
+  isFetching?: boolean
   slowestServerId?: string
   slowestP50ServerId?: string
 }) {
   const { t } = useTranslation()
+  const ranking = useMemo(
+    () => servers && rankMcpFailedCalls({ overview, servers, scan }),
+    [overview, servers, scan]
+  )
   const hasCalls = overview.calls > 0
   const coverage = mcpMeasurementCoverage(
     overview.measuredCalls,
@@ -78,6 +97,13 @@ export function McpOverview({
         <p className="text-xs leading-5 text-[var(--color-text-description)]">
           {coverage}
         </p>
+      ) : null}
+      {ranking && (hasCalls || ranking.partial) ? (
+        <McpFailedCallsRanking
+          ranking={ranking}
+          onOpenServer={onOpenServer}
+          isFetching={isFetching}
+        />
       ) : null}
     </div>
   )

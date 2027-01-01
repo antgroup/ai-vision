@@ -181,6 +181,321 @@ test("MCP overview excludes unmeasured servers from slowest ownership and disclo
   }
 })
 
+const mcpLocation = "/labs/mcp?agent=ClaudeCode&spaceId=space-a"
+
+function failureSummary(
+  rows: [serverId: string, calls: number, errors?: number][],
+  errors?: number
+) {
+  const calls = rows.reduce((total, [, count]) => total + count, 0)
+  return {
+    overview: {
+      ...observation.overview,
+      serverCount: rows.length,
+      calls,
+      errors,
+      errorRate: (errors ?? 0) / calls,
+    },
+    servers: rows.map(([serverId, calls, errors]) => ({
+      serverId,
+      sourceAgents: ["ClaudeCode"],
+      stats: { calls, errors, errorRate: (errors ?? 0) / calls },
+    })),
+  }
+}
+
+async function rankingFixture(url = mcpLocation) {
+  const ui = await fixture(url, false, 1, "real")
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const rows = () => [
+    ...ui.document.querySelectorAll<HTMLElement>("[data-mcp-failure-row]"),
+  ]
+  return {
+    ...ui,
+    rows,
+    ids: () => rows().map((row) => row.dataset.mcpFailureRow),
+    renderPage: () => ui.render(createElement(McpPage)),
+    async refresh(summary: unknown) {
+      ui.setResponder(async (path) =>
+        path.includes("/observations?") ? summary : []
+      )
+      await act(async () =>
+        ui.client.invalidateQueries({ queryKey: ["labs", "mcp", "servers"] })
+      )
+      await ui.flush()
+    },
+  }
+}
+
+test("MCP overview ranks services by known failed calls with shares of all known failures", async () => {
+  const ui = await rankingFixture()
+  const abc: [string, number, number][] = [
+    ["A", 100, 8],
+    ["B", 2, 2],
+    ["C", 200, 0],
+  ]
+  const servers: typeof abc = [...abc, ["D", 50, 5], ["E", 10, 1]]
+  const summary = failureSummary(servers, 16)
+  ui.setResponder(async (path) =>
+    path.includes("/observations?") ? summary : []
+  )
+  try {
+    await ui.renderPage()
+    const ranking = ui.document.querySelector("[data-mcp-failure-ranking]")
+    assert.ok(ranking)
+    assert.equal(ranking.querySelector("article, h3, dl"), null)
+    assert.equal(ui.document.querySelector("dl")?.children.length, 5)
+    assert.deepEqual(ui.ids(), ["A", "D", "B", "__other__"])
+    assert.match(ui.rows()[0].textContent!, /8\/16 · 50%/)
+    assert.deepEqual(
+      ui
+        .rows()
+        .map(
+          (row) =>
+            row.querySelector<HTMLElement>('[aria-hidden="true"] span')?.style
+              .width
+        ),
+      ["50%", "31.25%", "12.5%", "6.25%"]
+    )
+    const other = ui.rows()[3]
+    assert.match(other.textContent!, /1\/16 · 6\.3%/)
+    assert.equal(other.querySelector("button"), null)
+
+    await ui.refresh(failureSummary(servers, 20))
+    assert.match(ui.rows()[3].textContent!, /1\/20 · 5%/)
+    assert.match(ranking.textContent!, /failureRanking\.partial/)
+
+    await ui.refresh(failureSummary(abc, 10))
+    assert.deepEqual(ui.ids(), ["A", "B"])
+    assert.match(ui.rows()[0].textContent!, /8\/10 · 80%/)
+    assert.match(ui.rows()[1].textContent!, /2\/10 · 20%/)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failure ranking hides proportions and never claims success when counts are incomplete", async () => {
+  const ui = await rankingFixture()
+  const clean = failureSummary([["clean", 3, 0]], 0)
+  const missing = failureSummary([["missing-server", 3]])
+  const unknown = {
+    calls: 3,
+    errors: 0,
+    errorRate: null,
+    unknownStatusCalls: 3,
+  }
+  const cases = [
+    clean,
+    {
+      overview: { ...clean.overview, ...unknown },
+      servers: [{ ...clean.servers[0], stats: unknown }],
+    },
+    missing,
+    failureSummary([["missing-server", 3]], 2),
+    {
+      overview: { ...clean.overview, errorRate: null, reportedStatusCalls: 0 },
+      servers: [],
+    },
+    { ...clean, overview: { ...clean.overview, truncated: true } },
+  ]
+  try {
+    await ui.renderPage()
+    assert.equal(ui.document.querySelector("[data-mcp-failure-ranking]"), null)
+    for (const summary of cases) {
+      await ui.refresh(summary)
+      const ranking = ui.document.querySelector("[data-mcp-failure-ranking]")
+      assert.ok(ranking)
+      assert.equal(ranking.querySelector("ol"), null)
+      const text = ranking.textContent!
+      assert.doesNotMatch(text, /%|\d+\/\d+|missing-server/)
+      assert.equal(text.includes(".partial"), summary !== clean)
+      assert.equal(text.includes(".noFailures"), !summary.overview.errors)
+      assert.equal(text.includes(".total"), Boolean(summary.overview.errors))
+    }
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("a failed MCP scan refresh hides the cached ranking until recovery", async () => {
+  const ui = await rankingFixture()
+  const ranking = () => ui.document.querySelector("[data-mcp-failure-ranking]")
+  try {
+    await ui.renderPage()
+    await ui.refresh(failureSummary([["A", 3, 0]], 0))
+    assert.match(ranking()!.textContent!, /\.noFailures/)
+    await ui.refresh(
+      Response.json(
+        { code: 3027, message: "MCP scan limit exceeded" },
+        { status: 400 }
+      )
+    )
+    assert.equal(ranking(), null)
+    assert.match(
+      ui.document.querySelector('[role="alert"]')!.textContent!,
+      /labs.mcp.scanFailed/
+    )
+    await ui.refresh(failureSummary([["B", 2, 1]], 1))
+    assert.deepEqual(ui.ids(), ["B"])
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("changing the time window refreshes the MCP failure ranking", async () => {
+  const first = "2026-10-01T00:00:00Z"
+  const second = "2026-10-02T00:00:00Z"
+  const end = "2026-10-03T00:00:00Z"
+  const ui = await rankingFixture(`${mcpLocation}&from=${first}&to=${second}`)
+  const pending = Promise.withResolvers<void>()
+  ui.setResponder(async (path) => {
+    if (!path.includes("/observations?")) return []
+    const params = new URL(path, "https://test").searchParams
+    if (params.get("fromTimestamp") === first)
+      return failureSummary(
+        [
+          ["A", 100, 8],
+          ["B", 2, 2],
+        ],
+        10
+      )
+    await pending.promise
+    return failureSummary([["B", 3, 3]], 3)
+  })
+  try {
+    await ui.renderPage()
+    assert.deepEqual(ui.ids(), ["A", "B"])
+    await ui.navigate(`${mcpLocation}&from=${second}&to=${end}`)
+    assert.deepEqual(ui.ids(), [])
+    const request = ui.calls.findLast(({ url }) =>
+      url.includes("/observations?")
+    )
+    assert.ok(request)
+    const params = new URL(request.url, "https://test").searchParams
+    assert.equal(params.get("view"), "summary")
+    assert.equal(params.get("fromTimestamp"), second)
+    assert.equal(params.get("toTimestamp"), end)
+    pending.resolve()
+    await ui.flush()
+    assert.deepEqual(ui.ids(), ["B"])
+    assert.match(ui.rows()[0].textContent!, /3\/3 · 100%/)
+  } finally {
+    pending.resolve()
+    await ui.cleanup()
+  }
+})
+
+test("a ranked MCP service opens its failing tool and original failed call, hiding links without references", async () => {
+  const ui = await rankingFixture(`${mcpLocation}&agent_uuid=instance-a`)
+  const scope = { from: "2026-10-01T00:00:00Z", to: "2026-10-02T00:00:00Z" }
+  const summary = failureSummary([["A", 25, 3]], 3)
+  const calls = [
+    { toolName: "fail-tool", traceId: "trace-fail", spanId: "span-fail" },
+    { toolName: "noref-tool", traceId: " ", spanId: "span-no-trace" },
+  ].map((call) => ({
+    ...call,
+    agentProduct: "",
+    status: "error",
+    lastError: "boom",
+    timestamp: scope.from,
+    durationMs: 1,
+  }))
+  const tools = [
+    ...Array.from({ length: 4 }, (_, i) => ({
+      toolName: `busy-${i}`,
+      rawName: `busy-${i}`,
+      stats: { calls: 5, errors: 0, errorRate: 0 },
+    })),
+    ...calls.map((call, i) => ({
+      toolName: call.toolName,
+      rawName: call.toolName,
+      stats: {
+        calls: 2 + i,
+        errors: 2 - i,
+        errorRate: (2 - i) / (2 + i),
+        lastError: call.lastError,
+        lastErrorCall: call,
+      },
+    })),
+  ]
+  ui.setResponder(async (path) => {
+    if (path.includes("historyServer=A"))
+      return {
+        calls,
+        page: 1,
+        pageSize: 5,
+        total: 2,
+        totalCalls: 25,
+        complete: true,
+      }
+    if (path.includes("detailServer=A"))
+      return { ...summary, scope, servers: [{ ...summary.servers[0], tools }] }
+    return path.includes("/observations?") ? { ...summary, scope } : []
+  })
+  const toolSort = () =>
+    ui.document.querySelector<HTMLSelectElement>('[role="dialog"] select')
+      ?.value
+  try {
+    await ui.renderPage()
+    await ui.click(
+      ui.document.querySelector('[data-mcp-failure-row="A"] button')
+    )
+    const search = new URLSearchParams(ui.search())
+    assert.equal(search.get("server"), "A")
+    assert.equal(search.has("tab"), false)
+    const dialog = ui.document.querySelector('[role="dialog"]')
+    assert.ok(dialog)
+    assert.equal(toolSort(), "failures")
+    const rows = dialog.querySelectorAll("tbody tr")
+    assert.match(rows[0].textContent!, /fail-tool/)
+    assert.match(rows[1].textContent!, /noref-tool/)
+    assert.match(rows[1].querySelector("details")!.textContent!, /boom/)
+    assert.equal(rows[1].querySelector("details a"), null)
+
+    await ui.click(button(ui.document, "labs.mcp.drawer.tabCalls"))
+    const history = dialog.querySelectorAll("li")
+    assert.equal(history.length, 2)
+    assert.equal(dialog.querySelectorAll('li a[href*="focus_span"]').length, 1)
+    assert.match(history[1].textContent!, /boom/)
+    assert.equal(history[1].querySelector("a, button"), null)
+    await ui.click(
+      [...dialog.querySelectorAll('[role="tab"]')].find((tab) =>
+        tab.textContent?.includes("labs.mcp.tools.calledTitle")
+      ) ?? null
+    )
+    assert.equal(toolSort(), "failures")
+    const tool = dialog.querySelector("tbody tr")!
+    assert.match(tool.textContent!, /fail-tool/)
+    await ui.click(tool.querySelector("summary"))
+    const link = tool.querySelector<HTMLAnchorElement>("details a")
+    assert.ok(link)
+    assert.equal(link.pathname, "/trace")
+    await act(async () => link.click())
+    await ui.flush()
+    const trace = new URLSearchParams(ui.search())
+    assert.equal(trace.get("traceId"), "trace-fail")
+    assert.equal(trace.get("focus_span"), "span-fail")
+    assert.equal(trace.get("from"), scope.from)
+    assert.equal(trace.get("to"), scope.to)
+    assert.equal(trace.get("agent"), "ClaudeCode")
+    assert.equal(trace.get("agent_uuid"), "instance-a")
+    await ui.history(-1)
+    await ui.click(
+      ui.document.querySelector('button[aria-label="labs.common.close"]')
+    )
+    const card = [...ui.document.querySelectorAll("article")].find(
+      (item) => item.querySelector("h3")?.textContent === "A"
+    )
+    assert.ok(card)
+    await ui.click(card)
+    assert.equal(toolSort(), "calls")
+  } finally {
+    await ui.cleanup()
+  }
+})
+
 test("MCP unknown outcomes stay neutral while known failures and legacy measured rates remain visible", async () => {
   const ui = await fixture(
     "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h&agent_uuid=instance-a"

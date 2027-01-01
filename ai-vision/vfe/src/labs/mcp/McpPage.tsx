@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileJson, Plug } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { useSearchParams } from "react-router-dom"
+import { useNavigationType, useSearchParams } from "react-router-dom"
 
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
@@ -34,7 +34,12 @@ import {
   listMcpServerSummaries,
 } from "./mcpApi"
 import { parseMcpDrawerTab } from "./mcpDisplay"
-import type { McpHealth, McpServer, McpConfigSummary } from "./types"
+import type {
+  McpHealth,
+  McpServer,
+  McpConfigSummary,
+  McpToolSort,
+} from "./types"
 import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
@@ -53,6 +58,8 @@ export function McpPage() {
     serverId: string
   } | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigationType = useNavigationType()
+  const [drawerToolSort, setDrawerToolSort] = useState<McpToolSort>("calls")
   const openServerId = searchParams.get("server")
   const rawTab = searchParams.get("tab")
   const drawerTab = parseMcpDrawerTab(rawTab)
@@ -75,7 +82,8 @@ export function McpPage() {
         next.set("tab", parseMcpDrawerTab(tab))
       return next
     })
-  const openServer = (serverId: string | null) =>
+  const openServer = (serverId: string | null, sort: McpToolSort = "calls") => {
+    setDrawerToolSort(sort)
     setSearchParams((current) => {
       const next = new URLSearchParams(current)
       if (serverId) next.set("server", serverId)
@@ -83,6 +91,8 @@ export function McpPage() {
       next.delete("tab")
       return next
     })
+  }
+  const openServerFromRanking = (id: string) => openServer(id, "failures")
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = searchParams.get("agent_uuid") || currentAgent?.uuid
   const sourceSystem =
@@ -283,6 +293,10 @@ export function McpPage() {
             {data ? (
               <McpOverview
                 overview={data.overview}
+                servers={stats.isError ? undefined : observedServers}
+                scan={data.scan}
+                onOpenServer={openServerFromRanking}
+                isFetching={stats.isFetching}
                 slowestServerId={slowestServerBy(
                   observedServers,
                   (s) => s.stats.p95Ms
@@ -327,6 +341,7 @@ export function McpPage() {
       </div>
       <McpServerDrawer
         serverId={openServerId}
+        initialToolSort={navigationType === "POP" ? "calls" : drawerToolSort}
         detail={drawerServer}
         config={selectedConfig}
         tab={drawerTab}

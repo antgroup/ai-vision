@@ -16,6 +16,8 @@ export type McpHealth = "healthy" | "degraded" | "failing" | "unknown"
 
 export type McpDrawerTab = "tools" | "calls" | "config"
 
+export type McpToolSort = "name" | "calls" | "failures" | "errors" | "p95"
+
 export type McpDescriptionSource = "config"
 
 /**
