@@ -31,10 +31,14 @@ export const subagentSteps = [
   "subagentPreviews",
 ] as const
 
+/** Local questions about the two demo Traces, before the guide explains them. */
+export const investigationSteps = ["investigateB", "investigateA"] as const
+
 export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  ...investigationSteps,
   "enhanced",
   "enhancedCall",
   "mcpConfig",
@@ -64,6 +68,7 @@ export interface GuideProgress {
     traceId: string
     ruleUuid: string
     comparisonTraceId?: string
+    investigationSeen?: boolean
     mcpConfigSeen?: boolean
     evidenceSpanId?: string
     subagentTraceId?: string

@@ -7906,8 +7906,14 @@
     "saveChoiceError": "Couldn't save your walkthrough choice. Try again.",
     "pause": "Pause walkthrough",
     "restart": "Start over",
+    "investigationQuestion": "Which tools failed?",
     "steps": {
       "demoOtherTrace": "Close this trace and open the example trace.",
+      "investigateOpen": "This is trace {{trace}}. Open {{assistantAction}} to investigate it yourself. Local analysis needs no model connection.",
+      "investigateAsk": "In {{localAction}} mode, ask “{{question}}”",
+      "investigateCitation": "The answer cites the calls it is based on. Open a cited call to check its recorded status and result.",
+      "investigateNext": "Check the answer against the recorded calls, then ask the same question about trace A.",
+      "investigateDone": "This answer uses only the calls in trace A. You can run the same check on a trace in your own project.",
       "enhancedMode": "Select “{{enhancedAction}}” to see the MCP server and its calls.",
       "demoWaitingForDashboard": "The example trace is readable. Refresh the dashboard to load its metrics.",
       "demoWaitingForTrace": "The example trace is outside this time range. Check the range and refresh the trace list.",
@@ -7984,6 +7990,10 @@
       "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
     },
     "actions": {
+      "switchTrace": "Switch to trace A",
+      "openProject": "Try it in my project",
+      "connectProject": "Connect my project",
+      "skipInvestigation": "Skip exercise",
       "retryDashboard": "Refresh dashboard",
       "next": "Continue",
       "viewTraces": "View traces",
@@ -8011,6 +8021,7 @@
     "browse": "Explore existing data",
     "phases": {
       "dashboard": "Explore the dashboard",
+      "investigation": "Investigate with AVA",
       "mcp": "Understand MCP calls",
       "diagnosis": "Run a rule diagnosis",
       "compare": "Compare Traces",

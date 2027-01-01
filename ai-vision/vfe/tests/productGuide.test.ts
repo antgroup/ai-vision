@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
+import { createInstance } from "i18next"
 import {
   guideRoute,
   guideStorageKey,
@@ -7,6 +9,9 @@ import {
   saveGuideProgress,
   stripDemoTraceQueryParams,
 } from "../src/components/product-guide/state.ts"
+import { analyze } from "../src/components/traces/assistant/analysis.ts"
+import type { EvidenceRow } from "../src/components/traces/assistant/evidence.ts"
+import { answerLocally } from "../src/components/traces/assistant/local.ts"
 
 test("guide progress is isolated by viewer, space and Agent including delimiter-like IDs", () => {
   const keys = [
@@ -81,10 +86,13 @@ test("paused demo retains the exact comparison pair and evidence across reload",
     comparisonTraceId: "b".repeat(32),
     ruleUuid: "tool-success",
     evidenceSpanId: "c".repeat(16),
+    investigationSeen: true,
     mcpConfigSeen: true,
   }
   try {
     for (const step of [
+      "investigateB",
+      "investigateA",
       "mcpImport",
       "compare",
       "compareCalls",
@@ -216,4 +224,54 @@ test("stripDemoTraceQueryParams removes demo-owned scene and flags while preserv
   assert.equal(userScene.get("scene"), "checkout")
   assert.equal(userScene.has("demo_cost_scene"), false)
   assert.equal(userScene.has("demo_assistant"), false)
+})
+
+test("the investigation question finds only failed tools locally in every language", async () => {
+  const call = (
+    callType: EvidenceRow["callType"],
+    status: EvidenceRow["status"]
+  ): EvidenceRow => ({
+    id: "span",
+    name: "retrieve_policy",
+    callType,
+    status,
+    startMs: null,
+    durationMs: null,
+    tokens: null,
+    model: null,
+    parentId: null,
+  })
+  for (const language of ["en-US", "zh-CN", "ja-JP"]) {
+    const translation = JSON.parse(
+      readFileSync(
+        new URL(`../src/i18n/locales/${language}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+    const i18n = createInstance()
+    await i18n.init({
+      lng: language,
+      resources: { [language]: { translation } },
+    })
+    const ask = async (rows: EvidenceRow[]) =>
+      answerLocally({
+        question: i18n.t("productGuide.investigationQuestion"),
+        scope: "spans",
+        rows,
+        stats: await analyze(rows, new AbortController().signal),
+        t: i18n.t,
+      })
+    const model = call("model", "error")
+    const failed = call("tool", "error")
+    const retried = call("tool", "ok")
+    const answer = await ask([model, failed, retried])
+    assert.deepEqual(answer.refs, [2], language)
+    assert.deepEqual(answer.selection, {
+      filters: { type: "tool", outcome: "error" },
+      total: 1,
+    })
+    // The answer follows the recorded status, not the tool or its position.
+    assert.deepEqual((await ask([model, retried, failed])).refs, [3], language)
+    assert.deepEqual((await ask([model, retried])).refs, [], language)
+  }
 })

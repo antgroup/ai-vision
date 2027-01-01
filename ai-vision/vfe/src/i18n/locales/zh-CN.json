@@ -7892,8 +7892,14 @@
     "saveChoiceError": "未能保存引导选择，请重试。",
     "pause": "暂停引导",
     "restart": "重新开始",
+    "investigationQuestion": "哪些工具失败了？",
     "steps": {
       "demoOtherTrace": "请关闭当前轨迹，再打开示例轨迹。",
+      "investigateOpen": "这是轨迹 {{trace}}。打开「{{assistantAction}}」，先自己排查一次。本地分析无需连接模型。",
+      "investigateAsk": "在「{{localAction}}」模式下提问：「{{question}}」",
+      "investigateCitation": "回答会引用所依据的调用。打开被引用的调用，核对记录的状态和结果。",
+      "investigateNext": "先用记录的调用核对回答，再到轨迹 A 提出同样的问题。",
+      "investigateDone": "这次回答只依据轨迹 A 的调用。你也可以在自己项目的轨迹中重复这项检查。",
       "enhancedMode": "切换到「{{enhancedAction}}」查看 MCP 服务和调用。",
       "demoWaitingForDashboard": "示例轨迹已可读，刷新看板以加载示例数据。",
       "demoWaitingForTrace": "示例轨迹尚未出现在这个时间范围。请确认时间范围后刷新轨迹列表。",
@@ -7970,6 +7976,10 @@
       "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
     },
     "actions": {
+      "switchTrace": "切换到轨迹 A",
+      "openProject": "在我的项目中试试",
+      "connectProject": "接入我的项目",
+      "skipInvestigation": "跳过练习",
       "retryDashboard": "刷新看板",
       "next": "继续",
       "viewTraces": "查看轨迹",
@@ -7997,6 +8007,7 @@
     "browse": "直接看数据",
     "phases": {
       "dashboard": "浏览看板",
+      "investigation": "用 AVA 排查",
       "mcp": "理解 MCP 调用",
       "diagnosis": "规则诊断",
       "compare": "Trace 对比",

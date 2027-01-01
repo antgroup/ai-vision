@@ -1429,7 +1429,10 @@ function Conversation({
               {t("traceAssistant.setup")}
             </Link>
           )}
-          <div className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <div
+            data-product-guide="trace-question"
+            className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10"
+          >
             <textarea
               ref={input}
               disabled={!rows.length}
