@@ -90,8 +90,33 @@ class RescueLoop:
                 continue
             dead_worker_uuid = m.worker
             attempt = m.attempt
-            limit_reached = attempt >= self.max_task_attempts
             now = datetime.now()
+            if m.cancel_requested_at is not None:
+                result = self.tasks.s.execute(
+                    update(TaskModel)
+                    .where(
+                        TaskModel.uuid == m.uuid,
+                        TaskModel.worker == dead_worker_uuid,
+                        TaskModel.status == TaskStatus.RUNNING.value,
+                    )
+                    .values(
+                        status=TaskStatus.CANCELED.value,
+                        finished_at=now,
+                        stats=None,
+                        gmt_modified=now,
+                        msg=(m.msg or "")
+                        + f"\n[{now.isoformat()}] canceled: worker dead after cancel request",
+                    )
+                )
+                if result.rowcount > 0:
+                    self._log.info(
+                        "rescue.canceled_dead_worker",
+                        task_uuid=m.uuid,
+                        dead_worker_uuid=dead_worker_uuid,
+                        attempt=attempt,
+                    )
+                continue
+            limit_reached = attempt >= self.max_task_attempts
             values = {
                 "status": (TaskStatus.FAILED.value if limit_reached else TaskStatus.PENDING.value),
                 "stats": None,

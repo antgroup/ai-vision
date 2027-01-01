@@ -562,8 +562,10 @@ def test_runner_exact_selection_bypasses_window_and_rejects_partial_source(missi
             {"trace_id": "b", "name": "new-span"},
         ]
     )
+    tasks = Mock()
+    tasks.is_cancel_requested.return_value = False
     runner = Runner(
-        task_table=Mock(),
+        task_table=tasks,
         job_table=None,
         dataset_table=None,
         diagnoser_table=None,
@@ -579,7 +581,7 @@ def test_runner_exact_selection_bypasses_window_and_rejects_partial_source(missi
             for key in ["a", "b"]
         }
     )
-    runner._evaluate_all = Mock(return_value=2)
+    runner._evaluate_all_coop = Mock(return_value=(2, 2, False))
     runner._write_terminal_stats = Mock()
     spec = {
         "query": {"table": "traces", "time_range": "2m", "time_offset": "0s", "limit": 10},
@@ -593,10 +595,11 @@ def test_runner_exact_selection_bypasses_window_and_rejects_partial_source(missi
     if missing:
         with pytest.raises(ValueError, match="missing or outside scope"):
             runner._run_signoz(task, job, dataset, [], TraceQuerySpec.from_dict(spec), "codex")
-        runner._evaluate_all.assert_not_called()
+        runner._evaluate_all_coop.assert_not_called()
     else:
         runner._run_signoz(task, job, dataset, [], TraceQuerySpec.from_dict(spec), "codex")
-        evaluated = runner._evaluate_all.call_args.args[3]
+        runner._evaluate_all_coop.assert_called_once()
+        evaluated = runner._evaluate_all_coop.call_args.args[3]
         assert [item.trace.trace_id for item in evaluated] == ["a", "b"]
         assert all(item.trace.spans for item in evaluated)
         assert evaluated[0].trace.spans[0]["start_time_unix_nano"] == 946684800000000000

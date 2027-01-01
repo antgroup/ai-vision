@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        cancel_requested_at=m.cancel_requested_at,
     )
 
 
@@ -61,6 +62,7 @@ class TaskTable:
             stats=t.stats,
             execution_snapshot=t.execution_snapshot,
             judge_request_ledger=t.judge_request_ledger,
+            cancel_requested_at=t.cancel_requested_at,
             gmt_create=now,
             gmt_modified=now,
             creator=t.creator,
@@ -404,13 +406,29 @@ class TaskTable:
         *,
         max_task_attempts: int = 2,
     ) -> tuple[int, int]:
-        """Recover this worker's orphaned tasks within the attempt limit."""
+        """Recover this worker's orphaned tasks; cancel-requested runs never restart."""
         now = datetime.now()
+        self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.worker == worker,
+                TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.cancel_requested_at.isnot(None),
+            )
+            .values(
+                status=TaskStatus.CANCELED.value,
+                finished_at=now,
+                stats=None,
+                msg=_append_expr("canceled: worker restarted after cancel request"),
+                gmt_modified=now,
+            )
+        )
         failed = self.s.execute(
             update(TaskModel)
             .where(
                 TaskModel.worker == worker,
                 TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.cancel_requested_at.is_(None),
                 TaskModel.attempt >= max_task_attempts,
             )
             .values(
@@ -426,6 +444,7 @@ class TaskTable:
             .where(
                 TaskModel.worker == worker,
                 TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.cancel_requested_at.is_(None),
                 TaskModel.attempt < max_task_attempts,
             )
             .values(
@@ -448,8 +467,89 @@ class TaskTable:
             .where(TaskModel.uuid == uuid, TaskModel.status.in_([s.value for s in allowed]))
             .values(
                 status=TaskStatus.CANCELED.value,
+                cancel_requested_at=func.coalesce(TaskModel.cancel_requested_at, now),
                 finished_at=now,
                 msg=_append_expr("canceled"),
+                gmt_modified=now,
+            )
+        )
+        self.s.commit()
+        return r.rowcount > 0
+
+    def cas_request_cancel(self, uuid: str) -> tuple[str, Task | None]:
+        """Idempotently cancel pending/dispatched or request stop for running tasks."""
+        # Match DATETIME precision so the first response and a later read agree.
+        now = datetime.now().replace(microsecond=0)
+        row = self.s.scalar(
+            select(TaskModel)
+            .where(TaskModel.uuid == uuid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None:
+            return "not_found", None
+        if row.status in (TaskStatus.PENDING.value, TaskStatus.DISPATCHED.value):
+            row.status = TaskStatus.CANCELED.value
+            row.cancel_requested_at = row.cancel_requested_at or now
+            row.finished_at = now
+            # Preserve existing state just as cas_cancel does for queued tasks.
+            row.gmt_modified = now
+            ts = now.isoformat(timespec="seconds")
+            row.msg = f"{row.msg}\n[{ts}] canceled" if row.msg else f"[{ts}] canceled"
+            self.s.commit()
+            return "canceled", _to_domain(row)
+        if row.status == TaskStatus.RUNNING.value:
+            if row.cancel_requested_at is None:
+                row.cancel_requested_at = now
+                row.gmt_modified = now
+                ts = now.isoformat(timespec="seconds")
+                entry = f"[{ts}] cancel requested"
+                row.msg = f"{row.msg}\n{entry}" if row.msg else entry
+                self.s.commit()
+            return "accepted", _to_domain(row)
+        if row.status == TaskStatus.CANCELED.value:
+            return "canceled", _to_domain(row)
+        return "conflict", _to_domain(row)
+
+    def is_cancel_requested(self, uuid: str, worker: str, attempt: int) -> bool:
+        """Check whether the active task attempt has a committed cancellation request."""
+        row = self.s.execute(
+            select(
+                TaskModel.status, TaskModel.cancel_requested_at, TaskModel.worker, TaskModel.attempt
+            )
+            .where(TaskModel.uuid == uuid)
+            .execution_options(populate_existing=True)
+        ).first()
+        if row is None:
+            return False
+        status, requested_at, row_worker, row_attempt = row
+        if row_worker != worker or row_attempt != attempt:
+            return False
+        return status == TaskStatus.CANCELED.value or requested_at is not None
+
+    def mark_canceled(
+        self,
+        uuid: str,
+        worker: str,
+        attempt: int,
+        msg_append: str = "",
+    ) -> bool:
+        """Fence: uuid + worker + attempt + RUNNING → CANCELED; stats cleared."""
+        now = datetime.now()
+        r = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+            )
+            .values(
+                status=TaskStatus.CANCELED.value,
+                cancel_requested_at=func.coalesce(TaskModel.cancel_requested_at, now),
+                finished_at=now,
+                stats=None,
+                msg=_append_expr(f"canceled {msg_append}".strip()),
                 gmt_modified=now,
             )
         )

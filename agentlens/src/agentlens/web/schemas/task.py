@@ -20,6 +20,8 @@ class TaskOut(BaseModel):
     msg: str
     stats: TaskStats | None = None
     source_data_deleted: bool = False
+    cancel_requested: bool = False
+    cancel_requested_at: LocalDateTime | None = None
     judge_request_summary: JudgeRequestSummary | None = None
     judge_request_summary_state: Literal["not_enabled", "available", "unavailable"] = "not_enabled"
     definition_source: str = "legacy_current_definition"

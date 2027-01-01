@@ -250,11 +250,22 @@ def test_cancel_pending_task(client, session):
     assert r.json()["stats"] == stats
 
 
-def test_cancel_running_returns_409(client, session):
+def test_cancel_running_acknowledges_request_without_finalizing(client, session):
     uid = _seed(session, status=TaskStatus.RUNNING)
     r = client.post(f"/api/v1/task/{uid}/cancel")
-    assert r.status_code == 409
-    assert TaskTable(session).get_by_uuid(uid).status == TaskStatus.RUNNING
+    assert r.status_code == 202
+    accepted = r.json()
+    assert accepted["status"] == "running"
+    assert accepted["cancel_requested"] is True
+    assert accepted["cancel_requested_at"] is not None
+    assert accepted["finished_at"] is None
+    repeat = client.post(f"/api/v1/task/{uid}/cancel")
+    assert repeat.status_code == 202
+    assert repeat.json()["cancel_requested_at"] == accepted["cancel_requested_at"]
+    current = TaskTable(session).get_by_uuid(uid)
+    assert current.status == TaskStatus.RUNNING
+    assert current.cancel_requested_at is not None
+    assert current.finished_at is None
 
 
 def test_cancel_terminal_status_returns_409(client, session):

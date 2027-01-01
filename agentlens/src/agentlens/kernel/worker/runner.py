@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import hashlib
+import threading
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -903,6 +904,15 @@ class Runner:
             }
         return plans
 
+    def _is_cancel_requested(self, task, cancel_event: threading.Event) -> bool:
+        if cancel_event.is_set():
+            return True
+        checker = getattr(self.tasks, "is_cancel_requested", None)
+        if checker is not None and checker(task.uuid, self.self_uuid, task.attempt):
+            cancel_event.set()
+            return True
+        return False
+
     def _run_signoz(self, task, job, dataset, diagnosers, spec, runtime_type: str):
         bind_native = bool(
             self.trace_deletion
@@ -957,6 +967,11 @@ class Runner:
         )
 
         prepared = self._prepare_executors(diagnosers, task=task)
+        cancel_event = threading.Event()
+        for item in prepared:
+            executor = item["executor"]
+            if isinstance(executor, LlmMetricExecutor):
+                executor.cancel_event = cancel_event
         selector_config = dataset.spec.get("selector")
         selector = None
         if selector_config is not None:
@@ -1091,9 +1106,14 @@ class Runner:
             ).strftime("%Y-%m-%d %H:%M:%S")
 
         saved_records = 0
+        completed_samples = 0
+        canceled = False
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
         for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+            if self._is_cancel_requested(task, cancel_event):
+                canceled = True
+                break
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1172,7 +1192,7 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
-            saved_records += self._evaluate_all(
+            batch_saved, batch_completed, batch_canceled = self._evaluate_all_coop(
                 task,
                 job,
                 diagnosers,
@@ -1180,7 +1200,13 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
+                should_stop=lambda: self._is_cancel_requested(task, cancel_event),
             )
+            saved_records += batch_saved
+            completed_samples += batch_completed
+            if batch_canceled:
+                canceled = True
+                break
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]
                 sampled = {
@@ -1203,6 +1229,33 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        for item in prepared:
+            executor = item["executor"]
+            if isinstance(executor, LlmMetricExecutor):
+                executor.cancel_event = None
+        if canceled:
+            if not self.tasks.mark_canceled(
+                task.uuid,
+                worker=self.self_uuid,
+                attempt=task.attempt,
+                msg_append=(
+                    f"stopped_after_samples={completed_samples} saved_records={saved_records}"
+                ),
+            ):
+                self._log.info(
+                    "runner.stale_attempt_discard",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                )
+                return
+            self._log.info(
+                "runner.canceled",
+                task_uuid=task.uuid,
+                attempt=task.attempt,
+                stopped_after_samples=completed_samples,
+                saved_records=saved_records,
+            )
+            return
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
@@ -1241,10 +1294,37 @@ class Runner:
         prepared=None,
         record_source_projection: bool = False,
     ) -> int:
+        saved, _, _ = self._evaluate_all_coop(
+            task,
+            job,
+            diagnosers,
+            eval_items,
+            acc=acc,
+            prepared=prepared,
+            record_source_projection=record_source_projection,
+            should_stop=None,
+        )
+        return saved
+
+    def _evaluate_all_coop(
+        self,
+        task,
+        job,
+        diagnosers,
+        eval_items,
+        acc: "_RunAcc",
+        *,
+        prepared=None,
+        record_source_projection: bool = False,
+        should_stop=None,
+    ) -> tuple[int, int, bool]:
         saved_records = 0
+        completed_samples = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            if should_stop is not None and should_stop():
+                return saved_records, completed_samples, True
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1461,4 +1541,5 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
-        return saved_records
+            completed_samples += 1
+        return saved_records, completed_samples, False

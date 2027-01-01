@@ -1538,6 +1538,7 @@
         "pending": "排队中",
         "dispatched": "已派单",
         "running": "执行中",
+        "canceling": "取消中",
         "succeeded": "执行结束",
         "failed": "诊断执行失败",
         "canceled": "已取消"
@@ -1586,6 +1587,8 @@
         "attempt": "尝试次数",
         "msg": "消息",
         "cancel": "取消执行",
+        "cancelRequested": "已请求取消",
+        "cancelAccepted": "已接受取消请求，等待执行节点停止",
         "cancelSuccess": "已取消执行",
         "delete": "删除执行记录",
         "deleteTitle": "确认删除执行记录",

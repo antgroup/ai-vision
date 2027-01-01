@@ -117,6 +117,11 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
+      if (
+        items.some((task) => task.status === "running" && task.cancel_requested)
+      ) {
+        return 2_000
+      }
       return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
     },
   })
@@ -324,6 +329,7 @@ export function ExecutionHistoryDrawer({
                           <td className="px-3 py-2 whitespace-nowrap">
                             <TaskStatusText
                               status={task.status}
+                              cancelRequested={task.cancelRequested}
                               message={
                                 tasksQuery.isFetching ? undefined : task.msg
                               }
@@ -389,44 +395,52 @@ export function ExecutionHistoryDrawer({
 
 export function TaskStatusText({
   status,
+  cancelRequested,
   message,
   stats,
   metadata,
   sourceDataDeleted,
 }: {
   status: TaskStatus
+  cancelRequested?: boolean
   message?: string | null
   stats?: TaskStats | null
   metadata?: TaskRecord["definitionMetadata"]
   sourceDataDeleted?: boolean
 }) {
   const { t } = useTranslation()
-  const config = {
-    pending: {
-      label: t("diagnose.job.taskStatus.pending"),
-      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
-    },
-    dispatched: {
-      label: t("diagnose.job.taskStatus.dispatched"),
-      cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
-    },
-    running: {
-      label: t("diagnose.job.taskStatus.running"),
-      cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
-    },
-    succeeded: {
-      label: t("diagnose.scope.executionEnded"),
-      cls: "bg-[var(--color-bg-success)] text-[var(--color-success)]",
-    },
-    failed: {
-      label: t("diagnose.scope.executionFailed"),
-      cls: "bg-[var(--color-bg-error)] text-[var(--color-error)]",
-    },
-    canceled: {
-      label: t("diagnose.job.taskStatus.canceled"),
-      cls: "bg-muted text-muted-foreground",
-    },
-  }[status]
+  const config =
+    status === "running" && cancelRequested
+      ? {
+          label: t("diagnose.job.taskStatus.canceling"),
+          cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+        }
+      : {
+          pending: {
+            label: t("diagnose.job.taskStatus.pending"),
+            cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+          },
+          dispatched: {
+            label: t("diagnose.job.taskStatus.dispatched"),
+            cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
+          },
+          running: {
+            label: t("diagnose.job.taskStatus.running"),
+            cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
+          },
+          succeeded: {
+            label: t("diagnose.scope.executionEnded"),
+            cls: "bg-[var(--color-bg-success)] text-[var(--color-success)]",
+          },
+          failed: {
+            label: t("diagnose.scope.executionFailed"),
+            cls: "bg-[var(--color-bg-error)] text-[var(--color-error)]",
+          },
+          canceled: {
+            label: t("diagnose.job.taskStatus.canceled"),
+            cls: "bg-muted text-muted-foreground",
+          },
+        }[status]
 
   const content = (
     <span

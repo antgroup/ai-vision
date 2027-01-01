@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
 from typing import Any
 
@@ -384,6 +385,7 @@ class LLMJudge:
         max_tokens: int | None = None,
         transport: httpx.BaseTransport | None = None,
         response_limit_bytes: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         normalized_endpoint = base_url.strip().rstrip("/")
         self._anthropic_compatible = normalized_endpoint == "https://api.anthropic.com/v1"
@@ -396,6 +398,7 @@ class LLMJudge:
         self.backoff_sec = backoff_sec
         self.enable_thinking = enable_thinking
         self.temperature = temperature
+        self._cancel_event = cancel_event
         self._generation_options = llm_generation_options(
             {
                 key: value
@@ -465,6 +468,10 @@ class LLMJudge:
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                last_err = "canceled before dispatch"
+                failure_kind = "canceled"
+                break
             ticket = None
             if attempts is not None:
                 try:
@@ -555,7 +562,14 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                delay = self.backoff_sec * (attempt + 1)
+                if self._cancel_event is not None:
+                    if self._cancel_event.wait(timeout=delay):
+                        last_err = "canceled during retry backoff"
+                        failure_kind = "canceled"
+                        break
+                else:
+                    time.sleep(delay)
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,

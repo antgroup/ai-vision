@@ -1136,13 +1136,14 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+Request cancellation with an empty body. Poll the task detail endpoint for the final state.
 
-**请求体**：无
-
-**响应 200**：TaskOut（状态变为 canceled）
-
-**错误**：`404` 不存在；`409` 当前状态不可取消
+- **200** returns a canceled TaskOut for a pending, dispatched or already canceled task. Canceling
+  a queued task preserves its existing stats.
+- **202** returns a running TaskOut with `cancel_requested=true` and `cancel_requested_at` set.
+  Repeating the request while it is pending preserves the original timestamp. In-flight work can
+  finish before the worker stops. A stopped task has `status=canceled` and `cancel_requested=false`.
+- **404** indicates an unknown task. **409** indicates a task that already succeeded or failed.
 
 ---
 
@@ -1662,7 +1663,7 @@ READ。空的精确点响应不缓存，非空点可沿用 30 秒缓存；省略
 | GET | `/api/v1/tasks` | 200 | 是 | 列出指定 Job 的 Task（job_uuid 必填） |
 | GET | `/api/v1/task/{uuid}` | 200 | 是 | 获取 Task |
 | DELETE | `/api/v1/task/{uuid}` | 204 | 是 | 删除 Task |
-| POST | `/api/v1/task/{uuid}/cancel` | 200 | 是 | 取消 Task |
+| POST | `/api/v1/task/{uuid}/cancel` | 200 / 202 | 是 | 取消 Task |
 | GET | `/api/v1/diagnosis-records` | 200 | 是 | 查询诊断记录 |
 | GET | `/api/v1/diagnosis-record/{uuid}` | 200 | 是 | 获取诊断记录 |
 | POST | `/api/v1/diagnosis-record/{uuid}/feedback` | 200 | 是 | 提交反馈 |

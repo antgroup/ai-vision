@@ -127,7 +127,7 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                     │SUCCEED │ │ FAILED   │（终态，不自动重试）
                     └────────┘ └─────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING/DISPATCHED → CANCELED immediately, RUNNING → CANCELED on cooperative stop
 ```
 
 ### 调度流程（Master 视角）
@@ -301,8 +301,10 @@ Worker 收到 `POST /internal/execute` 后：
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. The worker checks cancellation at batch and sample boundaries. An accepted request keeps
+   the task RUNNING while in-flight work drains. Once the worker observes the request, it
+   stops dispatching samples and finalizes CANCELED under the worker and attempt fence.
+   A canceled attempt publishes no successful TaskStats. Its usage ledger is retained.
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。

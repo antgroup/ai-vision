@@ -76,15 +76,28 @@ export function TaskDetailDialog({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: (q) => {
+      if (q.state.error) return false
+      const current = q.state.data
+      if (current?.status === "running" && current.cancel_requested) {
+        return 2_000
+      }
+      return false
+    },
   })
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
+    onSuccess: (updated) => {
+      toast.success(
+        updated?.status === "running" && updated.cancel_requested
+          ? t("diagnose.job.task.cancelAccepted")
+          : t("diagnose.job.task.cancelSuccess")
+      )
       queryClient.invalidateQueries({
         queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
       })
+      queryClient.invalidateQueries({ queryKey: ["diagnose-tasks"] })
       queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
     onError: (e: Error) => toast.error(e.message),
@@ -115,10 +128,14 @@ export function TaskDetailDialog({
           agentProduct: currentAgent.agent_product,
         }
       : null
+  const isCanceling =
+    task?.status === "running" && Boolean(task.cancel_requested)
   const canCancel =
     canManage &&
     !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+    (task?.status === "pending" ||
+      task?.status === "dispatched" ||
+      (task?.status === "running" && !task.cancel_requested))
   const canDelete =
     canManage &&
     task &&
@@ -175,7 +192,11 @@ export function TaskDetailDialog({
               </dt>
               <dd>
                 <Badge variant="outline" className="text-xs">
-                  {t(`diagnose.job.taskStatus.${task.status}`)}
+                  {t(
+                    isCanceling
+                      ? "diagnose.job.taskStatus.canceling"
+                      : `diagnose.job.taskStatus.${task.status}`
+                  )}
                 </Badge>
                 {!taskQuery.isFetching && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
@@ -253,10 +274,15 @@ export function TaskDetailDialog({
               !task.source_data_deleted &&
               (task.stats ||
                 task.status === "succeeded" ||
-                task.status === "failed") ? (
+                task.status === "failed" ||
+                (task.status === "canceled" &&
+                  (task.judge_request_summary ||
+                    task.judge_request_summary_state === "available"))) ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
-                    <TaskStatsContent stats={task.stats} metadata={task} />
+                    {task.status !== "canceled" || task.stats ? (
+                      <TaskStatsContent stats={task.stats} metadata={task} />
+                    ) : null}
                     <JudgeRequestSummaryView
                       summary={task.judge_request_summary}
                       state={task.judge_request_summary_state}
@@ -276,19 +302,22 @@ export function TaskDetailDialog({
               </Link>
             </Button>
           ) : null}
-          {canCancel ? (
+          {canCancel || isCanceling ? (
             <Button
               variant="destructive"
               size="sm"
-              disabled={cancelMutation.isPending}
+              data-testid="task-cancel-button"
+              disabled={cancelMutation.isPending || isCanceling}
               onClick={() => cancelMutation.mutate()}
             >
-              {cancelMutation.isPending ? (
+              {cancelMutation.isPending || isCanceling ? (
                 <Loader2 className="mr-1 size-3 animate-spin" />
               ) : (
                 <X className="mr-1 size-3" />
               )}
-              {t("diagnose.job.task.cancel")}
+              {isCanceling
+                ? t("diagnose.job.task.cancelRequested")
+                : t("diagnose.job.task.cancel")}
             </Button>
           ) : null}
           {canDelete ? (

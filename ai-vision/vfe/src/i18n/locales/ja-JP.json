@@ -1522,6 +1522,7 @@
         "pending": "待機中",
         "dispatched": "割り当て済み",
         "running": "実行中",
+        "canceling": "キャンセル中",
         "succeeded": "実行終了",
         "failed": "診断の実行失敗",
         "canceled": "キャンセル済み"
@@ -1569,6 +1570,8 @@
         "worker": "Worker",
         "attempt": "試行回数",
         "cancel": "タスクをキャンセル",
+        "cancelRequested": "キャンセル要求済み",
+        "cancelAccepted": "キャンセル要求を受け付けました。Worker の停止を待っています",
         "delete": "タスクを削除",
         "msg": "メッセージ",
         "cancelSuccess": "タスクをキャンセルしました",

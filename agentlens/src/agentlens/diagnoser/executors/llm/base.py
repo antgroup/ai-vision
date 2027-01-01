@@ -216,10 +216,13 @@ class LlmMetricExecutor(Executor):
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+        self.cancel_event = None
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
             self._judge = _build_judge(self.spec)
+        if self.cancel_event is not None:
+            self._judge._cancel_event = self.cancel_event
         return self._judge
 
     def close(self) -> None:
