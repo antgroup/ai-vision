@@ -41,6 +41,7 @@ function load<T>(file: string, cache = new Map<string, unknown>()): T {
 }
 
 const {
+  skillFailuresByName,
   hermesSkillRelationCandidates,
   skillRelationCandidates,
   resolveSkillSpanInfo,
@@ -2647,4 +2648,37 @@ test("a loader tool derives the Skill from its name argument", () => {
     null,
     "other tools ignore a bare name argument"
   )
+})
+
+test("Skill failure categories share one catalogue entry for a skill with both failures", () => {
+  const summary = skillFailuresByName(
+    new Map([
+      ["A", { failedReads: 2, errors: 0 }],
+      ["B", { failedReads: 0, errors: 1 }],
+      ["C", { failedReads: 1, errors: 1 }],
+    ])
+  )
+  assert.equal(summary.read.count, 3)
+  assert.equal(summary.invocation.count, 2)
+  assert.deepEqual(summary.read.names, new Set(["A", "C"]))
+  assert.deepEqual(summary.invocation.names, new Set(["B", "C"]))
+  assert.deepEqual(summary.error, new Set(["A", "B", "C"]))
+})
+
+test("Skill failures preserve known evidence and distinguish missing counts from zero", () => {
+  const missing = skillFailuresByName(new Map([["A", { errors: 0 }]]))
+  assert.equal(missing.read.count, null)
+  assert.equal(missing.invocation.count, 0)
+  const mixed = skillFailuresByName(
+    new Map([
+      ["A", { errors: 0, unknownStatusCalls: 1, failedReads: 1 }],
+      ["B", { errors: 2, failedReads: NaN }],
+      ["C", {}],
+    ])
+  )
+  assert.equal(mixed.read.partial, true)
+  assert.equal(mixed.invocation.partial, true)
+  assert.equal(mixed.invocation.count, 2)
+  assert.deepEqual(mixed.read.names, new Set(["A"]))
+  assert.deepEqual(mixed.invocation.names, new Set(["B"]))
 })

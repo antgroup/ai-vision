@@ -3949,6 +3949,15 @@
         "readDuration": "读取耗时",
         "nodeDuration": "节点耗时"
       },
+      "failures": {
+        "title": "Skill 错误",
+        "affected": "影响 {{count}} 个 Skill",
+        "hint": "读取失败不计入调用次数或调用错误率。",
+        "partial": "部分计数或状态缺失，仅展示已知失败。",
+        "unavailable": "暂无事件详情",
+        "affected_one": "影响 {{count}} 个 Skill",
+        "affected_other": "影响 {{count}} 个 Skill"
+      },
       "topic": {
         "removed": "导入配置已移除，观测记录保留",
         "removeFailed": "移除配置失败",
@@ -3961,7 +3970,9 @@
         "filterall": "全部",
         "filterobserved": "有观测记录",
         "filterimported": "仅导入配置",
-        "filtererror": "存在失败节点",
+        "filtererror": "全部错误",
+        "filterread": "读取失败",
+        "filterinvocation": "调用错误",
         "filterinferred": "含读取推断",
         "filterreported": "含采集端上报",
         "sort": "排序 Skill",

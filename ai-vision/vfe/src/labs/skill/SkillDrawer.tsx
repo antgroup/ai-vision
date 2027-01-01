@@ -109,6 +109,10 @@ export function SkillDrawer({
   const open = !!skillName
   const provenance = stat ? skillProvenanceCounts(stat) : null
   const failedReads = stat?.failedReads ?? 0
+  const missingEvidence =
+    failedReads > 0 || (stat?.errors ?? 0) > 0
+      ? t("labs.skill.failures.unavailable")
+      : undefined
   // Same four-state health as the MCP server drawer; unknown stays hidden.
   const health =
     !stat || stat.calls === 0
@@ -342,6 +346,7 @@ export function SkillDrawer({
                   key={`${skillName}:${JSON.stringify(history.params)}`}
                   name={skillName}
                   history={history}
+                  emptyMessage={missingEvidence}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
                   onNavigateToTrace={onNavigateToTrace}
@@ -358,6 +363,7 @@ export function SkillDrawer({
               ) : (
                 <RecentCalls
                   calls={stat?.recentCalls ?? []}
+                  emptyMessage={missingEvidence}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
                   onNavigateToTrace={onNavigateToTrace}
@@ -655,6 +661,11 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 const CALL_LINK_CLASS =
   "shrink-0 rounded-[6px] text-xs leading-5 text-[var(--color-labs)] underline decoration-[var(--color-border-labs)] underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
 
+// 错误类型由扫描结果决定。来源为推断的 Skill 节点也可能发生调用错误。
+function isReadEvent(call: SkillCallRef) {
+  return call.status === "error" ? call.failedRead === true : call.derived
+}
+
 function RecentCalls({
   calls,
   emptyMessage,
@@ -698,7 +709,7 @@ function RecentCalls({
             {t(
               call.status === "unknown"
                 ? "spanContent.statusUnknown"
-                : `labs.skill.provenance.${call.derived ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
+                : `labs.skill.provenance.${isReadEvent(call) ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
             )}
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
@@ -722,7 +733,7 @@ function RecentCalls({
             <span className="shrink-0 text-xs leading-5 text-[var(--color-text-description)] sm:text-right">
               <span className="block">
                 {t(
-                  call.derived
+                  isReadEvent(call)
                     ? "labs.skill.provenance.readDuration"
                     : "labs.skill.provenance.nodeDuration"
                 )}
@@ -785,6 +796,12 @@ function CallExit({
   traceHref?: (traceId: string, spanId: string, call?: SkillCallRef) => string
 }) {
   const { t } = useTranslation()
+  if (!call.traceId?.trim() || !call.spanId?.trim())
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("labs.skill.failures.unavailable")}
+      </span>
+    )
   if (onSelectSpan && call.traceId === currentTraceId) {
     return (
       <button
@@ -869,10 +886,12 @@ function RawSkillDefinition({ raw }: { raw: unknown }) {
 
 function SkillCallHistory({
   name,
+  emptyMessage,
   history,
   ...exits
 }: {
   name: string
+  emptyMessage?: string
   history: NonNullable<SkillDrawerProps["history"]>
   currentTraceId?: string
   onSelectSpan?: (id: string) => void
@@ -1016,7 +1035,7 @@ function SkillCallHistory({
             emptyMessage={
               result.total === 0 && result.unfilteredTotal > 0
                 ? t("labs.skill.drawer.noMatchingCalls")
-                : undefined
+                : emptyMessage
             }
             {...exits}
           />

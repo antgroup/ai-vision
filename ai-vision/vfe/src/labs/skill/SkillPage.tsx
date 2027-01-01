@@ -41,6 +41,7 @@ import {
   listSkillStats,
 } from "@/labs/skill/skillApi"
 import {
+  skillFailuresByName,
   skillProvenanceCounts,
   skillQueryErrorCode,
   skillTraceHref,
@@ -197,6 +198,7 @@ export function SkillPage() {
     () => new Map(observedStats.map((stat) => [stat.name, stat])),
     [observedStats]
   )
+  const failures = useMemo(() => skillFailuresByName(statByName), [statByName])
   const observedIds = useMemo(
     () => new Set(observedStats.map((stat) => stat.name)),
     [observedStats]
@@ -218,7 +220,9 @@ export function SkillPage() {
       value === "all" ||
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
+      (value === "error" && failures.error.has(name)) ||
+      (value === "read" && failures.read.names.has(name)) ||
+      (value === "invocation" && failures.invocation.names.has(name)) ||
       (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
       (value === "reported" && !!provenance?.reported)
     )
@@ -228,6 +232,8 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "read",
+    "invocation",
     "inferred",
     "reported",
   ]
@@ -389,6 +395,54 @@ export function SkillPage() {
               />
             ) : null}
           </LabsCatalogueOverview>
+        ) : null}
+        {data && observedStats.length > 0 ? (
+          <div
+            role="group"
+            aria-label={t("labs.skill.failures.title")}
+            className="space-y-1"
+          >
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(["read", "invocation"] as const).map((kind) => {
+                const { count, names } = failures[kind]
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={filter === kind}
+                    onClick={() => {
+                      setFilter(filter === kind ? "all" : kind)
+                      setVisible(24)
+                    }}
+                    className="flex flex-wrap items-baseline gap-2 rounded-lg border px-4 py-2 text-left text-sm hover:bg-[var(--color-bg-labs)] focus-visible:outline-2 aria-pressed:border-[var(--color-labs)] aria-pressed:bg-[var(--color-bg-labs)]"
+                  >
+                    <span>{t(`labs.skill.topic.filter${kind}`)}</span>
+                    <strong
+                      className={cn(
+                        "text-lg tabular-nums",
+                        count && "text-[var(--color-error)]"
+                      )}
+                    >
+                      {count === null ? "—" : count.toLocaleString()}
+                    </strong>
+                    {count !== null ? (
+                      <span className="ml-auto text-xs text-muted-foreground">
+                        {t("labs.skill.failures.affected", {
+                          count: names.size,
+                        })}
+                      </span>
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("labs.skill.failures.hint")}
+              {failures.read.partial || failures.invocation.partial
+                ? " " + t("labs.skill.failures.partial")
+                : null}
+            </p>
+          </div>
         ) : null}
         <section className="flex min-w-0 flex-col gap-3">
           <LabsCatalogueHeading
