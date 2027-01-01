@@ -7830,6 +7830,10 @@
     }
   },
   "productGuide": {
+    "exercise": {
+      "question": "哪些工具调用失败了？",
+      "skip": "跳过练习"
+    },
     "demo": {
       "entry": "用示例体验",
       "headerEntry": "演示示例",
@@ -7893,6 +7897,14 @@
     "pause": "暂停引导",
     "restart": "重新开始",
     "steps": {
+      "exerciseB": "打开「{{assistant}}」，排查轨迹 B 中的工具调用。AVA 在本地分析，无需配置模型。",
+      "exerciseA": "再次打开「{{assistant}}」，针对轨迹 A 的调用单独问一遍。",
+      "exerciseAsk": "点击「{{question}}」或在下方输入这个问题。AVA 只分析当前轨迹。",
+      "exerciseInspect": "点击引用，打开原始调用，核对记录的结果。",
+      "exerciseSource": "核对调用的实际报错。AVA 只引用失败的工具调用，成功的重试不会列在答案中。",
+      "exerciseEmpty": "AVA 在状态已知的工具调用中未发现失败。接下来单独检查轨迹 A。",
+      "exerciseReturn": "返回对话，继续练习。",
+      "exerciseDone": "两条轨迹都已检查。打开自己项目中的轨迹，在{{assistant}}中问「{{question}}」，再点开引用核对结果。",
       "demoOtherTrace": "请关闭当前轨迹，再打开示例轨迹。",
       "enhancedMode": "切换到「{{enhancedAction}}」查看 MCP 服务和调用。",
       "demoWaitingForDashboard": "示例轨迹已可读，刷新看板以加载示例数据。",
@@ -7970,6 +7982,8 @@
       "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
     },
     "actions": {
+      "openTraceA": "检查轨迹 A",
+      "openProject": "查看我的轨迹",
       "retryDashboard": "刷新看板",
       "next": "继续",
       "viewTraces": "查看轨迹",
@@ -7996,6 +8010,8 @@
     "continue": "继续引导",
     "browse": "直接看数据",
     "phases": {
+      "exerciseB": "AVA 练习 · 轨迹 B",
+      "exerciseA": "AVA 练习 · 轨迹 A",
       "dashboard": "浏览看板",
       "mcp": "理解 MCP 调用",
       "diagnosis": "规则诊断",

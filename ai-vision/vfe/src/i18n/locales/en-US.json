@@ -7844,6 +7844,10 @@
     }
   },
   "productGuide": {
+    "exercise": {
+      "question": "Which tools failed?",
+      "skip": "Skip exercise"
+    },
     "demo": {
       "entry": "Try an example",
       "headerEntry": "Demo examples",
@@ -7907,6 +7911,14 @@
     "pause": "Pause walkthrough",
     "restart": "Start over",
     "steps": {
+      "exerciseB": "Open {{assistant}} to investigate tool calls in trace B. AVA runs locally without a model.",
+      "exerciseA": "Open {{assistant}} again. Ask the same question about trace A using its own calls.",
+      "exerciseAsk": "Select “{{question}}” or type it below. AVA will check only this trace.",
+      "exerciseInspect": "Select the citation to open the original call and check its recorded result.",
+      "exerciseSource": "Check the recorded error. AVA cites only failed tool calls, so successful retries are excluded.",
+      "exerciseEmpty": "AVA found no failed tool calls with a known status. Check trace A independently.",
+      "exerciseReturn": "Return to the conversation to continue the exercise.",
+      "exerciseDone": "You checked both traces. In your project, ask {{assistant}} “{{question}}” and open each citation to verify the result.",
       "demoOtherTrace": "Close this trace and open the example trace.",
       "enhancedMode": "Select “{{enhancedAction}}” to see the MCP server and its calls.",
       "demoWaitingForDashboard": "The example trace is readable. Refresh the dashboard to load its metrics.",
@@ -7984,6 +7996,8 @@
       "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
     },
     "actions": {
+      "openTraceA": "Check trace A",
+      "openProject": "Open my traces",
       "retryDashboard": "Refresh dashboard",
       "next": "Continue",
       "viewTraces": "View traces",
@@ -8010,6 +8024,8 @@
     "continue": "Continue walkthrough",
     "browse": "Explore existing data",
     "phases": {
+      "exerciseB": "AVA exercise · Trace B",
+      "exerciseA": "AVA exercise · Trace A",
       "dashboard": "Explore the dashboard",
       "mcp": "Understand MCP calls",
       "diagnosis": "Run a rule diagnosis",

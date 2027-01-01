@@ -22,6 +22,7 @@ export function TraceAnswer({
   answer,
   rows,
   scope,
+  guided = false,
   visible = true,
   viewport,
   onInspect,
@@ -30,12 +31,14 @@ export function TraceAnswer({
   answer: Answer
   rows: EvidenceRow[]
   scope: Scope
+  guided?: boolean
   visible?: boolean
   viewport?: RefObject<HTMLDivElement | null>
   onInspect: (id: string) => void
   onFilter?: (filters: CallFilters) => void
 }) {
   const { t, i18n } = useTranslation()
+  const [inspectedId, setInspectedId] = useState<string>()
   const { topic, selection, verifiedUsage } = answer
   const firstNewline = answer.text.indexOf("\n")
   const leadLine =
@@ -150,7 +153,11 @@ export function TraceAnswer({
       : []
   const showChart = points.length > 1 && points.some((p) => p.value > 0)
   return (
-    <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
+    <div
+      className="space-y-3 text-sm [overflow-wrap:anywhere]"
+      data-product-guide={guided ? "exercise-answer" : undefined}
+      data-guide-selected={guided ? inspectedId : undefined}
+    >
       <p className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-muted px-3.5 py-2 whitespace-pre-wrap">
         {answer.question}
       </p>
@@ -169,7 +176,7 @@ export function TraceAnswer({
           </span>
         )}
       </div>
-      {selection && (
+      {selection && !guided && (
         <CallFilterBar
           rows={rows}
           filters={selection.filters}
@@ -266,7 +273,10 @@ export function TraceAnswer({
                 type="button"
                 data-testid="trace-evidence"
                 key={ref}
-                onClick={() => onInspect(row.id)}
+                onClick={() => {
+                  if (guided) setInspectedId(row.id)
+                  onInspect(row.id)
+                }}
                 title={label + " · " + row.id}
                 className="group flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
               >

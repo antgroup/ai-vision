@@ -71,6 +71,7 @@ function setup(sourceSpans = spans, runEffects = false) {
       ]
     },
     useMemo: (fn: () => unknown) => fn(),
+    useContext: () => null,
     useCallback: (fn: unknown) => fn,
     useLayoutEffect: () => {},
     useEffect(effect: () => unknown, deps?: readonly unknown[]) {

@@ -2618,6 +2618,7 @@ test("selected span detail is isolated inside a boundary while navigation stays 
       ],
       useMemo: (fn: () => unknown) => fn(),
       useCallback: (fn: unknown) => fn,
+      useContext: () => null,
       useEffect() {},
       useLayoutEffect() {},
       useRef: () => ({ current: null }),

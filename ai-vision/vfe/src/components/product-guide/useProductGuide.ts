@@ -22,6 +22,8 @@ export type GuideControls = {
   resumable: boolean
 }
 export const ProductGuideContext = createContext<GuideControls | null>(null)
+// The trace drawer only needs the exercise identity, not spotlight geometry updates.
+export const TraceExerciseContext = createContext<string | undefined>(undefined)
 /** Public trace links intentionally have no authenticated application walkthrough. */
 export function useProductGuide() {
   return useContext(ProductGuideContext)

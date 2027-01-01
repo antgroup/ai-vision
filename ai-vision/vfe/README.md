@@ -20,6 +20,31 @@ To use the components in your app, import them as follows:
 import { Button } from "@/components/ui/button"
 ```
 
+## Built-in trace exercise
+
+From an empty Space dashboard, choose **Try an example** and **Full walkthrough**.
+Follow the dashboard steps and open the highlighted trace B. In **Trace assistant**,
+ask **Which tools failed?** and follow the citation to the recorded 504 Gateway
+Timeout. The successful retry has a different span ID. Choose **Check trace A**
+and ask again. The new conversation should report zero failed tools for the
+built-in sample. Continue the MCP walkthrough or open your original project's
+traces. An empty Space offers **Connect an Agent**. **Skip exercise** returns
+to the original walkthrough on B.
+
+The [guide](src/components/product-guide/ProductGuide.tsx) reads both trace IDs
+from the demo receipt. The exercise uses the existing local AVA analysis on
+the current trace. The browser posts execution metadata to
+`trace-assistant/project/traces` and makes no inference requests.
+The [fixture tests](tests/e2e/productGuide.spec.ts) also move the failure to A.
+The [platform test](tests/e2e-platform/onboardingDemo.spec.ts) checks the
+source span against the imported sample in an isolated empty Space.
+
+Run the fixture suite from `ai-vision/vfe` with Chromium installed.
+
+```bash
+pnpm test:e2e tests/e2e/productGuide.spec.ts --workers=1 --global-timeout=1080000
+```
+
 ## Trace assistant
 
 The [Trace assistant design](../docs/traces/assistant.md) describes local AVA

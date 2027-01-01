@@ -352,6 +352,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces-otel/shared/TraceEnhancedContent.tsx",
     "@/components/traces/shared/traceEnhancedVisibility":
       "components/traces/shared/traceEnhancedVisibility.ts",
+    "@/components/product-guide/useProductGuide":
+      "components/product-guide/useProductGuide.ts",
     "@/components/traces/shared/TraceRecordControls":
       "components/traces/shared/TraceRecordControls.tsx",
     "./shared/MetadataTree": "components/traces-otel/shared/MetadataTree.tsx",

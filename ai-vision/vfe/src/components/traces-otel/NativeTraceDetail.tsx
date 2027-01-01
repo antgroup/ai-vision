@@ -13,9 +13,11 @@ import {
   DemoDataBadge,
   DemoExamplesButton,
 } from "@/components/product-guide/DemoControls"
+import { TraceExerciseContext } from "@/components/product-guide/useProductGuide"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import {
+  useContext,
   useState,
   useMemo,
   useEffect,
@@ -762,6 +764,8 @@ export function NativeTraceDetail({
   shareBanner,
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
+  const exerciseTraceId = useContext(TraceExerciseContext)
+  const exercise = demoCost && !!exerciseTraceId && exerciseTraceId === traceId
   const [searchParams] = useSearchParams()
   const pricingCurrency = usePricingCurrency()
   const sheetRef = useRef<HTMLDivElement>(null)
@@ -1257,6 +1261,14 @@ export function NativeTraceDetail({
       : firstDetail)
   const outline = !externalTraceData && traceDetail?.view === "outline"
   const spans = useMemo(() => traceDetail?.spans ?? [], [traceDetail])
+  // A preview changes the assistant snapshot. Wait for it before inviting a
+  // question, and never count a partial read as a successful check.
+  const exerciseReady =
+    !exercise ||
+    (!preview.isFetching &&
+      traceDetail?.traceId === traceId &&
+      traceDetail.meta?.complete &&
+      traceDetail.meta.expectedSpanCount === spans.length)
   const sourceUnavailable =
     !externalTraceData &&
     sourceSystem === "signoz" &&
@@ -2381,9 +2393,9 @@ export function NativeTraceDetail({
         data-guide-state={
           permissionLost || sourceUnavailable || isError
             ? "error"
-            : isLoading
+            : isLoading || (exercise && preview.isFetching)
               ? "loading"
-              : traceDetail
+              : traceDetail && exerciseReady
                 ? "ready"
                 : "error"
         }
@@ -2857,7 +2869,7 @@ export function NativeTraceDetail({
                           trace={traceId}
                         />
                       )}
-                    {!externalTraceData && (
+                    {!externalTraceData && exerciseReady && (
                       <TraceAssistantButton
                         open={!!assistantOpen}
                         onClick={() => {
@@ -3389,6 +3401,11 @@ export function NativeTraceDetail({
                       ])}
                       source="nativeSpans"
                       demoCost={demoCost}
+                      guidedQuestion={
+                        exercise
+                          ? t("productGuide.exercise.question")
+                          : undefined
+                      }
                       costEvidence={
                         traceDetail.meta?.complete === false
                           ? undefined

@@ -192,6 +192,7 @@ type Actions = {
   period?: PeriodRequest
   costEvidence?: CostEvidence
   demoCost?: boolean
+  guidedQuestion?: string
   initialView?: "page" | "window" | "cost"
   hidden?: boolean
   preview?: { input: unknown; output: unknown }
@@ -234,6 +235,7 @@ export function TraceAssistant({
   const mobile = useIsMobile()
   if (!user || currentSpace?.id !== props.spaceId) return null
   const canAsk =
+    !props.guidedQuestion &&
     currentSpace.permissions.includes("telemetry.trace.read") &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     currentSpace.permissions.includes("model_connection.read")
@@ -383,6 +385,7 @@ function Conversation({
   period,
   costEvidence,
   demoCost,
+  guidedQuestion,
   initialView,
   spaceId,
   hidden,
@@ -969,6 +972,19 @@ function Conversation({
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
+  const latest = answers.at(-1)
+  // Only the current, completed local turn can advance the walkthrough.
+  const guidedAnswer =
+    guidedQuestion &&
+    !pending &&
+    !problem &&
+    latest?.question === guidedQuestion &&
+    !latest.model &&
+    latest.supported &&
+    latest.selection?.filters.type === "tool" &&
+    latest.selection.filters.outcome === "error"
+      ? latest
+      : undefined
   return (
     <section
       data-testid="trace-assistant"
@@ -1298,6 +1314,7 @@ function Conversation({
               <TraceAnswer
                 key={i}
                 {...{ answer, rows, scope, onInspect }}
+                guided={answer === guidedAnswer}
                 visible={!hidden && !analyzing && !browsing && !inspecting}
                 viewport={scroll}
                 onFilter={
@@ -1389,6 +1406,18 @@ function Conversation({
           hidden={browsing || inspecting}
           className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
         >
+          {guidedQuestion && !guidedAnswer && (
+            <Button
+              type="button"
+              variant="outline"
+              data-product-guide="exercise-question"
+              disabled={!!pending || !rows.length}
+              onClick={() => chooseQuestion(guidedQuestion)}
+            >
+              <Sparkles aria-hidden="true" className="size-4 text-chart-1" />
+              {guidedQuestion}
+            </Button>
+          )}
           {notice && (
             <div
               role="status"
