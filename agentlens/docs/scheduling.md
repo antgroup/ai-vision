@@ -255,7 +255,7 @@ Worker 收到 `POST /internal/execute` 后：
 ```
 1. 将 fenced_token 与本实例 Elector 最近观察到的租约 token 比较，拒绝更小值
 
-2. CAS: DISPATCHED → RUNNING（attempt +1）
+2. CAS: DISPATCHED → RUNNING（attempt +1），同一更新清空上一 attempt 的 `stats` 与 `live_progress`
 
 3. 从 OB 加载 Task；新 Task 恢复创建时的 execution_snapshot，旧无快照 Task 按显式 legacy 合同
    读取当前 Job/Dataset/Diagnosers，不伪造原始配置。新任务的 Dataset 查询、Job 策略、诊断定义与
@@ -300,12 +300,20 @@ Worker 收到 `POST /internal/execute` 后：
 
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+   - 实时进度由每个 attempt 的独立线程以新 session 写入 `live_progress`，至多每
+     `TASK_PROGRESS_FLUSH_INTERVAL_SEC` 一次、空闲时按 `TASK_PROGRESS_HEARTBEAT_SEC` 心跳；写入以
+     `worker + attempt + RUNNING` 为 fence 且不修改 `gmt_modified`，因此不影响 dispatch 超时判断。
+     原生 Trace 的进度写入在同一事务内检查写入租约，源数据删除时清空快照。
+     被 fence 拒绝后该 attempt 停止写进度，线程启动或进度写入失败不影响诊断
+   - Rescue/defer 不清理 `live_progress`；读取端只对 `running/succeeded/failed` 且 attempt 匹配的 Task
+     返回，下一次 `cas_start_running` 清空。达到 attempt 上限被置 FAILED 的 Task 保留最后一次
+     `is_final=false` 快照，表示执行中断
 
 8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
    跑完并继续写 DiagnosisRecord
 
-9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
-   fence 成功的 attempt 才上报全局终态 TaskStats。
+9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats 与 `is_final=true` 的最终
+   `live_progress`。只有 worker/attempt/status fence 成功的 attempt 才上报全局终态 TaskStats。
 ```
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享

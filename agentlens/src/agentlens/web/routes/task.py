@@ -7,18 +7,41 @@ from agentlens.domain.check_evidence import public_skip_reasons
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
+from agentlens.domain.live_progress import LiveProgress
 from agentlens.domain.task import Task
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.web.deps import get_task_table
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.task import TaskOut
+from agentlens.web.schemas.task import TaskLiveProgressOut, TaskOut
 
 router = APIRouter(prefix="/api/v1", tags=["task"])
 TasksDep = Annotated[TaskTable, Depends(get_task_table)]
 
 
-def _out(t: Task) -> TaskOut:
+_LIVE_PROGRESS_STATUSES = (TaskStatus.RUNNING, TaskStatus.SUCCEEDED, TaskStatus.FAILED)
+
+
+def _live_progress(t: Task, now: datetime) -> tuple[TaskLiveProgressOut | None, str]:
+    # Rescued pending/dispatched rows keep the old attempt until the next start clears it.
+    if t.live_progress is None or t.status not in _LIVE_PROGRESS_STATUSES:
+        return None, "not_enabled"
+    try:
+        progress = LiveProgress.parse(t.live_progress)
+    except ValueError:
+        return None, "unavailable"
+    if progress.attempt != t.attempt:
+        return None, "not_enabled"
+    age_ms = max(0, round((now - progress.updated_at).total_seconds() * 1000))
+    out = TaskLiveProgressOut(
+        **dict(progress),
+        age_ms=age_ms,
+        is_stale=t.status == TaskStatus.RUNNING and age_ms >= progress.stale_after_ms,
+    )
+    return out, "available"
+
+
+def _out(t: Task, *, include_live_progress: bool = False, now: datetime | None = None) -> TaskOut:
     definition_source = "legacy_current_definition"
     definitions = {}
     if t.execution_snapshot is not None:
@@ -44,7 +67,15 @@ def _out(t: Task) -> TaskOut:
             **stats,
             "skip_reasons": public_skip_reasons(reasons) if isinstance(reasons, dict) else {},
         }
+    live_progress, live_progress_state, server_time = None, "not_enabled", None
+    if include_live_progress:
+        server_time = now or datetime.now()
+        if not snapshot.get("source_data_deleted"):
+            live_progress, live_progress_state = _live_progress(t, server_time)
     return TaskOut(
+        live_progress=live_progress,
+        live_progress_state=live_progress_state,
+        server_time=server_time,
         judge_request_summary=request_summary,
         judge_request_summary_state=summary_state,
         uuid=t.uuid,
@@ -111,10 +142,10 @@ def get_task(
     uuid: str,
     table: TasksDep,
 ) -> TaskOut:
-    t = table.get_by_uuid(uuid)
+    t = table.get_by_uuid(uuid, include_live_progress=True)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
-    return _out(t)
+    return _out(t, include_live_progress=True)
 
 
 @router.delete("/task/{uuid}", status_code=204)

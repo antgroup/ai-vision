@@ -3,7 +3,7 @@ import copy
 import hashlib
 import time
 from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -73,8 +73,10 @@ from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.infra.ob.task_progress import TaskProgressStore
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.progress import NullProgress, TaskProgressTracker
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -448,6 +450,9 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        progress_store: TaskProgressStore | None = None,
+        progress_flush_interval_sec: float = 1.0,
+        progress_heartbeat_sec: float = 5.0,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -465,6 +470,12 @@ class Runner:
         self._request_ledger = (
             TaskJudgeRequestLedger(session_factory) if session_factory is not None else None
         )
+        self._progress_store = progress_store or (
+            TaskProgressStore(session_factory) if session_factory is not None else None
+        )
+        self._progress_flush_interval_sec = progress_flush_interval_sec
+        self._progress_heartbeat_sec = progress_heartbeat_sec
+        self._progress = NullProgress()
         self._log = get_logger("runner")
         self._executor_cache: dict[str, Executor] = {}
         self._active_acc: _RunAcc | None = None
@@ -571,6 +582,7 @@ class Runner:
                     attempt=task.attempt,
                     msg_append=f"err={type(e).__name__}: {e}",
                     stats=acc.stats,
+                    live_progress=self._progress.final_snapshot(),
                 )
                 if marked:
                     self._write_terminal_stats(
@@ -589,6 +601,8 @@ class Runner:
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
+            self._progress.close()
+            self._progress = NullProgress()
             self._active_acc = None
             self._execution_snapshot = None
             self._native_sources = {}
@@ -936,6 +950,15 @@ class Runner:
             execution_snapshot=getattr(task, "execution_snapshot", None),
         )
         self._active_acc = acc
+        if self._progress_store is not None:
+            self._progress = TaskProgressTracker(
+                store=self._progress_store,
+                task_uuid=task.uuid,
+                worker=self.self_uuid,
+                attempt=task.attempt,
+                flush_interval_sec=self._progress_flush_interval_sec,
+                heartbeat_sec=self._progress_heartbeat_sec,
+            )
         for key in ("total", "invalid", "projection_failed"):
             acc.record_source(key, 0)
         self._log.info(
@@ -957,6 +980,7 @@ class Runner:
         )
 
         prepared = self._prepare_executors(diagnosers, task=task)
+        self._progress.set_evaluators(item["diagnoser"] for item in prepared)
         selector_config = dataset.spec.get("selector")
         selector = None
         if selector_config is not None:
@@ -976,6 +1000,7 @@ class Runner:
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
+        self._progress.enter("trace_discovery")
         explicit_rows = None
         stamps = {}
         if explicit is not None:
@@ -1020,15 +1045,19 @@ class Runner:
                     spec, fields, pre_evaluate_span_names
                 )
         phase1_elapsed_ms = round((time.perf_counter() - phase1_started) * 1000)
+        self._progress.set_samples(scanned=len(keys))
+        self._progress.enter("target_selection")
         policy = validate_execution_policy((self._execution_snapshot or {}).get("execution_policy"))
         if policy is not None:
             selected = set(policy["fixed_trace_ids"])
             keys = [key for key in keys if str(key) in selected]
         keys = keys[: spec.limit]
         if self.trace_deletion is not None and bind_native:
+            self._progress.enter("trace_discovery")
             self._native_sources = self.trace_deletion.sources.resolve(
                 job.space_uuid, [str(key) for key in keys]
             )
+            self._progress.enter("target_selection")
         phase1_rows_by_target: dict[str, list[dict]] = defaultdict(list)
         for row in phase1_pre_evaluate_rows:
             target_id = row.get("trace_id")
@@ -1068,6 +1097,7 @@ class Runner:
             selector_metadata = selection.target_metadata
             acc.set_selector(selection.stats)
         acc.record_source("total", len(keys))
+        self._progress.set_samples(total=len(keys))
         self._log.info(
             "runner.phase1_done",
             task_uuid=task.uuid,
@@ -1100,6 +1130,7 @@ class Runner:
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
             pre_evaluate_started = time.perf_counter()
+            self._progress.enter("pre_evaluate")
             plans = self._pre_evaluate_batch(task, prepared, batch, pre_evaluate_rows)
             pre_evaluate_elapsed_ms = round((time.perf_counter() - pre_evaluate_started) * 1000)
 
@@ -1108,16 +1139,20 @@ class Runner:
             ]
             stats_only_batch = not evaluate_target_ids
             hydrate_started = time.perf_counter()
+            self._progress.enter("trace_hydration")
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
-                spans.extend(
+                rows = (
                     [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
                     if explicit_rows is not None
                     else self.traces.read_trace_spans_batch_range(
                         trace_scope_spec, hydrate_ids, start, end
                     )
                 )
+                spans.extend(rows)
+                loaded = {str(row.get("trace_id")) for row in rows}.intersection(hydrate_ids)
+                self._progress.add_hydrated(len(loaded))
             hydrate_elapsed_ms = round((time.perf_counter() - hydrate_started) * 1000)
 
             grouped: dict[str, list[dict]] = defaultdict(list)
@@ -1209,6 +1244,7 @@ class Runner:
             attempt=task.attempt,
             msg_append=f"saved_records={saved_records}",
             stats=acc.stats,
+            live_progress=self._progress.final_snapshot(),
         ):
             self._log.info(
                 "runner.stale_attempt_discard",
@@ -1261,6 +1297,7 @@ class Runner:
             pre_evaluate_results = dict(target.pre_evaluate_results)
             full_trace_skips: dict[str, ApplicabilitySkipped] = {}
             if active and not source_missing:
+                self._progress.enter("projection")
                 trace = project_trace(trace)
                 target.trace = trace
                 if trace.projection is None:
@@ -1274,7 +1311,19 @@ class Runner:
                         error=trace.projection_error or "",
                     )
 
-            pending = []
+            self._progress.enter("evaluation")
+            if evaluate_ids is not None:
+                for item in prepared:
+                    uuid = item["diagnoser"].uuid
+                    if uuid not in evaluate_ids:
+                        if uuid in target.skipped_diagnosers:
+                            outcome = "skipped"
+                        elif uuid in pre_evaluate_results:
+                            outcome = "pre_evaluated"
+                        else:
+                            outcome = "failed"
+                        self._progress.record_check(uuid, outcome)
+            pending = {}
             for item in active:
                 d = item["diagnoser"]
                 executor = item["executor"]
@@ -1287,30 +1336,27 @@ class Runner:
                         "circuit_breaker_open",
                         "自定义规则连续失败，熔断器已打开",
                     )
-                    pending.append((item, _completed_result_future(_failed_result(d, cb_reason))))
+                    pending[_completed_result_future(_failed_result(d, cb_reason))] = d
                     self._log.info(
                         "runner.circuit_breaker_skip", task_uuid=task.uuid, diagnoser=d.name
                     )
                     continue
                 if source_missing:
-                    pending.append(
-                        (
-                            item,
-                            _completed_result_future(_failed_result(d, source_missing_reason)),
-                        )
-                    )
+                    pending[_completed_result_future(_failed_result(d, source_missing_reason))] = d
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                future = _DIAGNOSIS_POOL.submit(
+                    self._progress.timed(d.uuid, execute_with_applicability, executor, trace)
                 )
+                pending[future] = d
 
-            results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
-            for item, future in pending:
-                d = item["diagnoser"]
+            resolved = {}
+            for future in as_completed(pending):
+                d = pending[future]
                 try:
                     value = future.result()
                     if isinstance(value, ApplicabilitySkipped):
                         full_trace_skips[d.uuid] = value
+                        self._progress.record_check(d.uuid, "skipped")
                         continue
                     result = _validate_result(value, d)
                 except Exception as exc:
@@ -1321,7 +1367,16 @@ class Runner:
                         error=str(exc),
                     )
                     result = _failed_result(d, exc)
-                results_by_diagnoser[d.uuid] = result
+                resolved[future] = result
+                self._progress.record_check(
+                    d.uuid, "failed" if result.execution.status.value == "failed" else "evaluated"
+                )
+
+            # Keep aggregation in submission order, including repeated Diagnoser bindings.
+            results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
+            for future, d in pending.items():
+                if future in resolved:
+                    results_by_diagnoser[d.uuid] = resolved[future]
 
             for item in prepared:
                 d = item["diagnoser"]
@@ -1402,6 +1457,7 @@ class Runner:
                 else:
                     target_created_at = _pre_evaluate_timestamp(trace.spans)
                 target_created_at = target_created_at or acc.business_time
+                self._progress.enter("record_write")
                 snapshot = build_record_snapshot(
                     trace,
                     projection_failed=(
@@ -1461,4 +1517,5 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
+            self._progress.sample_done()
         return saved_records

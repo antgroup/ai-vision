@@ -17,6 +17,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | [execution-snapshot](execution-snapshot.md) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) |
 | [judge-request-budget](judge-request-budget.md) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) |
 | [lifecycle](lifecycle.md) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) |
+| [live-progress](live-progress.md) | [task/live-progress@20261231-1000](live-progress.md#task-live-progress20261231-1000) | [task/live-progress@20261231-1000](live-progress.md#task-live-progress20261231-1000) |
 | [retention](retention.md) | [task/retention@20260823-0234](retention.md#task-retention20260823-0234) | [task/retention@20260823-0234](retention.md#task-retention20260823-0234) |
 <!-- adr-index:end -->
 

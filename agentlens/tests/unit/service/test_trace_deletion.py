@@ -31,6 +31,7 @@ from agentlens.infra.ob.models import (
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.infra.ob.task_progress import TaskProgressStore
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 from agentlens.infra.signoz.client import InMemorySignozClient
 from agentlens.infra.signoz.dialect import FlatColumnDialect, SignozObDialect
@@ -92,6 +93,7 @@ def test_old_command_retries_cannot_reopen_newer_gate(gate, source):
 
 
 def test_delayed_writer_loses_publish_authority_after_verified_recovery(gate, source):
+    progress = TaskProgressStore(gate.sessions)
     with gate.sessions.begin() as session:
         session.add(
             TaskModel(
@@ -105,6 +107,7 @@ def test_delayed_writer_loses_publish_authority_after_verified_recovery(gate, so
             )
         )
     with gate.writer("space", "agent-a"):
+        assert progress.write("active-task", "worker", 1, {"seq": 1}) is True
         with gate.sessions.begin() as session:
             require_current_trace_writers(session)
             session.execute(
@@ -115,6 +118,7 @@ def test_delayed_writer_loses_publish_authority_after_verified_recovery(gate, so
         with pytest.raises(Conflict, match="source_busy"):
             gate.prepare("recover", [source])
         assert gate.prepare("recover", [source], revoke_stale=True)
+        assert progress.write("active-task", "worker", 1, {"seq": 2}) is False
         with (
             pytest.raises(Conflict, match="source_writer_revoked"),
             gate.sessions.begin() as session,
@@ -170,6 +174,7 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
                 finished_at=occurred,
                 attempt=1,
                 stats={"private": source.trace_id},
+                live_progress={"seq": 1},
                 execution_snapshot={
                     "dataset": {"spec": {"trace_selection": selection}},
                     "execution_policy": {"fixed_trace_ids": [source.trace_id]},
@@ -187,6 +192,7 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
         dataset = session.get(DatasetModel, 1)
         assert task.status == "succeeded" and task.finished_at == occurred
         assert task.stats is None
+        assert task.live_progress is None
         assert task.execution_snapshot["source_data_deleted"]
         assert source.trace_id not in str(task.execution_snapshot)
         assert dataset.spec["trace_selection"]["trace_ids"] == []

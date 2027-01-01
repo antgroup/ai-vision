@@ -127,7 +127,102 @@ export interface JobDTO {
   modifier: string | null
 }
 
+export type TaskLiveProgressStage =
+  | "prepare"
+  | "trace_discovery"
+  | "target_selection"
+  | "pre_evaluate"
+  | "trace_hydration"
+  | "projection"
+  | "evaluation"
+  | "record_write"
+  | "finalizing"
+
+export type TaskLiveProgressBottleneckKind =
+  | "none"
+  | "trace_retrieval"
+  | "target_selection"
+  | "pre_evaluate"
+  | "projection"
+  | "evaluator"
+  | "evaluation_balanced"
+  | "record_write"
+
+export interface TaskLiveProgressEvaluator {
+  diagnoser_uuid: string
+  name: string
+  mode: string
+  completed: number
+  evaluated: number
+  pre_evaluated: number
+  skipped: number
+  failed: number
+  in_flight: number
+  in_flight_max_ms: number
+  work_ms: number
+  avg_ms: number | null
+  max_ms: number
+  critical_count: number
+  critical_ms: number
+}
+
+/** Runtime progress only; quality scores come exclusively from `TaskDTO.stats`. */
+export interface TaskLiveProgress {
+  schema_version: number
+  attempt: number
+  seq: number
+  is_final: boolean
+  started_at: string
+  updated_at: string
+  stale_after_ms: number
+  age_ms: number
+  is_stale: boolean
+  active_stage: TaskLiveProgressStage
+  active_stage_elapsed_ms: number
+  samples: {
+    scanned: number | null
+    total: number | null
+    hydrated: number
+    completed: number
+  }
+  checks: {
+    diagnosers: number
+    planned: number | null
+    completed: number
+    evaluated: number
+    pre_evaluated: number
+    skipped: number
+    failed: number
+    in_flight: number
+  }
+  throughput: {
+    window_sec: number
+    samples_per_min: number | null
+    checks_per_min: number | null
+  }
+  timings: {
+    wall_ms: number
+    stages_ms: Record<TaskLiveProgressStage, number>
+    evaluation_work_ms: number
+    queue_wait_ms: number
+    parallelism: number
+  }
+  evaluators: TaskLiveProgressEvaluator[]
+  evaluators_truncated: boolean
+  bottleneck: {
+    kind: TaskLiveProgressBottleneckKind
+    stage: TaskLiveProgressStage | null
+    stage_share_pct: number | null
+    diagnoser_uuid: string | null
+    diagnoser_name: string | null
+    evaluator_share_pct: number | null
+  }
+}
+
 export interface TaskDTO {
+  live_progress?: TaskLiveProgress | null
+  live_progress_state?: "not_enabled" | "available" | "unavailable"
+  server_time?: string | null
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null

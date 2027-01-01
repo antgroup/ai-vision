@@ -100,6 +100,7 @@ CREATE TABLE `agentlens_task` (
   `msg` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '执行日志',
   `execution_snapshot` json DEFAULT NULL COMMENT '冻结有效执行定义，不含运行时凭证',
   `judge_request_ledger` json DEFAULT NULL COMMENT '有界请求认领与响应usage，不含请求正文',
+  `live_progress` json DEFAULT NULL COMMENT '有界运行期进度与阶段耗时，不含原文或评分',
   `stats` json DEFAULT NULL COMMENT '一次触发统计: {source,diagnosers}，诊断器下按 metric 分组计数',
   `gmt_create` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `gmt_modified` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
@@ -244,6 +245,6 @@ CREATE TABLE `agentlens_space_admission_cancel` (
   PRIMARY KEY (`space_uuid`, `operation_id`)
 ) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Fresh schema includes migrations through the Space admission gate.
+-- Fresh schema includes migrations through Task live progress.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('015');

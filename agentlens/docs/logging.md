@@ -63,6 +63,9 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
 | `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
+| `runner.progress_write_failed` | `task_uuid`, `attempt`, `error_type` | `WARNING`；实时进度写入失败（存储异常时附异常类型），诊断继续，下个周期重试；不记录快照内容 |
+| `runner.progress_fenced_out` | `task_uuid`, `attempt` | 实时进度写入被 `worker + attempt + RUNNING` fence 拒绝，该 attempt 停止写进度 |
+| `runner.progress_hook_failed` | `task_uuid`, `attempt`, `hook`, `error_type` | `WARNING`；进度统计钩子异常，已吞掉，诊断继续 |
 | `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
 | `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |

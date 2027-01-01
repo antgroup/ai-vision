@@ -1025,7 +1025,8 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
 >
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+> 运行中的进度见 Task 详情的 `live_progress`（§5 [实时进度](#实时进度-live_progress)），只用于展示，不参与评分。
+> `stats` 字段契约见 §5。
 
 ---
 
@@ -1116,13 +1117,79 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
+> 列表不返回实时进度：`live_progress` 恒为 `null`、`live_progress_state=not_enabled`、`server_time=null`。
 
 ### GET /api/v1/task/{uuid}
 
 获取 Task 详情（前端触发后轮询此端点拿 `status`，见 §4 trigger 动线）。
 
-**响应 200**：TaskOut（结构同上，含 `stats`）
+**响应 200**：TaskOut（结构同上，含 `stats`），并附带实时进度字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `live_progress` | object \| null | 当前 attempt 的有界运行期快照，结构见下文；不满足展示条件时为 `null` |
+| `live_progress_state` | string | `available`：已返回快照；`not_enabled`：无快照、Task 不在可展示状态或快照属于其他 attempt；`unavailable`：存储的快照未通过校验 |
+| `server_time` | datetime | 服务端当前时间（带偏移），供客户端按服务端时钟计算已运行时长 |
+
+#### 实时进度 live_progress
+
+Worker 每个 attempt 只有一个写入线程，至多每 `TASK_PROGRESS_FLUSH_INTERVAL_SEC` 写一次；无新事件时每
+`TASK_PROGRESS_HEARTBEAT_SEC` 写一次心跳。写入以 `uuid + worker + attempt + status=running` 为 fence，
+不修改 `gmt_modified`。终态 CAS 在同一更新中写入 `is_final=true` 的最终快照。只有 `running`、`succeeded`、
+`failed` 且快照 `attempt` 等于 Task `attempt` 时返回。原生 Trace 写入还需有效租约。
+`pending`/`dispatched`/`canceled` 不返回进度，源数据删除后清空并隐藏快照。
+attempt 上限后被 rescue 置为 failed 的 Task 保留 `is_final=false` 的最后快照，表示该次执行中断。
+
+```json
+{
+  "schema_version": 1, "attempt": 1, "seq": 14, "is_final": false,
+  "started_at": "2026-12-31T10:00:00+08:00", "updated_at": "2026-12-31T10:00:28+08:00",
+  "stale_after_ms": 15000, "age_ms": 1200, "is_stale": false,
+  "active_stage": "evaluation", "active_stage_elapsed_ms": 420,
+  "samples": {"scanned": 100, "total": 100, "hydrated": 100, "completed": 42},
+  "checks": {"diagnosers": 3, "planned": 300, "completed": 126, "evaluated": 118,
+             "pre_evaluated": 0, "skipped": 6, "failed": 2, "in_flight": 3},
+  "throughput": {"window_sec": 30, "samples_per_min": 90, "checks_per_min": 270},
+  "timings": {"wall_ms": 28000,
+              "stages_ms": {"prepare": 40, "trace_discovery": 180, "target_selection": 0,
+                            "pre_evaluate": 25, "trace_hydration": 320, "projection": 145,
+                            "evaluation": 27130, "record_write": 160, "finalizing": 0},
+              "evaluation_work_ms": 29850, "queue_wait_ms": 120, "parallelism": 1.1},
+  "evaluators": [{"diagnoser_uuid": "dg-llm-slow", "name": "Hallucination Judge", "mode": "llm",
+                  "completed": 42, "evaluated": 40, "pre_evaluated": 0, "skipped": 1, "failed": 1,
+                  "in_flight": 1, "in_flight_max_ms": 420, "work_ms": 27100, "avg_ms": 650.7,
+                  "max_ms": 910, "critical_count": 42, "critical_ms": 26886}],
+  "evaluators_truncated": false,
+  "bottleneck": {"kind": "evaluator", "stage": "evaluation", "stage_share_pct": 96.9,
+                 "diagnoser_uuid": "dg-llm-slow", "diagnoser_name": "Hallucination Judge",
+                 "evaluator_share_pct": 99.1}
+}
+```
+
+- **样本与检查**（示例仅列出一个诊断器）：样本是选中的 Trace，`samples.total` 在目标筛选完成前为 `null`，
+  之后等于 `stats.source.total`。`hydrated` 只统计实际返回 Span 的 Trace。每个诊断器绑定对应一次检查，
+  `checks.planned = total × diagnosers`。并行检查各自完成时计数，整个样本处理完后才计入已完成样本。
+  `completed = evaluated + pre_evaluated + skipped + failed`，成功 Task 结束时等于 `planned`。
+- **实际耗时与累计工作量**：`stages_ms` 划分 attempt 实际经过的时间，各阶段之和等于 `wall_ms`（含当前
+  阶段）；Trace 读取为 `trace_discovery + trace_hydration`。`evaluation_work_ms` 是各诊断器调用的累计工作
+  时间，包含正在执行的调用，并行时可大于实际耗时。平均并行度为 `evaluation_work_ms / stages_ms.evaluation`。诊断线程池排队
+  时间单独计入 `queue_wait_ms`，不计入诊断器 `work_ms`。
+- **吞吐**：最近 `window_sec` 秒内完成的样本和检查按分钟折算。窗口未满时按本次执行已用时间计算（至少 1 秒）。
+  首个完成前为 `null`，停滞后衰减到 `0`。
+- **慢环节**：`bottleneck.kind` 取值 `none`、`trace_retrieval`、`target_selection`、`pre_evaluate`、
+  `projection`、`evaluator`、`evaluation_balanced`、`record_write`。实际耗时不足 1 秒或最大阶段占比低于
+  40% 时为 `none`。Trace 读取合并判断，`stage_share_pct` 只表示较慢子阶段占总时间的比例。
+  评估阶段占主导时，按每个样本内耗时最长的诊断器累计关键路径，当前样本按已用时间估算。
+  某诊断器的关键路径耗时占评估阶段实际耗时（含排队）至少 50% 时判为 `evaluator`。不适用的字段为 `null`。
+- **新鲜度**：`age_ms` 是服务端时间与 `updated_at` 之差（负值按 0）；`is_stale` 仅在 `running` 且
+  `age_ms >= stale_after_ms` 时为 `true`。`stale_after_ms = max(3 × 心跳间隔, 15 秒)`。Worker 与 API 节点需
+  时钟同步，与 Worker 心跳判活的前提一致。
+- **评分隔离**：快照不含 good/bad、score、verdict、Trace ID、span 或 Prompt，最多 64 个诊断器
+  且序列化不超过 32 KiB。任一上限触发时保留累计工作时间最长的诊断器，设置 `evaluators_truncated=true`，
+  汇总仍覆盖所有诊断器。质量评分和统计只使用终态 `stats`。
+- **客户端**：运行中每 2 秒、pending/dispatched 每 5 秒轮询，终态停止。临时故障后按 2/4/8/15 秒退避，
+  遵守更长的 `Retry-After`，保留上次成功的数据及更新时间。访问被拒绝后隐藏数据并停止轮询。
+  即使新 attempt 暂无快照，也不接受更早 attempt 的响应。同一 attempt 按 `seq` 更新，终态快照优先。
 
 **错误**：`404`
 
@@ -1400,14 +1467,15 @@ identifiable statistics for up to 250 captured Tasks and preserves execution
 status and timestamps. `{"status": "pending"}` means more Tasks remain. AgentLens
 saves progress in the same transaction and keeps the gate closed during retries.
 `release` closes the command after withdrawal or after cancellation before the
-source commit. Task detail reports `source_data_deleted` when its content was retired.
+source commit. Retirement clears live progress. Task detail reports `source_data_deleted`
+and withholds progress even if a prior snapshot remains.
 The diagnosis statistics API omits retired points and supplies their task IDs in
 `source_data_deleted_tasks`. A series reports retired successful tasks scheduled
 in the requested interval.
 
 Expired AgentLens writer leases are revoked only after SigNoz confirms that the
 same command holds the source gate. AgentLens checks the current writer authority
-in the transaction that publishes task counters or an exact selection. SigNoz
+in the transaction that publishes task counters, live progress or an exact selection. SigNoz
 checks the source gate and identity again when draining buffered evidence. A
 missing paired-store confirmation leaves the operation closed to recovery until
 the command state can be verified.

@@ -4,7 +4,7 @@ import socket
 from functools import cached_property
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _boot_log = logging.getLogger("agentlens.config")
@@ -138,6 +138,21 @@ class Settings(SandboxInputSettings):
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
     master_execute_concurrency: int = Field(10, ge=1, alias="MASTER_EXECUTE_CONCURRENCY")
     worker_execute_concurrency: int = Field(10, ge=1, alias="WORKER_EXECUTE_CONCURRENCY")
+    task_progress_flush_interval_sec: float = Field(
+        1.0, ge=0.2, le=60, alias="TASK_PROGRESS_FLUSH_INTERVAL_SEC"
+    )
+    task_progress_heartbeat_sec: float = Field(
+        5.0, ge=1, le=60, alias="TASK_PROGRESS_HEARTBEAT_SEC"
+    )
+
+    @model_validator(mode="after")
+    def _validate_task_progress_intervals(self):
+        if self.task_progress_heartbeat_sec < self.task_progress_flush_interval_sec:
+            raise ValueError(
+                "TASK_PROGRESS_HEARTBEAT_SEC must be >= TASK_PROGRESS_FLUSH_INTERVAL_SEC"
+            )
+        return self
+
     # Custom Rule sandbox
     custom_rule_worker_pool_size: int = Field(
         3,

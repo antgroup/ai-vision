@@ -2,7 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
@@ -11,7 +11,7 @@ from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 
 
-def _to_domain(m: TaskModel) -> Task:
+def _to_domain(m: TaskModel, *, include_live_progress: bool = False) -> Task:
     return Task(
         uuid=m.uuid,
         job_uuid=m.job_uuid,
@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        live_progress=m.live_progress if include_live_progress else None,
     )
 
 
@@ -61,6 +62,7 @@ class TaskTable:
             stats=t.stats,
             execution_snapshot=t.execution_snapshot,
             judge_request_ledger=t.judge_request_ledger,
+            live_progress=t.live_progress,
             gmt_create=now,
             gmt_modified=now,
             creator=t.creator,
@@ -82,9 +84,12 @@ class TaskTable:
                 return False
             raise
 
-    def get_by_uuid(self, uuid: str) -> Task | None:
-        m = self.s.scalar(select(TaskModel).where(TaskModel.uuid == uuid))
-        return _to_domain(m) if m else None
+    def get_by_uuid(self, uuid: str, *, include_live_progress: bool = False) -> Task | None:
+        stmt = select(TaskModel).where(TaskModel.uuid == uuid)
+        if include_live_progress:
+            stmt = stmt.options(undefer(TaskModel.live_progress))
+        m = self.s.scalar(stmt)
+        return _to_domain(m, include_live_progress=include_live_progress) if m else None
 
     def retired_trace_stat_ids(
         self,
@@ -262,6 +267,7 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                live_progress=None,
                 gmt_modified=now,
             )
         )
@@ -305,6 +311,7 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        live_progress: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → SUCCEEDED."""
         require_current_trace_writers(self.s)
@@ -317,6 +324,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if live_progress is not None:
+            values["live_progress"] = live_progress
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -337,6 +346,7 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        live_progress: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → FAILED."""
         require_current_trace_writers(self.s)
@@ -349,6 +359,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if live_progress is not None:
+            values["live_progress"] = live_progress
         r = self.s.execute(
             update(TaskModel)
             .where(

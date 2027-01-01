@@ -285,6 +285,8 @@ class Runtime:
                     self_uuid=s.instance_uuid,
                     session_factory=self._sf,
                     trace_deletion=trace_deletion,
+                    progress_flush_interval_sec=s.task_progress_flush_interval_sec,
+                    progress_heartbeat_sec=s.task_progress_heartbeat_sec,
                 )
                 await runner.run(task_uuid)
             finally:

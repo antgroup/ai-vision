@@ -205,4 +205,6 @@ def get_runner(
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
         trace_deletion=get_native_trace_deletion(),
+        progress_flush_interval_sec=settings.task_progress_flush_interval_sec,
+        progress_heartbeat_sec=settings.task_progress_heartbeat_sec,
     )

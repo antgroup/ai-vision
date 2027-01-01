@@ -224,6 +224,8 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 | `MASTER_EXECUTE_TASKS` | `false` | Master 是否参与任务执行；`true` 时 master 也接收派单 |
 | `MASTER_EXECUTE_CONCURRENCY` | `10` | `MASTER_EXECUTE_TASKS=true` 时，本实例进程内同时执行的 task 数上限 |
 | `WORKER_EXECUTE_CONCURRENCY` | `10` | 普通 Worker 进程内同时执行的 task 数上限 |
+| `TASK_PROGRESS_FLUSH_INTERVAL_SEC` | `1.0` | Task 实时进度最小写入间隔（秒），范围 `0.2`–`60`；每个 attempt 至多按此频率写一次 |
+| `TASK_PROGRESS_HEARTBEAT_SEC` | `5.0` | 无新进度事件时的心跳写入间隔（秒），范围 `1`–`60`，必须不小于 `TASK_PROGRESS_FLUSH_INTERVAL_SEC`；`stale_after_ms` 取 `max(3 × 该值, 15 秒)` |
 
 ### 参数生效关系
 

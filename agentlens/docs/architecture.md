@@ -213,8 +213,11 @@ SigNoz 数据集在读取数据前确定本次查询窗口，TaskStats 使用窗
 仍写 OB 失败终态，但不写 SigNoz 遥测库 TaskStats。同一 Task 按 attempt 和上报时间选物理版本；同一
 业务 `period` 的重复成功 Task 只展示上报时间最新者。
 
-RUNNING 期间统计只存在 Runner 内存，Task GET/List 不展示持续增长的进度。分析接口不会回退到
-OceanBase，也不会从 DiagnosisRecord 重新推导完整 TaskStats。
+RUNNING 期间 TaskStats 只存在 Runner 内存，直到终态 fence 才写入。Task 详情另外提供有界的
+`live_progress` 运行期快照：样本与检查计数、近期吞吐、阶段耗时和诊断器耗时，用于判断执行是否推进以及
+慢在 Trace 读取还是某个诊断器。该快照按 `worker + attempt + RUNNING` fence 写入，不含 Trace 原文、
+Prompt 或评分字段，任何评分和分析都只读终态 stats。分析接口不会回退到 OceanBase，也不会从
+DiagnosisRecord 重新推导完整 TaskStats。
 
 ## Scope 与资源引用
 

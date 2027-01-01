@@ -3,13 +3,19 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
+ * 运行中按状态轮询，展示 attempt 内的实时进度；评分只来自终态 stats
  * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
  */
 
 import { Link } from "react-router-dom"
-import { useId, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  type Query,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { Loader2, X, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -34,21 +40,42 @@ import {
 import { DialogContent } from "@/components/dialogs/DialogContent"
 
 import { useAgent } from "@/contexts/AgentContext"
+import { parseTraceErrorRetryAfter } from "@/agents/traces/traceRetryAfter"
+import { ApiBusinessError } from "@/lib/api"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
 import { TaskStatsContent } from "./TaskOutcomeContent"
+import { TaskLiveProgressPanel } from "./TaskLiveProgressPanel"
+import {
+  acceptProgress,
+  formatDurationMs,
+  pollIntervalMs,
+  runningElapsedMs,
+  visibleProgress,
+} from "./taskLiveProgress"
 
 interface TaskDetailDialogProps {
   spaceId: string
   job: JobDTO | null
   taskUuid: string | null
   onClose: () => void
+}
+
+interface PolledTask extends TaskDTO {
+  receivedAt: number
+  progressReceivedAt: number
+  errorsAtSuccess: number
+}
+
+function canResumePoll({ state }: Query<PolledTask | null>) {
+  const retry = parseTraceErrorRetryAfter(state.error, state.errorUpdatedAt)
+  return state.data !== null && (!retry || retry.retryAt <= Date.now())
 }
 
 export function TaskDetailDialog({
@@ -69,13 +96,60 @@ export function TaskDetailDialog({
   const open = !!taskUuid
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
-  const taskQuery = useQuery({
+  const taskQuery = useQuery<PolledTask | null>({
     queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
-    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
+    queryFn: async ({ signal, client, queryKey }) => {
+      const next = await getTask(spaceId, taskUuid!, signal).catch((error) => {
+        if (isAccessError(error)) return null
+        throw error
+      })
+      if (!next) return null
+      const state = client.getQueryState<PolledTask | null>(queryKey)
+      const previous = state?.data
+      const errorsAtSuccess = state?.errorUpdateCount ?? 0
+      if (
+        previous &&
+        !next.source_data_deleted &&
+        (previous.source_data_deleted || next.attempt < previous.attempt)
+      )
+        return { ...previous, errorsAtSuccess }
+
+      const receivedAt = Date.now()
+      const { accepted, progress } = acceptProgress(
+        visibleProgress(
+          previous?.live_progress ?? null,
+          next.status,
+          next.attempt
+        ),
+        visibleProgress(next.live_progress ?? null, next.status, next.attempt)
+      )
+      return {
+        ...next,
+        live_progress: next.source_data_deleted ? null : progress,
+        receivedAt,
+        progressReceivedAt:
+          accepted || !previous ? receivedAt : previous.progressReceivedAt,
+        errorsAtSuccess,
+      }
+    },
     enabled: !!taskUuid && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchOnWindowFocus: canResumePoll,
+    refetchOnReconnect: canResumePoll,
+    refetchInterval: ({ state }) => {
+      if (state.data === null) return false
+      const interval = pollIntervalMs(
+        state.data?.status,
+        state.errorUpdateCount - (state.data?.errorsAtSuccess ?? 0)
+      )
+      const retry = parseTraceErrorRetryAfter(state.error, state.errorUpdatedAt)
+      const delay = retry?.delayMs ?? 0
+      return interval === false || delay > 2_147_483_647
+        ? false
+        : Math.max(interval, delay)
+    },
   })
 
   const cancelMutation = useMutation({
@@ -101,7 +175,20 @@ export function TaskDetailDialog({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const task = taskQuery.isError ? undefined : taskQuery.data
+  const task = taskQuery.data
+  const pollFailed = taskQuery.isError || taskQuery.isPaused
+  const settled = !taskQuery.isFetching || taskQuery.isRefetching
+  const liveProgress = task?.live_progress
+  const now = useTicker(task?.status === "running")
+  const elapsedMs =
+    task?.status === "running"
+      ? runningElapsedMs(
+          task.started_at,
+          task.server_time,
+          task.receivedAt,
+          now
+        )
+      : null
   const scope =
     currentSpace?.id === spaceId &&
     job &&
@@ -159,7 +246,7 @@ export function TaskDetailDialog({
               <Loader2 className="size-4 animate-spin" />
               {t("common.loading")}
             </div>
-          ) : taskQuery.error || !task ? (
+          ) : !task ? (
             <div className="rounded border border-dashed p-4 text-center text-xs text-muted-foreground">
               {t("diagnose.job.task.loadFailed")}
             </div>
@@ -177,7 +264,7 @@ export function TaskDetailDialog({
                 <Badge variant="outline" className="text-xs">
                   {t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
-                {!taskQuery.isFetching && task.source_data_deleted ? (
+                {settled && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
                     {t("diagnose.overview.sourceDataDeleted")}
                   </span>
@@ -209,12 +296,14 @@ export function TaskDetailDialog({
                   : "—"}
               </dd>
 
-              {taskDuration ? (
+              {taskDuration || elapsedMs !== null ? (
                 <>
                   <dt className="text-muted-foreground">
                     {t("diagnose.job.task.duration")}
                   </dt>
-                  <dd className="font-mono">{taskDuration}</dd>
+                  <dd className="font-mono">
+                    {taskDuration ?? formatDurationMs(elapsedMs ?? 0)}
+                  </dd>
                 </>
               ) : null}
 
@@ -228,7 +317,7 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
-              {!taskQuery.isFetching &&
+              {settled &&
               !task.source_data_deleted &&
               task.status === "failed" &&
               task.msg ? (
@@ -240,7 +329,7 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
+              {scope && settled && !task.source_data_deleted ? (
                 <>
                   <dt className="text-muted-foreground">{t("nav.trace")}</dt>
                   <dd>
@@ -249,11 +338,21 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {!taskQuery.isFetching &&
+              {settled && !task.source_data_deleted && liveProgress ? (
+                <dd className="col-span-full mt-2 min-w-0">
+                  <TaskLiveProgressPanel
+                    progress={liveProgress}
+                    status={task.status}
+                    receivedAt={task.progressReceivedAt}
+                    now={now}
+                    pollFailed={pollFailed}
+                  />
+                </dd>
+              ) : null}
+
+              {settled &&
               !task.source_data_deleted &&
-              (task.stats ||
-                task.status === "succeeded" ||
-                task.status === "failed") ? (
+              (task.status === "succeeded" || task.status === "failed") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />
@@ -358,6 +457,33 @@ export function TaskDetailDialog({
   )
 }
 
+function isAccessError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const status = (error as { statusCode?: number }).statusCode
+  if (status === 408 || status === 429) return false
+  if (error instanceof ApiBusinessError) {
+    // Django maps AgentLens transport failures to HTTP 400 with no upstream data.
+    if (
+      status === 400 &&
+      Number(error.code) === 5001 &&
+      (error.data === null || error.data === undefined)
+    )
+      return false
+    return status === undefined || status < 500
+  }
+  return status !== undefined && status < 500
+}
+
+function useTicker(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  return now
+}
+
 function formatAbsoluteTime(iso: string, locale: string | undefined): string {
   return new Date(iso).toLocaleString(locale, {
     year: "numeric",
@@ -370,10 +496,7 @@ function formatAbsoluteTime(iso: string, locale: string | undefined): string {
 }
 
 function formatDuration(startIso: string, endIso: string): string {
-  const ms = new Date(endIso).getTime() - new Date(startIso).getTime()
-  if (ms <= 0) return "0ms"
-  if (ms < 1000) return `${ms}ms`
-  const s = Math.floor(ms / 1000)
-  if (s < 60) return `${s}s`
-  return `${Math.floor(s / 60)}m${s % 60}s`
+  return formatDurationMs(
+    new Date(endIso).getTime() - new Date(startIso).getTime()
+  )
 }
