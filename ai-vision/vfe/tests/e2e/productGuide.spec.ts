@@ -271,6 +271,43 @@ test("returning users can open the scenario picker from the phone-sized header",
   expect(state.demoWrites).toBeUndefined()
 })
 
+for (const language of ["zh-CN", "ja-JP"] as const) {
+  test(`${language} capture preview handles a missing client without importing the demo`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 680 })
+    const { state, text, errors } = await prepareGuide(
+      page,
+      { noAgent: true, empty: true },
+      language
+    )
+    await page
+      .getByRole("button", { name: text("demo.entry"), exact: true })
+      .click()
+    const dialog = page.getByRole("dialog")
+    await dialog
+      .getByRole("button", { name: text("capturePreview.entry") })
+      .click()
+    await expect(dialog).toHaveAccessibleName(text("capturePreview.title"))
+    await dialog
+      .getByRole("checkbox", { name: text("capturePreview.capture") })
+      .check()
+    await expect(dialog).toContainText(text("capturePreview.exampleQuestion"))
+    await dialog
+      .getByRole("button", { name: text("capturePreview.setup") })
+      .click()
+    await expect(page).toHaveURL(/\/access\?/)
+    await expect(
+      page.getByText(text("capturePreview.unavailable"))
+    ).toBeVisible()
+    expect(state.demoWrites).toBeUndefined()
+    expect(state.creates ?? 0).toBe(0)
+    expect(state.keyWrites ?? 0).toBe(0)
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
 test("the phone header leaves room for the active Space and demo Agent", async ({
   page,
 }) => {

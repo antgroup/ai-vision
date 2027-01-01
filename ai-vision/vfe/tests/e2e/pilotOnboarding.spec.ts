@@ -12,7 +12,11 @@ const spaceKey = "synthetic-pilot-ui-key"
 const deploymentUrl = "https://aivision.example.invalid"
 const text = (key: string) => uiText("en-US", key)
 
-async function openPilotMarket(page: Page, liveCatalog = false) {
+async function openPilotMarket(
+  page: Page,
+  liveCatalog = false,
+  demo = false
+) {
   await prepare(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgentData", {
@@ -121,7 +125,11 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
             status: 1,
             gmt_create: "2026-12-08T00:00:00Z",
             role: 1,
-            permissions: ["agent.manage", "agent.ingest_token.mint"],
+            permissions: [
+              "agent.manage",
+              "agent.ingest_token.mint",
+              ...(demo ? ["diagnosis.execute"] : []),
+            ],
             collaboration_enabled: true,
           },
         ],
@@ -1763,4 +1771,121 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .click()
   await expect(page.getByText("Antigravity", { exact: true })).toBeVisible()
   await expect(page.getByText("Antigravity CLI", { exact: true })).toBeVisible()
+})
+
+test("the Cursor capture preview resets without writing and opens setup on request", async ({
+  page,
+}, info) => {
+  const requests: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (
+      path.startsWith("/api/") &&
+      (request.method() !== "GET" ||
+        /credential|session|onboarding\/demo/.test(path))
+    )
+      requests.push(path)
+  })
+  const { guide, mutations, dialog } = await openPilotMarket(page, false, true)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const label = (key: string) => text("productGuide.capturePreview." + key)
+  const launcher = page.getByRole("button", {
+    name: text("productGuide.demo.headerEntry"),
+    exact: true,
+  })
+  const entry = dialog.getByRole("button", { name: label("entry") })
+  await launcher.click()
+  await expect(dialog.getByRole("radio")).toHaveCount(9)
+  await expect(entry).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("entry.png"),
+    animations: "disabled",
+  })
+  await entry.click()
+  await expect(dialog).toHaveAccessibleName(label("title"))
+  const toggle = dialog.getByRole("checkbox", { name: label("capture") })
+  async function check(enabled: boolean) {
+    await expect(toggle).toBeChecked({ checked: enabled })
+    for (const path of ["agents.cursor", "agents.cursor-cli", "otlpTrace"]) {
+      await expect(
+        dialog
+          .getByText(path + ".captureMessageContent", { exact: true })
+          .locator("..")
+          .locator("dd")
+      ).toHaveText(String(enabled))
+    }
+    for (const value of ["get_weather", "184 ms", "OK"])
+      await expect(dialog.getByText(value, { exact: true })).toBeVisible()
+    for (const value of [
+      label("exampleQuestion"),
+      "It is 21 °C in Hangzhou.",
+      '{"city":"Hangzhou"}',
+      '{"temperatureC":21}',
+    ]) {
+      await expect(dialog.getByText(value, { exact: true })).toHaveCount(
+        enabled ? 1 : 0
+      )
+    }
+    await expect(dialog).not.toContainText(
+      /PROJECT_KEY|Basic |example\.invalid/
+    )
+    await expect(dialog).toContainText(label("verify"))
+    await expect(guide).toHaveCount(0)
+    expect(requests).toEqual([])
+    expect(mutations).toEqual([])
+  }
+  await check(false)
+  await page.screenshot({
+    path: info.outputPath("off.png"),
+    animations: "disabled",
+  })
+  await toggle.press("Space")
+  await check(true)
+  await page.screenshot({
+    path: info.outputPath("on.png"),
+    animations: "disabled",
+  })
+  await toggle.uncheck()
+  await check(false)
+  await toggle.check()
+  await dialog.getByRole("button", { name: label("back") }).click()
+  await expect(dialog.getByRole("radio")).toHaveCount(9)
+  await entry.click()
+  await check(false)
+  await toggle.check()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(launcher).toBeFocused()
+  await page.setViewportSize({ width: 390, height: 680 })
+  await launcher.click()
+  await entry.click()
+  await check(false)
+  await toggle.check()
+  await check(true)
+  expect(
+    await dialog.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth
+    )
+  ).toBe(true)
+  await expect(
+    dialog.getByRole("button", { name: label("setup") })
+  ).toBeInViewport()
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await dialog.getByRole("button", { name: label("setup") }).click()
+  await expect(guide).toBeVisible()
+  await expect(dialog).toContainText("Cursor")
+  await expect(
+    guide.getByRole("button", { name: text("agentAccess.createManualProject") })
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("setup.png"),
+    animations: "disabled",
+  })
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await page.reload()
+  await expect(launcher).toBeVisible()
+  await expect(guide).toHaveCount(0)
+  expect(requests).toEqual([])
+  expect(mutations).toEqual([])
 })

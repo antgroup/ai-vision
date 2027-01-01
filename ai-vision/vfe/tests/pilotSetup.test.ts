@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { capturePreview } from "../src/components/product-guide/capturePreview.ts"
 import {
   agentOnboardingMetadata,
   agentRemovalHints,
@@ -1319,4 +1320,47 @@ test("the Pilot installers and packages follow the latest GitHub release", () =>
       `-PackageUrl "${latest}/loongsuite-pilot.zip"`
     )
   )
+})
+
+test("the demo exposes only generated Cursor policies and the simulated task", () => {
+  const off = capturePreview()!
+  assert.deepEqual(off.task, {
+    tool: "get_weather",
+    durationMs: 184,
+    status: "OK",
+    content: null,
+  })
+  for (const captureMessageContent of [false, true]) {
+    const preview = capturePreview(captureMessageContent)!
+    const actual = JSON.parse(
+      pilotConfiguration({
+        ...project,
+        agentId: "cursor",
+        deploymentUrl: "https://example.invalid",
+        captureMessageContent,
+      })!
+    )
+    assert.deepEqual(preview.policies, {
+      "agents.cursor.captureMessageContent":
+        actual.agents.cursor.captureMessageContent,
+      "agents.cursor-cli.captureMessageContent":
+        actual.agents["cursor-cli"].captureMessageContent,
+      "otlpTrace.captureMessageContent": actual.otlpTrace.captureMessageContent,
+    })
+    assert.deepEqual({ ...preview.task, content: null }, off.task)
+    assert.deepEqual(
+      preview.task.content,
+      captureMessageContent
+        ? {
+            arguments: { city: "Hangzhou" },
+            result: { temperatureC: 21 },
+          }
+        : null
+    )
+    assert.doesNotMatch(
+      JSON.stringify(preview),
+      /PROJECT_KEY|headers|Basic |example\.invalid/
+    )
+  }
+  assert.deepEqual(capturePreview(), off)
 })
