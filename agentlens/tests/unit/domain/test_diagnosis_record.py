@@ -131,3 +131,25 @@ def test_record_datetime_accepts_iso_and_numeric_epoch():
     assert normalize_record_datetime("1752912000000") == expected
     assert normalize_record_datetime(1_752_912_000_000_000) == expected
     assert normalize_record_datetime("1752912000000000000") == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        10**25,
+        -(10**25),
+        10**400,
+        "9" * 400,
+        "999999999999999999999999",
+        "12²",
+        "²",
+        "1²3",
+        True,
+        False,
+    ],
+)
+def test_record_datetime_returns_none_for_unrepresentable_values(value):
+    assert normalize_record_datetime(value) is None

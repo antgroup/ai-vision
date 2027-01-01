@@ -76,7 +76,7 @@ def needs_raw_observations(params):
 
 
 def query_snapshot_window(provider, query, *, raw=False, physical_user=None, include_metrics=False, _prices=None,
-                          pricing_inventory=False):
+                          pricing_inventory=False, pricing_context=False):
     raw = raw or include_metrics and metrics_need_content(query.query_params)
     compact = include_metrics and not raw
     client, config = provider._context(query)
@@ -94,7 +94,7 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
     wire.update(agent_uuid=query.agent_uuid or "", projection_context=projection_context(prices), raw="true" if raw else "false")
     read = lambda: _read_snapshot(provider, query, client, wire, raw=raw, compact=compact,
                                   physical_user=physical_user, include_metrics=include_metrics, prices=prices,
-                                  pricing_inventory=pricing_inventory)
+                                  pricing_inventory=pricing_inventory, pricing_context=pricing_context)
     if compact:
         from apps.core.services.trace_deletion import trace_deletion_visibility_required
 
@@ -105,18 +105,25 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
         # followers too, even when only the owner performs a storage read.
         admit_query()
         key = scope_key(client, wire)
-        return read_once(('pricing-inventory', pricing_inventory, key) if pricing_inventory else key, read)
+        if pricing_inventory or pricing_context:
+            key = ('pricing-inventory', pricing_inventory, bool(pricing_context), key)
+        return read_once(key, read)
     return read()
 
 
 def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user, include_metrics, prices,
-                   pricing_inventory=False):
+                   pricing_inventory=False, pricing_context=False):
     def raw_snapshot():
         return query_snapshot_window(provider, query, raw=True, physical_user=physical_user,
-                                     include_metrics=include_metrics, _prices=prices, pricing_inventory=pricing_inventory)
+                                     include_metrics=include_metrics, _prices=prices,
+                                     pricing_inventory=pricing_inventory, pricing_context=pricing_context)
 
     try:
-        options = {'pricing_inventory': pricing_inventory} if pricing_inventory else {}
+        options = {}
+        if pricing_inventory:
+            options['pricing_inventory'] = pricing_inventory
+        if pricing_context:
+            options['pricing_context'] = True
         payload = client.get(PATH + ('/metrics-window' if compact else '/window'), params=wire, **options)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
@@ -133,15 +140,20 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     if compact and pricing_inventory is True:
         from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, MIXED_CONTRACT, decode_pricing_inventory, read_mixed_pricing
         if payload.get('contract') == MIXED_CONTRACT:
-            result = read_mixed_pricing(payload, wire, query, provider, prices)
+            result = read_mixed_pricing(
+                payload, wire, query, provider, prices, allow_pricing_context=bool(pricing_context),
+            )
             if result is None:
                 # A residual amount exceeds the exact-integer contract. Let the
                 # original calculator see every individual call in one snapshot.
                 return query_snapshot_window(provider, query, physical_user=physical_user,
-                                             include_metrics=True, _prices=prices, pricing_inventory='observations')
+                                             include_metrics=True, _prices=prices,
+                                             pricing_inventory='observations', pricing_context=pricing_context)
             return None, {'pricingInventory': result}
         if payload.get('contract') == PRICING_CONTRACT:
-            return None, {'pricingInventory': decode_pricing_inventory(payload, wire)}
+            return None, {'pricingInventory': decode_pricing_inventory(
+                payload, wire, allow_pricing_context=bool(pricing_context),
+            )}
     meta, rows, details = payload.get("meta"), payload.get("rows"), payload.get("raw")
     if (payload.get("supported") is not True or payload.get("complete") is not True
             or payload.get("contract") != (METRICS_CONTRACT if compact else CONTRACT) or not isinstance(meta, dict)
@@ -170,6 +182,19 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     if (type(meta.get("spanCount")) is not int or meta["spanCount"] < 0
             or type(meta.get("rawSpanCount")) is not int or meta["rawSpanCount"] < 0):
         invalid("invalid Span count")
+    has_pricing_context = "pricingContext" in meta or "contextSpanCount" in meta
+    if not pricing_context:
+        if has_pricing_context:
+            invalid("unexpected pricing context metadata")
+        expected_context_spans = None
+    elif has_pricing_context:
+        expected_context_spans = meta.get("contextSpanCount")
+        if (meta.get("pricingContext") != "v1"
+                or type(expected_context_spans) is not int
+                or not 0 <= expected_context_spans <= 500000 - meta["spanCount"]):
+            invalid("invalid pricing context metadata")
+    else:
+        expected_context_spans = None
     seen = set()
     for row in rows:
         if not isinstance(row, dict):
@@ -203,7 +228,8 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             invalid("missing canonical supplements")
         if not wire["from"] * 1000000 <= int(row["start_time_unix_nano"]) < wire["to"] * 1000000:
             invalid("summary outside selected window")
-    selected, span_count = [], 0
+    selected, span_count, context_span_count = [], 0, 0
+    from_ns, to_ns = wire["from"] * 1000000, wire["to"] * 1000000
     for detail in details:
         if not isinstance(detail, dict) or not isinstance(detail.get("spans"), list) or not detail["spans"]:
             invalid("incomplete raw Trace group")
@@ -211,6 +237,14 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
         if not isinstance(identifier, str) or not identifier or identifier in seen:
             invalid("duplicate raw Trace identity")
         seen.add(identifier)
+        if has_pricing_context:
+            if "contextSpans" not in detail or not isinstance(detail["contextSpans"], list):
+                invalid("missing pricing context Spans")
+            context_spans = detail["contextSpans"]
+        else:
+            if "contextSpans" in detail:
+                invalid("unexpected pricing context Spans")
+            context_spans = []
         span_ids = [span.get("span_id") for span in spans if isinstance(span, dict)]
         if (len(span_ids) != len(spans) or any(not isinstance(value, str) or not value for value in span_ids)
                 or len(set(span_ids)) != len(spans)):
@@ -219,17 +253,50 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             invalid("Span belongs to another Trace")
         for span in spans:
             start = timestamp_ns(span.get("start_time_unix_nano"))
-            if start is None or not wire["from"] * 1000000 <= start < wire["to"] * 1000000:
+            if start is None or not from_ns <= start < to_ns:
                 invalid("raw Span outside selected window")
+            if has_pricing_context:
+                if not isinstance(span.get("attributes"), dict):
+                    invalid("invalid raw Span attributes")
+                if not isinstance(span.get("parent_span_id"), str):
+                    invalid("invalid raw Span parent identity")
+        all_span_ids = set(span_ids)
+        for span in context_spans:
+            if not isinstance(span, dict):
+                invalid("invalid pricing context Span")
+            sid = span.get("span_id")
+            if not isinstance(sid, str) or not sid or sid in all_span_ids:
+                invalid("duplicate or missing pricing context Span identity")
+            all_span_ids.add(sid)
+            if span.get("trace_id") != identifier:
+                invalid("pricing context Span belongs to another Trace")
+            start = timestamp_ns(span.get("start_time_unix_nano"))
+            if start is None or not 0 <= start < 2**64 or from_ns <= start < to_ns:
+                invalid("pricing context Span inside selected window")
+            end_raw = span.get("end_time_unix_nano")
+            if end_raw not in (None, ""):
+                end = timestamp_ns(end_raw)
+                if end is None or not 0 <= end < 2**64:
+                    invalid("invalid pricing context Span end timestamp")
+            if not isinstance(span.get("attributes"), dict):
+                invalid("invalid pricing context Span attributes")
+            if not isinstance(span.get("resource_attributes"), dict):
+                invalid("invalid pricing context Span resource attributes")
+            if not isinstance(span.get("parent_span_id"), str):
+                invalid("invalid pricing context Span parent identity")
         span_count += len(spans)
-        provider._verify_scope(query, spans, verify_agent=False)
-        identities = (provider._span_resource(span).get("aivision.agent.id") for span in spans)
+        context_span_count += len(context_spans)
+        all_spans = [*spans, *context_spans]
+        provider._verify_scope(query, all_spans, verify_agent=False)
+        identities = (provider._span_resource(span).get("aivision.agent.id") for span in all_spans)
         if not matches_agent_scope(query.agent_uuid, identities):
             continue
-        provider._verify_scope(query, spans)
+        provider._verify_scope(query, all_spans)
         selected.append(detail)
     if span_count != meta["rawSpanCount"]:
         invalid("incomplete raw Span collection")
+    if has_pricing_context and context_span_count != expected_context_spans:
+        invalid("incomplete pricing context Span collection")
     known_span_count = span_count + sum(row["span_count"] for row in rows)
     if (meta["spanCount"] < known_span_count or not omitted and meta["spanCount"] != known_span_count):
         invalid("incomplete total Span collection")
@@ -255,7 +322,16 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             invalid('metrics observation outside selected window')
         raw_window = NativeTraceWindow(selected, project_id=str(query.space.uuid),
                                        prices=prices, include_previews=True)
-    except (ValueError, TypeError, KeyError) as exc:
+        context_observations = []
+        if pricing_context and has_pricing_context:
+            from ..semantics.observations import project_observation
+            for detail in selected:
+                trace_id = detail["traceId"]
+                for span in detail["contextSpans"]:
+                    context_observations.append(
+                        project_observation(span, project_id=str(query.space.uuid), trace_id=trace_id, prices=())
+                    )
+    except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
         invalid(str(exc))
     window.rows.extend(raw_window.rows)
     window.traces.extend(raw_window.traces)
@@ -270,4 +346,12 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
                    "queryMode": "raw_snapshot" if meta["raw"] else "hybrid_snapshot", "queryContract": METRICS_CONTRACT if compact else CONTRACT,
                    "projectedTraceCount": len(rows), "rawTraceCount": len(details),
                    "timeBoundary": "fromInclusiveToExclusive"}
+    if pricing_context:
+        if has_pricing_context:
+            result_meta["pricingContext"] = "v1"
+            result_meta["pricingContextObservations"] = tuple(context_observations)
+            result_meta["unverifiedRawTraceIds"] = frozenset()
+        else:
+            result_meta["pricingContextObservations"] = ()
+            result_meta["unverifiedRawTraceIds"] = frozenset(detail["traceId"] for detail in selected)
     return window, result_meta
