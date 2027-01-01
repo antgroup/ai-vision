@@ -3806,7 +3806,12 @@
         "slowestP50": "最慢 P50",
         "slowestP50Hint": "各 Skill 中最高的 P50 耗时",
         "p50Help": "基于当前时间范围和 Agent 筛选下已纳入统计的调用，包含成功和失败调用。先分别计算每个 Skill 的 P50，再显示其中最大值；下方名称为对应的 Skill。",
-        "p95Help": "基于当前时间范围和 Agent 筛选下已纳入统计的调用，包含成功和失败调用。先分别计算每个 Skill 的 P95，再显示其中最大值；下方名称为对应的 Skill。"
+        "p95Help": "基于当前时间范围和 Agent 筛选下已纳入统计的调用，包含成功和失败调用。先分别计算每个 Skill 的 P95，再显示其中最大值；下方名称为对应的 Skill。",
+        "errorBreakdown": "失败分类统计",
+        "readFailuresSummary": "{{count}} 次文件读取失败 · {{skills}} 个 Skill",
+        "invocationErrorsSummary": "{{count}} 次调用错误 · {{skills}} 个 Skill",
+        "distinctAffectedSkills": "共影响 {{skills}} 个不重复 Skill",
+        "missingDataUnknown": "缺失数据保持未知"
       },
       "health": {
         "healthy": "正常",
@@ -3841,6 +3846,7 @@
         "noCalls": "窗口内暂无调用记录",
         "noMatchingCalls": "没有符合筛选条件的记录",
         "viewTrace": "查看轨迹",
+        "detailsUnavailable": "暂无详情",
         "repository": "来源仓库",
         "requestedRef": "请求引用",
         "repositoryPath": "仓库内路径",
@@ -3961,7 +3967,9 @@
         "filterall": "全部",
         "filterobserved": "有观测记录",
         "filterimported": "仅导入配置",
-        "filtererror": "存在失败节点",
+        "filtererror": "全部错误",
+        "filterreadError": "文件读取失败",
+        "filterinvocationError": "调用错误",
         "filterinferred": "含读取推断",
         "filterreported": "含采集端上报",
         "sort": "排序 Skill",

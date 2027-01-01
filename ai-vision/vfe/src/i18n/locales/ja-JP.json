@@ -3819,7 +3819,12 @@
         "slowestP50": "最も遅い P50",
         "slowestP50Hint": "各スキルの P50 所要時間の最大値です",
         "p50Help": "選択した時間範囲と Agent フィルターで集計された呼び出しが対象です。成功と失敗の両方を含みます。Skill ごとに P50 を計算し、その最大値と該当する Skill 名を表示します。全 Skill をまとめて計算した分位数ではありません。",
-        "p95Help": "選択した時間範囲と Agent フィルターで集計された呼び出しが対象です。成功と失敗の両方を含みます。Skill ごとに P95 を計算し、その最大値と該当する Skill 名を表示します。全 Skill をまとめて計算した分位数ではありません。"
+        "p95Help": "選択した時間範囲と Agent フィルターで集計された呼び出しが対象です。成功と失敗の両方を含みます。Skill ごとに P95 を計算し、その最大値と該当する Skill 名を表示します。全 Skill をまとめて計算した分位数ではありません。",
+        "errorBreakdown": "失敗の内訳",
+        "readFailuresSummary": "ファイル読み取り失敗 {{count}} 回・{{skills}} スキル",
+        "invocationErrorsSummary": "呼び出しエラー {{count}} 回・{{skills}} スキル",
+        "distinctAffectedSkills": "影響を受けたスキル（重複除外）{{skills}} 件",
+        "missingDataUnknown": "欠損データは不明のまま"
       },
       "health": {
         "healthy": "正常",
@@ -3854,6 +3859,7 @@
         "noCalls": "期間内の呼び出し記録はありません",
         "noMatchingCalls": "絞り込み条件に一致する記録はありません",
         "viewTrace": "トレースを表示",
+        "detailsUnavailable": "詳細は利用できません",
         "repository": "リポジトリ",
         "requestedRef": "取得時の参照",
         "repositoryPath": "リポジトリ内のパス",
@@ -3974,7 +3980,9 @@
         "filterall": "すべて",
         "filterobserved": "観測あり",
         "filterimported": "設定のみ",
-        "filtererror": "失敗ノードあり",
+        "filtererror": "すべてのエラー",
+        "filterreadError": "ファイル読み取り失敗",
+        "filterinvocationError": "呼び出しエラー",
         "filterinferred": "読み取り推定を含む",
         "filterreported": "報告ノードを含む",
         "sort": "Skill の並べ替え",

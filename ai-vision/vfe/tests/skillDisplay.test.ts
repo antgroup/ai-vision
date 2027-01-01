@@ -56,6 +56,8 @@ const {
   relatedSkillName,
   splitSkillFrontmatter,
   stripRepeatedTitleHeading,
+  skillErrorBreakdown,
+  skillMatchesErrorFilter,
 } = load<typeof import("../src/labs/skill/skillDisplay.ts")>(
   "labs/skill/skillDisplay.ts"
 )
@@ -2647,4 +2649,60 @@ test("a loader tool derives the Skill from its name argument", () => {
     null,
     "other tools ignore a bare name argument"
   )
+})
+
+test("separates Skill file read failures from invocation errors with deduplicated affected counts", () => {
+  const skillA = { name: "skill-a", calls: 0, errors: 0, failedReads: 2 }
+  const skillB = { name: "skill-b", calls: 4, errors: 1, failedReads: 0 }
+  const skillC = { name: "skill-c", calls: 1, errors: 1, failedReads: 1 }
+  const skills = [skillA, skillB, skillC]
+
+  const breakdown = skillErrorBreakdown(skills)
+  assert.equal(breakdown.failedReads, 3)
+  assert.equal(breakdown.failedReadSkillCount, 2)
+  assert.deepEqual(breakdown.readFailedSkills, ["skill-a", "skill-c"])
+  assert.equal(breakdown.invocationErrors, 2)
+  assert.equal(breakdown.invocationErrorSkillCount, 2)
+  assert.deepEqual(breakdown.invocationErrorSkills, ["skill-b", "skill-c"])
+  assert.equal(breakdown.combinedErrorSkillCount, 3)
+  assert.equal(breakdown.hasMissingReadData, false)
+  assert.equal(breakdown.hasMissingInvocationData, false)
+
+  // Read filter shows A and C; invocation filter shows B and C; combined shows all 3 distinct skills.
+  assert.deepEqual(
+    skills
+      .filter((s) => skillMatchesErrorFilter(s, "readError"))
+      .map((s) => s.name),
+    ["skill-a", "skill-c"]
+  )
+  assert.deepEqual(
+    skills
+      .filter((s) => skillMatchesErrorFilter(s, "invocationError"))
+      .map((s) => s.name),
+    ["skill-b", "skill-c"]
+  )
+  assert.deepEqual(
+    skills
+      .filter((s) => skillMatchesErrorFilter(s, "error"))
+      .map((s) => s.name),
+    ["skill-a", "skill-b", "skill-c"]
+  )
+
+  // Failed reads do not add to call counts or invocation error totals.
+  const totalCalls = skills.reduce((sum, s) => sum + s.calls, 0)
+  assert.equal(totalCalls, 5)
+
+  // Missing or unknown data stays flagged as unknown rather than coerced to zero.
+  const withMissing = skillErrorBreakdown([
+    { name: "missing-read", calls: 2, errors: 0 },
+    {
+      name: "unknown-status",
+      calls: 3,
+      errors: 0,
+      failedReads: 0,
+      unknownStatusCalls: 1,
+    },
+  ])
+  assert.equal(withMissing.hasMissingReadData, true)
+  assert.equal(withMissing.hasMissingInvocationData, true)
 })

@@ -41,6 +41,7 @@ import {
   listSkillStats,
 } from "@/labs/skill/skillApi"
 import {
+  skillMatchesErrorFilter,
   skillProvenanceCounts,
   skillQueryErrorCode,
   skillTraceHref,
@@ -218,7 +219,10 @@ export function SkillPage() {
       value === "all" ||
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
+      (value === "error" && skillMatchesErrorFilter(stat, "error")) ||
+      (value === "readError" && skillMatchesErrorFilter(stat, "readError")) ||
+      (value === "invocationError" &&
+        skillMatchesErrorFilter(stat, "invocationError")) ||
       (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
       (value === "reported" && !!provenance?.reported)
     )
@@ -228,6 +232,8 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "readError",
+    "invocationError",
     "inferred",
     "reported",
   ]
@@ -384,6 +390,7 @@ export function SkillPage() {
             {data ? (
               <SkillOverview
                 overview={data.overview}
+                skills={observedStats}
                 slowestSkillName={slowest((stat) => stat.p95Ms)}
                 slowestP50SkillName={slowest((stat) => stat.p50Ms)}
               />

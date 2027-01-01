@@ -1309,6 +1309,34 @@ test("Skill cards keep unavailable stats and config queries distinct from loaded
   assert.ok(uiText(noConfig).includes("metrics.loadFailed"))
 })
 
+test("Skill card never renders an unavailable invocation error count as zero", () => {
+  const { SkillCard } = nativeUiHarness().load<{
+    SkillCard: (props: Record<string, unknown>) => unknown
+  }>("labs/skill/SkillCard.tsx")
+  const stat = {
+    name: "deploy",
+    calls: 1,
+    failedReads: 0,
+    errorRate: null,
+    p95Ms: null,
+    sourceAgents: [],
+  }
+  for (const [errors, expected] of [
+    [undefined, "—"],
+    [null, "—"],
+    [NaN, "—"],
+    [-1, "—"],
+    [0, "0"],
+    [1, "1"],
+  ] as const) {
+    const card = SkillCard({ stat: { ...stat, errors }, onOpen() {} })
+    const metric = uiElements(card, "Metric").find(
+      (metric) => metric.props.label === "labs.skill.provenance.errors"
+    )!
+    assert.equal(metric.props.value, expected)
+  }
+})
+
 function skillDrawerFixture(historyError?: Error) {
   const shared = nativeUiHarness()
   const { SkillDrawer } = nativeUiHarness({

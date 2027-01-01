@@ -608,8 +608,7 @@ function compoundSafeSegment(segment: string): boolean {
   if (
     !rawTokens.every(
       (token) =>
-        LITERAL_SHELL_WORD.test(token) ||
-        SHELL_OPTION_ASSIGNMENT.test(token)
+        LITERAL_SHELL_WORD.test(token) || SHELL_OPTION_ASSIGNMENT.test(token)
     )
   )
     return false
@@ -632,14 +631,8 @@ function compoundReadCommand(
 ): AttributedRead | null {
   const segments = commandSegments(command)
   if (!segments.length) return null
-  if (
-    segments.length === 1 &&
-    ["", ";", "\n"].includes(segments[0].operator)
-  ) {
-    const tokens = shellTokens(
-      withoutStderrDevNull(segments[0].segment),
-      true
-    )
+  if (segments.length === 1 && ["", ";", "\n"].includes(segments[0].operator)) {
+    const tokens = shellTokens(withoutStderrDevNull(segments[0].segment), true)
     const argv = tokens.map(unquote)
     if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
       if (tokens.every((token) => LITERAL_SHELL_WORD.test(token)))
@@ -1400,13 +1393,19 @@ export function resolveSkillDetailFields(
   return skillDetailFields(attrs, info, entryReadPath)
 }
 
-export function resolveSkillCardDetail(span: OTelSpan, traceSpans: OTelSpan[] = []) {
+export function resolveSkillCardDetail(
+  span: OTelSpan,
+  traceSpans: OTelSpan[] = []
+) {
   const detail = resolveSkillSpanDetail(span, traceSpans)
   if (detail) return { ...detail, association: false }
   const name = relatedSkillName(span)
   if (!name) return null
   const info = { name, id: null, derived: false }
-  return { ...skillDetailFields(span.attributes ?? {}, info, null), association: true }
+  return {
+    ...skillDetailFields(span.attributes ?? {}, info, null),
+    association: true,
+  }
 }
 
 function skillDetailFields(
@@ -2392,4 +2391,97 @@ export function skillQueryErrorCode(error: unknown): number | null {
   )
     return error.code
   return null
+}
+
+export type SkillErrorFilterCategory = "error" | "readError" | "invocationError"
+
+export interface SkillErrorStatInput {
+  name: string
+  calls: number
+  errors?: number | null
+  failedReads?: number | null
+  unknownStatusCalls?: number | null
+}
+
+export interface SkillErrorBreakdown {
+  failedReads: number
+  failedReadSkillCount: number
+  invocationErrors: number
+  invocationErrorSkillCount: number
+  combinedErrorSkillCount: number
+  hasMissingReadData: boolean
+  hasMissingInvocationData: boolean
+  readFailedSkills: string[]
+  invocationErrorSkills: string[]
+  combinedErrorSkills: string[]
+}
+
+function knownSkillCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null
+}
+
+/**
+ * Separates Skill file read failures (`failedReads`) from invocation errors
+ * (`errors`) while keeping failed reads out of call counts and leaving missing
+ * counts unknown instead of coercing them to zero.
+ */
+export function skillErrorBreakdown(
+  skills: SkillErrorStatInput[]
+): SkillErrorBreakdown {
+  let failedReads = 0
+  let invocationErrors = 0
+  let hasMissingReadData = false
+  let hasMissingInvocationData = false
+  const readFailedSet = new Set<string>()
+  const invocationErrorSet = new Set<string>()
+  const combinedSet = new Set<string>()
+
+  for (const skill of skills) {
+    const reads = knownSkillCount(skill.failedReads)
+    if (reads === null) {
+      hasMissingReadData = true
+    } else if (reads > 0) {
+      failedReads += reads
+      readFailedSet.add(skill.name)
+      combinedSet.add(skill.name)
+    }
+
+    const errors = knownSkillCount(skill.errors)
+    const unknownStatus = knownSkillCount(skill.unknownStatusCalls) ?? 0
+    if (errors === null || unknownStatus > 0) {
+      hasMissingInvocationData = true
+    }
+    if (errors !== null && errors > 0) {
+      invocationErrors += errors
+      invocationErrorSet.add(skill.name)
+      combinedSet.add(skill.name)
+    }
+  }
+
+  return {
+    failedReads,
+    failedReadSkillCount: readFailedSet.size,
+    invocationErrors,
+    invocationErrorSkillCount: invocationErrorSet.size,
+    combinedErrorSkillCount: combinedSet.size,
+    hasMissingReadData,
+    hasMissingInvocationData,
+    readFailedSkills: [...readFailedSet],
+    invocationErrorSkills: [...invocationErrorSet],
+    combinedErrorSkills: [...combinedSet],
+  }
+}
+
+export function skillMatchesErrorFilter(
+  stat: SkillErrorStatInput | undefined,
+  category: SkillErrorFilterCategory
+): boolean {
+  if (!stat) return false
+  const reads = knownSkillCount(stat.failedReads) ?? 0
+  const errors = knownSkillCount(stat.errors) ?? 0
+  if (category === "readError") return reads > 0
+  if (category === "invocationError") return errors > 0
+  return reads > 0 || errors > 0
 }

@@ -3819,7 +3819,12 @@
         "slowestP50": "Slowest P50",
         "slowestP50Hint": "Highest P50 across skills",
         "p50Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P50 for each Skill, then show the maximum. The name below identifies that Skill; this is not a percentile pooled across Skills.",
-        "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each Skill, then show the maximum. The name below identifies that Skill; this is not a percentile pooled across Skills."
+        "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each Skill, then show the maximum. The name below identifies that Skill; this is not a percentile pooled across Skills.",
+        "errorBreakdown": "Failure breakdown",
+        "readFailuresSummary": "{{count}} failed reads · {{skills}} skills",
+        "invocationErrorsSummary": "{{count}} invocation errors · {{skills}} skills",
+        "distinctAffectedSkills": "{{skills}} distinct affected skills",
+        "missingDataUnknown": "missing data unknown"
       },
       "health": {
         "healthy": "Healthy",
@@ -3854,6 +3859,7 @@
         "noCalls": "No calls in the window",
         "noMatchingCalls": "No records match the current filters",
         "viewTrace": "View trace",
+        "detailsUnavailable": "Details unavailable",
         "repository": "Repository",
         "requestedRef": "Requested ref",
         "repositoryPath": "Repository path",
@@ -3974,7 +3980,9 @@
         "filterall": "All",
         "filterobserved": "Observed",
         "filterimported": "Imported only",
-        "filtererror": "Has failed nodes",
+        "filtererror": "All errors",
+        "filterreadError": "File read failures",
+        "filterinvocationError": "Invocation errors",
         "filterinferred": "Includes inferred reads",
         "filterreported": "Includes reported nodes",
         "sort": "Sort Skills",

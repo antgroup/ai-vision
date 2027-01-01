@@ -45,6 +45,9 @@ export function SkillCard({
   const { t } = useTranslation()
   const name = stat?.name ?? config?.name ?? ""
   const statsKnown = !!stat || statState === "ready"
+  const errors = stat ? stat.errors : statsKnown ? 0 : undefined
+  const hasKnownErrors =
+    typeof errors === "number" && Number.isFinite(errors) && errors >= 0
   const hasCalls = (stat?.calls ?? 0) > 0
   const failedReads = stat?.failedReads ?? 0
   const provenance = stat ? skillProvenanceCounts(stat) : null
@@ -167,11 +170,11 @@ export function SkillCard({
         />
         <Metric
           label={t("labs.skill.provenance.errors")}
-          value={statsKnown ? (stat?.errors ?? 0).toLocaleString() : "—"}
+          value={hasKnownErrors ? errors.toLocaleString() : "—"}
           className={
-            !hasCalls
+            !hasCalls || !hasKnownErrors
               ? undefined
-              : (stat?.errors ?? 0) > 0
+              : errors > 0
                 ? TONE_TEXT_CLASS.error
                 : stat?.errorRate === null || stat?.errorRate === undefined
                   ? undefined

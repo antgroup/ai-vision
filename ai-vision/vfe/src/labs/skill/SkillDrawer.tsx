@@ -785,6 +785,13 @@ function CallExit({
   traceHref?: (traceId: string, spanId: string, call?: SkillCallRef) => string
 }) {
   const { t } = useTranslation()
+  if (!call.traceId?.trim() || !call.spanId?.trim()) {
+    return (
+      <span className="text-xs text-[var(--color-text-description)]">
+        {t("labs.skill.drawer.detailsUnavailable")}
+      </span>
+    )
+  }
   if (onSelectSpan && call.traceId === currentTraceId) {
     return (
       <button
