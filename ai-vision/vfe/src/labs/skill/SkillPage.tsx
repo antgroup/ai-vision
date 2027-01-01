@@ -214,12 +214,16 @@ export function SkillPage() {
     const stat = statByName.get(name),
       config = configByName.get(name),
       provenance = stat ? skillProvenanceCounts(stat) : null
+    const readFailed = (stat?.failedReads ?? 0) > 0
+    const invocationFailed = (stat?.errors ?? 0) > 0
     return (
       value === "all" ||
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
+      (value === "error" && (readFailed || invocationFailed)) ||
+      (value === "read" && readFailed) ||
+      (value === "invocation" && invocationFailed) ||
+      (value === "inferred" && (!!provenance?.inferred || readFailed)) ||
       (value === "reported" && !!provenance?.reported)
     )
   }
@@ -228,6 +232,8 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "read",
+    "invocation",
     "inferred",
     "reported",
   ]
@@ -380,10 +386,11 @@ export function SkillPage() {
         </div>
         <LabsAgentQueryNotice />
         {canQueryStats ? (
-          <LabsCatalogueOverview columns={4} loading={statsQuery.isLoading}>
+          <LabsCatalogueOverview columns={6} loading={statsQuery.isLoading}>
             {data ? (
               <SkillOverview
                 overview={data.overview}
+                statByName={statByName}
                 slowestSkillName={slowest((stat) => stat.p95Ms)}
                 slowestP50SkillName={slowest((stat) => stat.p50Ms)}
               />

@@ -231,3 +231,170 @@ for (const { label, masked, failedRead } of variants) {
     })
   })
 }
+
+test("Skill error filters separate reads from invocations and link the original event", async ({
+  page,
+}, testInfo) => {
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  const invocation = {
+    ...shellSpan,
+    name: "skill C",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "C",
+      "agentic.tool.derived": true,
+    },
+    status: { code: "ERROR", message: "Invalid argument" },
+  }
+  const call = {
+    name: "C",
+    derived: true,
+    failedRead: false,
+    status: "error",
+    traceId: trace.traceId,
+    spanId: invocation.span_id,
+    agentProduct: "Codex",
+    sourceSystem: "signoz",
+    durationMs: 100,
+    timestamp: invocation.start_time_unix_nano,
+    lastError: invocation.status.message,
+  }
+  const history = [
+    { ...call, failedRead: true, traceId: "", spanId: "", lastError: "" },
+    call,
+  ]
+  const skills = [
+    { name: "A", calls: 0, errors: 0, failedReads: 2, errorRate: 0 },
+    { name: "B", calls: 4, errors: 1, failedReads: 0, errorRate: 0.25 },
+    { name: "C", calls: 1, errors: 1, failedReads: 1, errorRate: 1 },
+  ].map((stat) => ({
+    ...stat,
+    derived: stat.name !== "B",
+    provenance:
+      stat.name === "B"
+        ? { inferred: 0, reported: 4 }
+        : { inferred: stat.calls, reported: 0 },
+    sourceAgents: ["Codex"],
+    lastSeen: stat.calls ? call.timestamp : null,
+    p50Ms: stat.calls ? 100 : null,
+    p95Ms: stat.calls ? 100 : null,
+  }))
+  await page.route("**/signoz/trace/labs-trace/detail*", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { ...trace, spans: [trace.spans[0], invocation] },
+      },
+    })
+  )
+  await page.route("**/labs/skill/observations?*", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const data = query.has("history_skill")
+      ? {
+          calls: history,
+          total: 2,
+          unfilteredTotal: 2,
+          page: 1,
+          totalPages: 1,
+          complete: true,
+          spanCount: 8,
+        }
+      : {
+          overview: {
+            skillCount: 3,
+            calls: 5,
+            errors: 2,
+            failedReads: 3,
+            errorRate: 0.4,
+            p50Ms: 100,
+            p95Ms: 100,
+            provenance: { inferred: 1, reported: 4 },
+          },
+          skills,
+        }
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  await page.goto(
+    "/labs/skill?spaceId=space-a&agent=Codex&from=2026-10-16T00%3A00%3A00Z&to=2026-10-17T00%3A00%3A00Z"
+  )
+  const cards = page.locator('article[role="button"]')
+  const filter = page.getByRole("combobox", { name: "Filter Skills" })
+  await page.getByRole("combobox", { name: "Sort Skills" }).selectOption("name")
+  const metric = (label: string) =>
+    page
+      .locator("main dl")
+      .first()
+      .locator(":scope > div")
+      .filter({
+        has: page.getByText(label, { exact: true }),
+      })
+      .locator("dd")
+  for (const [label, expected, filename] of [
+    ["File read failures", ["A", "C"], "failed-reads"],
+    ["Invocation errors", ["B", "C"], "invocation-errors"],
+    ["All errors", ["A", "B", "C"], "all-errors"],
+  ] as const) {
+    await filter.selectOption({ label })
+    await expect(cards.locator("h3")).toHaveText([...expected])
+    await expect(metric("File read failures")).toHaveText([
+      "3",
+      "2 skills affected",
+    ])
+    await expect(metric("Invocation errors")).toHaveText([
+      "2",
+      "2 skills affected",
+    ])
+    await expect(metric("Calls").first()).toHaveText("5")
+    await expect(metric("Invocation error rate")).toHaveText("40.0%")
+    await page.screenshot({
+      path: testInfo.outputPath(`${filename}.png`),
+      animations: "disabled",
+    })
+  }
+  await expect(cards.nth(0).locator("dd")).toHaveText(["0", "0", "—", "—"])
+  await expect(cards.nth(1).locator("dd")).toHaveText([
+    "4",
+    "1",
+    "25.0%",
+    "100 ms",
+  ])
+  await expect(cards.nth(2).locator("dd")).toHaveText([
+    "1",
+    "1",
+    "100.0%",
+    "100 ms",
+  ])
+  await cards
+    .filter({ has: page.getByRole("heading", { name: "C", exact: true }) })
+    .click()
+  const drawer = page.getByRole("dialog")
+  await drawer.getByRole("tab", { name: "Recent calls" }).click()
+  const rows = drawer.getByRole("listitem")
+  await expect(rows).toHaveCount(2)
+  await expect(drawer).toContainText("1 failed read · 1 invocation error")
+  await expect(rows.locator(":scope > span")).toHaveText([
+    "Read failed",
+    "Invocation error",
+  ])
+  await expect(rows.nth(0)).toContainText("Read duration")
+  await expect(rows.nth(1)).toContainText("Invocation duration")
+  await expect(rows.filter({ hasText: "Inferred" })).toHaveCount(2)
+  await expect(rows.first()).toContainText("Event details unavailable")
+  await expect(rows.first().getByRole("link")).toHaveCount(0)
+  await page.screenshot({
+    path: testInfo.outputPath("mixed-history.png"),
+    animations: "disabled",
+  })
+  await rows.nth(1).getByRole("link", { name: "View trace" }).click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("traceId") === call.traceId &&
+      url.searchParams.get("focus_span") === call.spanId
+  )
+  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    call.spanId
+  )
+})

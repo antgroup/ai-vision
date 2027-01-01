@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom"
 import { act, createElement, type ComponentType, type ReactNode } from "react"
 import ts from "typescript"
 import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
+import type { StatItem } from "../src/components/labs/shared/LabsStatStrip.tsx"
 import type { SkillConfig } from "../src/labs/skill/types.ts"
 
 const require = createRequire(import.meta.url)
@@ -98,11 +99,13 @@ function pageFixture({
   stats = { data: { skills: [], overview: {} } },
   configs = { data: [] },
   keyword = "",
+  filter = "all",
   scans,
 }: {
   stats?: PageQuery
   configs?: PageQuery
   keyword?: string
+  filter?: string
   scans?: unknown[]
 } = {}) {
   const react = require("react")
@@ -111,7 +114,7 @@ function pageFixture({
     react: {
       ...react,
       useState: (initial: unknown) => [
-        stateIndex++ === 0 ? keyword : initial,
+        [keyword, filter][stateIndex++] ?? initial,
         () => {},
       ],
       useMemo: (callback: () => unknown) => callback(),
@@ -176,6 +179,75 @@ function catalogueResults(tree: unknown) {
   const node = uiElements(tree, "LabsCatalogueResults")[0]!
   return (node.type as (props: typeof node.props) => unknown)(node.props)
 }
+
+test("Skill error filters count each affected Skill once across both failure types", () => {
+  const skills = [
+    { name: "A", calls: 0, errors: 0, failedReads: 2, errorRate: 0 },
+    { name: "B", calls: 4, errors: 1, failedReads: 0, errorRate: 0.25 },
+    { name: "C", calls: 1, errors: 1, failedReads: 1, errorRate: 1 },
+  ]
+  const overview = {
+    skillCount: 3,
+    calls: 5,
+    errors: 2,
+    failedReads: 3,
+    errorRate: 0.4,
+  }
+  const page = (filter: string) =>
+    pageFixture({
+      stats: { data: { skills, overview } },
+      configs: { data: [{ name: "C" }, { name: "imported" }] },
+      filter,
+    })
+  const names = (filter: string) =>
+    uiElements(page(filter), "SkillCard")
+      .map(({ props }) => (props.stat as { name: string }).name)
+      .sort()
+  assert.deepEqual(names("read"), ["A", "C"])
+  assert.deepEqual(names("invocation"), ["B", "C"])
+  assert.deepEqual(names("error"), ["A", "B", "C"])
+
+  const { load } = nativeUiHarness({
+    "@/components/labs/shared/LabsStatStrip": { LabsStatStrip: "strip" },
+    "react-i18next": {
+      useTranslation: () => ({
+        t: (key: string, values?: { count: number }) =>
+          values?.count?.toString() ?? key,
+      }),
+    },
+  })
+  const { SkillOverview } = load<{
+    SkillOverview: (props: Record<string, unknown>) => {
+      props: { items: StatItem[] }
+    }
+  }>("labs/skill/SkillOverview.tsx")
+  const props = uiElements(page("read"), "Overview")[0].props
+  function metrics(input: Record<string, unknown>) {
+    return Object.fromEntries(
+      SkillOverview(input).props.items.map((item) => [
+        item.label.split(".").at(-1),
+        item,
+      ])
+    )
+  }
+  const summary = metrics(props)
+  assert.equal(summary.filterread.value, "3")
+  assert.equal(summary.filterread.hint, "2")
+  assert.equal(summary.filterinvocation.value, "2")
+  assert.equal(summary.filterinvocation.hint, "2")
+  assert.equal(summary.records.value, "5")
+  assert.equal(summary.errorRate.value, "40.0%")
+
+  const missing = metrics({
+    overview: { skillCount: 1, calls: 4, errorRate: null },
+    statByName: new Map([["B", { errors: 1 }]]),
+  })
+  assert.equal(missing.filterread.value, "—")
+  assert.equal(missing.filterread.hint, "labs.skill.overview.affectedUnknown")
+  assert.equal(missing.filterinvocation.value, "1")
+  assert.equal(missing.errorRate.value, "—")
+  assert.equal(missing.errorRate.tone, "default")
+})
 
 test("a failed Skill scan offers retry without asserting an empty result", () => {
   let retries = 0
@@ -972,7 +1044,7 @@ test("Skill summary discloses repeated read-only calls and retains falsy structu
   }
 })
 
-test("Skill topic provenance preserves mixed counts and scopes read status and duration", () => {
+test("Skill topic provenance preserves mixed counts without classifying legacy successes as reads", () => {
   const shared = nativeUiHarness()
   const { load } = nativeUiHarness({
     "./skillDisplay": shared.load("labs/skill/skillDisplay.ts"),
@@ -987,6 +1059,7 @@ test("Skill topic provenance preserves mixed counts and scopes read status and d
   const { SkillCard } = load<{
     SkillCard: (props: Record<string, unknown>) => unknown
   }>("labs/skill/SkillCard.tsx")
+  const sources = [{ derived: true }, { derived: false, failedRead: false }]
   const stat = {
     name: "mixed",
     calls: 205,
@@ -998,9 +1071,9 @@ test("Skill topic provenance preserves mixed counts and scopes read status and d
     lastSeen: "2026-10-27T01:00:00Z",
     derived: false,
     provenance: { inferred: 201, reported: 4 },
-    recentCalls: [true, false].map((derived, index) => ({
+    recentCalls: sources.map((source, index) => ({
       name: "mixed",
-      derived,
+      ...source,
       agentProduct: "Codex",
       status: "ok",
       durationMs: 1200,
@@ -1034,18 +1107,15 @@ test("Skill topic provenance preserves mixed counts and scopes read status and d
   const renderedHistory = (
     history.type as (props: Record<string, unknown>) => unknown
   )(history.props)
-  const text = uiText(renderedHistory)
-  for (const key of [
-    "readOk",
-    "nodeOk",
-    "inferred",
-    "reported",
-    "readDuration",
-    "nodeDuration",
-  ]) {
-    assert.ok(text.includes(`labs.skill.provenance.${key}`), key)
-  }
-  assert.ok(!text.includes("labs.skill.drawer.callOk"))
+  const [legacy, invocation] = uiElements(renderedHistory, "li").map(uiText)
+  assert.match(legacy, /labs\.skill\.provenance\.inferred/)
+  assert.match(legacy, /labs\.skill\.drawer\.callOk/)
+  assert.match(legacy, /traceLabels\.duration/)
+  assert.doesNotMatch(legacy, /provenance\.(read|node)(Ok|Duration)/)
+  assert.match(invocation, /labs\.skill\.provenance\.reported/)
+  assert.match(invocation, /labs\.skill\.provenance\.nodeOk/)
+  assert.match(invocation, /labs\.skill\.provenance\.nodeDuration/)
+  assert.doesNotMatch(invocation, /labs\.skill\.drawer\.callOk/)
   assert.deepEqual(
     uiElements(renderedHistory, "CallExit").map(
       (exit) => (exit.props.call as { spanId: string }).spanId

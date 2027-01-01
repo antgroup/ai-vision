@@ -44,7 +44,8 @@ export function SkillCard({
 }: SkillCardProps) {
   const { t } = useTranslation()
   const name = stat?.name ?? config?.name ?? ""
-  const statsKnown = !!stat || statState === "ready"
+  const counts =
+    stat ?? (statState === "ready" ? { calls: 0, errors: 0 } : null)
   const hasCalls = (stat?.calls ?? 0) > 0
   const failedReads = stat?.failedReads ?? 0
   const provenance = stat ? skillProvenanceCounts(stat) : null
@@ -53,7 +54,7 @@ export function SkillCard({
   // Same four-state health as MCP server cards; imported-only skills with
   // no observed calls stay "unknown" instead of claiming healthy.
   const health =
-    !stat || stat.calls === 0
+    !stat || !hasCalls
       ? "unknown"
       : healthFromErrorRate(stat.errorRate, stat.errors)
 
@@ -163,15 +164,15 @@ export function SkillCard({
       <dl className="mt-auto grid grid-cols-4 gap-2 border-t border-[var(--color-border)] pt-3">
         <Metric
           label={t("labs.skill.provenance.records")}
-          value={statsKnown ? (stat?.calls ?? 0).toLocaleString() : "—"}
+          value={counts?.calls?.toLocaleString() ?? "—"}
         />
         <Metric
           label={t("labs.skill.provenance.errors")}
-          value={statsKnown ? (stat?.errors ?? 0).toLocaleString() : "—"}
+          value={counts?.errors?.toLocaleString() ?? "—"}
           className={
-            !hasCalls
+            !hasCalls || typeof stat?.errors !== "number"
               ? undefined
-              : (stat?.errors ?? 0) > 0
+              : stat.errors > 0
                 ? TONE_TEXT_CLASS.error
                 : stat?.errorRate === null || stat?.errorRate === undefined
                   ? undefined
@@ -225,7 +226,7 @@ function Metric({
       </dt>
       <dd
         className={cn(
-          "truncate font-stats text-base leading-6 font-semibold text-[var(--color-text-primary)]",
+          "mt-auto truncate font-stats text-base leading-6 font-semibold text-[var(--color-text-primary)]",
           className
         )}
       >

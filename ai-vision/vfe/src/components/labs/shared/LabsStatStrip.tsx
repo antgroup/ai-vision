@@ -11,7 +11,7 @@ export interface StatItem {
   tone?: StatTone
 }
 
-export type LabsStatColumns = 4 | 5
+export type LabsStatColumns = 4 | 5 | 6
 
 export function LabsStatStrip({
   items,
@@ -22,7 +22,9 @@ export function LabsStatStrip({
 }) {
   const grid = cn(
     "grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border",
-    columns === 4 ? "lg:grid-cols-4" : "sm:grid-cols-3 lg:grid-cols-5"
+    columns === 4 && "lg:grid-cols-4",
+    columns === 5 && "sm:grid-cols-3 lg:grid-cols-5",
+    columns === 6 && "sm:grid-cols-3 lg:grid-cols-6"
   )
   const cell = cn(
     "flex min-h-24 min-w-0 flex-col gap-1 bg-[var(--color-bg-page)] px-4 py-3",
