@@ -1185,7 +1185,16 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 record UUID 在 SigNoz 已按 `verdict` 过滤后的候选中选最新 attempt/反馈版本，再稳定排序和分页。
 因此指定 `verdict` 时会直接下推到 SigNoz 以缩小扫描范围；同一逻辑记录的新 attempt 改判为其他
 verdict 后，旧 attempt 仍可能作为该 verdict 的列表项返回。反馈不修改 verdict，仍按最新反馈版本展示。
-列表 SQL 固定最多读取 50,000 条物理候选；去重、内存过滤、排序和 HTTP 分页均在该上限内执行。
+每条列表 SQL 最多返回 5,000 行，整个查询没有物理候选总量上限。只按 UUID 分页且其他条件无需在
+版本选择后筛选时，SQL 统计范围内不同 UUID 的数量，并仅为当页 UUID 读取权威版本。其他查询按
+写入位置分批读取，先为每个 UUID 选择最高 attempt、该 attempt 内最新写入的版本，再筛选
+`review_status`、`keyword` 和 `category`。相同 attempt 和写入时间的版本使用固定顺序决胜。
+`total` 统计筛选后匹配的逻辑记录数。结果跨 Job 一起排序，缺失排序值排在最后，同值按 UUID 升序。
+
+每次 offset 分页请求独立读取当时可见的数据。遍历期间追加并可见的审核版本可能改变匹配集合、
+总数或排序位置，后续 offset 页可能重复或跳过逻辑记录。请求一旦读到某条记录的新权威版本，
+就只用该版本判断审核状态。例如 `pending` 变为 `confirmed` 后，已读到新版本的待审核列表
+不会再返回这条记录的旧 `pending` 版本。跨请求与分批读取之间均无共享数据库快照。
 
 非空 `task_uuid` 且同时省略 `start_time/end_time` 时，按 Job 和 Task 读取保留的整批记录，
 不添加默认对象时间或写入 `period` 边界；Django 代理也不补时间。空 Task ID 不适用此例外。

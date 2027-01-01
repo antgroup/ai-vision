@@ -1,5 +1,7 @@
 import re
+import sqlite3
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -55,6 +57,15 @@ class InMemorySignozClient:
         parameters: dict[str, Any] | None = None,
         preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
+        if sql.startswith("WITH record_page_keys AS"):
+            return self._query_record_page(sql)
+        record_scan = "AS record_write_period" in sql
+        null_period_scan = record_scan and "`period` IS NULL" in sql
+        record_cursor = None
+        if record_scan and parameters and "after_0" in parameters:
+            record_cursor = (parameters["after_0"],)
+            if not null_period_scan:
+                record_cursor += (parameters["after_1"],)
         if parameters is not None:
             # Test adapter only; production uses SQLAlchemy bound parameters.
             from agentlens.infra.signoz.dialect import quote_literal
@@ -80,6 +91,8 @@ class InMemorySignozClient:
                 continue
             if not all(r.get(k) is not None for k in where_not_null):
                 continue
+            if null_period_scan and r.get("period") is not None:
+                continue
             # Existing record-store tests treat this client as a predicate
             # stub. TaskStats specifically depends on period ranges, so only
             # enforce those ranges here.
@@ -102,7 +115,31 @@ class InMemorySignozClient:
             result = [
                 {"trace_id": key} for key in dict.fromkeys(row.get("trace_id") for row in result)
             ]
-        if "ORDER BY attributes.attempt DESC, end_time_unix_nano DESC" in order_sql:
+        if record_scan:
+            tie_columns = re.findall(r"HEX\(`([^`]+)`\) DESC", sql.rsplit(" ORDER BY ", 1)[1])
+
+            def record_key(row):
+                uuid_key = str(row.get("attributes.uuid") or "").encode().hex().upper()
+                return (uuid_key,) if null_period_scan else (row["period"], uuid_key)
+
+            result = [
+                {
+                    **row,
+                    "record_write_period": row.get("period"),
+                    "record_key_0": record_key(row)[-1],
+                }
+                for row in result
+                if record_cursor is None or record_key(row) <= record_cursor
+            ]
+            result.sort(
+                key=lambda row: (
+                    *record_key(row),
+                    int(row.get("attributes.attempt") or 0),
+                    *(str(row.get(column) or "") for column in tie_columns[1:]),
+                ),
+                reverse=True,
+            )
+        elif "ORDER BY attributes.attempt DESC, end_time_unix_nano DESC" in order_sql:
             result.sort(
                 key=lambda row: (
                     int(row.get("attributes.attempt") or 0),
@@ -132,8 +169,34 @@ class InMemorySignozClient:
             )
         limit_match = re.search(r"\bLIMIT\s+(\d+)", sql, flags=re.IGNORECASE)
         if limit_match:
-            result = result[: int(limit_match.group(1))]
+            offset_match = re.search(r"\bOFFSET\s+(\d+)", sql, flags=re.IGNORECASE)
+            offset = int(offset_match.group(1)) if offset_match else 0
+            result = result[offset : offset + int(limit_match.group(1))]
         return result
+
+    def _query_record_page(self, sql: str) -> list[dict[str, Any]]:
+        # The UUID page uses aggregates and window functions. Execute the SQL
+        # in SQLite instead of extending the simple predicate parser.
+        table, *_ = _parse_simple_sql(sql)
+        rows = self._tables.get(table, [])
+        if not rows:
+            return []
+        from agentlens.infra.signoz.dialect import quote_identifier
+
+        columns = list(dict.fromkeys(key for row in rows for key in row))
+        fields = ", ".join(map(quote_identifier, columns))
+        placeholders = ", ".join("?" for _ in columns)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.execute(f"CREATE TABLE {quote_identifier(table)} ({fields})")
+            db.executemany(
+                f"INSERT INTO {quote_identifier(table)} VALUES ({placeholders})",
+                ([row.get(key) for key in columns] for row in rows),
+            )
+            try:
+                return [dict(row) for row in db.execute(sql)]
+            except sqlite3.OperationalError as error:
+                raise SignozQueryError(str(error)) from error
 
     def seed(self, table: str, records: list[dict]) -> None:
         self._tables[table].extend(records)
