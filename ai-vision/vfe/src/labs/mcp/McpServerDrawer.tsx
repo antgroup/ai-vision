@@ -723,7 +723,7 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {hasCallReference(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -819,6 +819,12 @@ function ToolTable({
         </div>
       ) : null}
     </div>
+  )
+}
+
+function hasCallReference(call?: McpCallRef | null): call is McpCallRef {
+  return [call?.traceId, call?.spanId].every(
+    (id) => typeof id === "string" && id.trim().length > 0
   )
 }
 
@@ -1035,9 +1041,13 @@ function RecentCalls({
       ) : null}
       {visible.length ? (
         <ul className="divide-y rounded-lg border border-[var(--color-border)]">
-          {visible.map((call) => (
+          {visible.map((call, index) => (
             <li
-              key={`${call.traceId}-${call.spanId}`}
+              key={
+                hasCallReference(call)
+                  ? `${call.traceId}-${call.spanId}`
+                  : `unlinked-${index}`
+              }
               className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-2 sm:flex sm:items-center"
             >
               <span
@@ -1090,7 +1100,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasCallReference(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

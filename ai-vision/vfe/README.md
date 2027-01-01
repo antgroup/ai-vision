@@ -72,3 +72,23 @@ Browser API fixtures do not prove live ingestion or external model behavior.
 Backend `apps.core.tests.test_labs_mcp` separately exercises real local stdio,
 HTTP and SSE transports; live third-party MCP and production SigNoz acceptance
 remain separate checks.
+
+### MCP failed calls by server
+
+The MCP overview ranks the complete `view=summary` response for the selected
+Space, Agent, source and time window before catalogue search or pagination.
+It sorts positive `stats.errors` counts in descending order, breaks ties by
+server ID and combines failures beyond the first three servers as **Other**.
+Unknown outcomes contribute to neither failures nor successes.
+
+Shares use `overview.errors` when it covers all reported server failures.
+For older responses without that total, or a total smaller than the reported
+subtotal, the denominator is the sum of known server counts. Unattributed
+failures stay in the window total and are never assigned to **Other**. The UI
+flags missing or inconsistent counts, unknown outcomes and truncated scans.
+There are no bars when no server reports a failure.
+
+Run `pnpm test:mcp` for sorting, coverage and missing call references.
+`pnpm run test:e2e tests/e2e/mcpFailureRanking.spec.ts --workers=1` uses
+fixture APIs to switch the time filter, open a ranked server and follow the
+tool's last error to the original span within the same observation window.

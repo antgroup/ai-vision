@@ -6,6 +6,8 @@ import { JSDOM } from "jsdom"
 import { createInstance } from "i18next"
 import { act, createElement, type ComponentType, type ReactNode } from "react"
 import ts from "typescript"
+import { rankMcpFailures } from "../src/labs/mcp/mcpFailureRanking.ts"
+import type { McpServerListResult } from "../src/labs/mcp/types.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -109,6 +111,238 @@ test("MCP topic calls retain unknown measurements and explicit zero without fabr
     assert.match(dialog.textContent ?? "", /lookup-0/)
     assert.match(dialog.textContent ?? "", /lookup-1/)
     assert.doesNotMatch(dialog.textContent ?? "", /1970|NaN/)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+function failureSummary(
+  entries: [serverId: string, calls: number, errors?: number][]
+): McpServerListResult {
+  const metrics = {
+    calledToolCount: 1,
+    measuredCalls: null,
+    p50Ms: null,
+    p95Ms: null,
+  }
+  const servers = entries.map(([serverId, calls, errors]) => ({
+    serverId,
+    sourceAgents: ["ClaudeCode"],
+    health: "unknown" as const,
+    lastSeen: null,
+    stats: {
+      ...metrics,
+      calls,
+      errors,
+      errorRate: errors === undefined ? null : errors / calls,
+    },
+  }))
+  const calls = servers.reduce((sum, server) => sum + server.stats.calls, 0)
+  return {
+    overview: {
+      ...metrics,
+      serverCount: servers.length,
+      calls,
+      errorRate: null,
+    },
+    servers,
+  }
+}
+
+test("MCP ranks failures by count, resolves ties by server ID and groups only the remaining failures", () => {
+  const services: [string, number, number][] = [
+    ["C", 200, 0],
+    ["B", 2, 2],
+    ["A", 100, 8],
+  ]
+  const data = failureSummary(services)
+  const initial = rankMcpFailures(data)
+  assert.deepEqual(initial.rows, [
+    { serverId: "A", errors: 8 },
+    { serverId: "B", errors: 2 },
+  ])
+  assert.equal(initial.total, 10)
+  assert.deepEqual(
+    data.servers.map(({ serverId }) => serverId),
+    ["C", "B", "A"]
+  )
+
+  const day = rankMcpFailures(
+    failureSummary([...services, ["D", 10, 5], ["E", 1, 1]])
+  )
+  assert.equal(day.total, 16)
+  assert.deepEqual(day.rows, [
+    { serverId: "A", errors: 8 },
+    { serverId: "D", errors: 5 },
+    { serverId: "B", errors: 2 },
+    { serverId: null, errors: 1 },
+  ])
+  const tied = rankMcpFailures(
+    failureSummary([
+      ["Z", 1, 1],
+      ["A", 20, 1],
+    ])
+  )
+  assert.deepEqual(
+    tied.rows.map((row) => row.serverId),
+    ["A", "Z"]
+  )
+})
+
+test("MCP ranks the full window, discloses incomplete evidence and clears stale services on a range change", async () => {
+  const path = "/labs/mcp?agent=ClaudeCode&spaceId=space-a"
+  const ui = await fixture(`${path}&range=3h`, false, 1, "real")
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const data = failureSummary([
+    ["__other__", 10, 4],
+    ["B", 2, 2],
+    ["C", 1, 1],
+    ["D", 2, 1],
+    ["E", 3, 1],
+    ...Array.from({ length: 12 }, (_, i): [string, number, number] => [
+      `idle-${i}`,
+      10,
+      0,
+    ]),
+    ["Z", 100, 8],
+  ])
+  data.overview.errors = 17
+  data.overview.errorRate = 17 / data.overview.calls
+  let response = data
+  ui.setResponder(async (url) =>
+    url.includes("/observations?")
+      ? {
+          servers: response.servers,
+          overview: { ...response.overview, ...response.scan },
+        }
+      : [config("imported")]
+  )
+  const rows = () => [
+    ...ui.document.querySelectorAll("section[aria-labelledby] ol > li"),
+  ]
+  const names = () =>
+    rows().map((row) => row.querySelector("button")?.textContent)
+  try {
+    await ui.render(createElement(McpPage))
+    assert.equal(ui.document.querySelectorAll("article").length, 12)
+    assert.deepEqual(names(), ["Z", "__other__", "B", undefined])
+    assert.match(rows()[3].textContent!, /labs\.mcp\.failureRanking\.other/)
+    assert.match(rows()[3].textContent!, /3\/17/)
+    await ui.input(
+      ui.document.querySelector<HTMLInputElement>(
+        'input[aria-label="labs.mcp.topic.search"]'
+      ),
+      "idle-1"
+    )
+    assert.equal(ui.document.querySelectorAll("article").length, 3)
+    assert.deepEqual(names(), ["Z", "__other__", "B", undefined])
+    assert.doesNotMatch(
+      ui.document.body.textContent!,
+      /failureRanking\.incomplete/
+    )
+
+    response = failureSummary([
+      ["mixed", 5, 2],
+      ["legacy", 3],
+    ])
+    response.overview = {
+      ...response.overview,
+      errors: 4,
+      unknownStatusCalls: 3,
+    }
+    response.scan = { scanned: 8, availableTraces: 5, truncated: true }
+    response.servers[0].stats.errorRate = null
+    response.servers[0].stats.unknownStatusCalls = 3
+    response.servers[1].stats.errorRate = 1
+    await ui.navigate(`${path}&range=24h`)
+    assert.deepEqual(names(), ["mixed"])
+    assert.match(rows()[0].textContent!, /2\/4/)
+    assert.equal(rows()[0].lastElementChild?.textContent, "50%")
+    assert.match(ui.document.body.textContent!, /labs\.mcp\.scanTruncated/)
+    assert.match(ui.document.body.textContent!, /failureRanking\.incomplete/)
+    assert.match(ui.document.body.textContent!, /failureRanking\.unknown/)
+
+    response = failureSummary([["clean", 20, 0]])
+    response.overview.errorRate = 0
+    response.overview.errors = 0
+    await ui.navigate(`${path}&range=1h`)
+    assert.equal(rows().length, 0)
+    assert.doesNotMatch(
+      ui.document.body.textContent!,
+      /failureRanking|scanTruncated|NaN|Infinity/
+    )
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP keeps error evidence but hides tool and history links without both call IDs", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const data = failureSummary([["A", 3, 3]])
+  const calls = [
+    { traceId: "trace", spanId: " " },
+    { spanId: "span" },
+    { traceId: "trace", spanId: "linked" },
+  ].map((ref, index) => ({
+    ...ref,
+    toolName: `lookup-${index}`,
+    agentProduct: "ClaudeCode",
+    status: "error",
+    durationMs: 2,
+    timestamp: null,
+    lastError: "Request timed out",
+  }))
+  const tools = calls.map((call) => ({
+    toolName: call.toolName,
+    rawName: `mcp__A__${call.toolName}`,
+    stats: {
+      calls: 1,
+      errorRate: 1,
+      errors: 1,
+      lastError: call.lastError,
+      lastErrorCall: call,
+    },
+  }))
+  ui.setResponder(async (url) => {
+    if (url.includes("historyServer="))
+      return {
+        calls,
+        page: 1,
+        pageSize: 5,
+        total: 3,
+        totalCalls: 3,
+        complete: true,
+      }
+    if (url.includes("detailServer="))
+      return {
+        ...data,
+        servers: [{ ...data.servers[0], tools, recentCalls: calls }],
+      }
+    return url.includes("/observations?") ? data : []
+  })
+  try {
+    await ui.render(createElement(McpPage))
+    await ui.click(
+      ui.document.querySelector("section[aria-labelledby] ol button")
+    )
+    const drawer = ui.document.querySelector('[role="dialog"]')!
+    const links = () =>
+      [...drawer.querySelectorAll<HTMLAnchorElement>("a")].map((link) =>
+        new URL(link.href).searchParams.get("focus_span")
+      )
+    assert.equal(drawer.querySelectorAll("tbody details").length, 3)
+    assert.match(drawer.textContent!, /Request timed out/)
+    assert.deepEqual(links(), ["linked"])
+    await ui.click(button(ui.document, "labs.mcp.drawer.tabCalls"))
+    assert.equal(drawer.querySelectorAll("li").length, 3)
+    assert.deepEqual(links(), ["linked"])
   } finally {
     await ui.cleanup()
   }
