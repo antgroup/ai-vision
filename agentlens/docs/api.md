@@ -1181,11 +1181,32 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 列表响应是紧凑读模型，不包含 `metrics`、`execution`、snapshot、Prompt 或反馈正文；这些字段只在
 `GET /api/v1/diagnosis-record/{uuid}` 中返回。列表读取提升后的 Antcollector 属性，并从 `record.body`
-校验记录身份并投影冻结定义，`category` 同时用冻结定义筛选，不返回 body。列表按逻辑
-record UUID 在 SigNoz 已按 `verdict` 过滤后的候选中选最新 attempt/反馈版本，再稳定排序和分页。
-因此指定 `verdict` 时会直接下推到 SigNoz 以缩小扫描范围；同一逻辑记录的新 attempt 改判为其他
-verdict 后，旧 attempt 仍可能作为该 verdict 的列表项返回。反馈不修改 verdict，仍按最新反馈版本展示。
-列表 SQL 固定最多读取 50,000 条物理候选；去重、内存过滤、排序和 HTTP 分页均在该上限内执行。
+校验记录身份并投影冻结定义，`category` 同时用冻结定义筛选，不返回 body。列表不设物理候选上限：
+租户、Job、`verdict`、`owner_id`、诊断器、Task、实验组、模型和时间条件先过滤物理版本，再按逻辑
+record UUID（逐码点精确区分大小写）选出权威版本：`attempt` 最大优先，其次写入 `period` 最新，再次
+非空且最新的 `reviewed_at`，最后按 `review_status` 文本。`review_status`、`keyword` 只匹配该权威版本，
+`total` 为去重后的精确数量。因此同一记录从 `pending` 审核为 `confirmed` 后，旧版本不会再出现在
+`pending` 列表中。指定 `verdict` 时仍在选版本前过滤；同一逻辑记录的新 attempt 改判为其他 verdict 后，
+旧 attempt 仍可能作为该 verdict 的列表项返回。反馈不修改 verdict，仍按最新反馈版本展示。
+
+排序在数据库中完成并形成全序：日期字段按 UTC 时刻比较，空值、空字符串和无法解析的值（仅支持
+`YYYY-MM-DD[ T]HH:MM:SS[.ffffff][Z|±HH:MM]` 与纯数字 epoch）在升序和降序中都排在最后；无时区值按
+AgentLens 宿主机当前 UTC 偏移换算。字符串字段逐码点比较。同值时按 `uuid` 升序跨 Job 稳定排序。
+`keyword` 使用 SQL `LOWER` 做不区分大小写的子串匹配，`%`、`_` 等字符按字面匹配。每页都会对时间窗口内
+的全部候选版本排名，耗时随窗口数据量增长；整条列表语句在数据库端最长运行 `SIGNOZ_QUERY_TIMEOUT_SEC`
+（取代 OceanBase 默认 10 秒的会话超时），超时返回错误而不是不完整的列表。指定 `category` 时
+AgentLens 以有界内存流式读取窗口内全部权威版本的 body 再按冻结定义过滤。
+
+并发审核的可见性：
+
+- 单次响应：`total`、本页键和本页条目由同一条 SQL 语句读取，来自同一数据库快照，因此一次响应不会混用
+  同一记录的新旧版本。该语句开始前已提交的审核可见，之后提交的审核在本次响应中不可见。
+- 跨页：`limit/offset` 无状态，每页是新的快照。未按 `review_status` 过滤且排序字段不受审核影响
+  （`uuid`、`target_id`、`verdict`、`diagnosed_at`、`target_created_at`）时不会错位，后续页只显示更新后
+  的审核状态；按 `review_status=pending` 过滤时，审核前页记录会使 `total` 减一，下一页跳过一条边界记录；
+  按 `reviewed_at` 或 `review_status` 排序时，审核会移动记录，边界记录可能重复或跳过一次。
+- 反馈写入在 Collector 提交后对列表可见：5 秒内可见返回 200，否则返回 202。需要
+  稳定审核队列的客户端应在审核后从 `offset=0` 重新读取；不提供 keyset 或 `as_of` 分页。
 
 非空 `task_uuid` 且同时省略 `start_time/end_time` 时，按 Job 和 Task 读取保留的整批记录，
 不添加默认对象时间或写入 `period` 边界；Django 代理也不补时间。空 Task ID 不适用此例外。
@@ -1197,8 +1218,8 @@ AgentLens 宿主机应运行在 **UTC**（自托管 / Docker 默认值）或固�
 落入本地重复小时的带时区边界会返回 `400 {"code":"invalid_time_range", ...}` 而不会静默反转为空列表。
 Runner 优先保存 Trace 的精确对象时间，无法提取时回退到所属 Task 的
 数据窗口中点。指定 `task_uuid` 和时间时同时按批次和对象时间范围过滤。窗口查询的底层 SQL 另附加从
-`start_time` 到当前时间的写入 `period` 扫描边界，仅用于物理查询规划并覆盖延迟写入和反馈版本，不作为
-业务时间口径。
+`start_time` 到当前时间后 1 分钟的写入 `period` 扫描边界，仅用于物理查询规划并覆盖延迟写入和当前这一秒内
+提交的反馈版本，不作为业务时间口径。
 
 写入端始终提升固定列表字段；列表读取固定摘要列及 `attributes.record.body` 以提取安全定义，详情读取完整 body。
 

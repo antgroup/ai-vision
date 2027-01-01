@@ -31,6 +31,7 @@ scope: Service authentication, authorization responsibilities, and sensitive-inf
 | Diagnosis Record → Security | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |
 | Diagnosis Record → Security | [diagnosis-record/query-contract@20261012-2310](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261012-2310) | Task 保留期后读取 Record 自身冻结定义 |
 | Diagnosis Record → Security | [diagnosis-record/query-contract@20261028-1518](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261028-1518) | Read an exact Task batch without an implicit source-time window |
+| Diagnosis Record → Security | [diagnosis-record/query-contract@20261231-1846](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261231-1846) | Return complete diagnosis record list pages without a physical-candidate cap |
 | Metric Result → Security | [metric-result/evidence@20260823-0234](../metric-result/evidence.md#metric-result-evidence20260823-0234) | 以结构化 evidence 保存可追溯诊断依据 |
 | Metric Result → Security | [metric-result/evidence@20260823-1933](../metric-result/evidence.md#metric-result-evidence20260823-1933) | 分离 Metric 判定证据与 Execution 执行观测 |
 | Model Connection → Security | [model-connection/credential-handling@20260823-0234](../model-connection/credential-handling.md#model-connection-credential-handling20260823-0234) | 模型凭证作为只写 API 字段并限制传播 |

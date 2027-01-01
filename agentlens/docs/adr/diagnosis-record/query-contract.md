@@ -367,3 +367,114 @@ Implemented under the current user authorization after review of this decision. 
 limited to record time predicates, proxy defaults and the fixed-Task frontend request. No artificial
 wide dates, collector limits, TaskStats semantics or source Trace data are changed. Targeted tests
 first reproduced the implicit-window and overwritten-endpoint failures, then passed after the fix.
+
+## diagnosis-record-query-contract@20261231-1846
+
+**Return complete diagnosis record list pages without a physical-candidate cap**
+
+```yaml
+record_id: diagnosis-record/query-contract@20261231-1846
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:46+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - diagnosis-record/query-contract@20261028-1518
+related_records:
+  - diagnosis-record/verdict-derivation@20260823-1933
+  - metric-result/evidence@20260823-1933
+  - executor/result-parsing@20260823-1933
+affected_objects:
+  - http-api
+  - security
+  - trace-retrieval
+canonical_doc: docs/api.md
+```
+
+### Background
+
+Feedback appends a new physical version of the same logical record. The list read fetched at most
+50,000 physical candidates and then deduplicated, filtered, sorted and paged them in Python. Broad
+queries over large windows therefore returned incomplete totals and pages, and a review state filter
+could see an older version when the newer one fell outside the cap (#675).
+
+### Decision
+
+- Record queries require one or more Job UUIDs. A nonempty `task_uuid` with both `start_time` and
+  `end_time` omitted selects that batch without an implicit object-time or write-period predicate.
+  Django forwards this request without injecting dates. The fixed-Task UI omits its global time filter.
+- Other record queries retain the seven-day default start and current-time default end. Explicit
+  endpoints are preserved, including requests supplying only one endpoint. The effective half-open
+  interval filters `attributes.target_created_at`; its start also bounds the write `period`, whose
+  upper bound is one minute after now so delayed writes and feedback committed in the current second
+  stay visible. An empty Task ID does not opt out.
+- List reads have no physical-candidate cap. Tenant, Job, verdict, owner, Diagnoser, Task,
+  experiment, model and time predicates filter physical versions. Among the remaining versions of each
+  logical record UUID (codepoint-exact), the authoritative version is the highest attempt, then the
+  newest write `period`, then a non-null and newer `reviewed_at`, then `review_status` text. Review
+  status, keyword and frozen-Diagnoser filters apply to that version only. `total` is exact.
+- The database selects, filters, orders and pages the authoritative versions, counts `total` and
+  hydrates only the page's authoritative rows in one statement. Pages follow a
+  total order: datetime sort values parse as UTC instants and unparseable or empty values sort last in
+  both directions; string sort values compare codepoint-exact; ties break by UUID ascending across
+  Jobs. A `category` filter streams the ordered authoritative rows with bounded memory and applies the
+  frozen-definition check in AgentLens.
+- One response reflects one database snapshot. Stateless `limit/offset` pages
+  are separate snapshots: a review that changes a filtered or sorted field between page requests can
+  shift one boundary record. Keyset or `as_of` paging is not provided.
+- Lists read promoted fields and the same physical row's `record.body`, validate record identity before
+  projecting its frozen definition, and expose compact fields, not Trace, Prompt, spec or private policy.
+- Lists and details expose `space_uuid` and an allowlisted `diagnoser_definition`. A definition requires
+  Record snapshot schema 3, score `lightweight-v1`, matching UUID/version, and bounded public fields.
+  Invalid or mismatched bodies have no definition; current catalog data cannot replace it.
+- Django may use a Record's valid frozen definition only after a non-Quick Task context has expired and
+  Record Space, Job Space/Agent and user permissions are rechecked. It marks `definition_source` as
+  `record_snapshot`. Quick receipt expiry, permission denial and cross-scope requests remain denied;
+  missing frozen definitions remain unsupported. Frontend names and metric labels accept this source
+  without recomputing historic values, quality or feedback.
+- New bodies store `execution`, `metrics`, `trace_snapshot`, feedback and non-derived metadata.
+  Verdict and summary are derived at write time for promoted fields and at detail read time from the
+  body; detail reads do not validate those derived fields against promoted values. Removed score,
+  threshold, raw value, passed, confidence and top-level evidence fields are not restored.
+- The existing temporary legacy-body adapter remains: when `metrics` and `execution` are both absent,
+  old `results` become good/bad/failed Metrics, preserving reasons and Metric evidence. An all-failed
+  legacy result produces `legacy_execution_failed`; otherwise Execution succeeds, retaining local
+  failed Metrics. Old top-level evidence becomes execution evidence. Feedback writes the new body.
+  Remove this adapter only after the old production records have expired, not solely by calendar date.
+- Feedback supports `pending`, `confirmed`, `falsePositive`, `skipped` and `cannotJudge`; its optional
+  body field is `remark`. Owner filtering remains exact and optional, experiment tokens use OR
+  semantics, and the existing model, category and keyword filters remain available.
+
+### Unchanged
+
+AgentLens does not authorize end users via Space/Agent query parameters; Django must enforce the
+existing boundary before forwarding, and records of unrequested Jobs never enter partitions, totals or
+pages. Request parameters and bounds, response fields, TaskStats, record writes, retention, detail
+lookups, verdict derivation, frozen definitions and feedback semantics do not change.
+
+### Impact and risks
+
+Each page ranks every candidate version in the window, so page latency grows with the window. The
+statement runs on the server for at most `SIGNOZ_QUERY_TIMEOUT_SEC` instead of the 10-second
+OceanBase session default, and a longer page fails instead of returning a partial list. On seekdb
+1.4.0, 100,000 versions took a median 1.8–2.9 s per page and 4.7 s with `category`, which also
+transfers every authoritative body in the window. Plans and latency on the production
+`signoz_traces` DDL remain to be verified. Naive timestamps use the AgentLens host's current UTC
+offset, timestamp shapes other than the documented ISO-8601 and epoch forms sort with empty values,
+and keyword case folding uses SQL `LOWER`. Rolling back restores the cap without changing stored data.
+
+### Validation
+
+Cover 60,000 logical records with 40,000 appended revisions (exact total, page sizes and a full
+traversal returning each record once), a pending-to-confirmed review absent from pending pages, tied
+and null datetimes in every sort, unrequested Jobs, keyword escaping, offset past the end and feedback
+committed in the current second. Run the native OceanBase and seekdb list tests in the database
+gate, and retain existing scope, deduplication, feedback and frozen-definition tests.
+
+### Implementation notes
+
+Awaiting review on #675. The implementation changes the record list read path, the SigNoz client
+streaming primitive and the column-dialect sort primitives. The shared windowed-read helper now ends
+the `period` scan one minute after now, so `query_records` and `query_records_multi` also see writes
+and feedback committed in the current second.

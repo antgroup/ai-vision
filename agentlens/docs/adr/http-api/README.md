@@ -45,6 +45,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20261012-2310](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261012-2310) | Task 保留期后读取 Record 自身冻结定义 |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20261028-1518](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261028-1518) | Read an exact Task batch without an implicit source-time window |
+| Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20261231-1846](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261231-1846) | Return complete diagnosis record list pages without a physical-candidate cap |
 | Diagnosis Record → HTTP API | [diagnosis-record/verdict-derivation@20260823-1933](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | 从 Execution 与 Metric 派生记录结论和摘要 |
 | Executor → HTTP API | [executor/applicability@20261009-1345](../executor/applicability.md#executor-applicability20261009-1345) | Executor 完整轨迹适用性：完整材料与独立跳过 |
 | Executor → HTTP API | [executor/llm-input-attachments@20260826-1714](../executor/llm-input-attachments.md#executor-llm-input-attachments20260826-1714) | 以 image_vars 声明一次性 LLM 图片输入 |

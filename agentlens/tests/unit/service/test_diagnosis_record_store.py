@@ -4,7 +4,7 @@ from collections import defaultdict
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -17,6 +17,7 @@ from agentlens.infra.signoz.client import InMemorySignozClient, SignozQueryError
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
 from agentlens.service.datasource.trace import Trace
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
+from tests.unit.infra.signoz.test_dialect_sort_keys import fixed_offset_tz as fixed_offset_tz
 
 
 def _make_store():
@@ -704,8 +705,8 @@ def test_model_filters_match_exact_ids_and_include_null_in_the_union():
             )
 
         class Reader:
-            def query(self, sql, *, parameters=None):
-                return [dict(row) for row in db.execute(sql, parameters or {})]
+            def iter_query(self, sql, *, parameters=None, **kwargs):
+                return (dict(row) for row in db.execute(sql, parameters or {}))
 
         store.reader = Reader()
         for model, expected in [
@@ -799,13 +800,14 @@ def test_query_record_list_sorts_mixed_timezone_target_created_at_values():
         },
     ]
     store = DiagnosisRecordStore(
-        _ListReader(rows),
+        _SqliteReader(rows),
         InMemoryAntcollectorClient(),
         table="agentlens_trace",
     )
 
     items, total = store.query_record_list(
         job_uuid="j-1",
+        task_uuid="t-1",
         sort_by="target_created_at",
         sort_order="desc",
     )
@@ -878,48 +880,157 @@ class _ListReader:
         self.rows = rows
         self.sql = ""
 
-    def query(self, sql: str, biz_domain: str = "", db: str = ""):
+    def query(self, sql: str, *, parameters=None, log_sql=True):
         self.sql = sql
         return self.rows
 
+    def iter_query(self, sql: str, **kwargs):
+        return iter(self.query(sql))
 
-class _MissingExpVerIdReader(_ListReader):
-    def __init__(self, rows):
+
+_SQLITE_LIST_COLUMNS = (
+    "name",
+    "period",
+    "attributes.uuid",
+    "attributes.task_uuid",
+    "attributes.job_uuid",
+    "attributes.diagnoser_uuid",
+    "attributes.diagnoser_version",
+    "attributes.target_type",
+    "attributes.target_id",
+    "attributes.owner_id",
+    "attributes.exp_ver_id",
+    "attributes.model",
+    "attributes.verdict",
+    "attributes.review_status",
+    "attributes.summary",
+    "attributes.reviewed_at",
+    "attributes.diagnosed_at",
+    "attributes.target_created_at",
+    "attributes.attempt",
+    "attributes.record.body",
+)
+
+
+class _SqliteReader:
+    """Strict SQL reader: one persistent SQLite table, no predicate stripping."""
+
+    def __init__(self, rows=()):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA temp_store = MEMORY")
+        self.db.execute(
+            "CREATE TABLE agentlens_trace ("
+            + ", ".join(f"`{column}`" for column in _SQLITE_LIST_COLUMNS)
+            + ")"
+        )
+        self.sql = ""
+        self.statements = []
+        self.add(rows)
+
+    def add(self, rows):
+        self.db.executemany(
+            "INSERT INTO agentlens_trace VALUES ("
+            + ", ".join("?" for _ in _SQLITE_LIST_COLUMNS)
+            + ")",
+            (
+                ("diagnosis_record", *(row.get(column) for column in _SQLITE_LIST_COLUMNS[1:]))
+                for row in rows
+            ),
+        )
+
+    def iter_query(self, sql: str, *, parameters=None, batch_size=500, log_sql=True):
+        self.sql = sql
+        self.statements.append(sql)
+        with closing(self.db.execute(sql, parameters or {})) as cursor:
+            for row in cursor:
+                yield dict(row)
+
+
+class _MissingColumnReader(_SqliteReader):
+    def __init__(self, column, message, rows=()):
         super().__init__(rows)
+        self.column = column
+        self.message = message
         self.calls = 0
 
-    def query(self, sql: str, biz_domain: str = "", db: str = ""):
+    def iter_query(self, sql: str, **kwargs):
         self.calls += 1
         self.sql = sql
-        if "attributes.exp_ver_id" in sql:
-            raise SignozQueryError("unknown column attributes.exp_ver_id")
-        return self.rows
+        if self.column in sql:
+            raise SignozQueryError(self.message)
+        return super().iter_query(sql, **kwargs)
 
 
-class _MissingModelReader(_ListReader):
-    def __init__(self, rows):
-        super().__init__(rows)
-        self.calls = 0
+def _missing_exp_ver_id_reader(rows=()):
+    return _MissingColumnReader(
+        "attributes.exp_ver_id", "unknown column attributes.exp_ver_id", rows
+    )
 
-    def query(self, sql: str, *, parameters=None):
-        self.calls += 1
-        self.sql = sql
-        if "attributes.model" in sql:
-            raise SignozQueryError(
-                'Schema error: No field named "attributes.model". '
-                'Valid fields are "attributes.owner_id", "attributes.exp_ver_id".'
-            )
-        return self.rows
+
+def _missing_model_reader(rows=()):
+    return _MissingColumnReader(
+        "attributes.model",
+        'Schema error: No field named "attributes.model". '
+        'Valid fields are "attributes.owner_id", "attributes.exp_ver_id".',
+        rows,
+    )
+
+
+def _period(value: datetime) -> str:
+    return value.isoformat(sep=" ", timespec="microseconds")
+
+
+def _list_row(uuid, **overrides):
+    """One physical list row inside the default seven-day window."""
+    row = {
+        "period": _period(datetime.now() - timedelta(hours=1)),
+        "attributes.uuid": uuid,
+        "attributes.task_uuid": "t-1",
+        "attributes.job_uuid": "j-1",
+        "attributes.diagnoser_uuid": "dg-1",
+        "attributes.diagnoser_version": "v1",
+        "attributes.target_type": "trace",
+        "attributes.target_id": f"trace-{uuid}",
+        "attributes.owner_id": "owner-1",
+        "attributes.exp_ver_id": "",
+        "attributes.model": "",
+        "attributes.verdict": "bad",
+        "attributes.review_status": "pending",
+        "attributes.summary": f"summary {uuid}",
+        "attributes.reviewed_at": "",
+        "attributes.diagnosed_at": (datetime.now() - timedelta(hours=2)).isoformat(),
+        "attributes.target_created_at": _period(datetime.now() - timedelta(days=1)),
+        "attributes.attempt": 1,
+    }
+    row.update(overrides)
+    if "attributes.record.body" not in row:
+        row["attributes.record.body"] = json.dumps(
+            {
+                key: row[f"attributes.{key}"]
+                for key in (
+                    "uuid",
+                    "job_uuid",
+                    "task_uuid",
+                    "diagnoser_uuid",
+                    "diagnoser_version",
+                    "target_type",
+                    "target_id",
+                )
+            }
+            | {"space_uuid": "space-1"}
+        )
+    return row
 
 
 def test_query_record_list_treats_missing_model_column_as_empty_without_filter():
-    reader = _MissingModelReader([])
+    reader = _missing_model_reader([_list_row("r-1", **{"attributes.model": None})])
     store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
 
     items, total = store.query_record_list(job_uuid="j-1")
 
-    assert items == []
-    assert total == 0
+    assert [(item.uuid, item.model) for item in items] == [("r-1", "")]
+    assert total == 1
     assert reader.calls == 2
     assert "attributes.model" not in reader.sql
     assert "attributes.owner_id" in reader.sql
@@ -937,7 +1048,7 @@ def test_query_record_list_preserves_model_without_filter():
 
 
 def test_query_record_list_returns_empty_when_filtered_model_column_is_missing():
-    reader = _MissingModelReader([])
+    reader = _missing_model_reader()
     store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
 
     items, total = store.query_record_list(job_uuid="j-1", model="model-a")
@@ -952,9 +1063,11 @@ def test_missing_model_includes_records_from_before_the_model_column():
     store.write_record(_make(uuid="legacy"))
     rows = store.reader.query("SELECT * FROM agentlens_trace WHERE name = 'diagnosis_record'")
     rows[0].pop("attributes.model", None)
-    store.reader = _MissingModelReader(rows)
+    store.reader = _missing_model_reader(rows)
 
-    items, total = store.query_record_list(job_uuid="j-1", model=["model-a", "missing_model"])
+    items, total = store.query_record_list(
+        job_uuid="j-1", task_uuid="t-1", model=["model-a", "missing_model"]
+    )
 
     assert total == 1
     assert [(item.uuid, item.model) for item in items] == [("legacy", "")]
@@ -977,14 +1090,14 @@ def test_query_record_list_treats_missing_experiment_column_as_empty_without_fil
         "attributes.target_created_at": "2026-08-13T10:00:00",
         "period": "2026-08-13 10:01:00",
     }
-    reader = _MissingExpVerIdReader([row])
+    reader = _missing_exp_ver_id_reader([row])
     store = DiagnosisRecordStore(
         reader,
         InMemoryAntcollectorClient(),
         table="agentlens_trace",
     )
 
-    items, total = store.query_record_list(job_uuid="j-1")
+    items, total = store.query_record_list(job_uuid="j-1", task_uuid="t-1")
 
     assert total == 1
     assert items[0].exp_ver_id == ""
@@ -992,7 +1105,7 @@ def test_query_record_list_treats_missing_experiment_column_as_empty_without_fil
 
 
 def test_query_record_list_returns_empty_when_filtered_experiment_column_is_missing():
-    reader = _MissingExpVerIdReader([])
+    reader = _missing_exp_ver_id_reader()
     store = DiagnosisRecordStore(
         reader,
         InMemoryAntcollectorClient(),
@@ -1060,7 +1173,7 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
             "attributes.record.body": "{still invalid json",
         },
     ]
-    reader = _ListReader(rows)
+    reader = _SqliteReader(rows)
     store = DiagnosisRecordStore(
         reader,
         InMemoryAntcollectorClient(),
@@ -1069,6 +1182,7 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
 
     items, total = store.query_record_list(
         job_uuid="j-1",
+        task_uuid="t-1",
         verdict=["bad"],
         limit=1,
         offset=1,
@@ -1080,10 +1194,16 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
     assert [item.uuid for item in items] == ["r-older-attempt"]
     assert items[0].summary == "winning attempt"
     assert items[0].diagnosed_at == datetime(2026, 7, 19, 10, 0)
-    assert "record.body" in reader.sql
-    assert "attributes.review_status" in reader.sql
-    assert "`attributes.verdict` IN ('bad')" in reader.sql
-    assert "LIMIT 50000" in reader.sql
+    assert items[0].space_uuid == ""
+    assert items[0].diagnoser_definition is None
+    (sql,) = reader.statements
+    page_sql, hydrate_sql = sql.split("hydrated AS")
+    assert "ROW_NUMBER()" in page_sql
+    assert "`attributes.verdict` IN ('bad')" in page_sql
+    assert "attributes.review_status" in page_sql
+    assert "record.body" not in page_sql
+    assert "LIMIT 50000" not in page_sql
+    assert "record.body" in hydrate_sql
 
 
 def test_query_record_list_filters_verdict_before_attempt_dedup():
@@ -1422,3 +1542,359 @@ def test_query_record_list_normalizes_offset_aware_iso_to_server_timezone(monkey
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+_LOGICAL_RECORDS = 60_000
+_REVIEW_REVISIONS = 40_000
+
+
+def _expected_order(items, sort_by, sort_order):
+    """The pre-#675 Python ordering, kept as the reference for SQL paging."""
+    from agentlens.service.diagnosis_record_store import _datetime_rank
+
+    items = sorted(items, key=lambda item: item.uuid)
+    with_value = [item for item in items if getattr(item, sort_by) is not None]
+    without_value = [item for item in items if getattr(item, sort_by) is None]
+    if sort_by in {"reviewed_at", "diagnosed_at", "target_created_at"}:
+        with_value.sort(
+            key=lambda item: _datetime_rank(getattr(item, sort_by)),
+            reverse=sort_order == "desc",
+        )
+    else:
+        with_value.sort(key=lambda item: getattr(item, sort_by), reverse=sort_order == "desc")
+    return with_value + without_value
+
+
+@pytest.fixture(scope="module")
+def large_record_list():
+    base = datetime.now() - timedelta(days=2)
+    jobs = [f"j-{i}" for i in range(5)]
+    uuids = ["R001"] + [f"r-{i:05d}" for i in range(1, _LOGICAL_RECORDS)]
+    template = _list_row("template", **{"attributes.record.body": "{}"})
+
+    def version(i, reviewed=False):
+        written = base + timedelta(
+            seconds=_LOGICAL_RECORDS + _REVIEW_REVISIONS - i if reviewed else i
+        )
+        return {
+            **template,
+            "period": _period(written),
+            "attributes.uuid": uuids[i],
+            "attributes.job_uuid": jobs[i % len(jobs)],
+            "attributes.target_id": f"trace-{uuids[i]}",
+            "attributes.review_status": "confirmed" if reviewed else "pending",
+            "attributes.reviewed_at": str(int(written.timestamp())) if reviewed else "",
+        }
+
+    reader = _SqliteReader(version(i) for i in range(_LOGICAL_RECORDS))
+    with closing(reader.db):
+        # The initial R001 is first and its appended review is the last physical row.
+        reader.add(version(i, reviewed=True) for i in reversed(range(_REVIEW_REVISIONS)))
+        reader.db.execute(
+            "CREATE INDEX record_uuid ON agentlens_trace (COALESCE(`attributes.uuid`, ''))"
+        )
+        store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
+        yield store, jobs, uuids
+
+
+def test_record_list_counts_and_pages_60k_logical_records_over_100k_rows(large_record_list):
+    store, jobs, uuids = large_record_list
+    limit = 200
+    for offset in range(0, _LOGICAL_RECORDS + limit, limit):
+        items, total = store.query_record_list(
+            job_uuid=jobs, limit=limit, offset=offset, sort_by="uuid", sort_order="asc"
+        )
+        assert total == _LOGICAL_RECORDS
+        assert [item.uuid for item in items] == uuids[offset : offset + limit]
+        for i, item in enumerate(items, offset):
+            assert item.review_status == (
+                ReviewStatus.CONFIRMED if i < _REVIEW_REVISIONS else ReviewStatus.PENDING
+            )
+
+
+def test_record_list_pending_filter_never_returns_superseded_r001(large_record_list):
+    store, jobs, uuids = large_record_list
+    items, total = store.query_record_list(job_uuid=jobs, review_status="pending")
+    assert total == _LOGICAL_RECORDS - _REVIEW_REVISIONS
+    assert [item.uuid for item in items] == uuids[_REVIEW_REVISIONS : _REVIEW_REVISIONS + 50]
+    assert store.query_record_list(
+        job_uuid=jobs, review_status="pending", keyword="trace-R001"
+    ) == ([], 0)
+    items, total = store.query_record_list(
+        job_uuid=jobs, review_status="confirmed", keyword="trace-R001"
+    )
+    assert total == 1
+    assert [(item.uuid, item.review_status) for item in items] == [("R001", ReviewStatus.CONFIRMED)]
+
+
+def _ordering_rows():
+    rows = []
+    instants = [
+        "2026-12-30T10:00:00Z",
+        "2026-12-30T18:00:00+08:00",
+        "2026-12-30 18:00:00",
+        "2026-12-30T18:00:00.000001",
+        "2026-12-30T09:59:59.999999+00:00",
+        "1767088800",
+        "1767088800000",
+        "",
+        None,
+        "not-a-date",
+        "2026-12-30T10:00:00Z",
+        "2026-02-30T10:00:00",
+    ]
+    for i, instant in enumerate(instants):
+        rows.append(
+            _list_row(
+                f"r-{i:02d}",
+                **{
+                    "attributes.job_uuid": f"j-{i % 2}",
+                    "attributes.target_id": ["trace-b", "trace-a", ""][i % 3],
+                    "attributes.verdict": ["bad", "good", "failed"][i % 3],
+                    "attributes.review_status": ["pending", "confirmed"][i % 2],
+                    "attributes.reviewed_at": instants[(i + 3) % len(instants)],
+                    "attributes.diagnosed_at": instant,
+                    "attributes.target_created_at": instants[(i + 7) % len(instants)],
+                },
+            )
+        )
+    # Older version of r-00 that must not appear.
+    rows.append(_list_row("r-00", period=_period(datetime.now() - timedelta(hours=3))))
+    return rows
+
+
+@pytest.mark.parametrize("sort_order", ["asc", "desc"])
+@pytest.mark.parametrize(
+    "sort_by",
+    [
+        "uuid",
+        "target_id",
+        "verdict",
+        "review_status",
+        "reviewed_at",
+        "diagnosed_at",
+        "target_created_at",
+    ],
+)
+def test_record_list_total_order_ties_and_null_datetimes_across_jobs(
+    fixed_offset_tz, sort_by, sort_order
+):
+    store = DiagnosisRecordStore(
+        _SqliteReader(_ordering_rows()), InMemoryAntcollectorClient(), table="agentlens_trace"
+    )
+    kwargs = {"job_uuid": ["j-0", "j-1"], "sort_by": sort_by, "sort_order": sort_order}
+
+    paged = []
+    for offset in range(0, 12, 3):
+        items, total = store.query_record_list(task_uuid="t-1", offset=offset, limit=3, **kwargs)
+        assert total == 12
+        assert len(items) == 3
+        paged.extend(items)
+    everything, total = store.query_record_list(task_uuid="t-1", limit=200, **kwargs)
+
+    assert total == len(paged) == 12
+    assert [item.uuid for item in paged] == [
+        item.uuid for item in _expected_order(everything, sort_by, sort_order)
+    ]
+    if sort_by in {"reviewed_at", "diagnosed_at", "target_created_at"}:
+        values = [getattr(item, sort_by) for item in paged]
+        assert values[-4:] == [None] * 4
+
+
+def test_record_list_same_attempt_same_period_prefers_reviewed_version():
+    period = _period(datetime.now() - timedelta(hours=1))
+    reviewed = _list_row(
+        "r-tie",
+        period=period,
+        **{
+            "attributes.review_status": "confirmed",
+            "attributes.reviewed_at": datetime.now().isoformat(),
+        },
+    )
+    unreviewed = _list_row("r-tie", period=period)
+    for rows in ([reviewed, unreviewed], [unreviewed, reviewed]):
+        store = DiagnosisRecordStore(
+            _SqliteReader(rows), InMemoryAntcollectorClient(), table="agentlens_trace"
+        )
+        items, total = store.query_record_list(job_uuid="j-1")
+        assert total == 1
+        assert [item.review_status for item in items] == [ReviewStatus.CONFIRMED]
+        items, total = store.query_record_list(job_uuid="j-1", review_status="pending")
+        assert (items, total) == ([], 0)
+
+
+def test_record_list_keyword_is_post_dedup_and_escaped():
+    old = _period(datetime.now() - timedelta(hours=2))
+    rows = [
+        _list_row("r-old", period=old, **{"attributes.summary": "Needle in old version"}),
+        _list_row("r-old", **{"attributes.summary": "rewritten"}),
+        _list_row("r-new", **{"attributes.summary": "has a NEEDLE"}),
+        _list_row("r-percent", **{"attributes.summary": "100%_done!'s"}),
+        _list_row("r-plain", **{"attributes.summary": "1000 done", "attributes.target_id": "x"}),
+    ]
+    reader = _SqliteReader(rows)
+    store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
+
+    def uuids(keyword):
+        items, total = store.query_record_list(job_uuid="j-1", keyword=keyword)
+        assert total == len(items)
+        return {item.uuid for item in items}
+
+    assert uuids("needle") == {"r-new"}
+    assert "ESCAPE '!'" in reader.sql
+    for keyword in ("%", "0%_d", "_", "!", "'s", "!'"):
+        assert uuids(keyword) == {"r-percent"}
+    assert uuids("trace-r-PLAIN") == set()
+    assert uuids("TRACE-R-OLD") == {"r-old"}
+    store.query_record_list(job_uuid="j-1")
+    assert "ESCAPE" not in reader.sql
+
+
+def test_record_list_excludes_unrequested_jobs_from_partitions_and_total():
+    period = _period(datetime.now() - timedelta(hours=2))
+    rows = [
+        _list_row("r-shared", period=period),
+        _list_row(
+            "r-shared",
+            period=period,
+            **{"attributes.job_uuid": "j-foreign", "attributes.review_status": "confirmed"},
+        ),
+        _list_row("r-foreign", **{"attributes.job_uuid": "j-foreign"}),
+    ]
+    store = DiagnosisRecordStore(
+        _SqliteReader(rows), InMemoryAntcollectorClient(), table="agentlens_trace"
+    )
+
+    items, total = store.query_record_list(job_uuid="j-1")
+    assert total == 1
+    assert [(item.uuid, item.job_uuid, item.review_status) for item in items] == [
+        ("r-shared", "j-1", ReviewStatus.PENDING)
+    ]
+    items, total = store.query_record_list(job_uuid="j-1", review_status="confirmed")
+    assert (items, total) == ([], 0)
+
+
+def test_record_list_response_uses_one_snapshot_for_tied_reviews():
+    class InterleavingReader(_SqliteReader):
+        pending_rows = []
+
+        def iter_query(self, sql, **kwargs):
+            rows = list(super().iter_query(sql, **kwargs))
+            if "_total_count" in sql and self.pending_rows:
+                self.add(self.pending_rows)
+                self.pending_rows = []
+            return iter(rows)
+
+    period = _period(datetime.now() - timedelta(hours=1))
+    reader = InterleavingReader(
+        [_list_row("r-a", period=period), _list_row("r-b"), _list_row("r-c")]
+    )
+    store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
+    review = _list_row(
+        "r-a",
+        period=period,
+        **{"attributes.review_status": "confirmed", "attributes.reviewed_at": period},
+    )
+
+    reader.pending_rows = [review]
+    items, total = store.query_record_list(
+        job_uuid="j-1", sort_by="uuid", sort_order="asc", review_status="pending"
+    )
+    assert len(reader.statements) == 1
+    assert total == 3
+    assert [(item.uuid, item.review_status.value) for item in items] == [
+        ("r-a", "pending"),
+        ("r-b", "pending"),
+        ("r-c", "pending"),
+    ]
+
+    items, total = store.query_record_list(job_uuid="j-1", sort_by="uuid", sort_order="asc")
+    assert items[0].review_status == ReviewStatus.CONFIRMED
+    items, total = store.query_record_list(job_uuid="j-1", review_status="pending")
+    assert total == 2
+    assert {item.uuid for item in items} == {"r-b", "r-c"}
+
+
+def test_record_list_strict_reader_enforces_time_windows():
+    now = datetime.now()
+    rows = [
+        _list_row("r-inside", **{"attributes.target_created_at": _period(now - timedelta(days=3))}),
+        _list_row(
+            "r-old-target",
+            **{"attributes.target_created_at": _period(now - timedelta(days=9))},
+        ),
+        _list_row(
+            "r-future-target",
+            **{"attributes.target_created_at": _period(now + timedelta(days=1))},
+        ),
+        _list_row(
+            "r-old-period",
+            period=_period(now - timedelta(days=8)),
+            **{"attributes.target_created_at": _period(now - timedelta(days=3))},
+        ),
+    ]
+    store = DiagnosisRecordStore(
+        _SqliteReader(rows), InMemoryAntcollectorClient(), table="agentlens_trace"
+    )
+
+    items, total = store.query_record_list(job_uuid="j-1")
+    assert total == 1
+    assert [item.uuid for item in items] == ["r-inside"]
+    items, total = store.query_record_list(
+        job_uuid="j-1",
+        start_time=(now - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),
+        end_time=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    assert {item.uuid for item in items} == {"r-inside", "r-old-target", "r-old-period"}
+    items, total = store.query_record_list(job_uuid="j-1", task_uuid="t-1")
+    assert total == 4
+
+
+def test_record_list_shows_feedback_committed_earlier_in_the_current_second(monkeypatch):
+    import agentlens.service.diagnosis_record_store as module
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 28, 16, 10, 40, 996129)
+
+    created = {"attributes.target_created_at": "2026-10-27 12:00:00.000000"}
+    rows = [
+        _list_row("R001", period="2026-10-28 15:00:00.000000", **created),
+        _list_row(
+            "R001",
+            period="2026-10-28 16:10:40.116882",
+            **created,
+            **{
+                "attributes.review_status": "confirmed",
+                "attributes.reviewed_at": "2026-10-28T16:10:40.116882",
+            },
+        ),
+    ]
+    store = DiagnosisRecordStore(
+        _SqliteReader(rows), InMemoryAntcollectorClient(), table="main.agentlens_trace"
+    )
+    monkeypatch.setattr(module, "datetime", Clock)
+
+    assert store.query_record_list(job_uuid="j-1", review_status="pending") == ([], 0)
+    items, total = store.query_record_list(job_uuid="j-1")
+    assert total == 1
+    assert [item.review_status for item in items] == [ReviewStatus.CONFIRMED]
+    assert "FROM `main`.`agentlens_trace`" in store.reader.sql
+
+
+def test_record_list_offset_past_end_returns_exact_total():
+    reader = _SqliteReader([_list_row("r-a"), _list_row("r-b")])
+    store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
+
+    assert store.query_record_list(job_uuid="j-1", offset=5) == ([], 2)
+    assert len(reader.statements) == 1
+    assert store.query_record_list(job_uuid="j-1", offset=2**64) == ([], 2)
+    assert store.query_record_list(job_uuid="j-1", limit=0) == ([], 2)
+    with pytest.raises(ValueError, match="negative"):
+        store.query_record_list(job_uuid="j-1", offset=-1)
+
+    empty = _SqliteReader()
+    store = DiagnosisRecordStore(empty, InMemoryAntcollectorClient(), table="agentlens_trace")
+    assert store.query_record_list(job_uuid="j-1") == ([], 0)
+    assert len(empty.statements) == 1

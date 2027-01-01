@@ -1,9 +1,11 @@
 import json
 import re
 import time
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import closing, nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from itertools import chain
 from typing import Any
 
 from agentlens.domain.diagnosis_record import (
@@ -22,7 +24,7 @@ from agentlens.domain.trace_source import (
 )
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
-from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
+from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect, quote_identifier
 from agentlens.service.trace_deletion import NativeTraceDeletion
 
 
@@ -400,7 +402,6 @@ def _dedup_latest(records: list[DiagnosisRecord]) -> list[DiagnosisRecord]:
 
 
 _LIST_COLUMNS = (
-    "period",
     "attributes.uuid",
     "attributes.task_uuid",
     "attributes.job_uuid",
@@ -417,14 +418,12 @@ _LIST_COLUMNS = (
     "attributes.reviewed_at",
     "attributes.diagnosed_at",
     "attributes.target_created_at",
-    "attributes.attempt",
+    "attributes.record.body",
 )
 
 _OPTIONAL_LIST_COLUMNS = ("attributes.owner_id", "attributes.exp_ver_id", "attributes.model")
-_LIST_REQUIRED_COLUMNS = tuple(
-    column for column in _LIST_COLUMNS if column not in _OPTIONAL_LIST_COLUMNS
-)
 _MISSING_FIELD_PATTERNS = (
+    re.compile(r"no such column: (?:\w+\.)?(attributes\.\w+)", re.IGNORECASE),
     re.compile(r'no field named\s+["`]([^"`]+)["`]', re.IGNORECASE),
     re.compile(r'unknown column\s+["`]?([a-zA-Z0-9_.]+)["`]?', re.IGNORECASE),
     re.compile(r'invalid column\s+["`]?([a-zA-Z0-9_.]+)["`]?', re.IGNORECASE),
@@ -440,7 +439,7 @@ def _missing_optional_column(error: SignozQueryError) -> str | None:
     # appends a complete list of valid fields; scanning the whole message can
     # therefore mistake a valid field (for example owner_id) for the missing
     # one when attributes.model is absent.
-    message = str(error)
+    message = str(getattr(error.__cause__, "orig", None) or error)
     for pattern in _MISSING_FIELD_PATTERNS:
         match = pattern.search(message)
         if not match:
@@ -467,12 +466,18 @@ _LIST_DATETIME_SORT_FIELDS = {
     "diagnosed_at",
     "target_created_at",
 }
-_RECORD_LIST_QUERY_LIMIT = 50_000
+_RECORD_LIST_STREAM_BATCH_SIZE = 500
+_LOCAL_OFFSET_PARAM = "local_utc_offset_us"
 
 
 def _datetime_rank(value: Any) -> float:
     normalized = normalize_record_datetime(value)
     return normalized.timestamp() if normalized is not None else float("-inf")
+
+
+def _local_utc_offset_us() -> int:
+    offset = datetime.now().astimezone().utcoffset()
+    return int(offset.total_seconds() * 1_000_000) if offset is not None else 0
 
 
 def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
@@ -484,26 +489,6 @@ def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
         if value not in normalized:
             normalized.append(value)
     return normalized
-
-
-def _dedup_list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    best: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        d = _strip_prefix(row)
-        uuid = str(d["uuid"])
-        candidate = (int(d.get("attempt") or 0), _datetime_rank(d.get("period")))
-        current = best.get(uuid)
-        if current is None:
-            best[uuid] = row
-            continue
-        current_d = _strip_prefix(current)
-        current_rank = (
-            int(current_d.get("attempt") or 0),
-            _datetime_rank(current_d.get("period")),
-        )
-        if candidate > current_rank:
-            best[uuid] = row
-    return list(best.values())
 
 
 def _matches_record_category(
@@ -546,26 +531,6 @@ def _matches_record_category(
     if "schema_version" in snapshot or "score_policy_version" in snapshot:
         return False
     return d["diagnoser_uuid"] in legacy_diagnoser_uuids
-
-
-def _sort_list_items(
-    items: list[DiagnosisRecordListItem], sort_by: str, sort_order: str
-) -> list[DiagnosisRecordListItem]:
-    if sort_by not in _LIST_SORT_FIELDS:
-        raise ValueError(f"unsupported record list sort field: {sort_by!r}")
-    if sort_order not in {"asc", "desc"}:
-        raise ValueError(f"unsupported record list sort order: {sort_order!r}")
-    items = sorted(items, key=lambda item: item.uuid)
-    with_value = [item for item in items if getattr(item, sort_by) is not None]
-    without_value = [item for item in items if getattr(item, sort_by) is None]
-    if sort_by in _LIST_DATETIME_SORT_FIELDS:
-        with_value.sort(
-            key=lambda item: _datetime_rank(getattr(item, sort_by)),
-            reverse=sort_order == "desc",
-        )
-    else:
-        with_value.sort(key=lambda item: getattr(item, sort_by), reverse=sort_order == "desc")
-    return with_value + without_value
 
 
 class DiagnosisRecordStore:
@@ -639,9 +604,10 @@ class DiagnosisRecordStore:
         # An exact Task identifies its retained batch, including old source Traces.
         if task_uuid and start_time is None and end_time is None:
             return []
-        # Windowed reads also bound the physical scan. Use now as its upper bound
-        # so delayed writes and later feedback versions remain visible.
-        return self._time_where(start_time, None, default_days) + self._target_time_where(
+        # Windowed reads also bound the physical scan. End it a minute after now so
+        # delayed writes and feedback committed in the current second remain visible.
+        scan_end = (datetime.now() + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+        return self._time_where(start_time, scan_end, default_days) + self._target_time_where(
             start_time, end_time, default_days
         )
 
@@ -766,17 +732,25 @@ class DiagnosisRecordStore:
         job_uuids = [job_uuid] if isinstance(job_uuid, str) else list(dict.fromkeys(job_uuid))
         if not job_uuids:
             return [], 0
+        if limit < 0 or offset < 0:
+            raise ValueError("record list limit and offset must not be negative")
+        if sort_by not in _LIST_SORT_FIELDS:
+            raise ValueError(f"unsupported record list sort field: {sort_by!r}")
+        if sort_order not in {"asc", "desc"}:
+            raise ValueError(f"unsupported record list sort order: {sort_order!r}")
         job_col = self._c("attributes.job_uuid")
         verdict_col = self._c("attributes.verdict")
         owner_col = self._c("attributes.owner_id")
         diagnoser_col = self._c("attributes.diagnoser_uuid")
         task_col = self._c("attributes.task_uuid")
         exp_ver_col = self._c("attributes.exp_ver_id")
+        exact = self.dialect.exact_text
+        where = self._base_where()
         if len(job_uuids) == 1:
-            where = [*self._base_where(), f"{job_col} = '{_esc(job_uuids[0])}'"]
+            where.append(f"{exact(job_col)} = '{_esc(job_uuids[0])}'")
         else:
             values = ",".join(f"'{_esc(value)}'" for value in job_uuids)
-            where = [*self._base_where(), f"{job_col} IN ({values})"]
+            where.append(f"{exact(job_col)} IN ({values})")
         verdicts: set[str] | None = None
         if isinstance(verdict, list):
             verdicts = {_esc(value) for value in verdict}
@@ -788,8 +762,7 @@ class DiagnosisRecordStore:
             values = ",".join(f"'{value}'" for value in sorted(verdicts))
             where.append(f"{verdict_col} IN ({values})")
         if owner_id:
-            owner_id = _esc(owner_id)
-            where.append(f"{owner_col} = '{owner_id}'")
+            where.append(f"{exact(owner_col)} = '{_esc(owner_id)}'")
         if isinstance(diagnoser_uuid, list):
             diagnoser_uuids = list(dict.fromkeys(diagnoser_uuid))
             if not diagnoser_uuids:
@@ -814,85 +787,190 @@ class DiagnosisRecordStore:
             models.add("")
         where += self._record_time_where(start_time, end_time, task_uuid=task_uuid)
 
-        def _query(columns: tuple[str, ...]) -> list[dict[str, Any]]:
-            # Preserve SQL NULL and JSON null until list items normalize both to "".
-            model_col = self.dialect.nullable_text_col("attributes.model")
-            selected = ", ".join(
-                f"{model_col} AS `attributes.model`"
-                if column == "attributes.model"
-                else self.dialect.select_col(column)
-                for column in columns
+        parameters: dict[str, Any] = {_LOCAL_OFFSET_PARAM: _local_utc_offset_us()}
+        post = ["_rn = 1"]
+        if review_status is not None:
+            post.append(f"{exact('`attributes.review_status`')} = :review_status")
+            parameters["review_status"] = review_status
+        if keyword:
+            post.append(
+                "("
+                + " OR ".join(
+                    f"{exact(f'LOWER({quote_identifier(name)})')} LIKE :keyword ESCAPE '!'"
+                    for name in ("attributes.target_id", "attributes.summary")
+                )
+                + ")"
             )
-            sql = f"SELECT {selected} FROM {self.table} WHERE " + " AND ".join(where)
-            parameters = {}
-            if models and "attributes.model" in columns:
-                parameters = {f"model_{i}": value for i, value in enumerate(sorted(models))}
-                placeholders = ", ".join(f":{key}" for key in parameters)
-                predicate = f"{model_col} IN ({placeholders})"
-                if "" in models:
-                    predicate = f"({predicate} OR {model_col} IS NULL)"
-                sql += f" AND {predicate}"
-            sql += f" LIMIT {_RECORD_LIST_QUERY_LIMIT}"
-            if parameters:
-                return self.reader.query(sql, parameters=parameters)
-            return self.reader.query(sql)
+            escaped = keyword.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            parameters["keyword"] = f"%{escaped}%"
+        if category is None and frozen_diagnoser_by_task is not None:
+            pairs = []
+            for task, diagnosers in frozen_diagnoser_by_task.items():
+                for diagnoser in diagnosers:
+                    i = len(pairs)
+                    parameters[f"ft_{i}"] = task
+                    parameters[f"fd_{i}"] = diagnoser
+                    pairs.append(f"(:ft_{i}, :fd_{i})")
+            if not pairs:
+                return [], 0
+            post.append(
+                f"({exact('`attributes.task_uuid`')}, {exact('`attributes.diagnoser_uuid`')}) "
+                f"IN ({', '.join(pairs)})"
+            )
 
         columns = list(_LIST_COLUMNS)
-        columns.append("attributes.record.body")
         while True:
+            predicates = list(where)
+            if models and "attributes.model" in columns:
+                model_col = self.dialect.nullable_text_col("attributes.model")
+                model_params = {f"model_{i}": value for i, value in enumerate(sorted(models))}
+                parameters.update(model_params)
+                keys = ", ".join(f":{key}" for key in model_params)
+                model_key = exact(f"COALESCE({model_col}, '')")
+                predicates.append(f"{model_key} IN ({keys})")
+            sql = self._list_sql(
+                columns,
+                predicates,
+                post,
+                sort_by,
+                sort_order,
+                limit=None if category is not None else limit,
+                offset=offset,
+            )
             try:
-                rows = _query(tuple(columns))
+                stream = self.reader.iter_query(
+                    sql,
+                    parameters=parameters,
+                    batch_size=_RECORD_LIST_STREAM_BATCH_SIZE,
+                    log_sql=False,
+                )
+                if category is None:
+                    rows = list(stream)
+                    total = int(rows[0]["_total_count"]) if rows else 0
+                    return [_list_item_from_row(row) for row in rows if row["_rn"]], total
+                first = next(stream, None)
                 break
             except SignozQueryError as error:
                 missing = _missing_optional_column(error)
-                if missing is None:
-                    raise
-                if exp_ver_ids and missing == "attributes.exp_ver_id":
-                    return [], 0
-                if models and "" not in models and missing == "attributes.model":
-                    return [], 0
                 if missing not in columns:
                     raise
+                if (
+                    (owner_id and missing == "attributes.owner_id")
+                    or (exp_ver_ids and missing == "attributes.exp_ver_id")
+                    or (models and "" not in models and missing == "attributes.model")
+                ):
+                    return [], 0
                 columns.remove(missing)
-        rows = _dedup_list_rows(rows)
-        if category is not None:
-            rows = [
-                row
-                for row in rows
-                if _matches_record_category(
-                    row, category, frozen_diagnoser_by_task or {}, legacy_diagnoser_uuids or []
-                )
-            ]
-        items = [_list_item_from_row(row) for row in rows]
-        if owner_id:
-            items = [item for item in items if item.owner_id == owner_id]
-        if review_status is not None:
-            items = [item for item in items if item.review_status.value == review_status]
-        if keyword:
-            normalized_keyword = keyword.casefold()
-            items = [
-                item
-                for item in items
-                if normalized_keyword in item.target_id.casefold()
-                or normalized_keyword in item.summary.casefold()
-            ]
-        if exp_ver_ids:
-            items = [
-                item
-                for item in items
-                if any(f"|{value}|" in item.exp_ver_id for value in exp_ver_ids)
-            ]
-        if models:
-            items = [item for item in items if item.model in models]
-        if category is None and frozen_diagnoser_by_task is not None:
-            items = [
-                item
-                for item in items
-                if item.diagnoser_uuid in frozen_diagnoser_by_task.get(item.task_uuid, [])
-            ]
-        items = _sort_list_items(items, sort_by, sort_order)
-        total = len(items)
-        return items[offset : offset + limit], total
+        with closing(stream):
+            if first is None:
+                return [], 0
+            return self._category_page(
+                chain([first], stream),
+                category,
+                frozen_diagnoser_by_task or {},
+                legacy_diagnoser_uuids or [],
+                limit=limit,
+                offset=offset,
+            )
+
+    def _list_sql(
+        self,
+        columns: list[str],
+        where: list[str],
+        post: list[str],
+        sort_by: str,
+        sort_order: str,
+        *,
+        limit: int | None,
+        offset: int,
+    ) -> str:
+        d = self.dialect
+        table = ".".join(quote_identifier(part) for part in self.table.split("."))
+        uuid = d.exact_text(f"COALESCE({self._c('attributes.uuid')}, '')")
+        period = d.period_sort_key(self._c("period"))
+        reviewed = d.datetime_sort_key(
+            self._c("attributes.reviewed_at"), offset_param=_LOCAL_OFFSET_PARAM
+        )
+        sort_col = self._c(f"attributes.{sort_by}")
+        sort_value = (
+            d.datetime_sort_key(sort_col, offset_param=_LOCAL_OFFSET_PARAM)
+            if sort_by in _LIST_DATETIME_SORT_FIELDS
+            else d.exact_text(f"COALESCE({sort_col}, '')")
+        )
+        order = f" ORDER BY _sort_value IS NULL, _sort_value {sort_order.upper()}, _uuid_key"
+        predicates = " AND ".join(where)
+        filters = " AND ".join(post)
+        projected = ", ".join(quote_identifier(c) for c in columns)
+        selected = ", ".join(
+            f"{d.nullable_text_col(c)} AS {quote_identifier(c)}"
+            if c == "attributes.model"
+            else d.select_col(c)
+            for c in columns
+        )
+
+        # Break version ties on every field that can affect filtering or ordering.
+        keys = (
+            "attributes.review_status",
+            "attributes.summary",
+            "attributes.target_id",
+            "attributes.verdict",
+            "attributes.diagnosed_at",
+            "attributes.target_created_at",
+            "attributes.task_uuid",
+            "attributes.diagnoser_uuid",
+        )
+        version = (
+            f"PARTITION BY {uuid} ORDER BY {d.int_or_zero('attributes.attempt')} DESC, "
+            f"{period} DESC, {reviewed} DESC, " + ", ".join(d.exact_text(self._c(c)) for c in keys)
+        )
+        ties = ", ".join(d.exact_text(self._c(c)) for c in columns if c not in keys)
+        full_rank = f"ROW_NUMBER() OVER ({version}, {ties}) AS _rn"
+        if limit is None:
+            return (
+                f"WITH ranked AS (SELECT {selected}, {uuid} AS _uuid_key, "
+                f"{sort_value} AS _sort_value, {full_rank} FROM {table} WHERE {predicates}) "
+                f"SELECT {projected} FROM ranked WHERE {filters}{order}"
+            )
+
+        # Rank narrow keys first. Reapply the same scope and order only to page UUIDs
+        # for body projection, all in one statement, including an out-of-range total.
+        fields = ", ".join(d.select_col(c) for c in keys if quote_identifier(c) in filters)
+        if fields:
+            fields += ", "
+        return (
+            f"WITH ranked AS (SELECT {fields}{uuid} AS _uuid_key, {sort_value} AS _sort_value, "
+            f"ROW_NUMBER() OVER ({version}) AS _rn FROM {table} WHERE {predicates}), "
+            f"filtered AS (SELECT _uuid_key, _sort_value FROM ranked WHERE {filters}), "
+            f"page_keys AS (SELECT * FROM filtered{order} "
+            f"LIMIT {int(limit)} OFFSET {min(int(offset), 2**63 - 1)}), "
+            f"hydrated AS (SELECT {selected}, _uuid_key, _sort_value, {full_rank} "
+            f"FROM {table} JOIN page_keys ON {uuid} = _uuid_key WHERE {predicates}) "
+            f"SELECT {projected}, _rn, _total_count "
+            "FROM (SELECT COUNT(*) AS _total_count FROM filtered) totals "
+            f"LEFT JOIN hydrated ON _rn = 1{order}"
+        )
+
+    @staticmethod
+    def _category_page(
+        rows: Iterator[dict[str, Any]],
+        category: str,
+        frozen_diagnoser_by_task: dict[str, list[str]],
+        legacy_diagnoser_uuids: list[str],
+        *,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[DiagnosisRecordListItem], int]:
+        items = []
+        total = 0
+        for row in rows:
+            if not _matches_record_category(
+                row, category, frozen_diagnoser_by_task, legacy_diagnoser_uuids
+            ):
+                continue
+            if offset <= total < offset + limit:
+                items.append(_list_item_from_row(row))
+            total += 1
+        return items, total
 
     def query_records_multi(
         self,

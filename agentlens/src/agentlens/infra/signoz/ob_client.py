@@ -12,7 +12,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import closing, contextmanager
 from datetime import date
 from typing import Any
 
@@ -114,7 +115,8 @@ class SignozObClient:
         engine: Engine | None = None,
     ) -> None:
         self._log = get_logger("signoz.ob")
-        connect_args = {"read_timeout": int(max(1.0, timeout_sec))} if engine is None else None
+        self._timeout_sec = max(1.0, timeout_sec)
+        connect_args = {"read_timeout": int(self._timeout_sec)} if engine is None else None
         self._engine = engine or make_engine(
             url,
             sql_log_enabled=sql_log_enabled,
@@ -157,6 +159,29 @@ class SignozObClient:
             preserve_attribute_types=preserve_attribute_types,
         )
 
+    def iter_query(
+        self,
+        sql: str,
+        *,
+        parameters: dict[str, Any] | None = None,
+        batch_size: int = 500,
+        log_sql: bool = True,
+    ) -> Generator[dict[str, Any], None, None]:
+        """Stream rows server-side; the connection stays open while the generator lives.
+
+        The statement runs under ``timeout_sec`` on the server instead of the session's
+        ``ob_query_timeout`` (10 s by default); a hint after the first ``SELECT`` covers
+        the whole ``WITH`` statement.
+        """
+        hint = f"/*+ QUERY_TIMEOUT({int(self._timeout_sec * 1_000_000)}) */"
+        sql = sql.replace("SELECT", f"SELECT {hint}", 1)
+        with self._query_connection(sql if log_sql else None) as conn:
+            conn.execution_options(stream_results=True, max_row_buffer=batch_size)
+            with closing(conn.execute(text(sql), parameters or {})) as result:
+                for partition in result.mappings().partitions(batch_size):
+                    for row in partition:
+                        yield flatten_signoz_row(row)
+
     def _fetch_rows(
         self,
         execute: Callable[[Connection], CursorResult[Any]],
@@ -164,11 +189,20 @@ class SignozObClient:
         visible_sql: str | None,
         preserve_attribute_types: tuple[str, ...],
     ) -> list[dict[str, Any]]:
+        with self._query_connection(visible_sql) as conn:
+            rows = execute(conn).mappings().all()
+        return [
+            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
+            for row in rows
+        ]
+
+    @contextmanager
+    def _query_connection(self, visible_sql: str | None) -> Iterator[Connection]:
         logged_sql = visible_sql if visible_sql is not None else "<redacted>"
         self._log.info("signoz.query", sql=logged_sql)
         try:
             with self._engine.connect() as conn:
-                rows = execute(conn).mappings().all()
+                yield conn
         except DBAPIError as exc:
             message = str(exc.orig) if exc.orig is not None else str(exc)
             self._log.warning(
@@ -179,10 +213,6 @@ class SignozObClient:
             raise SignozQueryError(message) from exc
         except SQLAlchemyError as exc:
             raise SignozQueryError(str(exc)) from exc
-        return [
-            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
-            for row in rows
-        ]
 
     def close(self) -> None:
         self._engine.dispose()

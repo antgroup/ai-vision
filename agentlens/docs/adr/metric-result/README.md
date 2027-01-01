@@ -63,6 +63,7 @@ scope: Per-metric diagnostic facts, status, and evidence
 | Diagnosis Record ↔ Metric Result | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |
 | Diagnosis Record ↔ Metric Result | [diagnosis-record/query-contract@20261012-2310](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261012-2310) | Task 保留期后读取 Record 自身冻结定义 |
 | Diagnosis Record ↔ Metric Result | [diagnosis-record/query-contract@20261028-1518](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261028-1518) | Read an exact Task batch without an implicit source-time window |
+| Diagnosis Record ↔ Metric Result | [diagnosis-record/query-contract@20261231-1846](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261231-1846) | Return complete diagnosis record list pages without a physical-candidate cap |
 | Diagnosis Record ↔ Metric Result | [diagnosis-record/verdict-derivation@20260823-1933](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | 从 Execution 与 Metric 派生记录结论和摘要 |
 | Executor ↔ Metric Result | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
 | Executor ↔ Metric Result | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |

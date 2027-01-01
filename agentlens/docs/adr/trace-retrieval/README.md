@@ -34,6 +34,7 @@ scope: Diagnostic candidate queries, full Trace retrieval, and detail replay
 | Diagnosis Record → Trace Retrieval | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |
 | Diagnosis Record → Trace Retrieval | [diagnosis-record/query-contract@20261012-2310](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261012-2310) | Task 保留期后读取 Record 自身冻结定义 |
 | Diagnosis Record → Trace Retrieval | [diagnosis-record/query-contract@20261028-1518](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261028-1518) | Read an exact Task batch without an implicit source-time window |
+| Diagnosis Record → Trace Retrieval | [diagnosis-record/query-contract@20261231-1846](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261231-1846) | Return complete diagnosis record list pages without a physical-candidate cap |
 | Executor → Trace Retrieval | [executor/pre-evaluation@20260823-0234](../executor/pre-evaluation.md#executor-pre-evaluation20260823-0234) | pre-evaluate 只决定轻量终结或继续完整评估 |
 | Executor → Trace Retrieval | [executor/pre-evaluation@20260823-1933](../executor/pre-evaluation.md#executor-pre-evaluation20260823-1933) | pre-evaluate 以 DiagnosisResult 返回轻量终态 |
 | Executor → Trace Retrieval | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |

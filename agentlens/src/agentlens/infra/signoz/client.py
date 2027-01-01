@@ -1,17 +1,25 @@
+import json
 import re
+import sqlite3
 from collections import defaultdict
+from collections.abc import Generator
+from contextlib import closing
 from datetime import datetime
 from typing import Any, Protocol
 
 from sqlalchemy import Select
 from sqlalchemy.dialects import mysql
 
-from agentlens.infra.signoz.dialect import source_period_nanos
+from agentlens.infra.signoz.dialect import quote_identifier, source_period_nanos
 
 _SQL_QUOTED = r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`"
 _CONJUNCTION_GROUPING = re.compile(
     rf"({_SQL_QUOTED}|\bIN\s*\((?:{_SQL_QUOTED}|[^()'\"`])*\))|[()]",
     re.IGNORECASE,
+)
+# Record-store time bounds that the in-memory stub does not enforce.
+_STUB_TIME_PREDICATE = re.compile(
+    r"`(?:period|attributes\.target_created_at)` (?:>=|<) '(?:''|[^'])*'"
 )
 
 
@@ -37,11 +45,23 @@ class SignozClient(Protocol):
         preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]: ...
 
+    def iter_query(
+        self,
+        sql: str,
+        *,
+        parameters: dict[str, Any] | None = None,
+        batch_size: int = 500,
+        log_sql: bool = True,
+    ) -> Generator[dict[str, Any], None, None]: ...
+
 
 class InMemorySignozClient:
     """Test/local adapter with simple AND predicates and an optional shared store.
 
     Use a SQL-backed fixture for OR expressions; this adapter is not a full SQL engine.
+    Single-table statements starting with ``WITH`` run on SQLite with native parameters.
+    Like the simple path, they skip ``period`` / ``attributes.target_created_at`` bounds
+    for diagnosis records.
     """
 
     def __init__(self, store: dict[str, list[dict]] | None = None) -> None:
@@ -55,6 +75,8 @@ class InMemorySignozClient:
         parameters: dict[str, Any] | None = None,
         preserve_attribute_types: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
+        if sql.lstrip()[:4].upper() == "WITH":
+            return list(self.iter_query(sql, parameters=parameters))
         if parameters is not None:
             # Test adapter only; production uses SQLAlchemy bound parameters.
             from agentlens.infra.signoz.dialect import quote_literal
@@ -134,6 +156,50 @@ class InMemorySignozClient:
         if limit_match:
             result = result[: int(limit_match.group(1))]
         return result
+
+    def iter_query(
+        self,
+        sql: str,
+        *,
+        parameters: dict[str, Any] | None = None,
+        batch_size: int = 500,
+        log_sql: bool = True,
+    ) -> Generator[dict[str, Any], None, None]:
+        if sql.lstrip()[:4].upper() != "WITH":
+            yield from self.query(sql, log_sql=log_sql, parameters=parameters)
+            return
+        table = re.split(r"\bFROM\s+", sql, maxsplit=1, flags=re.IGNORECASE)[1].split()[0]
+        table = table.rstrip(")").strip("`")
+        rows = self._tables.get(table, [])
+        if "`name` = 'diagnosis_record'" in sql:
+            if not any(row.get("name") == "diagnosis_record" for row in rows):
+                return
+            sql = _STUB_TIME_PREDICATE.sub("1 = 1", sql)
+        columns = list(dict.fromkeys(key for row in rows for key in row))
+        if not columns:
+            return
+        identifier = quote_identifier(table)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.create_function(
+                "lower", 1, lambda value: None if value is None else str(value).lower()
+            )
+            db.execute(f"CREATE TABLE {identifier} ({', '.join(map(quote_identifier, columns))})")
+            db.executemany(
+                f"INSERT INTO {identifier} VALUES ({', '.join('?' for _ in columns)})",
+                (
+                    [
+                        json.dumps(value) if isinstance(value, (dict, list)) else value
+                        for value in (row.get(column) for column in columns)
+                    ]
+                    for row in rows
+                ),
+            )
+            try:
+                for row in db.execute(sql, parameters or {}):
+                    yield dict(row)
+            except sqlite3.OperationalError as exc:
+                raise SignozQueryError(str(exc)) from exc
 
     def seed(self, table: str, records: list[dict]) -> None:
         self._tables[table].extend(records)

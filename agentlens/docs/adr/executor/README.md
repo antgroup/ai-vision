@@ -112,6 +112,7 @@ scope: Execution plugin contracts, pre-evaluation, and result parsing
 | Diagnosis Record ↔ Executor | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |
 | Diagnosis Record ↔ Executor | [diagnosis-record/query-contract@20261012-2310](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261012-2310) | Task 保留期后读取 Record 自身冻结定义 |
 | Diagnosis Record ↔ Executor | [diagnosis-record/query-contract@20261028-1518](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261028-1518) | Read an exact Task batch without an implicit source-time window |
+| Diagnosis Record ↔ Executor | [diagnosis-record/query-contract@20261231-1846](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20261231-1846) | Return complete diagnosis record list pages without a physical-candidate cap |
 | Diagnosis Record ↔ Executor | [diagnosis-record/verdict-derivation@20260823-1933](../diagnosis-record/verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | 从 Execution 与 Metric 派生记录结论和摘要 |
 | LLM Judge ↔ Executor | [llm-judge/multimodal-message@20260826-1714](../llm-judge/multimodal-message.md#llm-judge-multimodal-message20260826-1714) | 以 OpenAI 图片附件格式发送 Judge 请求 |
 | Metric Result ↔ Executor | [metric-result/evaluation-status@20260823-1933](../metric-result/evaluation-status.md#metric-result-evaluation-status20260823-1933) | 以 Metric verdict 统一表达单指标结论 |
