@@ -144,6 +144,7 @@ def _make_runner(
     session: Session,
 ) -> Runner:
     settings = get_settings()
+    runtime = get_runtime()
     return Runner(
         task_table=TaskTable(session),
         job_table=JobTable(session),
@@ -168,6 +169,7 @@ def _make_runner(
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
         trace_deletion=get_native_trace_deletion(),
+        judge_execution=runtime.judge_execution if runtime is not None else None,
     )
 
 

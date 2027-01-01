@@ -4,8 +4,10 @@ import hashlib
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import MappingProxyType
 from typing import cast
 
@@ -75,6 +77,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.judge_execution import WorkerJudgeExecution
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -448,6 +451,7 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        judge_execution: WorkerJudgeExecution | None = None,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -459,6 +463,8 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._judge_execution = judge_execution
+        self._judge_cancel_event = Event()
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -472,7 +478,30 @@ class Runner:
         self._native_sources: dict[str, NativeTraceSource] = {}
 
     async def run(self, task_uuid: str) -> None:
-        await asyncio.to_thread(self._run_sync, task_uuid)
+        if self._judge_execution is None:
+            await asyncio.to_thread(self._run_sync, task_uuid)
+            return
+        self._judge_cancel_event.clear()
+        # Worker task admission already bounds these threads. Give each admitted
+        # task a thread so Judge waits cannot exhaust the event loop's default pool.
+        loop = asyncio.get_running_loop()
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="task-runner") as pool:
+            execution = loop.run_in_executor(pool, copy_context().run, self._run_sync, task_uuid)
+            try:
+                await asyncio.shield(execution)
+            except asyncio.CancelledError:
+                # Stop new Judge admissions and drain before the caller closes the session.
+                self._judge_cancel_event.set()
+                while not execution.done():
+                    try:
+                        await asyncio.shield(execution)
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception:
+                        break
+                if not execution.cancelled():
+                    execution.exception()
+                raise
 
     def _run_sync(self, task_uuid: str) -> None:
         if self.trace_deletion is None:
@@ -702,6 +731,9 @@ class Runner:
             if executor is None:
                 executor = ExecutorRegistry.create(d.mode.value, exec_name, runtime_spec)
                 self._executor_cache[d.uuid] = executor
+                if self._judge_execution is not None and isinstance(executor, LlmMetricExecutor):
+                    executor.judge_coordinator = self._judge_execution.limiter
+                    executor.judge_cancel_event = self._judge_cancel_event
                 if runtime_spec.get("sandbox", {}).get("mode") == "sandbox":
                     from agentlens.diagnoser.executors.rule.custom.executor import (
                         RuleCustomExecutor,
@@ -1300,9 +1332,16 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                key = (
+                    executor.judge_connection_key()
+                    if self._judge_execution is not None and isinstance(executor, LlmMetricExecutor)
+                    else None
                 )
+                if key is not None and self._judge_execution is not None:
+                    future = self._judge_execution.submit(key, executor, trace)
+                else:
+                    future = _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace)
+                pending.append((item, future))
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:

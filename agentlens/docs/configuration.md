@@ -243,6 +243,29 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 - Master 按 `RUNNING + DISPATCHED` 统计普通 Worker 已占容量，每次派单前检查批内预计负载，
   满额则跳过；同负载时仍非 Master 优先、再按 Worker UUID 排序，不使用轮询
 
+## Worker LLM Judge limits
+
+| Environment variable | Default | Accepted values |
+|---|---|---|
+| `LLM_JUDGE_MAX_CONCURRENCY` | `4` | `1–16` active attempts per model connection |
+| `LLM_JUDGE_MAX_QUEUE` | `16` | `0–64` waiting attempts per connection. `0` requires immediate admission. |
+| `LLM_JUDGE_MAX_WAIT_SECONDS` | `30` | More than `0` and at most `300` seconds per admission, including cooldown time |
+
+Each process shares these limits across its task Runners. The connection UUID identifies a
+connection. Callers without a UUID use the normalized endpoint and model. A 429 pauses
+admissions for that connection for the provider's `Retry-After` delay (seconds or HTTP date),
+clamped to 1–60 seconds. Missing or invalid headers use one second. A single in-flight probe
+can start after the pause. Each three consecutive successful judge responses increase the
+limit by one, up to the configured maximum. A subsequent 429 restarts recovery.
+
+Admitted Worker tasks use their own Runner threads, and connections use separate evaluation
+threads. Each connection can have up to the sum of
+`LLM_JUDGE_MAX_CONCURRENCY` and `LLM_JUDGE_MAX_QUEUE` evaluations in progress, including
+evaluations sleeping between retries. Both evaluation overload and admission failure follow
+the existing judge-unavailable path. Waiting, rejection and cancellation before admission
+consume no request budget. The retry count, per-request HTTP timeout and Task ledger rules
+apply after admission. Cooldowns are local to one process and reset on restart.
+
 ## 日志参数
 
 | 环境变量 | 默认值 | 说明 |
