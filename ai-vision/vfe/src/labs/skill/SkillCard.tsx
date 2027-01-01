@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils"
 
 import { skillProvenanceCounts } from "@/labs/skill/skillDisplay"
+import { knownCount } from "@/labs/skill/skillFailures"
 import type {
   SkillConfigSummary,
   SkillLoadState,
@@ -44,18 +45,40 @@ export function SkillCard({
 }: SkillCardProps) {
   const { t } = useTranslation()
   const name = stat?.name ?? config?.name ?? ""
-  const statsKnown = !!stat || statState === "ready"
-  const hasCalls = (stat?.calls ?? 0) > 0
-  const failedReads = stat?.failedReads ?? 0
+  const unobserved = !stat && statState === "ready"
+  const calls = unobserved ? 0 : knownCount(stat?.calls)
+  const errors = unobserved ? 0 : knownCount(stat?.errors)
+  const hasCalls = calls !== null && calls > 0
+  const failedReads = knownCount(stat?.failedReads)
   const provenance = stat ? skillProvenanceCounts(stat) : null
+  const agents = stat?.sourceAgents?.join(", ") || "—"
   const description =
     config?.description?.trim() || t("labs.skill.card.noDescription")
   // Same four-state health as MCP server cards; imported-only skills with
   // no observed calls stay "unknown" instead of claiming healthy.
   const health =
-    !stat || stat.calls === 0
+    !stat || !hasCalls
       ? "unknown"
       : healthFromErrorRate(stat.errorRate, stat.errors)
+
+  function usageLabel() {
+    if (!stat) {
+      if (statState === "ready") return t("labs.skill.card.usageImported")
+      return t(
+        statState === "loading" ? "labs.common.loading" : "metrics.loadFailed"
+      )
+    }
+    if (hasCalls)
+      return t("labs.skill.card.usage", {
+        agents,
+        time: stat.lastSeen
+          ? formatRelativeTime(stat.lastSeen, t)
+          : t("labs.skill.topic.timeUnknown"),
+      })
+    if (failedReads)
+      return t("labs.skill.provenance.readAttemptAgents", { agents })
+    return calls === 0 ? t("labs.skill.card.usageEmpty") : "—"
+  }
 
   return (
     <article
@@ -79,32 +102,11 @@ export function SkillCard({
           <h3 className="text-base leading-6 font-medium [overflow-wrap:anywhere] text-[var(--color-text-primary)]">
             {name}
           </h3>
-          {statState === "idle" ? null : stat?.sourceAgents.length ? (
+          {statState !== "idle" ? (
             <p className="truncate text-xs leading-5 text-[var(--color-text-description)]">
-              {failedReads > 0 && !hasCalls
-                ? t("labs.skill.provenance.readAttemptAgents", {
-                    agents: stat.sourceAgents.join(", "),
-                  })
-                : t("labs.skill.card.usage", {
-                    agents: stat.sourceAgents.join(", "),
-                    time: stat.lastSeen
-                      ? formatRelativeTime(stat.lastSeen, t)
-                      : t("labs.skill.topic.timeUnknown"),
-                  })}
+              {usageLabel()}
             </p>
-          ) : (
-            <p className="truncate text-xs leading-5 text-[var(--color-text-description)]">
-              {statState !== "ready"
-                ? t(
-                    statState === "loading"
-                      ? "labs.common.loading"
-                      : "metrics.loadFailed"
-                  )
-                : stat
-                  ? t("labs.skill.card.usageEmpty")
-                  : t("labs.skill.card.usageImported")}
-            </p>
-          )}
+          ) : null}
         </div>
         <span
           className={cn(
@@ -124,9 +126,13 @@ export function SkillCard({
         </p>
       ) : null}
 
-      {failedReads > 0 ? (
+      {failedReads ? (
         <p className="text-xs leading-5 text-[var(--color-error)]">
           {t("labs.skill.provenance.failedReads", { count: failedReads })}
+        </p>
+      ) : stat && failedReads === null ? (
+        <p className="text-xs leading-5 text-[var(--color-text-description)]">
+          {t("labs.skill.topic.filterread")} —
         </p>
       ) : null}
 
@@ -163,15 +169,15 @@ export function SkillCard({
       <dl className="mt-auto grid grid-cols-4 gap-2 border-t border-[var(--color-border)] pt-3">
         <Metric
           label={t("labs.skill.provenance.records")}
-          value={statsKnown ? (stat?.calls ?? 0).toLocaleString() : "—"}
+          value={calls?.toLocaleString() ?? "—"}
         />
         <Metric
           label={t("labs.skill.provenance.errors")}
-          value={statsKnown ? (stat?.errors ?? 0).toLocaleString() : "—"}
+          value={errors?.toLocaleString() ?? "—"}
           className={
-            !hasCalls
+            !hasCalls || errors === null
               ? undefined
-              : (stat?.errors ?? 0) > 0
+              : errors > 0
                 ? TONE_TEXT_CLASS.error
                 : stat?.errorRate === null || stat?.errorRate === undefined
                   ? undefined

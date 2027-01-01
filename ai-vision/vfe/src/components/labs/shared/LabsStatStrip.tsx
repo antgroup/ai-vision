@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { cn } from "@/lib/utils"
 
 import { TONE_TEXT_CLASS, type StatTone } from "./labsFormat"
@@ -6,12 +7,12 @@ import { LabsMetricLabel } from "./LabsMetricLabel"
 export interface StatItem {
   label: string
   value: string
-  hint?: string
+  hint?: ReactNode
   help?: string
   tone?: StatTone
 }
 
-export type LabsStatColumns = 4 | 5
+export type LabsStatColumns = 4 | 5 | 6
 
 export function LabsStatStrip({
   items,
@@ -22,10 +23,14 @@ export function LabsStatStrip({
 }) {
   const grid = cn(
     "grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border",
-    columns === 4 ? "lg:grid-cols-4" : "sm:grid-cols-3 lg:grid-cols-5"
+    columns === 4 && "lg:grid-cols-4",
+    columns === 5 && "sm:grid-cols-3 lg:grid-cols-5",
+    columns === 6 && "sm:grid-cols-3 xl:grid-cols-6"
   )
   const cell = cn(
     "flex min-h-24 min-w-0 flex-col gap-1 bg-[var(--color-bg-page)] px-4 py-3",
+    // Fit the label, value and affected count within the loading row height.
+    columns === 6 && "py-2",
     columns === 5 && "last:max-sm:col-span-2 last:sm:max-lg:col-span-2"
   )
 

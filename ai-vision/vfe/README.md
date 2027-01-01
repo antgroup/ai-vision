@@ -36,6 +36,7 @@ dependencies (`pnpm install --frozen-lockfile`):
 ```bash
 pnpm test:decision
 pnpm test:mcp
+pnpm test:skill
 pnpm exec playwright install chromium
 pnpm test:e2e
 ```
@@ -44,6 +45,32 @@ The functional suites cover Choice / Score / Noul interpretation, native and
 inferred decision evidence, reported token totals, Gantt timestamps, MCP secret
 masking, space isolation, administrator permissions and asynchronous sync state.
 They are also included in `pnpm test`.
+
+**Skill failures**
+
+The [Skill catalogue](src/labs/skill/SkillPage.tsx) requests an
+[observation summary](../aivision-py-be/apps/core/views/labs_skill.py)
+for the selected Agent and time window.
+`failedReads` counts unsuccessful SKILL.md reads. Only counted invocations
+contribute to `calls`, `errors` and `errorRate`. A Skill can match both failure
+filters and appears once under **All errors**. The overview buttons and the
+filter menu use the same sets of names. Searching and filtering apply to the
+list while the overview describes the full window.
+
+The catalogue uses reported event totals when available. It can derive a
+missing total only when every Skill in the window has that counter. Missing
+counters leave affected counts unknown, while confirmed failures remain
+filterable. In the drawer,
+`failedRead` distinguishes failure types and `derived` describes provenance.
+The original event requires both a trace ID and a span ID.
+
+These tests replay failed reads, overlapping failures, missing evidence and trace
+navigation with synthetic API responses.
+
+```bash
+pnpm run build:fixture
+pnpm exec playwright test --workers=1 tests/e2e/skillFailedRead.spec.ts tests/e2e/skillFailureFilters.spec.ts
+```
 
 `tests/fixtures/kev-4b-live-2026-10-16.json` preserves sanitized responses from
 four actual SiliconFlow `kev-4b` requests: Choice / Score / Noul, routing, and

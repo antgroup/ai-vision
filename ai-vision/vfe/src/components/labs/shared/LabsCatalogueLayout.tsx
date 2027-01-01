@@ -124,6 +124,13 @@ export function LabsCatalogueResults({
   )
 }
 
+// Keep the result list anchored to the same rows while a scan loads or fails.
+const overviewHeight: Record<LabsStatColumns, string> = {
+  4: "min-h-[195px] lg:min-h-[98px]",
+  5: "min-h-73 sm:min-h-[195px] lg:min-h-[98px]",
+  6: "min-h-73 sm:min-h-[195px] xl:min-h-[98px]",
+}
+
 export function LabsCatalogueOverview({
   columns = 5,
   loading,
@@ -134,13 +141,7 @@ export function LabsCatalogueOverview({
   children: ReactNode
 }) {
   return (
-    <div
-      className={
-        columns === 4
-          ? "min-h-[195px] lg:min-h-[98px]"
-          : "min-h-73 sm:min-h-[195px] lg:min-h-[98px]"
-      }
-    >
+    <div className={overviewHeight[columns]}>
       {children ?? (loading ? <LabsStatStrip columns={columns} /> : null)}
     </div>
   )
