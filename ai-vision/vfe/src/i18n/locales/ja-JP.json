@@ -3857,7 +3857,8 @@
         "repository": "リポジトリ",
         "requestedRef": "取得時の参照",
         "repositoryPath": "リポジトリ内のパス",
-        "importedAt": "インポート日時"
+        "importedAt": "インポート日時",
+        "eventUnavailable": "元のイベント詳細は利用できません"
       },
       "import": {
         "open": "設定をインポート",
@@ -3960,7 +3961,19 @@
         "nodeOk": "ノード成功",
         "nodeError": "ノード失敗",
         "readDuration": "読み取り時間",
-        "nodeDuration": "ノード所要時間"
+        "nodeDuration": "ノード所要時間",
+        "invocationErrors": "{{count}} 件の呼び出しエラー",
+        "invocationErrors_one": "{{count}} 件の呼び出しエラー",
+        "invocationErrors_other": "{{count}} 件の呼び出しエラー",
+        "affectedSkills": "{{count}} 件の Skill",
+        "affectedSkills_one": "{{count}} 件の Skill",
+        "affectedSkills_other": "{{count}} 件の Skill",
+        "readFailureCategory": "ファイル読み取り失敗",
+        "invocationErrorCategory": "呼び出しエラー",
+        "allErrorsCategory": "すべてのエラー",
+        "readFailureHint": "SKILL.md のパスまたは権限を確認",
+        "invocationErrorHint": "引数と応答を確認",
+        "unknownCount": "不明"
       },
       "topic": {
         "removed": "インポート設定を削除しました。観測記録は保持されます",
@@ -3974,7 +3987,7 @@
         "filterall": "すべて",
         "filterobserved": "観測あり",
         "filterimported": "設定のみ",
-        "filtererror": "失敗ノードあり",
+        "filtererror": "すべてのエラー",
         "filterinferred": "読み取り推定を含む",
         "filterreported": "報告ノードを含む",
         "sort": "Skill の並べ替え",
@@ -4026,7 +4039,9 @@
         "currentImportCopy": "現在のインポート済みコピー",
         "unlinkedDefinition": "過去の呼び出しで使用された定義と一致するかは確認できません。",
         "requestedRefMeaning": "リクエストした ref の解決済みコミットは記録されていません。",
-        "importTimeUnknown": "インポート時刻は不明です"
+        "importTimeUnknown": "インポート時刻は不明です",
+        "filterreadError": "ファイル読み取り失敗",
+        "filtercallError": "呼び出しエラー"
       }
     },
     "memory": {
@@ -7588,7 +7603,11 @@
     "checkSelectedAgentTitle": "接続方法の確認",
     "chooseIntegration": "Pilot の接続方法を選択",
     "antigravityApp": "Antigravity App / IDE",
-    "family": { "doubao": "Doubao", "qwen": "Qwen", "trae": "TRAE" },
+    "family": {
+      "doubao": "Doubao",
+      "qwen": "Qwen",
+      "trae": "TRAE"
+    },
     "chooseClient": "使用するクライアントを選択",
     "partiallyConnected": "一部接続済み",
     "variantAlreadyRegistered": "この接続方法は設定済みです。既存のプロジェクト設定を使用してください。",

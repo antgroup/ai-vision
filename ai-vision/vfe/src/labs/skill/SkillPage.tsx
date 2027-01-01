@@ -41,7 +41,8 @@ import {
   listSkillStats,
 } from "@/labs/skill/skillApi"
 import {
-  skillProvenanceCounts,
+  matchesSkillCatalogueFilter,
+  skillFailureBreakdown,
   skillQueryErrorCode,
   skillTraceHref,
 } from "@/labs/skill/skillDisplay"
@@ -210,24 +211,38 @@ export function SkillPage() {
     ],
     [observedStats, configs]
   )
-  const matchesFilter = (name: string, value: string) => {
-    const stat = statByName.get(name),
-      config = configByName.get(name),
-      provenance = stat ? skillProvenanceCounts(stat) : null
-    return (
-      value === "all" ||
-      (value === "observed" && !!stat) ||
-      (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
-      (value === "reported" && !!provenance?.reported)
+  const matchesFilter = (name: string, value: string) =>
+    matchesSkillCatalogueFilter(
+      statByName.get(name),
+      configByName.has(name),
+      statsState === "ready",
+      value
     )
+  const failureBreakdown = useMemo(
+    () =>
+      statsState === "ready"
+        ? skillFailureBreakdown(observedStats, data?.overview)
+        : null,
+    [statsState, observedStats, data?.overview]
+  )
+  const showFailureBreakdown =
+    failureBreakdown !== null &&
+    ((failureBreakdown.failedReads ?? 0) > 0 ||
+      (failureBreakdown.invocationErrors ?? 0) > 0 ||
+      (observedStats.length > 0 &&
+        (failureBreakdown.failedReads === null ||
+          failureBreakdown.invocationErrors === null)))
+  const toggleErrorFilter = (next: "readError" | "callError" | "error") => {
+    setFilter((current) => (current === next ? "all" : next))
+    setVisible(24)
   }
   const filterValues = [
     "all",
     "observed",
     "imported",
     "error",
+    "readError",
+    "callError",
     "inferred",
     "reported",
   ]
@@ -384,6 +399,7 @@ export function SkillPage() {
             {data ? (
               <SkillOverview
                 overview={data.overview}
+                skills={observedStats}
                 slowestSkillName={slowest((stat) => stat.p95Ms)}
                 slowestP50SkillName={slowest((stat) => stat.p50Ms)}
               />
@@ -477,6 +493,106 @@ export function SkillPage() {
               </Button>
             ) : null}
           </div>
+          {showFailureBreakdown && failureBreakdown ? (
+            <div
+              role="group"
+              aria-label={t("labs.skill.topic.filter")}
+              data-skill-failure-breakdown
+              className="flex flex-wrap items-stretch gap-2"
+            >
+              <button
+                type="button"
+                aria-pressed={filter === "readError"}
+                data-skill-failure-filter="readError"
+                onClick={() => toggleErrorFilter("readError")}
+                className={cn(
+                  "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]",
+                  filter === "readError"
+                    ? "border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)]"
+                    : "border-[var(--color-border)] bg-[var(--color-bg-page)] hover:border-[var(--color-labs)]"
+                )}
+              >
+                <span className="font-medium text-[var(--color-text-primary)]">
+                  {t("labs.skill.provenance.readFailureCategory")}
+                </span>
+                <span className="font-stats text-xs text-[var(--color-error)]">
+                  {failureBreakdown.failedReads === null
+                    ? t("labs.skill.provenance.unknownCount")
+                    : [
+                        t("labs.skill.provenance.failedReads", {
+                          count: failureBreakdown.failedReads,
+                        }),
+                        failureBreakdown.failedReadSkills !== null &&
+                          t("labs.skill.provenance.affectedSkills", {
+                            count: failureBreakdown.failedReadSkills,
+                          }),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                </span>
+                <span className="text-[11px] text-[var(--color-text-description)]">
+                  {t("labs.skill.provenance.readFailureHint")}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "callError"}
+                data-skill-failure-filter="callError"
+                onClick={() => toggleErrorFilter("callError")}
+                className={cn(
+                  "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]",
+                  filter === "callError"
+                    ? "border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)]"
+                    : "border-[var(--color-border)] bg-[var(--color-bg-page)] hover:border-[var(--color-labs)]"
+                )}
+              >
+                <span className="font-medium text-[var(--color-text-primary)]">
+                  {t("labs.skill.provenance.invocationErrorCategory")}
+                </span>
+                <span className="font-stats text-xs text-[var(--color-error)]">
+                  {failureBreakdown.invocationErrors === null
+                    ? t("labs.skill.provenance.unknownCount")
+                    : [
+                        t("labs.skill.provenance.invocationErrors", {
+                          count: failureBreakdown.invocationErrors,
+                        }),
+                        failureBreakdown.invocationErrorSkills !== null &&
+                          t("labs.skill.provenance.affectedSkills", {
+                            count: failureBreakdown.invocationErrorSkills,
+                          }),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                </span>
+                <span className="text-[11px] text-[var(--color-text-description)]">
+                  {t("labs.skill.provenance.invocationErrorHint")}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "error"}
+                data-skill-failure-filter="error"
+                onClick={() => toggleErrorFilter("error")}
+                className={cn(
+                  "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]",
+                  filter === "error"
+                    ? "border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)]"
+                    : "border-[var(--color-border)] bg-[var(--color-bg-page)] hover:border-[var(--color-labs)]"
+                )}
+              >
+                <span className="font-medium text-[var(--color-text-primary)]">
+                  {t("labs.skill.provenance.allErrorsCategory")}
+                </span>
+                <span className="font-stats text-xs text-[var(--color-text-secondary)]">
+                  {failureBreakdown.allErrorSkills === null
+                    ? t("labs.skill.provenance.unknownCount")
+                    : t("labs.skill.provenance.affectedSkills", {
+                        count: failureBreakdown.allErrorSkills,
+                      })}
+                </span>
+              </button>
+            </div>
+          ) : null}
           <LabsCatalogueResults
             observations={
               canQueryStats

@@ -4,31 +4,66 @@ import { LabsStatStrip } from "@/components/labs/shared/LabsStatStrip"
 import { formatMs, formatPercent } from "@/components/labs/shared/labsFormat"
 import { errorRateTone, mcpStatusCoverage } from "@/labs/mcp/mcpDisplay"
 
-import { skillProvenanceCounts } from "@/labs/skill/skillDisplay"
+import {
+  skillFailureBreakdown,
+  skillProvenanceCounts,
+} from "@/labs/skill/skillDisplay"
 
-import type { SkillOverview as SkillOverviewData } from "./types"
+import type { SkillOverview as SkillOverviewData, SkillStat } from "./types"
 
 export function SkillOverview({
   overview,
+  skills,
   slowestSkillName,
   slowestP50SkillName,
 }: {
   overview: SkillOverviewData
+  skills?: SkillStat[]
   slowestSkillName?: string
   slowestP50SkillName?: string
 }) {
   const { t } = useTranslation()
   const hasCalls = overview.calls > 0
   const provenance = skillProvenanceCounts(overview)
-  const failedReads = overview.failedReads ?? 0
+  const breakdown = skillFailureBreakdown(skills ?? [], overview)
+  const failedReadsHint =
+    breakdown.failedReads !== null && breakdown.failedReads > 0
+      ? [
+          t("labs.skill.provenance.failedReads", {
+            count: breakdown.failedReads,
+          }),
+          breakdown.failedReadSkills !== null &&
+            t("labs.skill.provenance.affectedSkills", {
+              count: breakdown.failedReadSkills,
+            }),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : null
   const recordSummary = [
     hasCalls &&
       (provenance
         ? t("labs.skill.provenance.counts", provenance)
         : t("labs.skill.provenance.unknownTotals")),
-    failedReads > 0 &&
-      t("labs.skill.provenance.failedReads", { count: failedReads }),
+    failedReadsHint,
   ]
+    .filter(Boolean)
+    .join(" · ")
+  const invocationErrorsHint =
+    breakdown.invocationErrors !== null && breakdown.invocationErrors > 0
+      ? [
+          t("labs.skill.provenance.invocationErrors", {
+            count: breakdown.invocationErrors,
+          }),
+          breakdown.invocationErrorSkills !== null &&
+            t("labs.skill.provenance.affectedSkills", {
+              count: breakdown.invocationErrorSkills,
+            }),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : null
+  const errorRateHint = [invocationErrorsHint, mcpStatusCoverage(overview, t)]
     .filter(Boolean)
     .join(" · ")
 
@@ -45,7 +80,7 @@ export function SkillOverview({
         {
           label: t("labs.skill.provenance.errorRate"),
           value: hasCalls ? formatPercent(overview.errorRate) : "—",
-          hint: mcpStatusCoverage(overview, t),
+          hint: errorRateHint || undefined,
           tone: hasCalls ? errorRateTone(overview.errorRate) : "default",
         },
         {

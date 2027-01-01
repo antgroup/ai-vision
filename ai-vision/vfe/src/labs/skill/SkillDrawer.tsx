@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils"
 import { HEALTH_TAG_CLASS, healthFromErrorRate } from "@/labs/mcp/mcpDisplay"
 
 import {
+  hasSkillEventReference,
   skillProvenanceCounts,
   skillQueryErrorCode,
   splitSkillFrontmatter,
@@ -326,12 +327,23 @@ export function SkillDrawer({
                     : null}
                 </p>
               ) : null}
-              {failedReads > 0 ? (
-                <p className="text-xs leading-5 text-[var(--color-error)]">
-                  {t("labs.skill.provenance.failedReads", {
-                    count: failedReads,
-                  })}
-                </p>
+              {failedReads > 0 || (stat?.errors ?? 0) > 0 ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 text-[var(--color-error)]">
+                  {failedReads > 0 ? (
+                    <span>
+                      {t("labs.skill.provenance.failedReads", {
+                        count: failedReads,
+                      })}
+                    </span>
+                  ) : null}
+                  {stat && stat.errors > 0 ? (
+                    <span>
+                      {t("labs.skill.provenance.invocationErrors", {
+                        count: stat.errors,
+                      })}
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
               {statState === "idle" ? (
                 <p role="status" className="text-sm text-muted-foreground">
@@ -680,9 +692,9 @@ function RecentCalls({
   }
   return (
     <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[12px] border border-[var(--color-border)]">
-      {calls.map((call) => (
+      {calls.map((call, index) => (
         <li
-          key={`${call.traceId}-${call.spanId}`}
+          key={`${call.traceId}-${call.spanId}-${index}`}
           className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-2.5 sm:flex sm:flex-wrap"
         >
           <span
@@ -698,7 +710,11 @@ function RecentCalls({
             {t(
               call.status === "unknown"
                 ? "spanContent.statusUnknown"
-                : `labs.skill.provenance.${call.derived ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
+                : call.status === "ok"
+                  ? `labs.skill.provenance.${call.derived ? "read" : "node"}Ok`
+                  : call.failedRead
+                    ? "labs.skill.provenance.readError"
+                    : "labs.skill.provenance.nodeError"
             )}
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
@@ -753,7 +769,9 @@ function RecentCalls({
               <div>
                 <dt>Trace ID / Span ID</dt>
                 <dd>
-                  {call.traceId} / {call.spanId}
+                  {hasSkillEventReference(call)
+                    ? `${call.traceId} / ${call.spanId}`
+                    : t("labs.skill.drawer.eventUnavailable")}
                 </dd>
               </div>
             </dl>
@@ -785,6 +803,13 @@ function CallExit({
   traceHref?: (traceId: string, spanId: string, call?: SkillCallRef) => string
 }) {
   const { t } = useTranslation()
+  if (!hasSkillEventReference(call)) {
+    return (
+      <span className="shrink-0 text-xs leading-5 text-[var(--color-text-description)]">
+        {t("labs.skill.drawer.eventUnavailable")}
+      </span>
+    )
+  }
   if (onSelectSpan && call.traceId === currentTraceId) {
     return (
       <button
@@ -817,7 +842,11 @@ function CallExit({
       </Link>
     )
   }
-  return null
+  return (
+    <span className="shrink-0 text-xs leading-5 text-[var(--color-text-description)]">
+      {t("labs.skill.drawer.eventUnavailable")}
+    </span>
+  )
 }
 
 function skillContent(config?: SkillConfig): string {
