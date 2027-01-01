@@ -12,7 +12,10 @@ const spaceKey = "synthetic-pilot-ui-key"
 const deploymentUrl = "https://aivision.example.invalid"
 const text = (key: string) => uiText("en-US", key)
 
-async function openPilotMarket(page: Page, liveCatalog = false) {
+async function openPilotMarket(
+  page: Page,
+  { liveCatalog = false, demo = false } = {}
+) {
   await prepare(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgentData", {
@@ -121,7 +124,11 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
             status: 1,
             gmt_create: "2026-12-08T00:00:00Z",
             role: 1,
-            permissions: ["agent.manage", "agent.ingest_token.mint"],
+            permissions: [
+              "agent.manage",
+              "agent.ingest_token.mint",
+              ...(demo ? ["diagnosis.execute"] : []),
+            ],
             collaboration_enabled: true,
           },
         ],
@@ -375,7 +382,9 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
     return ok({})
   })
 
-  await page.goto("/access?tab=market&spaceId=space-a")
+  await page.goto(
+    demo ? "/dashboard?spaceId=space-a" : "/access?tab=market&spaceId=space-a"
+  )
   const card = (name: string) =>
     page.getByRole("article").filter({
       has: page.getByRole("heading", { name, exact: true }),
@@ -462,6 +471,167 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
   }
 }
 
+test("the built-in Codex capture preview is local and hands off to an unmodified Pilot guide", async ({
+  page,
+}) => {
+  const { card, guide, captureContent, mutations, reveal } =
+    await openPilotMarket(page, { demo: true })
+  const demo = page.getByRole("button", {
+    name: text("productGuide.demo.headerEntry"),
+    exact: true,
+  })
+  const label = (key: string) => text(`productGuide.demo.pilot.${key}`)
+  const entry = page.getByRole("button", { name: label("entry"), exact: true })
+  const preview = page.getByRole("dialog", { name: label("title") })
+  const toggle = preview.getByRole("switch", {
+    name: text("pilotOnboarding.codex.captureContent"),
+  })
+  const setup = preview.getByRole("link", { name: label("setup") })
+  const requests: string[] = []
+  const checkPreview = async (enabled: boolean) => {
+    await expect(toggle).toBeChecked({ checked: enabled })
+    for (const value of ["exec_command", "86 ms", "OK"]) {
+      await expect(preview.getByText(value, { exact: true })).toBeVisible()
+    }
+    for (const value of [
+      label("sampleQuestion"),
+      label("sampleAnswer").replace("{{version}}", "1.8.3"),
+      '{"cmd":"cat VERSION"}',
+      "1.8.3",
+    ]) {
+      const field = preview.getByText(value, { exact: true })
+      if (enabled) await expect(field).toBeVisible()
+      else await expect(field).toHaveCount(0)
+    }
+    for (const section of ["agents.codex", "otlpTrace"]) {
+      const path = preview.getByText(`${section}.captureMessageContent`, {
+        exact: true,
+      })
+      await expect(path).toBeVisible()
+      await expect(path.locator("..").locator("dd")).toHaveText(String(enabled))
+    }
+  }
+
+  await demo.click()
+  await expect(entry).toBeVisible()
+  const storage = await page.context().storageState()
+  const stopObserving = await page.evaluateHandle(() => {
+    const reads: string[] = []
+    const getItem = Storage.prototype.getItem
+    const open = IDBFactory.prototype.open
+    Storage.prototype.getItem = function (key) {
+      reads.push(key)
+      return getItem.call(this, key)
+    }
+    IDBFactory.prototype.open = function (name, version) {
+      reads.push(name)
+      return open.call(this, name, version)
+    }
+    return () => {
+      Storage.prototype.getItem = getItem
+      IDBFactory.prototype.open = open
+      return reads
+    }
+  })
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith("/api/")) requests.push(`${request.method()} ${path}`)
+  })
+  await entry.click()
+  await expect(toggle).toBeFocused()
+  await checkPreview(false)
+  for (const key of ["simulated", "verify", "limit"])
+    await expect(preview.getByText(label(key))).toBeVisible()
+  await expect(preview.locator('input:not([type="checkbox"])')).toHaveCount(0)
+  await preview.getByText(label("configuration")).click()
+  const config = preview.locator("pre code")
+  await expect(config).toContainText("<BASE64_AGENT_UUID_AND_PROJECT_KEY>")
+  await expect(config).toContainText("<AI_VISION_ORIGIN>")
+  await toggle.press("Space")
+  await checkPreview(true)
+  const generated = JSON.parse(await config.innerText())
+  expect(generated.agents.codex.captureMessageContent).toBe(true)
+  expect(generated.otlpTrace.captureMessageContent).toBe(true)
+  await toggle.click()
+  await checkPreview(false)
+  await toggle.click()
+  await preview.getByRole("button", { name: text("common.back") }).click()
+  await expect(entry).toBeFocused()
+  await entry.click()
+  await checkPreview(false)
+  await toggle.click()
+  await page.keyboard.press("Escape")
+  await expect(demo).toBeFocused()
+  await demo.click()
+  await entry.click()
+  await checkPreview(false)
+  await toggle.click()
+  await checkPreview(true)
+  expect(requests).toEqual([])
+  expect(await stopObserving.evaluate((stop) => stop())).toEqual([])
+  expect(await page.context().storageState()).toEqual(storage)
+
+  await setup.click()
+  await expect(guide).toBeVisible()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/access" &&
+      url.searchParams.get("spaceId") === "space-a" &&
+      url.searchParams.get("tab") === "market" &&
+      !url.searchParams.has("pilot")
+  )
+  const create = guide.getByRole("button", {
+    name: text("agentAccess.createManualProject"),
+  })
+  await expect(create).toBeEnabled()
+  expect(mutations).toEqual([])
+  expect(
+    requests.filter((request) =>
+      /session|credential|space-keys|onboarding\/demo/.test(request)
+    )
+  ).toEqual([])
+
+  // Only a separate action in the real wizard can create a project.
+  await create.click()
+  await expect(reveal).toBeEnabled()
+  await expect(captureContent).not.toBeChecked()
+  expect(mutations).toEqual([
+    [
+      "/api/v1/spaces/space-a/agents/create",
+      {
+        agent_product: "Codex",
+        metadata: { onboarding_source: "pilot", pilot_app_id: "codex" },
+      },
+    ],
+  ])
+  await page.keyboard.press("Escape")
+  await expect(card("Codex").getByRole("button")).toBeFocused()
+  await expect(guide).toHaveCount(0)
+
+  // Reuse the pending project without revealing a credential or opting it in.
+  await demo.click()
+  await entry.click()
+  await toggle.click()
+  await setup.click()
+  await expect(reveal).toBeEnabled()
+  await expect(captureContent).not.toBeChecked()
+  await expect(create).toHaveCount(0)
+  expect(mutations).toHaveLength(1)
+})
+
+test("a missing Pilot guide leaves the market open without selecting another app", async ({
+  page,
+}) => {
+  const { dialog, mutations } = await openPilotMarket(page)
+  await page.goto("/access?tab=market&spaceId=space-a&pilot=kimi-cli")
+  await expect(
+    page.getByText(text("pilotOnboarding.guideUnavailable"))
+  ).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL((url) => !url.searchParams.has("pilot"))
+  expect(mutations).toEqual([])
+})
+
 test("HTTP deployment copies Pilot configuration", async ({
   page,
   baseURL,
@@ -472,7 +642,7 @@ test("HTTP deployment copies Pilot configuration", async ({
     "Requires an explicitly enabled HTTP deployment"
   )
   const { card, guide, reveal, copyConfig, pilotCredential, captureContent } =
-    await openPilotMarket(page, true)
+    await openPilotMarket(page, { liveCatalog: true })
   await card("Codex").getByRole("button").click()
   await guide
     .getByRole("button", { name: text("agentAccess.createManualProject") })

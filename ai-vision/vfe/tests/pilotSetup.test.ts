@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { codexCapturePreview } from "../src/components/product-guide/pilotCaptureExample.ts"
 import {
   agentOnboardingMetadata,
   agentRemovalHints,
   detectCodexPilotPlatform,
   pilotConfigOrigin,
   pilotConfiguration,
+  pilotConfigurationPreview,
   pilotInstallCommands,
   pilotUsesCleartextHttp,
 } from "../src/pages/onboarding/pilotSetup.ts"
@@ -20,6 +22,49 @@ const project = {
   projectUuid: "11111111-1111-4111-8111-111111111111",
   projectKey: "synthetic-project-key",
 }
+
+test("the Codex demo changes only the client and OTLP capture flags", () => {
+  const off = codexCapturePreview()!
+  const on = codexCapturePreview(true)!
+  const before = JSON.parse(off.json)
+  const after = JSON.parse(on.json)
+  assert.deepEqual(before.agents, {
+    codex: { enabled: true, captureMessageContent: false },
+  })
+  assert.deepEqual(before.otlpTrace, {
+    endpoint: "<AI_VISION_ORIGIN>/api/public/otel/v1/traces",
+    headers: {
+      "X-AIVision-Pilot-codex": "Basic <BASE64_AGENT_UUID_AND_PROJECT_KEY>",
+    },
+    captureMessageContent: false,
+  })
+  assert.equal(before.http.enabled, false)
+  assert.deepEqual(after, {
+    ...before,
+    agents: { codex: { ...before.agents.codex, captureMessageContent: true } },
+    otlpTrace: { ...before.otlpTrace, captureMessageContent: true },
+  })
+  assert.deepEqual(codexCapturePreview(false), off)
+})
+
+test("the wizard preview preserves its origin and masks both output credentials", () => {
+  const deploymentUrl = "https://aivision.example.invalid"
+  const preview = pilotConfigurationPreview({
+    agentId: project.agentId,
+    projectUuid: project.projectUuid,
+    deploymentUrl,
+    supplementalHttp: true,
+  })!
+  const { http, otlpTrace } = JSON.parse(preview)
+  assert.equal(otlpTrace.endpoint, `${deploymentUrl}/api/public/otel/v1/traces`)
+  assert.equal(http.url, `${deploymentUrl}/api/public/pilot/v1/events`)
+  for (const output of [http, otlpTrace]) {
+    assert.deepEqual(output.headers, {
+      "X-AIVision-Pilot-claude-code":
+        "Basic <BASE64_AGENT_UUID_AND_PROJECT_KEY>",
+    })
+  }
+})
 
 test("Cursor IDE and CLI share a route but keep separate content policies", () => {
   const options = {

@@ -252,6 +252,27 @@ export function pilotConfiguration(options: PilotConfigurationOptions) {
   )
 }
 
+/** Use the same policy generator before a setup credential is available. */
+export function pilotConfigurationPreview({
+  deploymentUrl,
+  ...options
+}: Omit<PilotConfigurationOptions, "deploymentUrl" | "projectKey"> & {
+  deploymentUrl?: string | null
+}) {
+  const previewOrigin = "https://example.invalid"
+  const previewKey = "<PROJECT_KEY>"
+  return pilotConfiguration({
+    ...options,
+    deploymentUrl: deploymentUrl || previewOrigin,
+    projectKey: previewKey,
+  })
+    ?.replaceAll(
+      btoa(`${options.projectUuid}:${previewKey}`),
+      "<BASE64_AGENT_UUID_AND_PROJECT_KEY>"
+    )
+    .replaceAll(previewOrigin, "<AI_VISION_ORIGIN>")
+}
+
 export const pilotInstallCommands: Record<CodexPilotPlatform, string> = {
   unix: `curl -fsSL ${latestPilotRelease}/installer.sh -o /tmp/loongsuite-pilot-installer.sh && bash /tmp/loongsuite-pilot-installer.sh install --package-url ${latestPilotRelease}/loongsuite-pilot.tar.gz`,
   windows: [
