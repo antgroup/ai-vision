@@ -1,5 +1,10 @@
 import { expect, test, type Page, type Request } from "@playwright/test"
-import { guideAgent, guideFixture, guideTraceId } from "./productGuide.fixtures"
+import {
+  guideAgent,
+  guideFixture,
+  guideTraceId,
+  type FixtureState,
+} from "./productGuide.fixtures"
 import {
   dismissSessionOnUrlUpdate,
   mcpPage,
@@ -1426,11 +1431,14 @@ test("SigNoz content search finishes its watched list request across a timer tic
   expect(refreshNavigations).toEqual([])
 })
 
-test("SigNoz rolling refresh preserves diagnosis choices until the time range changes", async ({
-  page,
-}) => {
+async function openDiagnosisTraceList(page: Page) {
   await prepare(page)
   await page.clock.install({ time: startTime })
+  const state: FixtureState = {
+    runs: 0,
+    unexpected: [],
+    diagnoseModes: ["rule", "llm"],
+  }
   await page.route("**/api/**", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -1438,16 +1446,11 @@ test("SigNoz rolling refresh preserves diagnosis choices until the time range ch
       url.pathname,
       request.method(),
       request.postData() ? request.postDataJSON() : null,
-      { runs: 0, unexpected: [], diagnoseModes: ["rule", "llm"] },
+      state,
       url.searchParams
     )
     await route.fulfill({ status: response.status, json: response.body })
   })
-  const listResponse = () =>
-    page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/signoz/traces/list") && response.ok()
-    )
   await page.goto(
     `/trace?spaceId=space-a&agent=langfuse&agent_uuid=${guideAgent}&source_system=signoz&range=1h`
   )
@@ -1456,6 +1459,104 @@ test("SigNoz rolling refresh preserves diagnosis choices until the time range ch
     { exact: true }
   )
   await expect(checkbox).toBeVisible()
+  const run = page.getByRole("button", { name: text("diagnose.quick.open") })
+  const dialog = page.getByRole("dialog", {
+    name: text("diagnose.quick.title"),
+  })
+  return { state, checkbox, run, dialog }
+}
+
+for (const scenario of ["pending records", "visible records", "empty filter"]) {
+  test(`Trace diagnosis keeps the dialog and record filter stable during polling with ${scenario}`, async ({
+    page,
+  }) => {
+    const { state, checkbox, run, dialog } = await openDiagnosisTraceList(page)
+    state.running = true
+    state.recordsMissing = scenario === "pending records"
+    await checkbox.click()
+    await run.click()
+    await dialog.getByRole("combobox").selectOption("llm-a")
+    await dialog
+      .getByRole("button", { name: text("diagnose.quick.run"), exact: true })
+      .click()
+    const filter = dialog.getByRole("combobox", {
+      name: text("diagnose.quick.recordFilter"),
+    })
+    const emptyFilter = scenario === "empty filter"
+    if (emptyFilter) {
+      // The fixture task ends with one bad record and no good records.
+      state.recordsMissing = true
+      await filter.selectOption("good")
+    }
+    await filter.focus()
+    const articles = dialog.getByRole("article")
+    await expect(articles).toHaveCount(state.recordsMissing ? 0 : 1)
+    const before = await dialog.boundingBox()
+
+    // Hold both refreshes so even a one-frame collapse is observable.
+    const task = "**/diagnose/tasks/task-a"
+    const records = "**/diagnose/records?*"
+    const taskReply = Promise.withResolvers<void>()
+    const recordsReply = Promise.withResolvers<void>()
+    await page.route(task, async (route) => {
+      await taskReply.promise
+      await route.fallback()
+    })
+    await page.route(records, async (route) => {
+      await recordsReply.promise
+      await route.fallback()
+    })
+    try {
+      const polls = Promise.all([
+        page.waitForRequest(task),
+        page.waitForRequest(records),
+      ])
+      await page.clock.fastForward(2_100)
+      await polls
+      await page.clock.runFor(50)
+      expect(await dialog.boundingBox()).toEqual(before)
+      await expect(filter).toBeFocused()
+
+      state.running = false
+      taskReply.resolve()
+      if (scenario === "pending records") {
+        await expect(dialog).toContainText(
+          text("diagnose.quick.recordsWaiting")
+        )
+        state.recordsMissing = false
+      } else {
+        // The task is complete but the last record poll is still in flight.
+        const outcome = emptyFilter ? "filter_empty" : "bad"
+        await expect(dialog).toContainText(
+          text(`diagnose.quick.states.${outcome}`)
+        )
+        expect(await dialog.boundingBox()).toEqual(before)
+      }
+      await expect(filter).toBeFocused()
+      const response = page.waitForResponse(records)
+      recordsReply.resolve()
+      await response
+      await expect(articles).toHaveCount(emptyFilter ? 0 : 1)
+      await expect(dialog).not.toContainText(
+        text("diagnose.quick.recordsWaiting")
+      )
+      await expect(filter).toBeFocused()
+    } finally {
+      taskReply.resolve()
+      recordsReply.resolve()
+    }
+  })
+}
+
+test("SigNoz rolling refresh preserves diagnosis choices until the time range changes", async ({
+  page,
+}) => {
+  const { checkbox, run, dialog } = await openDiagnosisTraceList(page)
+  const listResponse = () =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/signoz/traces/list") && response.ok()
+    )
   // The preset picker replaces the current URL. Keep the 1h entry so Back
   // can change the range without dismissing the modal or reloading the page.
   await page.evaluate(() => history.pushState(history.state, "", location.href))
@@ -1472,11 +1573,7 @@ test("SigNoz rolling refresh preserves diagnosis choices until the time range ch
   )
   await enableRefresh(page)
   await checkbox.click()
-  const run = page.getByRole("button", { name: text("diagnose.quick.open") })
   await run.click()
-  const dialog = page.getByRole("dialog", {
-    name: text("diagnose.quick.title"),
-  })
   const diagnoser = dialog.getByRole("combobox")
   await diagnoser.selectOption("llm-a")
 

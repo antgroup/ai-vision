@@ -141,3 +141,74 @@ class SnapshotInflightTests(SimpleTestCase):
                     item.close()
                 for item in probes:
                     item.close()
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_pricing_context_snapshots_never_collide_with_ordinary_metrics_inflight(self):
+        import json
+
+        from apps.core.tests.test_trace_query_memory import response
+        from apps.core.trace_query.signoz.provider import (
+            SignozTraceProvider,
+            _SigNozClient,
+        )
+        from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
+        from apps.core.trace_query.types import BaseTraceQuery
+
+        ordinary_entered = Event()
+        context_entered = Event()
+        release = Event()
+        lock = Lock()
+        seen_headers = []
+        provider = SignozTraceProvider()
+        client = _SigNozClient({'endpoint': 'https://fixture.invalid', 'api_key': 'fixture'})
+        query = BaseTraceQuery(SimpleNamespace(uuid='space', type=2), None, {
+            'from': 1000, 'to': 2000, 'agent_product': 'product',
+        })
+
+        def storage(_url, *, params, headers, **_kwargs):
+            has_ctx = headers.get('X-AIVision-Pricing-Context') == '1'
+            with lock:
+                seen_headers.append(has_ctx)
+            if has_ctx:
+                context_entered.set()
+            else:
+                ordinary_entered.set()
+            if not release.wait(5):
+                raise TimeoutError('snapshot read was not released')
+            meta = {
+                **params, 'raw': False, 'representation': 'metrics-v1',
+                'omittedAgentTraceCount': 0, 'traceCount': 0,
+                'projectedTraceCount': 0, 'rawTraceCount': 0,
+                'spanCount': 0, 'rawSpanCount': 0,
+            }
+            if has_ctx:
+                meta['pricingContext'] = 'v1'
+                meta['contextSpanCount'] = 0
+            return response(json.dumps({
+                'supported': True, 'complete': True,
+                'contract': 'native-trace-metrics-window-v1', 'rows': [], 'raw': [],
+                'meta': meta,
+            }).encode())
+
+        with patch.object(provider, '_context', return_value=(client, {})), \
+             patch('apps.core.trace_query.signoz.snapshot_window.get_space_model_prices', return_value=[]), \
+             patch('apps.core.trace_query.signoz.provider.requests.get', side_effect=storage), \
+             ThreadPoolExecutor(max_workers=3) as pool:
+            try:
+                ordinary = pool.submit(query_snapshot_window, provider, query, include_metrics=True, pricing_context=False)
+                self.assertTrue(ordinary_entered.wait(5))
+                ctx_owner = pool.submit(query_snapshot_window, provider, query, include_metrics=True, pricing_context=True)
+                self.assertTrue(context_entered.wait(5))
+                # A second concurrent pricing_context=True reader shares ctx_owner's flight.
+                ctx_follower = pool.submit(query_snapshot_window, provider, query, include_metrics=True, pricing_context=True)
+                release.set()
+                _, ordinary_meta = ordinary.result(5)
+                _, ctx_meta_1 = ctx_owner.result(5)
+                _, ctx_meta_2 = ctx_follower.result(5)
+            finally:
+                release.set()
+
+        self.assertEqual(sorted(seen_headers), [False, True])
+        self.assertNotIn('pricingContext', ordinary_meta)
+        self.assertEqual(ctx_meta_1['pricingContext'], 'v1')
+        self.assertEqual(ctx_meta_2['pricingContext'], 'v1')

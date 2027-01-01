@@ -783,7 +783,7 @@ def native_inventory(*, space, user, params):
     from collections import defaultdict
     from apps.core.services.onboarding_demo import reserved_demo_agent_uuid
     from apps.core.trace_query.signoz.provider import SignozTraceProvider
-    from apps.core.trace_query.semantics.usage import aggregate_usage, ambiguous_call_ids
+    from apps.core.trace_query.semantics.usage import aggregate_usage, ambiguous_call_ids, unverified_boundary_coverage
     from apps.core.trace_query.semantics.observations import timestamp_ns
     allowed = {'from', 'to', 'agent_product', 'agent_uuid'}
     if set(params) - allowed:
@@ -832,7 +832,9 @@ def native_inventory(*, space, user, params):
     # provider retains its verified raw fallback for older data planes.
     provider = SignozTraceProvider()
     try:
-        window, meta = provider._window(query, _metrics=True, _pricing_inventory=bool(query.agent_uuid))
+        window, meta = provider._window(
+            query, _metrics=True, _pricing_inventory=bool(query.agent_uuid), _pricing_context=True,
+        )
     except TraceQueryServiceError as exc:
         if exc.code != 3036 or not query.agent_uuid:
             raise
@@ -868,21 +870,42 @@ def native_inventory(*, space, user, params):
                 if owner == demo_uuid:
                     continue
             observations.append(observation)
+    context_observations = []
+    for observation in meta.get('pricingContextObservations', ()):
+        if demo_uuid is not None:
+            resource = observation.get('resourceAttributes') or {}
+            if resource.get('aivision.agent.id') == demo_uuid:
+                continue
+        context_observations.append(observation)
     # A call inside the time window can have a billable parent outside it.
-    ambiguous = ambiguous_call_ids(observations)
+    ambiguous = ambiguous_call_ids([*observations, *context_observations])
     selected = [observation for observation in observations
                 if (stamp := timestamp_ns(observation.get('startTime'))) is not None
                 and frozen['from'] * 1000000 <= stamp < frozen['to'] * 1000000]
+    if meta.get('pricingContext') == 'v1':
+        unverified_trace_ids = frozenset()
+    elif 'unverifiedRawTraceIds' in meta:
+        unverified_trace_ids = frozenset(meta['unverifiedRawTraceIds'])
+    else:
+        unverified_trace_ids = frozenset(
+            trace.get('id') or row.get('trace_id')
+            for row, trace in zip(window.rows, window.traces, strict=True)
+        )
     groups = defaultdict(list)
     for observation in selected:
         if observation.get('type') in {'GENERATION', 'EMBEDDING'}:
             groups[(pricing_identity(observation.get('provider')), pricing_identity(observation.get('model')))].append(observation)
     models = []
-    for (provider, model), calls in sorted(groups.items(), key=lambda row: (row[0][0] or '', row[0][1] or '')):
+    for (provider_name, model), calls in sorted(groups.items(), key=lambda row: (row[0][0] or '', row[0][1] or '')):
         usage = aggregate_usage(calls, _ambiguous_calls=ambiguous)
         coverage = usage['costCoverage']
-        models.append({'provider': provider, 'model': model, 'calls': coverage['billableCalls'], 'costCoverage': coverage})
-    return {**result, 'models': models, 'costCoverage': aggregate_usage(selected, _ambiguous_calls=ambiguous)['costCoverage']}
+        if coverage['additive'] and any(call.get('traceId') in unverified_trace_ids for call in calls):
+            coverage = unverified_boundary_coverage(coverage)
+        models.append({'provider': provider_name, 'model': model, 'calls': coverage['billableCalls'], 'costCoverage': coverage})
+    overall = aggregate_usage(selected, _ambiguous_calls=ambiguous)['costCoverage']
+    if overall['additive'] and any(obs.get('type') in {'GENERATION', 'EMBEDDING'} and obs.get('traceId') in unverified_trace_ids for obs in selected):
+        overall = unverified_boundary_coverage(overall)
+    return {**result, 'models': models, 'costCoverage': overall}
 
 
 class InventoryScopeNotFound(PricingError):

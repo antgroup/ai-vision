@@ -200,7 +200,10 @@ export function SpanPricingExplanation({
           <p className="leading-relaxed text-muted-foreground">
             {classified.ownershipReason === "outline_pricing_evidence_clipped"
               ? t("modelPricing.traceExplain.nonAdditiveClipped")
-              : t("modelPricing.cost.overlap")}
+              : classified.ownershipReason ===
+                  "window_boundary_ownership_unverified"
+                ? t("modelPricing.cost.unverifiedBoundaryOwnership")
+                : t("modelPricing.cost.overlap")}
           </p>
         )}
 

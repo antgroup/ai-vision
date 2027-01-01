@@ -357,6 +357,14 @@ Inventory reuses the native metrics snapshot: canonical per-observation model,
 usage, pricing and ancestry facts are read without fetching each Trace's full
 messages. Dirty or boundary-crossing Traces retain the snapshot's verified raw
 recovery; older data planes can use the existing bounded legacy fallback.
+Across Space, product, and Agent scopes, inventory opts into symmetric
+cross-window ownership context (`X-AIVision-Pricing-Context: 1`) so
+boundary-crossing Traces carry allowlisted out-of-window spans from the same
+snapshot for parent/child overlap detection without altering call counts,
+totals, or non-pricing callers. When an older data plane or a pagination or
+legacy fallback omits pricing context, clean projected Traces remain additive
+while affected unverified raw or residual Traces withhold subtotals and report
+`window_boundary_ownership_unverified` in `costCoverage.ownershipReason`.
 The reader validates compact cost evidence and checks its per-Trace coverage
 against the canonical summary. Incomplete, malformed, or inconsistent snapshots
 return a structured error.

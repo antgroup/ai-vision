@@ -190,7 +190,11 @@ export function CostSummary({
     : null
   const detailLabel = t("modelPricing.cost.details")
   const conclusion = !coverage.additive
-    ? t("modelPricing.cost.overlap")
+    ? coverage.ownershipReason === "outline_pricing_evidence_clipped"
+      ? t("modelPricing.traceExplain.nonAdditiveClipped")
+      : coverage.ownershipReason === "window_boundary_ownership_unverified"
+        ? t("modelPricing.cost.unverifiedBoundaryOwnership")
+        : t("modelPricing.cost.overlap")
     : t(
         `modelPricing.cost.popup.${onlySubscription ? "subscriptionConclusion" : hasSubscription ? "mixedConclusion" : cost.kind === "unknown" ? "unknownConclusion" : coverage.unknownCalls > 0 ? "partialConclusion" : "completeConclusion"}`
       )
@@ -565,7 +569,9 @@ export function CostSummary({
       )}
       {!coverage.additive && (
         <span className="text-xs text-muted-foreground">
-          {t("modelPricing.cost.overlapCompact")}
+          {coverage.ownershipReason === "window_boundary_ownership_unverified"
+            ? t("modelPricing.cost.unverifiedBoundaryOwnershipCompact")
+            : t("modelPricing.cost.overlapCompact")}
         </span>
       )}
       {exchangeStatus && (

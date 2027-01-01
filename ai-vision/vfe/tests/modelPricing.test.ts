@@ -837,3 +837,51 @@ test("pricing gap labels normalize rich tariff reasons and preserve evidence cou
     ]
   )
 })
+
+test("cost summary surfaces unverified cross-window ownership distinctly from confirmed overlap", () => {
+  const { CostSummary } = nativeUiHarness({
+    "./presentation": {
+      costPresentation,
+      isSubscriptionPriceFailure,
+      pricingFailureReasons,
+    },
+  }).load<{
+    CostSummary: (props: { coverage: CostCoverage }) => unknown
+  }>("features/model-pricing/CostSummary.tsx")
+  const overlapTree = CostSummary({
+    coverage: {
+      ...coverage,
+      additive: false,
+      knownSubtotal: null,
+    },
+  })
+  const overlapText = uiText(overlapTree)
+  const overlapConclusion = uiElements(overlapTree, "p").find(
+    (node) => node.props["data-cost-conclusion"]
+  )
+  assert.match(overlapText, /modelPricing\.cost\.overlapCompact/)
+  assert.equal(uiText(overlapConclusion), "modelPricing.cost.overlap")
+  assert.doesNotMatch(overlapText, /unverifiedBoundaryOwnership/)
+
+  const unverifiedTree = CostSummary({
+    coverage: {
+      ...coverage,
+      additive: false,
+      knownSubtotal: null,
+      ownershipReason: "window_boundary_ownership_unverified",
+    },
+  })
+  const unverifiedText = uiText(unverifiedTree)
+  const unverifiedConclusion = uiElements(unverifiedTree, "p").find(
+    (node) => node.props["data-cost-conclusion"]
+  )
+  assert.match(
+    unverifiedText,
+    /modelPricing\.cost\.unverifiedBoundaryOwnershipCompact/
+  )
+  assert.equal(
+    uiText(unverifiedConclusion),
+    "modelPricing.cost.unverifiedBoundaryOwnership"
+  )
+  assert.doesNotMatch(unverifiedText, /modelPricing\.cost\.overlapCompact/)
+})

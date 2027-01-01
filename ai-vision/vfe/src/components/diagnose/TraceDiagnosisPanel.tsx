@@ -23,6 +23,12 @@ import type {
   DiagnosisRunSelection,
 } from "./types"
 
+type QuickRecords = {
+  total: number
+  items: DiagnosisRecordDTO[]
+  terminalReads: number
+}
+
 function errorKey(error: unknown): string {
   if (
     error instanceof ApiBusinessError &&
@@ -169,13 +175,10 @@ function TraceDiagnosisPanelContent({
     staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
-      q.state.error
-        ? false
-        : isTaskUnfinished(q.state.data?.status)
-          ? 2000
-          : false,
+      !q.state.error && isTaskUnfinished(q.state.data?.status) ? 2000 : false,
   })
   const task = taskQuery.data
+  const taskInProgress = isTaskUnfinished(task?.status)
   const blocked =
     authorizationRevoked ||
     revoked ||
@@ -205,17 +208,24 @@ function TraceDiagnosisPanelContent({
   const expectedRecords = recordsTerminal
     ? expectedQuickRecords(task, verdict)
     : null
-  const recordsComplete = (data?: {
-    total: number
-    items: DiagnosisRecordDTO[]
-  }) =>
+  const recordsComplete = (data?: QuickRecords) =>
     expectedRecords !== null &&
     data?.total === expectedRecords &&
     data.items.length ===
       Math.min(10, Math.max(0, expectedRecords - recordPage * 10))
+  const shouldPollRecords = (data?: QuickRecords) =>
+    taskInProgress ||
+    (recordsTerminal &&
+      !recordsComplete(data) &&
+      (data?.terminalReads ?? 0) < 10)
+  const [recordFetchIsPoll, setRecordFetchIsPoll] = useState(false)
   const recordsQuery = useQuery({
     queryKey: recordsKey,
     queryFn: async ({ signal }) => {
+      // The task can finish before its last record poll returns. Decide at
+      // request start so only a later revalidation hides settled results.
+      const previous = queryClient.getQueryData<QuickRecords>(recordsKey)
+      setRecordFetchIsPoll(shouldPollRecords(previous))
       const result = await listRecords(
         spaceId,
         {
@@ -232,10 +242,7 @@ function TraceDiagnosisPanelContent({
       )
       return {
         total: result.total,
-        terminalReads: recordsTerminal
-          ? (queryClient.getQueryData<{ terminalReads?: number }>(recordsKey)
-              ?.terminalReads ?? 0) + 1
-          : 0,
+        terminalReads: recordsTerminal ? (previous?.terminalReads ?? 0) + 1 : 0,
         items: await Promise.all(
           result.items.map((record) =>
             getRecord(spaceId, record.uuid, { cache: "no-store", signal })
@@ -248,15 +255,12 @@ function TraceDiagnosisPanelContent({
     staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
-      q.state.error
-        ? false
-        : isTaskUnfinished(task?.status) ||
-            (recordsTerminal &&
-              !recordsComplete(q.state.data) &&
-              (q.state.data?.terminalReads ?? 0) < 10)
-          ? 2000
-          : false,
+      !q.state.error && shouldPollRecords(q.state.data) ? 2000 : false,
   })
+  const showResults =
+    currentRecordTask && (taskInProgress || !taskQuery.isFetching)
+  const showRecords =
+    recordsQuery.isSuccess && (!recordsQuery.isFetching || recordFetchIsPoll)
   const recordsSettling = recordsTerminal && !recordsComplete(recordsQuery.data)
   const recordsUnconfirmed =
     recordsSettling && (recordsQuery.data?.terminalReads ?? 0) >= 10
@@ -566,9 +570,7 @@ function TraceDiagnosisPanelContent({
               <Button
                 data-product-guide="diagnosis-run"
                 data-guide-state={
-                  busy || provisioning || isTaskUnfinished(task?.status)
-                    ? "running"
-                    : "ready"
+                  busy || provisioning || taskInProgress ? "running" : "ready"
                 }
                 className="h-9 max-w-full shrink-0"
                 disabled={
@@ -729,9 +731,7 @@ function TraceDiagnosisPanelContent({
         <p role="status" className="text-sm text-muted-foreground">
           {t("diagnose.overview.sourceDataDeleted")}
         </p>
-      ) : !taskQuery.isFetching &&
-        task?.quick_run &&
-        task.quick_run.agent_uuid === agentUuid ? (
+      ) : showResults ? (
         <div
           data-product-guide="diagnosis-results"
           className="space-y-3 border-t pt-3"
@@ -778,15 +778,14 @@ function TraceDiagnosisPanelContent({
               ) : null}
             </div>
           ) : null}
-          {recordsQuery.error || recordsQuery.isFetching ? null : (
+          {showRecords ? (
             <TraceDiagnosisResult
               task={task}
-              records={recordsQuery.data?.items ?? []}
-              total={recordsQuery.data?.total ?? 0}
+              records={recordsQuery.data.items}
+              total={recordsQuery.data.total}
               filterEmpty={
                 verdict !== "all" &&
                 recordsComplete(recordsQuery.data) &&
-                recordsQuery.isSuccess &&
                 recordsQuery.data.total === 0
               }
               onOpenRecord={(record, spanId, target) =>
@@ -803,7 +802,7 @@ function TraceDiagnosisPanelContent({
               }
               toolbar={recordToolbar}
             />
-          )}
+          ) : null}
           {recordPage > 0 || (recordsQuery.data?.total ?? 0) > 10 ? (
             <div className="flex gap-2">
               <Button

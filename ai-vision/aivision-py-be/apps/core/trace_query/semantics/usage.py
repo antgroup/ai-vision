@@ -848,8 +848,11 @@ def cost_coverage(observations, *, context=None, _ambiguous_calls=None):
              if item.get("type") in {"GENERATION", "EMBEDDING"}}
     result = {key: 0 for key in ("billableCalls", "knownCostCalls", "reportedCalls", "manualCalls",
                                 "aliasCalls", "catalogCalls", "referenceCalls", "subscriptionCalls", "listPriceEquivalentCalls", "unknownCalls")}
-    ambiguous = (_nested_billable_calls(context if context is not None else observations)
-                 if _ambiguous_calls is None else _ambiguous_calls)
+    ambiguous = (
+        _nested_billable_calls(context if context is not None else observations)
+        if _ambiguous_calls is None and calls
+        else (_ambiguous_calls or frozenset())
+    )
     result.update(billableCalls=len(calls), knownSubtotal=None, referenceSubtotal=None,
                   listPriceEquivalentSubtotal=None, currency="USD", unknownReasons={},
                   additive=not bool(ambiguous.intersection(calls)))
@@ -903,8 +906,16 @@ def cost_coverage(observations, *, context=None, _ambiguous_calls=None):
     return result
 
 
+UNVERIFIED_BOUNDARY_OWNERSHIP_REASON = "window_boundary_ownership_unverified"
+
+
 def _unverified_outline_coverage(coverage):
     return {**coverage, "additive": False, "ownershipReason": "outline_pricing_evidence_clipped",
+            "knownSubtotal": None, "referenceSubtotal": None, "listPriceEquivalentSubtotal": None}
+
+
+def unverified_boundary_coverage(coverage):
+    return {**coverage, "additive": False, "ownershipReason": UNVERIFIED_BOUNDARY_OWNERSHIP_REASON,
             "knownSubtotal": None, "referenceSubtotal": None, "listPriceEquivalentSubtotal": None}
 
 
@@ -934,6 +945,7 @@ def combine_cost_coverage(coverages):
     """Combine already deduplicated, disjoint Trace coverage in a Session."""
     coverages = list(coverages)
     result = cost_coverage([])
+    ownership_reasons = set()
     for item in coverages:
         for key in ("billableCalls", "knownCostCalls", "reportedCalls", "manualCalls", "aliasCalls",
                     "catalogCalls", "referenceCalls", "subscriptionCalls", "listPriceEquivalentCalls", "unknownCalls"):
@@ -947,11 +959,24 @@ def combine_cost_coverage(coverages):
             for source, count in item.get(field, {}).items():
                 sources = result.setdefault(field, {})
                 sources[source] = sources.get(source, 0) + count
+        if item.get("ownershipReason"):
+            ownership_reasons.add(item["ownershipReason"])
     result["additive"] = all(item.get("additive") is True for item in coverages)
+    confirmed_overlap = any(
+        item.get("additive") is False and not item.get("ownershipReason")
+        for item in coverages
+    )
     if result["additive"]:
         for field in ("knownSubtotal", "referenceSubtotal", "listPriceEquivalentSubtotal"):
             values = [_decimal(item.get(field)) for item in coverages if item.get(field) is not None]
             result[field] = _text(sum(values, Decimal(0))) if values else None
+    elif ownership_reasons and not confirmed_overlap:
+        if UNVERIFIED_BOUNDARY_OWNERSHIP_REASON in ownership_reasons:
+            result["ownershipReason"] = UNVERIFIED_BOUNDARY_OWNERSHIP_REASON
+        elif "outline_pricing_evidence_clipped" in ownership_reasons:
+            result["ownershipReason"] = "outline_pricing_evidence_clipped"
+        else:
+            result["ownershipReason"] = sorted(ownership_reasons)[0]
     return result
 
 
@@ -996,8 +1021,11 @@ def aggregate_usage(observations, *, prices=None, context=None, _ambiguous_calls
         unknownReason=None,
     )
 
-    ambiguous = (_nested_billable_calls(context if context is not None else observations)
-                 if _ambiguous_calls is None else _ambiguous_calls)
+    ambiguous = (
+        _nested_billable_calls(context if context is not None else observations)
+        if _ambiguous_calls is None and unique
+        else (_ambiguous_calls or frozenset())
+    )
 
     clipped = any(item.get("pricingEvidenceClipped") for item in observations)
     if ambiguous.intersection(unique) or clipped:

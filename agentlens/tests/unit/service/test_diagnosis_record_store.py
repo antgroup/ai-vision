@@ -814,6 +814,65 @@ def test_query_record_list_sorts_mixed_timezone_target_created_at_values():
     assert [item.uuid for item in items] == ["r-naive", "r-utc"]
 
 
+def test_query_record_list_tolerates_unrepresentable_sort_timestamps():
+    base = {
+        "attributes.task_uuid": "t-1",
+        "attributes.job_uuid": "j-1",
+        "attributes.diagnoser_uuid": "dg-1",
+        "attributes.diagnoser_version": "v1",
+        "attributes.target_type": "trace",
+        "attributes.verdict": "bad",
+        "attributes.review_status": "pending",
+        "attributes.attempt": 1,
+        "period": "2026-08-13 10:05:00",
+    }
+    rows = [
+        {
+            **base,
+            "attributes.uuid": "r-valid",
+            "attributes.target_id": "trace-valid",
+            "attributes.summary": "valid",
+            "attributes.diagnosed_at": "2026-08-13T10:00:00",
+        },
+        {
+            **base,
+            "attributes.uuid": "r-bad-number",
+            "attributes.target_id": "trace-bad-number",
+            "attributes.summary": "bad-number",
+            "attributes.diagnosed_at": "999999999999999999999999",
+        },
+        {
+            **base,
+            "attributes.uuid": "r-bad-float",
+            "attributes.target_id": "trace-bad-float",
+            "attributes.summary": "bad-float",
+            "attributes.diagnosed_at": float("inf"),
+        },
+        {
+            **base,
+            "attributes.uuid": "r-superscript-digit",
+            "attributes.target_id": "trace-superscript-digit",
+            "attributes.summary": "superscript-digit",
+            "attributes.diagnosed_at": "12²",
+            "attributes.target_created_at": "12²",
+        },
+    ]
+    store = DiagnosisRecordStore(
+        _ListReader(rows),
+        InMemoryAntcollectorClient(),
+        table="agentlens_trace",
+    )
+
+    items, total = store.query_record_list(
+        job_uuid="j-1",
+        sort_by="diagnosed_at",
+        sort_order="desc",
+    )
+
+    assert total == 4
+    assert items[0].uuid == "r-valid"
+
+
 class _ListReader:
     def __init__(self, rows):
         self.rows = rows
