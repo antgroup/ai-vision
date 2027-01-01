@@ -84,6 +84,8 @@ export interface CompareEnhancedCall {
   powerContext?: PowerContextSpanInfo & {
     stateKey: ReturnType<typeof powerContextSpanStateKey>
   }
+  /** MCP server and tool; set only for `tools/call` spans or spans with no `mcp.request_type`. */
+  mcp?: { serverId: string | null; toolName: string | null }
 }
 
 export interface CompareSideModel {
@@ -270,6 +272,11 @@ function recognizeSpan(
     }
     const mcp = resolveMcpSpanInfo(attrs)
     if (mcp) {
+      const requestType = attrText(attrs, "mcp.request_type")
+      const toolCall =
+        !requestType || requestType === "tools/call"
+          ? { serverId: mcp.serverId, toolName: mcp.toolName }
+          : undefined
       const result = attrs["gen_ai.tool.call.result"]
       const evidence =
         base.status === "error"
@@ -297,6 +304,7 @@ function recognizeSpan(
           description: mcp.description,
           command: null,
           hits: evidence?.hits ?? null,
+          mcp: toolCall,
         }
       }
       return {
@@ -307,6 +315,7 @@ function recognizeSpan(
         description: mcp.description,
         command: null,
         hits: null,
+        mcp: toolCall,
       }
     }
     const skill = resolveSkillSpanInfo(attrs)
@@ -451,7 +460,8 @@ function comparisonMemoryNodes(
     })
 }
 
-function buildSideModel(
+/** Same per-trace derivation the pair compare uses; exported for Insights. */
+export function buildCompareSide(
   detail: NativeTraceDetailResponse,
   declared: MemorySemanticsByServer
 ): CompareSideModel {
@@ -604,8 +614,8 @@ export function buildCompareModel(
   sideBDetail: NativeTraceDetailResponse,
   declared: MemorySemanticsByServer = {}
 ): CompareModel {
-  const sideA = buildSideModel(sideADetail, declared)
-  const sideB = buildSideModel(sideBDetail, declared)
+  const sideA = buildCompareSide(sideADetail, declared)
+  const sideB = buildCompareSide(sideBDetail, declared)
   return {
     sideA,
     sideB,

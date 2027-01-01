@@ -453,6 +453,13 @@ export function AgentProvider({ children }: { children: ReactNode }) {
                 agentUuid,
               })
             )
+            if (
+              location.pathname === "/trace/insights" &&
+              prev.get("agent_uuid") !== agentUuid
+            ) {
+              next.delete("trace")
+              next.delete("baseline")
+            }
             if (!isOnboardingDemoAgent(agent)) {
               stripDemoTraceQueryParams(next)
             }
@@ -466,7 +473,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
       setCurrentAgent(agent)
       setLoadedSpaceId(spaceId)
     },
-    [location.state, setSearchParams, shouldSyncUrl, spaceId]
+    [location.pathname, location.state, setSearchParams, shouldSyncUrl, spaceId]
   )
 
   // Non-sync pages: strip stale ?agent= from URL (keep other params intact).

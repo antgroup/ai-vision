@@ -26,6 +26,7 @@ import {
   GitCompareArrows,
   Info,
   LoaderCircle,
+  Network,
   OctagonAlert,
   SearchX,
   Play,
@@ -247,6 +248,11 @@ import {
   traceListThresholdErrors,
 } from "@/agents/traces/traceListThresholds"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
+import {
+  INSIGHTS_MAX_TRACES,
+  INSIGHTS_MIN_TRACES,
+  buildInsightsHref,
+} from "./traceInsightsNavigation"
 import {
   capacityErrorMessageKey,
   classifyCapacityError,
@@ -1742,8 +1748,8 @@ export default function NativeTracePage({
   ])
   const [checkedTraces, setCheckedTraces] = useState<{
     scope: string
-    ids: string[]
-  }>({ scope: diagnosisScope, ids: [] })
+    windows: Map<string, TraceListWindow>
+  }>({ scope: diagnosisScope, windows: new Map() })
   const [diagnosisRun, setDiagnosisRun] = useState<{
     scope: string
     ids: string[]
@@ -1754,13 +1760,15 @@ export default function NativeTracePage({
     spanId: string
   } | null>(null)
   if (checkedTraces.scope !== diagnosisScope) {
-    setCheckedTraces({ scope: diagnosisScope, ids: [] })
+    setCheckedTraces({ scope: diagnosisScope, windows: new Map() })
     setDiagnosisRun(null)
   }
   const diagnosisEnabled =
     sourceSystem === "signoz" && !!agentUuid && !!user?.user_uuid
   const checkedIds =
-    checkedTraces.scope === diagnosisScope ? checkedTraces.ids : []
+    checkedTraces.scope === diagnosisScope
+      ? [...checkedTraces.windows.keys()]
+      : []
   const openDiagnosis = (ids: string[]) => {
     if (diagnosisEnabled && ids.length > 0 && ids.length <= 10) {
       setDiagnosisSource(null)
@@ -1769,15 +1777,12 @@ export default function NativeTracePage({
   }
   const toggleDiagnosisTrace = (id: string, checked: boolean) =>
     setCheckedTraces((current) => {
-      const ids = current.scope === diagnosisScope ? current.ids : []
-      return {
-        scope: diagnosisScope,
-        ids: checked
-          ? ids.includes(id) || ids.length >= 10
-            ? ids
-            : [...ids, id]
-          : ids.filter((value) => value !== id),
-      }
+      const windows = new Map(
+        current.scope === diagnosisScope ? current.windows : undefined
+      )
+      if (!checked) windows.delete(id)
+      else if (windows.size < 10) windows.set(id, traceIoWindow)
+      return { scope: diagnosisScope, windows }
     })
 
   return (
@@ -2836,13 +2841,47 @@ export default function NativeTracePage({
               {t("traceCompare.compare")}
             </Button>
             <Button
+              size="sm"
+              variant="outline"
+              className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)] hover:bg-[var(--color-bg-labs-tag)] hover:text-[var(--color-labs)] focus-visible:ring-[var(--color-border-labs)] dark:hover:bg-[var(--color-bg-labs-tag)]"
+              disabled={
+                checkedIds.length < INSIGHTS_MIN_TRACES ||
+                checkedIds.length > INSIGHTS_MAX_TRACES
+              }
+              title={
+                checkedIds.length < INSIGHTS_MIN_TRACES ||
+                checkedIds.length > INSIGHTS_MAX_TRACES
+                  ? t("traceInsights.needThreeToFive")
+                  : undefined
+              }
+              onClick={() => {
+                const windows = [...checkedTraces.windows.values()]
+                const target = buildInsightsHref({
+                  traceIds: checkedIds,
+                  searchParams,
+                  spaceId,
+                  from: windows.map(([from]) => from).sort()[0],
+                  to: windows
+                    .map(([, to]) => to)
+                    .sort()
+                    .at(-1),
+                  agentProduct,
+                  agentUuid,
+                })
+                navigate(target.to, { state: target.state })
+              }}
+            >
+              <Network className="size-3.5" aria-hidden="true" />
+              {t("traceInsights.open")}
+            </Button>
+            <Button
               variant="ghost"
               size="icon"
               className="size-8"
               aria-label={t("diagnose.quick.clearSelection")}
               title={t("diagnose.quick.clearSelection")}
               onClick={() =>
-                setCheckedTraces({ scope: diagnosisScope, ids: [] })
+                setCheckedTraces({ scope: diagnosisScope, windows: new Map() })
               }
             >
               <X className="size-4" aria-hidden="true" />

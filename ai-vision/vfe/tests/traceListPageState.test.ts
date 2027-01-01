@@ -57,6 +57,7 @@ function setup({
     fetchStatus: "idle" as "idle" | "fetching" | "paused",
   }
   const notices: string[] = []
+  const navigations: unknown[][] = []
   const react = {
     ...require("react"),
     useId: () => "fixture-trace-list-read",
@@ -106,7 +107,9 @@ function setup({
     "react-router-dom": {
       useLocation: routeLocation,
       useSearchParams: () => [params, setParams],
-      useNavigate: () => () => {},
+      useNavigate: () => (to: unknown, options?: unknown) => {
+        navigations.push([to, options])
+      },
     },
     "@tanstack/react-query": {
       useQuery(query: Query) {
@@ -268,6 +271,7 @@ function setup({
     },
     requests,
     notices,
+    navigations,
     query: () =>
       queries.find(
         (q) => q.queryKey[0] === (external ? "traces" : "nativeTraceList")
@@ -1154,4 +1158,78 @@ test("quick result source navigation preserves an off-page trace timestamp and t
     "source-step",
     {},
   ])
+})
+
+const selectionButton = (tree: unknown, label: string) =>
+  uiElements(tree, "Button").find((node) => uiText(node) === label)
+
+test("Architecture Insights is enabled only for 3–5 selections", () => {
+  const h = setup({ traceCount: 6, agentUuid: "agent" })
+  let checked = 0
+  for (const target of [1, 2, 3, 5, 6]) {
+    while (checked < target)
+      diagnosisSelection(quickRows(h.render())[checked++]).onChange(true)
+    const tree = h.render()
+    const insights = selectionButton(tree, "traceInsights.open")!
+    const compare = selectionButton(tree, "traceCompare.compare")!
+    assert.equal(insights.props.disabled, target < 3 || target > 5, `${target}`)
+    assert.equal(
+      insights.props.title,
+      target < 3 || target > 5 ? "traceInsights.needThreeToFive" : undefined
+    )
+    assert.equal(compare.props.disabled, target !== 2, `${target}`)
+    assert.equal(
+      selectionButton(tree, "diagnose.quick.open")!.props.disabled,
+      undefined
+    )
+  }
+})
+
+test("Architecture Insights navigates with the checked order and list scope", () => {
+  const h = setup({ url: "spaceId=space", traceCount: 3, agentUuid: "agent" })
+  for (const index of [2, 0, 1])
+    diagnosisSelection(quickRows(h.render())[index]).onChange(true)
+  const tree = h.render()
+  ;(selectionButton(tree, "traceInsights.open")!.props.onClick as () => void)()
+  assert.equal(h.navigations.length, 1)
+  const [to, options] = h.navigations[0] as [
+    string,
+    { state: { fromTraceList: boolean } },
+  ]
+  const url = new URL(to, "https://aivision.test")
+  assert.equal(url.pathname, "/trace/insights")
+  assert.deepEqual(url.searchParams.getAll("trace"), [
+    "trace-2",
+    "trace",
+    "trace-1",
+  ])
+  assert.equal(url.searchParams.has("baseline"), false)
+  assert.equal(url.searchParams.get("spaceId"), "space")
+  assert.equal(url.searchParams.get("agent_uuid"), "agent")
+  assert.equal(url.searchParams.get("from"), "2026-10-01T00:00:00Z")
+  assert.equal(options.state.fromTraceList, true)
+})
+
+test("Architecture Insights keeps the windows of rows checked across rolling refreshes", () => {
+  const h = setup({ traceCount: 3, agentUuid: "agent" })
+  const render = (minute: number) =>
+    h.render({
+      refreshTick: minute,
+      listRefresh: { timeSelectionKey: "5m", requestedTick: minute },
+      timeRange: {
+        fromTimestamp: `2026-10-01T00:0${minute}:00.000Z`,
+        toTimestamp: `2026-10-01T00:0${minute + 5}:00.000Z`,
+      },
+    })
+  for (const i of [0, 1, 2]) {
+    diagnosisSelection(quickRows(render(i))[i]).onChange(true)
+  }
+  const insights = selectionButton(render(3), "traceInsights.open")!
+  ;(insights.props.onClick as () => void)()
+  const { searchParams } = new URL(
+    h.navigations[0][0] as string,
+    "https://aivision.test"
+  )
+  assert.equal(searchParams.get("from"), "2026-10-01T00:00:00.000Z")
+  assert.equal(searchParams.get("to"), "2026-10-01T00:07:00.000Z")
 })

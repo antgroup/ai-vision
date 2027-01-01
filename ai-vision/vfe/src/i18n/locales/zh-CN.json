@@ -6929,6 +6929,58 @@
     "callList_one": "调用列表（{{count}}）",
     "callList_other": "调用列表（{{count}}）"
   },
+  "traceInsights": {
+    "open": "架构洞察",
+    "needThreeToFive": "勾选 3 至 5 条轨迹后可查看架构洞察",
+    "title": "架构洞察",
+    "back": "返回轨迹列表",
+    "coverage": "已加载 {{loaded}}/{{total}} 条",
+    "baseline": "基线",
+    "setBaseline": "设为基线：{{slot}}",
+    "reload": "重新加载 {{slot}}",
+    "paused": {
+      "notSpecified": "请选择一条基线轨迹，再对比服务依赖。",
+      "notInSelection": "基线轨迹不在本次选择中，请重新选择基线。",
+      "loadFailed": "基线轨迹 {{slot}} 未能加载，请重新选择基线。"
+    },
+    "partial": "已加载 {{loaded}}/{{total}} 条。未加载的轨迹显示为 —，不计入缺失依赖。",
+    "baselineOnly": "没有其他已加载的轨迹，因此不显示差异。",
+    "allFailed": "所选轨迹均未能加载。",
+    "invalid": "请在轨迹列表中勾选 3 至 5 条轨迹后打开架构洞察。",
+    "loading": "正在加载轨迹 {{loaded}}/{{total}}…",
+    "disclaimer": "仅统计所选轨迹中观测到的 MCP 服务与工具调用。调用次数变化不能说明调用原因或任务结果。",
+    "noCalls": "已加载的轨迹中未观测到 MCP 服务调用。",
+    "serviceUnknown": "未上报服务",
+    "incomplete": "详情不完整",
+    "memory": "记忆",
+    "openSpan": "查看 Span",
+    "errorStatus": "错误状态",
+    "traceCalls": "MCP 调用：{{count}}",
+    "showCalls": "展开 {{tool}} 的调用",
+    "columns": {
+      "service": "服务 / 工具",
+      "total": "合计",
+      "traces": "轨迹数"
+    },
+    "summary": {
+      "totalCalls": "观测到的调用",
+      "servicesTools": "服务 / 工具",
+      "added": "相对基线新增",
+      "addedValue": "{{services}} 个服务 · {{tools}} 个工具",
+      "missing": "相对基线缺失",
+      "countChanges": "次数变化"
+    },
+    "kind": {
+      "matched": "次数相同",
+      "countIncreased": "调用更多",
+      "countDecreased": "调用更少",
+      "addedService": "新增服务",
+      "addedTool": "新增工具",
+      "missingService": "缺失服务",
+      "missingTool": "缺失工具",
+      "unavailable": "未加载"
+    }
+  },
   "traceCompare": {
     "needTwoTraces": "勾选恰好 2 条轨迹后可对比",
     "compare": "对比",

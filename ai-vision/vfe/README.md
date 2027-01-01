@@ -28,6 +28,12 @@ SigNoz and Langfuse traces and sessions. Run `pnpm test:trace-evidence` for the 
 analysis engine. The browser suites in `tests/e2e/traceAssistant*.spec.ts` use
 the AVA browser engine with fixture API responses.
 
+## Architecture Insights
+
+The [Architecture Insights design](../docs/traces/architecture-insights.md)
+describes cross-trace MCP dependency counts, baselines, partial coverage and
+return navigation.
+
 ## Trace Labs regression tests
 
 Run from `ai-vision/vfe` with the Node version in `../.nvmrc` and the locked

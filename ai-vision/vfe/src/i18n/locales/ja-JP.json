@@ -6943,6 +6943,58 @@
     "callList_one": "呼び出し一覧（{{count}}）",
     "callList_other": "呼び出し一覧（{{count}}）"
   },
+  "traceInsights": {
+    "open": "アーキテクチャインサイト",
+    "needThreeToFive": "3〜5件のトレースを選択するとアーキテクチャインサイトを表示できます",
+    "title": "アーキテクチャインサイト",
+    "back": "軌跡一覧に戻る",
+    "coverage": "読み込み済み {{loaded}}/{{total}}",
+    "baseline": "ベースライン",
+    "setBaseline": "ベースラインに設定：{{slot}}",
+    "reload": "{{slot}} を再読み込み",
+    "paused": {
+      "notSpecified": "サービス依存関係を比較するベースライントレースを選択してください。",
+      "notInSelection": "ベースライントレースがこの選択に含まれていません。新しいベースラインを選択してください。",
+      "loadFailed": "ベースライントレース {{slot}} を読み込めませんでした。新しいベースラインを選択してください。"
+    },
+    "partial": "読み込み済み {{loaded}}/{{total}}。読み込めなかったトレースは — と表示され、欠落した依存関係には数えません。",
+    "baselineOnly": "ほかに読み込み済みのトレースがないため、差分は表示されません。",
+    "allFailed": "選択したトレースをいずれも読み込めませんでした。",
+    "invalid": "トレース一覧で3〜5件のトレースを選択してから、アーキテクチャインサイトを開いてください。",
+    "loading": "トレースを読み込み中 {{loaded}}/{{total}}…",
+    "disclaimer": "選択したトレースで観測された MCP サービスとツールの呼び出しのみを数えます。呼び出し回数の変化は、呼び出しの理由やタスクの結果を示すものではありません。",
+    "noCalls": "読み込み済みのトレースで MCP サービスの呼び出しは観測されませんでした。",
+    "serviceUnknown": "サービス未報告",
+    "incomplete": "詳細の一部のみ",
+    "memory": "メモリ",
+    "openSpan": "Span を開く",
+    "errorStatus": "エラーステータス",
+    "traceCalls": "MCP 呼び出し：{{count}}",
+    "showCalls": "{{tool}} の呼び出しを表示",
+    "columns": {
+      "service": "サービス / ツール",
+      "total": "合計",
+      "traces": "トレース数"
+    },
+    "summary": {
+      "totalCalls": "観測された呼び出し",
+      "servicesTools": "サービス / ツール",
+      "added": "ベースラインからの追加",
+      "addedValue": "サービス {{services}} · ツール {{tools}}",
+      "missing": "ベースラインからの欠落",
+      "countChanges": "回数の変化"
+    },
+    "kind": {
+      "matched": "同じ回数",
+      "countIncreased": "呼び出し増",
+      "countDecreased": "呼び出し減",
+      "addedService": "追加されたサービス",
+      "addedTool": "追加されたツール",
+      "missingService": "欠落したサービス",
+      "missingTool": "欠落したツール",
+      "unavailable": "未読み込み"
+    }
+  },
   "traceCompare": {
     "compare": "比較",
     "needTwoTraces": "2件のトレースを選択すると比較できます",

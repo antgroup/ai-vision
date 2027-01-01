@@ -6943,6 +6943,58 @@
     "callList_one": "Call list ({{count}})",
     "callList_other": "Call list ({{count}})"
   },
+  "traceInsights": {
+    "open": "Architecture Insights",
+    "needThreeToFive": "Select 3 to 5 traces for Architecture Insights",
+    "title": "Architecture Insights",
+    "back": "Back to trace list",
+    "coverage": "Coverage {{loaded}}/{{total}} loaded",
+    "baseline": "Baseline",
+    "setBaseline": "Set as baseline: {{slot}}",
+    "reload": "Reload {{slot}}",
+    "paused": {
+      "notSpecified": "Choose a baseline trace to compare service dependencies.",
+      "notInSelection": "The baseline trace is not in this selection. Choose a new baseline.",
+      "loadFailed": "Baseline trace {{slot}} could not be loaded. Choose a new baseline."
+    },
+    "partial": "Coverage {{loaded}}/{{total}}. Traces that could not be loaded show — and are not counted as missing dependencies.",
+    "baselineOnly": "No other selected trace is loaded, so no differences are shown.",
+    "allFailed": "None of the selected traces could be loaded.",
+    "invalid": "Select 3 to 5 traces in the trace list to open Architecture Insights.",
+    "loading": "Loading traces {{loaded}}/{{total}}…",
+    "disclaimer": "Counts only the MCP service and tool calls observed in the selected traces. A count change does not explain why a call was made or how the task ended.",
+    "noCalls": "No MCP service calls were observed in the loaded traces.",
+    "serviceUnknown": "Service not reported",
+    "incomplete": "Partial detail",
+    "memory": "Memory",
+    "openSpan": "Open span",
+    "errorStatus": "Error status",
+    "traceCalls": "MCP calls: {{count}}",
+    "showCalls": "Show calls to {{tool}}",
+    "columns": {
+      "service": "Service / tool",
+      "total": "Total",
+      "traces": "Traces"
+    },
+    "summary": {
+      "totalCalls": "Observed calls",
+      "servicesTools": "Services / tools",
+      "added": "Added vs baseline",
+      "addedValue": "Services {{services}} · Tools {{tools}}",
+      "missing": "Missing vs baseline",
+      "countChanges": "Count changes"
+    },
+    "kind": {
+      "matched": "Same count",
+      "countIncreased": "More calls",
+      "countDecreased": "Fewer calls",
+      "addedService": "Added service",
+      "addedTool": "Added tool",
+      "missingService": "Missing service",
+      "missingTool": "Missing tool",
+      "unavailable": "Not loaded"
+    }
+  },
   "traceCompare": {
     "compare": "Compare",
     "needTwoTraces": "Select exactly 2 traces to compare",

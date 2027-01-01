@@ -451,6 +451,42 @@ test("undeclared MCP without evidence stays in the mcp group", () => {
   assert.equal(JSON.parse(call.arguments!).body, "Long issue body. ".repeat(30))
 })
 
+test("mcp identity is kept on MCP and memory calls only", () => {
+  const side = buildCompareModel(
+    mkDetail([
+      mkSpan({
+        spanId: "mcp",
+        startMs: 0,
+        attrs: { "agentic.tool.raw_name": "mcp__docs__search" },
+      }),
+      mkSpan({
+        spanId: "memory",
+        startMs: 10,
+        attrs: { "agentic.tool.raw_name": "mcp__notes__search_memory" },
+      }),
+      mkSpan({
+        spanId: "skill",
+        startMs: 20,
+        attrs: { "agentic.skill.name": "review-guidance" },
+      }),
+    ]),
+    mkDetail([]),
+    { notes: { searchTools: ["search_memory"] } }
+  ).sideA
+  const byId = new Map(side.calls.map((call) => [call.spanId, call]))
+  assert.deepEqual(byId.get("mcp")!.mcp, {
+    serverId: "docs",
+    toolName: "search",
+  })
+  assert.equal(byId.get("memory")!.group, "memory")
+  assert.deepEqual(byId.get("memory")!.mcp, {
+    serverId: "notes",
+    toolName: "search_memory",
+  })
+  assert.equal(byId.get("skill")!.group, "skill")
+  assert.equal(byId.get("skill")!.mcp, undefined)
+})
+
 test("skill spans are recognized and sorted by offset", () => {
   const model = buildCompareModel(
     mkDetail([

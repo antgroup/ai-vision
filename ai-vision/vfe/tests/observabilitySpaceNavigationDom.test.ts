@@ -142,7 +142,12 @@ async function fixture(path: string) {
   return { host, router, rendered, dispose }
 }
 
-for (const route of ["/labs/memory", "/trace/compare", "/settings/telemetry-import"]) {
+for (const route of [
+  "/labs/memory",
+  "/trace/compare",
+  "/trace/insights",
+  "/settings/telemetry-import",
+]) {
   test(`${route}: explicit URL space wins over a different saved selection`, async () => {
     const view = await fixture(`${route}?spaceId=space-b&a=first&b=second`)
     try {
@@ -193,6 +198,21 @@ for (const route of ["/labs/memory", "/trace/compare", "/settings/telemetry-impo
     }
   })
 }
+
+test("Insights clears project and trace selection on a Space switch", async () => {
+  const view = await fixture(
+    "/trace/insights?spaceId=space-b&agent=Codex&agent_uuid=old&trace=a&trace=b&trace=c&baseline=c"
+  )
+  try {
+    await act(async () => view.host.querySelector("button")!.click())
+    const query = new URLSearchParams(view.router.state.location.search)
+    assert.equal(query.get("spaceId"), "space-a")
+    for (const key of ["agent", "agent_uuid", "trace", "baseline"])
+      assert.equal(query.has(key), false)
+  } finally {
+    await view.dispose()
+  }
+})
 
 test("telemetry import keeps a deep-linked job only in its original Space", async () => {
   const view = await fixture(

@@ -42,6 +42,7 @@ function shouldSyncSpaceUrl(pathname: string): boolean {
     pathname === "/dashboard" ||
     pathname === "/trace" ||
     pathname === "/trace/compare" ||
+    pathname === "/trace/insights" ||
     pathname === "/labs/mcp" ||
     pathname === "/labs/memory" ||
     pathname === "/labs/skill" ||
@@ -213,6 +214,15 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
         const next = new URLSearchParams(prev)
         if (isTelemetryImportPath(location.pathname) && currentUrlSpaceId) {
           next.delete("job")
+        }
+        if (
+          location.pathname === "/trace/insights" &&
+          currentUrlSpaceId !== currentSpace?.id
+        ) {
+          next.delete("trace")
+          next.delete("baseline")
+          next.delete("agent_uuid")
+          next.delete("agent")
         }
         if (contextSpaceId) {
           next.set("spaceId", contextSpaceId)

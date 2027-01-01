@@ -30,6 +30,7 @@ export function shouldSyncAgentUrl(pathname: string): boolean {
     pathname === "/dashboard" ||
     pathname === "/trace" ||
     pathname === "/trace/compare" ||
+    pathname === "/trace/insights" ||
     pathname === "/labs/mcp" ||
     pathname === "/labs/skill" ||
     pathname === "/labs/memory" ||
@@ -82,6 +83,7 @@ export function getScopedNativeTraceAgentUuid(
   pathname: string,
   search: string
 ) {
+  if (pathname === "/trace/insights") return getAgentUuidFromSearch(search)
   if (pathname !== "/trace") return null
   const params = new URLSearchParams(search)
   if (
