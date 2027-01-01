@@ -14,6 +14,7 @@ def test_create_all_produces_expected_tables():
         "agentlens_dataset",
         "agentlens_job",
         "agentlens_task",
+        "agentlens_task_checkpoint",
         "agentlens_heartbeat",
         "agentlens_leader_lease",
         "agentlens_sandbox_connection",

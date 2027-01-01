@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
 from agentlens.domain.task_stats import TaskStats
-from agentlens.infra.ob.models import TaskModel
+from agentlens.infra.ob.models import TaskCheckpointModel, TaskModel
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 
 
@@ -305,6 +305,8 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        *,
+        verified_prefix_attempts: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → SUCCEEDED."""
         require_current_trace_writers(self.s)
@@ -317,6 +319,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if verified_prefix_attempts is not None:
+            values["verified_prefix_attempts"] = verified_prefix_attempts
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -327,8 +331,7 @@ class TaskTable:
             )
             .values(**values)
         )
-        self.s.commit()
-        return r.rowcount > 0
+        return self._commit_terminal(uuid, r.rowcount > 0)
 
     def mark_failed(
         self,
@@ -359,8 +362,13 @@ class TaskTable:
             )
             .values(**values)
         )
+        return self._commit_terminal(uuid, r.rowcount > 0)
+
+    def _commit_terminal(self, uuid: str, transitioned: bool) -> bool:
+        if transitioned:
+            self.s.execute(delete(TaskCheckpointModel).where(TaskCheckpointModel.task_uuid == uuid))
         self.s.commit()
-        return r.rowcount > 0
+        return transitioned
 
     def delete_by_uuid(self, uuid: str) -> bool:
         r = self.s.execute(delete(TaskModel).where(TaskModel.uuid == uuid))
@@ -453,5 +461,4 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
-        self.s.commit()
-        return r.rowcount > 0
+        return self._commit_terminal(uuid, r.rowcount > 0)

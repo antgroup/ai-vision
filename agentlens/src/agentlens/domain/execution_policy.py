@@ -53,3 +53,15 @@ def validate_execution_policy(policy: Any) -> dict | None:
     if any(type(v) is not int for v in policy["request_budget"].values()):
         raise ValueError("invalid request budget")
     return deepcopy(policy)
+
+
+def validate_prefix_attempts(value: Any, *, max_inputs: int, max_attempt: int) -> list[int]:
+    """Validate attempt numbers in the order of a committed input prefix."""
+    if (
+        not isinstance(value, list)
+        or len(value) > max_inputs
+        or any(type(attempt) is not int or not 1 <= attempt <= max_attempt for attempt in value)
+        or value != sorted(value)
+    ):
+        raise ValueError("invalid checkpoint attempt provenance")
+    return value

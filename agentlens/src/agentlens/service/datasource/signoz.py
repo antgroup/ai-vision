@@ -282,6 +282,24 @@ class TraceStore:
         span_names: set[str],
     ) -> tuple[list[str], list[dict]]:
         """Limit distinct targets, then read all matching lightweight Span rows."""
+        # Render once so relative windows cannot drift between the two reads.
+        sql, params = self._trace_target_query(spec, span_names)
+        keys = self._trace_target_ids(sql, params, spec.limit)
+        return keys, self._trace_target_rows(sql, params, keys, fields)
+
+    def read_trace_target_ids(self, spec: TraceQuerySpec, span_names: set[str]) -> list[str]:
+        sql, params = self._trace_target_query(spec, span_names)
+        return self._trace_target_ids(sql, params, spec.limit)
+
+    def read_trace_target_rows(
+        self, spec: TraceQuerySpec, keys: list[str], fields: set[str], span_names: set[str]
+    ) -> list[dict]:
+        sql, params = self._trace_target_query(spec, span_names)
+        return self._trace_target_rows(sql, params, keys, fields)
+
+    def _trace_target_query(
+        self, spec: TraceQuerySpec, span_names: set[str]
+    ) -> tuple[str, dict[str, Any]]:
         d = self.dialect
         trace = d.col("trace_id")
         required_conditions = [f"{trace} IS NOT NULL", f"{trace} != ''"]
@@ -294,18 +312,20 @@ class TraceStore:
             name_params.update(zip(names, sorted(span_names), strict=True))
             placeholders = ", ".join(f":{name}" for name in names)
             required_conditions.append(f"{d.col('name')} IN ({placeholders})")
-        # Render once so relative windows cannot drift between the two reads.
-        base_sql, base_params = build_sql(
+        return build_sql(
             spec,
             dialect=d,
             required_conditions=tuple(required_conditions),
             parameters=name_params,
             include_limit=False,
         )
+
+    def _trace_target_ids(self, base_sql: str, base_params: dict, limit: int) -> list[str]:
+        trace = self.dialect.col("trace_id")
         candidate_sql = base_sql.replace("SELECT *", f"SELECT DISTINCT {trace}", 1)
         candidates = self.client.query(
             candidate_sql + f" ORDER BY {trace} ASC LIMIT :trace_limit",
-            parameters={**base_params, "trace_limit": _trace_limit(spec.limit)},
+            parameters={**base_params, "trace_limit": _trace_limit(limit)},
         )
         seen: set[str] = set()
         keys: list[str] = []
@@ -314,9 +334,15 @@ class TraceStore:
             if trace_id and trace_id not in seen:
                 seen.add(trace_id)
                 keys.append(trace_id)
-        if not keys:
-            return [], []
+        return keys
 
+    def _trace_target_rows(
+        self, base_sql: str, base_params: dict, keys: list[str], fields: set[str]
+    ) -> list[dict]:
+        if not keys:
+            return []
+        d = self.dialect
+        trace = d.col("trace_id")
         fields_params = base_params.copy()
         selected = ["trace_id", "start_time_unix_nano", "name", *sorted(fields)]
         select_clause = ", ".join(
@@ -328,8 +354,7 @@ class TraceStore:
             + f" ORDER BY {trace} ASC, {d.col('start_time_unix_nano')} ASC, "
             + f"{d.col('span_id')} ASC"
         )
-        rows = self.client.query(fields_sql, parameters=fields_params)
-        return keys, rows
+        return self.client.query(fields_sql, parameters=fields_params)
 
     def read_trace_spans(
         self,

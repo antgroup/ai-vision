@@ -100,6 +100,7 @@ CREATE TABLE `agentlens_task` (
   `msg` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '执行日志',
   `execution_snapshot` json DEFAULT NULL COMMENT '冻结有效执行定义，不含运行时凭证',
   `judge_request_ledger` json DEFAULT NULL COMMENT '有界请求认领与响应usage，不含请求正文',
+  `verified_prefix_attempts` json DEFAULT NULL COMMENT 'Verified prior attempts in frozen Trace order',
   `stats` json DEFAULT NULL COMMENT '一次触发统计: {source,diagnosers}，诊断器下按 metric 分组计数',
   `gmt_create` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `gmt_modified` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
@@ -112,6 +113,26 @@ CREATE TABLE `agentlens_task` (
   KEY `idx_task_status_finished_id` (`status`, `finished_at`, `id`) BLOCK_SIZE 16384 GLOBAL,
   KEY `idx_task_worker_status` (`worker`, `status`) BLOCK_SIZE 16384 GLOBAL
 ) AUTO_INCREMENT_MODE = 'ORDER' DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = DYNAMIC COMPRESSION = 'zstd_1.0' REPLICA_NUM = 2 BLOCK_SIZE = 16384 USE_BLOOM_FILTER = FALSE TABLET_SIZE = 134217728 PCTFREE = 0 COMMENT = '任务执行表';
+
+-- Deterministic Task evaluation progress
+CREATE TABLE `agentlens_task_checkpoint` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `task_uuid` varchar(32) NOT NULL,
+  `inputs_digest` varchar(64) NOT NULL,
+  `snapshot_digest` varchar(64) NOT NULL,
+  `checkpoint_interval` int(11) NOT NULL,
+  `completed_count` int(11) NOT NULL,
+  `saved_records` bigint(20) NOT NULL,
+  `accumulator` json NOT NULL,
+  `worker_uuid` varchar(200) NOT NULL,
+  `attempt` int(11) NOT NULL,
+  `created_at` datetime NOT NULL,
+  `updated_at` datetime NOT NULL,
+  `expires_at` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_task_checkpoint_task` (`task_uuid`) BLOCK_SIZE 16384 GLOBAL,
+  KEY `idx_task_checkpoint_expiry` (`expires_at`, `id`) BLOCK_SIZE 16384 GLOBAL
+) AUTO_INCREMENT_MODE = 'ORDER' DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = DYNAMIC COMPRESSION = 'zstd_1.0' REPLICA_NUM = 2 BLOCK_SIZE = 16384 USE_BLOOM_FILTER = FALSE TABLET_SIZE = 134217728 PCTFREE = 0;
 
 -- 6. 心跳
 CREATE TABLE `agentlens_heartbeat` (
@@ -246,4 +267,4 @@ CREATE TABLE `agentlens_space_admission_cancel` (
 
 -- Fresh schema includes migrations through the Space admission gate.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('014');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('016');

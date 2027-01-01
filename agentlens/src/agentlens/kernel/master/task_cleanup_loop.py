@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timedelta
 from time import perf_counter
 
+from agentlens.infra.ob.tables.task_checkpoint_table import TaskCheckpointTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.logging import get_logger
 
@@ -14,16 +15,25 @@ class TaskCleanupLoop:
         retention_days: int,
         interval_sec: float,
         batch_size: int,
+        checkpoints: TaskCheckpointTable | None = None,
     ) -> None:
         self.tasks = task_table
         self.retention_days = retention_days
         self.interval = interval_sec
         self.batch_size = batch_size
+        self.checkpoints = checkpoints
         self._log = get_logger("task-cleanup")
 
     async def tick(self) -> tuple[int, int]:
         cutoff = datetime.now() - timedelta(days=self.retention_days)
         started = perf_counter()
+        if self.checkpoints is not None:
+            try:
+                await asyncio.to_thread(
+                    self.checkpoints.cleanup_expired_checkpoints, batch_size=self.batch_size
+                )
+            except Exception as exc:
+                self._log.warning("task-cleanup.checkpoints_failed", error_type=type(exc).__name__)
         try:
             selected, deleted = await asyncio.to_thread(
                 self.tasks.delete_expired_terminal,

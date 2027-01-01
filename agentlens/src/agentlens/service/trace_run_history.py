@@ -3,11 +3,12 @@
 from sqlalchemy import select
 
 from agentlens.domain.errors import ExternalUnavailable, Validation
+from agentlens.domain.execution_policy import validate_prefix_attempts
 from agentlens.domain.task_stats import canonical_task_stats
 from agentlens.infra.ob.models import JobModel, TaskModel
 from agentlens.infra.signoz.client import SignozQueryError
 from agentlens.service.datasource.signoz import DATASET_SCOPE_FIELDS
-from agentlens.service.execution_snapshot import snapshot_definitions
+from agentlens.service.execution_snapshot import _digest, snapshot_definitions
 from agentlens.service.quick_runs import MANAGED_BY
 
 
@@ -81,6 +82,26 @@ def _matches_snapshot(snapshot, receipt, space_uuid, agent_uuid):
     )
 
 
+def _record_attempt(task: TaskModel, fixed_trace_ids: list[str], trace_id: str) -> int | None:
+    provenance = task.verified_prefix_attempts
+    if task.status != "succeeded" or provenance is None:
+        return task.attempt
+    if not isinstance(provenance, dict) or provenance.get("inputs_digest") != _digest(
+        fixed_trace_ids
+    ):
+        return None
+    try:
+        prefix = validate_prefix_attempts(
+            provenance.get("attempts"),
+            max_inputs=len(fixed_trace_ids),
+            max_attempt=task.attempt - 1,
+        )
+    except ValueError:
+        return None
+    position = fixed_trace_ids.index(trace_id)
+    return prefix[position] if position < len(prefix) else task.attempt
+
+
 def trace_run_history(
     session, records, *, record_detail, space_uuid, agent_uuid, trace_id, receipts
 ):
@@ -123,6 +144,7 @@ def trace_run_history(
         except (Validation, TypeError, KeyError, ValueError):
             definitions = {}
         stats = canonical_task_stats(task.stats) if task.status == "succeeded" else None
+        attempt = _record_attempt(task, receipt["trace_ids"], trace_id)
         checks = []
         for uuid in definitions or snap["job"].get("diagnoser_uuids", []):
             definition = definitions.get(uuid)
@@ -135,7 +157,8 @@ def trace_run_history(
                 "record_uuid": None,
             }
             checks.append(check)
-            checks_by_identity[(job.uuid, task.uuid, task.attempt, uuid)] = check
+            if attempt is not None:
+                checks_by_identity[(job.uuid, task.uuid, attempt, uuid)] = check
         items[task.uuid] = {"status": task.status, "checks": checks}
 
     try:

@@ -124,6 +124,8 @@ def _calculate(expression: str, actual: str, check: dict):
 
 @ExecutorRegistry.register("rule", "specialist_numeric")
 class NumericConsistencyExecutor(Executor):
+    deterministic = True
+
     def applicability_skip_reason(self, trace):
         _validate(self.spec)
         self._checks(trace)
@@ -182,6 +184,8 @@ class NumericConsistencyExecutor(Executor):
 
 @ExecutorRegistry.register("rule", "specialist_protected")
 class ProtectedContentExecutor(Executor):
+    deterministic = True
+
     def applicability_skip_reason(self, trace):
         _validate(self.spec)
         build_specialist_materials(trace, self.spec)
@@ -294,6 +298,8 @@ def _json_contract_issues(content, fields):
 
 @ExecutorRegistry.register("rule", "specialist_json")
 class StructuredOutputExecutor(Executor):
+    deterministic = True
+
     def evaluate(self, trace):
         _validate(self.spec)
         content, reference = structured_output_material(trace)
@@ -319,6 +325,8 @@ class StructuredOutputExecutor(Executor):
 
 @ExecutorRegistry.register("rule", "specialist_tool")
 class RequiredToolExecutionExecutor(Executor):
+    deterministic = True
+
     def evaluate(self, trace):
         _validate(self.spec)
         tool_name = self.spec["specialist_policy"]["tool_name"]

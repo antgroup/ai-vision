@@ -9,6 +9,7 @@ from agentlens.infra.ob.tables.heartbeat_table import HeartbeatTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.leader_lease_table import LeaderLeaseTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
+from agentlens.infra.ob.tables.task_checkpoint_table import TaskCheckpointTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.kernel.elector import LeaderElectorLoop
 from agentlens.kernel.heartbeat import HeartbeatLoop
@@ -202,6 +203,9 @@ class Runtime:
                     retention_days=self.settings.task_retention_days,
                     interval_sec=self.settings.task_cleanup_interval_sec,
                     batch_size=self.settings.task_cleanup_batch_size,
+                    checkpoints=TaskCheckpointTable(
+                        self._sf, retention_days=self.settings.task_retention_days
+                    ),
                 )
                 if s_cleanup is not None
                 else None
@@ -284,6 +288,8 @@ class Runtime:
                     ),
                     self_uuid=s.instance_uuid,
                     session_factory=self._sf,
+                    checkpoint_interval=s.task_checkpoint_interval,
+                    checkpoint_retention_days=s.task_retention_days,
                     trace_deletion=trace_deletion,
                 )
                 await runner.run(task_uuid)

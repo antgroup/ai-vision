@@ -12,8 +12,8 @@ title: Scheduler 任务恢复
 
 ```yaml
 record_id: scheduler/task-recovery@20260823-0234
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-08-23T02:34+08:00
 decided_at: 2026-08-23T02:34+08:00
 implemented_at: 2026-08-23T02:34+08:00
@@ -50,3 +50,48 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+## scheduler-task-recovery@20261231-1800
+
+**Resume deterministic evaluations after Worker loss**
+
+```yaml
+record_id: scheduler/task-recovery@20261231-1800
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-31T18:00+08:00
+decided_at: 2026-12-31T18:00+08:00
+implemented_at: 2026-12-31T18:00+08:00
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+Issue #672 requires a replacement Worker to reuse the completed prefix of a long deterministic evaluation.
+
+### Decision
+
+- Rescue and Worker startup recovery apply the same timeout, heartbeat, and attempt-limit rules. Below the limit, reset the Task to PENDING, clear the Worker and terminal stats, and preserve the schedule, frozen snapshot, and any checkpoint.
+- At the attempt limit, recovery marks the Task FAILED and clears terminal stats. A Worker-finalized FAILED Task remains terminal.
+- After admission, eligible Rules validate and resume from committed progress. Tasks without a checkpoint start from the first input. An invalid checkpoint fails under the current attempt's terminal fence.
+- Worker terminal CAS removes the checkpoint. Periodic Task cleanup sweeps expired checkpoints and those left by terminal or deleted Tasks.
+
+### Unchanged
+
+Recovery remains non-preemptive. Only admission to RUNNING increments the attempt.
+
+### Impact and risks
+
+Replay can create multiple physical versions of a logical diagnosis record. The attempt-aware read path selects one logical record.
+
+### Validation
+
+Exercise Worker loss after sample 67 of 100, replacement admission, checkpoint expiry and terminal cleanup.
+
+### Implementation notes
+
+The ordered input, eligibility and retention contracts are documented in the scheduling guide.
