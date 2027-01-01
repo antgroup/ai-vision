@@ -274,6 +274,7 @@ def task(status="running", snapshot=None):
         stats=None,
         execution_snapshot=snapshot,
         judge_request_ledger={"private": "LEDGER"},
+        task_checkpoint={"last_target_id": "PRIVATE-CHECKPOINT-TRACE"},
     )
 
 
@@ -405,6 +406,27 @@ def test_all_activity_and_legacy_or_old_frozen_tasks_must_drain(migration, statu
     assert migration.store.state["jobs"][JOB]["status"] == "disabled"
     assert migration.store.state["tasks"][TASK] == original_task
     assert migration.fixture_adapter.calls == 0
+
+
+def test_task_checkpoint_is_digested_without_leaking_trace_ids(migration):
+    from agentlens.service.diagnoser_retirement import safe_image
+
+    migration.store.state["tasks"][TASK] = task()
+    apply_phase(migration, "pause")
+    image = safe_image(migration.store.state)
+    assert image["tasks"][TASK]["checkpoint_digest"] == digest(task()["task_checkpoint"])
+    assert "PRIVATE-CHECKPOINT-TRACE" not in str(image)
+    assert "PRIVATE-CHECKPOINT-TRACE" not in migration.journal.path.read_text()
+
+
+def test_pre_checkpoint_journal_still_matches_historical_tasks_after_upgrade(migration):
+    historical = task("succeeded")
+    del historical["task_checkpoint"]
+    migration.store.state["tasks"][TASK] = historical
+    apply_phase(migration, "pause")
+    migration.store.state["tasks"][TASK]["task_checkpoint"] = None
+    apply_phase(migration, "ready")
+    assert migration.journal.read()["phases"][-1]["status"] == "committed"
 
 
 def test_only_observed_legal_terminal_transition_permits_ready(migration):

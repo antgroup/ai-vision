@@ -247,8 +247,8 @@ class TaskTable:
         self.s.commit()
         return r.rowcount > 0
 
-    def cas_start_running(self, uuid: str, worker: str) -> bool:
-        """status=DISPATCHED → RUNNING; attempt+=1; 不动 msg (msg 由 worker 异步追加)."""
+    def cas_start_running(self, uuid: str, worker: str) -> Task | None:
+        """Capture the claimed attempt before releasing the UPDATE lock."""
         now = datetime.now()
         r = self.s.execute(
             update(TaskModel)
@@ -265,8 +265,16 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
+        task = None
+        if r.rowcount > 0:
+            row = self.s.scalars(
+                select(TaskModel)
+                .where(TaskModel.uuid == uuid)
+                .execution_options(populate_existing=True)
+            ).one()
+            task = _to_domain(row)
         self.s.commit()
-        return r.rowcount > 0
+        return task
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(
@@ -312,6 +320,7 @@ class TaskTable:
         values = {
             "status": TaskStatus.SUCCEEDED.value,
             "finished_at": now,
+            "task_checkpoint": None,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
         }
@@ -344,6 +353,7 @@ class TaskTable:
         values = {
             "status": TaskStatus.FAILED.value,
             "finished_at": now,
+            "task_checkpoint": None,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
         }
@@ -417,6 +427,7 @@ class TaskTable:
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
                 stats=None,
+                task_checkpoint=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
             )
@@ -449,6 +460,7 @@ class TaskTable:
             .values(
                 status=TaskStatus.CANCELED.value,
                 finished_at=now,
+                task_checkpoint=None,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,
             )

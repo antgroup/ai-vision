@@ -14,6 +14,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
 | [attempt-ownership](attempt-ownership.md) | [task/attempt-ownership@20261009-1945](attempt-ownership.md#task-attempt-ownership20261009-1945) | [task/attempt-ownership@20261009-1945](attempt-ownership.md#task-attempt-ownership20261009-1945) |
+| [checkpoint](checkpoint.md) | - | - |
 | [execution-snapshot](execution-snapshot.md) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) | [task/execution-snapshot@20261103-1505](execution-snapshot.md#task-execution-snapshot20261103-1505) |
 | [judge-request-budget](judge-request-budget.md) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) | [task/judge-request-budget@20261028-1611](judge-request-budget.md#task-judge-request-budget20261028-1611) |
 | [lifecycle](lifecycle.md) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) | [task/lifecycle@20260823-0234](lifecycle.md#task-lifecycle20260823-0234) |
@@ -53,10 +54,12 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Scheduler → Task | [scheduler/task-dispatch@20260823-0234](../scheduler/task-dispatch.md#scheduler-task-dispatch20260823-0234) | Master 扫描到期 Task 并以 CAS 派发 |
 | Scheduler → Task | [scheduler/task-dispatch@20260909-1639](../scheduler/task-dispatch.md#scheduler-task-dispatch20260909-1639) | 以已分配 Task 负载和逐次容量检查进行派单 |
 | Scheduler → Task | [scheduler/task-recovery@20260823-0234](../scheduler/task-recovery.md#scheduler-task-recovery20260823-0234) | 按超时、心跳和 attempt 上限恢复异常 Task |
+| Scheduler → Task | [scheduler/task-recovery@20261231-1829](../scheduler/task-recovery.md#scheduler-task-recovery20261231-1829) | 按超时、心跳和 attempt 上限恢复异常 Task，回退 PENDING 保留确定性检查点 |
 | Security → Task | [security/authorization-boundary@20261010-0350](../security/authorization-boundary.md#security-authorization-boundary20261010-0350) | 保持 Django 最终用户授权；专项与 owned CLI 显式授权 |
 | Security → Task | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
 | Task Runner → Task | [task-runner/execution-result@20260823-0234](../task-runner/execution-result.md#task-runner-execution-result20260823-0234) | 终态 CAS 成功后才发布权威执行结果 |
 | Task Stats → Task | [task-stats/persistence@20260823-0234](../task-stats/persistence.md#task-stats-persistence20260823-0234) | 只持久化赢得终态 fence 的完整统计快照 |
+| Task Stats → Task | [task-stats/persistence@20261231-2010](../task-stats/persistence.md#task-stats-persistence20261231-2010) | Keep recovery state separate from published TaskStats |
 | Dataset ↔ Task | [dataset/target-selection@20261009-2200](../dataset/target-selection.md#dataset-target-selection20261009-2200) | 保留 Selector 合同并增加可信固定 Trace 选择 |
 | Diagnoser ↔ Task | [diagnoser/builtin-definition-source@20261009-1515](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261009-1515) | 八 Rule 的受管身份、版本与有限用户策略 |
 | Diagnoser ↔ Task | [diagnoser/builtin-definition-source@20261010-0350](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261010-0350) | 保留通用定义源并建立独立专项定义 |
@@ -72,7 +75,9 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Projection ↔ Task | [projection/projector-architecture@20261010-0350](../projection/projector-architecture.md#projection-projector-architecture20261010-0350) | 保留现役通用投影与原始 CUSTOM 路径 |
 | Projection ↔ Task | [projection/projector-architecture@20261010-1409](../projection/projector-architecture.md#projection-projector-architecture20261010-1409) | 显式接通 Langfuse SDK runtime 与既有 Framework 事实映射 |
 | Sandbox Execution ↔ Task | [sandbox-execution/lifecycle@20261103-1505](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261103-1505) | Qualify enhanced image identity before admission |
+| Scheduler ↔ Task | [scheduler/task-recovery@20261231-1829](../scheduler/task-recovery.md#scheduler-task-recovery20261231-1829) | 按超时、心跳和 attempt 上限恢复异常 Task，回退 PENDING 保留确定性检查点 |
 | Security ↔ Task | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
 | Task Runner ↔ Task | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
 | Task Stats ↔ Task | [task-stats/aggregation-model@20261009-1800](../task-stats/aggregation-model.md#task-stats-aggregation-model20261009-1800) | 以 TaskStats v3 冻结定义和保守质量策略解释历史 |
+| Task Stats ↔ Task | [task-stats/persistence@20261231-2010](../task-stats/persistence.md#task-stats-persistence20261231-2010) | Keep recovery state separate from published TaskStats |
 <!-- adr-related:end -->

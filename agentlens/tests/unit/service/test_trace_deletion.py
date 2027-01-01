@@ -192,6 +192,54 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
         assert dataset.spec["trace_selection"]["trace_ids"] == []
 
 
+def test_withdraw_discovers_checkpoint_only_window_copies_by_incarnation(gate, source):
+    last = replace(source, trace_id="b" * 32)
+    with gate.sessions.begin() as session:
+        session.add(
+            JobModel(
+                id=1,
+                uuid="job",
+                space_uuid=source.space_id,
+                agent_uuid=source.agent_id,
+                name="window",
+                dataset_uuid="dataset",
+                trigger_type="manual",
+                status="enabled",
+            )
+        )
+        for index, ref in enumerate((source, replace(source, source_id="2")), start=1):
+            state = {
+                "observed_window_ids": [],
+                "check_examples": {"": {"skipped": [], "evaluated": [{"trace_id": ref.trace_id}]}},
+            }
+            state["native_trace_sources"] = trace_deletion.checkpoint_sources(
+                state, last.trace_id, {ref.trace_id: ref, last.trace_id: last}
+            )
+            session.add(
+                TaskModel(
+                    id=index,
+                    uuid=f"task-{index}",
+                    job_uuid="job",
+                    status="pending",
+                    scheduled_at=datetime.now(),
+                    execution_snapshot={},
+                    task_checkpoint={"last_target_id": last.trace_id, "acc": state},
+                )
+            )
+    deletion = object.__new__(NativeTraceDeletion)
+    deletion.native_table, deletion.gate = "signoz_traces", gate
+    deletion.sources = Mock()
+    evidence = Mock()
+    evidence.query.return_value = []
+    deletion.prepare_copies("cmd", [source], evidence, SignozObDialect(org_id=source.org_id))
+    assert deletion.withdraw_copies("cmd", [source])
+    with gate.sessions() as session:
+        retired = session.get(TaskModel, 1)
+        assert retired.execution_snapshot["source_data_deleted"]
+        assert retired.task_checkpoint is None
+        assert session.get(TaskModel, 2).task_checkpoint["last_target_id"] == last.trace_id
+
+
 def test_bounded_task_withdrawal_resumes_without_opening_the_gate(gate, source, monkeypatch):
     monkeypatch.setattr(trace_deletion, "TRACE_DELETION_BATCH_SIZE", 2, raising=False)
     with gate.sessions.begin() as session:

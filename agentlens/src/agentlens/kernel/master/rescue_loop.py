@@ -43,7 +43,8 @@ class RescueLoop:
         failed = self.tasks.s.execute(
             text("""
             UPDATE agentlens_task
-            SET status='failed', finished_at=:now, stats=NULL, gmt_modified=:now,
+            SET status='failed', finished_at=:now, stats=NULL, task_checkpoint=NULL,
+                gmt_modified=:now,
                 msg=CONCAT(msg, '\n[', :now, '] failed attempt limit reached: dispatch timeout')
             WHERE status='dispatched' AND gmt_modified < :before
               AND attempt >= :max_task_attempts
@@ -106,6 +107,7 @@ class RescueLoop:
             }
             if limit_reached:
                 values["finished_at"] = now
+                values["task_checkpoint"] = None
             else:
                 values["worker"] = None
             result = self.tasks.s.execute(
@@ -113,6 +115,7 @@ class RescueLoop:
                 .where(
                     TaskModel.uuid == m.uuid,
                     TaskModel.worker == dead_worker_uuid,
+                    TaskModel.attempt == attempt,
                     TaskModel.status == TaskStatus.RUNNING.value,
                 )
                 .values(**values)

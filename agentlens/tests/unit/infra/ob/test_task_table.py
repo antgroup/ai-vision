@@ -97,8 +97,8 @@ def test_cas_start_running_bumps_attempt(session):
     x.stats = {"legacy": {"partial": 1}}
     t.insert(x)
     t.cas_dispatch(x.uuid, worker="h/i")
-    assert t.cas_start_running(x.uuid, worker="h/i") is True
-    f = t.get_by_uuid(x.uuid)
+    f = t.cas_start_running(x.uuid, worker="h/i")
+    assert f == t.get_by_uuid(x.uuid)
     assert f.status == TaskStatus.RUNNING
     assert f.attempt == 1
     assert f.stats is None

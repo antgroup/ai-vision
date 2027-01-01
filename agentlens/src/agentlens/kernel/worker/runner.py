@@ -4,12 +4,13 @@ import hashlib
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import cast
 
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from agentlens.diagnoser.base import (
     ApplicabilitySkipped,
@@ -57,7 +58,17 @@ from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.domain.sandbox import SandboxExecutionContext
+from agentlens.domain.specialist_policy import canonical_digest
 from agentlens.domain.specialist_privacy import protected_snapshot_copy
+from agentlens.domain.task_checkpoint import (
+    DEFAULT_CHECKPOINT_INTERVAL,
+    CheckpointBinding,
+    StaleCheckpointWriter,
+    build_checkpoint,
+    checkpoint_due,
+    input_identity,
+    validate_resume,
+)
 from agentlens.domain.task_stats import (
     TaskStats,
     new_task_stats,
@@ -73,6 +84,7 @@ from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.infra.ob.task_checkpoint_store import TaskCheckpointStore
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
 from agentlens.logging import get_logger
@@ -100,7 +112,11 @@ from agentlens.service.execution_snapshot import (
 )
 from agentlens.service.sandbox_execution import SandboxExecutionService
 from agentlens.service.task_stats_store import TaskStatsStore, window_identity_stamps
-from agentlens.service.trace_deletion import NativeTraceDeletion, frozen_admission
+from agentlens.service.trace_deletion import (
+    NativeTraceDeletion,
+    checkpoint_sources,
+    frozen_admission,
+)
 
 DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
@@ -286,6 +302,9 @@ class _RunAcc:
         self.business_time = business_time
         self._owner_enabled = owner_enabled
         self._consecutive_failures: dict[str, int] = {}
+        self.hydrated = ""
+        self.span_digest = ""
+        self.flush_failed = False
 
     def _scopes(self, owner_id):
         yield "", self.stats
@@ -396,6 +415,34 @@ class _RunAcc:
     def is_circuit_open(self, diagnoser_uuid: str, threshold: int) -> bool:
         return self._consecutive_failures.get(diagnoser_uuid, 0) >= threshold
 
+    def checkpoint_state(self) -> dict:
+        return copy.deepcopy(
+            {
+                "stats": self.stats,
+                "owner_stats": self.owner_stats,
+                "check_examples": {
+                    scope: group.model_dump(mode="json")
+                    for scope, group in self.check_examples.items()
+                },
+                "observed_window_ids": (
+                    None if self.observed_window_ids is None else sorted(self.observed_window_ids)
+                ),
+                "consecutive_failures": self._consecutive_failures,
+                "hydrated": self.hydrated,
+                "span_digest": self.span_digest,
+            }
+        )
+
+    def restore_checkpoint_state(self, state: dict) -> None:
+        self.stats = state["stats"]
+        self.owner_stats = state["owner_stats"]
+        self.check_examples = defaultdict(CheckExamples, state["check_examples"])
+        observed = state["observed_window_ids"]
+        self.observed_window_ids = None if observed is None else set(observed)
+        self._consecutive_failures = state["consecutive_failures"]
+        self.hydrated = state["hydrated"]
+        self.span_digest = state["span_digest"]
+
 
 def _resolve_time_range(
     spec: TraceQuerySpec,
@@ -465,6 +512,9 @@ class Runner:
         self._request_ledger = (
             TaskJudgeRequestLedger(session_factory) if session_factory is not None else None
         )
+        self._checkpoints = (
+            TaskCheckpointStore(session_factory) if session_factory is not None else None
+        )
         self._log = get_logger("runner")
         self._executor_cache: dict[str, Executor] = {}
         self._active_acc: _RunAcc | None = None
@@ -495,30 +545,25 @@ class Runner:
             if str(exc) == "source_busy":
                 self.tasks.defer_dispatched(task_uuid, self.self_uuid)
             elif str(exc) == "source_data_deleted":
-                if self.tasks.cas_start_running(task_uuid, self.self_uuid):
-                    admitted = self.tasks.get_by_uuid(task_uuid)
-                    if admitted is not None:
-                        self.tasks.mark_failed(
-                            task_uuid,
-                            worker=self.self_uuid,
-                            attempt=admitted.attempt,
-                            msg_append="diagnosis source deleted",
-                        )
+                admitted = self.tasks.cas_start_running(task_uuid, self.self_uuid)
+                if admitted is not None:
+                    self.tasks.mark_failed(
+                        task_uuid,
+                        worker=self.self_uuid,
+                        attempt=admitted.attempt,
+                        msg_append="diagnosis source deleted",
+                    )
             else:
                 raise
 
     def _run_admitted(self, task_uuid: str) -> None:
         self._log.info("runner.start", task_uuid=task_uuid)
-        if not self.tasks.cas_start_running(task_uuid, worker=self.self_uuid):
+        task = self.tasks.cas_start_running(task_uuid, worker=self.self_uuid)
+        if task is None:
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
             return
-        task = None
         job_space_uuid = ""
         try:
-            task = self.tasks.get_by_uuid(task_uuid)
-            if task is None:
-                self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
-                return
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -559,33 +604,32 @@ class Runner:
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
                 return
-            if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
+            if isinstance(e, Conflict) and str(e) == "source_busy":
                 self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
                 return
             acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
             acc.mark_source_incomplete()
-            if task is not None:
-                marked = self.tasks.mark_failed(
-                    task_uuid,
-                    worker=self.self_uuid,
-                    attempt=task.attempt,
-                    msg_append=f"err={type(e).__name__}: {e}",
-                    stats=acc.stats,
+            marked = self.tasks.mark_failed(
+                task_uuid,
+                worker=self.self_uuid,
+                attempt=task.attempt,
+                msg_append=f"err={type(e).__name__}: {e}",
+                stats=acc.stats,
+            )
+            if marked:
+                self._write_terminal_stats(
+                    task=task,
+                    job_uuid=task.job_uuid,
+                    acc=acc,
+                    status=TaskStatus.FAILED,
+                    space_uuid=job_space_uuid,
                 )
-                if marked:
-                    self._write_terminal_stats(
-                        task=task,
-                        job_uuid=task.job_uuid,
-                        acc=acc,
-                        status=TaskStatus.FAILED,
-                        space_uuid=job_space_uuid,
-                    )
-                else:
-                    self._log.info(
-                        "runner.stale_attempt_discard",
-                        task_uuid=task.uuid,
-                        attempt=task.attempt,
-                    )
+            else:
+                self._log.info(
+                    "runner.stale_attempt_discard",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                )
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
@@ -840,6 +884,101 @@ class Runner:
             )
         return prepared
 
+    def _checkpoint_eligible(self, task, dataset, prepared, keys) -> bool:
+        """Only built-in rules over a fixed frozen input set may resume."""
+        return (
+            self._checkpoints is not None
+            and getattr(task, "execution_snapshot", None) is not None
+            and not task.execution_snapshot.get("execution_policy")
+            and dataset.spec.get("selector") is None
+            and all(
+                item["diagnoser"].mode == DiagnoserMode.RULE
+                and not isinstance(item["executor"], LlmMetricExecutor)
+                and not is_python_rule(
+                    item["diagnoser"].type, item["diagnoser"].mode, item["diagnoser"].spec
+                )
+                for item in prepared
+            )
+            and len(keys) >= DEFAULT_CHECKPOINT_INTERVAL
+        )
+
+    def _load_checkpoint(self, task, binding, completed=0):
+        try:
+            return self._checkpoints.load(
+                task.uuid, self.self_uuid, task.attempt, binding.snapshot_digest
+            )
+        except SQLAlchemyError as exc:
+            self._log.warning(
+                "runner.checkpoint_skipped",
+                task_uuid=task.uuid,
+                attempt=task.attempt,
+                completed=completed,
+                reason="load_failed",
+                error=type(exc).__name__,
+            )
+            return None
+
+    def _verify_prefix(self, task, payload, target_ids, spec, start, end, batch_size):
+        state = payload["acc"]
+        prefix = target_ids[: payload["completed"]]
+        if (
+            payload["saved_records"]
+            and self.records.count_prefix_records(task.job_uuid, task.uuid, set(prefix))
+            != payload["saved_records"]
+        ):
+            return "records"
+        # Recheck the original raw inputs without rerunning planning or projection.
+        digest = ""
+        step = DEFAULT_CHECKPOINT_INTERVAL
+        for offset in range(0, len(prefix), step):
+            batch = prefix[offset : offset + step]
+            ids = [key for i, key in enumerate(batch, offset) if state["hydrated"][i] == "1"]
+            grouped = defaultdict(list)
+            for index in range(0, len(ids), batch_size):
+                for row in self.traces.read_trace_spans_batch_range(
+                    spec, ids[index : index + batch_size], start, end
+                ):
+                    grouped[str(row["trace_id"])].append(row)
+            digest = canonical_digest([digest, grouped])
+        return None if digest == state["span_digest"] else "input"
+
+    def _commit_checkpoint(
+        self, task, binding, acc, *, completed, last_target_id, saved_records
+    ) -> None:
+        fields = {"task_uuid": task.uuid, "attempt": task.attempt, "completed": completed}
+        if not acc.flush_failed and not self.records.flush():
+            acc.flush_failed = True
+            self._log.warning("runner.checkpoint_skipped", **fields, reason="flush_failed")
+        if acc.flush_failed:
+            self._load_checkpoint(task, binding, completed)
+            return
+        state = acc.checkpoint_state()
+        if self._native_sources:
+            state["native_trace_sources"] = checkpoint_sources(
+                state, last_target_id, self._native_sources
+            )
+        payload = build_checkpoint(
+            binding,
+            worker=self.self_uuid,
+            attempt=task.attempt,
+            completed=completed,
+            last_target_id=last_target_id,
+            saved_records=saved_records,
+            acc_state=state,
+            committed_at=datetime.now(),
+        )
+        try:
+            if self._checkpoints.commit(task.uuid, self.self_uuid, task.attempt, payload):
+                self._log.info("runner.checkpoint_committed", **fields)
+        except SQLAlchemyError as exc:
+            self._log.warning(
+                "runner.checkpoint_skipped",
+                **fields,
+                reason="commit_failed",
+                error=type(exc).__name__,
+            )
+            self._load_checkpoint(task, binding, completed)
+
     def _pre_evaluate_batch(self, task, prepared, batch, rows) -> dict[str, dict]:
         grouped: dict[str, list[dict]] = defaultdict(list)
         for row in rows:
@@ -1091,11 +1230,81 @@ class Runner:
             ).strftime("%Y-%m-%d %H:%M:%S")
 
         saved_records = 0
-        total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
+        resume_offset = 0
+        eligible = self._checkpoint_eligible(task, dataset, prepared, keys) and (
+            not bind_native or len(self._native_sources) == len(keys)
+        )
+        if eligible:
+            target_ids = [str(key) for key in keys]
+            identity = input_identity(
+                dataset_type=dataset.type.value,
+                table=spec.table,
+                window_start=since,
+                window_end=until,
+                business_time=acc.business_time,
+                ordered_target_ids=target_ids,
+            )
+            identity["phase1"] = phase1_rows_by_target
+            identity["sources"] = {key: asdict(ref) for key, ref in self._native_sources.items()}
+            binding = CheckpointBinding(
+                task_uuid=task.uuid,
+                executor_revision=task.execution_snapshot.get("executor_revision"),
+                snapshot_digest=canonical_digest(task.execution_snapshot),
+                input_digest=canonical_digest(identity),
+                total_inputs=len(keys),
+                interval=DEFAULT_CHECKPOINT_INTERVAL,
+            )
+            try:
+                stored = self._load_checkpoint(task, binding)
+            except StaleCheckpointWriter:
+                self._log.info(
+                    "runner.checkpoint_stale_discard",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    completed=0,
+                )
+                return
+            payload, reason = validate_resume(
+                stored,
+                binding,
+                target_ids,
+                attempt=task.attempt,
+                definitions=acc.stats["diagnoser_definitions"],
+            )
+            if payload is not None:
+                try:
+                    reason = self._verify_prefix(
+                        task, payload, target_ids, trace_scope_spec, start, end, batch_size
+                    )
+                except SignozQueryError:
+                    reason = "verification_failed"
+                if reason:
+                    payload = None
+            if payload is not None:
+                acc.restore_checkpoint_state(payload["acc"])
+                resume_offset = payload["completed"]
+                saved_records = payload["saved_records"]
+                self._log.info(
+                    "runner.checkpoint_resumed",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    resume_offset=resume_offset,
+                    owner_attempt=payload["owner"]["attempt"],
+                )
+            elif reason != "absent":
+                self._log.info(
+                    "runner.checkpoint_rejected",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    reason=reason,
+                )
+            self.records.track_exports(task.uuid, task.attempt)
+        step = DEFAULT_CHECKPOINT_INTERVAL if eligible else pre_evaluate_batch_size
+        total_batches = (len(keys) - resume_offset + step - 1) // step
 
-        for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
-            batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
-            batch_num = batch_idx // pre_evaluate_batch_size + 1
+        for batch_idx in range(resume_offset, len(keys), step):
+            batch = keys[batch_idx : batch_idx + step]
+            batch_num = (batch_idx - resume_offset) // step + 1
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
@@ -1125,6 +1334,11 @@ class Runner:
                 gk = span.get("trace_id")
                 if gk:
                     grouped[str(gk)].append(span)
+            if eligible and not acc.flush_failed:
+                acc.hydrated += "".join(
+                    "1" if str(key) in evaluate_target_ids else "0" for key in batch
+                )
+                acc.span_digest = canonical_digest([acc.span_digest, grouped])
 
             eval_items = [
                 _EvaluationTarget(
@@ -1202,6 +1416,25 @@ class Runner:
                 evaluate_elapsed_ms=evaluate_elapsed_ms,
                 stats_only_batch=stats_only_batch,
             )
+            completed = batch_idx + len(batch)
+            if eligible and checkpoint_due(completed, len(keys), step):
+                try:
+                    self._commit_checkpoint(
+                        task,
+                        binding,
+                        acc,
+                        completed=completed,
+                        last_target_id=str(batch[-1]),
+                        saved_records=saved_records,
+                    )
+                except StaleCheckpointWriter:
+                    self._log.info(
+                        "runner.checkpoint_stale_discard",
+                        task_uuid=task.uuid,
+                        attempt=task.attempt,
+                        completed=completed,
+                    )
+                    return
 
         if not self.tasks.mark_succeeded(
             task.uuid,

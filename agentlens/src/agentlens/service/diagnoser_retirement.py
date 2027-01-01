@@ -216,6 +216,9 @@ def custom_dependency(row: dict) -> str:
 
 
 def _safe_row(kind: str, row: dict) -> dict:
+    if kind == "tasks" and row.get("task_checkpoint") is None:
+        # Preserve pre-015 journal images for unchanged historical Tasks.
+        row = {key: value for key, value in row.items() if key != "task_checkpoint"}
     safe = {
         key: value
         for key, value in row.items()
@@ -228,6 +231,7 @@ def _safe_row(kind: str, row: dict) -> dict:
             "model_name",
             "execution_snapshot",
             "judge_request_ledger",
+            "task_checkpoint",
             "stats",
             "msg",
             "description",
@@ -252,6 +256,8 @@ def _safe_row(kind: str, row: dict) -> dict:
         safe["legacy_snapshot"] = snapshot is None
         safe["executor_revision"] = (snapshot or {}).get("executor_revision")
         safe["ledger_digest"] = digest(row.get("judge_request_ledger"))
+        if "task_checkpoint" in row:
+            safe["checkpoint_digest"] = digest(row["task_checkpoint"])
     return safe
 
 

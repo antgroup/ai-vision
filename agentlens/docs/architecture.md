@@ -81,7 +81,7 @@ diagnoser ---------------------> domain
 OceanBase 保存以下控制面状态：
 
 - Diagnoser、Dataset 和 Job 配置；
-- Task 状态、执行实例、attempt 和终态统计；
+- Task 状态、执行实例、attempt、确定性规则检查点和终态统计；
 - 实例心跳和 Master lease；
 - 资源的业务 UUID 与 Scope。
 
@@ -167,8 +167,9 @@ DiagnosisRecord 不存入 AgentLens 业务表。Runner 生成记录后通过 Ant
 SigNoz 遥测库。pre_evaluate final 结果始终只进入 TaskStats；skip 不产生 Metric 或 DiagnosisRecord，只在
 TaskStats 中累计 `skipped`；`evaluate()` 结果由 Job
 `spec.save_badcase_only` 控制明细保存，缺省只保存 BAD，显式设为 `false` 时保存 GOOD、BAD、FAILED。
-该筛选发生在 TaskStats 累计之后。Runner 执行期间不查询 Task 状态或 attempt 所有权；Rescue 后旧
-attempt 仍可写物理记录，查询按逻辑 UUID 选择最高 attempt、同 attempt 最新写入 `period`。Runner
+该筛选发生在 TaskStats 累计之后。Runner 在加载检查点、每个完整检查点批次和有界 Judge 申请额度时
+校验 attempt 所有权。Rescue 后旧 attempt 仍可写物理记录，查询按逻辑 UUID 选择最高 attempt、
+同 attempt 最新写入 `period`。Runner
 优先用 Trace 精确时间填写 `target_created_at`，缺失时回退 Task 的数据窗口中点；列表时间范围始终按该
 对象时间过滤，指定 `task_uuid` 时同时按批次和对象时间范围过滤。SigNoz 遥测库 查询另附加从对象时间范围
 起点到当前时间的 `period` 物理扫描边界，用于查询规划并覆盖延迟写入和反馈版本，不改变业务过滤口径。
@@ -192,7 +193,7 @@ body；该临时分支最早在 2026-09-23 且确认发布前旧记录已过期�
 
 TaskStats 分为两种用途：
 
-- OceanBase 只在带 worker、attempt 和 RUNNING status fence 的成功或失败终态 CAS 中保存完整统计；
+- OceanBase 只在带 worker、attempt 和 RUNNING status fence 的成功或失败终态 CAS 中写入 Task.stats；
 - SigNoz 遥测库 只保存通过该终态 CAS 的成功或失败快照，供统一 `diagnosis-stats` 查询使用。统一接口
   一次读取窗口内 TaskStats，在内存中生成每个 Task 的
   `global -> category -> Diagnoser -> metric` 统计树。
@@ -213,7 +214,9 @@ SigNoz 数据集在读取数据前确定本次查询窗口，TaskStats 使用窗
 仍写 OB 失败终态，但不写 SigNoz 遥测库 TaskStats。同一 Task 按 attempt 和上报时间选物理版本；同一
 业务 `period` 的重复成功 Task 只展示上报时间最新者。
 
-RUNNING 期间统计只存在 Runner 内存，Task GET/List 不展示持续增长的进度。分析接口不会回退到
+RUNNING 期间统计在内存中累计。符合条件的确定性规则 Task 每完成 10 个输入样本，也将恢复所需的
+累加器、输入校验信息和样例来源保存到 `task_checkpoint`，不含 Trace 正文，终态即清空。
+详见[确定性检查点](scheduling.md#确定性检查点)。Task GET/List 不展示进度。分析接口不会回退到
 OceanBase，也不会从 DiagnosisRecord 重新推导完整 TaskStats。
 
 ## Scope 与资源引用

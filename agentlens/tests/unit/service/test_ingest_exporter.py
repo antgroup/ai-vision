@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -141,5 +142,45 @@ def test_sdk_flush_reports_gateway_failure_instead_of_queue_completion(env):
         client.write_span("traces", "task_stats", span().attributes, {})
         assert client.force_flush() is True
         assert len(env.issued) == 2
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_checkpoint_flush_isolates_attempts_and_remembers_lost_records(env, scoped, monkeypatch):
+    from agentlens.infra.antcollector.client import HttpAntcollectorClient
+    from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
+    from tests.unit.service.test_diagnosis_record_store import _make
+
+    def export(self, spans):
+        if any(span.attributes["uuid"] == "lost" for span in spans):
+            if scoped:
+                return SpanExportResult.FAILURE
+            raise RuntimeError("export unavailable")
+        return SpanExportResult.SUCCESS
+
+    monkeypatch.setattr(env.exporter, "export", export)
+    exporter = env.client if scoped else env.exporter(endpoint="", headers={}, timeout=10)
+    client = HttpAntcollectorClient("http://collector/v1/traces", span_exporter=exporter)
+
+    def store(task, attempt):
+        records = DiagnosisRecordStore(None, client, table="records")
+        records.track_exports(task, attempt)
+        return records
+
+    try:
+        first, other = store("a", 1), store("b", 1)
+        record = replace(_make(uuid="lost", job_uuid="j-a"), space_uuid="s-a", task_uuid="a")
+        first.write_record(record, attempt=1)
+        other.write_record(replace(record, uuid="other", task_uuid="b"), attempt=1)
+        assert other.flush()
+        if scoped:
+            assert client.force_flush() is False
+        assert not first.flush()
+        first.write_record(replace(record, uuid="later"), attempt=1)
+        assert not first.flush()
+        retry = store("a", 2)
+        retry.write_record(replace(record, uuid="retried"), attempt=2)
+        assert retry.flush()
     finally:
         client.close()

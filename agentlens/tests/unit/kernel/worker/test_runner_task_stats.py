@@ -48,8 +48,7 @@ def test_signoz_terminal_snapshot_requires_attempt_ownership(fails, owns_attempt
 
     runner = Runner(
         task_table=SimpleNamespace(
-            cas_start_running=lambda *a, **kw: True,
-            get_by_uuid=lambda _: task,
+            cas_start_running=lambda *a, **kw: task,
             mark_succeeded=finish,
             mark_failed=finish,
         ),

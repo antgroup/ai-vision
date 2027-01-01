@@ -63,6 +63,11 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
 | `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
+| `runner.checkpoint_committed` | `task_uuid`, `attempt`, `completed` | 确定性检查点已在 fence 下提交；只记录样本数，不记录 Trace ID |
+| `runner.checkpoint_resumed` | `task_uuid`, `attempt`, `resume_offset`, `owner_attempt` | 新 attempt 复用检查点，从第 `resume_offset + 1` 个样本继续 |
+| `runner.checkpoint_rejected` | `task_uuid`, `attempt`, `reason` | 绑定或状态不符、前缀记录缺失或校验失败（`schema/task/snapshot/executor_revision/input/interval/range/last_target/state/records/verification_failed`），从第 1 个样本开始 |
+| `runner.checkpoint_skipped` | `task_uuid`, `attempt`, `completed`, `reason`, `error?` | `WARNING`；`load_failed`、`commit_failed` 跳过本次操作，`flush_failed` 停止本 attempt 后续提交，Task 继续执行 |
+| `runner.checkpoint_stale_discard` | `task_uuid`, `attempt`, `completed` | 加载或提交检查点时本 attempt 已失去 Task 所有权；直接停止，不写终态或 TaskStats |
 | `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
 | `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |
@@ -78,6 +83,7 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `pool.fallback_one_shot` | - | 进程池不可用，当前规则回退一次性子进程执行 |
 | `pool.worker_replaced` | `index` | Worker 超时、退出或通信失败后完成替换 |
 | `antcollector.write_enqueued` | `table`, `name`, `uuid`, `task_uuid` | `DEBUG`；业务 span 已进入 BatchSpanProcessor 本地队列，不表示 Antcollector 已接收 |
+| `antcollector.export_failed` | `error_type` | Exporter 抛出异常，该批次未确认成功，只记录异常类型 |
 | `ingest.scope_failed` | `error_type` | 无法解析持久化 Job 或 span 与 Job 的空间不符，拒绝上报此批次 |
 | `ingest.export_failed` | `space_uuid`, `agent_uuid`, `error_type` | 获取凭证或 OTLP 回写失败；不记录凭证、正文或异常原文 |
 | `task_stats.write_finished` | `task_uuid`, `job_uuid`, `attempt`, `status`, `planned`, `written` | 一次终态 TaskStats 全局/owner 快照入队结束 |

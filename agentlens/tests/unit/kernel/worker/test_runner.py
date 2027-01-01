@@ -2228,8 +2228,7 @@ def test_task_snapshot_survives_definition_update(monkeypatch):
     )
     captured = []
     tasks = SimpleNamespace(
-        cas_start_running=lambda *a, **k: True,
-        get_by_uuid=lambda uuid: task,
+        cas_start_running=lambda *a, **k: task,
         mark_failed=lambda *a, **k: pytest.fail(str(k)),
     )
     # Change every live resource after Task creation. Runner must not load them.
@@ -2452,8 +2451,7 @@ def test_runner_fails_unsupported_revision_before_loading_live_definition():
     )
     failed = []
     tasks = SimpleNamespace(
-        cas_start_running=lambda *a, **k: True,
-        get_by_uuid=lambda _: task,
+        cas_start_running=lambda *a, **k: task,
         mark_failed=lambda *a, **k: failed.append(k) or True,
     )
     runner = Runner(
@@ -2499,8 +2497,7 @@ def test_runner_rejected_snapshot_marks_failed_without_parsing_metadata(snapshot
     failed = []
     runner = Runner(
         task_table=SimpleNamespace(
-            cas_start_running=lambda *a, **k: True,
-            get_by_uuid=lambda _: task,
+            cas_start_running=lambda *a, **k: task,
             mark_failed=lambda *a, **k: failed.append(k) or True,
         ),
         job_table=SimpleNamespace(get_by_uuid=forbidden),

@@ -294,15 +294,17 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
+   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录。
+     有界 Judge 在申请额度时校验 fence。确定性规则在[加载和提交检查点](#确定性检查点)时校验 fence
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. 全程在内存累计嵌套 stats；只有符合条件的确定性规则 Task 每 10 个输入样本把累加器检查点写入
+   OB，救援后的新 attempt 从最后一个已提交检查点继续。其他 Task 被 RescueLoop 救援后新 attempt
+   从头执行。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 不接受取消。检查点 Task 在加载和每个完整批次结束时校验所有权，
+   一旦检测到所有权变化便自行停止。其余旧 attempt 可以自然跑完并继续写 DiagnosisRecord
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -436,6 +438,45 @@ known-attempt coverage 决定，未知与 0 分开，不改变 TaskStats/quality
 计划；它以同一 scope 精确读取所有选择 ID 的完整 spans，不作相对 cutoff 或额外窗口 hydration。
 这类 Task 没有查询窗口，TaskStats 业务时间固定为持久 `scheduled_at`，attempt 重试不漂移；该时间
 不代表各输入 Trace 的生成时间。legacy window 任务仍使用原相对/绝对窗口和中点统计时间。
+
+## 确定性检查点
+
+**适用范围。** 已冻结配置的窗口 Task 只使用内置规则或内置规则副本、无 Selector 且至少有 10 个
+样本时可恢复。原生 Trace 还需解析出所有样本的来源身份。LLM、自定义 Python（含本地和远程）、
+显式 quick run 和无快照 Task 从头执行。原有路径的预评估批次为 `max(group_batch_size, 100)`。
+
+**绑定。** `agentlens_task.task_checkpoint` 是迁移 015 增加的可空 JSON 列，绑定 Task UUID、
+executor_revision、冻结配置摘要、输入总数、间隔，以及数据集类型、表、窗口、业务时间、有序 Trace ID、
+第一阶段字段和原生来源身份的摘要。列内保存所有者、已完成位置、最后一个样本 ID、已入队记录数、
+统计、样例、观察窗口 ID、连续失败计数和完整性摘要。每个已完成样本用一位标记是否补拉过完整输入，
+另存各批次原始 Span 的累计摘要。保留样例和最后一个样本所需的原生来源引用以便删除，不保存 Trace 正文。
+
+**提交。** Runner 每完成 10 个输入样本就尝试提交，包括恰好完成全部样本的批次。若只保存 BAD 且
+前 60 个样本均为 GOOD，仍提交六次。先排空 OTLP 队列并按 Task 和 attempt 核对成功导出的记录数。
+导出失败或超时会停止本 attempt 后续检查点提交，评估可以继续。导出成功不保证后端已可查询。
+加载数据库异常时从头执行，单次提交数据库异常时可在下一批重试。
+
+**恢复与拒绝。** 新 attempt 重算绑定，校验状态与进度，核对前缀留存的逻辑记录数，并按原范围分批
+重读曾补拉的原始 Span 核对摘要。已验证的前缀不再预评估、构造 Trace、投影或执行规则。例如完成
+第 67 个样本后中断，第 60 个样本已提交，新 Worker 只评估 61–100。缺少记录、输入或配置变化、
+检查点损坏或校验查询失败时，从第 1 个样本重新开始。新提交可替换旧检查点。
+相同输入和规则下，前缀保留原记录，重复写入按逻辑 UUID 选择最高 attempt。若样本被移除或保存策略
+变化，既有记录仍按原策略保留，没有新版本的旧记录可能继续可见。
+
+**所有权。** 启动事务在提交前取得本次 attempt。加载使用普通 SELECT，提交按终态 CAS 的顺序先
+校验 Trace 写入授权，再用 `FOR UPDATE` 锁 Task 行。两者都要求 `RUNNING/worker/attempt` 匹配且
+快照未变化。同一所有者不能回退进度。已失去所有权的 Worker 停止，不写终态或 TaskStats。
+提交失败或被跳过时仍尝试读取所有权。数据库持续不可用时无法保证旧 Worker 在下一批停止。
+仍持有所有权但快照在执行中被改写时，检测到变化的 attempt 进入 FAILED。
+
+**过期。** 所有终态转换原子清空检查点：SUCCEEDED、FAILED、CANCELED，包括 RescueLoop 和启动恢复
+达到 attempt 上限后的 FAILED；原生 Trace 删除退役 Task 时也清空。回退 PENDING（救援、启动恢复、
+source_busy）保留检查点。Task 删除、Job 删除和 `TASK_RETENTION_DAYS` 清理随 Task 行物理删除检查点。
+检查点没有墙钟 TTL；`MAX_TASK_ATTEMPTS` 与 attempt 计数不变，检查点不提供额外 attempt。
+DiagnosisRecord 与 TaskStats 保留策略不变。LLM 调用的 exactly-once 不在范围内（LLM Task 不写检查点）。
+
+**发布。** 先执行 015 迁移再发布新 Worker。旧 Worker 忽略该列并从头执行；它的终态 CAS 不清空该列，
+但非活跃状态的检查点不会被读取。
 
 ## 诊断退役迁移与发布
 

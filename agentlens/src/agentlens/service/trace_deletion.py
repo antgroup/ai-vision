@@ -3,7 +3,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 from hashlib import sha256
 from threading import Event, Thread
@@ -235,7 +235,7 @@ class TraceDeletionGate:
         tasks: set[str] = set()
         with self.sessions() as session:
             statement = (
-                select(TaskModel.uuid, TaskModel.execution_snapshot)
+                select(TaskModel.uuid, TaskModel.execution_snapshot, TaskModel.task_checkpoint)
                 .join(JobModel, JobModel.uuid == TaskModel.job_uuid)
                 .where(
                     JobModel.space_uuid == space,
@@ -243,16 +243,18 @@ class TraceDeletionGate:
                 )
                 .execution_options(yield_per=100)
             )
-            for task, snapshot in session.execute(statement):
+            for task, snapshot, checkpoint in session.execute(statement):
                 if not isinstance(snapshot, dict) or snapshot.get("source_data_deleted"):
                     continue
                 try:
                     refs = set(frozen_sources(snapshot)) | set(comparison_sources(snapshot))
+                    state = checkpoint.get("acc") if isinstance(checkpoint, dict) else None
+                    checkpoint_refs = frozen_sources(state) if isinstance(state, dict) else []
                 except (ValueError, TypeError) as exc:
                     raise Conflict("trace_not_deletable") from exc
                 if (requested_ids & _frozen_trace_ids(snapshot)) - {ref.trace_id for ref in refs}:
                     raise Conflict("trace_not_deletable")
-                if expected & refs:
+                if expected & refs or expected.intersection(checkpoint_refs):
                     tasks.add(task)
                     if len(tasks) > MAX_TRACE_DELETION_ASSOCIATIONS:
                         raise Conflict("trace_not_deletable")
@@ -328,6 +330,16 @@ class TraceDeletionGate:
                 return False
             entry.phase = "withdrawn"
             return True
+
+
+def checkpoint_sources(
+    state: dict, last_target_id: str, sources: dict[str, NativeTraceSource]
+) -> list[dict]:
+    ids = {last_target_id, *(state["observed_window_ids"] or [])}
+    for group in state["check_examples"].values():
+        for name in ("skipped", "evaluated"):
+            ids.update(item["trace_id"] for item in group[name])
+    return [asdict(sources[tid]) for tid in sorted(ids)]
 
 
 def _frozen_trace_ids(snapshot: dict) -> set[str]:
@@ -425,6 +437,7 @@ def _retire_task(task: TaskModel) -> None:
     snapshot["source_data_deleted"] = True
     task.execution_snapshot = snapshot
     task.stats = None
+    task.task_checkpoint = None
     task.msg = "source data deleted"
 
 

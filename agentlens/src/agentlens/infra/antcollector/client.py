@@ -1,16 +1,72 @@
 from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from threading import Lock
 from typing import Any, Protocol
+from weakref import WeakValueDictionary
 
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 
 from agentlens.logging import get_logger
 
 
+@dataclass(eq=False)
+class RecordExports:
+    provider: TracerProvider
+    enqueued: int = 0
+    exported: int = 0
+
+    def flush(self, timeout_millis: int) -> bool:
+        return self.provider.force_flush(timeout_millis) and self.exported == self.enqueued
+
+
+class _AttemptExporter(SpanExporter):
+    """BatchSpanProcessor drains the queue even when an export fails."""
+
+    def __init__(self, exporter: SpanExporter):
+        self.exporter = exporter
+        self._lock = Lock()
+        self._attempts: WeakValueDictionary[tuple[str, int], RecordExports] = WeakValueDictionary()
+
+    def track(self, task_uuid: str, attempt: int, exports: RecordExports) -> None:
+        with self._lock:
+            self._attempts[task_uuid, attempt] = exports
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        groups: dict[RecordExports | None, list[ReadableSpan]] = defaultdict(list)
+        with self._lock:
+            for span in spans:
+                attrs = span.attributes or {}
+                exports = None
+                if span.name == "diagnosis_record" and not attrs.get("reviewed_at"):
+                    exports = self._attempts.get((attrs.get("task_uuid"), attrs.get("attempt")))
+                groups[exports].append(span)
+        result = SpanExportResult.SUCCESS
+        for exports, batch in groups.items():
+            try:
+                outcome = self.exporter.export(batch)
+            except Exception as exc:  # noqa: BLE001
+                get_logger("antcollector").error(
+                    "antcollector.export_failed", error_type=type(exc).__name__
+                )
+                outcome = SpanExportResult.FAILURE
+            if outcome is not SpanExportResult.SUCCESS:
+                result = SpanExportResult.FAILURE
+            elif exports is not None:
+                exports.exported += len(batch)
+        return result
+
+    def shutdown(self) -> None:
+        self.exporter.shutdown()
+
+
 class AntcollectorClient(Protocol):
+    def track_exports(self, task_uuid: str, attempt: int) -> RecordExports | None: ...
+
     def write_span(
         self,
         table: str,
@@ -32,6 +88,9 @@ class InMemoryAntcollectorClient:
 
     def __init__(self, store: dict[str, list[dict]] | None = None) -> None:
         self._tables: dict[str, list[dict]] = store if store is not None else defaultdict(list)
+
+    def track_exports(self, task_uuid: str, attempt: int) -> None:
+        return None
 
     def write_span(
         self,
@@ -95,8 +154,16 @@ class HttpAntcollectorClient:
             )
             self._span_exporter = exporter
             self._tracer_provider = TracerProvider(resource=resource)
-            self._tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
+            self._attempt_exporter = _AttemptExporter(exporter)
+            self._tracer_provider.add_span_processor(BatchSpanProcessor(self._attempt_exporter))
             self._tracer = self._tracer_provider.get_tracer("agentlens.records")
+
+    def track_exports(self, task_uuid: str, attempt: int) -> RecordExports | None:
+        if self._tracer_provider is None:
+            return None
+        exports = RecordExports(self._tracer_provider)
+        self._attempt_exporter.track(task_uuid, attempt, exports)
+        return exports
 
     def write_span(
         self,

@@ -50,3 +50,56 @@ stale attempt 不发布统计，保证统一分析每个逻辑 Task 只有权威
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/architecture.md` 核对为已实施行为。
+
+## task-stats-persistence@20261231-2010
+
+**Keep recovery state separate from published TaskStats**
+
+```yaml
+record_id: task-stats/persistence@20261231-2010
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T20:10+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-stats/persistence@20260823-0234
+related_records:
+  - task/checkpoint@20261231-1829
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+A replacement Worker needs the counters and example selection for the completed prefix.
+Publishing partial TaskStats would count the same work again at completion.
+
+### Decision
+
+- Runners accumulate statistics in memory. Eligible deterministic evaluations also save private
+  accumulator state in the Task checkpoint after each ten completed inputs.
+- A replacement restores that state only after validation. The checkpoint is never a source for
+  Task GET/List or analytics and is cleared on terminal transitions.
+- The successful or failed terminal CAS writes complete stats to the Task row. Only its winner
+  publishes the terminal `task_stats` snapshot. Failure before resolving the window may be
+  recorded on the Task without inventing a business time or publishing telemetry.
+
+### Unchanged
+
+Record selection, metric counting, retention and the published TaskStats format stay unchanged.
+
+### Impact and risks
+
+A failed checkpoint can increase replay work. A stale attempt cannot publish a second snapshot.
+
+### Validation
+
+Compare terminal counts and accumulated examples after recovery with an uninterrupted run.
+Exercise stale attempts, rejected checkpoints and terminal clearing.
+
+### Implementation notes
+
+Proposed with #672. The recovery state uses the nullable column added by migration 015.

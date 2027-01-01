@@ -213,7 +213,7 @@ def test_runner_combines_user_filter_with_all_scope_predicates(
     )
     task = SimpleNamespace(uuid="task", job_uuid="job", attempt=1)
     tasks = Mock()
-    tasks.get_by_uuid.return_value = task
+    tasks.cas_start_running.return_value = task
     job = SimpleNamespace(uuid="job", space_uuid="space-1", dataset_uuid="ds", diagnoser_uuids=[])
     selected = []
 

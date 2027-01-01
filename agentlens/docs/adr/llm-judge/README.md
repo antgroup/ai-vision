@@ -51,6 +51,7 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 | Model Connection → LLM Judge | [model-connection/diagnostic-validation@20261021-0500](../model-connection/diagnostic-validation.md#model-connection-diagnostic-validation20261021-0500) | Verify two bounded canonical text cases before choosing a diagnostic model |
 | Model Connection → LLM Judge | [model-connection/resource-contract@20260823-0234](../model-connection/resource-contract.md#model-connection-resource-contract20260823-0234) | 模型连接是独立的 Scope 资源 |
 | Task → LLM Judge | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → LLM Judge | [task/attempt-ownership@20261231-1829](../task/attempt-ownership.md#task-attempt-ownership20261231-1829) | Task Attempt 所有权：增加确定性检查点边界 fence |
 | Task → LLM Judge | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → LLM Judge | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
 | Diagnoser ↔ LLM Judge | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |

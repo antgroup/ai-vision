@@ -292,8 +292,7 @@ def test_stale_current_builtin_in_legacy_task_fails_before_source(monkeypatch):
     row = existing()
     job, dataset = task_inputs(row)
     tasks = Mock()
-    tasks.cas_start_running.return_value = True
-    tasks.get_by_uuid.return_value = SimpleNamespace(
+    tasks.cas_start_running.return_value = SimpleNamespace(
         uuid="legacy", job_uuid=job.uuid, attempt=1, execution_snapshot=None
     )
     tasks.mark_failed.return_value = False

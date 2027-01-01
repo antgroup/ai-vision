@@ -21,6 +21,7 @@ from agentlens.domain.trace_source import (
     encode_source_refs,
 )
 from agentlens.infra.antcollector import AntcollectorClient
+from agentlens.infra.antcollector.client import RecordExports
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
 from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
 from agentlens.service.trace_deletion import NativeTraceDeletion
@@ -583,6 +584,7 @@ class DiagnosisRecordStore:
         self.table = table
         self.dialect = dialect or FlatColumnDialect()
         self.trace_deletion = trace_deletion
+        self._exports: RecordExports | None = None
 
     def _c(self, name: str) -> str:
         return self.dialect.col(name)
@@ -643,6 +645,24 @@ class DiagnosisRecordStore:
         # so delayed writes and later feedback versions remain visible.
         return self._time_where(start_time, None, default_days) + self._target_time_where(
             start_time, end_time, default_days
+        )
+
+    def count_prefix_records(self, job_uuid: str, task_uuid: str, targets: set[str]) -> int:
+        params = {"job": job_uuid, "task": task_uuid}
+        where = [
+            *self._base_where(parameters=params),
+            f"{self._c('attributes.job_uuid')} = :job",
+            f"{self._c('attributes.task_uuid')} = :task",
+        ]
+        columns = ", ".join(
+            self.dialect.select_col(key) for key in ("attributes.uuid", "attributes.target_id")
+        )
+        rows = self.reader.query(
+            f"SELECT {columns} FROM {self.table} WHERE " + " AND ".join(where),
+            parameters=params,
+        )
+        return len(
+            {row["attributes.uuid"] for row in rows if row["attributes.target_id"] in targets}
         )
 
     def query_records(
@@ -975,6 +995,9 @@ class DiagnosisRecordStore:
         rows = self.reader.query(sql)
         return _record_from_row(rows[0]) if rows else None
 
+    def track_exports(self, task_uuid: str, attempt: int) -> None:
+        self._exports = self.writer.track_exports(task_uuid, attempt)
+
     def write_record(self, record: DiagnosisRecord, *, attempt: int = 0) -> str:
         if self.trace_deletion:
             self.trace_deletion.gate.check_publication()
@@ -986,7 +1009,18 @@ class DiagnosisRecordStore:
             _promoted_attributes(d),
             d,
         )
+        if self._exports is not None:
+            self._exports.enqueued += 1
         return record.uuid
+
+    def flush(self, timeout_millis: int = 30_000) -> bool:
+        """Drain queued records; True does not imply backend acknowledgement."""
+        try:
+            if self._exports is not None:
+                return self._exports.flush(timeout_millis)
+            return bool(self.writer.force_flush(timeout_millis=timeout_millis))
+        except Exception:  # noqa: BLE001
+            return False
 
     def write_record_and_wait_visible(
         self,

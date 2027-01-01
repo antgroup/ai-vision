@@ -105,3 +105,66 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+
+## task-attempt-ownership@20261231-1829
+
+**Task Attempt 所有权：增加确定性检查点边界 fence**
+
+```yaml
+record_id: task/attempt-ownership@20261231-1829
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:29+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task/checkpoint@20261231-1829
+affected_objects:
+  - scheduler
+  - task-runner
+  - task-stats
+  - diagnosis-record
+  - llm-judge
+canonical_doc: docs/architecture.md
+```
+
+### 背景
+
+非抢占执行和唯一终态统计保留；bounded Judge 的新请求必须在持久 claim 时验证当前 attempt fence。
+确定性检查点提交同样需要在独立短事务内验证 fence，原记录只允许 bounded Judge 在执行中读取 Task fence。
+
+### 决策
+
+- worker + attempt + RUNNING fence 的终态 CAS 与同事务完整 OB Stats 保持；只有 CAS 成功 attempt 上报 TaskStats，stale attempt 丢弃本地统计。
+- DiagnosisRecord 允许旧 attempt 的物理版本，按逻辑 UUID/最高 attempt/同 attempt 最新 period 读取。
+- 启动时在同一事务内增加并读取 attempt。加载检查点用普通 SELECT 核对 RUNNING/worker/attempt。
+- bounded Judge request claim 与确定性检查点提交在独立短事务锁读 Task 并核对所有权。Judge 在 durable commit 后才允许 HTTP；旧 attempt、已取消或已终态 Task 不取得新 ticket。
+- 检查点提交被 fence 拒绝时，旧 attempt 在该样本边界自行停止，不写 FAILED、Stats 或 TaskStats，不改动新 attempt 的检查点。这是自行停止，不是抢占。
+- 不主动抢占或终止旧进程。reserve commit 后仍有 rescue 窗口，旧 worker 已持 ticket 的请求可发送/完成，但总保守 cap 不超额。
+- 旧 attempt 的真实响应可按 request ticket 幂等补账，不改状态/stats/snapshot，不因 owner 变化丢弃已发生的使用量。finish 失败不重发 HTTP。legacy 未启用预算执行保留非查询 ownership 合同。
+- Master fenced token 仍以租约拒绝旧派单，不替代 Task attempt fence。
+
+### 保持不变
+
+T1 质量/信号分离、TaskStats total/good/bad/failed/skipped、不可变历史来源、CUSTOM/未涉及 legacy 合同，以及原始 Trace/runtime 身份保持。逐 Trace 路径仍不读取 Task 所有权。
+
+### 影响与风险
+
+检查点提交失败或无法提交时仍尝试读取所有权。若数据库持续不可用，旧 attempt 可能继续执行，
+直到成功读取 fence 或执行终态 CAS。相同逻辑记录按最高 attempt 去重。
+
+### 备选方案
+
+让旧 attempt 跑完：持续重复写入，且需额外规则防止其覆盖新检查点。
+
+### 验证
+
+SQLite 测试覆盖检查点 fence、单调性和 Runner 僵尸 attempt；seekdb 已验证 `FOR UPDATE` 行锁与陈旧写入拦截。
+多节点 OceanBase 的并发锁行为未验证。
+
+### 实施说明
+
+实现随 #672 提交，等待评审。
