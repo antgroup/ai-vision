@@ -78,20 +78,45 @@ function recurringLabel(
   return null
 }
 
+// AgentLens serializes timestamps with the scheduler host's UTC offset. Reading
+// that offset keeps cron wall times on the server clock, not the browser clock.
+export function getServerOffsetMinutes(
+  timestamp: string | null | undefined
+): number {
+  if (!timestamp) return 0
+  const value = timestamp.trim()
+  if (value.endsWith("Z") || value.endsWith("z")) return 0
+  const match = value.match(/([+-])(\d{2}):(\d{2})$/)
+  if (!match) return 0
+  const hours = Number(match[2])
+  const minutes = Number(match[3])
+  if (hours > 23 || minutes > 59) return 0
+  const total = hours * 60 + minutes
+  return match[1] === "-" ? -total : total
+}
+
 export function getNextScheduledTime(
   { minutes, hours, weekdaysOnly }: JobSchedule,
-  now = new Date()
+  now = new Date(),
+  serverOffsetMinutes = 0
 ): Date | null {
+  const offsetMs = serverOffsetMinutes * 60_000
+  const nowMs = now.getTime()
+  const serverNow = new Date(nowMs + offsetMs)
+  const year = serverNow.getUTCFullYear()
+  const month = serverNow.getUTCMonth()
+  const date = serverNow.getUTCDate()
+
   // Friday after the scheduled time can be three calendar days from Monday.
   for (let offset = 0; offset <= 3; offset++) {
-    const day = new Date(now)
-    day.setDate(now.getDate() + offset)
-    if (weekdaysOnly && (day.getDay() === 0 || day.getDay() === 6)) continue
+    const dayStartMs = Date.UTC(year, month, date + offset)
+    const dayOfWeek = new Date(dayStartMs).getUTCDay()
+    if (weekdaysOnly && (dayOfWeek === 0 || dayOfWeek === 6)) continue
     for (const hour of hours) {
       for (const minute of minutes) {
-        const candidate = new Date(day)
-        candidate.setHours(hour, minute, 0, 0)
-        if (candidate >= now) return candidate
+        const candidateMs =
+          dayStartMs + (hour * 60 + minute) * 60_000 - offsetMs
+        if (candidateMs >= nowMs) return new Date(candidateMs)
       }
     }
   }

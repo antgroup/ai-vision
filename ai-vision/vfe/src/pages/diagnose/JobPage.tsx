@@ -90,6 +90,7 @@ import {
 } from "@/components/diagnose/job/ExecutionHistoryDrawer"
 import {
   getNextScheduledTime,
+  getServerOffsetMinutes,
   parseJobSchedule,
 } from "@/components/diagnose/job/jobSchedulePreview"
 import { JobDrawer } from "@/components/diagnose/job/JobDrawer"
@@ -783,7 +784,13 @@ function JobTableRow({
       ? parseJobSchedule(job.schedule_cron, t)
       : null
   const upcomingScheduledAt =
-    !latestTask && schedule ? getNextScheduledTime(schedule) : null
+    !latestTask && schedule
+      ? getNextScheduledTime(
+          schedule,
+          new Date(),
+          getServerOffsetMinutes(job.gmt_modified)
+        )
+      : null
 
   const toggleMutation = useMutation({
     mutationFn: async () => {

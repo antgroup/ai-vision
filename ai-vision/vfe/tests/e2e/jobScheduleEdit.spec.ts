@@ -305,3 +305,43 @@ test("reopening a cached job fetches current settings and a scan-only save prese
     page.getByRole("cell", { name: "Renamed while editing" })
   ).toBeVisible()
 })
+
+test.describe("weekday preview on a UTC server in a UTC browser", () => {
+  test.use({ timezoneId: "UTC" })
+
+  test("shows the server-local morning slot", async ({ page }) => {
+    await prepareJobPage(page, weekdayCron, {
+      now: "2026-01-05T08:05:00Z",
+      created: "2026-01-05T08:05:00Z",
+    })
+    const row = page.getByRole("row", { name: /Weekday trace review/ })
+    await expect(row).toContainText("2026/01/05 09:30:00")
+  })
+})
+
+test.describe("weekday preview on a UTC server in an Asia/Shanghai browser", () => {
+  test.use({ timezoneId: "Asia/Shanghai" })
+
+  test("resolves to the same instant as the UTC browser", async ({ page }) => {
+    await prepareJobPage(page, weekdayCron, {
+      now: "2026-01-05T08:05:00Z",
+      created: "2026-01-05T08:05:00Z",
+      language: "zh-CN",
+    })
+    const row = page.getByRole("row", { name: /Weekday trace review/ })
+    await expect(row).toContainText("2026/01/05 17:30:00")
+  })
+})
+
+test.describe("weekday preview on a +08:00 server", () => {
+  test.use({ timezoneId: "UTC" })
+
+  test("uses the server offset carried by gmt_modified", async ({ page }) => {
+    await prepareJobPage(page, weekdayCron, {
+      now: "2026-01-05T08:05:00Z",
+      created: "2026-01-05T16:05:00+08:00",
+    })
+    const row = page.getByRole("row", { name: /Weekday trace review/ })
+    await expect(row).toContainText("2026/01/06 01:30:00")
+  })
+})
