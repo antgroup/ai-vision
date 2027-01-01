@@ -18,6 +18,7 @@ import {
 import {
   langfuseSpans,
   nativeSpans,
+  observationAttributes,
   type EvidenceRow,
 } from "../src/components/traces/assistant/evidence.ts"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
@@ -608,6 +609,123 @@ test("native totals preserve zero and null and fall back only for absent fields"
   assert.deepEqual(
     rows.map((row) => row.tokens),
     [0, null, 9, 9]
+  )
+})
+
+function lookupTrace(
+  field: string,
+  failures: string[],
+  successes: string[]
+): LangfuseObservation[] {
+  return [null, ...failures, ...successes].map((server, i) => ({
+    id: server ? "call-" + i : "root",
+    parentObservationId: server ? "root" : null,
+    name: server ? "lookup" : "root",
+    type: server ? "TOOL" : "SPAN",
+    startTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    endTime: null,
+    latency: 0.1,
+    level: i > 0 && i <= failures.length ? "ERROR" : "DEFAULT",
+    statusCode: i > failures.length ? "OK" : null,
+    metadata: {
+      resourceAttributes: { "service.name": "shared-service" },
+      attributes: server
+        ? {
+            "gen_ai.tool.name": "lookup",
+            [field]:
+              field === "gen_ai.tool.namespace" ? "mcp__" + server : server,
+          }
+        : {},
+    },
+    input: null,
+    output: null,
+    model: null,
+    usage: null,
+    totalCost: null,
+  }))
+}
+
+for (const field of [
+  "mcp.server_id",
+  "mcp.server.name",
+  "gen_ai.mcp.server.name",
+  "gen_ai.tool.namespace",
+]) {
+  test(`Langfuse keeps failure runs and the next success on the same MCP server (${field})`, async (t) => {
+    const fetch = t.mock.method(globalThis, "fetch", () => {
+      throw new Error("Unexpected network request")
+    })
+    const compare = async (failures: string[], successes: string[]) => {
+      const calls = lookupTrace(field, failures, successes)
+      const rows = langfuseSpans(calls)
+      const stats = await run(rows)
+      const answer = answerLocally({
+        question: "Compare failures by tool",
+        scope: "spans",
+        rows,
+        stats,
+        t: (key) => key,
+      })
+      assert.equal(stats.byType.tool.summary.error_count, failures.length)
+      assert.deepEqual(
+        rows.slice(1).map((row) => row.mcp),
+        [...failures, ...successes]
+      )
+      assert.doesNotMatch(
+        JSON.stringify(modelRows(rows, stats)),
+        /books|maps|shared-service/
+      )
+      assert.doesNotMatch(
+        JSON.stringify(langfuseSpans(calls, true)),
+        /books|maps|shared-service/
+      )
+      return answer.toolFailureRuns
+    }
+    const pair = { first: 1, refs: [2, 3] }
+    const books = ["books", "books"]
+    assert.deepEqual(await compare(["books", "maps"], ["maps"]), [])
+    assert.deepEqual(await compare(books, ["maps"]), [pair])
+    assert.deepEqual(await compare(books, ["maps", "books"]), [pair])
+    assert.deepEqual(await compare([...books, "maps"], ["books"]), [pair])
+    assert.deepEqual(await compare(books, ["books"]), [
+      { ...pair, successRef: 4 },
+    ])
+    assert.deepEqual(await compare([...books, "maps", "maps"], ["maps"]), [
+      pair,
+      { first: 3, refs: [4, 5], successRef: 6 },
+    ])
+    assert.equal(fetch.mock.callCount(), 0)
+  })
+}
+
+test("Langfuse explicit MCP tool metadata stays local and respects masking", async () => {
+  const calls = lookupTrace("mcp.server_id", ["books", "books"], ["books"])
+  for (const call of calls.slice(1)) {
+    call.type = "SPAN"
+    call.metadata = {
+      attributes: {
+        "service.name": "shared-service",
+        "mcp.server_id": "books",
+        "mcp.tool_name":
+          call.statusCode === "OK" ? "private-update" : "private-lookup",
+        "mcp.extra": "unrelated",
+      },
+    }
+  }
+  assert.equal(observationAttributes(calls[1])["mcp.extra"], undefined)
+  const rows = langfuseSpans(calls)
+  assert.equal(rows[1].mcp, "books")
+  assert.equal(rows[1].tool, "books.private-lookup")
+  assert.equal(rows[3].tool, "books.private-update")
+  const masked = langfuseSpans(calls, true)
+  assert.doesNotMatch(JSON.stringify(masked), /books|private-|shared-service/)
+  assert.deepEqual((await run(masked)).toolFailureRuns, [])
+  const { args, requests } = await captureAsk(rows)
+  assert.deepEqual(args.stats.toolFailureRuns, [{ first: 1, refs: [2, 3] }])
+  assert.equal(requests.length, 1)
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /books|private-|shared-service|mcp\./
   )
 })
 

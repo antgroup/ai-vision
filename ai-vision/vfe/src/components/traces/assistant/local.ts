@@ -851,6 +851,10 @@ export function answerLocally({
     refs,
     supported: supported && !asksWhy,
     selection,
+    toolFailureRuns:
+      topic === "errors" && scope === "spans" && callType !== "model"
+        ? snapshot.toolFailureRuns
+        : undefined,
   }
 }
 

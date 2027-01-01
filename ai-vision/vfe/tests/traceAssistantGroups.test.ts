@@ -10,6 +10,7 @@ import {
   langfuseSpans,
   nativeSpans,
 } from "../src/components/traces/assistant/evidence.ts"
+import { toolFailureRuns } from "../src/components/traces/assistant/grouping.ts"
 
 const empty: EvidenceRow = {
   id: "unmeasured",
@@ -22,6 +23,191 @@ const empty: EvidenceRow = {
   model: null,
 }
 const run = (rows: EvidenceRow[]) => analyze(rows, new AbortController().signal)
+
+const parent = { ...empty, id: "root", startMs: 0 }
+function failure(
+  position: number,
+  patch: Partial<EvidenceRow> = {}
+): EvidenceRow {
+  return {
+    ...empty,
+    id: "span-" + position,
+    parentId: parent.id,
+    startMs: position * 10,
+    durationMs: 10,
+    callType: "tool",
+    service: "catalog",
+    tool: "search",
+    status: "error",
+    ...patch,
+  }
+}
+
+test("AVA preserves all failures and links only consecutive tool calls and their immediate success", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("Unexpected network request")
+  })
+  const source = t.mock.method(AVA.prototype, "source")
+  const rows = [
+    parent,
+    failure(1),
+    failure(2),
+    failure(3, { status: "ok" }),
+    failure(4, { tool: "cache" }),
+    failure(5),
+  ]
+  const stats = await run(rows)
+  assert.equal(stats.summary.error_count, 4)
+  assert.equal(stats.groups[0].errors, 3)
+  assert.deepEqual(stats.groups[0].errorRefs, [2, 3, 6])
+  assert.deepEqual(stats.toolFailureRuns, [
+    { first: 1, refs: [2, 3], successRef: 4 },
+  ])
+  assert.equal(fetch.mock.callCount(), 0)
+  for (const value of [
+    source.mock.calls[0].arguments,
+    modelRows(rows, stats),
+    stats.toolFailureRuns,
+  ])
+    assert.doesNotMatch(
+      JSON.stringify(value),
+      /catalog|search|cache|span-|root/
+    )
+})
+
+test("an intervening call breaks the run even when it would be excluded by grouping or a failure filter", () => {
+  const other = { ...parent, id: "other" }
+  const interruptions: Partial<EvidenceRow>[] = [
+    { tool: "cache" },
+    { service: "another" },
+    { parentId: other.id },
+    { parentMissing: true },
+    { parentId: null },
+    { status: "unknown" },
+    { status: "ok" },
+    { callType: "model" },
+    { callType: "unknown" },
+    { durationMs: null },
+    { tool: undefined },
+    { service: undefined },
+  ]
+  for (const change of interruptions) {
+    const rows = [parent, other, failure(1), failure(2, change), failure(3)]
+    assert.deepEqual(toolFailureRuns(rows), [], JSON.stringify(change))
+  }
+  for (const change of [
+    { parentId: "unloaded" },
+    { parentId: null },
+    { parentMissing: true },
+    { id: "duplicate" },
+    { tool: "redacted" },
+    { service: "[REDACTED]" },
+    { service: "unknown_service:node" },
+    { service: "unknown" },
+    { service: undefined },
+    { tool: undefined },
+  ]) {
+    assert.deepEqual(
+      toolFailureRuns([parent, failure(1, change), failure(2, change)]),
+      [],
+      JSON.stringify(change)
+    )
+  }
+  assert.deepEqual(
+    toolFailureRuns([parent, parent, failure(1), failure(2)]),
+    []
+  )
+  assert.deepEqual(
+    toolFailureRuns([
+      parent,
+      failure(1),
+      failure(2),
+      failure(3, { startMs: null }),
+    ]),
+    []
+  )
+})
+
+test("ties, overlap clusters and concurrent successes never establish adjacency", () => {
+  const runs = (...calls: EvidenceRow[]) => toolFailureRuns([parent, ...calls])
+  assert.deepEqual(
+    runs(
+      failure(1, { durationMs: 0 }),
+      failure(2, { startMs: 10 }),
+      failure(3)
+    ),
+    []
+  )
+  assert.deepEqual(
+    runs(failure(1), failure(2), failure(3, { startMs: 29, status: "ok" })),
+    []
+  )
+  // The long first call overlaps several otherwise sequential calls. Only
+  // the pair at or after its end can be ordered without ambiguity.
+  assert.deepEqual(
+    runs(
+      failure(1, { durationMs: 40, tool: "cache" }),
+      failure(2),
+      failure(3),
+      failure(4),
+      failure(5),
+      failure(6)
+    ),
+    [{ first: 5, refs: [6, 7] }]
+  )
+  const pair = [failure(1), failure(2)]
+  for (const change of [
+    { tool: "cache" },
+    { service: "other" },
+    { parentId: "unresolved" },
+    { status: "unknown" as const },
+    { durationMs: 11 },
+  ]) {
+    const next = failure(3, { status: "ok", ...change })
+    assert.deepEqual(runs(...pair, next, failure(4, { status: "ok" })), [
+      { first: 1, refs: [2, 3] },
+    ])
+  }
+})
+
+test("each maximal run retains every source beyond the five-reference ranking", async () => {
+  const rows = [
+    parent,
+    ...Array.from({ length: 7 }, (_, i) => failure(i + 1)),
+    failure(8, { status: "ok" }),
+    failure(9),
+    failure(10),
+    failure(11, { status: "unknown" }),
+  ]
+  const stats = await run(rows)
+  assert.equal(stats.groups[0].errors, 9)
+  assert.equal(stats.groups[0].errorRefs.length, 5)
+  assert.deepEqual(stats.toolFailureRuns, [
+    { first: 1, refs: [2, 3, 4, 5, 6, 7, 8], successRef: 9 },
+    { first: 9, refs: [10, 11] },
+  ])
+})
+
+test("AVA keeps all 500 runs and the first and last source references across 1,500 sibling tools", async () => {
+  const calls = Array.from({ length: 1500 }, (_, i) =>
+    failure(i + 1, { durationMs: 1, status: i % 3 === 2 ? "ok" : "error" })
+  )
+  const stats = await analyze([parent, ...calls], new AbortController().signal)
+  assert.equal(stats.total, 1501)
+  assert.equal(stats.byType.tool.total, 1500)
+  assert.equal(stats.groups[0].errors, 1000)
+  assert.equal(stats.toolFailureRuns.length, 500)
+  assert.deepEqual(stats.toolFailureRuns[0], {
+    first: 1,
+    refs: [2, 3],
+    successRef: 4,
+  })
+  assert.deepEqual(stats.toolFailureRuns.at(-1), {
+    first: 1498,
+    refs: [1499, 1500],
+    successRef: 1501,
+  })
+})
 
 test("AVA profiles missing observations separately from zero and ranks over the entire tool group", async () => {
   const rows: EvidenceRow[] = [

@@ -5069,6 +5069,14 @@
       "subtotal": "已上报 Token 小计 {{value}}（{{n}}/{{total}}）",
       "overlap": "Token 用量可能重复，未求和",
       "repeated": "· {{total}} 次调用中有 {{n}} 次失败",
+      "runs": {
+        "title": "工具连续失败",
+        "range": "第 {{first}}–{{last}} 次工具调用失败",
+        "next": "紧接着的第 {{position}} 次调用成功",
+        "source": "Span [{{ref}}]",
+        "limit": "单次工具调用成功，无法据此确认整个任务已恢复。",
+        "none": "未能确认同一父调用下、同一服务的同一工具连续失败。"
+      },
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{n}}/{{total}} 条记录未上报 {{field}}",
       "reads": "· 出现在 {{n}} 次调用中",
