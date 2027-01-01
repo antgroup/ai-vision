@@ -6929,6 +6929,31 @@
     "callList_one": "调用列表（{{count}}）",
     "callList_other": "调用列表（{{count}}）"
   },
+  "traceInsights": {
+    "action": "架构洞察",
+    "needRange": "请选择 3–5 条轨迹进行依赖对比。",
+    "title": "架构洞察",
+    "subtitle": "跨手动选择的轨迹对比 MCP 服务与工具依赖。",
+    "back": "返回轨迹列表",
+    "coverage": "已加载 {{loaded}}/{{total}} 条轨迹",
+    "baselineLabel": "基线轨迹",
+    "selectBaseline": "请选择已加载的基线轨迹",
+    "baselineTag": "基线",
+    "baselineMissing": "当前基线轨迹缺失或加载失败，已暂停差异对比；请重新选择一条已加载的轨迹作为基线。",
+    "failedNotice": "部分所选轨迹加载失败，未计入合计：{{ids}}",
+    "disclaimer": "次数仅反映已加载所选轨迹中的 MCP 调用，额外调用或新增服务不代表重试或任务成功。",
+    "colDependency": "服务与工具",
+    "colTotal": "调用合计",
+    "diff": {
+      "baseline": "基线",
+      "unchanged": "相同",
+      "extra-call": "额外调用 (+{{delta}})",
+      "fewer-call": "减少 (−{{delta}})",
+      "added-service": "新增服务",
+      "added-tool": "新增工具",
+      "missing-dependency": "缺失"
+    }
+  },
   "traceCompare": {
     "needTwoTraces": "勾选恰好 2 条轨迹后可对比",
     "compare": "对比",

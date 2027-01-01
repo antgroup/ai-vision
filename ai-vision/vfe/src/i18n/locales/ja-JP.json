@@ -6943,6 +6943,31 @@
     "callList_one": "呼び出し一覧（{{count}}）",
     "callList_other": "呼び出し一覧（{{count}}）"
   },
+  "traceInsights": {
+    "action": "アーキテクチャ洞察",
+    "needRange": "依存関係を比較するには 3〜5 件のトレースを選択してください。",
+    "title": "アーキテクチャ洞察",
+    "subtitle": "手動選択したトレース間で MCP サービスとツールの依存関係を比較します。",
+    "back": "トレース一覧に戻る",
+    "coverage": "{{loaded}}/{{total}} 件を読み込み済み",
+    "baselineLabel": "ベースライン",
+    "selectBaseline": "読み込み済みのベースラインを選択",
+    "baselineTag": "基準",
+    "baselineMissing": "選択されたベースラインが不足しているか読み込みに失敗したため比較を一時停止しています。別の読み込み済みトレースを選択してください。",
+    "failedNotice": "一部のトレースを読み込めず合計から除外しました: {{ids}}",
+    "disclaimer": "回数は読み込み済みの選択トレース内の MCP 呼び出しのみを示します。追加呼び出しや新サービスはリトライやタスク成功を意味しません。",
+    "colDependency": "サービスとツール",
+    "colTotal": "呼び出し合計",
+    "diff": {
+      "baseline": "基準",
+      "unchanged": "同じ",
+      "extra-call": "追加呼び出し (+{{delta}})",
+      "fewer-call": "減少 (−{{delta}})",
+      "added-service": "新規サービス",
+      "added-tool": "新規ツール",
+      "missing-dependency": "欠落"
+    }
+  },
   "traceCompare": {
     "compare": "比較",
     "needTwoTraces": "2件のトレースを選択すると比較できます",

@@ -6943,6 +6943,31 @@
     "callList_one": "Call list ({{count}})",
     "callList_other": "Call list ({{count}})"
   },
+  "traceInsights": {
+    "action": "Architecture Insights",
+    "needRange": "Select 3–5 traces to compare service dependencies in Insights.",
+    "title": "Architecture Insights",
+    "subtitle": "Compare MCP service and tool dependencies across manually selected traces.",
+    "back": "Back to trace list",
+    "coverage": "{{loaded}}/{{total}} traces loaded",
+    "baselineLabel": "Baseline",
+    "selectBaseline": "Choose a loaded baseline",
+    "baselineTag": "Baseline",
+    "baselineMissing": "The selected baseline is unavailable or failed to load. Comparison is paused — choose another loaded trace as the baseline.",
+    "failedNotice": "Some selected traces failed to load and are excluded from totals: {{ids}}",
+    "disclaimer": "Counts reflect observed MCP calls in loaded selected traces only. Extra calls or added services do not imply retries or task success.",
+    "colDependency": "Service & tool",
+    "colTotal": "Total calls",
+    "diff": {
+      "baseline": "Baseline",
+      "unchanged": "Same",
+      "extra-call": "Extra call (+{{delta}})",
+      "fewer-call": "Fewer (−{{delta}})",
+      "added-service": "New service",
+      "added-tool": "New tool",
+      "missing-dependency": "Missing"
+    }
+  },
   "traceCompare": {
     "compare": "Compare",
     "needTwoTraces": "Select exactly 2 traces to compare",

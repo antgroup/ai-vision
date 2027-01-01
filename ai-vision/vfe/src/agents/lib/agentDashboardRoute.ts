@@ -30,6 +30,7 @@ export function shouldSyncAgentUrl(pathname: string): boolean {
     pathname === "/dashboard" ||
     pathname === "/trace" ||
     pathname === "/trace/compare" ||
+    pathname === "/trace/insights" ||
     pathname === "/labs/mcp" ||
     pathname === "/labs/skill" ||
     pathname === "/labs/memory" ||

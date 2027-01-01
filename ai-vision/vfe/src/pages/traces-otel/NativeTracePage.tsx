@@ -2836,6 +2836,36 @@ export default function NativeTracePage({
               {t("traceCompare.compare")}
             </Button>
             <Button
+              size="sm"
+              variant="outline"
+              data-testid="trace-insights-open"
+              disabled={checkedIds.length < 3 || checkedIds.length > 5}
+              title={
+                checkedIds.length < 3 || checkedIds.length > 5
+                  ? t("traceInsights.needRange")
+                  : undefined
+              }
+              onClick={() => {
+                const params = new URLSearchParams({
+                  traces: checkedIds.join(","),
+                  baseline: checkedIds[checkedIds.length - 1],
+                  source_system: "signoz",
+                })
+                if (searchParams.has("spaceId")) params.set("spaceId", spaceId)
+                if (fromTimestamp) params.set("from", fromTimestamp)
+                if (toTimestamp) params.set("to", toTimestamp)
+                navigate(
+                  `/trace/insights?${setAgentProductInSearch(
+                    params.toString(),
+                    agentProduct,
+                    { agentUuid }
+                  )}`
+                )
+              }}
+            >
+              {t("traceInsights.action")}
+            </Button>
+            <Button
               variant="ghost"
               size="icon"
               className="size-8"
