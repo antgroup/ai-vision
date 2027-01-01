@@ -8,11 +8,120 @@ from sqlalchemy.dialects import mysql
 
 from agentlens.infra.signoz.dialect import source_period_nanos
 
-_SQL_QUOTED = r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`"
-_CONJUNCTION_GROUPING = re.compile(
-    rf"({_SQL_QUOTED}|\bIN\s*\((?:{_SQL_QUOTED}|[^()'\"`])*\))|[()]",
-    re.IGNORECASE,
-)
+
+def _strip_outer_parens(clause: str) -> str:
+    text = clause.strip()
+    while text.startswith("(") and text.endswith(")"):
+        depth = 0
+        quote: str | None = None
+        encloses_all = True
+        i = 0
+        while i < len(text):
+            ch = text[i]
+            if quote is not None:
+                if ch == quote:
+                    if i + 1 < len(text) and text[i + 1] == quote:
+                        i += 2
+                        continue
+                    quote = None
+            elif ch in ("'", '"', "`"):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i < len(text) - 1:
+                    encloses_all = False
+                    break
+            i += 1
+        if not encloses_all or depth != 0:
+            break
+        text = text[1:-1].strip()
+    return text
+
+
+def _contains_unquoted_or(clause: str) -> bool:
+    quote: str | None = None
+    i = 0
+    while i < len(clause):
+        ch = clause[i]
+        if quote is not None:
+            if ch == quote:
+                if i + 1 < len(clause) and clause[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            continue
+        if (
+            clause[i : i + 2].upper() == "OR"
+            and (i == 0 or not (clause[i - 1].isalnum() or clause[i - 1] == "_"))
+            and (i + 2 == len(clause) or not (clause[i + 2].isalnum() or clause[i + 2] == "_"))
+        ):
+            return True
+        i += 1
+    return False
+
+
+def _split_top_level_and(where_clause: str) -> list[str]:
+    """Split a WHERE clause on top-level ANDs, flattening pure-AND groups and skipping OR groups."""
+    text = _strip_outer_parens(where_clause)
+    if not text:
+        return []
+    parts: list[str] = []
+    depth = 0
+    quote: str | None = None
+    start = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == quote:
+                if i + 1 < len(text) and text[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if (
+            depth == 0
+            and text[i : i + 3].upper() == "AND"
+            and (i > 0 and text[i - 1].isspace())
+            and (i + 3 < len(text) and text[i + 3].isspace())
+        ):
+            parts.append(text[start:i].strip())
+            i += 3
+            start = i
+            continue
+        i += 1
+    parts.append(text[start:].strip())
+
+    tokens: list[str] = []
+    for part in parts:
+        cleaned = _strip_outer_parens(part)
+        if not cleaned or _contains_unquoted_or(cleaned):
+            continue
+        if cleaned != part:
+            tokens.extend(_split_top_level_and(cleaned))
+        else:
+            tokens.append(cleaned)
+    return tokens
 
 
 class SignozQueryError(RuntimeError):
@@ -66,6 +175,13 @@ class InMemorySignozClient:
                 return quote_literal(str(value))
 
             sql = re.sub(r":([A-Za-z_][A-Za-z0-9_]*)", render_parameter, sql)
+        derived = re.search(
+            r"\bFROM\s*\((SELECT\b.*?)\)\s+AS\s+`_(?:deduped|page_bodies)`(?=\s|$)",
+            sql,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if derived is not None:
+            sql = derived.group(1)
         table, where, where_in, where_not, where_not_null, where_gte, where_lt = _parse_simple_sql(
             sql
         )
@@ -186,9 +302,7 @@ def _parse_simple_sql(
         order = re.search(r"(?<=\s)ORDER\s+BY(?=\s)", where_clause, re.IGNORECASE)
         if order is not None:
             where_clause = where_clause[: order.start()]
-        # Flatten conjunction groups without altering quoted literals or IN lists.
-        where_clause = _CONJUNCTION_GROUPING.sub(lambda match: match.group(1) or "", where_clause)
-        for token in where_clause.split(" AND "):
+        for token in _split_top_level_and(where_clause):
             token = token.strip()
             if "LIMIT" in token.upper():
                 token = token[: token.upper().index("LIMIT")].strip()

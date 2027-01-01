@@ -1181,11 +1181,29 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 列表响应是紧凑读模型，不包含 `metrics`、`execution`、snapshot、Prompt 或反馈正文；这些字段只在
 `GET /api/v1/diagnosis-record/{uuid}` 中返回。列表读取提升后的 Antcollector 属性，并从 `record.body`
-校验记录身份并投影冻结定义，`category` 同时用冻结定义筛选，不返回 body。列表按逻辑
-record UUID 在 SigNoz 已按 `verdict` 过滤后的候选中选最新 attempt/反馈版本，再稳定排序和分页。
-因此指定 `verdict` 时会直接下推到 SigNoz 以缩小扫描范围；同一逻辑记录的新 attempt 改判为其他
-verdict 后，旧 attempt 仍可能作为该 verdict 的列表项返回。反馈不修改 verdict，仍按最新反馈版本展示。
-列表 SQL 固定最多读取 50,000 条物理候选；去重、内存过滤、排序和 HTTP 分页均在该上限内执行。
+校验记录身份并投影冻结定义，`category` 同时用冻结定义筛选，不返回 body。写入端将提升的
+`reviewed_at`、`diagnosed_at` 与 `target_created_at` 统一归一化为服务端本地 `YYYY-MM-DD HH:MM:SS.ffffff`
+格式。列表查询在数据库侧通过 `ROW_NUMBER() OVER (PARTITION BY uuid ORDER BY COALESCE(attempt, 0) DESC, period DESC, CASE WHEN reviewed_at IS NULL OR reviewed_at = '' THEN 0 ELSE 1 END DESC, <UTC datetime_sort_expr(reviewed_at)> DESC, CASE WHEN review_status IN ('confirmed', 'falsePositive') THEN 2 WHEN review_status IN ('cannotJudge', 'skipped') THEN 1 ELSE 0 END DESC, COALESCE(review_status, '') DESC)`
+对全部匹配物理候选按逻辑记录 UUID 选择权威版本，不再存在 50,000 条物理行读取上限。`verdict` 仍先下推到
+候选过滤以缩小扫描范围；同一逻辑记录的新 attempt 改判为其他 verdict 后，旧 attempt 仍可能作为该
+verdict 的列表项返回。反馈不修改 verdict，且 `review_status` 与 `keyword` 筛选均在权威版本选择之后
+执行，因此记录从 `pending` 复核为 `confirmed` 等状态后，`review_status=pending` 不会再返回旧的
+`pending` 版本。排序采用确定性全序：空值/空串时间戳在升序和降序下均固定排在末尾（`NULLS LAST`），
+历史混合格式时间戳（如 `Z`、小数秒、显式时区偏移与无时区本地时间）通过方言原生 UTC 时间表达式统一比较，
+并列值按 `attributes.uuid ASC, attributes.job_uuid ASC` 稳定决胜；常规列表查询先对紧凑标量列执行
+`COUNT(*) OVER ()` 与 `LIMIT / OFFSET`（避免在全量排序中搬运 `record.body`），仅对当前页命中的有界
+UUID 集合按需回填 `record.body`；`category` 筛选则在去重后下推保守候选过滤并按有界批次扫描（不重复计算
+`COUNT(*) OVER ()`）。
+
+**分页期间并发复核的可见性语义**：列表接口使用无状态 `limit / offset` 分页，每次翻页执行独立的
+SQL 快照查询（单页内的 `items` 与 `total` 来自同一条查询）：
+- 未按 `review_status` 过滤且未按 `review_status` / `reviewed_at` 排序时，并发复核只追加同一逻辑
+  UUID 的新版本，不改变去重后的 `total` 与排序位置；在某页查询提交前已落库的复核会在该页及后续页
+  立即可见，已读取过的先前页保持读取当时的版本。
+- 按 `review_status` 过滤（如 `review_status=pending` / `confirmed`）或按 `review_status` /
+  `reviewed_at` 排序时，并发复核会使记录移出或进入当前筛选集、或改变排序位置，从而使后续页的 `total`
+  更新并可能引起跨页偏移移动（例如已读页中的记录从 `pending` 变为 `confirmed` 后，后续页会前移 1 位）。
+- 在固定数据集（无并发写入）下，全量顺序翻页严格不重不漏地返回全部逻辑记录。
 
 非空 `task_uuid` 且同时省略 `start_time/end_time` 时，按 Job 和 Task 读取保留的整批记录，
 不添加默认对象时间或写入 `period` 边界；Django 代理也不补时间。空 Task ID 不适用此例外。

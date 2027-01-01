@@ -1021,10 +1021,12 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
     assert [item.uuid for item in items] == ["r-older-attempt"]
     assert items[0].summary == "winning attempt"
     assert items[0].diagnosed_at == datetime(2026, 7, 19, 10, 0)
-    assert "record.body" in reader.sql
+    assert "record.body" not in reader.sql
     assert "attributes.review_status" in reader.sql
     assert "`attributes.verdict` IN ('bad')" in reader.sql
-    assert "LIMIT 50000" in reader.sql
+    assert "ROW_NUMBER() OVER (" in reader.sql
+    assert "LIMIT 1 OFFSET 1" in reader.sql
+    assert "LIMIT 50000" not in reader.sql
 
 
 def test_query_record_list_filters_verdict_before_attempt_dedup():

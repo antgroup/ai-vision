@@ -115,6 +115,9 @@ class ColumnDialect(Protocol):
     def int_col(self, name: str) -> str:
         """Render one logical column as an integer-typed expression (for ORDER BY / compare)."""
 
+    def datetime_sort_expr(self, expr: str) -> str:
+        """Render a SQL expression normalizing an ISO-8601 datetime text to a sortable UTC value."""
+
     def time_ge(self, name: str, period: str) -> str:
         """Render ``<time column> >= <period literal>``."""
 
@@ -151,6 +154,17 @@ class FlatColumnDialect:
 
     def int_col(self, name: str) -> str:
         return quote_identifier(name)
+
+    def datetime_sort_expr(self, expr: str) -> str:
+        return (
+            f"CASE WHEN {expr} IS NULL OR {expr} = '' THEN NULL "
+            f"WHEN SUBSTR({expr}, -1) IN ('Z', 'z') "
+            f"OR (LENGTH({expr}) >= 25 "
+            f"AND SUBSTR({expr}, -6, 1) IN ('+', '-') "
+            f"AND SUBSTR({expr}, -3, 1) = ':') "
+            f"THEN julianday({expr}) "
+            f"ELSE julianday({expr}, 'utc') END"
+        )
 
     def time_ge(self, name: str, period: str) -> str:
         return f"{self.col(name)} >= {quote_literal(period)}"
@@ -240,6 +254,25 @@ class SignozObDialect:
         if name.startswith((ATTRIBUTES_PREFIX, RESOURCE_ATTRIBUTES_PREFIX)):
             return f"CAST({rendered} AS SIGNED)"
         return rendered
+
+    def datetime_sort_expr(self, expr: str) -> str:
+        return (
+            f"CASE WHEN {expr} IS NULL OR {expr} = '' THEN NULL "
+            f"WHEN SUBSTR({expr}, -1) IN ('Z', 'z') THEN "
+            f"TIMESTAMP(REPLACE(SUBSTR({expr}, 1, LENGTH({expr}) - 1), 'T', ' '), "
+            f"'00:00:00.000000') "
+            f"WHEN LENGTH({expr}) >= 25 "
+            f"AND SUBSTR({expr}, -6, 1) IN ('+', '-') "
+            f"AND SUBSTR({expr}, -3, 1) = ':' THEN "
+            f"CONVERT_TZ("
+            f"TIMESTAMP(REPLACE(SUBSTR({expr}, 1, LENGTH({expr}) - 6), 'T', ' '), "
+            f"'00:00:00.000000'), "
+            f"SUBSTR({expr}, -6), '+00:00') "
+            f"ELSE "
+            f"SUBTIME("
+            f"TIMESTAMP(REPLACE({expr}, 'T', ' '), '00:00:00.000000'), "
+            f"TIMEDIFF(NOW(), UTC_TIMESTAMP())) END"
+        )
 
     def time_ge(self, name: str, period: str) -> str:
         return f"{self.col(name)} >= {period_to_unix_nano(period)}"

@@ -14,7 +14,7 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
 | [persistence-policy](persistence-policy.md) | [diagnosis-record/persistence-policy@20260823-0234](persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) | [diagnosis-record/persistence-policy@20260823-0234](persistence-policy.md#diagnosis-record-persistence-policy20260823-0234) |
-| [query-contract](query-contract.md) | [diagnosis-record/query-contract@20261028-1518](query-contract.md#diagnosis-record-query-contract20261028-1518) | [diagnosis-record/query-contract@20261028-1518](query-contract.md#diagnosis-record-query-contract20261028-1518) |
+| [query-contract](query-contract.md) | [diagnosis-record/query-contract@20270101-0211](query-contract.md#diagnosis-record-query-contract20270101-0211) | [diagnosis-record/query-contract@20270101-0211](query-contract.md#diagnosis-record-query-contract20270101-0211) |
 | [verdict-derivation](verdict-derivation.md) | [diagnosis-record/verdict-derivation@20260823-1933](verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) | [diagnosis-record/verdict-derivation@20260823-1933](verdict-derivation.md#diagnosis-record-verdict-derivation20260823-1933) |
 <!-- adr-index:end -->
 
