@@ -44,11 +44,15 @@ def timestamp_ns(value):
         match = _TIME.match(value)
         if match:
             whole, fraction, offset = match.groups()
-            parsed = datetime.fromisoformat(
-                whole + (offset or "+00:00").replace("Z", "+00:00")
-            )
-            epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-            delta = parsed.astimezone(timezone.utc) - epoch
+            try:
+                parsed = datetime.fromisoformat(
+                    whole + (offset or "+00:00").replace("Z", "+00:00")
+                )
+                delta = parsed.astimezone(timezone.utc) - datetime(
+                    1970, 1, 1, tzinfo=timezone.utc
+                )
+            except (ValueError, OverflowError):
+                return None
             return (delta.days * 86400 + delta.seconds) * 1000000000 + int(
                 (fraction or "").ljust(9, "0")
             )

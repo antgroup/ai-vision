@@ -53,3 +53,19 @@ class AgentPricingGroupsTests(SimpleTestCase):
         del receipt['groups'][0]['values']['knownSubtotal']
         with self.assertRaises(TraceQueryServiceError):
             decode_pricing_inventory(receipt, self.wire)
+
+    def test_validates_optional_pricing_context_metadata_on_projected_inventory(self):
+        receipt = self.receipt([self.call(1, 'paid', total='1')])
+        valid = {**receipt, 'meta': {**receipt['meta'], 'pricingContext': 'v1', 'contextSpanCount': 0}}
+        self.assertEqual(decode_pricing_inventory(valid, self.wire)['costCoverage']['knownSubtotal'], '1')
+        with self.assertRaises(TraceQueryServiceError):
+            decode_pricing_inventory(valid, self.wire, allow_pricing_context=False)
+        for bad_meta in (
+            {'pricingContext': 'v2', 'contextSpanCount': 0},
+            {'pricingContext': 'v1', 'contextSpanCount': 1},
+            {'pricingContext': 'v1', 'contextSpanCount': False},
+            {'pricingContext': 'v1'},
+            {'contextSpanCount': 0},
+        ):
+            with self.subTest(bad_meta=bad_meta), self.assertRaises(TraceQueryServiceError):
+                decode_pricing_inventory({**receipt, 'meta': {**receipt['meta'], **bad_meta}}, self.wire)
