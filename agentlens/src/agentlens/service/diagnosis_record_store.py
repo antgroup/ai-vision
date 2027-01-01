@@ -988,6 +988,40 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
+    def wait_unconfirmed(
+        self,
+        uuids: set[str],
+        *,
+        task_uuid: str,
+        attempt: int,
+        since: datetime,
+        visibility_timeout_seconds: float = _RECORD_VISIBILITY_TIMEOUT_SECONDS,
+        poll_interval_seconds: float = _RECORD_VISIBILITY_POLL_INTERVAL_SECONDS,
+    ) -> set[str]:
+        """Wait for this attempt's records to become readable and return those that did not.
+
+        A completed flush only empties the local queue. It succeeds even when an export
+        failed, so the telemetry store has to confirm each record.
+        """
+        self.writer.force_flush(timeout_millis=_RECORD_VISIBILITY_FLUSH_TIMEOUT_MILLIS)
+        where = [
+            *self._base_where(),
+            f"{self._c('attributes.task_uuid')} = '{_esc(task_uuid)}'",
+            f"{self.dialect.int_col('attributes.attempt')} = {int(attempt)}",
+            self.dialect.time_ge("period", _esc(since.strftime("%Y-%m-%d %H:%M:%S"), _SAFE_TS)),
+        ]
+        sql = (
+            f"SELECT {self.dialect.select_col('attributes.uuid')} "
+            f"FROM {self.table} WHERE {' AND '.join(where)}"
+        )
+        deadline = time.monotonic() + max(0.0, visibility_timeout_seconds)
+        while True:
+            missing = uuids - {row.get("attributes.uuid") for row in self.reader.query(sql)}
+            remaining = deadline - time.monotonic()
+            if not missing or remaining <= 0:
+                return missing
+            time.sleep(min(max(0.0, poll_interval_seconds), remaining))
+
     def write_record_and_wait_visible(
         self,
         record: DiagnosisRecord,

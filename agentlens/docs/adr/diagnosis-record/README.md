@@ -47,6 +47,7 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Sandbox Execution → Diagnosis Record | [sandbox-execution/input-transport@20261104-1500](../sandbox-execution/input-transport.md#sandbox-execution-input-transport20261104-1500) | Preflight complete input and stream across the provider message boundary |
 | Security → Diagnosis Record | [security/authorization-boundary@20260823-0234](../security/authorization-boundary.md#security-authorization-boundary20260823-0234) | AgentLens 不承担最终用户与 owner 授权 |
 | Security → Diagnosis Record | [security/private-check-policy@20261010-0350](../security/private-check-policy.md#security-private-check-policy20261010-0350) | 私密政策内部执行冻结；公共 DTO 与新 Record 不回显 marker |
+| Task Runner → Diagnosis Record | [task-runner/evaluation-checkpoint@20261231-2100](../task-runner/evaluation-checkpoint.md#task-runner-evaluation-checkpoint20261231-2100) | Commit deterministic progress every ten samples in the fenced Task row |
 | Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20260823-0234](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-0234) | Runner 按固定流水线共享数据与 Executor |
 | Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |

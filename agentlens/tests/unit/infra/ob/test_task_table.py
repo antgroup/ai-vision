@@ -1,6 +1,8 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
@@ -370,6 +372,48 @@ def test_task_snapshot_persists_through_retry_and_terminal_fence(session):
     terminal = table.get_by_uuid(task.uuid)
     assert terminal.stats == _v3_stats()
     assert terminal.execution_snapshot == task.execution_snapshot
+
+
+def test_evaluation_checkpoint_survives_retry_and_rejects_the_replaced_attempt(session, engine):
+    tasks = TaskTable(session)
+    task = _make()
+    tasks.insert(task)
+
+    def stored():
+        # A separate connection sees only committed progress.
+        with engine.connect() as connection:
+            return connection.execute(
+                text(
+                    "SELECT evaluation_checkpoint, evaluation_checkpoint IS NULL"
+                    " FROM agentlens_task WHERE uuid=:uuid"
+                ),
+                {"uuid": task.uuid},
+            ).one()
+
+    def start(worker):
+        assert tasks.cas_dispatch(task.uuid, worker)
+        assert tasks.cas_start_running(task.uuid, worker)
+
+    start("w1")
+    assert tuple(stored()) == (None, 1)
+    first = {"completed": 60, "progress": {"stats": {"good": 51}, "examples": [["", {}]]}}
+    assert tasks.save_evaluation_checkpoint(task.uuid, "w1", 1, first)
+    # Writing the same value again is still an owned write.
+    assert tasks.save_evaluation_checkpoint(task.uuid, "w1", 1, first)
+    assert json.loads(stored()[0]) == first
+
+    assert tasks.reset_orphaned_by_worker("w1", max_task_attempts=2) == (1, 0)
+    start("w1")
+    assert tasks.get_evaluation_checkpoint(task.uuid) == first
+    newer = {**first, "completed": 70}
+    assert tasks.save_evaluation_checkpoint(task.uuid, "w1", 2, newer)
+    assert not tasks.save_evaluation_checkpoint(task.uuid, "w1", 1, first)
+    assert not tasks.save_evaluation_checkpoint(task.uuid, "w2", 2, first)
+    assert json.loads(stored()[0]) == newer
+
+    assert tasks.mark_succeeded(task.uuid, "w1", 2, stats={"total": 100})
+    assert not tasks.save_evaluation_checkpoint(task.uuid, "w1", 2, newer)
+    assert tuple(stored()) == (None, 1)
 
 
 def test_additive_snapshot_migration_preserves_existing_task(session, engine):

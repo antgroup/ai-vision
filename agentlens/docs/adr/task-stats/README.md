@@ -46,6 +46,7 @@ Task 终态统计、指标计数、持久化和查询。本文件维护对象范
 | Metric Result → Task Stats | [metric-result/fact-model@20260823-0234](../metric-result/fact-model.md#metric-result-fact-model20260823-0234) | MetricResult 是单指标评判的唯一事实 |
 | Metric Result → Task Stats | [metric-result/fact-model@20260823-1933](../metric-result/fact-model.md#metric-result-fact-model20260823-1933) | 以 Metric 保存最小单指标诊断事实 |
 | Security → Task Stats | [security/authorization-boundary@20260823-0234](../security/authorization-boundary.md#security-authorization-boundary20260823-0234) | AgentLens 不承担最终用户与 owner 授权 |
+| Task Runner → Task Stats | [task-runner/evaluation-checkpoint@20261231-2100](../task-runner/evaluation-checkpoint.md#task-runner-evaluation-checkpoint20261231-2100) | Commit deterministic progress every ten samples in the fenced Task row |
 | Task Runner → Task Stats | [task-runner/execution-pipeline@20260823-0234](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-0234) | Runner 按固定流水线共享数据与 Executor |
 | Task Runner → Task Stats | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner → Task Stats | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |
