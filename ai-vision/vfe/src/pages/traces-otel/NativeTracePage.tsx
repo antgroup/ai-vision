@@ -26,6 +26,7 @@ import {
   GitCompareArrows,
   Info,
   LoaderCircle,
+  Network,
   OctagonAlert,
   SearchX,
   Play,
@@ -37,6 +38,12 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { useUser } from "@/contexts/UserContext"
 import { TraceDiagnosisDialog } from "@/components/diagnose/TraceDiagnosisDialog"
+import { TraceArchitectureInsightsDialog } from "@/pages/traces-otel/TraceArchitectureInsightsDialog"
+import {
+  ARCHITECTURE_INSIGHTS_MAX_TRACES,
+  ARCHITECTURE_INSIGHTS_MIN_TRACES,
+  isValidInsightsSelectionCount,
+} from "@/pages/traces-otel/architectureInsightsData"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -1753,9 +1760,16 @@ export default function NativeTracePage({
     traceId: string
     spanId: string
   } | null>(null)
+  const [insightsState, setInsightsState] = useState<{
+    scope: string
+    traceIds: string[]
+    baselineTraceId: string | null
+    suspendedForDetail: boolean
+  } | null>(null)
   if (checkedTraces.scope !== diagnosisScope) {
     setCheckedTraces({ scope: diagnosisScope, ids: [] })
     setDiagnosisRun(null)
+    setInsightsState(null)
   }
   const diagnosisEnabled =
     sourceSystem === "signoz" && !!agentUuid && !!user?.user_uuid
@@ -2836,6 +2850,31 @@ export default function NativeTracePage({
               {t("traceCompare.compare")}
             </Button>
             <Button
+              size="sm"
+              variant="outline"
+              className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)] hover:bg-[var(--color-bg-labs-tag)] hover:text-[var(--color-labs)] focus-visible:ring-[var(--color-border-labs)] dark:hover:bg-[var(--color-bg-labs-tag)]"
+              disabled={!isValidInsightsSelectionCount(checkedIds.length)}
+              title={
+                !isValidInsightsSelectionCount(checkedIds.length)
+                  ? t("architectureInsights.needThreeToFiveTraces", {
+                      min: ARCHITECTURE_INSIGHTS_MIN_TRACES,
+                      max: ARCHITECTURE_INSIGHTS_MAX_TRACES,
+                    })
+                  : undefined
+              }
+              onClick={() => {
+                setInsightsState({
+                  scope: diagnosisScope,
+                  traceIds: [...checkedIds],
+                  baselineTraceId: checkedIds[0] ?? null,
+                  suspendedForDetail: false,
+                })
+              }}
+            >
+              <Network className="size-3.5" aria-hidden="true" />
+              {t("architectureInsights.action")}
+            </Button>
+            <Button
               variant="ghost"
               size="icon"
               className="size-8"
@@ -2899,6 +2938,13 @@ export default function NativeTracePage({
             changeView(detailNavigation.returnTo.kind)
           }
           detailNavigation.closeCurrent(currentDetail?.navigationKey)
+          setInsightsState((current) =>
+            current &&
+            current.scope === diagnosisScope &&
+            current.suspendedForDetail
+              ? { ...current, suspendedForDetail: false }
+              : current
+          )
         }}
         onNavigateToSession={(sessionId, focusTraceId, timeRange) => {
           const sessionDetailTimeRange =
@@ -2930,6 +2976,33 @@ export default function NativeTracePage({
               setDiagnosisSource({ scope: diagnosisScope, traceId, spanId })
             navigateToTrace(traceId, spanId, createdAt)
           }}
+        />
+      ) : null}
+
+      {diagnosisEnabled &&
+      insightsState?.scope === diagnosisScope &&
+      !insightsState.suspendedForDetail ? (
+        <TraceArchitectureInsightsDialog
+          spaceId={spaceId}
+          agentUuid={agentUuid}
+          agentProduct={agentProduct}
+          sourceSystem={sourceSystem}
+          fromTimestamp={fromTimestamp}
+          toTimestamp={toTimestamp}
+          traceIds={insightsState.traceIds}
+          baselineTraceId={insightsState.baselineTraceId}
+          onBaselineChange={(traceId) =>
+            setInsightsState((current) =>
+              current ? { ...current, baselineTraceId: traceId } : null
+            )
+          }
+          onOpenSourceSpan={(traceId, spanId) => {
+            setInsightsState((current) =>
+              current ? { ...current, suspendedForDetail: true } : null
+            )
+            navigateToTrace(traceId, spanId)
+          }}
+          onClose={() => setInsightsState(null)}
         />
       ) : null}
 
