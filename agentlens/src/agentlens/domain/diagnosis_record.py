@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -12,10 +13,16 @@ def normalize_record_datetime(value: Any) -> datetime | None:
         return None
     if isinstance(value, datetime):
         return value
-    if isinstance(value, (int, float)):
-        numeric = float(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            numeric = float(value)
+        except OverflowError:
+            return None
     elif isinstance(value, str) and value.strip().isdigit():
-        numeric = float(value.strip())
+        try:
+            numeric = float(value.strip())
+        except ValueError:
+            return None
     else:
         text = str(value).strip()
         if text.endswith("Z"):
@@ -25,6 +32,8 @@ def normalize_record_datetime(value: Any) -> datetime | None:
         except ValueError:
             return None
 
+    if not math.isfinite(numeric):
+        return None
     magnitude = abs(numeric)
     if magnitude >= 1e17:
         numeric = numeric / 1e9
@@ -32,7 +41,10 @@ def normalize_record_datetime(value: Any) -> datetime | None:
         numeric = numeric / 1e6
     elif magnitude >= 1e11:
         numeric = numeric / 1e3
-    return datetime.fromtimestamp(numeric, tz=UTC)
+    try:
+        return datetime.fromtimestamp(numeric, tz=UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 @dataclass

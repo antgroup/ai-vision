@@ -963,6 +963,7 @@ class _SigNozClient:
         *,
         params: dict[str, Any] | None = None,
         pricing_inventory=False,
+        pricing_context=False,
         timeout: int | float = 30,
     ) -> dict[str, Any]:
         admit_query()
@@ -977,6 +978,8 @@ class _SigNozClient:
             else:
                 # Older data planes still recognize the original grouped contract.
                 headers['X-AIVision-Pricing-Representation'] = 'mixed-v1'
+        if pricing_context:
+            headers = {**headers, 'X-AIVision-Pricing-Context': '1'}
         with external_call_timer("signoz", path):
             response = requests.get(
                 f"{self.endpoint}{path}",
@@ -1301,7 +1304,8 @@ class SignozTraceProvider:
             "timeBoundary": "fromInclusiveToExclusive",
         }}
 
-    def _window(self, query: BaseTraceQuery, *, _snapshot=True, _raw=False, _metrics=False, _pricing_inventory=False):
+    def _window(self, query: BaseTraceQuery, *, _snapshot=True, _raw=False, _metrics=False,
+                _pricing_inventory=False, _pricing_context=False):
         from apps.core.trace_query.native_query import NativeTraceWindow, validate_params
         validate_params(query.query_params)
         # Do not trust a storage backend to implement public filtering semantics.
@@ -1313,7 +1317,7 @@ class SignozTraceProvider:
         raw = (_raw or query_mode() == "raw" or needs_raw_observations(query.query_params)
                or _metrics and metrics_need_content(query.query_params))
         snapshot = (query_snapshot_window(self, BaseTraceQuery(query.space, query.user, params), raw=raw, include_metrics=_metrics,
-                                          pricing_inventory=_pricing_inventory)
+                                          pricing_inventory=_pricing_inventory, pricing_context=_pricing_context)
                     if _snapshot and query.query_params.get("purpose") != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot

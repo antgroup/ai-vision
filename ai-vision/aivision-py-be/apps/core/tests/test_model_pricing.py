@@ -375,7 +375,7 @@ class PricingApiTests(TestCase):
                 'attributes': {'langfuse.observation.type': 'GENERATION', 'gen_ai.request.model': 'same',
                     'gen_ai.provider.name': 'openai', 'gen_ai.usage.input_tokens': 10, 'gen_ai.usage.output_tokens': 2}})
         payload = {'data': [{'traceId': 'trace', 'spans': spans}],
-                   'meta': {'complete': True, 'totalItems': 1, 'from': lower, 'to': upper}}
+                   'meta': {'complete': True, 'totalItems': 1, 'from': lower, 'to': upper, 'pricingContext': 'v1'}}
         with patch('apps.core.services.model_pricing.resolve_signoz_runtime_config', return_value={}):
             with patch('apps.core.trace_query.signoz.provider.SignozTraceProvider._window', return_value=(NativeTraceWindow(payload['data'], project_id=str(self.space.uuid), prices=pricing.get_space_model_prices(self.space)), payload['meta'])):
                 response = self.client.get(self.base + '/inventory', {'from': str(lower), 'to': str(upper)})
@@ -405,7 +405,7 @@ class PricingApiTests(TestCase):
             {'traceId': 'b', 'spans': [span('b', 'call', 'independent', lower + 1)]},
         ]
         window = NativeTraceWindow(details, project_id=str(self.space.uuid), prices=[])
-        meta = {'from': lower, 'to': upper, 'complete': True, 'totalItems': 2}
+        meta = {'from': lower, 'to': upper, 'complete': True, 'totalItems': 2, 'pricingContext': 'v1'}
         with (
             patch('apps.core.services.model_pricing.resolve_signoz_runtime_config', return_value={}),
             patch('apps.core.trace_query.signoz.provider.SignozTraceProvider._window', return_value=(window, meta)),
@@ -455,11 +455,11 @@ class PricingApiTests(TestCase):
         ordinary_trace = trace('ordinary', 'production-model', '0.125', ordinary.uuid)
         demo_trace = trace('demo', 'demo-model', '0.875', demo.uuid)
 
-        def inventory_window(query, *, _metrics, _pricing_inventory):
+        def inventory_window(query, *, _metrics, _pricing_inventory, _pricing_context=False):
             details = [demo_trace] if query.agent_uuid else [ordinary_trace, demo_trace]
             return (
                 NativeTraceWindow(details, project_id=str(self.space.uuid)),
-                {'complete': True, 'totalItems': len(details), 'from': lower, 'to': upper},
+                {'complete': True, 'totalItems': len(details), 'from': lower, 'to': upper, 'pricingContext': 'v1'},
             )
 
         def inventory(**scope):

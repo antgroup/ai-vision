@@ -38,13 +38,21 @@ class PricingInventorySnapshotTests(TestCase):
     def detail(self, index=1, *, model='same', usage=True):
         detail = trace(index, usage=usage)
         span = detail['spans'][0]
+        span['parent_span_id'] = ''
         span['attributes'].update({'gen_ai.request.model': model, 'gen_ai.provider.name': 'openai'})
         span['resource_attributes'] = {'aivision.space.id': str(self.space.uuid), 'aivision.agent.id': 'agent-a'}
         return detail
 
-    def payload(self, details, *, raw=False):
+    def payload(self, details, *, raw=False, pricing_context=True):
         rows = []
-        if not raw:
+        raw_details = []
+        if raw:
+            for detail in details:
+                entry = deepcopy(detail)
+                if pricing_context:
+                    entry.setdefault('contextSpans', [])
+                raw_details.append(entry)
+        else:
             for detail in details:
                 source = {'supported': True, 'complete': True, 'contract': 'native-trace-source-v1',
                           'trace_id': detail['traceId'], 'source_revision': 1, 'maintenance_generation': 1,
@@ -53,17 +61,22 @@ class PricingInventorySnapshotTests(TestCase):
                 projected = build_projection(source, space_id=str(self.space.uuid), prices=pricing.get_space_model_prices(self.space))
                 rows.append({**{key: value for key, value in projected['row'].items() if key in ROW_FIELDS}, 'sourceRevision': 1})
         from apps.core.trace_query.signoz.read_model import projection_context
+        meta = {
+            'from': self.lower, 'to': self.upper, 'space_id': str(self.space.uuid),
+            'user': '', 'agent_product': 'stored-product', 'agent_uuid': '',
+            'projection_context': projection_context(pricing.get_space_model_prices(self.space)),
+            'representation': 'metrics-v1', 'raw': False,
+            'traceCount': len(details), 'projectedTraceCount': len(rows),
+            'rawTraceCount': len(raw_details), 'omittedAgentTraceCount': 0,
+            'spanCount': sum(len(detail['spans']) for detail in details),
+            'rawSpanCount': sum(len(detail['spans']) for detail in raw_details),
+        }
+        if pricing_context:
+            meta['pricingContext'] = 'v1'
+            meta['contextSpanCount'] = sum(len(detail.get('contextSpans', [])) for detail in raw_details)
         return {'supported': True, 'complete': True,
                 'contract': 'native-trace-metrics-window-v1',
-                'rows': rows, 'raw': details if raw else [], 'meta': {
-                    'from': self.lower, 'to': self.upper, 'space_id': str(self.space.uuid),
-                    'user': '', 'agent_product': 'stored-product', 'agent_uuid': '',
-                    'projection_context': projection_context(pricing.get_space_model_prices(self.space)),
-                    'representation': 'metrics-v1', 'raw': False,
-                    'traceCount': len(details), 'projectedTraceCount': len(rows),
-                    'rawTraceCount': len(details) if raw else 0, 'omittedAgentTraceCount': 0,
-                    'spanCount': sum(len(detail['spans']) for detail in details),
-                    'rawSpanCount': sum(len(detail['spans']) for detail in details) if raw else 0}}
+                'rows': rows, 'raw': raw_details, 'meta': meta}
 
     def serve(self, payload):
         self.get.side_effect = lambda *args, **kwargs: response(json.dumps(payload).encode())
@@ -236,7 +249,7 @@ class PricingInventorySnapshotTests(TestCase):
         mixed['spans'].append(raw_production)
 
         payload = self.payload([production, example])
-        payload['raw'] = [mixed]
+        payload['raw'] = [{**mixed, 'contextSpans': []}]
         payload['meta'].update(traceCount=3, spanCount=4, rawTraceCount=1, rawSpanCount=2)
         result = self.serve(payload)
         self.assertEqual(result.status_code, 200, result.data)
@@ -270,7 +283,11 @@ class PricingInventorySnapshotTests(TestCase):
             'complete': True, 'totalItems': 1, 'from': self.lower, 'to': self.upper}}
         result = self.client.get(self.base + '/inventory', self.params)
         self.assertEqual(result.status_code, 200, result.data)
-        self.assertEqual(result.data['data']['costCoverage']['billableCalls'], 1)
+        coverage = result.data['data']['costCoverage']
+        self.assertEqual(coverage['billableCalls'], 1)
+        self.assertFalse(coverage['additive'])
+        self.assertIsNone(coverage['knownSubtotal'])
+        self.assertEqual(coverage['ownershipReason'], 'window_boundary_ownership_unverified')
         self.legacy.assert_called_once()
 
     def test_agent_scope_preserves_public_identity_and_configured_storage_product(self):
@@ -470,11 +487,14 @@ class PricingInventorySnapshotTests(TestCase):
         params = {**self.params, 'agent_uuid': agent.uuid}
         detail = self.detail()
         detail['spans'][0]['resource_attributes']['aivision.agent.id'] = agent.uuid
-        snapshot = self.payload([detail], raw=True)
+        snapshot = self.payload([detail], raw=True, pricing_context=False)
         snapshot['meta']['agent_uuid'] = agent.uuid
         self.get.side_effect = [response(json.dumps(snapshot).encode())]
         expected = self.client.get(self.base + '/inventory', params)
         self.assertEqual(expected.status_code, 200, expected.data)
+        self.assertFalse(expected.data['data']['costCoverage']['additive'])
+        self.assertIsNone(expected.data['data']['costCoverage']['knownSubtotal'])
+        self.assertEqual(expected.data['data']['costCoverage']['ownershipReason'], 'window_boundary_ownership_unverified')
         page = {'supported': True, 'data': [{**detail, 'spanCount': 1}],
                 'facets': {k: [] for k in ('env', 'scene', 'username', 'tags')},
                 'meta': {**snapshot['meta'], 'contract': 'native-trace-page-v1', 'page': 1, 'limit': 1,
@@ -532,16 +552,20 @@ class PricingInventorySnapshotTests(TestCase):
         ready_obs = NativeTraceWindow([ready], project_id=str(self.space.uuid),
                                       prices=pricing.get_space_model_prices(self.space)).traces[0]['observations']
         projected = dict(complete=True, supported=True, contract=CONTRACT,
-                         meta={**full['meta'], 'traceCount': 1, 'spanCount': 1, 'billableCalls': 1},
+                         meta={**full['meta'], 'traceCount': 1, 'spanCount': 1, 'billableCalls': 1,
+                               'pricingContext': 'v1', 'contextSpanCount': 0},
                          groups=project_pricing_groups(ready_obs))
         mixed = dict(complete=True, supported=True, contract=MIXED_CONTRACT,
-                     traceCount=2, spanCount=2, raw=[precise], projected=projected)
+                     traceCount=2, spanCount=2, pricingContext='v1', contextSpanCount=0,
+                     raw=[{**precise, 'contextSpans': []}], projected=projected)
         self.get.reset_mock()
         self.get.side_effect = [wire(mixed), wire(full)]
         actual = self.client.get(self.base + '/inventory', params)
         self.assertEqual((actual.status_code, actual.data), (200, original.data))
         self.assertEqual([c.kwargs['headers']['X-AIVision-Pricing-Inventory'] for c in self.get.call_args_list],
                          ['1', 'observations'])
+        self.assertEqual([c.kwargs['headers']['X-AIVision-Pricing-Context'] for c in self.get.call_args_list],
+                         ['1', '1'])
         self.assertEqual(self.get.call_args_list[0].kwargs['headers']['X-AIVision-Pricing-Representation'], 'mixed-v1')
         # With no grouped amounts, the raw-only reducer can keep the original
         # Decimal directly. A second observation read would be redundant.
