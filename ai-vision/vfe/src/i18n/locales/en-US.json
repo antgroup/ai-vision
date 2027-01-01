@@ -1572,6 +1572,39 @@
         "descPlaceholder": "Optional, ≤ 200 chars"
       },
       "task": {
+        "liveProgress": {
+          "title": "Live evaluation progress",
+          "attempt": "Attempt #{{attempt}}",
+          "stale": "Stale update",
+          "waiting": "Waiting for the first progress update.",
+          "samples": "Samples",
+          "checks": "Checks",
+          "currentStage": "Current stage",
+          "elapsed": "Attempt elapsed",
+          "updated": "Last updated",
+          "throughput": "Recent throughput ({{seconds}} s)",
+          "rates": "{{samples}} samples/s · {{checks}} checks/s",
+          "slowStage": "Slowest stage",
+          "wall": "Wall time",
+          "phase1": "Phase 1 retrieval",
+          "batches": "Hydration batches",
+          "evaluators": "Evaluator timings",
+          "work": "Cumulative parallel work",
+          "average": "Mean call time",
+          "p95": "P95 call time",
+          "omitted": "Additional evaluators ({{count}})",
+          "stages": {
+            "trace_retrieval": "Trace retrieval",
+            "pre_evaluation": "Pre-evaluation",
+            "hydration": "Hydration",
+            "evaluation": "Evaluation",
+            "finalizing": "Finalizing"
+          },
+          "modes": {
+            "llm": "LLM judge",
+            "rule": "Rule"
+          }
+        },
         "originalTraces": {
           "linksLoadError": "Could not load the original trace links for this execution.",
           "open": "View original trace",

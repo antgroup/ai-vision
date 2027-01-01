@@ -3,7 +3,7 @@ import copy
 import hashlib
 import time
 from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -75,6 +75,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.live_progress import DEFAULT_PROGRESS_INTERVAL_SEC, LiveProgress
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -448,6 +449,7 @@ class Runner:
         self_uuid: str,
         session_factory=None,
         trace_deletion: NativeTraceDeletion | None = None,
+        progress_interval: float = DEFAULT_PROGRESS_INTERVAL_SEC,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -459,6 +461,8 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._progress_interval = progress_interval
+        self._progress: LiveProgress | None = None
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -495,30 +499,25 @@ class Runner:
             if str(exc) == "source_busy":
                 self.tasks.defer_dispatched(task_uuid, self.self_uuid)
             elif str(exc) == "source_data_deleted":
-                if self.tasks.cas_start_running(task_uuid, self.self_uuid):
-                    admitted = self.tasks.get_by_uuid(task_uuid)
-                    if admitted is not None:
-                        self.tasks.mark_failed(
-                            task_uuid,
-                            worker=self.self_uuid,
-                            attempt=admitted.attempt,
-                            msg_append="diagnosis source deleted",
-                        )
+                admitted = self.tasks.start_running(task_uuid, self.self_uuid)
+                if admitted is not None:
+                    self.tasks.mark_failed(
+                        task_uuid,
+                        worker=self.self_uuid,
+                        attempt=admitted.attempt,
+                        msg_append="diagnosis source deleted",
+                    )
             else:
                 raise
 
     def _run_admitted(self, task_uuid: str) -> None:
         self._log.info("runner.start", task_uuid=task_uuid)
-        if not self.tasks.cas_start_running(task_uuid, worker=self.self_uuid):
+        task = self.tasks.start_running(task_uuid, worker=self.self_uuid)
+        if task is None:
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
             return
-        task = None
         job_space_uuid = ""
         try:
-            task = self.tasks.get_by_uuid(task_uuid)
-            if task is None:
-                self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
-                return
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -551,6 +550,13 @@ class Runner:
                 if spec.where:
                     predicates.insert(0, f"({spec.where})")
                 spec.where = " AND ".join(predicates)
+                self._progress = LiveProgress(
+                    task,
+                    lambda progress: self.tasks.update_progress(
+                        task.uuid, self.self_uuid, task.attempt, progress
+                    ),
+                    self._progress_interval,
+                )
                 self._run_signoz(task, job, dataset, diagnosers, spec, runtime_type)
             else:
                 raise ValueError(f"unsupported dataset type: {dataset.type}")
@@ -559,37 +565,39 @@ class Runner:
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
                 return
-            if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
+            if isinstance(e, Conflict) and str(e) == "source_busy":
                 self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
                 return
             acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
             acc.mark_source_incomplete()
-            if task is not None:
-                marked = self.tasks.mark_failed(
-                    task_uuid,
-                    worker=self.self_uuid,
-                    attempt=task.attempt,
-                    msg_append=f"err={type(e).__name__}: {e}",
-                    stats=acc.stats,
+            if self._progress is not None:
+                self._progress.stage("finalizing")
+            marked = self.tasks.mark_failed(
+                task_uuid,
+                worker=self.self_uuid,
+                attempt=task.attempt,
+                msg_append=f"err={type(e).__name__}: {e}",
+                stats=acc.stats,
+            )
+            if marked:
+                self._write_terminal_stats(
+                    task=task,
+                    job_uuid=task.job_uuid,
+                    acc=acc,
+                    status=TaskStatus.FAILED,
+                    space_uuid=job_space_uuid,
                 )
-                if marked:
-                    self._write_terminal_stats(
-                        task=task,
-                        job_uuid=task.job_uuid,
-                        acc=acc,
-                        status=TaskStatus.FAILED,
-                        space_uuid=job_space_uuid,
-                    )
-                else:
-                    self._log.info(
-                        "runner.stale_attempt_discard",
-                        task_uuid=task.uuid,
-                        attempt=task.attempt,
-                    )
+            else:
+                self._log.info(
+                    "runner.stale_attempt_discard",
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                )
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
             self._active_acc = None
+            self._progress = None
             self._execution_snapshot = None
             self._native_sources = {}
             self._close_executors()
@@ -841,6 +849,7 @@ class Runner:
         return prepared
 
     def _pre_evaluate_batch(self, task, prepared, batch, rows) -> dict[str, dict]:
+        progress = self._progress
         grouped: dict[str, list[dict]] = defaultdict(list)
         for row in rows:
             target_id = row.get("trace_id")
@@ -896,6 +905,10 @@ class Runner:
                         final_results[d.uuid] = _validate_result(decision.result, d)
                     except Exception as exc:  # noqa: BLE001
                         final_results[d.uuid] = _failed_result(d, exc)
+                if progress is not None and not decision.should_evaluate:
+                    progress.check_done(d.uuid)
+            if progress is not None:
+                progress.publish()
             plans[str(target_id)] = {
                 "final_results": final_results,
                 "skipped_diagnosers": skipped_diagnosers,
@@ -975,6 +988,9 @@ class Runner:
             request.name for item in prepared for request in item["pre_evaluate_span_fields"]
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
+        progress = self._progress
+        if progress is not None:
+            progress.stage("trace_retrieval")
         phase1_started = time.perf_counter()
         explicit_rows = None
         stamps = {}
@@ -1019,7 +1035,10 @@ class Runner:
                 keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
                     spec, fields, pre_evaluate_span_names
                 )
-        phase1_elapsed_ms = round((time.perf_counter() - phase1_started) * 1000)
+        phase1_seconds = time.perf_counter() - phase1_started
+        phase1_elapsed_ms = round(phase1_seconds * 1000)
+        if progress is not None:
+            progress.phase1_done(phase1_seconds)
         policy = validate_execution_policy((self._execution_snapshot or {}).get("execution_policy"))
         if policy is not None:
             selected = set(policy["fixed_trace_ids"])
@@ -1068,6 +1087,8 @@ class Runner:
             selector_metadata = selection.target_metadata
             acc.set_selector(selection.stats)
         acc.record_source("total", len(keys))
+        if progress is not None:
+            progress.plan(len(keys), [item["diagnoser"] for item in prepared])
         self._log.info(
             "runner.phase1_done",
             task_uuid=task.uuid,
@@ -1094,6 +1115,8 @@ class Runner:
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
         for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+            if progress is not None:
+                progress.stage("pre_evaluation")
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1107,10 +1130,13 @@ class Runner:
                 str(key) for key in batch if plans[str(key)]["evaluate_diagnoser_uuids"]
             ]
             stats_only_batch = not evaluate_target_ids
+            if progress is not None and evaluate_target_ids and explicit_rows is None:
+                progress.stage("hydration")
             hydrate_started = time.perf_counter()
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
+                batch_started = time.perf_counter()
                 spans.extend(
                     [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
                     if explicit_rows is not None
@@ -1118,7 +1144,11 @@ class Runner:
                         trace_scope_spec, hydrate_ids, start, end
                     )
                 )
+                if progress is not None and explicit_rows is None:
+                    progress.hydration_batch_done(time.perf_counter() - batch_started)
             hydrate_elapsed_ms = round((time.perf_counter() - hydrate_started) * 1000)
+            if progress is not None:
+                progress.stage("evaluation")
 
             grouped: dict[str, list[dict]] = defaultdict(list)
             for span in spans:
@@ -1203,6 +1233,8 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        if progress is not None:
+            progress.stage("finalizing")
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
@@ -1242,6 +1274,7 @@ class Runner:
         record_source_projection: bool = False,
     ) -> int:
         saved_records = 0
+        progress = self._progress
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
@@ -1283,6 +1316,8 @@ class Runner:
                     acc.is_circuit_open(d.uuid, _rule_circuit_breaker_threshold())
                     and is_custom_rule
                 ):
+                    if progress is not None:
+                        progress.check_done(d.uuid)
                     cb_reason = ExecutorFailure(
                         "circuit_breaker_open",
                         "自定义规则连续失败，熔断器已打开",
@@ -1293,6 +1328,8 @@ class Runner:
                     )
                     continue
                 if source_missing:
+                    if progress is not None:
+                        progress.check_done(d.uuid)
                     pending.append(
                         (
                             item,
@@ -1300,9 +1337,21 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                future = (
+                    _DIAGNOSIS_POOL.submit(
+                        progress.evaluate, d.uuid, execute_with_applicability, executor, trace
+                    )
+                    if progress is not None
+                    else _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace)
                 )
+                pending.append((item, future))
+
+            if progress is not None:
+                unfinished = {future for _, future in pending}
+                while unfinished:
+                    unfinished = wait(unfinished, timeout=progress.interval).not_done
+                    if unfinished:
+                        progress.publish()
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:
@@ -1461,4 +1510,6 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
+            if progress is not None:
+                progress.sample_done()
         return saved_records

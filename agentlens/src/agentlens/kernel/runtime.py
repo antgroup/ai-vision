@@ -283,6 +283,7 @@ class Runtime:
                         service_token=s.token,
                     ),
                     self_uuid=s.instance_uuid,
+                    progress_interval=s.task_progress_interval_sec,
                     session_factory=self._sf,
                     trace_deletion=trace_deletion,
                 )

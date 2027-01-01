@@ -16,6 +16,7 @@ def test_signoz_terminal_snapshot_requires_attempt_ownership(fails, owns_attempt
         job_uuid="j-1",
         attempt=1,
         scheduled_at=datetime(2026, 8, 5, 10),
+        started_at=datetime.now(),
         status=TaskStatus.RUNNING,
     )
     dataset = Dataset(
@@ -48,7 +49,8 @@ def test_signoz_terminal_snapshot_requires_attempt_ownership(fails, owns_attempt
 
     runner = Runner(
         task_table=SimpleNamespace(
-            cas_start_running=lambda *a, **kw: True,
+            start_running=lambda *a, **kw: task,
+            update_progress=lambda *a, **kw: owns_attempt,
             get_by_uuid=lambda _: task,
             mark_succeeded=finish,
             mark_failed=finish,

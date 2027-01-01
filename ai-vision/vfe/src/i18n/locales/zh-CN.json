@@ -1567,6 +1567,39 @@
         "errCronRequired": "定时调度需填写 Cron 表达式"
       },
       "task": {
+        "liveProgress": {
+          "title": "实时评估进度",
+          "attempt": "第 {{attempt}} 次尝试",
+          "stale": "更新已滞后",
+          "waiting": "正在等待首次进度更新。",
+          "samples": "样本",
+          "checks": "检查",
+          "currentStage": "当前阶段",
+          "elapsed": "本次尝试耗时",
+          "updated": "最后更新",
+          "throughput": "近期吞吐量（{{seconds}} 秒）",
+          "rates": "{{samples}} 个样本/秒 · {{checks}} 项检查/秒",
+          "slowStage": "最慢阶段",
+          "wall": "实际经过时间",
+          "phase1": "第一阶段读取",
+          "batches": "补拉批次",
+          "evaluators": "评估器耗时",
+          "work": "并行工作累计耗时",
+          "average": "平均调用耗时",
+          "p95": "P95 调用耗时",
+          "omitted": "另有 {{count}} 个评估器",
+          "stages": {
+            "trace_retrieval": "Trace 读取",
+            "pre_evaluation": "预评估",
+            "hydration": "完整 Trace 补拉",
+            "evaluation": "评估",
+            "finalizing": "完成处理"
+          },
+          "modes": {
+            "llm": "LLM 评审模型",
+            "rule": "规则"
+          }
+        },
         "originalTraces": {
           "linksLoadError": "无法加载本次执行的原始 Trace 链接。",
           "open": "查看原始 Trace",

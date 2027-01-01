@@ -11,12 +11,26 @@ type RequestOptions = RequestInit & {
 type TokenRefreshResult =
   | { status: "refreshed"; token: string }
   | { status: "invalid" }
-  | { status: "unavailable" }
+  | { status: "unavailable"; error: ApiTokenRefreshUnavailableError }
 
 class ApiAuthRedirectError extends Error {
   constructor() {
     super("Authentication failed")
     this.name = "ApiAuthRedirectError"
+  }
+}
+
+export class ApiTokenRefreshUnavailableError extends Error {
+  readonly statusCode?: number
+  readonly retryAfter?: string | null
+  readonly retryAfterObservedAt?: number
+
+  constructor(response?: Response) {
+    super("Token refresh unavailable")
+    this.name = "ApiTokenRefreshUnavailableError"
+    this.statusCode = response?.status
+    this.retryAfter = response?.headers.get("Retry-After")
+    if (this.retryAfter) this.retryAfterObservedAt = Date.now()
   }
 }
 
@@ -147,13 +161,19 @@ async function runTokenRefresh(): Promise<TokenRefreshResult> {
         return { status: "invalid" }
       }
 
-      return { status: "unavailable" }
+      return {
+        status: "unavailable",
+        error: new ApiTokenRefreshUnavailableError(response),
+      }
     }
 
     return { status: "refreshed", token: "cookie" }
   } catch (error) {
     console.error("Token refresh failed:", error)
-    return { status: "unavailable" }
+    return {
+      status: "unavailable",
+      error: new ApiTokenRefreshUnavailableError(),
+    }
   }
 }
 
@@ -214,7 +234,7 @@ export async function fetchWithSession(
       response = await send()
       requestOptions.signal?.throwIfAborted()
     } else if (refreshResult.status === "unavailable") {
-      throw new Error("Token refresh unavailable")
+      throw refreshResult.error
     }
   }
 

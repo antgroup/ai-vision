@@ -70,6 +70,7 @@ def test_public_task_summary_is_typed_coverage_and_never_includes_machine_ledger
         attempt=2,
         msg="",
         stats=None,
+        progress=None,
         execution_snapshot=None,
         gmt_create="2026-10-09T10:00:00",
         gmt_modified="2026-10-09T10:00:00",

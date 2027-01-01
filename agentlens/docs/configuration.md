@@ -217,6 +217,7 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 | `RESCUE_LOOP_INTERVAL_SEC` | `60` | 救援扫描周期（秒）：dispatch 超时、运行节点失联 |
 | `DISPATCH_TIMEOUT_SEC` | `300` | dispatched 状态超时阈值（秒），超过后救援回 pending |
 | `MAX_TASK_ATTEMPTS` | `2` | 单个 Task 最多开始执行的次数，必须大于等于 `1` |
+| `TASK_PROGRESS_INTERVAL_SEC` | `1` | Minimum spacing in seconds between ordinary Task progress writes, from 1 to 5 |
 | `TASK_CLEANUP_ENABLED` | `true` | 是否由 Master 自动清理超过保留周期的终态 Task |
 | `TASK_RETENTION_DAYS` | `30` | Task 终态保留天数，必须大于等于 `1` |
 | `TASK_CLEANUP_INTERVAL_SEC` | `600` | Task 清理周期（秒），必须大于 `0`；Master 当选后先立即执行一批 |
@@ -226,6 +227,11 @@ Exporter 按 Scope 缓存，过期前 60 秒重新获取。回写失败会清除
 | `WORKER_EXECUTE_CONCURRENCY` | `10` | 普通 Worker 进程内同时执行的 task 数上限 |
 
 ### 参数生效关系
+
+Live progress flushes immediately on stage changes and finalizing. Each snapshot is scoped to the
+current worker and attempt, and the next attempt starts with a cleared snapshot. See
+[the Task progress fields](api.md#live-task-progress) and
+[the Worker publication rules](scheduling.md#live-evaluation-progress).
 
 - 心跳写入每 **30s** 一次，选主续约也是 **30s** 一次
 - Master 租约 **120s** 过期，即 master 挂掉后最多 **120s** 另一个节点能抢主

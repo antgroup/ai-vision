@@ -1551,6 +1551,39 @@
         "descPlaceholder": "任意、200 文字以内"
       },
       "task": {
+        "liveProgress": {
+          "title": "評価の進捗状況",
+          "attempt": "試行 #{{attempt}}",
+          "stale": "更新が滞っています",
+          "waiting": "最初の進捗更新を待っています。",
+          "samples": "サンプル",
+          "checks": "チェック",
+          "currentStage": "現在のステージ",
+          "elapsed": "試行の経過時間",
+          "updated": "最終更新",
+          "throughput": "直近のスループット（{{seconds}} 秒）",
+          "rates": "{{samples}} サンプル/秒 · {{checks}} チェック/秒",
+          "slowStage": "最も時間のかかったステージ",
+          "wall": "実経過時間",
+          "phase1": "第 1 段階の取得",
+          "batches": "完全取得のバッチ数",
+          "evaluators": "評価器ごとの時間",
+          "work": "並列処理の累積時間",
+          "average": "平均呼び出し時間",
+          "p95": "P95 呼び出し時間",
+          "omitted": "ほか {{count}} 件の評価器",
+          "stages": {
+            "trace_retrieval": "トレース取得",
+            "pre_evaluation": "事前評価",
+            "hydration": "完全なトレースの取得",
+            "evaluation": "評価",
+            "finalizing": "完了処理"
+          },
+          "modes": {
+            "llm": "LLM ジャッジ",
+            "rule": "ルール"
+          }
+        },
         "originalTraces": {
           "linksLoadError": "この実行の元のトレースへのリンクを読み込めませんでした。",
           "open": "元のトレースを表示",
