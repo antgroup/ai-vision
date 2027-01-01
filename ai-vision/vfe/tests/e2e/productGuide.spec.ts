@@ -2,12 +2,15 @@ import { expect, test, type Page, type Route } from "@playwright/test"
 import {
   guideFixture,
   guideAgent,
+  guideComparisonStorageId,
   guideComparisonTraceId,
   guideCostScene,
   guideDemoSessionId,
+  guideFailedRetrieveId,
   guideMemoryPolicy,
   guideMemorySpanId,
   guideMemoryTraceId,
+  guideRetryId,
   guideSkillSpanId,
   guideSkillTraceId,
   guideSpace,
@@ -1278,6 +1281,528 @@ test("skipping an active walkthrough leaves a fresh start in Help", async ({
   expect(errors).toEqual([])
 })
 
+async function prepareAvaGuide(
+  page: Page,
+  overrides: Partial<FixtureState> = {},
+  language = "en-US"
+) {
+  let requests = 0
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/trace-assistant/ask")
+    )
+      requests++
+  })
+  const { card, text, state, errors } = await prepareGuide(
+    page,
+    overrides,
+    language
+  )
+  function verifyLocal() {
+    expect(requests).toBe(0)
+    expect(state.unexpected).toEqual([])
+    expect(errors).toEqual([])
+  }
+  return { card, text, verifyLocal }
+}
+
+async function startAvaExercise(
+  page: Page,
+  overrides: Partial<FixtureState> = {},
+  language = "en-US"
+) {
+  const { card, text, verifyLocal } = await prepareAvaGuide(
+    page,
+    {
+      noAgent: true,
+      empty: true,
+      avaTimeoutTrace: true,
+      demoTraceReads: 2,
+      ...overrides,
+    },
+    language
+  )
+  const detail = page.getByTestId("native-trace-detail")
+  const panel = detail.getByTestId("trace-assistant")
+  const evidence = panel.getByTestId("trace-evidence")
+  const question = text("demo.avaToolQuestion")
+  const step = (name: string) =>
+    expect(card).toContainText(
+      text("steps." + name).replace("{{question}}", question)
+    )
+  const action = (name: string) =>
+    card.getByRole("button", { name: text("actions." + name), exact: true })
+  const saved = () =>
+    page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key) || "null"),
+      guideStorageKey("reviewer", guideSpace, guideAgent)
+    )
+  async function open(trace: "A" | "B") {
+    await detail.getByTestId("trace-assistant-open").click()
+    await step("avaExerciseAsk" + trace)
+  }
+  async function ask(trace: "A" | "B") {
+    const input = panel.locator("textarea")
+    await input.fill(question)
+    await input.press("Enter")
+    await step(trace === "B" ? "avaExerciseInspectB" : "avaExerciseDone")
+  }
+  async function switchToA() {
+    await open("B")
+    await ask("B")
+    await evidence.first().click()
+    await action("switchToTraceA").click()
+    await expect(detail).toHaveAttribute(
+      "data-guide-trace",
+      guideComparisonTraceId
+    )
+    await step("avaExerciseOpenA")
+  }
+  async function finish() {
+    await switchToA()
+    await open("A")
+    await ask("A")
+  }
+  await page
+    .getByRole("button", { name: text("demo.entry"), exact: true })
+    .click()
+  const picker = page.getByRole("dialog", { name: text("demo.entry") })
+  await picker
+    .getByText(text("demo.scenarios.guided.title"), { exact: true })
+    .click()
+  await picker
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  await finishDashboard(page, text, [
+    "scope",
+    "overview",
+    "usage",
+    "trend",
+    "operations",
+  ])
+  if (overrides.avaModelConnection) {
+    await page.getByTestId("trace-assistant-open").click()
+    await page.getByTestId("trace-assistant-model").selectOption("connection-a")
+  }
+  await page
+    .locator(
+      `[data-product-guide="trace-row"][data-guide-trace="${guideTraceId}"]`
+    )
+    .click()
+  await step("avaExerciseOpen")
+  return {
+    card,
+    text,
+    detail,
+    panel,
+    evidence,
+    step,
+    action,
+    open,
+    ask,
+    switchToA,
+    finish,
+    saved,
+    verifyLocal,
+  }
+}
+
+async function captureExercise(page: Page, name: string) {
+  const path = test.info().outputPath(name + ".png")
+  await page.screenshot({ path, animations: "disabled" })
+  await test.info().attach(name, { path, contentType: "image/png" })
+}
+
+test("AVA timeout exercise cites only B's first failed call, opens its 504 span, and checks A independently", async ({
+  page,
+}) => {
+  const {
+    card,
+    detail,
+    panel,
+    evidence,
+    step,
+    action,
+    open,
+    ask,
+    saved,
+    verifyLocal,
+  } = await startAvaExercise(page)
+  const mcp = detail.locator('[data-product-guide="mcp-span"]')
+  await expect(mcp).toBeHidden()
+  await expect(card).not.toContainText("504")
+  await captureExercise(page, "open-b")
+  await open("B")
+  await captureExercise(page, "ask-b")
+  await ask("B")
+  await expect(evidence).toHaveCount(1)
+  await expect(evidence).toHaveAttribute(
+    "title",
+    new RegExp(guideFailedRetrieveId)
+  )
+  await expect(evidence).not.toHaveAttribute("title", new RegExp(guideRetryId))
+  await expect(panel).toHaveAttribute(
+    "data-guide-cited-spans",
+    guideFailedRetrieveId
+  )
+  await captureExercise(page, "inspect-b")
+  await evidence.click()
+  await expect(detail).toHaveAttribute(
+    "data-guide-selected",
+    guideFailedRetrieveId
+  )
+  await expect(mcp).toContainText("retrieve_policy")
+  await expect(mcp).toContainText("504 Gateway Timeout")
+  await step("avaExerciseSwitchA")
+  await captureExercise(page, "switch-a")
+  await action("switchToTraceA").click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("traceId") === guideComparisonTraceId &&
+      !url.searchParams.has("focus_span")
+  )
+  await expect(detail).toHaveAttribute(
+    "data-guide-trace",
+    guideComparisonTraceId
+  )
+  await expect(detail).toHaveAttribute("data-guide-selected", "")
+  await expect(detail).not.toContainText("504 Gateway Timeout")
+  await step("avaExerciseOpenA")
+  await captureExercise(page, "open-a")
+  await open("A")
+  await expect(evidence).toHaveCount(0)
+  await expect(panel).toHaveAttribute("data-guide-turns", "0")
+  await captureExercise(page, "ask-a")
+  const history = panel.getByTestId("question-history-open")
+  await history.click()
+  await expect(panel.getByTestId("question-history")).toBeVisible()
+  await expect(panel.getByTestId("question-run")).toHaveCount(0)
+  await history.click()
+  await ask("A")
+  await expect(evidence).toHaveCount(0)
+  await expect(panel.getByRole("log")).toContainText("0 failed")
+  await expect(panel.getByRole("log")).not.toContainText("1 failed")
+  await captureExercise(page, "done")
+  await action("connectOwnProject").click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/access" &&
+      url.searchParams.get("spaceId") === guideSpace &&
+      !url.searchParams.has("agent") &&
+      !url.searchParams.has("agent_uuid") &&
+      ![...url.searchParams.keys()].some((key) => key.startsWith("demo_"))
+  )
+  expect(await saved()).toMatchObject({
+    status: "completed",
+    demo: { avaExercise: "completed" },
+  })
+  verifyLocal()
+})
+
+test("changing the AVA exercise fixture to fail B's retry cites both failed calls", async ({
+  page,
+}) => {
+  const { open, ask, evidence, panel, verifyLocal } = await startAvaExercise(
+    page,
+    { avaRetryFailure: true }
+  )
+  await open("B")
+  await ask("B")
+  await expect(evidence).toHaveCount(2)
+  await expect(panel).toHaveAttribute(
+    "data-guide-cited-spans",
+    [guideFailedRetrieveId, guideRetryId].join(",")
+  )
+  verifyLocal()
+})
+
+test("changing the AVA exercise fixture to fail a tool in A cites only A's failed call", async ({
+  page,
+}) => {
+  const { switchToA, open, ask, evidence, panel, step, verifyLocal } =
+    await startAvaExercise(page, { avaComparisonFailure: true })
+  await switchToA()
+  await open("A")
+  await panel.getByTestId("ask-errors").click()
+  await panel
+    .getByTestId("call-filters")
+    .locator("select")
+    .first()
+    .selectOption("tool:storage_policy.retrieve_policy")
+  await expect(evidence).toHaveCount(0)
+  await step("avaExerciseToolScope")
+  await ask("A")
+  await expect(panel.getByRole("log")).toContainText("1 failed")
+  await expect(evidence).toContainText("calculate_storage")
+  await expect(evidence).toHaveCount(1)
+  await expect(panel).toHaveAttribute(
+    "data-guide-cited-spans",
+    guideComparisonStorageId
+  )
+  await expect(evidence).toHaveAttribute(
+    "title",
+    new RegExp(guideComparisonStorageId)
+  )
+  verifyLocal()
+})
+
+for (const trace of ["B", "A"]) {
+  test(`skipping the AVA exercise on ${trace} returns to the original MCP walkthrough and is remembered`, async ({
+    page,
+  }) => {
+    const { card, text, detail, action, step, switchToA, saved, verifyLocal } =
+      await startAvaExercise(page)
+    if (trace === "A") await switchToA()
+    await action("skipExercise").click()
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("traceId") === guideTraceId
+    )
+    await step("enhanced")
+    await expect(
+      detail.locator('[data-product-guide="mcp-summary"]')
+    ).toBeVisible()
+    if (trace === "B") await captureExercise(page, "original-mcp-guide")
+    await card.getByRole("button", { name: text("pause"), exact: true }).click()
+    await page.reload()
+    await expect(detail).toHaveAttribute("data-state", "open")
+    await page.keyboard.press("Escape")
+    await expect(detail).toHaveCount(0)
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "about.helpMenu"),
+        exact: true,
+      })
+      .click()
+    await page
+      .getByRole("menuitem", { name: text("continue"), exact: true })
+      .click()
+    await step("traces")
+    await page
+      .locator(
+        `[data-product-guide="trace-row"][data-guide-trace="${guideTraceId}"]`
+      )
+      .click()
+    await step("enhanced")
+    expect((await saved()).demo.avaExercise).toBe("skipped")
+    verifyLocal()
+  })
+}
+
+test("continuing the demo after the AVA exercise resumes the MCP guide", async ({
+  page,
+}) => {
+  const { finish, detail, action, step, saved, verifyLocal } =
+    await startAvaExercise(page)
+  await finish()
+  await detail.locator('[data-product-guide="open-check"]').click()
+  const diagnosis = page.getByRole("dialog", {
+    name: uiText("en-US", "diagnose.quick.title"),
+  })
+  await expect(
+    diagnosis.locator('[data-product-guide="diagnosis"]')
+  ).toHaveAttribute("data-guide-trace", guideComparisonTraceId)
+  await diagnosis
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await step("avaExerciseDone")
+  expect((await saved()).demo.avaExercise).toBe("completed")
+  await action("continueDemoGuide").click()
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("traceId") === guideTraceId
+  )
+  await step("enhanced")
+  expect(await saved()).toMatchObject({
+    status: "active",
+    demo: { avaExercise: "completed" },
+  })
+  verifyLocal()
+})
+
+test("own project route opens a non-demo Agent without starting the AVA exercise", async ({
+  page,
+}) => {
+  const { card, text, finish, action, verifyLocal } = await startAvaExercise(
+    page,
+    { secondAgentName, serviceIdentity: true }
+  )
+  await finish()
+  await page.evaluate(
+    (key) =>
+      localStorage.setItem(
+        key,
+        JSON.stringify({ step: "traces", status: "active" })
+      ),
+    guideStorageKey("reviewer", guideSpace, secondAgentUuid)
+  )
+  await action("openOwnProject").click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/trace" &&
+      url.searchParams.get("agent_uuid") === secondAgentUuid &&
+      ![...url.searchParams.keys()].some((key) => key.startsWith("demo_"))
+  )
+  await page.getByText("Control trace 601").click()
+  await expect(card).toContainText(uiText("en-US", "diagnose.quick.open"))
+  await expect(card).not.toContainText(text("phases.avaExercise"))
+  verifyLocal()
+})
+
+test("ordinary projects never launch the AVA exercise", async ({ page }) => {
+  const { card, text, verifyLocal } = await prepareAvaGuide(page)
+  await reachList(page, text)
+  await page.locator('[data-product-guide="trace-row"]').first().click()
+  await expect(card).toContainText(uiText("en-US", "diagnose.quick.open"))
+  const url = new URL(page.url())
+  url.searchParams.set("demo_scene", "x")
+  url.searchParams.set("traceId", guideTraceId)
+  await page.goto(url.href)
+  await expect(card).toContainText(uiText("en-US", "diagnose.quick.open"))
+  await expect(card).not.toContainText(text("phases.avaExercise"))
+  await expectSpotlightAround(page, '[data-product-guide="open-check"]')
+  verifyLocal()
+})
+
+test("AVA exercise guards tool scope, local-only analysis and closing AVA", async ({
+  page,
+}) => {
+  const { detail, panel, open, ask, step, action, saved, verifyLocal } =
+    await startAvaExercise(page, { avaModelConnection: true })
+  const retry = detail.locator(
+    `[data-testid="native-chain-span"][data-span-id="${guideRetryId}"]`
+  )
+  await retry.click()
+  await expect(detail.locator('[data-product-guide="mcp-span"]')).toBeVisible()
+  await step("avaExerciseOpen")
+  expect((await saved()).demo.avaExercise).toBeUndefined()
+  await open("B")
+  await expect(panel.getByTestId("trace-assistant-model")).toHaveCount(0)
+  await expect(action("skipExercise")).toBeVisible()
+  await panel.getByTestId("ask-errors").click()
+  await step("avaExerciseToolScope")
+  await panel
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await step("avaExerciseOpen")
+  await detail.getByTestId("trace-assistant-open").click()
+  await ask("B")
+  await retry.click()
+  await expect(panel).toBeHidden()
+  await expect(detail).toHaveAttribute("data-guide-selected", guideRetryId)
+  await step("avaExerciseInspectB")
+  verifyLocal()
+})
+
+test("AVA exercise waits for the cited span when its detail request fails", async ({
+  page,
+}) => {
+  const { detail, open, ask, evidence, action, step, verifyLocal } =
+    await startAvaExercise(page, { avaSpanError: true })
+  await open("B")
+  await ask("B")
+  await evidence.click()
+  await expect(detail).toContainText(
+    uiText("en-US", "traceLabels.spanLoadFailed")
+  )
+  await step("avaExerciseInspectB")
+  await expect(action("switchToTraceA")).toHaveCount(0)
+  await action("skipExercise").click()
+  await step("enhanced")
+  verifyLocal()
+})
+
+test("resuming the AVA exercise preserves the time window and isolates a manual switch to A", async ({
+  page,
+}) => {
+  const { card, text, detail, panel, open, ask, step, action, verifyLocal } =
+    await startAvaExercise(page)
+  await card.getByRole("button", { name: text("pause"), exact: true }).click()
+  const from = "2026-11-10T00:00:00.000Z"
+  const to = "2026-11-12T00:00:00.000Z"
+  await page.goto(
+    `/trace?spaceId=${guideSpace}&agent=langfuse&agent_uuid=${guideAgent}&from=${from}&to=${to}`
+  )
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "about.helpMenu"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("menuitem", { name: text("continue"), exact: true })
+    .click()
+  await step("avaExerciseOpen")
+  await open("B")
+  const input = panel.locator("textarea")
+  await input.fill("Which tools succeeded?")
+  await input.press("Enter")
+  await step("avaExerciseToolScope")
+  await expect(panel.getByTestId("trace-evidence").first()).toHaveAttribute(
+    "title",
+    new RegExp(guideRetryId)
+  )
+  await ask("B")
+  const failed = `[data-testid="trace-evidence"][title$="${guideFailedRetrieveId}"]`
+  await expectSpotlightAround(page, failed)
+  await panel.locator(failed).click()
+  await step("avaExerciseSwitchA")
+  await detail
+    .getByTestId("native-trace-header")
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await page
+    .locator(
+      `[data-product-guide="trace-row"][data-guide-trace="${guideComparisonTraceId}"]`
+    )
+    .click()
+  await step("avaExerciseOpenA")
+  await open("A")
+  await panel.getByTestId("question-history-open").click()
+  await expect(panel.getByTestId("question-history")).toBeVisible()
+  await expect(panel.getByTestId("question-run")).toHaveCount(0)
+  const request = page.waitForRequest((r) =>
+    new URL(r.url()).pathname.endsWith(`/trace/${guideTraceId}/detail`)
+  )
+  await action("skipExercise").click()
+  const bounds = new URL((await request).url()).searchParams
+  expect(bounds.get("from")).toBe(from)
+  expect(bounds.get("to")).toBe(to)
+  await step("enhanced")
+  verifyLocal()
+})
+
+for (const language of ["zh-CN", "ja-JP"]) {
+  test(`localized tool question advances the AVA exercise in ${language}`, async ({
+    page,
+  }) => {
+    const { card, panel, open, ask, evidence, verifyLocal } =
+      await startAvaExercise(page, {}, language)
+    if (language === "ja-JP")
+      await page.setViewportSize({ width: 390, height: 844 })
+    await open("B")
+    if (language === "ja-JP") {
+      const bounds = (await card.boundingBox())!
+      for (const control of [
+        panel.locator('[data-product-guide="trace-assistant-composer"]'),
+        panel.getByRole("button", {
+          name: uiText(language, "traceAssistant.send"),
+          exact: true,
+        }),
+      ]) {
+        await expect(control).toBeInViewport({ ratio: 0.99 })
+        const box = (await control.boundingBox())!
+        expect(
+          box.y >= bounds.y + bounds.height || box.y + box.height <= bounds.y
+        ).toBe(true)
+      }
+      await captureExercise(page, "mobile-composer")
+    }
+    await ask("B")
+    await expect(evidence).toHaveCount(1)
+    verifyLocal()
+  })
+}
+
 test("demo consent, MCP config readback, diagnosis evidence and comparison require real user actions", async ({
   page,
 }) => {
@@ -1322,6 +1847,10 @@ test("demo consent, MCP config readback, diagnosis evidence and comparison requi
   })
   await page.locator('[data-product-guide="trace-row"]').click()
   const mcp = page.locator('[data-product-guide="mcp-summary"]')
+  await expect(card).toContainText(text("steps.avaExerciseOpen"))
+  await card
+    .getByRole("button", { name: text("actions.skipExercise"), exact: true })
+    .click()
   await expect(card).toContainText(text("steps.enhanced"))
   await expect(mcp).toBeHidden()
   await hiddenSummary.evaluate((style) => style.remove())
@@ -1682,6 +2211,10 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
     await route.fallback()
   })
   await page.locator('[data-product-guide="trace-row"]').click()
+  await card
+    .getByRole("button", { name: text("actions.skipExercise"), exact: true })
+    .press("Enter")
+  await expect(card).toContainText(text("steps.enhanced"))
   await page
     .locator('[data-product-guide="mcp-summary"]')
     .getByRole("row")

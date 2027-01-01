@@ -7845,6 +7845,7 @@
   },
   "productGuide": {
     "demo": {
+      "avaToolQuestion": "失敗したツールはどれですか？",
       "entry": "サンプルで試す",
       "headerEntry": "デモサンプル",
       "dataBadge": "デモデータ",
@@ -7907,6 +7908,14 @@
     "pause": "ガイドを一時停止",
     "restart": "最初から",
     "steps": {
+      "avaExerciseOpen": "トレースアシスタント（AVA）を開いてトレース B を調べます。モデルの設定は不要です。",
+      "avaExerciseAskB": "ローカル分析で AVA に「{{question}}」と質問してください。",
+      "avaExerciseToolScope": "ツールの失敗に絞って「{{question}}」と質問してください。",
+      "avaExerciseInspectB": "AVA が引用した呼び出しを開き、ステータスと結果を確認してください。",
+      "avaExerciseSwitchA": "呼び出しの詳細を確認したら、トレース A に切り替えて個別に調べます。",
+      "avaExerciseOpenA": "トレース A でトレースアシスタント（AVA）を開いてください。",
+      "avaExerciseAskA": "ローカル分析で AVA にもう一度「{{question}}」と質問してください。",
+      "avaExerciseDone": "2 つの回答を比べてみましょう。自分のプロジェクトでも同じ手順を試すか、サンプルのガイドを続けられます。",
       "demoOtherTrace": "このトレースを閉じて、サンプルトレースを開きます。",
       "enhancedMode": "「{{enhancedAction}}」に切り替えて、MCP サーバーと呼び出しを確認します。",
       "demoWaitingForDashboard": "サンプルトレースを読み取れました。ダッシュボードを更新して指標を読み込んでください。",
@@ -7984,6 +7993,11 @@
       "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。"
     },
     "actions": {
+      "skipExercise": "練習をスキップ",
+      "switchToTraceA": "トレース A に切り替える",
+      "connectOwnProject": "プロジェクトを接続",
+      "openOwnProject": "プロジェクトを開く",
+      "continueDemoGuide": "ガイドを続ける",
       "retryDashboard": "ダッシュボードを更新",
       "next": "続ける",
       "viewTraces": "トレースを見る",
@@ -8010,6 +8024,7 @@
     "continue": "ガイドを続ける",
     "browse": "既存データを見る",
     "phases": {
+      "avaExercise": "AVA で調査",
       "dashboard": "ダッシュボードを見る",
       "mcp": "MCP 呼び出しを理解",
       "diagnosis": "ルール診断",

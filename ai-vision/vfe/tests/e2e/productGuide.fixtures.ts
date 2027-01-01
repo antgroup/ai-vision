@@ -1,6 +1,6 @@
 /** Local UI fixtures only. No services, projects, credentials or real evaluations are created. */
 import type { McpServerConfig } from "../../src/labs/mcp/types"
-import { localVersionObservation } from "./version.fixtures"
+import { localVersionObservation } from "./version.fixtures.ts"
 
 export const guideTraceId = "a1111111111111111111111111111111"
 export const guideComparisonTraceId = "b1111111111111111111111111111111"
@@ -33,6 +33,12 @@ export type FixtureState = {
   demoPostUnavailable?: boolean
   demoTraceReads?: number
   demoReadThrottled?: boolean
+  avaTimeoutTrace?: boolean
+  avaComparisonFailure?: boolean
+  avaRetryFailure?: boolean
+  avaModelConnection?: boolean
+  avaSpanError?: boolean
+  serviceIdentity?: boolean
   metricsQueries?: Record<string, string>[]
   comparisonTraceReads?: number
   comparisonDetailError?: boolean
@@ -95,7 +101,7 @@ const span = (
   start: number,
   duration: number,
   attrs: Record<string, unknown>,
-  error = false
+  error = ""
 ) => ({
   trace_id: guideTraceId,
   span_id,
@@ -108,7 +114,7 @@ const span = (
   attributes: attrs,
   status: {
     code: error ? "STATUS_CODE_ERROR" : "STATUS_CODE_OK",
-    message: error ? "Search timed out" : "",
+    message: error,
   },
 })
 export const guideTrace = {
@@ -140,7 +146,7 @@ export const guideTrace = {
         "input.value": '{"query":"客户技术需求"}',
         "output.value": '{"error":"Search timed out"}',
       },
-      true
+      "Search timed out"
     ),
   ],
   semantics: {
@@ -193,6 +199,77 @@ const guideComparisonTrace = {
     output: "Policy found",
   },
 }
+const timeoutSpanId = (trace: string, index: number) =>
+  `${trace[0]}20000000000000${index}`
+export const guideFailedRetrieveId = timeoutSpanId(guideTraceId, 3)
+export const guideRetryId = timeoutSpanId(guideTraceId, 4)
+export const guideComparisonStorageId = timeoutSpanId(guideComparisonTraceId, 5)
+
+function timeoutTrace(traceId: string, extraFailure?: string) {
+  const root = timeoutSpanId(traceId, 1)
+  const tool = (index: number, name: string, start: number) => {
+    const id = timeoutSpanId(traceId, index)
+    const error =
+      id === guideFailedRetrieveId || id === extraFailure
+        ? "504 Gateway Timeout"
+        : ""
+    return span(
+      id,
+      root,
+      name,
+      start,
+      1000,
+      {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": `mcp__storage_policy__${name}`,
+        "gen_ai.tool.call.arguments": '{"tenant":"atlas"}',
+        "gen_ai.tool.call.result": JSON.stringify(
+          error ? { error } : { result: "OK" }
+        ),
+      },
+      error
+    )
+  }
+  const spans = [
+    span(root, undefined, "Review storage policy", 0, 4800, {
+      "gen_ai.operation.name": "invoke_agent",
+    }),
+    span(timeoutSpanId(traceId, 2), root, "ChatOpenAI", 0, 1200, {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.request.model": "example-model",
+    }),
+    tool(3, "retrieve_policy", 1300),
+    tool(4, "retrieve_policy", 2500),
+    tool(5, "calculate_storage", 3700),
+  ].map((entry) => ({ ...entry, trace_id: traceId }))
+  return {
+    traceId,
+    spans,
+    meta: { complete: true, expectedSpanCount: spans.length },
+    semantics: {
+      ...guideTrace.semantics,
+      rootObservationId: root,
+      input: "Check the storage policy for Atlas.",
+      output: "Storage review complete.",
+    },
+  }
+}
+export const guideTimeoutTrace = timeoutTrace(guideTraceId)
+export const guideTimeoutComparisonTrace = timeoutTrace(guideComparisonTraceId)
+export const withRetryFailure = () => timeoutTrace(guideTraceId, guideRetryId)
+export const withComparisonFailure = () =>
+  timeoutTrace(guideComparisonTraceId, guideComparisonStorageId)
+
+function timeoutDetail(path: string, state: FixtureState) {
+  if (!state.avaTimeoutTrace || !state.demoWrites?.length) return
+  if (path.includes(guideTraceId))
+    return state.avaRetryFailure ? withRetryFailure() : guideTimeoutTrace
+  if (path.includes(guideComparisonTraceId))
+    return state.avaComparisonFailure
+      ? withComparisonFailure()
+      : guideTimeoutComparisonTrace
+}
+
 const guideThirdTrace = {
   ...guideDemoTrace,
   traceId: guideThirdTraceId,
@@ -621,6 +698,7 @@ const guideDemoTurnIds = [
   guideComparisonTraceId,
   guideThirdTraceId,
 ]
+const controlTraceId = "91111111111111111111111111111111"
 const traceRow = {
   trace_id: guideTraceId,
   name: "EZsell · 客户资料整理",
@@ -745,6 +823,7 @@ export function guideFixture(
                 "diagnosis.read",
                 "telemetry.trace.read",
                 "telemetry.trace.read_sensitive",
+                ...(state.avaModelConnection ? ["model_connection.read"] : []),
                 "model_pricing.read",
               ],
           collaboration_enabled: true,
@@ -786,6 +865,17 @@ export function guideFixture(
                 },
                 status: 1,
               },
+              ...(state.serviceIdentity
+                ? [
+                    {
+                      uuid: "44444444-4444-4444-8444-444444444444",
+                      agent_product: "PowerContext",
+                      agent_name: "PowerContext",
+                      name: "Shared service",
+                      status: 1,
+                    },
+                  ]
+                : []),
               ...(state.secondApp || state.secondAgentName
                 ? [
                     {
@@ -805,6 +895,15 @@ export function guideFixture(
         ? [{ uuid: guideAgent, agent_product: "langfuse" }]
         : [],
       agent_types: [
+        ...(state.serviceIdentity
+          ? [
+              {
+                agent_product: "PowerContext",
+                agent_name: "PowerContext",
+                capabilities: { service_identity: true },
+              },
+            ]
+          : []),
         {
           agent_product: "langfuse",
           agent_name: "Langfuse",
@@ -874,15 +973,19 @@ export function guideFixture(
     ;(state.demoWrites ??= []).push(body)
     state.noAgent = false
     state.empty = false
+    const spanCount = state.avaTimeoutTrace ? guideTimeoutTrace.spans.length : 3
+    const comparisonCount = state.avaTimeoutTrace
+      ? guideTimeoutComparisonTrace.spans.length
+      : 3
     return ok({
       agent_uuid: guideAgent,
       agent_product: "langfuse",
       trace_id: guideTraceId,
-      span_count: 3,
+      span_count: spanCount,
       comparison_trace_id: state.invalidComparisonReceipt
         ? guideTraceId
         : guideComparisonTraceId,
-      comparison_span_count: 3,
+      comparison_span_count: comparisonCount,
       diagnoser_uuid: "rule-a",
       scenarios: {
         session: {
@@ -890,15 +993,17 @@ export function guideFixture(
           trace_id: guideThirdTraceId,
           span_count: 3,
           turns: [
-            { trace_id: guideTraceId, span_count: 3 },
-            { trace_id: guideComparisonTraceId, span_count: 3 },
+            { trace_id: guideTraceId, span_count: spanCount },
+            { trace_id: guideComparisonTraceId, span_count: comparisonCount },
             { trace_id: guideThirdTraceId, span_count: 3 },
           ],
         },
         mcp: {
           trace_id: guideTraceId,
-          span_count: 3,
-          span_id: "3333333333333333",
+          span_count: spanCount,
+          span_id: state.avaTimeoutTrace
+            ? guideFailedRetrieveId
+            : "3333333333333333",
         },
         skill: {
           trace_id: guideSkillTraceId,
@@ -1447,7 +1552,7 @@ export function guideFixture(
         : [
             {
               ...traceRow,
-              trace_id: "91111111111111111111111111111111",
+              trace_id: controlTraceId,
               name: "Control trace 601",
             },
           ]
@@ -1471,7 +1576,19 @@ export function guideFixture(
       ? []
       : sessionTurns
         ? guideDemoTurnIds.map((trace_id) => ({ ...traceRow, trace_id }))
-        : [traceRow]
+        : state.avaTimeoutTrace && state.demoWrites?.length
+          ? [guideTimeoutTrace, guideTimeoutComparisonTrace].map((trace) => ({
+              ...traceRow,
+              trace_id: trace.traceId,
+              name: trace.spans[0].name,
+              span_count: trace.spans.length,
+              status_code:
+                trace === guideTimeoutTrace || state.avaComparisonFailure
+                  ? 2
+                  : 1,
+              ioPreview: { ...traceRow.ioPreview, ...trace.semantics },
+            }))
+          : [traceRow]
     return ok({
       data: rows,
       meta: {
@@ -1499,6 +1616,15 @@ export function guideFixture(
           output: guideTrace.semantics.output,
         })),
     })
+  if (state.secondAgentName && path.endsWith(`/trace/${controlTraceId}/detail`))
+    return ok({
+      ...guideTrace,
+      traceId: controlTraceId,
+      spans: guideTrace.spans.map((entry) => ({
+        ...entry,
+        trace_id: controlTraceId,
+      })),
+    })
   if (path.endsWith(`/trace/${guideTraceId}/detail`)) {
     if (state.demoWrites?.length) {
       state.demoTraceReads = (state.demoTraceReads ?? 0) + 1
@@ -1515,10 +1641,19 @@ export function guideFixture(
         status: 503,
         body: { code: 503, message: "Fixture detail unavailable" },
       }
-    const detail = state.demoWrites?.length ? guideDemoTrace : guideTrace
+    const detail =
+      timeoutDetail(path, state) ??
+      (state.demoWrites?.length ? guideDemoTrace : guideTrace)
+    if (state.avaSpanError) return ok({ ...detail, view: "outline" })
     return ok(
       state.partialTrace
-        ? { ...detail, meta: { complete: false, expectedSpanCount: 4 } }
+        ? {
+            ...detail,
+            meta: {
+              complete: false,
+              expectedSpanCount: detail.spans.length + 1,
+            },
+          }
         : detail
     )
   }
@@ -1529,13 +1664,14 @@ export function guideFixture(
         status: 503,
         body: { code: 503, message: "Fixture comparison unavailable" },
       }
+    const detail = timeoutDetail(path, state) ?? guideComparisonTrace
     return ok(
       state.comparisonPartial
         ? {
-            ...guideComparisonTrace,
-            meta: { complete: false, expectedSpanCount: 3 },
+            ...detail,
+            meta: { ...detail.meta, complete: false },
           }
-        : guideComparisonTrace
+        : detail
     )
   }
   if (path.endsWith(`/trace/${guideThirdTraceId}/detail`))
@@ -1551,6 +1687,11 @@ export function guideFixture(
   if (path.endsWith(`/trace/${guidePreviousTraceId}/detail`))
     return ok(guidePreviousTrace)
   if (path.includes("/span/") && path.endsWith("/detail")) {
+    if (state.avaSpanError && path.includes(guideFailedRetrieveId))
+      return {
+        status: 503,
+        body: { code: 503, message: "Fixture span unavailable" },
+      }
     const detail = path.includes(guideMemoryTraceId)
       ? guideMemoryTrace
       : path.includes(guideSkillTraceId)
@@ -1559,7 +1700,7 @@ export function guideFixture(
           ? guideSubagentTrace
           : path.includes(guideUnknownUsageTraceId)
             ? guideUnknownUsageTrace
-            : guideTrace
+            : (timeoutDetail(path, state) ?? guideTrace)
     return ok({
       span: detail.spans.find((span) => path.includes(span.span_id)),
     })
@@ -1583,7 +1724,21 @@ export function guideFixture(
   if (path.endsWith("/sessions/usage")) return ok({ data: [] })
   if (path.endsWith("/sessions/io")) return ok({ data: [] })
   if (path.endsWith("/diagnose/model-connections") && method === "GET")
-    return ok({ items: [] })
+    return ok({
+      items: state.avaModelConnection
+        ? [
+            {
+              uuid: "connection-a",
+              space_uuid: guideSpace,
+              name: "Trace review",
+              endpoint: "https://example.invalid/v1",
+              model_name: "review-model",
+              api_key_configured: true,
+              status: "available",
+            },
+          ]
+        : [],
+    })
   if (path.endsWith("/diagnose/datasets/dataset-a") && method === "GET")
     return ok({ uuid: "dataset-a", spec: {} })
   if (path.endsWith("/diagnose/datasets/dataset-b") && method === "GET")

@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react"
 export type GuideControls = {
   active: boolean
+  avaExerciseActive: boolean
   canBrowse: boolean
   canStartDemo: boolean
   isDemoAgent: boolean

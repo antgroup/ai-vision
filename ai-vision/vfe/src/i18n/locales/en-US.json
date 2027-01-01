@@ -7845,6 +7845,7 @@
   },
   "productGuide": {
     "demo": {
+      "avaToolQuestion": "Which tools failed?",
       "entry": "Try an example",
       "headerEntry": "Demo examples",
       "dataBadge": "Demo data",
@@ -7907,6 +7908,14 @@
     "pause": "Pause walkthrough",
     "restart": "Start over",
     "steps": {
+      "avaExerciseOpen": "Open the trace assistant (AVA) to investigate Trace B. No model is needed.",
+      "avaExerciseAskB": "Use local analysis to ask AVA “{{question}}”",
+      "avaExerciseToolScope": "Ask specifically about tool failures. Try “{{question}}”",
+      "avaExerciseInspectB": "Open a call cited by AVA to check its status and result.",
+      "avaExerciseSwitchA": "Read the call details, then switch to Trace A to investigate it separately.",
+      "avaExerciseOpenA": "Open the trace assistant (AVA) in Trace A.",
+      "avaExerciseAskA": "Use local analysis to ask AVA “{{question}}” again in Trace A.",
+      "avaExerciseDone": "Compare the two answers. You can now try the same steps in your project or continue the demo.",
       "demoOtherTrace": "Close this trace and open the example trace.",
       "enhancedMode": "Select “{{enhancedAction}}” to see the MCP server and its calls.",
       "demoWaitingForDashboard": "The example trace is readable. Refresh the dashboard to load its metrics.",
@@ -7984,6 +7993,11 @@
       "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
     },
     "actions": {
+      "skipExercise": "Skip exercise",
+      "switchToTraceA": "Switch to Trace A",
+      "connectOwnProject": "Connect my project",
+      "openOwnProject": "Open my project",
+      "continueDemoGuide": "Continue demo",
       "retryDashboard": "Refresh dashboard",
       "next": "Continue",
       "viewTraces": "View traces",
@@ -8010,6 +8024,7 @@
     "continue": "Continue walkthrough",
     "browse": "Explore existing data",
     "phases": {
+      "avaExercise": "Investigate with AVA",
       "dashboard": "Explore the dashboard",
       "mcp": "Understand MCP calls",
       "diagnosis": "Run a rule diagnosis",

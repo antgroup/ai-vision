@@ -3,10 +3,26 @@ import test from "node:test"
 import {
   guideRoute,
   guideStorageKey,
+  readExerciseAnswer,
   readGuideProgress,
   saveGuideProgress,
   stripDemoTraceQueryParams,
 } from "../src/components/product-guide/state.ts"
+import { analyze } from "../src/components/traces/assistant/analysis.ts"
+import { nativeSpans } from "../src/components/traces/assistant/evidence.ts"
+import { answerLocally } from "../src/components/traces/assistant/local.ts"
+import en from "../src/i18n/locales/en-US.json" with { type: "json" }
+import ja from "../src/i18n/locales/ja-JP.json" with { type: "json" }
+import zh from "../src/i18n/locales/zh-CN.json" with { type: "json" }
+import {
+  guideComparisonStorageId,
+  guideFailedRetrieveId,
+  guideRetryId,
+  guideTimeoutComparisonTrace,
+  guideTimeoutTrace,
+  withComparisonFailure,
+  withRetryFailure,
+} from "./e2e/productGuide.fixtures.ts"
 
 test("guide progress is isolated by viewer, space and Agent including delimiter-like IDs", () => {
   const keys = [
@@ -97,7 +113,19 @@ test("paused demo retains the exact comparison pair and evidence across reload",
         demo,
       })
     }
+    for (const avaExercise of ["skipped", "completed"] as const) {
+      const progress = {
+        step: "enhanced",
+        status: "paused",
+        demo: { ...demo, avaExercise },
+      } as const
+      saveGuideProgress("demo", progress)
+      assert.deepEqual(readGuideProgress("demo"), progress)
+    }
     for (const invalid of [
+      { ...demo, avaExercise: "done" },
+      { ...demo, avaExercise: 1 },
+      { ...demo, avaExercise: "" },
       { ...demo, comparisonTraceId: demo.traceId },
       { ...demo, comparisonTraceId: "not-a-trace" },
       { ...demo, evidenceSpanId: "bad-span" },
@@ -178,6 +206,65 @@ test("paused demo retains the exact comparison pair and evidence across reload",
     }
   } finally {
     Reflect.deleteProperty(globalThis, "localStorage")
+  }
+})
+
+test("AVA exercise reads the answer source, tool scope and valid citations", () => {
+  const attrs = {
+    guideState: "ready",
+    guideTurns: "1",
+    guideAnswerSource: "local",
+    guideToolErrors: "true",
+    guideCitedSpans: `${guideFailedRetrieveId},bad,,0123456789abcdeg,${guideRetryId}`,
+  }
+  const read = (changes: Record<string, string>) =>
+    readExerciseAnswer({ ...attrs, ...changes })
+  assert.deepEqual(readExerciseAnswer(attrs), {
+    ready: true,
+    local: true,
+    toolErrors: true,
+    cited: [guideFailedRetrieveId, guideRetryId],
+  })
+  assert.equal(read({ guideTurns: "0" }).ready, false)
+  assert.equal(read({ guideState: "loading" }).ready, false)
+  assert.equal(read({ guideAnswerSource: "model" }).local, false)
+  assert.equal(read({ guideToolErrors: "false" }).toolErrors, false)
+  assert.equal(readExerciseAnswer({}).ready, false)
+})
+
+test("localized AVA exercise questions cite only failed tools in the current trace", async () => {
+  for (const [trace, failed] of [
+    [guideTimeoutTrace, [guideFailedRetrieveId]],
+    [guideTimeoutComparisonTrace, []],
+    [withComparisonFailure(), [guideComparisonStorageId]],
+    [withRetryFailure(), [guideFailedRetrieveId, guideRetryId]],
+  ] as const) {
+    const rows = nativeSpans(trace.spans, false)
+    const stats = await analyze(rows, new AbortController().signal)
+    for (const locale of [en, zh, ja]) {
+      const question = locale.productGuide.demo.avaToolQuestion
+      const answer = answerLocally({
+        question,
+        scope: "spans",
+        rows,
+        stats,
+        t: (key) => key,
+      })
+      assert.equal(answer.topic, "errors", question)
+      assert.deepEqual(
+        answer.refs.map((ref) => rows[ref - 1].id),
+        failed,
+        question
+      )
+      assert.deepEqual(
+        answer.selection,
+        {
+          filters: { type: "tool", outcome: "error" },
+          total: failed.length,
+        },
+        question
+      )
+    }
   }
 })
 

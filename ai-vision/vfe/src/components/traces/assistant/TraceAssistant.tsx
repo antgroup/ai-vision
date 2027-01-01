@@ -44,6 +44,7 @@ import type {
   NativeTraceListItem,
 } from "@/components/traces-otel/types"
 import { cn } from "@/lib/utils"
+import { useProductGuide } from "@/components/product-guide/useProductGuide"
 import { languageOptions } from "@/i18n/locales"
 import { formatDurationMs } from "@/components/traces-otel/format"
 import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
@@ -71,7 +72,8 @@ import { TraceExcerpts } from "./TraceExcerpts"
 import { askModel, type Answer, type Excerpts } from "./answers"
 import { nativeSpans, langfuseSpans } from "./signals"
 import { topics, answerLocally, filteredAnswer } from "./local"
-import { recordQuestion, useQuestionRuns } from "./runs"
+import { QuestionRuns, recordQuestion, useQuestionRuns } from "./runs"
+import { RunScope } from "./RunScope"
 import { JumpToBottom } from "./JumpToBottom"
 import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
@@ -232,13 +234,16 @@ export function TraceAssistant({
     }
   }, [source, items, masked, session])
   const mobile = useIsMobile()
+  const exercise =
+    useProductGuide()?.avaExerciseActive && source === "nativeSpans"
   if (!user || currentSpace?.id !== props.spaceId) return null
   const canAsk =
+    !exercise &&
     currentSpace.permissions.includes("telemetry.trace.read") &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     currentSpace.permissions.includes("model_connection.read")
   const canAttach = canAsk && !masked && !!preview && canReadSensitive
-  return (
+  const assistant = (
     <AssistantSession
       key={JSON.stringify([
         user.user_uuid,
@@ -270,6 +275,12 @@ export function TraceAssistant({
           : undefined
       }
     />
+  )
+  if (!exercise) return assistant
+  return (
+    <QuestionRuns.Provider value={null}>
+      <RunScope source={null}>{assistant}</RunScope>
+    </QuestionRuns.Provider>
   )
 }
 
@@ -969,9 +980,31 @@ function Conversation({
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
+  const last = answers.at(-1)
+  const filters = last?.selection?.filters
+  const toolErrors =
+    last?.supported &&
+    last.topic === "errors" &&
+    filters?.type === "tool" &&
+    filters.outcome === "error" &&
+    !filters.tool &&
+    !filters.media &&
+    !filters.order
   return (
     <section
       data-testid="trace-assistant"
+      data-guide-state={pending ? "loading" : problem ? "error" : "ready"}
+      data-guide-turns={answers.length}
+      data-guide-answer-source={last ? (last.model ? "model" : "local") : ""}
+      data-guide-tool-errors={!!toolErrors}
+      data-guide-cited-spans={
+        scope === "spans" && last && !last.model
+          ? last.refs
+              .map((ref) => rows[ref - 1]?.id)
+              .filter(Boolean)
+              .join(",")
+          : ""
+      }
       aria-label={t("traceAssistant.title")}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-col bg-background",
@@ -1429,7 +1462,10 @@ function Conversation({
               {t("traceAssistant.setup")}
             </Link>
           )}
-          <div className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <div
+            data-product-guide="trace-assistant-composer"
+            className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10"
+          >
             <textarea
               ref={input}
               disabled={!rows.length}

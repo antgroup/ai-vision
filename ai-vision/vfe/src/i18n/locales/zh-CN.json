@@ -7831,6 +7831,7 @@
   },
   "productGuide": {
     "demo": {
+      "avaToolQuestion": "哪些工具失败了？",
       "entry": "用示例体验",
       "headerEntry": "演示示例",
       "dataBadge": "演示数据",
@@ -7893,6 +7894,14 @@
     "pause": "暂停引导",
     "restart": "重新开始",
     "steps": {
+      "avaExerciseOpen": "打开轨迹助手 AVA，排查 Trace B。无需配置模型。",
+      "avaExerciseAskB": "使用本地分析，向 AVA 提问「{{question}}」",
+      "avaExerciseToolScope": "请明确询问工具调用的失败情况。试试「{{question}}」",
+      "avaExerciseInspectB": "打开 AVA 引用的调用，查看状态和结果。",
+      "avaExerciseSwitchA": "查看调用详情，然后切换到 Trace A，单独排查这条轨迹。",
+      "avaExerciseOpenA": "在 Trace A 中打开轨迹助手 AVA。",
+      "avaExerciseAskA": "使用本地分析，向 AVA 提出同一个问题「{{question}}」",
+      "avaExerciseDone": "对比两次回答。你可以在自己的项目中尝试相同的步骤，也可以继续示例引导。",
       "demoOtherTrace": "请关闭当前轨迹，再打开示例轨迹。",
       "enhancedMode": "切换到「{{enhancedAction}}」查看 MCP 服务和调用。",
       "demoWaitingForDashboard": "示例轨迹已可读，刷新看板以加载示例数据。",
@@ -7970,6 +7979,11 @@
       "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
     },
     "actions": {
+      "skipExercise": "跳过练习",
+      "switchToTraceA": "切换到 Trace A",
+      "connectOwnProject": "接入我的项目",
+      "openOwnProject": "打开我的项目",
+      "continueDemoGuide": "继续示例引导",
       "retryDashboard": "刷新看板",
       "next": "继续",
       "viewTraces": "查看轨迹",
@@ -7996,6 +8010,7 @@
     "continue": "继续引导",
     "browse": "直接看数据",
     "phases": {
+      "avaExercise": "用 AVA 排查问题",
       "dashboard": "浏览看板",
       "mcp": "理解 MCP 调用",
       "diagnosis": "规则诊断",

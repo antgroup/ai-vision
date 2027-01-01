@@ -17,6 +17,15 @@ export const dashboardSteps = [
   "operations",
 ] as const
 
+export const avaExerciseSteps = [
+  "avaExerciseOpen",
+  "avaExerciseAskB",
+  "avaExerciseInspectB",
+  "avaExerciseSwitchA",
+  "avaExerciseAskA",
+  "avaExerciseDone",
+] as const
+
 export const assistantSteps = [
   "assistantTotals",
   "assistantDrivers",
@@ -35,6 +44,7 @@ export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  ...avaExerciseSteps,
   "enhanced",
   "enhancedCall",
   "mcpConfig",
@@ -64,6 +74,7 @@ export interface GuideProgress {
     traceId: string
     ruleUuid: string
     comparisonTraceId?: string
+    avaExercise?: "skipped" | "completed"
     mcpConfigSeen?: boolean
     evidenceSpanId?: string
     subagentTraceId?: string
@@ -74,6 +85,26 @@ export interface GuideProgress {
     unknownUsageSpanId?: string
     costScene?: string
     qualityUrl?: string
+  }
+}
+
+export type ExerciseAnswer = {
+  ready: boolean
+  local: boolean
+  toolErrors: boolean
+  cited: string[]
+}
+
+export function readExerciseAnswer(
+  attrs: Partial<Record<string, string>>
+): ExerciseAnswer {
+  return {
+    ready: attrs.guideState === "ready" && Number(attrs.guideTurns) >= 1,
+    local: attrs.guideAnswerSource === "local",
+    toolErrors: attrs.guideToolErrors === "true",
+    cited: (attrs.guideCitedSpans ?? "")
+      .split(",")
+      .filter((id) => /^[0-9a-f]{16}$/.test(id)),
   }
 }
 
@@ -102,6 +133,8 @@ export function readGuideProgress(key: string): GuideProgress | null {
         (value.demo.comparisonTraceId !== undefined &&
           (!/^[0-9a-f]{32}$/.test(value.demo.comparisonTraceId) ||
             value.demo.comparisonTraceId === value.demo.traceId)) ||
+        (value.demo.avaExercise !== undefined &&
+          !["skipped", "completed"].includes(value.demo.avaExercise)) ||
         (value.demo.evidenceSpanId !== undefined &&
           !/^[0-9a-f]{16}$/.test(value.demo.evidenceSpanId)) ||
         (value.demo.subagentTraceId !== undefined &&
