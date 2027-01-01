@@ -1,4 +1,4 @@
-"""Managed variant identity and trusted Trial contract without DB/Provider."""
+"""Managed variant identity and trusted Trial contract without external services."""
 
 from copy import deepcopy
 from dataclasses import replace
@@ -94,36 +94,47 @@ def test_builtin_trial_cannot_override_canonical_prompt_or_evidence(monkeypatch)
 
 @pytest.mark.parametrize("status", list(ModelConnectionStatus))
 def test_core_trial_allows_advisory_status_but_uses_same_evidence_gate(status, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import QueuePool
+
     from agentlens.diagnoser.base import ExecutorFailure
     from agentlens.diagnoser.executors.llm.builtin.general import GeneralLlmExecutor
     from agentlens.diagnoser.executors.rule.custom import trial
+    from agentlens.infra.ob.models import ModelConnectionModel
+    from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 
     value = trace()
     monkeypatch.setattr(trial, "project_trial_input", lambda _: value)
-    calls = []
+    checked_out = []
 
     def evaluate(self, value):
-        calls.append(self)
+        checked_out.append(engine.pool.checkedout())
         assert self.attempt_hooks_for(value.trace_id).claim() == "1"
         raise ExecutorFailure("judge_unavailable", "fixture transport failed")
 
     monkeypatch.setattr(GeneralLlmExecutor, "evaluate", evaluate)
-    connection = SimpleNamespace(
-        endpoint="https://example.test/v1", api_key="dummy", model_name="m", status=status
-    )
     payload = LlmTrialRequest(
         space_uuid="space",
         builtin_key="task_completion",
         canonical_variant="text_response",
-        spec={"model_connection_uuid": "m"},
+        spec={"model_connection_uuid": "connection"},
         test_input={},
     )
-    models = SimpleNamespace(get_in_space=lambda *a: connection)
-    result = llm_trial(payload, models)
-    assert calls and result.execution.code == "judge_unavailable"
-    value.projection.current_request = None
-    result = llm_trial(payload, models)
-    assert result.skipped and len(calls) == 1
+    engine = create_engine("sqlite://", poolclass=QueuePool, pool_size=1, max_overflow=0)
+    ModelConnectionModel.__table__.create(engine)
+    _, _, _, connection = inputs()
+    connection.status = status.value
+    with Session(engine) as session:
+        session.add(ModelConnectionModel(id=1, name="judge", **vars(connection)))
+        session.commit()
+        models = ModelConnectionTable(session)
+        result = llm_trial(payload, models)
+        assert checked_out == [0] and result.execution.code == "judge_unavailable"
+        value.projection.current_request = None
+        result = llm_trial(payload, models)
+        assert result.skipped and checked_out == [0]
+    engine.dispose()
 
 
 def test_retest_rebinds_new_selection_without_replacing_checking_conditions():

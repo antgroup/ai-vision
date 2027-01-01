@@ -1,8 +1,15 @@
 import asyncio
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
 
+from agentlens.infra.llm_judge import (
+    JudgeConnectionCoordinator,
+    get_judge_coordinator,
+    set_judge_coordinator,
+)
+from agentlens.infra.llm_judge.coordinator import JudgeQueueRejected
 from agentlens.kernel.runtime import Runtime
 
 
@@ -48,7 +55,29 @@ async def test_runtime_starts_heartbeat_and_acquires_master(session, settings):
     assert rt.elector.is_leader is True
     assert rt.master is not None
     assert rt.master.cleanup is not None
+    assert get_judge_coordinator() is not None
     await rt.stop()
+    assert get_judge_coordinator() is None
+
+
+@pytest.mark.asyncio
+async def test_shutdown_allows_judge_calls_until_workers_drain():
+    runtime = Runtime(Mock(), session_factory=Mock())
+    coordinator = JudgeConnectionCoordinator()
+    runtime._judge_coordinator = coordinator
+    set_judge_coordinator(coordinator)
+    first = coordinator.acquire("A", timeout=0)
+
+    async def drain():
+        first.release("success")
+        assert get_judge_coordinator() is coordinator
+        coordinator.acquire("A", timeout=0).release("success")
+
+    await runtime.stop(drain_workers=drain)
+    assert coordinator.snapshot("A").in_flight == 0
+    assert get_judge_coordinator() is None
+    with pytest.raises(JudgeQueueRejected, match="closed"):
+        coordinator.acquire("A", timeout=0)
 
 
 @pytest.mark.asyncio

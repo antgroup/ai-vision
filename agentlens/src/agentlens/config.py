@@ -151,6 +151,14 @@ class Settings(SandboxInputSettings):
         5,
         alias="RULE_CIRCUIT_BREAKER_THRESHOLD",
     )
+    # LLM Judge per-connection concurrency and rate-limit cooldown (per Worker process)
+    llm_judge_connection_max_concurrency: int = Field(
+        8, ge=1, alias="LLM_JUDGE_CONNECTION_MAX_CONCURRENCY"
+    )
+    llm_judge_queue_max_size: int = Field(64, ge=0, alias="LLM_JUDGE_QUEUE_MAX_SIZE")
+    llm_judge_queue_max_wait_sec: float = Field(30, gt=0, alias="LLM_JUDGE_QUEUE_MAX_WAIT_SEC")
+    llm_judge_retry_after_max_sec: float = Field(60, gt=0, alias="LLM_JUDGE_RETRY_AFTER_MAX_SEC")
+    llm_judge_ramp_up_successes: int = Field(2, ge=1, alias="LLM_JUDGE_RAMP_UP_SUCCESSES")
     # 首次访问一个空的具体 scope（space + agent）时自动补齐的内置 Rule 场景，逗号分隔；
     # 置空则关闭自动补齐，只保留 sync-*-builtins 手工同步。
     default_builtin_scenarios: str = Field(
@@ -220,6 +228,11 @@ class Settings(SandboxInputSettings):
             "master_execute_tasks": self.master_execute_tasks,
             "master_execute_concurrency": self.master_execute_concurrency,
             "worker_execute_concurrency": self.worker_execute_concurrency,
+            "llm_judge_connection_max_concurrency": self.llm_judge_connection_max_concurrency,
+            "llm_judge_queue_max_size": self.llm_judge_queue_max_size,
+            "llm_judge_queue_max_wait_sec": self.llm_judge_queue_max_wait_sec,
+            "llm_judge_retry_after_max_sec": self.llm_judge_retry_after_max_sec,
+            "llm_judge_ramp_up_successes": self.llm_judge_ramp_up_successes,
             "log_dir": self.log_dir,
             "log_level": self.log_level,
             "log_stdout": self.log_stdout,

@@ -1,5 +1,7 @@
+import asyncio
 import threading
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -1430,6 +1432,95 @@ def test_evaluate_all_runs_same_trace_diagnosers_concurrently(monkeypatch):
     assert len(set(evaluation_threads)) == 2
     assert [record.diagnoser_uuid for record in written] == ["dg-first", "dg-second"]
     assert write_threads == [caller_thread, caller_thread]
+
+
+@pytest.mark.asyncio
+async def test_healthy_connection_progresses_within_and_across_runners(monkeypatch):
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    release = threading.Event()
+    blocked = asyncio.Semaphore(0)
+    completed = asyncio.Semaphore(0)
+
+    class _Executor(Executor):
+        def evaluate(self, trace):
+            if self.spec["name"].startswith("blocked"):
+                loop.call_soon_threadsafe(blocked.release)
+                assert release.wait(10)
+            else:
+                loop.call_soon_threadsafe(completed.release)
+            return _test_record(trace.trace_id)
+
+    names = [f"{connection}-{index}" for connection in ("blocked", "free") for index in range(8)]
+    executors = {name: _Executor({"name": name}) for name in names}
+    monkeypatch.setattr(
+        ExecutorRegistry,
+        "create",
+        staticmethod(lambda _mode, _name, spec: executors[spec["name"]]),
+    )
+    projected = Trace(
+        trace_id="trace-1", runtime_type="custom-runtime", spans=[{"trace_id": "trace-1"}]
+    ).with_projection(_projection("2026-07-14T10:00:00"))
+    monkeypatch.setattr("agentlens.kernel.worker.runner.project_trace", lambda trace: projected)
+
+    def diagnoser(name):
+        return Diagnoser(
+            uuid=f"dg-{name}",
+            space_uuid="s",
+            agent_uuid="",
+            name=name,
+            description="",
+            type=DiagnoserType.CUSTOM,
+            mode=DiagnoserMode.LLM,
+            spec={
+                "name": name,
+                "model_connection_uuid": name.split("-")[0],
+                "metrics": [{"name": "quality"}],
+            },
+            version="v1",
+            gmt_create=None,
+            gmt_modified=None,
+            creator=None,
+            modifier=None,
+        )
+
+    async def evaluate(diagnoser_names):
+        written = []
+
+        def write_record(record, **_kw):
+            written.append(record.diagnoser_uuid)
+
+        runner = Runner(
+            task_table=None,
+            job_table=None,
+            dataset_table=None,
+            diagnoser_table=None,
+            trace_store=None,
+            record_store=SimpleNamespace(write_record=write_record),
+            self_uuid="worker-1",
+        )
+        runner._run_sync = lambda task_uuid: runner._evaluate_all(
+            SimpleNamespace(uuid=task_uuid, attempt=1),
+            SimpleNamespace(uuid="job-1", spec={"save_badcase_only": False}),
+            [diagnoser(name) for name in diagnoser_names],
+            [projected],
+            acc=_RunAcc(),
+        )
+        await runner.run(diagnoser_names[0])
+        return written
+
+    first = asyncio.create_task(evaluate(names))
+    try:
+        async with asyncio.timeout(5):
+            for _ in range(8):
+                await completed.acquire()
+                await blocked.acquire()
+            assert await evaluate(names[-1:]) == [f"dg-{names[-1]}"]
+            assert not first.done()
+    finally:
+        release.set()
+        first_result = await first
+    assert first_result == [f"dg-{name}" for name in names]
 
 
 def test_evaluate_all_does_not_read_task_ownership(monkeypatch):

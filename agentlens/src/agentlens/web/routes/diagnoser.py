@@ -1772,7 +1772,7 @@ def llm_trial(
         gate_executor.close()
     connection_uuid = spec.get("model_connection_uuid")
     connection = (
-        model_connections.get_in_space(connection_uuid, payload.space_uuid)
+        model_connections.validation_snapshot(connection_uuid, payload.space_uuid)
         if isinstance(connection_uuid, str) and connection_uuid
         else None
     )

@@ -266,7 +266,7 @@ def _execute_attribution(mode, trace, spec, judge):
             },
         )
         models = Mock()
-        models.get_in_space.return_value = connection
+        models.validation_snapshot.return_value = connection
         with patch("agentlens.diagnoser.executors.llm.base.LLMJudge", return_value=judge):
             return llm_trial(request, models)
 

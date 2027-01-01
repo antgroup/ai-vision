@@ -301,7 +301,7 @@ def test_trial_and_formal_execution_forward_the_same_bounded_judge_request(
     app.include_router(router)
     install_error_handlers(app)
     app.dependency_overrides[get_model_connection_table] = lambda: SimpleNamespace(
-        get_in_space=lambda *_: connection
+        get_in_space=lambda *_: connection, validation_snapshot=lambda *_: connection
     )
     table = _Table()
     app.dependency_overrides[get_diagnoser_table] = lambda: table

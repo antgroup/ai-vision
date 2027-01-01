@@ -6,8 +6,14 @@ import math
 import httpx
 import pytest
 
-from agentlens.diagnoser.executors.llm.base import _build_judge
-from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
+from agentlens.diagnoser.executors.llm.base import LlmMetricExecutor, _build_judge
+from agentlens.infra.llm_judge import (
+    JudgeConnectionCoordinator,
+    JudgeUnavailable,
+    LLMJudge,
+    set_judge_coordinator,
+)
+from agentlens.infra.llm_judge.attempts import TrialAttempts
 
 
 def _judge(handler, max_retries=0, enable_thinking=False, temperature=0):
@@ -131,6 +137,50 @@ def test_build_judge_reads_runtime_sampling_from_spec(effort):
         assert judge.max_tokens == 1024
     finally:
         judge.close()
+
+
+def test_build_judge_shares_cooldown_across_key_rotation_but_not_uuids(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "60"})
+        return _chat('{"metrics":[{"name":"quality","verdict":"good","reason":"ok"}]}')
+
+    monkeypatch.setattr(
+        "agentlens.diagnoser.executors.llm.base.LLMJudge",
+        lambda *args, **kwargs: LLMJudge(*args, **kwargs, transport=httpx.MockTransport(handler)),
+    )
+    spec = {
+        "prompt": "p",
+        "metrics": [{"name": "quality"}],
+        "model_connection_uuid": "m-1",
+        "model": {"endpoint": "http://judge.test/v1/", "api_key": "secret", "model_id": "M"},
+    }
+    coordinator = JudgeConnectionCoordinator()
+    set_judge_coordinator(coordinator)
+    first = LlmMetricExecutor(spec)
+    rotated = LlmMetricExecutor({**spec, "model": {**spec["model"], "api_key": "rotated"}})
+    other = LlmMetricExecutor({**spec, "model_connection_uuid": "m-2"})
+    try:
+        with pytest.raises(JudgeUnavailable, match="cooldown_exceeds_wait"):
+            first._judge_client().judge("p")
+        trial = TrialAttempts()
+        with pytest.raises(JudgeUnavailable, match="cooldown_exceeds_wait"):
+            rotated._judge_client().judge("p", attempts=trial)
+        assert trial.reserved == 0
+        assert other._judge_client().judge("p")["metrics"][0]["verdict"] == "good"
+        assert len(calls) == 2
+    finally:
+        for executor in (first, rotated, other):
+            executor.close()
+        set_judge_coordinator(None)
+        coordinator.close()
+
+    executor = LlmMetricExecutor(spec)
+    assert executor._judge_client()._coordinator is None
+    executor.close()
 
 
 @pytest.mark.parametrize("value", [0, 1, 1.0, "false", [], {}])

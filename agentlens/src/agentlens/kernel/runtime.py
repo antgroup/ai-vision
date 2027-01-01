@@ -1,7 +1,13 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from agentlens.config import Settings
+from agentlens.infra.llm_judge import (
+    JudgeConcurrencyConfig,
+    JudgeConnectionCoordinator,
+    set_judge_coordinator,
+)
 from agentlens.infra.ob.engine import make_engine, make_session_factory
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -45,6 +51,7 @@ class Runtime:
         self._master_tasks: list[asyncio.Task] = []
         self._master_antcollector = None
         self._master_cleanup_tasks: set[asyncio.Task] = set()
+        self._judge_coordinator: JudgeConnectionCoordinator | None = None
 
     async def start(self) -> None:
         from agentlens.diagnoser.executors.rule.custom.pool import (
@@ -56,6 +63,18 @@ class Runtime:
         pool.start()
         set_custom_rule_worker_pool(pool)
         self._custom_rule_worker_pool = pool
+
+        s = self.settings
+        self._judge_coordinator = JudgeConnectionCoordinator(
+            JudgeConcurrencyConfig(
+                max_concurrency=s.llm_judge_connection_max_concurrency,
+                queue_max_size=s.llm_judge_queue_max_size,
+                queue_max_wait_sec=s.llm_judge_queue_max_wait_sec,
+                retry_after_max_sec=s.llm_judge_retry_after_max_sec,
+                ramp_up_successes=s.llm_judge_ramp_up_successes,
+            )
+        )
+        set_judge_coordinator(self._judge_coordinator)
 
         s_hb = self._sf()
         s_elector = self._sf()
@@ -116,7 +135,21 @@ class Runtime:
                 self._log.warning("sandbox.cleanup_retry_failed", error_type=type(exc).__name__)
             await asyncio.sleep(self.settings.sandbox_cleanup_interval_sec)
 
-    async def stop(self) -> None:
+    async def stop(self, *, drain_workers: Callable[[], Awaitable[None]] | None = None) -> None:
+        try:
+            await self._stop_background_tasks()
+        finally:
+            try:
+                if drain_workers is not None:
+                    await drain_workers()
+            finally:
+                if self._judge_coordinator is not None:
+                    self._judge_coordinator.close()
+                    set_judge_coordinator(None)
+                    self._judge_coordinator = None
+        self._log.info("runtime.stop")
+
+    async def _stop_background_tasks(self) -> None:
         self._kill_master()
         for t in self._tasks:
             t.cancel()
@@ -131,8 +164,6 @@ class Runtime:
             self._custom_rule_worker_pool.stop()
             set_custom_rule_worker_pool(None)
             self._custom_rule_worker_pool = None
-
-        self._log.info("runtime.stop")
 
     def _on_role_change(self, is_leader: bool) -> None:
         if is_leader:

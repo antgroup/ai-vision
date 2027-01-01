@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
+from contextlib import closing
 from typing import Any
 
 import httpx
@@ -26,6 +28,13 @@ from agentlens.infra.llm_judge.attempts import (
     AttemptObservation,
     AttemptRefused,
     TokenUsage,
+)
+from agentlens.infra.llm_judge.coordinator import (
+    ConnectionLease,
+    JudgeConnectionCoordinator,
+    JudgeQueueRejected,
+    build_connection_key,
+    parse_retry_after,
 )
 from agentlens.logging import get_logger
 
@@ -384,7 +393,12 @@ class LLMJudge:
         max_tokens: int | None = None,
         transport: httpx.BaseTransport | None = None,
         response_limit_bytes: int | None = None,
+        coordinator: JudgeConnectionCoordinator | None = None,
+        connection_key: str | None = None,
     ) -> None:
+        self._coordinator = coordinator
+        self._connection_key = connection_key or build_connection_key(base_url, model)
+        self._closed = threading.Event()
         normalized_endpoint = base_url.strip().rstrip("/")
         self._anthropic_compatible = normalized_endpoint == "https://api.anthropic.com/v1"
         self.base_url = normalized_endpoint if self._anthropic_compatible else base_url.rstrip("/")
@@ -464,23 +478,51 @@ class LLMJudge:
         retry_count = (
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
+        queue_reason = None
+        wait_remaining = self.timeout
+        if self._coordinator is not None:
+            wait_remaining = min(self._coordinator.config.queue_max_wait_sec, self.timeout)
         for attempt in range(retry_count + 1):
+            lease = None
             ticket = None
-            if attempts is not None:
-                try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
             parsed = None
             stop_retry = False
             usage = TokenUsage()
+            outcome = "not_dispatched"
             try:
-                resp = self._post(url, payload, headers)
+                if self._coordinator is not None:
+                    lease = self._coordinator.acquire(
+                        self._connection_key, timeout=wait_remaining, cancelled=self._closed
+                    )
+                    wait_remaining -= lease.waited_sec
+                    lease.check_dispatch()
+                if attempts is not None:
+                    try:
+                        ticket = attempts.claim()
+                        attempts.dispatch(ticket)
+                    except AttemptRefused:
+                        raise
+                    except Exception:
+                        raise AttemptAuditError("request permission persistence failed") from None
+                outcome = "transient"
+                resp = self._post(url, payload, headers, lease)
+            except JudgeQueueRejected as exc:
+                outcome = "not_dispatched"
+                queue_reason = exc.reason
+                if ticket is None:
+                    break
+                # A durable reservation remains charged even when dispatch is fenced.
+                stop_retry = True
+                failure_kind = "request_error"
+                observation = AttemptObservation(
+                    "request_error",
+                    failure_kind=failure_kind,
+                    error_code=ModelConnectionTestError.UNAVAILABLE
+                    if queue_reason == "closed"
+                    else ModelConnectionTestError.RATE_LIMITED,
+                )
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                count += 1
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
                 status_code = None
@@ -498,7 +540,12 @@ class LLMJudge:
                     "request_error", failure_kind="request_error", error_code=error_code
                 )
             else:
+                count += 1
                 status_code = resp.status_code
+                if resp.is_success:
+                    outcome = "success"
+                elif status_code < 500:
+                    outcome = "neutral"
                 try:
                     usage = TokenUsage.from_response(resp.json())
                 except (ValueError, json.JSONDecodeError, UnicodeError, RecursionError):
@@ -541,6 +588,9 @@ class LLMJudge:
                 observation = AttemptObservation(
                     "response", status_code, failure_kind or None, usage, error_code, output_limit
                 )
+            finally:
+                if lease is not None:
+                    lease.release(outcome)
             observations.append(observation.to_dict())
             if attempts is not None:
                 try:
@@ -554,7 +604,8 @@ class LLMJudge:
                 return parsed
             if stop_retry:
                 break
-            if attempt < retry_count:
+            # With a coordinator, a 429 retry waits for the shared connection cooldown instead.
+            if attempt < retry_count and not (lease is not None and status_code == 429):
                 time.sleep(self.backoff_sec * (attempt + 1))
         log_fields: dict[str, Any] = {
             "err": last_err,
@@ -565,29 +616,59 @@ class LLMJudge:
         if status_code is not None:
             log_fields["status_code"] = status_code
         log_fields.update(upstream_error)
+        detail = last_err
+        code = ModelConnectionTestError.UNAVAILABLE
+        if queue_reason is not None:
+            log_fields["queue_reason"] = queue_reason
+            detail = f"{last_err}; queue {queue_reason}" if count else f"queue {queue_reason}"
+            if queue_reason != "closed":
+                code = ModelConnectionTestError.RATE_LIMITED
         self._log.warning("llm_judge.unavailable", **log_fields)
         attempt_label = "attempt" if count == 1 else "attempts"
-        error = JudgeUnavailable(f"judge failed after {count} {attempt_label}: {last_err}")
+        error = JudgeUnavailable(f"judge failed after {count} {attempt_label}: {detail}", code=code)
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
+    def _post(
+        self, url: str, payload: dict, headers: dict, lease: ConnectionLease | None = None
+    ) -> httpx.Response:
+        if lease is None and self.response_limit_bytes is None:
             return self._client.post(url, json=payload, headers=headers)
-        with self._client.stream("POST", url, json=payload, headers=headers) as response:
-            chunks = bytearray()
-            for chunk in response.iter_bytes():
-                if len(chunks) + len(chunk) > self.response_limit_bytes:
-                    # Preserve only transport success/failure, never the partial body.
-                    return httpx.Response(
-                        response.status_code,
-                        content=b"{}",
-                        request=response.request,
-                        extensions={"response_limit_reached": True},
+        request = self._client.build_request("POST", url, json=payload, headers=headers)
+        if lease is not None:
+            lease.check_dispatch()
+        with closing(self._client.send(request, stream=True)) as response:
+            if lease is not None and response.status_code == 429:
+                lease.report_rate_limit(
+                    parse_retry_after(
+                        response.headers.get("retry-after"),
+                        now_wall=time.time(),
+                        max_seconds=self._coordinator.config.retry_after_max_sec,
                     )
-                chunks.extend(chunk)
+                )
+            kept = [(k, v) for k, v in response.headers.raw if k.lower() == b"retry-after"]
+            try:
+                if self.response_limit_bytes is None:
+                    response.read()
+                    return response
+                chunks = bytearray()
+                for chunk in response.iter_bytes():
+                    if len(chunks) + len(chunk) > self.response_limit_bytes:
+                        # Preserve only transport success/failure, never the partial body.
+                        return httpx.Response(
+                            response.status_code,
+                            headers=kept,
+                            content=b"{}",
+                            request=request,
+                            extensions={"response_limit_reached": True},
+                        )
+                    chunks.extend(chunk)
+            except httpx.HTTPError:
+                if lease is None or response.status_code != 429:
+                    raise
+                return httpx.Response(429, headers=kept, content=b"{}", request=request)
             return httpx.Response(
-                response.status_code, content=bytes(chunks), request=response.request
+                response.status_code, headers=kept, content=bytes(chunks), request=request
             )
 
     def probe(self) -> None:
@@ -714,4 +795,7 @@ class LLMJudge:
         return result
 
     def close(self) -> None:
+        self._closed.set()
+        if self._coordinator is not None:
+            self._coordinator.wake_waiters(self._connection_key)
         self._client.close()

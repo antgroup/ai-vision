@@ -1,3 +1,6 @@
+import pytest
+from pydantic import ValidationError
+
 from agentlens.config import Settings
 
 
@@ -58,3 +61,33 @@ def test_intervals_have_sensible_defaults(monkeypatch):
     assert s.custom_rule_worker_pool_size == 3
     assert s.exec_timeout == 5.0
     assert s.log_retention_days == 7
+    assert s.llm_judge_connection_max_concurrency == 8
+    assert s.llm_judge_queue_max_size == 64
+    assert s.llm_judge_queue_max_wait_sec == 30
+    assert s.llm_judge_retry_after_max_sec == 60
+    assert s.llm_judge_ramp_up_successes == 2
+
+
+def test_llm_judge_connection_settings_bounds_and_safe_dict(monkeypatch):
+    for name in (
+        "AGENTLENS_OB_URL",
+        "AGENTLENS_TOKEN",
+        "SIGNOZ_OB_URL",
+        "SIGNOZ_ORG_ID",
+        "ANTCOLLECTOR_ENDPOINT",
+    ):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("LLM_JUDGE_QUEUE_MAX_SIZE", "0")
+    safe = Settings(_env_file=None).to_safe_dict()
+    assert safe["llm_judge_queue_max_size"] == 0
+    for key in (
+        "llm_judge_connection_max_concurrency",
+        "llm_judge_queue_max_wait_sec",
+        "llm_judge_retry_after_max_sec",
+        "llm_judge_ramp_up_successes",
+    ):
+        assert key in safe
+
+    monkeypatch.setenv("LLM_JUDGE_CONNECTION_MAX_CONCURRENCY", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

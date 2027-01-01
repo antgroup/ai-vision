@@ -19,6 +19,7 @@ from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
 from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
+from agentlens.infra.llm_judge.coordinator import build_connection_key, get_judge_coordinator
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
     FanOutResult,
@@ -134,12 +135,19 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         raise JudgeUnavailable(f"LLM spec.{exc}") from exc
     if "request_timeout_sec" in runtime_options:
         runtime_options["timeout"] = runtime_options.pop("request_timeout_sec")
+    connection_uuid = spec.get("model_connection_uuid")
     return LLMJudge(
         base_url,
         api_key,
         model_id,
         enable_thinking=enable_thinking,
         temperature=float(temperature),
+        coordinator=get_judge_coordinator(),
+        connection_key=build_connection_key(
+            base_url,
+            model_id,
+            connection_uuid=connection_uuid if isinstance(connection_uuid, str) else None,
+        ),
         **runtime_options,
     )
 

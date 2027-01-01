@@ -51,10 +51,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         try:
-            try:
-                await rt.stop()
-            finally:
-                await drain_execute_tasks()
+            await rt.stop(drain_workers=drain_execute_tasks)
         finally:
             await asyncio.to_thread(close_antcollector_client)
             await inference_proxy.aclose()

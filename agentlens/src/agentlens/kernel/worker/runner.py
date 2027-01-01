@@ -2,8 +2,9 @@ import asyncio
 import copy
 import hashlib
 import time
-from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections import Counter, defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -67,6 +68,7 @@ from agentlens.domain.task_stats import (
 )
 from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
+from agentlens.infra.llm_judge.coordinator import JudgeCancellation, judge_cancellation
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -105,7 +107,7 @@ from agentlens.service.trace_deletion import NativeTraceDeletion, frozen_admissi
 DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
 DEFAULT_PRE_EVALUATE_BATCH_SIZE = 100
-_DIAGNOSIS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="diagnosis")
+_DIAGNOSIS_WORKERS = 8
 _ANSWER_PREVIEW = 500
 
 
@@ -143,6 +145,36 @@ def _completed_result_future(result: DiagnosisResult) -> Future[DiagnosisResult]
     future: Future[DiagnosisResult] = Future()
     future.set_result(result)
     return future
+
+
+def _check_cancelled() -> None:
+    cancellation = judge_cancellation.get()
+    if cancellation is not None and cancellation.cancelled:
+        raise CancelledError("Runner cancelled")
+
+
+def _submit_diagnoses(pool: ThreadPoolExecutor, trace: Trace, items: list[dict]):
+    queues = defaultdict(deque)
+    for item in items:
+        queues[item["diagnoser"].spec.get("model_connection_uuid")].append(item)
+
+    running = {}
+    while queues:
+        if len(running) == _DIAGNOSIS_WORKERS:
+            for future in wait(running, return_when=FIRST_COMPLETED).done:
+                del running[future]
+        _check_cancelled()
+        # Give the next thread to the connection using the fewest threads.
+        occupied = Counter(running.values())
+        connection = min(queues, key=occupied.__getitem__)
+        item = queues[connection].popleft()
+        if not queues[connection]:
+            del queues[connection]
+        future = pool.submit(
+            copy_context().run, execute_with_applicability, item["executor"], trace
+        )
+        running[future] = connection
+        yield item, future
 
 
 def _job_space_uuid(job: object) -> str:
@@ -472,7 +504,25 @@ class Runner:
         self._native_sources: dict[str, NativeTraceSource] = {}
 
     async def run(self, task_uuid: str) -> None:
-        await asyncio.to_thread(self._run_sync, task_uuid)
+        context = copy_context()
+        cancellation = JudgeCancellation()
+        context.run(judge_cancellation.set, cancellation)
+        # Worker admission already bounds Runners. Each needs a thread even during cooldown.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="runner") as pool:
+            worker = asyncio.get_running_loop().run_in_executor(
+                pool, context.run, self._run_sync, task_uuid
+            )
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                cancellation.cancel()
+                drain = asyncio.gather(worker, return_exceptions=True)
+                while not drain.done():
+                    try:
+                        await asyncio.shield(drain)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
     def _run_sync(self, task_uuid: str) -> None:
         if self.trace_deletion is None:
@@ -1241,6 +1291,33 @@ class Runner:
         prepared=None,
         record_source_projection: bool = False,
     ) -> int:
+        # Scoped to one call so a Task blocked on a cooling connection keeps its own threads.
+        with ThreadPoolExecutor(
+            max_workers=_DIAGNOSIS_WORKERS, thread_name_prefix="diagnosis"
+        ) as pool:
+            return self._evaluate_all_in(
+                pool,
+                task,
+                job,
+                diagnosers,
+                eval_items,
+                acc,
+                prepared=prepared,
+                record_source_projection=record_source_projection,
+            )
+
+    def _evaluate_all_in(
+        self,
+        pool: ThreadPoolExecutor,
+        task,
+        job,
+        diagnosers,
+        eval_items,
+        acc: "_RunAcc",
+        *,
+        prepared=None,
+        record_source_projection: bool = False,
+    ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
@@ -1275,9 +1352,9 @@ class Runner:
                     )
 
             pending = []
+            runnable = []
             for item in active:
                 d = item["diagnoser"]
-                executor = item["executor"]
                 is_custom_rule = is_python_rule(d.type, d.mode, d.spec)
                 if (
                     acc.is_circuit_open(d.uuid, _rule_circuit_breaker_threshold())
@@ -1300,9 +1377,8 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
-                )
+                runnable.append(item)
+            pending.extend(_submit_diagnoses(pool, trace, runnable))
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:
@@ -1323,6 +1399,7 @@ class Runner:
                     result = _failed_result(d, exc)
                 results_by_diagnoser[d.uuid] = result
 
+            _check_cancelled()
             for item in prepared:
                 d = item["diagnoser"]
                 skip = full_trace_skips.get(d.uuid)

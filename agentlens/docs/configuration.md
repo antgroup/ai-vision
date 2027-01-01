@@ -158,6 +158,33 @@ CUSTOM 缺省和已保存的显式布尔配置不变，重新同步保留已有�
 `0..2` 的非布尔数值。正式 Judge 和 LLM Trial 发送该值；ModelConnection 连通性 probe 固定使用
 `0`。Builtin 创建和更新允许单独覆盖，重新同步保留当前合法值。Rule Diagnoser 不接受该字段。
 
+### LLM Judge 连接并发与限流
+
+每个 AgentLens 进程按模型连接（ModelConnection UUID + endpoint + model；无 UUID 时为
+endpoint + model）协调正式 Task、LLM Trial 与专项 Trial 的 Judge 请求。不同连接各有独立的
+并发槽位和等待队列，不做跨 Worker 协调。每个已接收的 Task 独占一个 Runner 线程，另用最多
+8 个诊断线程。同一条 Trace 优先调度当前占用线程较少的连接。LLM Trial 在排队前释放模型查询
+占用的数据库连接。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `LLM_JUDGE_CONNECTION_MAX_CONCURRENCY` | `8` | 单连接在本进程内的最大并发 Judge 请求数，`>= 1` |
+| `LLM_JUDGE_QUEUE_MAX_SIZE` | `64` | 单连接最多排队等待的调用数；`0` 表示不排队，无法立即放行即失败 |
+| `LLM_JUDGE_QUEUE_MAX_WAIT_SEC` | `30` | 一次 Judge 调用（含全部重试）的排队总预算（秒），取与请求超时的较小值，只计实际排队时间 |
+| `LLM_JUDGE_RETRY_AFTER_MAX_SEC` | `60` | `Retry-After` 冷却上限（秒） |
+| `LLM_JUDGE_RAMP_UP_SUCCESSES` | `2` | 冷却恢复后，每连续收到多少次 HTTP 2xx 响应将并发上限加 1，含探测请求 |
+
+收到 HTTP 429 响应头时，该连接立即暂停新请求，时长取 `Retry-After`（秒数或 HTTP-date，
+截断到上限）。缺失或非法时从 1 秒起指数退避。同一批并发请求的 429 可以延长冷却，但只增加
+一次退避级别。429 重试等待共享冷却，不再叠加固定退避。冷却结束且在途请求完成后只放行
+一个探测请求，并发上限从 1 逐级恢复到最大值。连接数达到 1,024 时，仅回收处于正常并发状态
+的空闲连接。若没有可回收的连接，数量可超过该阈值。
+
+冷却超过剩余排队预算、队列已满或等待超时时以 `RATE_LIMITED` 失败。排队不占请求预算。
+关闭客户端或取消 Runner 协程会唤醒并移除相应的等待者。在途请求完成记账后 Runner 才退出。
+Worker 优雅退出时会等已接收的 Task 完成再关闭协调器。若已预留额度但发送前进入冷却，
+则保留该额度，记录请求错误并停止发送。记账失败不会重发模型请求。
+
 ## Custom Rule 沙箱参数
 
 Custom Rule 在独立 worker 进程池中执行。超时或沙箱异常会计入连续失败；达到熔断阈值后，

@@ -57,7 +57,8 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.phase1_done` | `task_uuid`, `job_uuid`, `diagnoser_count`, `trace_id_count`, `scanned_trace_ids`, `selector_type`, `selector_status`, `time_range`, `elapsed_ms` | phase1 扫描 target 数和 Selector 门禁后的样本数；未配置 Selector 时 type/status 为空 |
 | `runner.phase2_batch` | `task_uuid`, `batch`, `trace_ids`, `pre_evaluate_rows`, `hydrated_trace_ids`, `spans` | grouped batch 对应的 phase1 目标行数、完整 Trace 补拉数和 span 数 |
 | `runner.pre_evaluate_failed` | `task_uuid`, `diagnoser_name`, `target_id`, `error` | 单个 Executor pre_evaluate 异常；该诊断器回退完整 evaluate |
-| `llm_judge.unavailable` | `err`, `model`, `attempts`, `failure_kind`, `status_code?`, `upstream_error_type?`, `upstream_error_code?` | LLM Judge 最终失败；只记录安全分类、HTTP status 和固定白名单标识，不记录响应 body、请求体、Prompt、请求头或 API Key |
+| `llm_judge.unavailable` | `err`, `model`, `attempts`, `failure_kind`, `status_code?`, `upstream_error_type?`, `upstream_error_code?`, `queue_reason?` | LLM Judge 最终失败；只记录安全分类、HTTP status 和固定白名单标识，不记录响应 body、请求体、Prompt、请求头或 API Key。`queue_reason` 为连接排队拒绝原因：`queue_full`、`wait_timeout`、`cooldown_exceeds_wait`、`cooldown_started`（已放行但发送前进入冷却）或 `closed` |
+| `llm_judge.connection_cooldown` | `connection`, `retry_after_sec`, `cooldown_sec`, `generation` | `WARNING`；某模型连接因 HTTP 429 进入冷却，每轮冷却只记一次。`connection` 是连接标识的 SHA-256 前 12 位，不记录 URL、API Key 或响应头；`retry_after_sec` 为空表示使用指数退避默认值 |
 | `runner.project_none` | `task_uuid`, `target_id`, `spans`, `error` | Trace 未能生成 Projection；读取 spans 的 Executor 可继续，调用 `require_projection()` 的 Executor 记 FAILED |
 | `runner.executor_failed` | `task_uuid`, `diagnoser_name`, `error` | Executor 抛异常，Runner 为该诊断器生成 FAILED 记录 |
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
