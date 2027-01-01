@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { toolFailureRuns } from "../src/components/traces/assistant/grouping.ts"
 import { AVA } from "@antv/ava/browser"
 import {
   analyze,
@@ -227,4 +228,163 @@ test("unsupported profiling keeps local answers usable while cancellation still 
     throw controller.signal.reason
   })
   await assert.rejects(analyze(rows, controller.signal), { name: "AbortError" })
+})
+
+function failedTool(
+  ref: number,
+  changes: Partial<EvidenceRow> = {}
+): EvidenceRow {
+  return {
+    ...empty,
+    id: "call-" + ref,
+    name: "fetch",
+    tool: "search.fetch",
+    mcp: "search",
+    parentId: "root",
+    callType: "tool",
+    startMs: ref * 10,
+    durationMs: 5,
+    status: "error",
+    ...changes,
+  }
+}
+
+test("local tool failure runs use original references, retain the totals and separate the next success", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, id: "root", callType: "other" },
+    failedTool(1),
+    failedTool(2),
+    failedTool(3, { status: "ok" }),
+    failedTool(4, { tool: "search.write" }),
+    failedTool(5),
+  ]
+  const stats = await run(rows)
+  assert.equal(
+    stats.groups.find((group) => group.label === "search.fetch")?.errors,
+    3
+  )
+  assert.deepEqual(stats.toolFailureRuns, [
+    { first: 1, refs: [2, 3], successRef: 4 },
+  ])
+})
+
+test("tool runs stop at another tool, service, parent, unknown status or ambiguous order", () => {
+  for (const change of [
+    { tool: "search.write" },
+    { mcp: "cache" },
+    { service: "gateway" },
+    { parentId: "second" },
+    { parentId: null },
+    { parentMissing: true },
+    { status: "unknown" },
+    { status: "ok" },
+    { tool: undefined },
+    { startMs: null },
+    { durationMs: null },
+    { startMs: 10 },
+    { startMs: 13 },
+    { durationMs: 11 },
+  ] as const) {
+    const rows = [failedTool(1), failedTool(2, change), failedTool(3)]
+    assert.deepEqual(toolFailureRuns(rows), [], JSON.stringify(change))
+  }
+  assert.deepEqual(
+    toolFailureRuns([
+      failedTool(1, { durationMs: 40 }),
+      failedTool(2),
+      failedTool(3),
+      failedTool(4),
+    ]),
+    []
+  )
+})
+
+test("a maximal run can exceed five citations and a later success is not a direct follow-up", () => {
+  const calls = Array.from({ length: 7 }, (_, index) => failedTool(index + 1))
+  calls.push(
+    failedTool(8, { status: "unknown" }),
+    failedTool(9, { status: "ok" }),
+    failedTool(10),
+    failedTool(11)
+  )
+  assert.deepEqual(toolFailureRuns(calls), [
+    { first: 1, refs: [1, 2, 3, 4, 5, 6, 7] },
+    { first: 10, refs: [10, 11] },
+  ])
+})
+
+test("native service boundaries are local only and masked metadata cannot establish tool identity", async () => {
+  const items = [1, 2].map((ref) => ({
+    trace_id: "trace",
+    span_id: "tool-" + ref,
+    parent_span_id: "root",
+    name: "fetch",
+    start_time_unix_nano: String(ref * 10_000_000),
+    end_time_unix_nano: String(ref * 10_000_000 + 2_000_000),
+    attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": "fetch" },
+    resource: { "service.name": "private-service-" + ref },
+    status: { code: "ERROR", message: "" },
+  }))
+  const rows = nativeSpans(items)
+  const stats = await run(rows)
+  assert.equal(stats.groups[0].errors, 2)
+  assert.deepEqual(stats.toolFailureRuns, [])
+  assert.doesNotMatch(JSON.stringify(modelRows(rows, stats)), /private-service/)
+  assert.doesNotMatch(
+    JSON.stringify(nativeSpans(items, true)),
+    /private-service/
+  )
+})
+
+function timedTool(
+  id: string,
+  startNs: number,
+  endNs: number,
+  parent = "wrapper",
+  code = "ERROR"
+) {
+  const origin = 1790000000000000000n
+  return {
+    trace_id: "trace",
+    span_id: id,
+    parent_span_id: parent,
+    name: "fetch",
+    status: { code, message: "" },
+    start_time_unix_nano: String(origin + BigInt(startNs)),
+    end_time_unix_nano: String(origin + BigInt(endNs)),
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "agentic.tool.raw_name": "mcp__search__fetch",
+    },
+  }
+}
+
+test("a containing tool does not hide an ordered failure run among its children", async () => {
+  const rows = nativeSpans([
+    timedTool("wrapper", 0, 60_000_000, "root", "OK"),
+    timedTool("first", 10_000_000, 20_000_000),
+    timedTool("second", 21_000_000, 30_000_000),
+    timedTool("last", 40_000_000, 50_000_000, "wrapper", "OK"),
+  ])
+  assert.deepEqual((await run(rows)).toolFailureRuns, [
+    { first: 1, refs: [2, 3], successRef: 4 },
+  ])
+})
+
+test("touching native spans at a modern epoch are consecutive", async () => {
+  const rows = nativeSpans([
+    timedTool("second", 10_000_000, 30_000_000),
+    timedTool("first", 0, 10_000_000),
+  ])
+  assert.deepEqual((await run(rows)).toolFailureRuns, [
+    { first: 1, refs: [1, 2] },
+  ])
+})
+
+test("a 100 ns native overlap interrupts the failure run", async () => {
+  const rows = nativeSpans([
+    timedTool("first", 0, 20_000_000),
+    timedTool("second", 19_999_900, 30_000_000),
+  ])
+  assert.deepEqual((await run(rows)).toolFailureRuns, [])
 })

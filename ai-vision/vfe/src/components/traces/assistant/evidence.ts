@@ -7,6 +7,7 @@ import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseConten
 import {
   nanoDurationMs,
   parseTimestampMs,
+  parseTimestampNs,
   chronological,
 } from "../../traces-otel/format.ts"
 import { resolveToolSpanOutcome } from "../../traces-otel/spanContent.ts"
@@ -40,8 +41,10 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  toolIntervalNs?: { start: string; end: string } | null
   tool?: string
   mcp?: string
+  service?: string
   skill?: string | null
   failedSkillRead?: boolean
   media?: ("image" | "audio" | "video" | "document")[]
@@ -88,7 +91,8 @@ function callEvidence(
   code: number | string | undefined,
   attrs: Record<string, unknown> = {},
   masked: boolean,
-  kind = resolveReportedInputKind(attrs)
+  kind = resolveReportedInputKind(attrs),
+  resource?: OTelSpan["resource"]
 ) {
   const type = callType(attrs, kind)
   // Match the detail card's IO selection. The resolver only uses explicit
@@ -97,6 +101,7 @@ function callEvidence(
     type === "tool" && !masked ? spanIO(attrs, "output")?.value : undefined
   const evidence = { callType: type, status: status(code, attrs, result) }
   if (type !== "tool" || masked) return evidence
+  const service = resource?.["service.name"] ?? attrs["service.name"]
   const mcp = resolveMcpSpanInfo(attrs)
   const tool =
     mcp?.serverId && mcp.toolName
@@ -107,6 +112,7 @@ function callEvidence(
   return {
     ...evidence,
     ...(tool ? { tool } : {}),
+    ...(typeof service === "string" && service.trim() ? { service } : {}),
     ...(mcp?.serverId ? { mcp: mcp.serverId } : {}),
   }
 }
@@ -133,6 +139,23 @@ export function nativeTraces(
   }))
 }
 
+// 保留原始纳秒端点供本地相邻性判断。十进制字符串可序列化，且不会丢失低位。
+function toolInterval(
+  call: Pick<EvidenceRow, "callType">,
+  start: bigint | null,
+  endTime?: string | null,
+  durationNs?: number | null
+) {
+  if (call.callType !== "tool" || start === null) return
+  const end = endTime
+    ? parseTimestampNs(endTime)
+    : typeof durationNs === "number" && Number.isSafeInteger(durationNs)
+      ? start + BigInt(durationNs)
+      : null
+  if (end === null || end < start) return { toolIntervalNs: null }
+  return { toolIntervalNs: { start: String(start), end: String(end) } }
+}
+
 export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
   return chronological(spans, (span) => span.start_time_unix_nano).map(
     ({ item: span, ns }) => {
@@ -149,7 +172,8 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         span.status?.code ?? span.status_code,
         attrs,
         masked,
-        decisionModel ? "GENERATION" : kind
+        decisionModel ? "GENERATION" : kind,
+        span.resource
       )
       const { model } = getModelSpanPresentation({
         attributes: attrs,
@@ -160,6 +184,7 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         name: span.name ?? "",
         parentId: normalizeParentSpanId(span.parent_span_id),
         ...call,
+        ...toolInterval(call, ns, span.end_time_unix_nano, nanos),
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
@@ -220,6 +245,7 @@ export function observationAttributes(
   if (masked || (type !== "TOOL" && type !== "SPAN")) return attrs
   for (const [key, value] of Object.entries(langfuseContentAttributes(item))) {
     if (
+      key === "service.name" ||
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
       /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(
@@ -238,21 +264,30 @@ export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
-    id: item.id,
-    name: item.name ?? "",
-    parentId: item.parentObservationId,
-    ...(item.parentMissing === true ? { parentMissing: true } : {}),
-    ...callEvidence(
+  return chronological(items, (item) => item.startTime).map(({ item, ns }) => {
+    const call = callEvidence(
       item.statusCode ?? undefined,
       observationAttributes(item, masked),
       masked
-    ),
-    durationMs:
-      latencyMs(item.latency) ??
-      nanoDurationMs(item.startTime, item.endTime ?? undefined),
-    tokens: observationTokens(item),
-    model: getModelSpanPresentation(item).model,
-    startMs: ns === null ? null : Number(ns) / 1_000_000,
-  }))
+    )
+    const latency = latencyMs(item.latency)
+    return {
+      id: item.id,
+      name: item.name ?? "",
+      parentId: item.parentObservationId,
+      ...(item.parentMissing === true ? { parentMissing: true } : {}),
+      ...call,
+      ...toolInterval(
+        call,
+        ns,
+        item.endTime,
+        latency === null ? null : Math.round(latency * 1_000_000)
+      ),
+      durationMs:
+        latency ?? nanoDurationMs(item.startTime, item.endTime ?? undefined),
+      tokens: observationTokens(item),
+      model: getModelSpanPresentation(item).model,
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
+    }
+  })
 }

@@ -69,3 +69,115 @@ export function groupRows(rows: EvidenceRow[]) {
     overlap: reporters.map((ids) => mayOverlap(ids, parents)),
   }
 }
+
+export type ToolFailureRun = {
+  first: number
+  refs: number[]
+  successRef?: number
+}
+
+function interval(row: EvidenceRow) {
+  if (row.toolIntervalNs === null) return
+  if (row.toolIntervalNs)
+    return {
+      start: BigInt(row.toolIntervalNs.start),
+      end: BigInt(row.toolIntervalNs.end),
+    }
+  const { startMs, durationMs } = row
+  if (
+    startMs === null ||
+    durationMs === null ||
+    durationMs < 0 ||
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(durationMs)
+  )
+    return
+  // 只有缺少原始端点的相对时间才可安全换算，纪元时间不能靠毫秒浮点数恢复。
+  const offset = Math.round(startMs * 1_000_000)
+  const length = Math.round(durationMs * 1_000_000)
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) return
+  const start = BigInt(offset)
+  return { start, end: start + BigInt(length) }
+}
+
+export function toolFailureRuns(rows: EvidenceRow[]): ToolFailureRun[] {
+  // 同一父级内判断并发。外层工具覆盖子调用的时间段，不会让子调用彼此重叠。
+  const calls = rows.flatMap((row, index) =>
+    row.callType === "tool"
+      ? [
+          {
+            row,
+            ref: index + 1,
+            time: interval(row),
+            ambiguous: false,
+            position: 0,
+          },
+        ]
+      : []
+  )
+  const siblings = new Map<
+    string,
+    { last: (typeof calls)[number]; end: bigint }
+  >()
+  for (const call of calls) {
+    const {
+      time,
+      row: { parentId },
+    } = call
+    if (!parentId) continue
+    const branch = siblings.get(parentId)
+    call.position = (branch?.last.position ?? 0) + 1
+    const end = branch?.end ?? -1n
+    if (time && branch) {
+      const previous = branch.last.time
+      if (time.start < end || time.start === previous?.start)
+        call.ambiguous = true
+      if (
+        previous &&
+        (time.start < previous.end || time.start === previous.start)
+      )
+        branch.last.ambiguous = true
+    }
+    siblings.set(parentId, {
+      last: call,
+      end: time && time.end > end ? time.end : end,
+    })
+  }
+
+  // 保留原始工具顺序与全局引用。不同父级的调用仍会中断当前序列。
+  const runs: ToolFailureRun[] = []
+  let pending: ToolFailureRun | undefined
+  for (const [i, { row, ref, position, time, ambiguous }] of calls.entries()) {
+    const { parentId, tool } = row
+    const previous = calls[i - 1]?.row
+    if (
+      !time ||
+      ambiguous ||
+      !parentId ||
+      row.parentMissing ||
+      !tool?.trim() ||
+      /^(unknown|undefined|null|filtered|redacted)$/i.test(tool.trim()) ||
+      !row.id
+    ) {
+      pending = undefined
+      continue
+    }
+    if (
+      parentId !== previous?.parentId ||
+      tool !== previous?.tool ||
+      row.mcp !== previous?.mcp ||
+      row.service !== previous?.service
+    )
+      pending = undefined
+    if (row.status === "error") {
+      pending ??= { first: position, refs: [] }
+      pending.refs.push(ref)
+      if (pending.refs.length === 2) runs.push(pending)
+    } else {
+      if (row.status === "ok" && pending && pending.refs.length >= 2)
+        pending.successRef = ref
+      pending = undefined
+    }
+  }
+  return runs
+}

@@ -14,6 +14,7 @@ import {
 } from "./analysis"
 import type { EvidenceRow } from "./evidence"
 import type { Answer } from "./answers"
+import type { ToolFailureRun } from "./grouping"
 import { InsightResults } from "./InsightResults"
 import { ExecutionLink } from "./ExecutionLink"
 import { CallFilterBar } from "./CallFilters"
@@ -215,6 +216,13 @@ export function TraceAnswer({
         </p>
       )}
       <InsightResults answer={answer} total={rows.length} />
+      {answer.breakdown?.runs && (
+        <FailureRuns
+          runs={answer.breakdown.runs}
+          rows={rows}
+          onInspect={onInspect}
+        />
+      )}
       {scope !== "spans" &&
         (topic === "errors" ||
           topic === "overview" ||
@@ -342,5 +350,66 @@ export function TraceAnswer({
       )}
       {answer.receipt && <ExecutionLink receipt={answer.receipt} />}
     </div>
+  )
+}
+
+function FailureRuns({
+  runs,
+  rows,
+  onInspect,
+}: {
+  runs: ToolFailureRun[]
+  rows: EvidenceRow[]
+  onInspect: (id: string) => void
+}) {
+  const { t } = useTranslation()
+  const key = "traceAssistant.insights.runs."
+  if (!runs.length)
+    return <p className="text-xs text-muted-foreground">{t(key + "none")}</p>
+  function source(ref: number) {
+    const row = rows[ref - 1]
+    if (!row) return null
+    return (
+      <button
+        key={ref}
+        type="button"
+        onClick={() => onInspect(row.id)}
+        aria-label={t(key + "open", { ref, tool: row.tool })}
+        className="rounded border px-1.5 py-1 text-xs font-medium tabular-nums hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        [{ref}]
+      </button>
+    )
+  }
+  return (
+    <section className="space-y-2 text-sm">
+      <h4 className="font-medium">{t(key + "title")}</h4>
+      {runs.map(({ first, refs, successRef }) => (
+        <div
+          key={refs[0]}
+          data-testid="tool-failure-run"
+          className="space-y-2 rounded-lg border px-3 py-2"
+        >
+          <bdi className="font-medium break-all">{rows[refs[0] - 1]?.tool}</bdi>
+          <div className="flex flex-wrap items-center gap-1 text-xs">
+            <span className="mr-1 text-destructive">
+              {t(key + "range", { first, last: first + refs.length - 1 })}
+            </span>
+            {refs.map(source)}
+          </div>
+          {successRef && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span>
+                {t(key + "success", { position: first + refs.length })}
+              </span>
+              {source(successRef)}
+            </div>
+          )}
+        </div>
+      ))}
+      {runs.some((run) => run.successRef) && (
+        <p className="text-xs text-muted-foreground">{t(key + "limit")}</p>
+      )}
+    </section>
   )
 }
