@@ -7886,6 +7886,32 @@
         "memory": {
           "title": "セッションをまたぐ記憶",
           "description": "前のセッションで保存した設定を、後のセッションで読み出した結果を確認します。"
+        },
+        "pilotCapture": {
+          "title": "Pilot コンテンツ収集プレビュー",
+          "description": "接続前に模擬 Codex タスクと 2 つの生成設定を比較します。"
+        }
+      },
+      "pilotCapture": {
+        "simulatedBadge": "シミュレーションデータ",
+        "clientLabel": "例: Codex（LoongSuite Pilot）",
+        "toggleLabel": "コンテンツ収集をプレビュー",
+        "readOnlyNotice": "プレースホルダー資格情報を使う読み取り専用プレビューです。ローカルセッションや秘密情報の読み取り、プロジェクト作成・取り込みは行いません。",
+        "telemetryTitle": "模擬タスクの記録項目",
+        "configTitle": "生成される Pilot 設定プレビュー",
+        "omittedHint": "収集オフ: 質問例、回答例、ツール引数、ツール結果は非表示です。",
+        "openWizard": "Codex セットアップウィザードを開く",
+        "verifyTitle": "新しいタスクで確認する方法",
+        "verifySteps": "Codex セットアップウィザードを開き、必要に応じて手動で収集を有効化して実設定を保存した後、新しいタスクを実行してトレースを確認してください。",
+        "caveat": "模擬出力は設定成功の証明にはならず、過去のトレースで欠落した内容を復元することもできません。",
+        "fields": {
+          "toolName": "ツール名",
+          "duration": "所要時間",
+          "status": "ステータス",
+          "question": "質問例",
+          "answer": "回答例",
+          "arguments": "ツール引数",
+          "result": "ツール結果"
         }
       },
       "reopenDescription": "このスペースの既存のデモ Agent で開くシナリオを選択します。トークン数と費用はシミュレーション値です。",

@@ -4,6 +4,7 @@ import {
   CircleDollarSign,
   CircleHelp,
   Database,
+  Eye,
   GitBranch,
   Play,
   Plug,
@@ -11,6 +12,7 @@ import {
   Sparkles,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { useNavigate } from "react-router-dom"
 import {
   fetchNativeSessionList,
   fetchNativeTraceDetail,
@@ -28,6 +30,7 @@ import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
 import { getCurrentLocale } from "@/i18n"
+import { PilotCapturePreview } from "./PilotCapturePreview"
 
 export interface DemoReceipt {
   agent_uuid: string
@@ -68,9 +71,14 @@ const demoScenarios = [
   { id: "skill", icon: Puzzle, featured: false },
   { id: "decision", icon: GitBranch, featured: false },
   { id: "memory", icon: Database, featured: false },
+  { id: "pilotCapture", icon: Eye, featured: true },
 ] as const
 
-export type DemoScenario = (typeof demoScenarios)[number]["id"]
+export type DemoScenario = Exclude<
+  (typeof demoScenarios)[number]["id"],
+  "pilotCapture"
+>
+type DialogScenario = (typeof demoScenarios)[number]["id"]
 
 function isTraceAnchor(
   anchor: DemoTraceAnchor | null | undefined
@@ -209,12 +217,15 @@ export function DemoConsentDialog({
   ) => Promise<void>
 }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const radioGroup = useId()
   const request = useRef<AbortController | null>(null)
-  const [scenario, setScenario] = useState<DemoScenario>("guided")
+  const [scenario, setScenario] = useState<DialogScenario>("guided")
+  const [previewCaptureContent, setPreviewCaptureContent] = useState(false)
   const [status, setStatus] = useState<"confirm" | "working" | "error">(
     "confirm"
   )
+  const isPilotPreview = scenario === "pilotCapture"
   useEffect(
     () => () => {
       const controller = request.current
@@ -225,6 +236,13 @@ export function DemoConsentDialog({
   )
 
   const confirm = async () => {
+    if (scenario === "pilotCapture") {
+      onClose()
+      navigate(
+        `/access?spaceId=${encodeURIComponent(spaceId)}&tab=market&setup=Codex`
+      )
+      return
+    }
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
@@ -386,7 +404,10 @@ export function DemoConsentDialog({
                     checked={scenario === id}
                     aria-labelledby={`${radioGroup}-${id}-title`}
                     aria-describedby={`${radioGroup}-${id}-description`}
-                    onChange={() => setScenario(id)}
+                    onChange={() => {
+                      setScenario(id)
+                      setPreviewCaptureContent(false)
+                    }}
                   />
                   <span className="flex h-full cursor-pointer items-start gap-3 rounded-lg border p-2.5 text-start peer-checked:border-primary peer-checked:bg-muted peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 peer-disabled:cursor-wait sm:p-3">
                     <Icon
@@ -412,6 +433,12 @@ export function DemoConsentDialog({
               ))}
             </div>
           </fieldset>
+          {isPilotPreview && (
+            <PilotCapturePreview
+              captureContent={previewCaptureContent}
+              onCaptureContentChange={setPreviewCaptureContent}
+            />
+          )}
         </div>
         <div className="space-y-2">
           {status === "working" && (
@@ -432,9 +459,11 @@ export function DemoConsentDialog({
               disabled={status === "working"}
               onClick={() => void confirm()}
             >
-              {t(
-                `productGuide.demo.${status === "error" ? "retry" : hasDemoAgent ? "openScene" : "confirm"}`
-              )}
+              {isPilotPreview
+                ? t("productGuide.demo.pilotCapture.openWizard")
+                : t(
+                    `productGuide.demo.${status === "error" ? "retry" : hasDemoAgent ? "openScene" : "confirm"}`
+                  )}
             </Button>
           </DialogFooter>
         </div>

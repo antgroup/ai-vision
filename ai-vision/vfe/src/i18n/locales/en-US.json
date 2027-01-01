@@ -7886,6 +7886,32 @@
         "memory": {
           "title": "Cross-session memory",
           "description": "See how a later session reads settings saved in an earlier one."
+        },
+        "pilotCapture": {
+          "title": "Pilot content capture preview",
+          "description": "Compare one simulated Codex task and both generated Pilot settings before connecting."
+        }
+      },
+      "pilotCapture": {
+        "simulatedBadge": "Simulated data",
+        "clientLabel": "Example client: Codex (LoongSuite Pilot)",
+        "toggleLabel": "Preview content capture",
+        "readOnlyNotice": "Read-only preview using placeholder credentials. No local sessions, secrets, or project settings are read or modified.",
+        "telemetryTitle": "Simulated task telemetry",
+        "configTitle": "Generated Pilot config preview",
+        "omittedHint": "Capture is off: example question, answer, tool arguments, and tool result stay hidden.",
+        "openWizard": "Open Codex setup wizard",
+        "verifyTitle": "How to verify with a new task",
+        "verifySteps": "Open the Codex setup wizard, explicitly enable content capture if desired, save your real configuration, run a new task, and confirm the fields appear in the new trace.",
+        "caveat": "Simulated output cannot prove that your setup succeeded or recover content missing from earlier traces.",
+        "fields": {
+          "toolName": "Tool name",
+          "duration": "Duration",
+          "status": "Status",
+          "question": "Example question",
+          "answer": "Example answer",
+          "arguments": "Tool arguments",
+          "result": "Tool result"
         }
       },
       "reopenDescription": "Choose a scenario to open using this Space’s existing demo Agent. Token counts and costs are simulated.",

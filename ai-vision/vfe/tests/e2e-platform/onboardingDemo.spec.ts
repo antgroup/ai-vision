@@ -107,7 +107,7 @@ test("empty space can collect, observe and diagnose demo traces without a model 
       page.getByRole("alertdialog", { name: label("productGuide.demo.entry") })
     )
   await expect(consent).toBeVisible()
-  await expect(consent.getByRole("radio")).toHaveCount(9)
+  await expect(consent.getByRole("radio")).toHaveCount(10)
   await capture("01-consent")
   await consent
     .getByRole("button", { name: label("common.cancel"), exact: true })

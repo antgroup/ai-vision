@@ -7872,6 +7872,32 @@
         "memory": {
           "title": "跨会话记忆",
           "description": "查看第二次会话如何读取先前保存的设置。"
+        },
+        "pilotCapture": {
+          "title": "Pilot 内容采集预览",
+          "description": "在接入前对比同一条模拟 Codex 任务及两处生成的 Pilot 配置。"
+        }
+      },
+      "pilotCapture": {
+        "simulatedBadge": "模拟数据",
+        "clientLabel": "示例客户端：Codex（LoongSuite Pilot）",
+        "toggleLabel": "预览内容采集",
+        "readOnlyNotice": "只读预览，使用占位凭证；不会读取本地会话、请求密钥，也不会创建或导入项目。",
+        "telemetryTitle": "模拟任务上报字段",
+        "configTitle": "生成的 Pilot 配置预览",
+        "omittedHint": "采集关闭：示例提问、回答、工具参数与工具结果不会上报。",
+        "openWizard": "打开 Codex 配置向导",
+        "verifyTitle": "如何用新任务验证",
+        "verifySteps": "进入 Codex 配置向导，按需手动开启内容采集并保存真实配置，然后运行一条新任务，在新轨迹中确认字段是否出现。",
+        "caveat": "模拟输出不能证明真实配置已成功，也不能找回早期轨迹中缺失的内容。",
+        "fields": {
+          "toolName": "工具名称",
+          "duration": "耗时",
+          "status": "状态",
+          "question": "示例提问",
+          "answer": "示例回答",
+          "arguments": "工具参数",
+          "result": "工具结果"
         }
       },
       "reopenDescription": "选择要打开的场景。当前空间会复用已有的演示 Agent，场景中的 Token 和费用均为模拟数据。",

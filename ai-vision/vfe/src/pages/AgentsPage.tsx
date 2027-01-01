@@ -2156,10 +2156,12 @@ function SpaceAgentsPage() {
   )
   const [modalAgent, setModalAgent] = useState<ModalAgent | null>(null)
   const guideTrigger = useRef<HTMLButtonElement | null>(null)
+  const openedSetupRef = useRef<string | null>(null)
   const openGuide = (agent: ModalAgent, trigger: HTMLButtonElement) => {
     guideTrigger.current = trigger
     setModalAgent(agent)
   }
+  const setupProduct = searchParams.get("setup")
 
   const agents: FleetAgent[] = contextAgents.map((a) => ({
     id: a.id ?? 0,
@@ -2191,6 +2193,68 @@ function SpaceAgentsPage() {
   for (const da of contextDisabledAgents) {
     disabledAgentMap.set(da.agent_product, da.uuid)
   }
+
+  useEffect(() => {
+    if (
+      !setupProduct ||
+      activeTab !== "market" ||
+      agentTypesLoading ||
+      modalAgent ||
+      openedSetupRef.current === setupProduct
+    )
+      return
+    const { builtInAgents, pluginAgents } = getAgentMarketGroups(agentTypes)
+    const visibleMarketAgents = [...builtInAgents, ...pluginAgents]
+    const matched = visibleMarketAgents.find(
+      (agentType) => agentType.agent_product === setupProduct
+    )
+    if (!matched) return
+    openedSetupRef.current = setupProduct
+    const family = marketPilotFamily(matched)
+    const variants = pluginAgents.filter(
+      (candidate) => marketPilotFamily(candidate) === family
+    )
+    const toModalAgent = (agentType: AgentTypeData): ModalAgent => {
+      const status = connectedAgentMap.get(agentType.agent_product)
+      const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
+      return {
+        name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
+        product: agentType.agent_product,
+        setupMode: agentType.setup_mode || "AUTO",
+        status: disabledAgentUuid
+          ? "disabled"
+          : status === 1
+            ? "connected"
+            : status === 2
+              ? "pending"
+              : "available",
+        desc: agentType.description,
+        cliCommand: agentType.cli_command || undefined,
+        disabledAgentUuid,
+        agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
+        configGuide: agentType.config_guide || undefined,
+        capabilities: agentType.capabilities,
+        fromMarket: true,
+      }
+    }
+    const primary = toModalAgent(matched)
+    const pilotVariants =
+      variants.length > 1 ? variants.map(toModalAgent) : undefined
+    const frame = requestAnimationFrame(() => {
+      setModalAgent({ ...primary, pilotVariants })
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete("setup")
+          return next
+        },
+        { replace: true }
+      )
+    })
+    return () => cancelAnimationFrame(frame)
+    // Only auto-open once per requested setup query value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, agentTypes, agentTypesLoading, modalAgent, setupProduct])
 
   const handleRefresh = useCallback(
     (inventory?: V2SpaceAgentsResponse) =>

@@ -10,6 +10,12 @@ import {
   pilotUsesCleartextHttp,
 } from "../src/pages/onboarding/pilotSetup.ts"
 import {
+  buildPilotCapturePreviewConfig,
+  PILOT_PREVIEW_ORIGIN_PLACEHOLDER,
+  PILOT_PREVIEW_TOKEN_PLACEHOLDER,
+  visiblePilotTaskFields,
+} from "../src/components/product-guide/pilotCaptureFixture.ts"
+import {
   mergePilotConfig,
   pilotSummary,
   pilotSwitches,
@@ -309,7 +315,12 @@ test("shared clients require independent opt-ins when capture is omitted", () =>
             captureMessageContent: pilotSwitches(source, selected).capture,
           })!
           const merged = mergePilotConfig(
-            source, config, false, undefined, false, selected
+            source,
+            config,
+            false,
+            undefined,
+            false,
+            selected
           )
           const output = JSON.parse(merged.output)
           const globalOn = output.otlpTrace.captureMessageContent !== false
@@ -355,10 +366,7 @@ test("IDE-only imports keep IDE capture while adding a new shared client", () =>
       assert.equal(merged.agents[family.ide].captureMessageContent, true)
       assert.equal(merged.otlpTrace.captureMessageContent, true)
       if (selected === family.child) {
-        assert.equal(
-          merged.agents[family.child].captureMessageContent,
-          false
-        )
+        assert.equal(merged.agents[family.child].captureMessageContent, false)
       }
       const summary = pilotSummary(
         source,
@@ -368,7 +376,8 @@ test("IDE-only imports keep IDE capture while adding a new shared client", () =>
       )
       assert.equal(
         summary.changes.find(
-          (change) => change.label === (family.ide === "qoder" ? "Qoder" : "Cursor")
+          (change) =>
+            change.label === (family.ide === "qoder" ? "Qoder" : "Cursor")
         )?.action,
         "keepOn"
       )
@@ -385,15 +394,26 @@ test("Qoder opt-in starts capture without opting JetBrains in", () => {
       deploymentUrl: "https://aivision.example",
       captureMessageContent,
     })!
-    const merged = mergePilotConfig(source, config, false, undefined, captureMessageContent)
+    const merged = mergePilotConfig(
+      source,
+      config,
+      false,
+      undefined,
+      captureMessageContent
+    )
     const summary = pilotSummary(source, merged.output, "qoder", merged.kept)
-    assert.equal(summary.changes[0].action, captureMessageContent ? "start" : "keepOff")
+    assert.equal(
+      summary.changes[0].action,
+      captureMessageContent ? "start" : "keepOff"
+    )
     if (!captureMessageContent) continue
     for (const text of [config, merged.output]) {
       const saved = JSON.parse(text)
       assert.equal(saved.otlpTrace.captureMessageContent, true)
       assert.equal(saved.agents.qoder.captureMessageContent, true)
-      assert.deepEqual(saved.agents["qoder-idea"], { captureMessageContent: false })
+      assert.deepEqual(saved.agents["qoder-idea"], {
+        captureMessageContent: false,
+      })
       assertQoderIdeaContentSuppressed(
         applyPilotV1240ContentPolicy(qoderIdeaRecord(), saved.agents)
       )
@@ -820,13 +840,24 @@ test("reimporting Qoder protection does not imply JetBrains onboarding", () => {
   })!
   const saved = mergePilotConfig(source, source)
   assert.equal(saved.changed, false)
-  assert.deepEqual(pilotSummary(source, saved.output, "qoder", saved.kept).changes, [
-    { label: "Qoder", action: "keepOn", moved: false },
-  ])
+  assert.deepEqual(
+    pilotSummary(source, saved.output, "qoder", saved.kept).changes,
+    [{ label: "Qoder", action: "keepOn", moved: false }]
+  )
   const config = pilotConfiguration({ ...codex, agentId: "qoder-idea" })!
-  const added = mergePilotConfig(saved.output, config, false, undefined, false, "qoder-idea")
+  const added = mergePilotConfig(
+    saved.output,
+    config,
+    false,
+    undefined,
+    false,
+    "qoder-idea"
+  )
   const summary = pilotSummary(saved.output, added.output, "qoder", added.kept)
-  assert.equal(summary.changes.find(({ label }) => label === "Qoder (JetBrains)")?.action, "addOff")
+  assert.equal(
+    summary.changes.find(({ label }) => label === "Qoder (JetBrains)")?.action,
+    "addOff"
+  )
 })
 
 test("adding Codex preserves legacy Qoder when global capture is already on", () => {
@@ -1319,4 +1350,44 @@ test("the Pilot installers and packages follow the latest GitHub release", () =>
       `-PackageUrl "${latest}/loongsuite-pilot.zip"`
     )
   )
+})
+
+test("Pilot content capture preview keeps metadata only when off and syncs both flags with placeholders", () => {
+  const offFields = visiblePilotTaskFields(false)
+  assert.deepEqual(Object.keys(offFields).sort(), [
+    "duration",
+    "status",
+    "toolName",
+  ])
+  assert.equal(offFields.question, undefined)
+  assert.equal(offFields.answer, undefined)
+  assert.equal(offFields.arguments, undefined)
+  assert.equal(offFields.result, undefined)
+
+  const onFields = visiblePilotTaskFields(true)
+  assert.equal(onFields.toolName, offFields.toolName)
+  assert.equal(onFields.duration, offFields.duration)
+  assert.equal(onFields.status, offFields.status)
+  assert.ok(onFields.question?.length)
+  assert.ok(onFields.answer?.length)
+  assert.ok(onFields.arguments && Object.keys(onFields.arguments).length > 0)
+  assert.ok(onFields.result && Object.keys(onFields.result).length > 0)
+
+  for (const enabled of [false, true]) {
+    const raw = buildPilotCapturePreviewConfig(enabled)
+    assert.ok(raw.includes(PILOT_PREVIEW_ORIGIN_PLACEHOLDER))
+    assert.ok(raw.includes(PILOT_PREVIEW_TOKEN_PLACEHOLDER))
+    assert.doesNotMatch(raw, /example\.invalid|<PROJECT_KEY>/)
+    const parsed = JSON.parse(raw)
+    assert.equal(parsed.agents.codex.captureMessageContent, enabled)
+    assert.equal(parsed.otlpTrace.captureMessageContent, enabled)
+    assert.equal(
+      parsed.otlpTrace.endpoint,
+      `${PILOT_PREVIEW_ORIGIN_PLACEHOLDER}/api/public/otel/v1/traces`
+    )
+    assert.equal(
+      parsed.otlpTrace.headers["X-AIVision-Pilot-codex"],
+      `Basic ${PILOT_PREVIEW_TOKEN_PLACEHOLDER}`
+    )
+  }
 })
