@@ -31,10 +31,59 @@ export const subagentSteps = [
   "subagentPreviews",
 ] as const
 
+export const investigateSteps = [
+  "investigateB",
+  "investigateInspectB",
+  "investigateA",
+  "investigateDone",
+] as const
+
+export interface InvestigateTransitionInput {
+  step: GuideStep
+  hasDemo: boolean
+  traceId?: string
+  demoTraceId?: string
+  comparisonTraceId?: string
+  localMode: boolean
+  lastModel: boolean
+  lastTopic: string
+  lastCallType: string
+  lastOutcome: string
+  lastCitedIds: string[]
+  selectedSpanId?: string
+}
+
+/** Pure transition check for the skippable local AVA timeout exercise. */
+export function nextInvestigateStep(
+  input: InvestigateTransitionInput
+): GuideStep | undefined {
+  if (!input.hasDemo || !input.demoTraceId || !input.comparisonTraceId) return
+  const isLocalToolError =
+    input.localMode &&
+    !input.lastModel &&
+    input.lastTopic === "errors" &&
+    input.lastCallType === "tool" &&
+    input.lastOutcome === "error"
+  if (
+    input.step === "investigateB" &&
+    input.traceId === input.demoTraceId &&
+    isLocalToolError
+  )
+    return "investigateInspectB"
+  if (
+    input.step === "investigateA" &&
+    input.traceId === input.comparisonTraceId &&
+    isLocalToolError
+  )
+    return "investigateDone"
+  return undefined
+}
+
 export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  ...investigateSteps,
   "enhanced",
   "enhancedCall",
   "mcpConfig",

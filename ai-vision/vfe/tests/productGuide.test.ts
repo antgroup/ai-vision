@@ -3,6 +3,7 @@ import test from "node:test"
 import {
   guideRoute,
   guideStorageKey,
+  nextInvestigateStep,
   readGuideProgress,
   saveGuideProgress,
   stripDemoTraceQueryParams,
@@ -216,4 +217,92 @@ test("stripDemoTraceQueryParams removes demo-owned scene and flags while preserv
   assert.equal(userScene.get("scene"), "checkout")
   assert.equal(userScene.has("demo_cost_scene"), false)
   assert.equal(userScene.has("demo_assistant"), false)
+})
+
+test("timeout investigation exercise transitions only on local tool-error evidence and never for ordinary projects", () => {
+  const demoTraceId = "b".repeat(32)
+  const comparisonTraceId = "a".repeat(32)
+  const base = {
+    hasDemo: true,
+    demoTraceId,
+    comparisonTraceId,
+    localMode: true,
+    lastModel: false,
+    lastTopic: "errors",
+    lastCallType: "tool",
+    lastOutcome: "error",
+    lastCitedIds: ["span-b-fail"],
+  }
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateB",
+      traceId: demoTraceId,
+    }),
+    "investigateInspectB"
+  )
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateA",
+      traceId: comparisonTraceId,
+      lastCitedIds: [],
+    }),
+    "investigateDone"
+  )
+  // Ordinary (non-demo) projects never auto-advance the exercise
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      hasDemo: false,
+      step: "investigateB",
+      traceId: demoTraceId,
+    }),
+    undefined
+  )
+  // Model-backed or non-tool-error queries never satisfy the local exercise
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateB",
+      traceId: demoTraceId,
+      localMode: false,
+    }),
+    undefined
+  )
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateB",
+      traceId: demoTraceId,
+      lastModel: true,
+    }),
+    undefined
+  )
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateB",
+      traceId: demoTraceId,
+      lastCallType: "model",
+    }),
+    undefined
+  )
+  // Wrong trace does not advance
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateB",
+      traceId: comparisonTraceId,
+    }),
+    undefined
+  )
+  assert.equal(
+    nextInvestigateStep({
+      ...base,
+      step: "investigateA",
+      traceId: demoTraceId,
+    }),
+    undefined
+  )
 })

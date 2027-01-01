@@ -245,6 +245,12 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   const mcpService = mcpSummary
     .getByRole("row")
     .filter({ hasText: "storage_policy" })
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.skipExercise"),
+      exact: true,
+    })
+    .click()
   await expect(card).toContainText(label("productGuide.steps.enhanced"))
   await expect(mcpService).toBeVisible()
   await capture("03-mcp-summary")
@@ -476,6 +482,12 @@ test("empty space can collect, observe and diagnose demo traces without a model 
   await expect(metrics).toHaveAttribute("data-guide-state", "ready")
   await openDemoTrace()
   await expect(mcpService).toBeVisible()
+  await card
+    .getByRole("button", {
+      name: label("productGuide.actions.skipExercise"),
+      exact: true,
+    })
+    .click()
   await expect(card).toContainText(label("productGuide.steps.enhanced"))
   await capture("07-mcp-replay")
   await mcpService.click()

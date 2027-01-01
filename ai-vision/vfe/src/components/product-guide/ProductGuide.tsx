@@ -31,6 +31,8 @@ import {
   dismissActiveGuideProgress,
   guideRoute,
   guideStorageKey,
+  investigateSteps,
+  nextInvestigateStep,
   readGuideProgress,
   saveGuideProgress,
   subagentSteps,
@@ -72,19 +74,22 @@ function nextDemoScene(scenario: string) {
   return `${scenario}-${Date.now()}`
 }
 
-function visible(selector: string) {
+function visibleIn(root: ParentNode | null, selector: string) {
+  if (!root) return null
   return (
-    Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
-      (element) => {
-        const rect = element.getBoundingClientRect()
-        return (
-          rect.width > 2 &&
-          rect.height > 2 &&
-          getComputedStyle(element).visibility !== "hidden"
-        )
-      }
-    ) ?? null
+    Array.from(root.querySelectorAll<HTMLElement>(selector)).find((element) => {
+      const rect = element.getBoundingClientRect()
+      return (
+        rect.width > 2 &&
+        rect.height > 2 &&
+        getComputedStyle(element).visibility !== "hidden"
+      )
+    }) ?? null
   )
+}
+
+function visible(selector: string) {
+  return visibleIn(document, selector)
 }
 
 function visiblePromptButton(label: string) {
@@ -196,6 +201,23 @@ function GuideSession({
   const update = (next: GuideProgress) => {
     setStored({ key: storageKey, scope: identityScope, progress: next })
     if (storageKey) saveGuideProgress(storageKey, next)
+  }
+  const openDemoTraceById = (
+    demoState: NonNullable<GuideProgress["demo"]>,
+    traceId: string,
+    nextStep: GuideStep
+  ) => {
+    const params = new URLSearchParams(location.search)
+    params.set("source_system", "signoz")
+    params.set("demo_scene", nextDemoScene("investigate"))
+    params.set("traceId", traceId)
+    params.delete("focus_span")
+    params.delete("spanId")
+    if (!params.get("range") && !params.get("from")) {
+      params.set("range", "24h")
+    }
+    update({ step: nextStep, status: "active", demo: demoState })
+    navigate(`/trace?${params}`)
   }
   const move = (next: GuideStep) =>
     update({ ...progress, step: next, status: "active" })
@@ -577,7 +599,7 @@ function GuideSession({
         }
       }
       params.set("source_system", "signoz")
-      params.set("demo_scene", `${scenario}-${Date.now()}`)
+      params.set("demo_scene", nextDemoScene(scenario))
       if (scenario === "session") {
         params.set("view", "session")
         params.set("sessionId", receipt.scenarios.session.session_id)
@@ -635,6 +657,15 @@ function GuideSession({
         "data-guide-period",
         "data-guide-job",
         "data-guide-task",
+        "data-guide-assistant-open",
+        "data-guide-trace-scope",
+        "data-guide-local-mode",
+        "data-guide-last-topic",
+        "data-guide-last-call-type",
+        "data-guide-last-outcome",
+        "data-guide-last-model",
+        "data-guide-last-refs-count",
+        "data-guide-last-cited-ids",
         "data-state",
         "aria-pressed",
         "aria-expanded",
@@ -670,6 +701,28 @@ function GuideSession({
     active && demo ? visible('[data-product-guide="mcp-import"]') : null
   const assistantCost =
     active && demo ? visible('[data-product-guide="assistant-cost"]') : null
+  const traceAssistantEl =
+    active && demo
+      ? (detail?.querySelector<HTMLElement>(
+          '[data-testid="trace-assistant"]'
+        ) ?? null)
+      : null
+  const traceAssistantOpen =
+    traceAssistantEl?.dataset.guideAssistantOpen === "true"
+  const assistantLocalMode = traceAssistantEl?.dataset.guideLocalMode === "true"
+  const assistantLastTopic = traceAssistantEl?.dataset.guideLastTopic ?? ""
+  const assistantLastCallType =
+    traceAssistantEl?.dataset.guideLastCallType ?? ""
+  const assistantLastOutcome = traceAssistantEl?.dataset.guideLastOutcome ?? ""
+  const assistantLastModel = traceAssistantEl?.dataset.guideLastModel === "true"
+  const assistantLastRefsCount = Number(
+    traceAssistantEl?.dataset.guideLastRefsCount ?? "0"
+  )
+  const assistantLastCitedIdsRaw =
+    traceAssistantEl?.dataset.guideLastCitedIds ?? ""
+  const assistantLastCitedIds = assistantLastCitedIdsRaw
+    .split(",")
+    .filter(Boolean)
   const assistantReady = assistantCost?.dataset.guideState === "ready"
   const assistantTurns = Number(assistantCost?.dataset.guideTurns ?? "0")
   const assistantTopic = assistantCost?.dataset.guideTopic ?? ""
@@ -734,10 +787,29 @@ function GuideSession({
       targetDetail &&
       detail?.dataset.guideState === "ready"
     ) {
-      // The demo Trace always has MCP evidence. The drawer can report ready
-      // before the enhanced summary is measurable, especially on replay.
-      next = demo ? "enhanced" : "check"
+      // Insert the skippable local AVA investigation exercise before revealing
+      // the timeout in the MCP enhanced view when a comparison trace exists.
+      next = demo?.comparisonTraceId
+        ? "investigateB"
+        : demo
+          ? "enhanced"
+          : "check"
     }
+    const investigatedNext = nextInvestigateStep({
+      step,
+      hasDemo: !!demo,
+      traceId: detail?.dataset.guideTrace,
+      demoTraceId: demo?.traceId,
+      comparisonTraceId: demo?.comparisonTraceId,
+      localMode: assistantLocalMode,
+      lastModel: assistantLastModel,
+      lastTopic: assistantLastTopic,
+      lastCallType: assistantLastCallType,
+      lastOutcome: assistantLastOutcome,
+      lastCitedIds: assistantLastCitedIdsRaw.split(",").filter(Boolean),
+      selectedSpanId: detail?.dataset.guideSelected,
+    })
+    if (investigatedNext) next = investigatedNext
     if (step === "enhanced" && targetDetail && mcpSpan) next = "enhancedCall"
     if (step === "enhancedCall" && targetDetail && mcpSummary) next = "enhanced"
     if (["mcpConfig", "mcpImport"].includes(step)) {
@@ -870,6 +942,12 @@ function GuideSession({
     targetDetail,
     demoInRawMode,
     demoEvidence,
+    assistantLocalMode,
+    assistantLastTopic,
+    assistantLastCallType,
+    assistantLastOutcome,
+    assistantLastModel,
+    assistantLastCitedIdsRaw,
     demo,
     progress,
     setup,
@@ -887,6 +965,10 @@ function GuideSession({
     traces: demo
       ? `[data-product-guide="trace-row"][data-guide-trace="${demo.traceId}"]`
       : '[data-product-guide="trace-row"]',
+    investigateB: '[data-testid="trace-assistant-open"]',
+    investigateInspectB: '[data-testid="trace-evidence"]',
+    investigateA: '[data-testid="trace-assistant-open"]',
+    investigateDone: '[data-testid="trace-assistant"]',
     enhanced: '[data-product-guide="mcp-summary"]',
     enhancedCall: '[data-product-guide="mcp-span"]',
     mcpConfig: '[data-product-guide="mcp-config-open"]',
@@ -1305,6 +1387,84 @@ function GuideSession({
       }
     }
   }
+  const isInvestigateStep = investigateSteps.includes(
+    step as (typeof investigateSteps)[number]
+  )
+  if (isInvestigateStep && demo) {
+    const expectsTraceB =
+      step === "investigateB" || step === "investigateInspectB"
+    const expectedTraceId = expectsTraceB
+      ? demo.traceId
+      : demo.comparisonTraceId
+    if (!detail) {
+      message = "traces"
+      target = visible(selectors.traces)
+      action = null
+    } else if (detail.dataset.guideState !== "ready") {
+      message =
+        detail.dataset.guideState === "error" ? "detailError" : "loading"
+      target = detail
+      action = null
+    } else if (
+      expectedTraceId &&
+      detail.dataset.guideTrace !== expectedTraceId
+    ) {
+      message = "demoOtherTrace"
+      target = detail
+      action = expectsTraceB ? "returnToTraceB" : "openComparisonTrace"
+    } else if (step === "investigateB") {
+      if (!traceAssistantOpen) {
+        message = "investigateOpenB"
+        target =
+          visibleIn(detail, '[data-testid="trace-assistant-open"]') ?? detail
+      } else {
+        message = "investigateB"
+        target = visibleIn(detail, '[data-testid="trace-assistant"]') ?? detail
+      }
+      action = null
+    } else if (step === "investigateInspectB") {
+      const selectedSpan = detail.dataset.guideSelected
+      const inspectedCitedSpan =
+        !!selectedSpan &&
+        (assistantLastCitedIds.length === 0 ||
+          assistantLastCitedIds.includes(selectedSpan))
+      if (assistantLastTopic === "errors" && assistantLastRefsCount === 0) {
+        message = "investigateNoFailuresB"
+        target = visibleIn(detail, '[data-testid="trace-assistant"]') ?? detail
+        action = "openComparisonTrace"
+      } else if (inspectedCitedSpan && !traceAssistantOpen) {
+        message = "investigateInspectDone"
+        target =
+          visibleIn(detail, '[data-product-guide="span-details"]') ?? detail
+        action = "openComparisonTrace"
+      } else {
+        message = "investigateInspectB"
+        target =
+          visibleIn(
+            detail,
+            '[data-testid="trace-assistant"] [data-testid="trace-evidence"]'
+          ) ??
+          visibleIn(detail, '[data-testid="trace-assistant"]') ??
+          visibleIn(detail, '[data-testid="trace-assistant-open"]') ??
+          detail
+        action = null
+      }
+    } else if (step === "investigateA") {
+      if (!traceAssistantOpen) {
+        message = "investigateOpenA"
+        target =
+          visibleIn(detail, '[data-testid="trace-assistant-open"]') ?? detail
+      } else {
+        message = "investigateA"
+        target = visibleIn(detail, '[data-testid="trace-assistant"]') ?? detail
+      }
+      action = null
+    } else if (step === "investigateDone") {
+      message = "investigateDone"
+      target = visibleIn(detail, '[data-testid="trace-assistant"]') ?? detail
+      action = "continueToMcp"
+    }
+  }
   if (step === "unknownUsage") {
     if (detail && detail.dataset.guideState !== "ready") {
       message =
@@ -1448,6 +1608,12 @@ function GuideSession({
     if (action === "openReleaseReview" && demo) openDemoSubagent(demo)
     if (action === "openTraceAssistant" && demo) openDemoAssistant(demo)
     if (action === "openUnknownUsage" && demo) openDemoUnknownUsage(demo)
+    if (action === "openComparisonTrace" && demo?.comparisonTraceId)
+      openDemoTraceById(demo, demo.comparisonTraceId, "investigateA")
+    if (action === "returnToTraceB" && demo)
+      openDemoTraceById(demo, demo.traceId, step)
+    if (action === "continueToMcp" && demo)
+      openDemoTraceById(demo, demo.traceId, "enhanced")
     if (action === "viewTraces") {
       move("traces")
       navigate(guideRoute("/trace", location.search))
@@ -1607,6 +1773,7 @@ function GuideSession({
             growthAction: t("traceAssistant.costQA.askByGrowth"),
             savingsAction: t("traceAssistant.costQA.askSavings"),
             currentAction: t("traceAssistant.costQA.askTotal"),
+            question: t("productGuide.demo.investigateQuestion"),
           })}
           title={t("productGuide.title")}
           phase={
@@ -1615,37 +1782,39 @@ function GuideSession({
                   `productGuide.phases.${
                     step === "qualityBoard"
                       ? "quality"
-                      : assistantSteps.includes(
-                            step as (typeof assistantSteps)[number]
-                          )
-                        ? "assistant"
-                        : subagentSteps.includes(
-                              step as (typeof subagentSteps)[number]
+                      : isInvestigateStep
+                        ? "investigate"
+                        : assistantSteps.includes(
+                              step as (typeof assistantSteps)[number]
                             )
-                          ? "subagent"
-                          : step === "skillShortfall"
-                            ? "skill"
-                            : step === "unknownUsage"
-                              ? "unknownUsage"
-                              : step.startsWith("compare")
-                                ? "compare"
-                                : [
-                                      "enhanced",
-                                      "enhancedCall",
-                                      "mcpConfig",
-                                      "mcpImport",
-                                      "mcpConfigReady",
-                                    ].includes(step)
-                                  ? "mcp"
+                          ? "assistant"
+                          : subagentSteps.includes(
+                                step as (typeof subagentSteps)[number]
+                              )
+                            ? "subagent"
+                            : step === "skillShortfall"
+                              ? "skill"
+                              : step === "unknownUsage"
+                                ? "unknownUsage"
+                                : step.startsWith("compare")
+                                  ? "compare"
                                   : [
-                                        "check",
-                                        "chooseDiagnoser",
-                                        "run",
-                                        "result",
-                                        "evidence",
+                                        "enhanced",
+                                        "enhancedCall",
+                                        "mcpConfig",
+                                        "mcpImport",
+                                        "mcpConfigReady",
                                       ].includes(step)
-                                    ? "diagnosis"
-                                    : "dashboard"
+                                    ? "mcp"
+                                    : [
+                                          "check",
+                                          "chooseDiagnoser",
+                                          "run",
+                                          "result",
+                                          "evidence",
+                                        ].includes(step)
+                                      ? "diagnosis"
+                                      : "dashboard"
                   }`
                 )
               : undefined
@@ -1659,34 +1828,59 @@ function GuideSession({
           actionLabel={action ? t(`productGuide.actions.${action}`) : null}
           onAction={onAction}
           secondaryActionLabel={
-            (action === "importConfig" ||
-              (step === "mcpConfig" && !mcpImport)) &&
-            visible(selectors.check)
-              ? t("productGuide.actions.continueToDiagnosis")
-              : (step === "compareEvidence" && action === "viewQualityBoard") ||
-                  (step === "qualityBoard" &&
-                    message === "qualityBoard" &&
-                    action !== null &&
-                    action !== "finish") ||
-                  (step === "assistantDone" &&
-                    message === "assistantDone" &&
-                    action === "openUnknownUsage") ||
-                  (step === "subagentPreviews" &&
-                    (message === "subagentPreviews" ||
-                      message === "subagentExpandCallList") &&
-                    action === "openTraceAssistant")
-                ? t("productGuide.actions.finish")
-                : step === "skillShortfall" &&
-                    message === "skillShortfall" &&
-                    demo?.subagentTraceId
-                  ? t("productGuide.actions.openReleaseReview")
-                  : step === "unknownUsage" &&
-                      message === "unknownUsage" &&
-                      demo?.costScene
-                    ? t("productGuide.actions.openTraceAssistant")
-                    : undefined
+            isInvestigateStep && step !== "investigateDone"
+              ? t("productGuide.actions.skipExercise")
+              : step === "investigateDone"
+                ? t("productGuide.actions.connectOwnProject")
+                : (action === "importConfig" ||
+                      (step === "mcpConfig" && !mcpImport)) &&
+                    visible(selectors.check)
+                  ? t("productGuide.actions.continueToDiagnosis")
+                  : (step === "compareEvidence" &&
+                        action === "viewQualityBoard") ||
+                      (step === "qualityBoard" &&
+                        message === "qualityBoard" &&
+                        action !== null &&
+                        action !== "finish") ||
+                      (step === "assistantDone" &&
+                        message === "assistantDone" &&
+                        action === "openUnknownUsage") ||
+                      (step === "subagentPreviews" &&
+                        (message === "subagentPreviews" ||
+                          message === "subagentExpandCallList") &&
+                        action === "openTraceAssistant")
+                    ? t("productGuide.actions.finish")
+                    : step === "skillShortfall" &&
+                        message === "skillShortfall" &&
+                        demo?.subagentTraceId
+                      ? t("productGuide.actions.openReleaseReview")
+                      : step === "unknownUsage" &&
+                          message === "unknownUsage" &&
+                          demo?.costScene
+                        ? t("productGuide.actions.openTraceAssistant")
+                        : undefined
           }
           onSecondaryAction={() => {
+            if (isInvestigateStep && step !== "investigateDone" && demo) {
+              if (detail?.dataset.guideTrace !== demo.traceId)
+                openDemoTraceById(demo, demo.traceId, "enhanced")
+              else move("enhanced")
+              return
+            }
+            if (step === "investigateDone") {
+              const connectParams = new URLSearchParams(
+                guideRoute("/access", location.search).split("?")[1]
+              )
+              connectParams.delete("agent")
+              connectParams.delete("agent_uuid")
+              update({
+                ...progress,
+                step: "investigateDone",
+                status: "completed",
+              })
+              navigate(`/access?${connectParams}`)
+              return
+            }
             if (
               (action === "importConfig" ||
                 (step === "mcpConfig" && !mcpImport)) &&

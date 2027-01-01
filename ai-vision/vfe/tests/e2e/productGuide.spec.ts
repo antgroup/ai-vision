@@ -74,6 +74,17 @@ async function prepareGuide(
   return { state, errors, text, card }
 }
 
+async function skipTimeoutExercise({
+  card,
+  text,
+}: Pick<Awaited<ReturnType<typeof prepareGuide>>, "card" | "text">) {
+  await expect(card).toContainText(text("steps.investigateOpenB"))
+  await card
+    .getByRole("button", { name: text("actions.skipExercise"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.enhanced"))
+}
+
 async function openLangfuseEdit(page: Page, savedFramework = "langchain") {
   const { state } = await prepareGuide(
     page,
@@ -1321,8 +1332,8 @@ test("demo consent, MCP config readback, diagnosis evidence and comparison requi
     content: '[data-product-guide="mcp-summary"] { visibility: hidden; }',
   })
   await page.locator('[data-product-guide="trace-row"]').click()
+  await skipTimeoutExercise({ card, text })
   const mcp = page.locator('[data-product-guide="mcp-summary"]')
-  await expect(card).toContainText(text("steps.enhanced"))
   await expect(mcp).toBeHidden()
   await hiddenSummary.evaluate((style) => style.remove())
   await expect(mcp).toBeVisible()
@@ -1682,6 +1693,7 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
     await route.fallback()
   })
   await page.locator('[data-product-guide="trace-row"]').click()
+  await skipTimeoutExercise({ card, text })
   await page
     .locator('[data-product-guide="mcp-summary"]')
     .getByRole("row")
@@ -2775,6 +2787,7 @@ test("pausing during diagnosis submission keeps the walkthrough paused after the
     .getByRole("button", { name: text("actions.viewTraces"), exact: true })
     .click()
   await page.locator('[data-product-guide="trace-row"]').first().click()
+  await skipTimeoutExercise({ card, text })
   await page.locator('[data-product-guide="open-check"]').click()
   await page
     .locator('[data-product-guide="diagnosis-select"]')
@@ -2848,6 +2861,7 @@ test("independent diagnosis while paused preserves the guided Quality Board batc
     .getByRole("button", { name: text("actions.viewTraces"), exact: true })
     .click()
   await page.locator('[data-product-guide="trace-row"]').first().click()
+  await skipTimeoutExercise({ card, text })
   await page.locator('[data-product-guide="open-check"]').click()
   await page
     .locator('[data-product-guide="diagnosis-select"]')

@@ -969,9 +969,26 @@ function Conversation({
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
+  const lastAnswer = answers.at(-1)
+  const lastCitedIds =
+    lastAnswer && !lastAnswer.model && scope === "spans"
+      ? lastAnswer.refs
+          .map((ref) => rows[ref - 1]?.id)
+          .filter((id): id is string => Boolean(id))
+          .join(",")
+      : ""
   return (
     <section
       data-testid="trace-assistant"
+      data-guide-assistant-open={hidden ? "false" : "true"}
+      data-guide-trace-scope={scope}
+      data-guide-local-mode={!connection && !analyzing ? "true" : "false"}
+      data-guide-last-topic={lastAnswer?.topic ?? ""}
+      data-guide-last-call-type={lastAnswer?.selection?.filters.type ?? ""}
+      data-guide-last-outcome={lastAnswer?.selection?.filters.outcome ?? ""}
+      data-guide-last-model={lastAnswer?.model ? "true" : "false"}
+      data-guide-last-refs-count={String(lastAnswer?.refs.length ?? 0)}
+      data-guide-last-cited-ids={lastCitedIds}
       aria-label={t("traceAssistant.title")}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-col bg-background",
