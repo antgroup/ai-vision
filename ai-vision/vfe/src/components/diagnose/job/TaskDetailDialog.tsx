@@ -36,7 +36,9 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskDTO } from "../types"
+import { newestTask, retryTaskRead, taskRetryDelay } from "./taskProgress"
+import { TaskProgressPanel } from "./TaskProgressPanel"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
@@ -70,12 +72,32 @@ export function TaskDetailDialog({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   const taskQuery = useQuery({
-    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
+    queryKey: [
+      "diagnose-task",
+      spaceId,
+      taskUuid,
+      user?.user_uuid,
+      taskReadId,
+      job?.uuid,
+      currentAgent?.uuid,
+    ],
     queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
     enabled: !!taskUuid && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
-    retry: false,
+    retry: (_count, error) => retryTaskRead(error),
+    retryDelay: taskRetryDelay,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: (query) => {
+      if (query.state.error) return false
+      const status = query.state.data?.status
+      return status && ["pending", "dispatched", "running"].includes(status)
+        ? 2000
+        : false
+    },
+    structuralSharing: (previous, next) =>
+      newestTask(previous as TaskDTO | undefined, next as TaskDTO),
   })
 
   const cancelMutation = useMutation({
@@ -228,6 +250,19 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
+              {scope &&
+              task.status === "running" &&
+              !task.source_data_deleted ? (
+                <dd className="col-span-full mt-2 min-w-0">
+                  <TaskProgressPanel
+                    progress={task.progress}
+                    reconnecting={
+                      !!taskQuery.failureReason || taskQuery.isPaused
+                    }
+                  />
+                </dd>
+              ) : null}
+
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
               task.status === "failed" &&
@@ -251,9 +286,7 @@ export function TaskDetailDialog({
 
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
-              (task.stats ||
-                task.status === "succeeded" ||
-                task.status === "failed") ? (
+              (task.status === "succeeded" || task.status === "failed") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />

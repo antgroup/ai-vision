@@ -1021,11 +1021,11 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 **错误**：`404` job 不存在，`409` 冻结配置发生锁冲突，可重试，`422` job 已 disabled
 
-> **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后,每 3s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
+> **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后，执行详情每 2s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
 >
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+> During execution the detail dialog reads optional `progress`. See §5 for final `stats`.
 
 ---
 
@@ -1074,6 +1074,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "attempt": 0,
       "msg": "",
       "stats": null,
+      "progress": null,
       "gmt_create": "2026-06-07T10:00:00+08:00",
       "gmt_modified": "2026-06-07T10:00:00+08:00"
     }
@@ -1116,7 +1117,29 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
+
+**Live progress on Task GET and List**
+
+`progress` is nullable. It is available only during the current running attempt with
+an available source. Before the first observation or after completion it is null.
+The UI checks the Task identity, attempt and increasing sequence. It flags snapshots
+older than ten seconds and retries transient reads with backoff respecting `Retry-After`.
+
+| Field | Meaning |
+|---|---|
+| `attempt`, `sequence`, `updated_at` | Current attempt, per-attempt sequence and UTC observation time |
+| `stage`, `stage_ms`, `elapsed_ms` | Active stage, accumulated wall milliseconds per stage and elapsed attempt time |
+| `completed_samples`, `total_samples` | Finished selected Traces and selected count, null total until selection completes |
+| `completed_checks`, `total_checks` | Resolved Trace and Diagnoser pairs, including skips, and planned pairs, null total until selection completes |
+| `samples_per_second`, `checks_per_second` | Recent rates over up to 30 seconds |
+| `cumulative_work_ms` | Sum of executor times, including work in flight. Overlapping work can exceed elapsed time. |
+| `evaluators[]` | Up to 12 entries ordered by active status then work. Each has `uuid`, `name`, `mode`, `active`, `completed` and `work_ms`. |
+
+The stages are `starting`, `retrieval` (target lookup), `selection`, `pre_evaluation`,
+`hydration` (Trace span retrieval), `evaluation` and `finalizing`. With 100 selected
+Traces and three Diagnosers, the live plan has 300 checks. A retry adds work to its
+executor without increasing this count. Final `stats` retain their per-metric counters,
+including when a single Diagnoser emits multiple metrics.
 
 ### GET /api/v1/task/{uuid}
 

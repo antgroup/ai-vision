@@ -75,6 +75,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.progress import EvaluationProgress
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -459,6 +460,8 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._session_factory = session_factory
+        self._progress = EvaluationProgress()
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -519,6 +522,9 @@ class Runner:
             if task is None:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
+            self._progress = EvaluationProgress()
+            if self._session_factory is not None:
+                self._progress.start(self._session_factory, task.uuid, self.self_uuid, task.attempt)
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -589,6 +595,7 @@ class Runner:
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
+            self._progress.close()
             self._active_acc = None
             self._execution_snapshot = None
             self._native_sources = {}
@@ -975,6 +982,7 @@ class Runner:
             request.name for item in prepared for request in item["pre_evaluate_span_fields"]
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
+        self._progress.stage("retrieval")
         phase1_started = time.perf_counter()
         explicit_rows = None
         stamps = {}
@@ -1037,6 +1045,7 @@ class Runner:
         selector_metadata = {}
         scanned_trace_ids = len(keys)
         if selector is not None:
+            self._progress.stage("selection")
             selector_visible = tuple(
                 dict.fromkeys(
                     ("trace_id", "start_time_unix_nano", "name", *sorted(selector_fields))
@@ -1067,6 +1076,7 @@ class Runner:
             keys = selection.selected_target_ids
             selector_metadata = selection.target_metadata
             acc.set_selector(selection.stats)
+        self._progress.plan(len(keys), len(prepared))
         acc.record_source("total", len(keys))
         self._log.info(
             "runner.phase1_done",
@@ -1099,6 +1109,7 @@ class Runner:
             pre_evaluate_rows = [
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
+            self._progress.stage("pre_evaluation")
             pre_evaluate_started = time.perf_counter()
             plans = self._pre_evaluate_batch(task, prepared, batch, pre_evaluate_rows)
             pre_evaluate_elapsed_ms = round((time.perf_counter() - pre_evaluate_started) * 1000)
@@ -1107,6 +1118,7 @@ class Runner:
                 str(key) for key in batch if plans[str(key)]["evaluate_diagnoser_uuids"]
             ]
             stats_only_batch = not evaluate_target_ids
+            self._progress.stage("hydration")
             hydrate_started = time.perf_counter()
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
@@ -1171,6 +1183,7 @@ class Runner:
                 hydrate_elapsed_ms=hydrate_elapsed_ms,
             )
 
+            self._progress.stage("evaluation")
             evaluate_started = time.perf_counter()
             saved_records += self._evaluate_all(
                 task,
@@ -1203,6 +1216,7 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        self._progress.stage("finalizing")
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
@@ -1301,7 +1315,12 @@ class Runner:
                     )
                     continue
                 pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                    (
+                        item,
+                        _DIAGNOSIS_POOL.submit(
+                            self._progress.evaluate, execute_with_applicability, d, executor, trace
+                        ),
+                    )
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
@@ -1461,4 +1480,5 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
+            self._progress.complete_sample()
         return saved_records

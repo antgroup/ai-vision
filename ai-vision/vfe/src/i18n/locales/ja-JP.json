@@ -1518,6 +1518,31 @@
         "enabled": "稼働中",
         "disabled": "無効"
       },
+      "progress": {
+        "title": "評価の進捗",
+        "updated": "更新時刻",
+        "waiting": "最初の更新を待っています",
+        "stale": "更新が遅れています",
+        "reconnecting": "再接続中",
+        "samples": "サンプル",
+        "checks": "チェック",
+        "recent": "直近",
+        "elapsed": "経過時間",
+        "work": "評価器の累積時間",
+        "parallel": "並列処理の時間は重複するため、累積時間が経過時間を超える場合があります。",
+        "llm": "モデル",
+        "rule": "ルール",
+        "active": "実行中",
+        "stages": {
+          "starting": "起動",
+          "retrieval": "トレース検索",
+          "selection": "選択",
+          "pre_evaluation": "事前評価",
+          "hydration": "トレース取得",
+          "evaluation": "評価",
+          "finalizing": "終了処理"
+        }
+      },
       "taskStatus": {
         "pending": "待機中",
         "dispatched": "割り当て済み",

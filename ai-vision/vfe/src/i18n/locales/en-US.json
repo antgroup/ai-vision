@@ -1539,6 +1539,31 @@
         "enabled": "Running",
         "disabled": "Disabled"
       },
+      "progress": {
+        "title": "Live evaluation progress",
+        "updated": "Updated",
+        "waiting": "Waiting for the first update",
+        "stale": "Update overdue",
+        "reconnecting": "Reconnecting",
+        "samples": "Samples",
+        "checks": "Checks",
+        "recent": "Recent",
+        "elapsed": "Elapsed",
+        "work": "Evaluator work",
+        "parallel": "Parallel times overlap and can exceed elapsed time.",
+        "llm": "LLM",
+        "rule": "Rule",
+        "active": "Active",
+        "stages": {
+          "starting": "Starting",
+          "retrieval": "Trace lookup",
+          "selection": "Selection",
+          "pre_evaluation": "Pre-evaluation",
+          "hydration": "Trace retrieval",
+          "evaluation": "Evaluation",
+          "finalizing": "Finalizing"
+        }
+      },
       "taskStatus": {
         "pending": "Queued",
         "dispatched": "Dispatched",

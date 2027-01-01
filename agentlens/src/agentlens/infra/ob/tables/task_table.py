@@ -6,12 +6,32 @@ from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
+from agentlens.domain.task_progress import PROGRESS_KEY, TaskProgress
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 
 
+def _read_progress(stats: dict, worker: str, attempt: int) -> TaskProgress | None:
+    if not isinstance(stats, dict) or set(stats) != {PROGRESS_KEY}:
+        return None
+    value = stats[PROGRESS_KEY]
+    if not isinstance(value, dict) or value.get("worker") != worker:
+        return None
+    try:
+        candidate = TaskProgress.model_validate(value.get("progress"))
+    except ValueError:
+        return None
+    return candidate if candidate.attempt == attempt else None
+
+
 def _to_domain(m: TaskModel) -> Task:
+    stats, progress = m.stats, None
+    if isinstance(stats, dict) and PROGRESS_KEY in stats:
+        # 临时封装不能作为 TaskStats 传给读取者，即使存储值损坏或任务已被接管。
+        stats = None
+        if m.status == TaskStatus.RUNNING and m.worker:
+            progress = _read_progress(m.stats, m.worker, m.attempt)
     return Task(
         uuid=m.uuid,
         job_uuid=m.job_uuid,
@@ -26,7 +46,8 @@ def _to_domain(m: TaskModel) -> Task:
         gmt_modified=m.gmt_modified,
         creator=m.creator,
         modifier=m.modifier,
-        stats=m.stats,
+        stats=stats,
+        progress=progress,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
     )
@@ -268,6 +289,36 @@ class TaskTable:
         self.s.commit()
         return r.rowcount > 0
 
+    def publish_progress(self, uuid: str, worker: str, progress: TaskProgress) -> bool:
+        # 只更新非终态临时数据。保留 gmt_modified，避免改变执行历史的排序。
+        owner = (
+            TaskModel.uuid == uuid,
+            TaskModel.worker == worker,
+            TaskModel.attempt == progress.attempt,
+            TaskModel.status == TaskStatus.RUNNING.value,
+        )
+        require_current_trace_writers(self.s)
+        row = self.s.execute(select(TaskModel.stats).where(*owner).with_for_update()).one_or_none()
+        if row is None:
+            self.s.commit()
+            return False
+        if row.stats is not None:
+            previous = _read_progress(row.stats, worker, progress.attempt)
+            if previous is None or previous.sequence >= progress.sequence:
+                self.s.commit()
+                return False
+        payload = {"worker": worker, "progress": progress.model_dump(mode="json")}
+        result = self.s.execute(
+            update(TaskModel)
+            .where(*owner)
+            .values(
+                stats={PROGRESS_KEY: payload},
+                gmt_modified=TaskModel.gmt_modified,
+            )
+        )
+        self.s.commit()
+        return result.rowcount > 0
+
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(
             update(TaskModel)
@@ -293,6 +344,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 started_at=None,
+                stats=None,
                 gmt_modified=datetime.now(),
             )
         )
@@ -314,9 +366,8 @@ class TaskTable:
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
+            "stats": stats,
         }
-        if stats is not None:
-            values["stats"] = stats
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -346,9 +397,8 @@ class TaskTable:
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
+            "stats": stats,
         }
-        if stats is not None:
-            values["stats"] = stats
         r = self.s.execute(
             update(TaskModel)
             .where(
