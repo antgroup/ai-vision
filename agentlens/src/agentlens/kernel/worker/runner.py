@@ -67,6 +67,7 @@ from agentlens.domain.task_stats import (
 )
 from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
+from agentlens.infra.llm_judge.connection_gate import TASK_QUEUE_TIMEOUT_SEC
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -75,6 +76,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.judge_lanes import JudgeLanes
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -106,6 +108,7 @@ DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
 DEFAULT_PRE_EVALUATE_BATCH_SIZE = 100
 _DIAGNOSIS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="diagnosis")
+_JUDGE_LANES = JudgeLanes()
 _ANSWER_PREVIEW = 500
 
 
@@ -702,6 +705,8 @@ class Runner:
             if executor is None:
                 executor = ExecutorRegistry.create(d.mode.value, exec_name, runtime_spec)
                 self._executor_cache[d.uuid] = executor
+                if isinstance(executor, LlmMetricExecutor):
+                    executor.queue_timeout_sec = TASK_QUEUE_TIMEOUT_SEC
                 if runtime_spec.get("sandbox", {}).get("mode") == "sandbox":
                     from agentlens.diagnoser.executors.rule.custom.executor import (
                         RuleCustomExecutor,
@@ -1300,9 +1305,13 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
-                )
+                if isinstance(executor, LlmMetricExecutor) and executor.connection_uuid:
+                    future = _JUDGE_LANES.submit(
+                        executor.connection_uuid, execute_with_applicability, executor, trace
+                    )
+                else:
+                    future = _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace)
+                pending.append((item, future))
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:

@@ -113,6 +113,12 @@ def _valid_attribution_text(value: Any) -> bool:
     return True
 
 
+def _connection_uuid(spec: dict[str, Any]) -> str | None:
+    # Lookups follow the database collation, so other spellings of one identity share its limits.
+    value = spec.get("model_connection_uuid")
+    return (value.strip().lower() or None) if isinstance(value, str) else None
+
+
 def _build_judge(spec: dict[str, Any]) -> LLMJudge:
     model = spec.get("model") or {}
     base_url = model.get("endpoint")
@@ -140,6 +146,7 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         model_id,
         enable_thinking=enable_thinking,
         temperature=float(temperature),
+        connection_uuid=_connection_uuid(spec),
         **runtime_options,
     )
 
@@ -216,10 +223,17 @@ class LlmMetricExecutor(Executor):
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+        self.queue_timeout_sec: float | None = None
+
+    @property
+    def connection_uuid(self) -> str | None:
+        return _connection_uuid(self.spec)
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
             self._judge = _build_judge(self.spec)
+            if self.queue_timeout_sec is not None:
+                self._judge.queue_timeout_sec = self.queue_timeout_sec
         return self._judge
 
     def close(self) -> None:

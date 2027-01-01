@@ -14,6 +14,7 @@ import json
 import math
 import re
 import time
+from threading import Event
 from typing import Any
 
 import httpx
@@ -26,6 +27,12 @@ from agentlens.infra.llm_judge.attempts import (
     AttemptObservation,
     AttemptRefused,
     TokenUsage,
+)
+from agentlens.infra.llm_judge.connection_gate import (
+    DEFAULT_QUEUE_TIMEOUT_SEC,
+    AdmissionRefused,
+    CallAdmission,
+    connection_gate,
 )
 from agentlens.logging import get_logger
 
@@ -384,6 +391,7 @@ class LLMJudge:
         max_tokens: int | None = None,
         transport: httpx.BaseTransport | None = None,
         response_limit_bytes: int | None = None,
+        connection_uuid: str | None = None,
     ) -> None:
         normalized_endpoint = base_url.strip().rstrip("/")
         self._anthropic_compatible = normalized_endpoint == "https://api.anthropic.com/v1"
@@ -408,6 +416,10 @@ class LLMJudge:
         )
         self.reasoning_effort = reasoning_effort
         self.max_tokens = max_tokens
+        self.queue_timeout_sec = DEFAULT_QUEUE_TIMEOUT_SEC
+        self._connection_uuid = connection_uuid
+        self._gate = connection_gate(connection_uuid) if connection_uuid else None
+        self._closed = Event()
         self._log = get_logger("llm_judge")
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
@@ -464,22 +476,25 @@ class LLMJudge:
         retry_count = (
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
+        admission = CallAdmission(self._gate, self.queue_timeout_sec, self._closed)
         for attempt in range(retry_count + 1):
             ticket = None
-            if attempts is not None:
-                try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
             parsed = None
             stop_retry = False
             usage = TokenUsage()
             try:
-                resp = self._post(url, payload, headers)
+                # Queue first: only an admitted attempt may claim request budget.
+                with admission.attempt():
+                    if attempts is not None:
+                        ticket = self._claim(attempts)
+                    admission.confirm()
+                    count += 1
+                    resp = self._post(url, payload, headers, admission)
+                    admission.clean = resp.is_success
+            except AdmissionRefused as exc:
+                last_err = f"{last_err}; {exc}" if last_err else str(exc)
+                failure_kind = failure_kind or "not_admitted"
+                break
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
@@ -571,10 +586,33 @@ class LLMJudge:
         error.observations = observations
         raise error
 
-    def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
-            return self._client.post(url, json=payload, headers=headers)
+    @staticmethod
+    def _claim(attempts: AttemptHooks) -> str:
+        try:
+            ticket = attempts.claim()
+            attempts.dispatch(ticket)
+        except AttemptRefused:
+            raise
+        except Exception:
+            raise AttemptAuditError("request permission persistence failed") from None
+        return ticket
+
+    def _post(
+        self, url: str, payload: dict, headers: dict, admission: CallAdmission
+    ) -> httpx.Response:
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
+            if response.status_code == 429:
+                # Act on the headers. The body may stall or time out.
+                cooldown = admission.rate_limited(response.headers.get("Retry-After"))
+                if cooldown is not None:
+                    self._log.warning(
+                        "llm_judge.rate_limited",
+                        model_connection_uuid=self._connection_uuid,
+                        cooldown_sec=round(cooldown, 1),
+                    )
+            if self.response_limit_bytes is None:
+                response.read()
+                return response
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
@@ -714,4 +752,7 @@ class LLMJudge:
         return result
 
     def close(self) -> None:
+        self._closed.set()
+        if self._gate is not None:
+            self._gate.wake()
         self._client.close()
