@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react"
 import {
+  ArrowRight,
   Bot,
   CircleDollarSign,
   CircleHelp,
@@ -28,6 +29,7 @@ import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
 import { getCurrentLocale } from "@/i18n"
+import { PilotCapturePreview } from "./PilotCapturePreview"
 
 export interface DemoReceipt {
   agent_uuid: string
@@ -193,6 +195,9 @@ function readDemoSession(
   })
 }
 
+const contentLayout =
+  "grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden [@media(max-height:420px)]:grid-rows-[auto_auto_auto] [@media(max-height:420px)]:overflow-y-auto"
+
 export function DemoConsentDialog({
   spaceId,
   hasDemoAgent,
@@ -215,6 +220,8 @@ export function DemoConsentDialog({
   const [status, setStatus] = useState<"confirm" | "working" | "error">(
     "confirm"
   )
+  // Null until the capture preview is first opened, then whether it is showing.
+  const [previewing, setPreviewing] = useState<boolean | null>(null)
   useEffect(
     () => () => {
       const controller = request.current
@@ -348,12 +355,29 @@ export function DemoConsentDialog({
     onClose()
   }
 
+  if (previewing)
+    return (
+      <Dialog open onOpenChange={(open) => !open && close()}>
+        <DialogContent
+          size="detail"
+          showCloseButton={false}
+          className={contentLayout}
+        >
+          <PilotCapturePreview
+            spaceId={spaceId}
+            onBack={() => setPreviewing(false)}
+            onOpenSetup={close}
+          />
+        </DialogContent>
+      </Dialog>
+    )
+
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
         size="detail"
         showCloseButton={false}
-        className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden [@media(max-height:420px)]:grid-rows-[auto_auto_auto] [@media(max-height:420px)]:overflow-y-auto"
+        className={contentLayout}
       >
         <DialogHeader>
           <DialogTitle>{t("productGuide.demo.entry")}</DialogTitle>
@@ -412,6 +436,27 @@ export function DemoConsentDialog({
               ))}
             </div>
           </fieldset>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <div className="min-w-0 flex-1 basis-64">
+              <h3 className="text-sm font-medium">
+                {t("productGuide.demo.capturePreview.title")}
+              </h3>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {t("productGuide.demo.capturePreview.entryHelp")}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              // Returning from the preview puts focus back where it left.
+              autoFocus={previewing === false}
+              disabled={status === "working"}
+              onClick={() => setPreviewing(true)}
+            >
+              {t("productGuide.demo.capturePreview.open")}
+              <ArrowRight aria-hidden="true" />
+            </Button>
+          </div>
         </div>
         <div className="space-y-2">
           {status === "working" && (

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import matrix from "../../../aivision-py-be/apps/core/services/agent-platform-support.json" with { type: "json" }
+import { simulatedTask } from "../../src/components/product-guide/pilotCaptureFixture"
 import { pilotConfiguration } from "../../src/pages/onboarding/pilotSetup"
 import { prepare, uiText } from "./traceLabs.fixtures"
 import { localVersionObservation } from "./version.fixtures"
@@ -121,7 +122,11 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
             status: 1,
             gmt_create: "2026-12-08T00:00:00Z",
             role: 1,
-            permissions: ["agent.manage", "agent.ingest_token.mint"],
+            permissions: [
+              "agent.manage",
+              "agent.ingest_token.mint",
+              "diagnosis.execute",
+            ],
             collaboration_enabled: true,
           },
         ],
@@ -524,6 +529,145 @@ test("HTTP deployment copies Pilot configuration", async ({
   )
   expect(output.http.headers).toEqual(output.otlpTrace.headers)
   await expect(guide).toContainText(text("common.copied"))
+})
+
+test("the demo previews content capture without side effects and links to the Codex wizard", async ({
+  page,
+}) => {
+  const { card, guide, mutations, captureContent, maskedCredential } =
+    await openPilotMarket(page)
+  await page.goto("/access?spaceId=space-a")
+  const copy = (key: string) =>
+    text(`productGuide.demo.capturePreview.${key}`).replaceAll(
+      "{{client}}",
+      "Codex"
+    )
+  const trigger = page.getByRole("button", {
+    name: text("productGuide.demo.headerEntry"),
+    exact: true,
+  })
+  const preview = page.getByRole("dialog", { name: copy("title") })
+  const open = page.getByRole("button", { name: copy("open") })
+  const capture = preview.getByRole("checkbox", {
+    name: text("pilotOnboarding.codex.captureContent"),
+  })
+  const reported = async () =>
+    Object.fromEntries(
+      await preview
+        .locator("dl > div")
+        .evaluateAll((rows) =>
+          rows.map((row) => [
+            row.querySelector("dt")!.textContent,
+            row.querySelector("dd")!.textContent,
+          ])
+        )
+    )
+  const settings = async () => {
+    const section = async (key: string) =>
+      JSON.parse(
+        await preview
+          .getByRole("group", { name: copy(key) })
+          .locator("pre")
+          .innerText()
+      )
+    return {
+      ...(await section("clientSetting")),
+      ...(await section("otlpSetting")),
+    }
+  }
+  const metadata = {
+    [copy("fields.tool")]: simulatedTask.tool,
+    [copy("fields.duration")]: "1.8 s",
+    [copy("fields.status")]: simulatedTask.status,
+  }
+  const generated = (captureMessageContent: boolean) => ({
+    agents: { codex: { enabled: true, captureMessageContent } },
+    otlpTrace: {
+      endpoint: "<AI_VISION_ORIGIN>/api/public/otel/v1/traces",
+      headers: { "X-AIVision-Pilot-codex": `Basic ${maskedCredential}` },
+      captureMessageContent,
+    },
+  })
+  const expectCaptureOff = async () => {
+    await expect(capture).not.toBeChecked()
+    expect(await reported()).toEqual(metadata)
+    expect(await settings()).toEqual(generated(false))
+  }
+
+  await trigger.click()
+  await expect(open).toBeVisible()
+  const requests: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/"))
+      requests.push(`${request.method()} ${request.url()}`)
+  })
+
+  await open.click()
+  await expect(preview).toContainText(copy("simulated"))
+  await expect(preview).toContainText(copy("verify"))
+  await expect(preview).toContainText(copy("limits"))
+  await expect(capture).toBeFocused()
+  await expectCaptureOff()
+
+  await page.keyboard.press("Space")
+  await expect(capture).toBeChecked()
+  expect(await reported()).toEqual({
+    ...metadata,
+    [copy("fields.question")]: copy("exampleQuestion"),
+    [copy("fields.answer")]: copy("exampleAnswer"),
+    [copy("fields.arguments")]: JSON.stringify(simulatedTask.arguments),
+    [copy("fields.result")]: simulatedTask.result,
+  })
+  expect(await settings()).toEqual(generated(true))
+
+  await preview.getByRole("button", { name: text("common.back") }).click()
+  await expect(open).toBeFocused()
+  await open.click()
+  await expectCaptureOff()
+
+  await capture.check()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await open.click()
+  await expectCaptureOff()
+  await capture.check()
+  expect(requests).toEqual([])
+
+  await preview.getByRole("link", { name: copy("setup") }).click()
+  await expect(guide).toBeVisible()
+  await expect(
+    page.getByRole("dialog", { name: "Connect Codex", exact: true })
+  ).toBeVisible()
+  await expect(page.locator('[role="dialog"]:focus-within')).toHaveCount(1)
+  await expect(page).not.toHaveURL(/[?&]pilot=/)
+  expect(mutations).toEqual([])
+
+  await guide
+    .getByRole("button", { name: text("agentAccess.createManualProject") })
+    .click()
+  await expect(captureContent).not.toBeChecked()
+  expect(mutations).toHaveLength(1)
+
+  await page.keyboard.press("Escape")
+  await expect(card("Codex").getByRole("button")).toBeFocused()
+  await page.reload()
+  await expect(card("Codex")).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+test("a setup link for an unavailable Pilot client explains itself", async ({
+  page,
+}) => {
+  const { card } = await openPilotMarket(page)
+  await page.goto("/access?tab=market&spaceId=space-a&pilot=missing")
+  await expect(
+    page.getByText(text("agentAccess.guideUnavailable"))
+  ).toHaveCount(1)
+  await expect(card("Codex")).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page).not.toHaveURL(/[?&]pilot=/)
 })
 
 test("an explicit capture choice wins over imported Cursor CLI policies", async ({

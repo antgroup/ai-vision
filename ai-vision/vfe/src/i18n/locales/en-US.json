@@ -3128,6 +3128,7 @@
     "projectCredentialFailed": "Couldn't get the setup credential. Ask a space administrator to check key status, quota, and access.",
     "saveSetupHint": "After changing frameworks, send a trace with the new setup. Successful verification saves your framework selection.",
     "viewGuide": "View onboarding guide",
+    "guideUnavailable": "This setup guide is not available in the current Space.",
     "manualCli": "Choose your Agent and follow its guide to configure telemetry",
     "missingAgentId": "Agent ID was not returned. Please try again.",
     "connectedTitle": "{{name}} is connected",
@@ -7889,6 +7890,35 @@
           "title": "Cross-session memory",
           "description": "See how a later session reads settings saved in an earlier one."
         }
+      },
+      "capturePreview": {
+        "title": "Preview content capture",
+        "entryHelp": "See which fields and settings change in LoongSuite Pilot. Nothing is created or imported.",
+        "open": "Open preview",
+        "simulated": "Simulated data",
+        "description": "Compare what one {{client}} task reports through LoongSuite Pilot with content capture off and on. The task and credentials are placeholders. No local sessions are read, and no projects or settings change.",
+        "reportedOff": "Off by default. The question, answer, and tool arguments and result are not reported. Token usage, file paths, and other metadata may still be reported.",
+        "reportedOn": "New tasks also report the question, answer, and tool arguments and result.",
+        "task": "Simulated task",
+        "fields": {
+          "tool": "Tool",
+          "duration": "Duration",
+          "status": "Status",
+          "question": "Question",
+          "answer": "Answer",
+          "arguments": "Tool arguments",
+          "result": "Tool result"
+        },
+        "exampleQuestion": "Do the retry tests pass?",
+        "exampleAnswer": "Yes. All 3 retry tests pass.",
+        "settings": "Settings that change in config.json",
+        "clientSetting": "{{client}} client",
+        "otlpSetting": "OTLP trace export",
+        "settingsHelp": "Both settings change together. The rest of the generated configuration stays the same.",
+        "verifyTitle": "Verify with a new task",
+        "verify": "After you apply the configuration and restart Pilot, run a new test task in {{client}} that calls a tool. Open its trace and check that the question, answer, and tool arguments and result appear.",
+        "limits": "This simulation cannot confirm that setup succeeded or recover content missing from earlier traces. The setup wizard also starts with capture off; you make and confirm any changes there.",
+        "setup": "Open {{client}} setup wizard"
       },
       "reopenDescription": "Choose a scenario to open using this Space’s existing demo Agent. Token counts and costs are simulated.",
       "openScene": "Open scenario",
