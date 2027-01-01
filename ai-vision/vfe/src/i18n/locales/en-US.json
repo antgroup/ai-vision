@@ -5084,7 +5084,21 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}} missing · {{n}}/{{total}}",
       "reads": "· Seen in {{n}} calls",
-      "reported": "Tokens reported for {{n}}/{{total}} model calls"
+      "reported": "Tokens reported for {{n}}/{{total}} model calls",
+      "consecutiveQuestion": "Check consecutive tool failures",
+      "consecutiveLead": "· {{runs}} consecutive failure runs (longest {{max}}) · {{n}}/{{total}} failed",
+      "consecutiveLeadSingle": "· {{max}} consecutive failures · {{n}}/{{total}} failed",
+      "consecutiveSummary": "Found {{runs}} consecutive tool failure runs across {{tools}} tools (at least 2 adjacent failures of the same service and tool under one parent). Existing totals are retained.",
+      "consecutiveSummarySingle": "Found 1 consecutive tool failure run (at least 2 adjacent failures of the same service and tool under one parent). Existing totals are retained.",
+      "noConsecutive": "No consecutive tool failure runs of at least 2 calls were found for the same service and tool in unambiguous order under one parent. Existing totals are retained.",
+      "consecutiveRunsHeader": "{{runs}} consecutive runs · {{failures}} failures · longest {{max}}",
+      "consecutiveRunsTruncated": "Showing first {{first}} and last run of {{total}}.",
+      "consecutiveRun": "Consecutive failures ({{count}}) · {{range}}",
+      "immediateSuccess": "Immediate same-tool success",
+      "immediateSuccessNote": "An immediate success for the same tool alone does not establish recovery of the entire task.",
+      "consecutiveArchive": "Consecutive failures {{failures}} across {{runs}} runs (longest {{max}})",
+      "consecutiveRunArchive": "Run {{range}} ({{count}})",
+      "immediateSuccessArchive": "Immediate success [{{ref}}]"
     },
     "starters": {
       "errors": "Which calls failed?",

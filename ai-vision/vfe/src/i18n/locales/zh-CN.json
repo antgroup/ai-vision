@@ -5072,7 +5072,21 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{n}}/{{total}} 条记录未上报 {{field}}",
       "reads": "· 出现在 {{n}} 次调用中",
-      "reported": "{{n}}/{{total}} 次模型调用上报了 Token"
+      "reported": "{{n}}/{{total}} 次模型调用上报了 Token",
+      "consecutiveQuestion": "检查工具连续失败",
+      "consecutiveLead": "· {{runs}} 段连续失败（最长 {{max}} 次）· {{total}} 次调用中有 {{n}} 次失败",
+      "consecutiveLeadSingle": "· 连续失败 {{max}} 次 · {{total}} 次调用中有 {{n}} 次失败",
+      "consecutiveSummary": "在 {{tools}} 个工具中发现 {{runs}} 段连续失败（同一父调用、同一服务、同一工具至少连续 2 次明确失败）。原有总数保持不变。",
+      "consecutiveSummarySingle": "发现 1 段工具连续失败（同一父调用、同一服务、同一工具至少连续 2 次明确失败）。原有总数保持不变。",
+      "noConsecutive": "未发现在同一父调用下、同一服务和同一工具按明确顺序连续失败至少 2 次的记录。原有总数保持不变。",
+      "consecutiveRunsHeader": "共 {{runs}} 段连续失败 · 涉及 {{failures}} 次失败 · 最长连续 {{max}} 次",
+      "consecutiveRunsTruncated": "共 {{total}} 段，仅展示前 {{first}} 段与最后 1 段。",
+      "consecutiveRun": "连续失败（{{count}} 次）· {{range}}",
+      "immediateSuccess": "紧随其后的同工具成功",
+      "immediateSuccessNote": "同一工具紧随其后的成功本身不能证明整个任务已恢复。",
+      "consecutiveArchive": "连续失败共 {{runs}} 段，涉及 {{failures}} 次（最长 {{max}} 次）",
+      "consecutiveRunArchive": "连续段 {{range}}（{{count}} 次）",
+      "immediateSuccessArchive": "紧随成功 [{{ref}}]"
     },
     "starters": {
       "errors": "哪些调用出错了？",

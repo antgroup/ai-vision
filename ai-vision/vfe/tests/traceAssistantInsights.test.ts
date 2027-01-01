@@ -162,5 +162,120 @@ test("localized starters still resolve on reuse without persisting sample-specif
       }
     }
     assert.equal(insightFor(insightQuestion("coverage", translate)), "coverage")
+    assert.equal(
+      insightFor(insightQuestion("tool-consecutive", translate)),
+      "tool-consecutive",
+      locale
+    )
   }
+})
+
+test("consecutive tool failure answers retain totals, distinguish adjacent from interrupted runs and keep archives label-free", async () => {
+  const mk = (
+    id: string,
+    tool: string,
+    status: EvidenceRow["status"],
+    startMs: number
+  ): EvidenceRow => ({
+    id,
+    name: tool,
+    tool,
+    service: "private-svc",
+    model: null,
+    parentId: "root",
+    startMs,
+    durationMs: 10,
+    tokens: null,
+    callType: "tool",
+    status,
+  })
+  const adjacentRows = [
+    mk("span-1", "secret-tool-a", "error", 0),
+    mk("span-2", "secret-tool-a", "error", 10),
+    mk("span-3", "secret-tool-a", "ok", 20),
+    mk("span-4", "secret-tool-b", "error", 30),
+    mk("span-5", "secret-tool-a", "error", 40),
+  ]
+  const adjacentStats = await run(adjacentRows)
+  const adjacentFeatured = leads(adjacentStats, "spans", t).featured
+  assert.equal(adjacentFeatured[0].id, "tool-consecutive")
+  assert.equal(adjacentFeatured[0].label, "secret-tool-a")
+  assert.doesNotMatch(JSON.stringify(adjacentFeatured), /span-1|private-svc/)
+
+  for (const question of [
+    "Check consecutive tool failures",
+    "Which tools failed consecutively?",
+    "检查工具连续失败",
+    "哪些工具连续失败了？",
+    "ツールの連続失敗を確認",
+    "連続して失敗したツールは？",
+  ]) {
+    const answer = answerLocally({
+      question,
+      scope: "spans",
+      stats: adjacentStats,
+      rows: adjacentRows,
+      t,
+    })
+    assert.equal(answer.supported, true, question)
+    assert.deepEqual(answer.refs, [1, 2], question)
+    assert.equal(answer.breakdown?.groups.length, 1, question)
+    assert.equal(answer.breakdown?.groups[0].errors, 3, question)
+    assert.deepEqual(answer.breakdown?.groups[0].consecutiveFailures?.runs, [
+      {
+        count: 2,
+        firstRef: 1,
+        lastRef: 2,
+        refs: [1, 2],
+        immediateSuccessRef: 3,
+      },
+    ])
+    const archived = archivedMeasures(answer, adjacentRows.length, t).join(" ")
+    assert.match(archived, /\[1\]–\[2\]/)
+    assert.match(archived, /"ref":3/)
+    assert.doesNotMatch(archived, /secret-tool|private-svc|span-/)
+  }
+
+  // Direct tool-failure lookup keeps breakdown undefined while attaching consecutive runs.
+  const directToolFailure = answerLocally({
+    question: "Which tools failed?",
+    scope: "spans",
+    stats: adjacentStats,
+    rows: adjacentRows,
+    t,
+  })
+  assert.equal(directToolFailure.breakdown, undefined)
+  assert.equal(directToolFailure.consecutiveFailures?.length, 1)
+  assert.equal(directToolFailure.consecutiveFailures?.[0].errors, 3)
+  assert.doesNotMatch(
+    archivedMeasures(directToolFailure, adjacentRows.length, t).join(" "),
+    /secret-tool|private-svc|span-/
+  )
+
+  // Interrupted sequence keeps totals (2 failures for A) with zero consecutive runs.
+  const interruptedRows = [
+    mk("i-1", "secret-tool-a", "error", 0),
+    mk("i-2", "secret-tool-b", "error", 10),
+    mk("i-3", "secret-tool-a", "error", 20),
+  ]
+  const interruptedStats = await run(interruptedRows)
+  assert.equal(
+    leads(interruptedStats, "spans", t).featured[0].id,
+    "tool-errors"
+  )
+  const interruptedAnswer = answerLocally({
+    question: "Check consecutive tool failures",
+    scope: "spans",
+    stats: interruptedStats,
+    rows: interruptedRows,
+    t,
+  })
+  assert.equal(interruptedAnswer.supported, true)
+  assert.deepEqual(interruptedAnswer.refs, [])
+  assert.match(interruptedAnswer.text, /noConsecutive/)
+  assert.equal(interruptedAnswer.breakdown?.groups[0].errors, 2)
+  assert.equal(
+    interruptedAnswer.breakdown?.groups[0].consecutiveFailures,
+    undefined
+  )
 })

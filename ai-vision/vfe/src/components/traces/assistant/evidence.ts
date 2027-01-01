@@ -7,6 +7,7 @@ import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseConten
 import {
   nanoDurationMs,
   parseTimestampMs,
+  parseTimestampNs,
   chronological,
 } from "../../traces-otel/format.ts"
 import { resolveToolSpanOutcome } from "../../traces-otel/spanContent.ts"
@@ -27,6 +28,7 @@ import { reportedTotal } from "../../traces-otel/usage.ts"
 import { getModelSpanPresentation } from "../shared/modelSpanPresentation.ts"
 import { resolveReportedInputKind } from "../shared/traceUserInput.ts"
 import { resolveMcpSpanInfo } from "../../../labs/mcp/mcpSpanInfo.ts"
+import { msToNsBigInt } from "./consecutiveFailures.ts"
 
 /** Local drill-down keys plus measured fields only. Never copy IO or metadata. */
 export type EvidenceRow = {
@@ -40,6 +42,9 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  startNs?: string
+  endNs?: string
+  service?: string
   tool?: string
   mcp?: string
   skill?: string | null
@@ -49,6 +54,73 @@ export type EvidenceRow = {
 
 function startMs(timestamp?: string): number | null {
   return timestamp ? measurementNumber(parseTimestampMs(timestamp)) : null
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function parseDurationNs(value?: number | string): bigint | null {
+  if (typeof value === "string" && /^\d+$/.test(value.trim()))
+    return BigInt(value.trim())
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+    return BigInt(value)
+  return null
+}
+
+function resolveEndNs(
+  startNs: bigint | null,
+  endTimestamp?: string | null,
+  durationNano?: number | string,
+  fallbackDurationMs?: number | null
+): bigint | null {
+  if (startNs === null) return null
+  if (endTimestamp) {
+    const parsed = parseTimestampNs(endTimestamp)
+    if (parsed !== null && parsed >= startNs) return parsed
+  }
+  const nanos = parseDurationNs(durationNano)
+  if (nanos !== null) return startNs + nanos
+  if (fallbackDurationMs !== null && fallbackDurationMs !== undefined) {
+    const fallbackNs = msToNsBigInt(fallbackDurationMs)
+    if (fallbackNs !== null) return startNs + fallbackNs
+  }
+  return null
+}
+
+function resolveNativeService(
+  span: OTelSpan,
+  attrs: Record<string, unknown>,
+  masked: boolean
+): string | undefined {
+  if (masked) return undefined
+  return (
+    nonEmptyString(span.resource?.["service.name"]) ??
+    nonEmptyString(attrs["service.name"]) ??
+    nonEmptyString(attrs["resource.attributes.service.name"])
+  )
+}
+
+function resolveLangfuseService(
+  item: LangfuseObservation,
+  masked: boolean
+): string | undefined {
+  if (masked) return undefined
+  const attrs = langfuseContentAttributes(item)
+  const resource =
+    attrs.resource &&
+    typeof attrs.resource === "object" &&
+    !Array.isArray(attrs.resource)
+      ? (attrs.resource as Record<string, unknown>)
+      : undefined
+  return (
+    nonEmptyString(item._synthetic?.appName) ??
+    nonEmptyString(resource?.["service.name"]) ??
+    nonEmptyString(attrs["service.name"]) ??
+    nonEmptyString(attrs["resource.attributes.service.name"])
+  )
 }
 
 function status(
@@ -155,11 +227,20 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         attributes: attrs,
         model: decisionModel,
       })
+      const service =
+        call.callType === "tool"
+          ? resolveNativeService(span, attrs, masked)
+          : undefined
+      const endNs =
+        call.callType === "tool"
+          ? resolveEndNs(ns, span.end_time_unix_nano, span.duration_nano)
+          : null
       return {
         id: span.span_id,
         name: span.name ?? "",
         parentId: normalizeParentSpanId(span.parent_span_id),
         ...call,
+        ...(service ? { service } : {}),
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
@@ -170,6 +251,12 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
             ? resolveNativeSdkModel(attrs)
             : null),
         startMs: ns === null ? null : Number(ns) / 1_000_000,
+        ...(call.callType === "tool" && ns !== null
+          ? { startNs: ns.toString() }
+          : {}),
+        ...(call.callType === "tool" && endNs !== null
+          ? { endNs: endNs.toString() }
+          : {}),
       }
     }
   )
@@ -238,21 +325,40 @@ export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
-    id: item.id,
-    name: item.name ?? "",
-    parentId: item.parentObservationId,
-    ...(item.parentMissing === true ? { parentMissing: true } : {}),
-    ...callEvidence(
+  return chronological(items, (item) => item.startTime).map(({ item, ns }) => {
+    const call = callEvidence(
       item.statusCode ?? undefined,
       observationAttributes(item, masked),
       masked
-    ),
-    durationMs:
+    )
+    const durationMs =
       latencyMs(item.latency) ??
-      nanoDurationMs(item.startTime, item.endTime ?? undefined),
-    tokens: observationTokens(item),
-    model: getModelSpanPresentation(item).model,
-    startMs: ns === null ? null : Number(ns) / 1_000_000,
-  }))
+      nanoDurationMs(item.startTime, item.endTime ?? undefined)
+    const service =
+      call.callType === "tool"
+        ? resolveLangfuseService(item, masked)
+        : undefined
+    const endNs =
+      call.callType === "tool"
+        ? resolveEndNs(ns, item.endTime, undefined, latencyMs(item.latency))
+        : null
+    return {
+      id: item.id,
+      name: item.name ?? "",
+      parentId: item.parentObservationId,
+      ...(item.parentMissing === true ? { parentMissing: true } : {}),
+      ...call,
+      ...(service ? { service } : {}),
+      durationMs,
+      tokens: observationTokens(item),
+      model: getModelSpanPresentation(item).model,
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
+      ...(call.callType === "tool" && ns !== null
+        ? { startNs: ns.toString() }
+        : {}),
+      ...(call.callType === "tool" && endNs !== null
+        ? { endNs: endNs.toString() }
+        : {}),
+    }
+  })
 }

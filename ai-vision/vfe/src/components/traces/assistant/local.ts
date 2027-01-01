@@ -20,7 +20,7 @@ import {
   type Scope,
   type Topic,
 } from "./analysis.ts"
-import { insightAnswer } from "./insights.ts"
+import { consecutiveToolGroups, insightAnswer } from "./insights.ts"
 import type { Answer } from "./answers"
 import type { EvidenceRow } from "./evidence"
 
@@ -844,6 +844,13 @@ export function answerLocally({
           total: stats.summary.error_count,
         }
       : undefined
+  const consecutiveFailures =
+    topic === "errors" &&
+    scope === "spans" &&
+    !asksWhy &&
+    (callType === "tool" || callType === null)
+      ? consecutiveToolGroups(snapshot).slice(0, 5)
+      : []
   return {
     question,
     text,
@@ -851,6 +858,7 @@ export function answerLocally({
     refs,
     supported: supported && !asksWhy,
     selection,
+    ...(consecutiveFailures.length ? { consecutiveFailures } : {}),
   }
 }
 

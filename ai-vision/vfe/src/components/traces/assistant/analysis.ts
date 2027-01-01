@@ -1,8 +1,14 @@
 import { z } from "zod"
 import type { EvidenceRow } from "./evidence"
+import {
+  MAX_CONSECUTIVE_RUNS,
+  MAX_CONSECUTIVE_RUN_REFS,
+  type ConsecutiveFailureRun,
+  type ConsecutiveFailureSummary,
+} from "./consecutiveFailures.ts"
 import { groupRows, type GroupKind } from "./grouping.ts"
 
-export type { GroupKind }
+export type { GroupKind, ConsecutiveFailureRun, ConsecutiveFailureSummary }
 
 export type Scope = "traces" | "spans" | "session"
 export const assistantTopics = [
@@ -82,10 +88,59 @@ const partition = rows => {
 };
 const byDuration = partition(measured);
 const byTokens = partition(usage);
+const MAX_RUNS = ${MAX_CONSECUTIVE_RUNS};
+const MAX_RUN_REFS = ${MAX_CONSECUTIVE_RUN_REFS};
+const summarizeRuns = (calls, groupId) => {
+  const runRows = calls.filter(r => r.toolGroup === groupId && r.failureRun !== null);
+  if (!runRows.length) return null;
+  runRows.sort((a, b) => a.failureRun - b.failureRun || a.runSeq - b.runSeq);
+  const byRun = Object.create(null);
+  const order = [];
+  for (const row of runRows) {
+    let entry = byRun[row.failureRun];
+    if (!entry) {
+      entry = { count: 0, firstRef: row.ref, lastRef: row.ref, refs: [], immediateSuccessRef: null };
+      byRun[row.failureRun] = entry;
+      order.push(entry);
+    }
+    entry.count += 1;
+    entry.lastRef = row.ref;
+    if (entry.refs.length < MAX_RUN_REFS) {
+      entry.refs.push(row.ref);
+    } else {
+      entry.refs[MAX_RUN_REFS - 1] = row.ref;
+    }
+  }
+  for (const row of calls) {
+    if (row.toolGroup === groupId && row.runRecovery !== null) {
+      const entry = byRun[row.runRecovery];
+      if (entry && entry.immediateSuccessRef === null) {
+        entry.immediateSuccessRef = row.ref;
+      }
+    }
+  }
+  order.sort((a, b) => a.firstRef - b.firstRef);
+  let failureCount = 0;
+  let maxRunLength = 0;
+  for (const entry of order) {
+    failureCount += entry.count;
+    if (entry.count > maxRunLength) maxRunLength = entry.count;
+  }
+  const runs = order.length <= MAX_RUNS
+    ? order
+    : order.slice(0, MAX_RUNS - 1).concat(order[order.length - 1]);
+  return {
+    runCount: order.length,
+    failureCount,
+    maxRunLength,
+    runs
+  };
+};
 const groups = partition(data).map((calls, id) => {
   const durations = byDuration[id] ?? [];
   const counts = byTokens[id] ?? [];
   const failed = calls.filter(r => r.status === 'error');
+  const consecutiveFailures = summarizeRuns(calls, id);
   return {
     total: calls.length,
     measured: durations.length,
@@ -98,7 +153,8 @@ const groups = partition(data).map((calls, id) => {
     errorRefs: references(failed),
     latencyRefs: references(durations),
     tokenRefs: references(counts),
-    refs: references(calls)
+    refs: references(calls),
+    ...(consecutiveFailures ? { consecutiveFailures } : {})
   };
 });
 const result = [{
@@ -150,6 +206,21 @@ const results = metrics.extend({
   unknownCallTypes: count,
 })
 
+const positiveRef = z.number().int().positive()
+const consecutiveFailureRun = z.object({
+  count: z.number().int().min(2),
+  firstRef: positiveRef,
+  lastRef: positiveRef,
+  refs: z.array(positiveRef).min(2).max(MAX_CONSECUTIVE_RUN_REFS),
+  immediateSuccessRef: positiveRef.nullable(),
+})
+const consecutiveFailureSummary = z.object({
+  runCount: z.number().int().positive(),
+  failureCount: z.number().int().min(2),
+  maxRunLength: z.number().int().min(2),
+  runs: z.array(consecutiveFailureRun).min(1).max(MAX_CONSECUTIVE_RUNS),
+})
+
 const groupMetrics = z.object({
   total: count,
   measured: count,
@@ -163,6 +234,7 @@ const groupMetrics = z.object({
   latencyRefs: refs,
   tokenRefs: refs,
   refs,
+  consecutiveFailures: consecutiveFailureSummary.optional(),
 })
 
 export type GroupStats = z.infer<typeof groupMetrics> & {
@@ -197,7 +269,7 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
       QUERY,
       {
         maxRows: labels.length + 1,
-        maxResultBytes: 8192 + labels.length * 1024,
+        maxResultBytes: 8192 + labels.length * 2048,
       },
       signal
     )
@@ -208,6 +280,7 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     const groups: GroupStats[] = labels.map((label, index) => {
       const group = groupMetrics.parse(response.data[index + 1])
       if (overlap[index]) group.tokenSum = null
+      if (label.kind !== "tool") delete group.consecutiveFailures
       return { ...label, ...group }
     })
     const field = (name: string, metric: string) => {

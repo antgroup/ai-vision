@@ -1,4 +1,5 @@
 import type { EvidenceRow } from "./evidence"
+import { annotateConsecutiveToolFailures } from "./consecutiveFailures.ts"
 
 export type GroupKind = "tool" | "model" | "mcp" | "skill" | "media"
 
@@ -27,12 +28,14 @@ export function groupRows(rows: EvidenceRow[]) {
   const indexes = new Map<string, number>()
   const reporters: string[][] = []
   const parents = new Map(rows.map((row) => [row.id, row.parentId]))
-  const data = rows.map((row, index) => {
+  const toolLabels: (string | null)[] = new Array(rows.length).fill(null)
+  const toolGroupIds: (number | null)[] = new Array(rows.length).fill(null)
+  const baseRows = rows.map((row, index) => {
     const memberships: number[] = []
     function add(kind: GroupKind, value?: string | null) {
       const label = value?.trim()
       if (!label || /^(unknown|undefined|null|filtered|redacted)$/i.test(label))
-        return
+        return null
       const key = kind + ":" + label
       let id = indexes.get(key)
       if (id === undefined) {
@@ -43,9 +46,14 @@ export function groupRows(rows: EvidenceRow[]) {
       }
       memberships.push(id)
       if (row.tokens !== null) reporters[id].push(row.id)
+      return { id, label }
     }
     if (row.callType === "tool") {
-      add("tool", row.tool ?? row.name)
+      const toolGroup = add("tool", row.tool ?? row.name)
+      if (toolGroup) {
+        toolLabels[index] = toolGroup.label
+        toolGroupIds[index] = toolGroup.id
+      }
       add("mcp", row.mcp)
     }
     if (row.callType === "model") add("model", row.model)
@@ -63,6 +71,14 @@ export function groupRows(rows: EvidenceRow[]) {
       memberships,
     }
   })
+  const consecutive = annotateConsecutiveToolFailures(rows, toolLabels)
+  const data = baseRows.map((row, index) => ({
+    ...row,
+    toolGroup: toolGroupIds[index],
+    failureRun: consecutive[index].failureRun,
+    runSeq: consecutive[index].runSeq,
+    runRecovery: consecutive[index].runRecovery,
+  }))
   return {
     data,
     labels,

@@ -5086,7 +5086,21 @@
       "tail": "· P50 {{median}} · P95 {{p95}}",
       "missing": "{{field}}の欠損 {{n}}/{{total}} 件",
       "reads": "· {{n}} 件の呼び出しに出現",
-      "reported": "トークンを報告したモデル呼び出し {{n}}/{{total}} 件"
+      "reported": "トークンを報告したモデル呼び出し {{n}}/{{total}} 件",
+      "consecutiveQuestion": "ツールの連続失敗を確認",
+      "consecutiveLead": "· {{runs}} 件の連続失敗（最長 {{max}} 回）· {{total}} 件中 {{n}} 件失敗",
+      "consecutiveLeadSingle": "· {{max}} 回連続で失敗 · {{total}} 件中 {{n}} 件失敗",
+      "consecutiveSummary": "{{tools}} 個のツールで {{runs}} 件の連続失敗を検出しました（同一親・同一サービス・同一ツールで明確な失敗が 2 回以上連続）。既存の合計は維持されます。",
+      "consecutiveSummarySingle": "ツールの連続失敗を 1 件検出しました（同一親・同一サービス・同一ツールで明確な失敗が 2 回以上連続）。既存の合計は維持されます。",
+      "noConsecutive": "同一の親・サービス・ツールで明確な順序のまま 2 回以上連続して失敗した記録はありません。既存の合計は維持されます。",
+      "consecutiveRunsHeader": "連続失敗 {{runs}} 件 · 失敗 {{failures}} 回 · 最長 {{max}} 回",
+      "consecutiveRunsTruncated": "全 {{total}} 件のうち先頭 {{first}} 件と最後の 1 件を表示しています。",
+      "consecutiveRun": "連続失敗（{{count}} 回）· {{range}}",
+      "immediateSuccess": "直後の同一ツール成功",
+      "immediateSuccessNote": "同じツールの直後の成功だけでは、タスク全体の復旧は確認できません。",
+      "consecutiveArchive": "連続失敗 {{runs}} 件・計 {{failures}} 回（最長 {{max}} 回）",
+      "consecutiveRunArchive": "連続区間 {{range}}（{{count}} 回）",
+      "immediateSuccessArchive": "直後の成功 [{{ref}}]"
     },
     "starters": {
       "errors": "エラーが出た呼び出し",
