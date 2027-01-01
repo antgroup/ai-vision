@@ -47,6 +47,11 @@ using this on a production instance. The v0.8.0 installer still requires a
 separate volume for a different release. An upgrade does not combine data from
 two installations.
 
+For the 1.4.0.post2 to 1.4.1.post3 migration rehearsal, use a verified
+candidate built from this checkout with `--from-dir`. The historical
+v0.8.1 image still carries the old engine. This installer checks both
+package versions and the candidate's migration helper before downtime.
+
 Keep the old instance running for preflight. Record an existing Trace ID and
 the Web and OTLP ports. Allow a maintenance window for a full data copy,
 migrations and two service starts. Keep an independent backup for disk failure.
@@ -54,20 +59,26 @@ Verify the new installer against the target Release's `SHA256SUMS`. Run it on
 the original host with the existing name (default `aiv-all-in-one`).
 
 ```sh
-python3 install-all-in-one.py --upgrade --tag v0.8.1 --name aiv-all-in-one
+python3 install-all-in-one.py --upgrade --from-dir "$candidate_dir" --name aiv-all-in-one
 ```
 
-For a verified offline bundle, replace `--tag v0.8.1` with
-`--from-dir /path/to/v0.8.1`. The installer checks both image identities,
+The installer checks both image identities,
 ownership, architecture, port bindings and available volume storage before
-stopping the service. Allow space for the full data size plus the larger of
-20% or 1 GiB, in addition to image and download storage. Do not start other
+stopping the service. Allow free space for three times the data size plus the larger of
+20% of the data size or 1 GiB, in addition to image and download storage.
+This estimate covers the working copy, logical dump and rebuilt instance.
+Large binary values may need more space when encoded. Do not start other
 containers on these volumes or prune Docker resources during the upgrade.
 
 The installer stops writes and keeps the original `<name>-data` volume as a
-cold backup. It copies all of `/data`, including seekdb, the SigNoz metastore
-and `settings.json`, to `<name>-data-v0-8-1`. The new image runs migrations
-on that copy on an isolated network without published ports. After a health
+cold backup. Only the old image mounts that backup (read-only) and the
+physical seekdb working copy. The installer copies the other files, including
+the SigNoz metastore and `settings.json`, to `<name>-data-v0-8-1`. The old
+engine (1.4.0.post2) exports aivision, signoz and agentlens to a separate
+logical dump volume. The new engine (1.4.1.post3) mounts this dump read-only
+and imports into an empty seekdb directory in the new volume. The helper
+comes from the verified candidate image. Export, import and application
+migrations run on an isolated network without published ports. After a health
 check and a clean shutdown, the installer checks that both original loopback
 ports are still free before switching the original name and ports to the new
 data. It carries over the installed telemetry options.
@@ -96,7 +107,8 @@ python3 install-all-in-one.py --recover-upgrade --name aiv-all-in-one
 ```
 
 While `<name>-upgrading` exists, recovery removes the upgrade helpers and
-checks that the unpublished volume belongs to this upgrade and is unused.
+checks ownership and use of the unpublished volume and the two scratch
+volumes (`<name>-upgrade-work-vol` and `<name>-upgrade-export-vol`).
 It frees that space before restarting the original database. If the restart
 fails, keep the original `<name>-data` volume, resolve the startup error
 and run the recovery command again. Retry the upgrade after recovery.
@@ -131,7 +143,8 @@ The check creates two disposable instances in sequence. On the first, it
 verifies that mismatched ownership, a shared volume and insufficient space
 block an upgrade without a restart.
 The space test measures a small tmpfs to avoid filling the host disk. The
-test injects a failing Django migration into the isolated container, forces a
+test stops a logical import after one table, injects a failing Django
+migration into the isolated container, forces a
 readiness timeout and interrupts the installer during a separate upgrade.
 After each recovery it checks the original container, settings, private
 diagnostics, saved records and authenticated reads and writes. It then upgrades

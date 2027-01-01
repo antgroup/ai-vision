@@ -36,6 +36,39 @@ def container(name, volume, state="running"):
     }
 
 
+class LogicalCopyTests(unittest.TestCase):
+    def test_target_never_sees_old_database_or_physical_working_copy(self):
+        calls = []
+        def docker(*args, **kwargs):
+            calls.append(args)
+            if args[1:3] == ("volume", "inspect"):
+                return json.dumps([{"Driver": "local", "Labels": aio.upgrade_labels(NAME, SOURCE)}])
+            return ""
+
+        with patch.object(aio, "output", side_effect=docker), patch.object(aio, "launch", return_value="stage"), \
+                patch.object(aio, "wait_healthy"), patch.object(aio, "clean_stop"):
+            aio.migrate_copy(NAME, SOURCE, "target-image", PLATFORM, (), 60, source_image="old-image")
+
+        runs = [c for c in calls if c[1] == "run"]
+        exports, = (c for c in runs if "export" in c)
+        imports, = (c for c in runs if "import" in c)
+        self.assertIn("old-image", exports)
+        self.assertIn("target-image", imports)
+        self.assertIn("1.4.0.post2", exports)
+        self.assertIn("1.4.1.post3", imports)
+        self.assertLess(calls.index(exports), calls.index(imports))
+        self.assertIn("personal-upgrade-import", imports)
+        self.assertIn("personal-upgrade-network", exports)
+        self.assertIn("personal-upgrade-network", imports)
+        self.assertTrue(any("source=personal-upgrade-work-vol," in arg for arg in exports))
+        self.assertTrue(any("source=personal-upgrade-export-vol," in arg and ",readonly" in arg for arg in imports))
+        for cmd in runs:
+            self.assertFalse(any(arg.startswith("type=bind,") for arg in cmd))
+            if "target-image" in cmd:
+                self.assertFalse(any("source=personal-data," in arg or "source=personal-upgrade-work-vol," in arg
+                                     for arg in cmd))
+
+
 class UpgradeTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -58,6 +91,8 @@ class UpgradeTests(unittest.TestCase):
         self.copy_exists, self.copy_owner, self.copy_users = False, SOURCE, ""
         self.users, self.free = SOURCE, 2 ** 31
         self.commands = []
+        self.scratch = set()
+        self.engines = {self.source["Image"]: "1.4.0.post2", "image": "1.4.1.post3"}
 
     def mock(self, name, **kwargs):
         return self.stack.enter_context(patch.object(aio, name, **kwargs))
@@ -67,7 +102,7 @@ class UpgradeTests(unittest.TestCase):
         if cmd[:2] == ("image", "inspect"):
             return json.dumps(["AIVISION_RELEASE_MANIFEST_BASE64=" + self.encoded])
         if cmd[:2] == ("volume", "ls"):
-            return COPY if self.copy_exists else ""
+            return "\n".join(sorted(self.scratch | ({COPY} if self.copy_exists else set())))
         if cmd[:2] == ("volume", "inspect"):
             labels = self.volume_labels if cmd[-1] == NAME + "-data" else aio.upgrade_labels(NAME, self.copy_owner)
             if "--format" in cmd:
@@ -77,9 +112,15 @@ class UpgradeTests(unittest.TestCase):
             self.copy_exists = False
             self.free = 2 ** 31
         if cmd[:2] == ("container", "ls"):
+            if any("volume=" + volume in cmd for volume in self.scratch):
+                return self.copy_users
             if "volume=" + COPY in cmd:
                 return self.copy_users
             return self.users
+        if cmd[0] == "run" and "--rm" in cmd:
+            self.assertNotIn("--mount", cmd)
+            self.assertEqual(cmd[cmd.index("--network") + 1], "none")
+            return self.engines[cmd[-3]]
         if cmd[0] == "exec":
             return f"1024 /data\n{self.free}"
         if cmd[0] == "create":
@@ -88,6 +129,53 @@ class UpgradeTests(unittest.TestCase):
 
     def run_upgrade(self):
         aio.upgrade(self.args, self.manifest, "image")
+
+    def test_preflight_refuses_wrong_wheel_before_downtime(self):
+        for image, version in ((self.source["Image"], "1.4.0.post20"), ("image", "1.4.0.post2")):
+            with self.subTest(image=image), patch.dict(self.engines, {image: version}):
+                with self.assertRaisesRegex(ValueError, "requires pylibseekdb"):
+                    self.run_upgrade()
+                self.stop.assert_not_called()
+                self.assertFalse(any(cmd[0] == "rename" for cmd in self.commands))
+
+    def test_preflight_checks_standalone_helper_in_candidate(self):
+        with patch.object(aio, "output", side_effect=subprocess.CalledProcessError(1, "docker")) as probe:
+            with self.assertRaisesRegex(ValueError, "migration helper"):
+                aio.check_migration_image("image", PLATFORM, "1.4.1.post3")
+            self.assertIn("/opt/seekdb_migrate.py", probe.call_args.args[-1])
+            self.assertNotIn("--mount", probe.call_args.args)
+
+    def test_preflight_refuses_stale_export_and_work_volumes(self):
+        for suffix in ("-upgrade-export-vol", "-upgrade-work-vol"):
+            with self.subTest(suffix=suffix):
+                self.scratch = {NAME + suffix}
+                with self.assertRaisesRegex(ValueError, "Reserved volume"):
+                    self.run_upgrade()
+                self.stop.assert_not_called()
+                self.assertFalse(any(c[0] == "rename" for c in self.commands))
+
+    def test_pre_cutover_import_failure_frees_scratch_before_restart(self):
+        self.info.side_effect = {
+            NAME + "-upgrading": container(NAME + "-upgrading", NAME + "-data", "exited"),
+            NAME + "-upgrade-import": {"Id": "importer", "Config": {"Labels": aio.upgrade_labels(NAME, SOURCE)}},
+        }.get
+        self.scratch = {NAME + "-upgrade-export-vol", NAME + "-upgrade-work-vol"}
+        self.copy_exists = True
+        aio.recover_upgrade(NAME, PLATFORM, 60)
+        for volume in self.scratch | {COPY}:
+            remove = self.commands.index(("volume", "rm", volume))
+            self.assertLess(self.commands.index(("container", "rm", "--force", "importer")), remove)
+            self.assertLess(remove, self.commands.index(("start", SOURCE)))
+        self.assertNotIn(("volume", "rm", NAME + "-data"), self.commands)
+
+    def test_recovery_does_not_remove_foreign_or_busy_scratch_volumes(self):
+        self.info.side_effect = {NAME + "-upgrading": container(NAME + "-upgrading", NAME + "-data", "exited")}.get
+        self.scratch = {NAME + "-upgrade-export-vol"}
+        for owner, users in (("c" * 64, ""), (SOURCE, "another-container")):
+            self.copy_owner, self.copy_users = owner, users
+            with self.assertRaises(ValueError):
+                aio.recover_upgrade(NAME, PLATFORM, 60)
+            self.assertFalse(any("rm" in cmd for cmd in self.commands))
 
     def test_preflight_fails_before_any_disruption(self):
         for change in ("disk", "owner", "unknown release", "restart", "auto remove", "shared", "identity", "ports"):
@@ -115,7 +203,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertNotIn(("start", "live"), self.commands)
 
     def test_migration_exhausts_space_after_preflight(self):
-        def fill_disk(*args):
+        def fill_disk(*args, **kwargs):
             self.free, self.copy_exists = 0, True
             helper = {"Id": "copy", "Config": {"Labels": aio.upgrade_labels(NAME, SOURCE)}}
             self.info.side_effect = {

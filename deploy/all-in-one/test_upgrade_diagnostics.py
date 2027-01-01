@@ -82,7 +82,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         with patch.object(aio, "upgrade_origin", return_value="original"), \
                 patch.object(aio, "launch", return_value="stage"), \
                 self.assertRaisesRegex(ValueError, "during migration") as error:
-            aio.migrate_copy("personal", "original", "image", "linux/arm64", (), 0)
+            aio.migrate_copy("personal", "original", "image", "linux/arm64", (), 0, source_image="old")
         self.assertNotIn("docker logs", str(error.exception))
         self.recover()
         self.assertIsNone(self.report()["exit_code"])

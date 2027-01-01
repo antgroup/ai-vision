@@ -172,6 +172,22 @@ esac
                     upgrade_faults.fail_upgrade(["sh", str(installer)], root, "smoke", "old", fault, env)
                     self.assertEqual((root / "state.recovered").read_text().strip(), marker)
 
+    @unittest.skipUnless(os.name == "posix", "The import probe uses a shell wrapper")
+    def test_import_fault_only_interrupts_the_named_importer(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wrapper = root / "docker"
+            wrapper.write_text(upgrade_faults.DOCKER)
+            env = {**os.environ, "FAULT": "import_failure", "ENGINE": "/bin/echo",
+                   "IMPORTER": "smoke-upgrade-import"}
+            for name, phase in (("smoke-upgrade-import", "import"), ("other", "import"),
+                                ("smoke-upgrade-export", "export")):
+                args = ["run", "--name", name, "--entrypoint", "python3", "image",
+                        "/opt/seekdb_migrate.py", phase, "--export-dir", "/export/dump"]
+                probe = subprocess.check_output(["sh", str(wrapper), *args], env=env, text=True)
+                extra = ["--fail-after-tables", "1"] if name == env["IMPORTER"] else []
+                self.assertEqual(probe.split(), args + extra)
+
     def test_unrelated_installer_error_does_not_count_as_a_refusal(self):
         failed = subprocess.CompletedProcess([], 1, stderr="Failed to load image.")
         with patch.object(subprocess, "run", return_value=failed):

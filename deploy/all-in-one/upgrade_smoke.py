@@ -172,7 +172,7 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
     else:
         print("Rejecting wrong ownership, shared data and insufficient space before stopping.", flush=True)
         verify_preflight(name, original, source["platform"], fail)
-        faults = ("migration_failure", "health_failure", "interruption")
+        faults = ("import_failure", "migration_failure", "health_failure", "interruption")
     for fault in faults:
         print(f"Checking original instance recovery after {fault}.", flush=True)
         fail(name, original, fault)
@@ -181,6 +181,9 @@ def qualify_instance(source_dir, target_dir, source, target, *, interrupt_cutove
         verify_telemetry(original, expected)
         require(all(inspect(kind, resource, ".", missing_ok=True) is None for kind, resource in (
             ("container", name + "-upgrade-check"), ("container", name + "-upgrade-copy"),
+            ("container", name + "-upgrade-prepare"), ("container", name + "-upgrade-export"),
+            ("container", name + "-upgrade-import"), ("volume", name + "-upgrade-work-vol"),
+            ("volume", name + "-upgrade-export-vol"),
             ("container", backup), ("network", name + "-upgrade-network"), ("volume", volume))),
             "Recovery left an unpublished upgrade resource behind.")
         data.ingest(data.read())

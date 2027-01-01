@@ -17,9 +17,10 @@ from slim import POLICY as DEBUG_STRIP_POLICY, slim_rootfs
 
 DEFAULT_ARCHITECTURE = "amd64"
 BUNDLE_SHA256 = "039f7b4c23c25c12cd248e46a9d885e59c0bfc593d24cfcda4d8dfe99ade986e"
+MIGRATOR = Path(__file__).with_name("seekdb_migrate.py")
 WHEELS = {
-    "pylibseekdb-1.4.0.post2-cp311-cp311-manylinux_2_28_x86_64.whl":
-        "3f46d826badf0635cc729d6fc8826799ed2e1db07214430853c53d1422a90a21",
+    "pylibseekdb-1.4.1.post3-cp311-cp311-manylinux_2_28_x86_64.whl":
+        "8725a0ebb139a89c184340c84f79f210c9a7c4b32e4daa676129a42ee8b09335",
     "pymysql-1.1.2-py3-none-any.whl":
         "e6b1d89711dd51f8f74b1631fe08f039e7d76cf67a42a323d3178f0f25762ed9",
 }
@@ -41,9 +42,23 @@ CONFIGS = {
 }
 ARM64_BUNDLE_SHA256 = "1c85af3596781157136e249851c7a00ba708976b300b33a140848d7da34ad5cd"
 ARM64_WHEELS = {
-    "pylibseekdb-1.4.0.post2-cp311-cp311-manylinux_2_28_aarch64.whl":
-        "f688bbe6a6c2157492a8c269a6adb30324f6d0cd416567068cfee02b5669541e",
+    "pylibseekdb-1.4.1.post3-cp311-cp311-manylinux_2_28_aarch64.whl":
+        "9401aaa9b20b2cbb51736afa4ebe0b79372a97350330a39d8dd1d37d5490d36f",
     "pymysql-1.1.2-py3-none-any.whl": WHEELS["pymysql-1.1.2-py3-none-any.whl"],
+}
+# Keep the audited 1108 prototype reproducible. Only prepare-daily builds
+# the current Personal Edition candidate used by the upgrade installer.
+PROTOTYPE_WHEELS = {
+    "amd64": {
+        "pylibseekdb-1.4.0.post2-cp311-cp311-manylinux_2_28_x86_64.whl":
+            "3f46d826badf0635cc729d6fc8826799ed2e1db07214430853c53d1422a90a21",
+        "pymysql-1.1.2-py3-none-any.whl": WHEELS["pymysql-1.1.2-py3-none-any.whl"],
+    },
+    "arm64": {
+        "pylibseekdb-1.4.0.post2-cp311-cp311-manylinux_2_28_aarch64.whl":
+            "f688bbe6a6c2157492a8c269a6adb30324f6d0cd416567068cfee02b5669541e",
+        "pymysql-1.1.2-py3-none-any.whl": WHEELS["pymysql-1.1.2-py3-none-any.whl"],
+    },
 }
 ARM64_BASE_REFERENCE = (
     "docker.io/library/python@sha256:6458ba7e4e6e69a237c8f02ad8af42dae7ae086225f2d07b8c57cdcfe75f025b"
@@ -269,10 +284,11 @@ def prepare(args):
     if context.exists():
         raise ValueError(f"build context already exists: {context}")
     require_hash(args.bundle, platform["bundle"])
+    pinned_wheels = PROTOTYPE_WHEELS[architecture]
     wheel_inputs = {wheel.name: wheel for wheel in (args.wheel, args.pymysql_wheel)}
-    if wheel_inputs.keys() != platform["wheels"].keys():
+    if wheel_inputs.keys() != pinned_wheels.keys():
         raise ValueError("the two wheels must retain their pinned PyPI filenames")
-    for name, digest in platform["wheels"].items():
+    for name, digest in pinned_wheels.items():
         require_hash(wheel_inputs[name], digest)
     context.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="aiv-all-in-one-", dir=context.parent) as temp:
@@ -292,7 +308,7 @@ def prepare(args):
             "archive_sha256": platform["bundle"],
             "platform": f"linux/{architecture}",
             "source_image_configs": platform["configs"],
-            "wheel_sha256": platform["wheels"],
+            "wheel_sha256": pinned_wheels,
             "removed_identical_lib64_files": duplicates,
             "debug_strip": debug_strip,
             "files": inventory(staged),
@@ -342,6 +358,11 @@ def prepare_daily(args):
         rootfs = staged / "rootfs"
         stage_images(rootfs, images)
         stage_metadata(rootfs, args.daily_assets, manifest)
+        # COPY rootfs/ / puts the migration helper in the verified image.
+        # The standalone installer needs no additional release attachment.
+        helper = rootfs / "opt" / MIGRATOR.name
+        shutil.copyfile(MIGRATOR, helper)
+        helper.chmod(0o444)
         for path, name in ((args.supervisor, "aivision-all-in-one"), (args.db_owner, "aivision-seekdb")):
             destination = rootfs / "usr/local/bin" / name
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -430,21 +451,24 @@ def verify_context(context):
     if architecture not in PLATFORMS or receipt.get("platform") != f"linux/{architecture}":
         raise ValueError(f"unexpected platform in the prepared context: {context}")
     platform = PLATFORMS[architecture]
-    if receipt.get("wheel_sha256") != platform["wheels"]:
-        raise ValueError(f"unexpected database wheels in the prepared context: {context}")
     if receipt.get("source_profile") == "daily-source":
+        pinned_wheels = platform["wheels"]
+        require_hash(context / "rootfs/opt" / MIGRATOR.name, sha256(MIGRATOR))
         if receipt.get("source_candidate", {}).get("source_sha") != preparation_source():
             raise ValueError("prepared context belongs to a different candidate source checkout")
     else:
+        pinned_wheels = PROTOTYPE_WHEELS[architecture]
         if (receipt.get("archive_sha256") != platform["bundle"]
                 or receipt.get("source_image_configs") != platform["configs"]):
             raise ValueError(f"unexpected sources in the prepared context: {context}")
         if receipt.get("debug_strip", {}).get("policy") != DEBUG_STRIP_POLICY:
             raise ValueError("prepare the context with the current debug-strip policy")
+    if receipt.get("wheel_sha256") != pinned_wheels:
+        raise ValueError(f"unexpected database wheels in the prepared context: {context}")
     if receipt.get("files") != inventory(context):
         raise ValueError(f"files differ from the prepared context inventory: {context}")
     require_hash(context / "Dockerfile", sha256(RECIPE))
-    for name, digest in platform["wheels"].items():
+    for name, digest in pinned_wheels.items():
         require_hash(context / "wheel" / name, digest)
     return architecture, receipt
 
