@@ -15,7 +15,6 @@ import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
 import { LabsAgentQueryNotice } from "@/components/labs/shared/LabsAgentQueryNotice"
 import {
-  LabsCatalogueOverview,
   LabsCatalogueResults,
   LabsCatalogueHeading,
 } from "@/components/labs/shared/LabsCatalogueLayout"
@@ -33,6 +32,7 @@ import { SkillCard } from "@/labs/skill/SkillCard"
 import { SkillConfigImportDialog } from "@/labs/skill/SkillConfigImportDialog"
 import { SkillDrawer } from "@/labs/skill/SkillDrawer"
 import { SkillOverview } from "@/labs/skill/SkillOverview"
+import { SkillOverviewPlaceholder } from "@/labs/skill/SkillOverviewPlaceholder"
 import {
   deleteSkillConfig,
   getSkillConfig,
@@ -41,7 +41,9 @@ import {
   listSkillStats,
 } from "@/labs/skill/skillApi"
 import {
-  skillProvenanceCounts,
+  matchesSkillCatalogueFilter,
+  SKILL_CATALOGUE_FILTERS,
+  type SkillCatalogueFilter,
   skillQueryErrorCode,
   skillTraceHref,
 } from "@/labs/skill/skillDisplay"
@@ -68,7 +70,7 @@ export function SkillPage() {
     setCustomTime,
   } = useTimeFilter()
   const [keyword, setKeyword] = useState("")
-  const [filter, setFilter] = useState("all")
+  const [filter, setFilter] = useState<SkillCatalogueFilter>("all")
   const [sort, setSort] = useState("calls")
   const [visible, setVisible] = useState(24)
   const [importOpen, setImportOpen] = useState(false)
@@ -210,27 +212,10 @@ export function SkillPage() {
     ],
     [observedStats, configs]
   )
-  const matchesFilter = (name: string, value: string) => {
-    const stat = statByName.get(name),
-      config = configByName.get(name),
-      provenance = stat ? skillProvenanceCounts(stat) : null
-    return (
-      value === "all" ||
-      (value === "observed" && !!stat) ||
-      (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
-      (value === "reported" && !!provenance?.reported)
-    )
+  const selectFilter = (next: SkillCatalogueFilter) => {
+    setFilter(next)
+    setVisible(24)
   }
-  const filterValues = [
-    "all",
-    "observed",
-    "imported",
-    "error",
-    "inferred",
-    "reported",
-  ]
   const cards = (() => {
     const needle = keyword.trim().toLowerCase()
     return allNames
@@ -239,7 +224,14 @@ export function SkillPage() {
         const matches =
           !needle ||
           `${name}\n${config?.description ?? ""}`.toLowerCase().includes(needle)
-        return matches && matchesFilter(name, filter)
+        return (
+          matches &&
+          matchesSkillCatalogueFilter(filter, {
+            stat: statByName.get(name),
+            hasConfig: configByName.has(name),
+            statsState,
+          })
+        )
       })
       .sort((a, b) => {
         const x = statByName.get(a),
@@ -379,17 +371,18 @@ export function SkillPage() {
           ) : null}
         </div>
         <LabsAgentQueryNotice />
-        {canQueryStats ? (
-          <LabsCatalogueOverview columns={4} loading={statsQuery.isLoading}>
-            {data ? (
-              <SkillOverview
-                overview={data.overview}
-                slowestSkillName={slowest((stat) => stat.p95Ms)}
-                slowestP50SkillName={slowest((stat) => stat.p50Ms)}
-              />
-            ) : null}
-          </LabsCatalogueOverview>
-        ) : null}
+        {!canQueryStats ? null : data ? (
+          <SkillOverview
+            overview={data.overview}
+            skills={observedStats}
+            activeFilter={filter}
+            onSelectFilter={selectFilter}
+            slowestSkillName={slowest((stat) => stat.p95Ms)}
+            slowestP50SkillName={slowest((stat) => stat.p50Ms)}
+          />
+        ) : (
+          <SkillOverviewPlaceholder loading={statsQuery.isLoading} />
+        )}
         <section className="flex min-w-0 flex-col gap-3">
           <LabsCatalogueHeading
             title={t("labs.skill.skillList")}
@@ -428,10 +421,9 @@ export function SkillPage() {
               aria-label={t("labs.skill.topic.filter")}
               value={filter}
               disabled={statsState !== "ready"}
-              onChange={(event) => {
-                setFilter(event.target.value)
-                setVisible(24)
-              }}
+              onChange={(event) =>
+                selectFilter(event.target.value as SkillCatalogueFilter)
+              }
               className={cn(
                 FIELD_CLASS,
                 "disabled:opacity-50",
@@ -439,7 +431,7 @@ export function SkillPage() {
                   "border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)]"
               )}
             >
-              {filterValues.map((value) => (
+              {SKILL_CATALOGUE_FILTERS.map((value) => (
                 <option key={value} value={value}>
                   {t(`labs.skill.topic.filter${value}`)}
                 </option>

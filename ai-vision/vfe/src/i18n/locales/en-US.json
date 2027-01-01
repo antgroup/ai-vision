@@ -3857,7 +3857,25 @@
         "repository": "Repository",
         "requestedRef": "Requested ref",
         "repositoryPath": "Repository path",
-        "importedAt": "Imported"
+        "importedAt": "Imported",
+        "eventUnavailable": "Details unavailable"
+      },
+      "failures": {
+        "ariaLabel": "Failure breakdown",
+        "readFailures": "File read failures",
+        "readFailuresHint": "Check the SKILL.md path and permissions. Not counted as calls.",
+        "invocationErrors": "Invocation errors",
+        "invocationErrorsHint": "Inspect the invocation arguments and response.",
+        "allErrors": "All errors",
+        "allErrorsHint": "Both failure types. Each affected skill is counted once.",
+        "affectedSkills": "{{count}} affected skills",
+        "affectedSkills_one": "{{count}} affected skill",
+        "affectedSkills_other": "{{count}} affected skills",
+        "affectedUnknown": "Affected skills unknown",
+        "invocationErrorCount": "{{count}} invocation errors",
+        "invocationErrorCount_one": "{{count}} invocation error",
+        "invocationErrorCount_other": "{{count}} invocation errors",
+        "errorRateHelp": "Calculated over observed calls only. File read failures are not calls and do not change this rate."
       },
       "import": {
         "open": "Import config",
@@ -3974,7 +3992,7 @@
         "filterall": "All",
         "filterobserved": "Observed",
         "filterimported": "Imported only",
-        "filtererror": "Has failed nodes",
+        "filtererror": "All errors",
         "filterinferred": "Includes inferred reads",
         "filterreported": "Includes reported nodes",
         "sort": "Sort Skills",
@@ -4002,7 +4020,7 @@
         "historySort": "Sort call history",
         "historyall": "All statuses",
         "historyok": "Successful nodes",
-        "historyerror": "Failed nodes",
+        "historyerror": "All errors",
         "sourceall": "All provenance",
         "sourceinferred": "Inferred read",
         "sourcereported": "Collector reported",
@@ -4026,7 +4044,9 @@
         "currentImportCopy": "Current imported copy",
         "unlinkedDefinition": "This copy may differ from the definition used for historical calls.",
         "requestedRefMeaning": "No resolved commit is recorded for this requested ref.",
-        "importTimeUnknown": "Import time unknown"
+        "importTimeUnknown": "Import time unknown",
+        "filterreadError": "File read failures",
+        "filterinvocationError": "Invocation errors"
       }
     },
     "memory": {

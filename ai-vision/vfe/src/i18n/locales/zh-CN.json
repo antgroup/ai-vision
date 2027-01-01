@@ -3844,7 +3844,25 @@
         "repository": "来源仓库",
         "requestedRef": "请求引用",
         "repositoryPath": "仓库内路径",
-        "importedAt": "导入时间"
+        "importedAt": "导入时间",
+        "eventUnavailable": "原始事件详情不可用"
+      },
+      "failures": {
+        "ariaLabel": "失败分类",
+        "readFailures": "文件读取失败",
+        "readFailuresHint": "检查 SKILL.md 路径和权限，不计入调用数。",
+        "invocationErrors": "调用错误",
+        "invocationErrorsHint": "检查调用参数与返回结果。",
+        "allErrors": "全部异常",
+        "allErrorsHint": "两类失败合计，受影响的 Skill 每个只计一次。",
+        "affectedSkills": "影响 {{count}} 个 Skill",
+        "affectedSkills_one": "影响 {{count}} 个 Skill",
+        "affectedSkills_other": "影响 {{count}} 个 Skill",
+        "affectedUnknown": "受影响 Skill 数未知",
+        "invocationErrorCount": "{{count}} 次调用错误",
+        "invocationErrorCount_one": "{{count}} 次调用错误",
+        "invocationErrorCount_other": "{{count}} 次调用错误",
+        "errorRateHelp": "仅按观测到的调用计算。文件读取失败不算调用，也不影响该比率。"
       },
       "import": {
         "open": "导入配置",
@@ -3961,7 +3979,7 @@
         "filterall": "全部",
         "filterobserved": "有观测记录",
         "filterimported": "仅导入配置",
-        "filtererror": "存在失败节点",
+        "filtererror": "全部异常",
         "filterinferred": "含读取推断",
         "filterreported": "含采集端上报",
         "sort": "排序 Skill",
@@ -3989,7 +4007,7 @@
         "historySort": "排序调用历史",
         "historyall": "全部状态",
         "historyok": "成功节点",
-        "historyerror": "失败节点",
+        "historyerror": "全部异常",
         "sourceall": "全部来源",
         "sourceinferred": "读取推断",
         "sourcereported": "采集端上报",
@@ -4013,7 +4031,9 @@
         "currentImportCopy": "当前导入副本",
         "unlinkedDefinition": "无法确认历史调用使用了此副本。",
         "requestedRefMeaning": "未记录解析后的提交，无法确认调用时的版本。",
-        "importTimeUnknown": "导入时间未知"
+        "importTimeUnknown": "导入时间未知",
+        "filterreadError": "文件读取失败",
+        "filterinvocationError": "调用错误"
       }
     },
     "memory": {

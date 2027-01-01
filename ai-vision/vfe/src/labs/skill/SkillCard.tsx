@@ -16,7 +16,10 @@ import {
 } from "@/labs/mcp/mcpDisplay"
 import { cn } from "@/lib/utils"
 
-import { skillProvenanceCounts } from "@/labs/skill/skillDisplay"
+import {
+  knownSkillCount,
+  skillProvenanceCounts,
+} from "@/labs/skill/skillDisplay"
 import type {
   SkillConfigSummary,
   SkillLoadState,
@@ -46,6 +49,7 @@ export function SkillCard({
   const name = stat?.name ?? config?.name ?? ""
   const statsKnown = !!stat || statState === "ready"
   const hasCalls = (stat?.calls ?? 0) > 0
+  const errors = !stat && statsKnown ? 0 : knownSkillCount(stat?.errors)
   const failedReads = stat?.failedReads ?? 0
   const provenance = stat ? skillProvenanceCounts(stat) : null
   const description =
@@ -167,11 +171,11 @@ export function SkillCard({
         />
         <Metric
           label={t("labs.skill.provenance.errors")}
-          value={statsKnown ? (stat?.errors ?? 0).toLocaleString() : "—"}
+          value={errors?.toLocaleString() ?? "—"}
           className={
-            !hasCalls
+            !hasCalls || errors === null
               ? undefined
-              : (stat?.errors ?? 0) > 0
+              : errors > 0
                 ? TONE_TEXT_CLASS.error
                 : stat?.errorRate === null || stat?.errorRate === undefined
                   ? undefined

@@ -5,20 +5,21 @@ const name = "nonexistent-skill-probe"
 const path = `/tmp/fixture/.codex/skills/${name}/SKILL.md`
 const stderr = `cat: ${path}: No such file or directory`
 const shellSpan = trace.spans.find((span) => span.span_id === "plain")!
+const failedShellRead = (file: string, error: string) => ({
+  ...shellSpan,
+  name: "exec_command",
+  attributes: {
+    "gen_ai.span.kind": "TOOL",
+    "gen_ai.tool.call.name": "exec_command",
+    "agentic.tool.call.arguments": JSON.stringify({ cmd: `cat ${file}` }),
+    "gen_ai.tool.call.result": `Exit code: 1\nOutput:\n${error}`,
+  },
+})
 const variants = [
   {
     label: "legacy shell output",
     masked: false,
-    failedRead: {
-      ...shellSpan,
-      name: "exec_command",
-      attributes: {
-        "gen_ai.span.kind": "TOOL",
-        "gen_ai.tool.call.name": "exec_command",
-        "agentic.tool.call.arguments": JSON.stringify({ cmd: `cat ${path}` }),
-        "gen_ai.tool.call.result": `Exit code: 1\nOutput:\n${stderr}`,
-      },
-    },
+    failedRead: failedShellRead(path, stderr),
   },
   {
     label: "privacy-mode Codex metadata",
@@ -231,3 +232,159 @@ for (const { label, masked, failedRead } of variants) {
     })
   })
 }
+
+test("Skill failures separate file reads from invocations and link only referenced events", async ({
+  page,
+}, testInfo) => {
+  const stats = (calls: number, errors: number, failedReads: number) => ({
+    calls,
+    errors,
+    failedReads,
+    errorRate: calls ? errors / calls : 0,
+    reportedStatusCalls: calls,
+    unknownStatusCalls: 0,
+    provenance: { inferred: 0, reported: calls },
+    p50Ms: calls ? 100 : null,
+    p95Ms: calls ? 100 : null,
+  })
+  const summary = {
+    overview: { ...stats(5, 2, 3), skillCount: 3, scanned: 8 },
+    skills: [
+      { name: "skill-a", ...stats(0, 0, 2) },
+      { name: "skill-b", ...stats(4, 1, 0) },
+      { name: "skill-c", ...stats(1, 1, 1) },
+    ].map((skill) => ({
+      ...skill,
+      derived: !skill.calls,
+      sourceAgents: ["Codex"],
+      totalMs: skill.calls * 100,
+      lastSeen: skill.calls ? shellSpan.start_time_unix_nano : null,
+    })),
+  }
+  const file = "/tmp/fixture/.codex/skills/skill-c/SKILL.md"
+  const error = `cat: ${file}: Permission denied`
+  const failedRead = failedShellRead(file, error)
+  const read = {
+    name: "skill-c",
+    derived: true,
+    failedRead: true,
+    status: "error",
+    traceId: trace.traceId,
+    spanId: failedRead.span_id,
+    agentProduct: "Codex",
+    sourceSystem: "signoz",
+    durationMs: 100,
+    timestamp: shellSpan.start_time_unix_nano,
+    lastError: "",
+  }
+  const history = {
+    calls: [read, { ...read, derived: false, failedRead: false, spanId: " " }],
+    page: 1,
+    limit: 5,
+    total: 2,
+    unfilteredTotal: 2,
+    totalPages: 1,
+    complete: true,
+    spanCount: 8,
+  }
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route("**/signoz/trace/labs-trace/detail*", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { ...trace, spans: [trace.spans[0], failedRead] },
+      },
+    })
+  )
+  await page.route("**/labs/skill/observations?*", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const data = query.get("history_skill") === "skill-c" ? history : summary
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  await page.goto(
+    "/labs/skill?spaceId=space-a&agent=Codex&from=2026-10-16T00%3A00%3A00Z&to=2026-10-17T00%3A00%3A00Z"
+  )
+
+  const screenshot = (step: string) =>
+    page.screenshot({
+      path: testInfo.outputPath(`skill-667-${step}.png`),
+      animations: "disabled",
+    })
+  const breakdown = page.getByRole("group", { name: "Failure breakdown" })
+  const filter = page.getByRole("combobox", { name: "Filter Skills" })
+  const titles = page.locator("article").getByRole("heading")
+  const cases = [
+    {
+      label: "File read failures",
+      value: "readError",
+      count: "3",
+      affected: "2 affected skills",
+      names: ["skill-a", "skill-c"],
+    },
+    {
+      label: "Invocation errors",
+      value: "invocationError",
+      count: "2",
+      affected: "2 affected skills",
+      names: ["skill-b", "skill-c"],
+    },
+    {
+      label: "All errors",
+      value: "error",
+      count: "5",
+      affected: "3 affected skills",
+      names: ["skill-a", "skill-b", "skill-c"],
+    },
+  ]
+  for (const { label, count, affected } of cases) {
+    const tile = breakdown.getByRole("button", { name: label })
+    await expect(tile.getByText(count, { exact: true })).toBeVisible()
+    await expect(tile).toContainText(affected)
+  }
+  const metric = (label: string) =>
+    page
+      .locator("dl > div")
+      .filter({ has: page.locator("dt", { hasText: label }) })
+      .first()
+      .locator("dd")
+      .first()
+  await expect(metric("Observed records")).toHaveText("5")
+  await expect(metric("Node failure rate")).toHaveText("40.0%")
+  await screenshot("overview")
+
+  await page.getByRole("combobox", { name: "Sort Skills" }).selectOption("name")
+  for (const { label, names } of cases) {
+    await filter.selectOption({ label })
+    await expect(titles).toHaveText(names)
+  }
+  for (const { label, value, names } of cases) {
+    await breakdown.getByRole("button", { name: label }).click()
+    await expect(filter).toHaveValue(value)
+    await expect(titles).toHaveText(names)
+    await screenshot(value)
+  }
+
+  await titles.filter({ hasText: "skill-c" }).click()
+  const drawer = page.getByRole("dialog")
+  await drawer.getByRole("tab", { name: "Recent calls", exact: true }).click()
+  const rows = drawer.getByRole("listitem")
+  const invocation = rows.filter({ hasText: "Node failed" })
+  await expect(invocation).toContainText("Details unavailable")
+  await expect(invocation.getByRole("link")).toHaveCount(0)
+  const source = rows
+    .filter({ hasText: "Read failed" })
+    .getByRole("link", { name: "View trace" })
+  await expect(source).toBeVisible()
+  await screenshot("drawer")
+  await source.click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("traceId") === read.traceId &&
+      url.searchParams.get("focus_span") === read.spanId
+  )
+  const focused = page.getByTestId("native-span-detail")
+  await expect(focused).toHaveAttribute("data-span-id", read.spanId)
+  await expect(focused).toContainText(error)
+  await screenshot("event")
+})

@@ -3857,7 +3857,25 @@
         "repository": "リポジトリ",
         "requestedRef": "取得時の参照",
         "repositoryPath": "リポジトリ内のパス",
-        "importedAt": "インポート日時"
+        "importedAt": "インポート日時",
+        "eventUnavailable": "元のイベントの詳細は表示できません"
+      },
+      "failures": {
+        "ariaLabel": "失敗の内訳",
+        "readFailures": "ファイル読み取り失敗",
+        "readFailuresHint": "SKILL.md のパスと権限を確認してください。呼び出し数には含まれません。",
+        "invocationErrors": "呼び出しエラー",
+        "invocationErrorsHint": "呼び出しの引数とレスポンスを確認してください。",
+        "allErrors": "すべてのエラー",
+        "allErrorsHint": "両方の失敗の合計。影響 Skill は重複なしで数えます。",
+        "affectedSkills": "影響 Skill {{count}} 件",
+        "affectedSkills_one": "影響 Skill {{count}} 件",
+        "affectedSkills_other": "影響 Skill {{count}} 件",
+        "affectedUnknown": "影響 Skill 数は不明",
+        "invocationErrorCount": "呼び出しエラー {{count}} 回",
+        "invocationErrorCount_one": "呼び出しエラー {{count}} 回",
+        "invocationErrorCount_other": "呼び出しエラー {{count}} 回",
+        "errorRateHelp": "観測された呼び出しのみで算出します。ファイル読み取り失敗は呼び出しではなく、この割合に影響しません。"
       },
       "import": {
         "open": "設定をインポート",
@@ -3974,7 +3992,7 @@
         "filterall": "すべて",
         "filterobserved": "観測あり",
         "filterimported": "設定のみ",
-        "filtererror": "失敗ノードあり",
+        "filtererror": "すべてのエラー",
         "filterinferred": "読み取り推定を含む",
         "filterreported": "報告ノードを含む",
         "sort": "Skill の並べ替え",
@@ -4002,7 +4020,7 @@
         "historySort": "呼び出し履歴の並べ替え",
         "historyall": "すべての状態",
         "historyok": "成功ノード",
-        "historyerror": "失敗ノード",
+        "historyerror": "すべてのエラー",
         "sourceall": "すべての由来",
         "sourceinferred": "読み取り推定",
         "sourcereported": "収集側の報告",
@@ -4026,7 +4044,9 @@
         "currentImportCopy": "現在のインポート済みコピー",
         "unlinkedDefinition": "過去の呼び出しで使用された定義と一致するかは確認できません。",
         "requestedRefMeaning": "リクエストした ref の解決済みコミットは記録されていません。",
-        "importTimeUnknown": "インポート時刻は不明です"
+        "importTimeUnknown": "インポート時刻は不明です",
+        "filterreadError": "ファイル読み取り失敗",
+        "filterinvocationError": "呼び出しエラー"
       }
     },
     "memory": {

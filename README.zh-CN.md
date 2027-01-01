@@ -94,7 +94,7 @@ Trace 越积越多，怎么找到昨天那次慢任务，再定位到拖慢它�
 | --- | --- |
 | [执行过程](https://aivision.mintlify.site/zh-CN/guides/trace-process) | 顺序查看消息、模型输出和工具交互，回到有来源记录的步骤核对输入输出；上报了工具定义时，也能看到当时的可选工具。 |
 | [MCP](https://aivision.mintlify.site/zh-CN/guides/mcp-observability) | 按服务和工具查看调用，核对参数、状态、耗时和错误。 |
-| [Skill](https://aivision.mintlify.site/zh-CN/guides/skill-observability) | 看看加载过哪些 Skill，区分上报的调用与从执行记录推断的读取。 |
+| [Skill](https://aivision.mintlify.site/zh-CN/guides/skill-observability) | 看看加载过哪些 Skill，区分上报的调用与从执行记录推断的读取。可分别筛选文件读取失败和调用错误。 |
 | [记忆](https://aivision.mintlify.site/zh-CN/guides/memory-observability) | 查看记忆召回及来源，有对应数据时核对召回内容是否进入模型输入。 |
 | [决策](https://aivision.mintlify.site/zh-CN/guides/decision-traces) | 查看模型路由或审批的选项与结果，后续步骤可能通过明确标识关联，也可能根据相邻记录推断。 |
 

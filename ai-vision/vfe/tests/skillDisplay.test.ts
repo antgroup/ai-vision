@@ -56,6 +56,11 @@ const {
   relatedSkillName,
   splitSkillFrontmatter,
   stripRepeatedTitleHeading,
+  SKILL_CATALOGUE_FILTERS,
+  summarizeSkillFailures,
+  matchesSkillCatalogueFilter,
+  skillEventReference,
+  skillCallOutcomeKey,
 } = load<typeof import("../src/labs/skill/skillDisplay.ts")>(
   "labs/skill/skillDisplay.ts"
 )
@@ -2647,4 +2652,144 @@ test("a loader tool derives the Skill from its name argument", () => {
     null,
     "other tools ignore a bare name argument"
   )
+})
+
+const failureOverview = { calls: 5, errors: 2, failedReads: 3, errorRate: 0.4 }
+const failureSkills = [
+  { name: "skill-a", calls: 0, errors: 0, failedReads: 2, errorRate: 0 },
+  { name: "skill-b", calls: 4, errors: 1, failedReads: 0, errorRate: 0.25 },
+  { name: "skill-c", calls: 1, errors: 1, failedReads: 1, errorRate: 1 },
+].map((stat) => ({
+  ...stat,
+  derived: stat.calls === 0,
+  provenance: { inferred: 0, reported: stat.calls },
+  reportedStatusCalls: stat.calls,
+  unknownStatusCalls: 0,
+  totalMs: null,
+  p50Ms: null,
+  p95Ms: null,
+  lastSeen: null,
+  sourceAgents: [],
+}))
+
+test("Skill failure totals use the selected period and count each affected name once", () => {
+  const expected = {
+    failedReads: { count: 3, affectedSkills: 2 },
+    invocationErrors: { count: 2, affectedSkills: 2 },
+    allErrors: { count: 5, affectedSkills: 3 },
+  }
+  assert.deepEqual(
+    summarizeSkillFailures(failureOverview, failureSkills),
+    expected
+  )
+  const duplicate = [...failureSkills, { ...failureSkills[2] }]
+  assert.deepEqual(summarizeSkillFailures(failureOverview, duplicate), expected)
+})
+
+test("Missing Skill failure counts stay unknown while reported zeros stay zero", () => {
+  const zero = { count: 0, affectedSkills: 0 }
+  const unknown = { count: null, affectedSkills: null }
+  assert.deepEqual(
+    summarizeSkillFailures({ errors: 0, failedReads: 0 }, [
+      { name: "skill-a", errors: 0, failedReads: 0 },
+    ]),
+    { failedReads: zero, invocationErrors: zero, allErrors: zero }
+  )
+  assert.deepEqual(
+    summarizeSkillFailures({ errors: 0 }, [{ name: "skill-a", errors: 0 }]),
+    { failedReads: unknown, invocationErrors: zero, allErrors: unknown }
+  )
+})
+
+test("Unknown call outcomes keep confirmed invocation errors without a rate", () => {
+  const overview = {
+    calls: 3,
+    errors: 1,
+    failedReads: 0,
+    unknownStatusCalls: 2,
+    errorRate: null,
+  }
+  const skill = { ...failureSkills[1], ...overview }
+  assert.deepEqual(summarizeSkillFailures(overview, [skill]), {
+    failedReads: { count: 0, affectedSkills: 0 },
+    invocationErrors: { count: 1, affectedSkills: 1 },
+    allErrors: { count: 1, affectedSkills: 1 },
+  })
+  assert.ok(
+    matchesSkillCatalogueFilter("invocationError", {
+      hasConfig: false,
+      statsState: "ready",
+      stat: skill,
+    })
+  )
+})
+
+test("Skill catalogue filters separate the two failure types and retain source hints", () => {
+  const all = ["skill-a", "skill-b", "skill-c"]
+  const expected = {
+    all,
+    observed: all,
+    imported: [],
+    error: all,
+    readError: ["skill-a", "skill-c"],
+    invocationError: ["skill-b", "skill-c"],
+    inferred: ["skill-a", "skill-c"],
+    reported: ["skill-b", "skill-c"],
+  }
+  const ready = { hasConfig: true, statsState: "ready" } as const
+  assert.deepEqual(SKILL_CATALOGUE_FILTERS, Object.keys(expected))
+  for (const filter of SKILL_CATALOGUE_FILTERS) {
+    const matches = failureSkills.filter((stat) =>
+      matchesSkillCatalogueFilter(filter, { ...ready, stat })
+    )
+    assert.deepEqual(
+      matches.map((stat) => stat.name),
+      expected[filter],
+      filter
+    )
+  }
+  const imported = { ...ready, stat: undefined }
+  assert.ok(matchesSkillCatalogueFilter("imported", imported))
+  assert.ok(
+    !matchesSkillCatalogueFilter("imported", { ...imported, hasConfig: false })
+  )
+  assert.ok(
+    !matchesSkillCatalogueFilter("imported", {
+      ...imported,
+      statsState: "loading",
+    })
+  )
+  const stat = { name: "partial", calls: 0 } as (typeof failureSkills)[number]
+  for (const filter of ["readError", "invocationError", "error"] as const) {
+    assert.ok(!matchesSkillCatalogueFilter(filter, { ...ready, stat }))
+  }
+})
+
+test("Skill event links require both IDs and trim surrounding whitespace", () => {
+  const ref = { traceId: "t1", spanId: "s1" }
+  assert.deepEqual(skillEventReference(ref), ref)
+  assert.deepEqual(
+    skillEventReference({ traceId: " t1 ", spanId: " s1 " }),
+    ref
+  )
+  for (const key of ["traceId", "spanId"]) {
+    for (const value of ["", "  "]) {
+      assert.equal(skillEventReference({ ...ref, [key]: value }), null)
+    }
+  }
+})
+
+test("Skill call badges distinguish failed reads from derived invocation errors", () => {
+  for (const [status, derived, failedRead, expected] of [
+    ["error", true, true, "labs.skill.provenance.readError"],
+    ["unknown", true, true, "labs.skill.provenance.readError"],
+    ["unknown", true, false, "spanContent.statusUnknown"],
+    ["error", true, false, "labs.skill.provenance.nodeError"],
+    ["ok", true, false, "labs.skill.provenance.readOk"],
+    ["ok", false, false, "labs.skill.provenance.nodeOk"],
+    ["error", true, undefined, "labs.skill.span.failed"],
+    ["error", false, undefined, "labs.skill.provenance.nodeError"],
+  ] as const) {
+    assert.equal(skillCallOutcomeKey({ status, derived, failedRead }), expected)
+  }
 })

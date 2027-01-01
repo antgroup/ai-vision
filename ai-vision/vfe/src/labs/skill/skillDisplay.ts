@@ -7,6 +7,12 @@ import {
 import type { SpanIOValue } from "@/components/traces-otel/spanIO"
 import type { OTelSpan } from "@/components/traces-otel/types"
 import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
+import type {
+  SkillCallRef,
+  SkillOverview,
+  SkillStat,
+  SkillStatsState,
+} from "./types"
 
 const HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
 // The direct skill_relations handler accepts at most 24 IDs per request.
@@ -2392,4 +2398,138 @@ export function skillQueryErrorCode(error: unknown): number | null {
   )
     return error.code
   return null
+}
+
+export const SKILL_CATALOGUE_FILTERS = [
+  "all",
+  "observed",
+  "imported",
+  "error",
+  "readError",
+  "invocationError",
+  "inferred",
+  "reported",
+] as const
+export type SkillCatalogueFilter = (typeof SKILL_CATALOGUE_FILTERS)[number]
+
+export function knownSkillCount(
+  value: number | null | undefined
+): number | null {
+  return typeof value === "number" ? value : null
+}
+
+export interface SkillFailureBucket {
+  count: number | null
+  affectedSkills: number | null
+}
+
+export interface SkillFailureSummary {
+  failedReads: SkillFailureBucket
+  invocationErrors: SkillFailureBucket
+  allErrors: SkillFailureBucket
+}
+
+/** Shared by the loaded breakdown and its reserved-height placeholder. */
+export const SKILL_FAILURE_LABELS = [
+  "readFailures",
+  "invocationErrors",
+  "allErrors",
+] as const
+export const SKILL_FAILURE_GRID_CLASS = "grid grid-cols-1 gap-2 sm:grid-cols-3"
+export const SKILL_FAILURE_TILE_CLASS =
+  "flex min-w-0 flex-col gap-1 rounded-[12px] border px-4 py-3 text-left text-xs leading-5 text-[var(--color-text-secondary)]"
+
+export function summarizeSkillFailures(
+  overview: Partial<SkillOverview> | null | undefined,
+  skills: ReadonlyArray<Partial<SkillStat> & { name: string }>
+): SkillFailureSummary {
+  const reads = knownSkillCount(overview?.failedReads)
+  const errors = knownSkillCount(overview?.errors)
+  let readNames: Set<string> | null = reads === null ? null : new Set()
+  let errorNames: Set<string> | null = errors === null ? null : new Set()
+  for (const skill of skills) {
+    const skillReads = knownSkillCount(skill.failedReads)
+    const skillErrors = knownSkillCount(skill.errors)
+    if (skillReads === null) readNames = null
+    else if (skillReads > 0) readNames?.add(skill.name)
+    if (skillErrors === null) errorNames = null
+    else if (skillErrors > 0) errorNames?.add(skill.name)
+  }
+  return {
+    failedReads: { count: reads, affectedSkills: readNames?.size ?? null },
+    invocationErrors: {
+      count: errors,
+      affectedSkills: errorNames?.size ?? null,
+    },
+    allErrors: {
+      count: reads === null || errors === null ? null : reads + errors,
+      affectedSkills:
+        readNames && errorNames
+          ? new Set([...readNames, ...errorNames]).size
+          : null,
+    },
+  }
+}
+
+export function matchesSkillCatalogueFilter(
+  filter: SkillCatalogueFilter,
+  {
+    stat,
+    hasConfig,
+    statsState,
+  }: {
+    stat: SkillStat | undefined
+    hasConfig: boolean
+    statsState: SkillStatsState
+  }
+): boolean {
+  const reads = knownSkillCount(stat?.failedReads) ?? 0
+  const errors = knownSkillCount(stat?.errors) ?? 0
+  switch (filter) {
+    case "all":
+      return true
+    case "observed":
+      return !!stat
+    case "imported":
+      return statsState === "ready" && hasConfig && !stat
+    case "error":
+      return reads > 0 || errors > 0
+    case "readError":
+      return reads > 0
+    case "invocationError":
+      return errors > 0
+    case "inferred":
+      return (
+        reads > 0 ||
+        (!!stat && (skillProvenanceCounts(stat)?.inferred ?? 0) > 0)
+      )
+    case "reported":
+      return !!stat && (skillProvenanceCounts(stat)?.reported ?? 0) > 0
+  }
+}
+
+export function skillEventId(value: string): string {
+  return value.trim()
+}
+
+export function skillEventReference(
+  call: Pick<SkillCallRef, "traceId" | "spanId">
+): { traceId: string; spanId: string } | null {
+  const traceId = skillEventId(call.traceId)
+  const spanId = skillEventId(call.spanId)
+  return traceId && spanId ? { traceId, spanId } : null
+}
+
+export function skillCallOutcomeKey(
+  call: Pick<SkillCallRef, "status" | "derived" | "failedRead">
+): string {
+  if (call.failedRead === true) return "labs.skill.provenance.readError"
+  if (call.status === "unknown") return "spanContent.statusUnknown"
+  if (call.status === "ok")
+    return call.derived
+      ? "labs.skill.provenance.readOk"
+      : "labs.skill.provenance.nodeOk"
+  return call.derived && call.failedRead === undefined
+    ? "labs.skill.span.failed"
+    : "labs.skill.provenance.nodeError"
 }

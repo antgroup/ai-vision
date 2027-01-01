@@ -25,6 +25,10 @@ import { cn } from "@/lib/utils"
 import { HEALTH_TAG_CLASS, healthFromErrorRate } from "@/labs/mcp/mcpDisplay"
 
 import {
+  knownSkillCount,
+  skillCallOutcomeKey,
+  skillEventId,
+  skillEventReference,
   skillProvenanceCounts,
   skillQueryErrorCode,
   splitSkillFrontmatter,
@@ -108,7 +112,9 @@ export function SkillDrawer({
   const { t } = useTranslation()
   const open = !!skillName
   const provenance = stat ? skillProvenanceCounts(stat) : null
-  const failedReads = stat?.failedReads ?? 0
+  const failedReads = knownSkillCount(stat?.failedReads) ?? 0
+  const invocationErrors = knownSkillCount(stat?.errors)
+  const hasFailures = failedReads > 0 || (invocationErrors ?? 0) > 0
   // Same four-state health as the MCP server drawer; unknown stays hidden.
   const health =
     !stat || stat.calls === 0
@@ -333,6 +339,13 @@ export function SkillDrawer({
                   })}
                 </p>
               ) : null}
+              {invocationErrors !== null && invocationErrors > 0 ? (
+                <p className="text-xs leading-5 text-[var(--color-error)]">
+                  {t("labs.skill.failures.invocationErrorCount", {
+                    count: invocationErrors,
+                  })}
+                </p>
+              ) : null}
               {statState === "idle" ? (
                 <p role="status" className="text-sm text-muted-foreground">
                   {t("dashboard.noAgentDesc")}
@@ -342,6 +355,7 @@ export function SkillDrawer({
                   key={`${skillName}:${JSON.stringify(history.params)}`}
                   name={skillName}
                   history={history}
+                  hasFailures={hasFailures}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
                   onNavigateToTrace={onNavigateToTrace}
@@ -358,6 +372,7 @@ export function SkillDrawer({
               ) : (
                 <RecentCalls
                   calls={stat?.recentCalls ?? []}
+                  hasFailures={hasFailures}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
                   onNavigateToTrace={onNavigateToTrace}
@@ -657,6 +672,7 @@ const CALL_LINK_CLASS =
 
 function RecentCalls({
   calls,
+  hasFailures,
   emptyMessage,
   currentTraceId,
   onSelectSpan,
@@ -664,6 +680,7 @@ function RecentCalls({
   traceHref,
 }: {
   calls: SkillCallRef[]
+  hasFailures: boolean
   emptyMessage?: string
   currentTraceId?: string
   onSelectSpan?: (spanId: string) => void
@@ -674,15 +691,20 @@ function RecentCalls({
   if (!calls.length) {
     return (
       <p className="rounded-[12px] border border-dashed border-[var(--color-border)] px-3 py-6 text-center text-xs leading-5 text-[var(--color-text-description)]">
-        {emptyMessage ?? t("labs.skill.drawer.noCalls")}
+        {emptyMessage ??
+          t(
+            hasFailures
+              ? "labs.skill.drawer.eventUnavailable"
+              : "labs.skill.drawer.noCalls"
+          )}
       </p>
     )
   }
   return (
     <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[12px] border border-[var(--color-border)]">
-      {calls.map((call) => (
+      {calls.map((call, index) => (
         <li
-          key={`${call.traceId}-${call.spanId}`}
+          key={`${call.traceId}-${call.spanId}-${index}`}
           className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-2.5 sm:flex sm:flex-wrap"
         >
           <span
@@ -695,11 +717,7 @@ function RecentCalls({
                   : "bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]"
             )}
           >
-            {t(
-              call.status === "unknown"
-                ? "spanContent.statusUnknown"
-                : `labs.skill.provenance.${call.derived ? "read" : "node"}${call.status === "ok" ? "Ok" : "Error"}`
-            )}
+            {t(skillCallOutcomeKey(call))}
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="font-mono text-xs leading-5 break-all text-[var(--color-text-primary)]">
@@ -722,7 +740,7 @@ function RecentCalls({
             <span className="shrink-0 text-xs leading-5 text-[var(--color-text-description)] sm:text-right">
               <span className="block">
                 {t(
-                  call.derived
+                  call.failedRead || (call.derived && call.status !== "error")
                     ? "labs.skill.provenance.readDuration"
                     : "labs.skill.provenance.nodeDuration"
                 )}
@@ -753,7 +771,8 @@ function RecentCalls({
               <div>
                 <dt>Trace ID / Span ID</dt>
                 <dd>
-                  {call.traceId} / {call.spanId}
+                  {skillEventId(call.traceId) || "—"} /{" "}
+                  {skillEventId(call.spanId) || "—"}
                 </dd>
               </div>
             </dl>
@@ -770,7 +789,7 @@ function RecentCalls({
 /** Call history exits: in-trace calls locate their span in place, other
  * traces switch the page in place (same-URL link navigation would not
  * remount the detail state), hosts without handlers fall back to a deep
- * link. Pages without any exit render no action. */
+ * link. Missing references or exits leave the details unavailable. */
 function CallExit({
   call,
   currentTraceId,
@@ -785,39 +804,44 @@ function CallExit({
   traceHref?: (traceId: string, spanId: string, call?: SkillCallRef) => string
 }) {
   const { t } = useTranslation()
-  if (onSelectSpan && call.traceId === currentTraceId) {
+  const ref = skillEventReference(call)
+  if (ref && onSelectSpan && ref.traceId === currentTraceId) {
     return (
       <button
         type="button"
-        onClick={() => onSelectSpan(call.spanId)}
+        onClick={() => onSelectSpan(ref.spanId)}
         className={CALL_LINK_CLASS}
       >
         {t("labs.skill.drawer.viewTrace")}
       </button>
     )
   }
-  if (onNavigateToTrace) {
+  if (ref && onNavigateToTrace) {
     return (
       <button
         type="button"
-        onClick={() => onNavigateToTrace(call.traceId, call.spanId)}
+        onClick={() => onNavigateToTrace(ref.traceId, ref.spanId)}
         className={CALL_LINK_CLASS}
       >
         {t("labs.skill.drawer.viewTrace")}
       </button>
     )
   }
-  if (traceHref) {
+  if (ref && traceHref) {
     return (
       <Link
-        to={traceHref(call.traceId, call.spanId, call)}
+        to={traceHref(ref.traceId, ref.spanId, { ...call, ...ref })}
         className={CALL_LINK_CLASS}
       >
         {t("labs.skill.drawer.viewTrace")}
       </Link>
     )
   }
-  return null
+  return (
+    <span className="shrink-0 text-xs leading-5 text-[var(--color-text-description)]">
+      {t("labs.skill.drawer.eventUnavailable")}
+    </span>
+  )
 }
 
 function skillContent(config?: SkillConfig): string {
@@ -874,6 +898,7 @@ function SkillCallHistory({
 }: {
   name: string
   history: NonNullable<SkillDrawerProps["history"]>
+  hasFailures: boolean
   currentTraceId?: string
   onSelectSpan?: (id: string) => void
   onNavigateToTrace?: (trace: string, span?: string) => void

@@ -1104,6 +1104,15 @@ test("Skill unknown outcomes do not claim success or failure and retain provenan
   assert.equal(errors.props.value, "0")
   assert.doesNotMatch(String(errors.props.className), /color-success/)
 
+  const missingStat = { ...stat, errors: undefined }
+  const missing = SkillCard({ stat: missingStat, onOpen() {} })
+  const [, missingErrors, missingRate] = uiElements(missing, "Metric")
+  assert.equal(missingErrors.props.value, "—")
+  assert.equal(missingErrors.props.className, undefined)
+  assert.match(uiText(missing), /labs\.skill\.health\.unknown/)
+  assert.equal(missingRate.props.value, "—")
+  assert.match(String(missingRate.props.help), /2\/2/)
+
   const mixed = SkillCard({
     stat: { ...stat, errors: 1, reportedStatusCalls: 1, unknownStatusCalls: 1 },
     onOpen() {},
@@ -1117,10 +1126,11 @@ test("Skill unknown outcomes do not claim success or failure and retain provenan
 
   const drawer = SkillDrawer({
     skillName: "review",
-    stat,
+    stat: missingStat,
     onClose() {},
     traceHref: () => "/trace",
   })
+  assert.doesNotMatch(uiText(drawer), /labs\.skill\.health\.healthy/)
   const history = uiElements(drawer, "RecentCalls")[0]
   const rendered = (
     history.type as (props: Record<string, unknown>) => unknown
@@ -1309,11 +1319,19 @@ test("Skill cards keep unavailable stats and config queries distinct from loaded
   assert.ok(uiText(noConfig).includes("metrics.loadFailed"))
 })
 
+const countI18n = {
+  useTranslation: () => ({
+    t: (key: string, values?: { count?: number }) =>
+      values?.count === undefined ? key : `${key}(${values.count})`,
+  }),
+}
+
 function skillDrawerFixture(historyError?: Error) {
   const shared = nativeUiHarness()
   const { SkillDrawer } = nativeUiHarness({
     "./skillDisplay": shared.load("labs/skill/skillDisplay.ts"),
     "react-router-dom": { Link: "Link" },
+    "react-i18next": countI18n,
     "@tanstack/react-query": {
       useQuery: () => ({ isError: !!historyError, error: historyError }),
     },
@@ -1470,7 +1488,9 @@ test("failed configuration queries do not claim a complete union Skill count", (
   assert.equal(counts.props.configured, undefined)
 })
 
-async function pageScopeFixture() {
+async function pageScopeFixture(
+  stats: unknown = { overview: { calls: 7 }, skills: [] }
+) {
   const React = require("react") as typeof import("react")
   const query =
     require("@tanstack/react-query") as typeof import("@tanstack/react-query")
@@ -1506,6 +1526,9 @@ async function pageScopeFixture() {
   const deleteCalls: string[][] = []
   const windows: unknown[] = []
   const pass = ({ children }: { children?: ReactNode }) => children
+  const { SkillOverview } = nativeUiHarness({
+    "@/components/labs/shared/LabsStatStrip": { LabsStatStrip: () => null },
+  }).load<{ SkillOverview: ComponentType }>("labs/skill/SkillOverview.tsx")
   const { load } = nativeUiHarness({
     react: React,
     "lucide-react": {
@@ -1545,14 +1568,17 @@ async function pageScopeFixture() {
     "@/components/error/SpaceAgentGuard": { SpaceAgentGuard: pass },
     "@/components/layout/PageBreadcrumb": { PageBreadcrumb: () => null },
     "@/components/bizcharts/QueryStateNotice": { QueryStateNotice: () => null },
-    "@/labs/skill/SkillCard": { SkillCard: () => null },
+    "@/labs/skill/SkillCard": {
+      SkillCard: ({ stat }: { stat: { name: string } }) =>
+        createElement("article", null, stat.name),
+    },
     "@/labs/skill/SkillConfigImportDialog": {
       SkillConfigImportDialog: () => null,
     },
     "@/labs/skill/SkillOverview": {
       SkillOverview: (props: Record<string, unknown>) => {
         overview = props
-        return null
+        return createElement(SkillOverview, props)
       },
     },
     "@/labs/skill/SkillDrawer": {
@@ -1565,7 +1591,7 @@ async function pageScopeFixture() {
       listSkillStats: async (params: unknown) => {
         windows.push(params)
         if (failedStats) throw new Error("new-window failure")
-        return { overview: { calls: 7 }, skills: [] }
+        return stats
       },
       listSkillConfigSummaries: async () => [],
       getSkillConfig: async () => null,
@@ -1604,6 +1630,7 @@ async function pageScopeFixture() {
   }
   await render()
   return {
+    document: dom.window.document,
     drawer: () => drawer,
     overview: () => overview,
     windows,
@@ -1675,4 +1702,236 @@ test("real ReactQuery never presents old Skill stats under a newly anchored fail
   } finally {
     await h.close()
   }
+})
+
+const failureStats = {
+  overview: {
+    skillCount: 3,
+    calls: 5,
+    errors: 2,
+    failedReads: 3,
+    errorRate: 0.4,
+    reportedStatusCalls: 5,
+    unknownStatusCalls: 0,
+    provenance: { inferred: 0, reported: 5 },
+    p50Ms: null,
+    p95Ms: null,
+    scanned: 8,
+  },
+  skills: [
+    { name: "skill-a", calls: 0, errors: 0, failedReads: 2, errorRate: 0 },
+    { name: "skill-b", calls: 4, errors: 1, failedReads: 0, errorRate: 0.25 },
+    { name: "skill-c", calls: 1, errors: 1, failedReads: 1, errorRate: 1 },
+  ].map((stat) => ({
+    ...stat,
+    derived: stat.calls === 0,
+    reportedStatusCalls: stat.calls,
+    unknownStatusCalls: 0,
+    provenance: { inferred: 0, reported: stat.calls },
+    sourceAgents: ["Codex"],
+  })),
+}
+
+test("Skill filters include both failure types alongside source filters", () => {
+  const tree = pageFixture({ stats: { data: failureStats } })
+  const filter = uiElements(tree, "select").find(
+    (node) => node.props["aria-label"] === "labs.skill.topic.filter"
+  )
+  assert.deepEqual(uiElements(filter, "option").map(uiText), [
+    "labs.skill.topic.filterall",
+    "labs.skill.topic.filterobserved",
+    "labs.skill.topic.filterimported",
+    "labs.skill.topic.filtererror",
+    "labs.skill.topic.filterreadError",
+    "labs.skill.topic.filterinvocationError",
+    "labs.skill.topic.filterinferred",
+    "labs.skill.topic.filterreported",
+  ])
+})
+
+test("Skill overview and dropdown filter the same cards without narrowing the overview", async () => {
+  const h = await pageScopeFixture(failureStats)
+  const names = () =>
+    [...h.document.querySelectorAll("article")].map((card) => card.textContent)
+  try {
+    const select = h.document.querySelector<HTMLSelectElement>(
+      'select[aria-label="labs.skill.topic.filter"]'
+    )!
+    const buttons = h.document.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="labs.skill.failures.ariaLabel"] button'
+    )
+    const cases = [
+      ["readError", ["skill-a", "skill-c"]],
+      ["invocationError", ["skill-b", "skill-c"]],
+      ["error", ["skill-a", "skill-b", "skill-c"]],
+    ] as const
+    for (const [index, [filter, expected]] of cases.entries()) {
+      const button = buttons[index]
+      await act(async () => {
+        select.value = filter
+        select.dispatchEvent(new window.Event("change", { bubbles: true }))
+      })
+      assert.equal(button.getAttribute("aria-pressed"), "true")
+      assert.deepEqual(names().sort(), expected)
+      await act(async () => button.click())
+      assert.equal(select.value, "all")
+      await act(async () => button.click())
+      assert.equal(select.value, filter)
+      assert.deepEqual(h.overview()?.skills, failureStats.skills)
+      assert.deepEqual(names().sort(), expected)
+    }
+    const sort = h.document.querySelector<HTMLSelectElement>(
+      'select[aria-label="labs.skill.topic.sort"]'
+    )!
+    await act(async () => {
+      sort.value = "errors"
+      sort.dispatchEvent(new window.Event("change", { bubbles: true }))
+    })
+    assert.deepEqual(names(), ["skill-c", "skill-b", "skill-a"])
+  } finally {
+    await h.close()
+  }
+})
+
+test("Skill overview shows event counts and distinct skills, preserving unknown totals", () => {
+  const { SkillOverview } = nativeUiHarness({
+    "react-i18next": countI18n,
+    "@/components/labs/shared/LabsStatStrip": { LabsStatStrip: "Strip" },
+  }).load<{ SkillOverview: (props: Record<string, unknown>) => unknown }>(
+    "labs/skill/SkillOverview.tsx"
+  )
+  const tree = SkillOverview(failureStats)
+  const metrics = (node: unknown) =>
+    uiElements(node, "Strip")[0].props.items as {
+      value: string
+      help: string
+      tone: string
+    }[]
+  const [records, rate] = metrics(tree)
+  assert.equal(records.value, "5")
+  assert.equal(rate.value, "40.0%")
+  assert.equal(rate.help, "labs.skill.failures.errorRateHelp")
+  const buttons = uiElements(tree, "button")
+  assert.equal(buttons.length, 3)
+  const expected = [
+    ["readFailures", "3", 2],
+    ["invocationErrors", "2", 2],
+    ["allErrors", "5", 3],
+  ]
+  for (const [index, [label, count, affected]] of expected.entries()) {
+    const button = buttons[index]
+    const text = uiText(button)
+    assert.ok(text.includes(`labs.skill.failures.${label}`))
+    assert.equal(text.match(/\d+/)?.[0], count)
+    assert.ok(text.includes(`labs.skill.failures.affectedSkills(${affected})`))
+  }
+
+  const partial = SkillOverview({
+    overview: {
+      calls: 2,
+      errors: 0,
+      failedReads: 0,
+      unknownStatusCalls: 2,
+      errorRate: null,
+    },
+  })
+  assert.equal(metrics(partial)[1].value, "—")
+  assert.equal(metrics(partial)[1].tone, "default")
+  for (const button of uiElements(partial, "button")) {
+    assert.match(uiText(button), /affectedSkills\(0\)/)
+  }
+
+  const missing = SkillOverview({ overview: { calls: 0, errorRate: 0 } })
+  assert.equal(metrics(missing)[1].value, "—")
+  assert.equal(metrics(missing)[1].tone, "default")
+  const unknown = uiElements(missing, "button")
+  assert.equal(unknown.length, 3)
+  for (const button of unknown) {
+    assert.ok(uiText(button).includes("—"))
+    assert.ok(uiText(button).includes("labs.skill.failures.affectedUnknown"))
+    assert.equal(button.props.disabled, true)
+  }
+})
+
+test("a zero rate without calls leaves the Skill card health and rate unknown", () => {
+  const { SkillCard } = nativeUiHarness({ "react-i18next": countI18n }).load<{
+    SkillCard: (props: Record<string, unknown>) => unknown
+  }>("labs/skill/SkillCard.tsx")
+  const card = SkillCard({ stat: failureStats.skills[0], onOpen() {} })
+  assert.ok(uiText(card).includes("labs.skill.health.unknown"))
+  assert.ok(uiText(card).includes("labs.skill.provenance.failedReads(2)"))
+  const [records, , rate] = uiElements(card, "Metric")
+  assert.equal(records.props.value, "0")
+  assert.equal(rate.props.value, "—")
+})
+
+test("Skill history separates failed reads from inferred invocation errors and links only referenced events", () => {
+  const drawer = skillDrawerFixture()
+  const traceHref = uiElements(pageFixture(), "Drawer")[0].props.traceHref
+  const call = {
+    traceId: " t1 ",
+    derived: true,
+    status: "error",
+    durationMs: null,
+  }
+  const stat = {
+    ...failureStats.skills[2],
+    recentCalls: [
+      { ...call, spanId: " s1 ", failedRead: true },
+      { ...call, spanId: "s2", failedRead: false },
+      { ...call, spanId: "" },
+    ],
+  }
+  const tree = drawer({ skillName: stat.name, stat, traceHref })
+  assert.ok(uiText(tree).includes("labs.skill.provenance.failedReads(1)"))
+  assert.ok(
+    uiText(tree).includes("labs.skill.failures.invocationErrorCount(1)")
+  )
+  const history = uiElements(tree, "RecentCalls")[0]
+  assert.ok(typeof history.type === "function")
+  assert.equal(
+    uiText(history.type({ ...history.props, calls: [] })),
+    "labs.skill.drawer.eventUnavailable"
+  )
+  const [read, invocation, legacy] = uiElements(
+    history.type(history.props),
+    "li"
+  )
+  assert.ok(uiText(read).includes("labs.skill.provenance.readError"))
+  assert.ok(uiText(read).includes("labs.skill.provenance.readDuration"))
+  assert.ok(uiText(invocation).includes("labs.skill.provenance.nodeError"))
+  assert.ok(uiText(invocation).includes("labs.skill.provenance.nodeDuration"))
+  assert.ok(uiText(invocation).includes("labs.skill.provenance.inferred"))
+  assert.ok(uiText(legacy).includes("t1 / —"))
+  assert.ok(uiText(legacy).includes("labs.skill.span.failed"))
+  assert.doesNotMatch(uiText(legacy), /readError|nodeError|readDuration/)
+
+  function exit(row: unknown, props: Record<string, unknown> = {}) {
+    const node = uiElements(row, "CallExit")[0]
+    assert.ok(typeof node.type === "function")
+    return node.type({ ...node.props, ...props })
+  }
+  const link = uiElements(exit(read), "Link")[0]
+  assert.equal(uiText(link), "labs.skill.drawer.viewTrace")
+  assert.match(String(link.props.to), /traceId=t1&focus_span=s1/)
+  assert.match(
+    String(uiElements(exit(invocation), "Link")[0].props.to),
+    /traceId=t1&focus_span=s2/
+  )
+  for (const action of [exit(legacy), exit(read, { traceHref: undefined })]) {
+    assert.equal(uiText(action), "labs.skill.drawer.eventUnavailable")
+    assert.equal(uiElements(action, "Link").length, 0)
+    assert.equal(uiElements(action, "button").length, 0)
+  }
+
+  const visits: string[][] = []
+  for (const currentTraceId of ["t1", "other"]) {
+    const action = exit(read, {
+      currentTraceId,
+      onSelectSpan: (span: string) => visits.push([span]),
+      onNavigateToTrace: (...ids: string[]) => visits.push(ids),
+    })
+    ;(uiElements(action, "button")[0].props.onClick as () => void)()
+  }
+  assert.deepEqual(visits, [["s1"], ["t1", "s1"]])
 })

@@ -362,6 +362,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/labs/mcp/mcpDisplay": "labs/mcp/mcpDisplay.ts",
     "./mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
     "@/labs/skill/skillDisplay": "labs/skill/skillDisplay.ts",
+    "@/labs/skill/SkillOverviewPlaceholder":
+      "labs/skill/SkillOverviewPlaceholder.tsx",
     "@/components/traces-otel/format": "components/traces-otel/format.ts",
     "@/components/traces-otel/nativeTracePreview":
       "components/traces-otel/nativeTracePreview.ts",
