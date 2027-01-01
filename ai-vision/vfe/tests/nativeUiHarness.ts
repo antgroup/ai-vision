@@ -398,6 +398,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./types": "components/traces-otel/types.ts",
     "./types.ts": "components/traces-otel/types.ts",
     "@/agents/traces/sofaTraceTime": "agents/traces/sofaTraceTime.ts",
+    "@/agents/traces/sourceSelection": "agents/traces/sourceSelection.ts",
     "@/agents/traces/TracePagination": "agents/traces/TracePagination.tsx",
     "@/agents/traces/traceListThresholds":
       "agents/traces/traceListThresholds.ts",

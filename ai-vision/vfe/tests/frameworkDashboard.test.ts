@@ -830,7 +830,7 @@ test("merged Framework operations retain source IDs, status, units, usage and co
   assert.equal(target.searchParams.get("focus_span"), "span-a")
   assert.equal(target.searchParams.get("spaceId"), "space")
   assert.equal(target.searchParams.get("agent_uuid"), "app")
-  assert.equal(target.searchParams.get("source_system"), "signoz")
+  assert.equal(target.searchParams.get("source_system"), "native")
   assert.equal(target.searchParams.get("trace_from"), "1000")
   assert.equal(target.searchParams.get("trace_to"), "2000")
   assert.equal(

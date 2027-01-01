@@ -1,3 +1,4 @@
+import { setTraceLinkSource } from "@/agents/traces/sourceSelection"
 import { decodeEmbeddedPayload } from "@/components/labs/decision/decisionDisplay"
 import { parseTimestampMs } from "@/components/traces-otel/format"
 import {
@@ -2370,7 +2371,7 @@ export function skillTraceHref(
     next.set("agent_uuid", current.get("agent_uuid")!)
   const source =
     call.sourceSystem || current.get("source_system") || current.get("source")
-  if (source) next.set("source_system", source)
+  setTraceLinkSource(next, source)
   if (current.get("from") && current.get("to")) {
     next.set("trace_from", current.get("from")!)
     next.set("trace_to", current.get("to")!)

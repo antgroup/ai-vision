@@ -1,3 +1,4 @@
+import { setTraceLinkSource } from "@/agents/traces/sourceSelection"
 import { QueryStateNotice } from "@/components/bizcharts/QueryStateNotice"
 import { CopyableCode } from "@/components/labs/shared/CopyableCode"
 import { TraceCopyButton } from "@/components/traces/shared/TraceTextContent"
@@ -836,7 +837,7 @@ function mcpTraceHref(
     queryParams?.sourceSystem ||
     params.get("source_system") ||
     params.get("source")
-  if (source) params.set("source_system", source)
+  setTraceLinkSource(params, source)
   params.delete("source")
   if (queryParams?.from && queryParams?.to) {
     params.set("from", queryParams.from)

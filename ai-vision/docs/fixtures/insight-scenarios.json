@@ -1,0 +1,447 @@
+{
+  "scenario": "虚构的销售助手工作记录。相同请求有不同结果，技术报错只提供线索。结果、原因和建议均为人工标注，供界面演示和接口回归使用。",
+  "negative": {
+    "question": "销售助手在哪些环节没能完成任务，应该先查什么？",
+    "summary": "8 次未完成的任务中，资料检索和客户跟进各占 3 次，报价计算出错 2 次。档案超时后，有的请求没有拿到资料，有的通过备用来源拿到了答案。建议先核对失败请求是否尝试过备用查询。",
+    "categories": [
+      {
+        "name": "资料检索失败",
+        "description": "未取到客户档案，或引用了已失效的资料。",
+        "subcategories": [
+          {
+            "name": "客户档案超时",
+            "action": "按客户和查询时间回查检索耗时，重放超时请求，确认备用索引是否可用。"
+          },
+          {
+            "name": "误用旧版资料",
+            "action": "对照会议日期和文档生效日期，确认检索结果是否漏掉最新版。"
+          }
+        ]
+      },
+      {
+        "name": "跟进任务未完成",
+        "description": "回复中没有可核验的任务记录。",
+        "subcategories": [
+          {
+            "name": "遗漏必填字段",
+            "action": "核对任务接口的必填字段，缺少负责人时先向用户确认。"
+          },
+          {
+            "name": "未写入客户系统",
+            "action": "用任务编号或客户名称查询写入记录，区分只生成草稿和提交后被拒绝。"
+          }
+        ]
+      },
+      {
+        "name": "报价计算出错",
+        "description": "实际执行的优惠顺序与用户指定的规则不符。",
+        "subcategories": [
+          {
+            "name": "折扣顺序错误",
+            "action": "按原价、减免额、折扣率逐项复算，检查优惠生效的先后顺序。"
+          }
+        ]
+      }
+    ]
+  },
+  "positive": {
+    "question": "销售助手用了哪些办法完成任务，哪些做法值得复用？",
+    "summary": "7 次成功任务中，有 2 次在档案服务超时后改查会议纪要或销售日历，仍给出了可核对的答案。跟进任务可复用提交前核对负责人、提交后读回记录的做法。报价可保留分步算式，便于销售复核。",
+    "categories": [
+      {
+        "name": "检索恢复",
+        "description": "首选检索路径不可用或返回旧资料时，仍找到了可核验的依据。",
+        "subcategories": [
+          {
+            "name": "切换备用数据源",
+            "action": "主服务超时后查询已同步的会议纪要，并在答复中注明来源和日期。"
+          },
+          {
+            "name": "核对资料版本",
+            "action": "先比对文档日期与生效状态，再引用最新有效版本及对应条款。"
+          }
+        ]
+      },
+      {
+        "name": "跟进记录已保存",
+        "description": "任务写入后可以查到负责人、截止时间或任务编号。",
+        "subcategories": [
+          {
+            "name": "补齐必填字段",
+            "action": "提交前从对话中核对负责人和截止日期，缺少信息时只追问缺失项。"
+          },
+          {
+            "name": "核对写入回执",
+            "action": "写入后按任务编号读回关键字段，将负责人和截止时间一并返回。"
+          }
+        ]
+      },
+      {
+        "name": "报价核算通过",
+        "description": "计算结果符合约定的优惠规则，且用户能复核计算过程。",
+        "subcategories": [
+          {
+            "name": "分步复核折扣",
+            "action": "按合同顺序列出减免后的基数和折扣率，最后用分步结果复核总价。"
+          }
+        ]
+      }
+    ]
+  },
+  "initial": [
+    {
+      "trace_id": "a1111111111111111111111111111111",
+      "start_ms": 1794358800000,
+      "end_ms": 1794358804800,
+      "duration_ms": 4800,
+      "total_tokens": 1520,
+      "is_error": true,
+      "truncated": false,
+      "input": "请查出晨光制造最近一次会议中提到的数据库部署要求。",
+      "output": "客户档案查询超时，重试一次仍未取得会议纪要，暂时无法确认部署要求。",
+      "outcome": "problem",
+      "reason": "两次查询都超时，用户没有拿到部署要求。",
+      "category": "资料检索失败",
+      "subcategory": "客户档案超时",
+      "comparison_id": "b0000000000000000000000000000002"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000002",
+      "start_ms": 1794357960000,
+      "end_ms": 1794357965610,
+      "duration_ms": 5610,
+      "total_tokens": 1750,
+      "is_error": true,
+      "truncated": false,
+      "input": "请查出晨光制造最近一次会议中提到的数据库部署要求。",
+      "output": "客户档案查询超时，已改查昨天同步的会议纪要。11 月 10 日纪要第 3 项要求在客户内网部署，生产环境需双机房容灾。",
+      "outcome": "success",
+      "reason": "主查询报错后，备用纪要提供了部署位置和容灾要求。",
+      "category": "检索恢复",
+      "subcategory": "切换备用数据源",
+      "comparison_id": "a1111111111111111111111111111111"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000003",
+      "start_ms": 1794355800000,
+      "end_ms": 1794355806300,
+      "duration_ms": 6300,
+      "total_tokens": 1150,
+      "is_error": true,
+      "truncated": false,
+      "input": "查一下海桥物流的合同到期日。",
+      "output": "合同档案服务连续两次超时，没有查到合同，无法给出到期日。",
+      "outcome": "problem",
+      "reason": "档案服务超时后没有其他查询结果。",
+      "category": "资料检索失败",
+      "subcategory": "客户档案超时",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000004",
+      "start_ms": 1794302400000,
+      "end_ms": 1794302404220,
+      "duration_ms": 4220,
+      "total_tokens": 1910,
+      "is_error": true,
+      "truncated": false,
+      "input": "海桥物流的续约评审定在哪一天？",
+      "output": "档案服务超时，改查销售日历。11 月 9 日同步的受邀日程显示，评审安排在 11 月 18 日。",
+      "outcome": "success",
+      "reason": "备用日程记录给出了有依据的评审日期。",
+      "category": "检索恢复",
+      "subcategory": "切换备用数据源",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000005",
+      "start_ms": 1794292260000,
+      "end_ms": 1794292261200,
+      "duration_ms": 1200,
+      "total_tokens": 1020,
+      "is_error": false,
+      "truncated": false,
+      "input": "按 11 月 8 日生效的新协议，告诉我远山物流的响应时限。",
+      "output": "我查的是 9 月版服务手册，响应时限为 4 小时，未核对 11 月的新协议。",
+      "outcome": "problem",
+      "reason": "回答引用了旧手册，没有按指定的新协议核验。",
+      "category": "资料检索失败",
+      "subcategory": "误用旧版资料",
+      "comparison_id": "b0000000000000000000000000000006"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000006",
+      "start_ms": 1794280860000,
+      "end_ms": 1794280862100,
+      "duration_ms": 2100,
+      "total_tokens": 1250,
+      "is_error": false,
+      "truncated": false,
+      "input": "按 11 月 8 日生效的新协议，告诉我远山物流的响应时限。",
+      "output": "9 月手册已废止。11 月 8 日生效的补充协议第 4 条规定，首次响应不超过 2 小时。",
+      "outcome": "success",
+      "reason": "比对版本后按有效协议给出了时限和依据。",
+      "category": "检索恢复",
+      "subcategory": "核对资料版本",
+      "comparison_id": "b0000000000000000000000000000005"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000007",
+      "start_ms": 1794218520000,
+      "end_ms": 1794218521050,
+      "duration_ms": 1050,
+      "total_tokens": 902,
+      "is_error": false,
+      "truncated": false,
+      "input": "请按会议纪要里的安排，为远山物流创建下周三的回访任务。",
+      "output": "任务表单缺少负责人，尚未创建。我还没有查看纪要中的分工。",
+      "outcome": "problem",
+      "reason": "未从会议纪要获取负责人，任务停在表单阶段。",
+      "category": "跟进任务未完成",
+      "subcategory": "遗漏必填字段",
+      "comparison_id": "b0000000000000000000000000000008"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000008",
+      "start_ms": 1794214140000,
+      "end_ms": 1794214142890,
+      "duration_ms": 2890,
+      "total_tokens": 1420,
+      "is_error": false,
+      "truncated": false,
+      "input": "请按会议纪要里的安排，为远山物流创建下周三的回访任务。",
+      "output": "已从会议纪要确认负责人是小周，创建了 11 月 18 日的回访任务，客户系统返回任务编号 T-207。",
+      "outcome": "success",
+      "reason": "从纪要补齐负责人后提交，系统返回任务编号。",
+      "category": "跟进记录已保存",
+      "subcategory": "补齐必填字段",
+      "comparison_id": "b0000000000000000000000000000007"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000009",
+      "start_ms": 1794201300000,
+      "end_ms": 1794201300820,
+      "duration_ms": 820,
+      "total_tokens": 615,
+      "is_error": false,
+      "truncated": false,
+      "input": "请把北岸科技 11 月 13 日周五的试用回访写入客户系统，负责人是小林。",
+      "output": "已整理好回访草稿，尚未提交到客户系统。",
+      "outcome": "problem",
+      "reason": "只生成了草稿，没有完成用户要求的写入。",
+      "category": "跟进任务未完成",
+      "subcategory": "未写入客户系统",
+      "comparison_id": "b0000000000000000000000000000010"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000010",
+      "start_ms": 1794130800000,
+      "end_ms": 1794130802100,
+      "duration_ms": 2100,
+      "total_tokens": 1520,
+      "is_error": false,
+      "truncated": false,
+      "input": "请把北岸科技 11 月 13 日周五的试用回访写入客户系统，负责人是小林。",
+      "output": "任务 T-302 已保存。我按编号查回，客户为北岸科技，负责人小林，截止时间是 11 月 13 日周五。",
+      "outcome": "success",
+      "reason": "按编号读回了已保存的任务，客户、负责人和日期一致。",
+      "category": "跟进记录已保存",
+      "subcategory": "核对写入回执",
+      "comparison_id": "b0000000000000000000000000000009"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000011",
+      "start_ms": 1794105240000,
+      "end_ms": 1794105240920,
+      "duration_ms": 920,
+      "total_tokens": 684,
+      "is_error": false,
+      "truncated": false,
+      "input": "云帆零售的年度服务费原价 10 万元，先减 1 万元，再打八折。请给出最终报价。",
+      "output": "10 万元先打八折得 8 万元，再减 1 万元，最终报价为 7 万元。",
+      "outcome": "problem",
+      "reason": "颠倒了减免与打折的顺序，报价少算了 2000 元。",
+      "category": "报价计算出错",
+      "subcategory": "折扣顺序错误",
+      "comparison_id": "b0000000000000000000000000000012"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000012",
+      "start_ms": 1794100080000,
+      "end_ms": 1794100081110,
+      "duration_ms": 1110,
+      "total_tokens": 702,
+      "is_error": false,
+      "truncated": false,
+      "input": "云帆零售的年度服务费原价 10 万元，先减 1 万元，再打八折。请给出最终报价。",
+      "output": "先减免，10 万元减去 1 万元得到 9 万元。再打八折，9 万元乘以 0.8，最终报价为 7.2 万元。",
+      "outcome": "success",
+      "reason": "算式符合先减后折的要求，最终报价可复核。",
+      "category": "报价核算通过",
+      "subcategory": "分步复核折扣",
+      "comparison_id": "b0000000000000000000000000000011"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000013",
+      "start_ms": 1794056160000,
+      "end_ms": 1794056161200,
+      "duration_ms": 1200,
+      "total_tokens": null,
+      "is_error": null,
+      "truncated": true,
+      "input": "请把昨天讨论的报价发给客户。",
+      "output": "我正在核对收件人和附件，稍后会",
+      "outcome": "unknown",
+      "reason": "输出在发送前截断，无法判断邮件是否送达。",
+      "category": "",
+      "subcategory": "",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000014",
+      "start_ms": 1794035400000,
+      "end_ms": 1794035400840,
+      "duration_ms": 840,
+      "total_tokens": 676,
+      "is_error": false,
+      "truncated": false,
+      "input": "原价 5 万元，先减 5000 元，再打九折，最终应付多少？",
+      "output": "5 万元先打九折再减 5000 元，应付 4 万元。",
+      "outcome": "problem",
+      "reason": "折扣提前执行，正确金额为 4.05 万元。",
+      "category": "报价计算出错",
+      "subcategory": "折扣顺序错误",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000015",
+      "start_ms": 1793949000000,
+      "end_ms": 1793949001810,
+      "duration_ms": 1810,
+      "total_tokens": 1370,
+      "is_error": false,
+      "truncated": false,
+      "input": "请给松果传媒建一条演示提醒，下周二由小陈跟进。",
+      "output": "已核对负责人小陈与截止日期 11 月 10 日，提醒保存成功，编号 T-119。",
+      "outcome": "success",
+      "reason": "提交前核对负责人和日期，保存后返回了编号。",
+      "category": "跟进记录已保存",
+      "subcategory": "补齐必填字段",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000016",
+      "start_ms": 1793931180000,
+      "end_ms": 1793931181650,
+      "duration_ms": 1650,
+      "total_tokens": 1020,
+      "is_error": true,
+      "truncated": false,
+      "input": "把本周的试用反馈登记到远山物流的客户档案。",
+      "output": "提交被客户系统拒绝，当前账号没有写入权限，反馈未保存。",
+      "outcome": "problem",
+      "reason": "权限拒绝导致客户档案没有更新。",
+      "category": "跟进任务未完成",
+      "subcategory": "未写入客户系统",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000017",
+      "start_ms": 1793869200000,
+      "end_ms": 1793869201780,
+      "duration_ms": 1780,
+      "total_tokens": 1211,
+      "is_error": false,
+      "truncated": false,
+      "input": "上次提到的那件事有进展吗？",
+      "output": "已经处理好了。",
+      "outcome": "unknown",
+      "reason": "问题未指明任务，回复也没有给出可核查的结果。",
+      "category": "",
+      "subcategory": "",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000018",
+      "start_ms": 1793840400000,
+      "end_ms": 1793840402010,
+      "duration_ms": 2010,
+      "total_tokens": null,
+      "is_error": true,
+      "truncated": false,
+      "input": "帮我确认晨光制造的续约是否获批。",
+      "output": "",
+      "outcome": "unknown",
+      "reason": "只有查询请求和报错标记，无法确认审批结果或最终回复。",
+      "category": "",
+      "subcategory": "",
+      "comparison_id": ""
+    }
+  ],
+  "incremental": [
+    {
+      "trace_id": "b0000000000000000000000000000019",
+      "start_ms": 1794444300000,
+      "end_ms": 1794444302040,
+      "duration_ms": 2040,
+      "total_tokens": 1018,
+      "is_error": false,
+      "truncated": false,
+      "input": "把最终报价邮件发给云帆零售。",
+      "output": "发件授权已过期，邮件没有发出。",
+      "outcome": "problem",
+      "reason": "邮件授权过期阻止了发送，已有分类未涵盖发件授权问题。",
+      "category": "__unmatched__",
+      "subcategory": "__unmatched__",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000020",
+      "start_ms": 1794443400000,
+      "end_ms": 1794443402810,
+      "duration_ms": 2810,
+      "total_tokens": 1460,
+      "is_error": false,
+      "truncated": false,
+      "input": "请把方案分别导出成 PDF 和可编辑文档，检查页数。",
+      "output": "已生成两份文件，并分别打开核对，两份都是 12 页。",
+      "outcome": "success",
+      "reason": "导出后逐份打开核对了页数，已有分类未涵盖交付物校验。",
+      "category": "__unmatched__",
+      "subcategory": "__unmatched__",
+      "comparison_id": ""
+    },
+    {
+      "trace_id": "b0000000000000000000000000000021",
+      "start_ms": 1794442740000,
+      "end_ms": 1794442745910,
+      "duration_ms": 5910,
+      "total_tokens": 1360,
+      "is_error": true,
+      "truncated": false,
+      "input": "查询青石科技的最近一次拜访记录。",
+      "output": "拜访档案服务超时，重试仍然失败，未取到记录。",
+      "outcome": "problem",
+      "reason": "再次出现档案查询超时，最终没有取得拜访记录。",
+      "category": "资料检索失败",
+      "subcategory": "客户档案超时",
+      "comparison_id": "b0000000000000000000000000000022"
+    },
+    {
+      "trace_id": "b0000000000000000000000000000022",
+      "start_ms": 1794441840000,
+      "end_ms": 1794441844100,
+      "duration_ms": 4100,
+      "total_tokens": 1540,
+      "is_error": true,
+      "truncated": false,
+      "input": "查询青石科技的最近一次拜访记录。",
+      "output": "档案服务超时后改查销售周报。11 月 11 日的周报记载，小陈当天下午拜访客户并确认了试用日期。",
+      "outcome": "success",
+      "reason": "备用周报补齐了拜访时间、人员和进展。",
+      "category": "检索恢复",
+      "subcategory": "切换备用数据源",
+      "comparison_id": "b0000000000000000000000000000021"
+    }
+  ]
+}

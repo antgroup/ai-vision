@@ -341,6 +341,7 @@ for (const [scenario, target] of quickScenarios) {
     await expect(page).toHaveURL(
       (url) =>
         url.pathname === "/trace" &&
+        url.searchParams.get("source_system") === "native" &&
         url.searchParams.get("spaceId") === guideSpace &&
         url.searchParams.get("agent_uuid") === guideAgent &&
         url.searchParams.get("range") === "24h" &&
@@ -1942,6 +1943,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       (url) =>
         url.pathname === "/trace" &&
         url.searchParams.get("range") === "24h" &&
+        url.searchParams.get("source_system") === "native" &&
         url.searchParams.get("scene") === guideCostScene &&
         url.searchParams.get("demo_assistant") === "cost"
     )
@@ -1998,6 +2000,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       (url) =>
         url.pathname === "/trace" &&
         url.searchParams.get("range") === "7d" &&
+        url.searchParams.get("source_system") === "native" &&
         !url.searchParams.has("scene") &&
         url.searchParams.get("traceId") === guideUnknownUsageTraceId &&
         url.searchParams.get("focus_span") === guideUnknownUsageSpanId
@@ -2039,6 +2042,7 @@ test("Orion release readiness showcases subagent, SKILL.md, tool_approval, dual 
   await expect(page).toHaveURL(
     (url) =>
       url.pathname === "/trace" &&
+      url.searchParams.get("source_system") === "native" &&
       url.searchParams.get("traceId") === guideSubagentTraceId &&
       url.searchParams.get("focus_span") === guideSubagentSpanId
   )
@@ -2138,6 +2142,7 @@ test("skillShortfall resumes retention-audit from both active returnToFlow and H
   await expect(page).toHaveURL(
     (url) =>
       url.pathname === "/trace" &&
+      url.searchParams.get("source_system") === "native" &&
       url.searchParams.get("traceId") === guideSkillTraceId &&
       url.searchParams.get("focus_span") === guideSkillSpanId
   )

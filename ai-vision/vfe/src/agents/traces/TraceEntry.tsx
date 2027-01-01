@@ -57,7 +57,11 @@ import {
   traceSessionTimeRangeFromUrl,
 } from "@/agents/traces/sofaTraceTime"
 
-import { resolveTraceSource, type TraceSource } from "./sourceSelection"
+import {
+  resolveTraceSource,
+  setTraceLinkSource,
+  type TraceSource,
+} from "./sourceSelection"
 
 const LfTracePage = lazy(() => import("@/pages/traces-lf/TracePage"))
 const NativeTracePage = lazy(
@@ -369,7 +373,7 @@ function TraceContent() {
       unsupported.forEach((key) => next.delete(key))
       toast.info(t("traceSearch.traceOnlyFiltersCleared"))
     }
-    next.set("source_system", value)
+    setTraceLinkSource(next, value)
     setSearchParams(next, { replace: true })
     setSourceOverride({ contextKey, source: value })
   }
@@ -519,9 +523,7 @@ function TraceContent() {
         title={t("hint.requestedSourceUnavailable")}
         description={
           <>
-            {t("hint.requestedSourceUnavailableDesc", {
-              source: requestedSource,
-            })}
+            {t("hint.requestedSourceUnavailableDesc")}
             {urlSelectedTraceId && (
               <span className="mt-2 block text-center">
                 {t("traceSearch.types.traceId")}{" "}
@@ -650,7 +652,7 @@ function TraceContent() {
   const sourceToggle = showToggle ? (
     <div className="flex rounded-lg border border-border bg-muted p-0.5">
       {hasLangfuse && toggleBtn("Langfuse", "langfuse")}
-      {hasSignoz && toggleBtn("SigNoz", "signoz")}
+      {hasSignoz && toggleBtn("AI Vision", "signoz")}
     </div>
   ) : null
 

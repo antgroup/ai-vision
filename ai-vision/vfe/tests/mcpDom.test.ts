@@ -3496,7 +3496,7 @@ test("MCP topic history requests another server page instead of paging the cappe
       'a[href*="focus_span"]'
     ) as HTMLAnchorElement
     const href = new URL(link.href)
-    assert.equal(href.searchParams.get("source_system"), "signoz")
+    assert.equal(href.searchParams.get("source_system"), "native")
     assert.equal(href.searchParams.get("source"), null)
     assert.equal(
       href.searchParams.get("trace_from"),
@@ -4016,7 +4016,7 @@ test("Memory space scope labels the default trace data source without a helper l
     await ui.click(space)
     assert.match(
       ui.document.body.textContent ?? "",
-      /Space default data source: SigNoz · powercontext-server/
+      /Space default data source: AI Vision · powercontext-server/
     )
     assert.doesNotMatch(
       ui.document.body.textContent ?? "",
@@ -6073,7 +6073,7 @@ test("Memory entry and snapshot source links use their recorded query window", a
       assert.equal(params.get("spaceId"), "space-a")
       assert.equal(params.get("agent"), "ClaudeCode")
       assert.equal(params.get("agent_uuid"), "instance-a")
-      assert.equal(params.get("source_system"), "signoz")
+      assert.equal(params.get("source_system"), "native")
       for (const key of ["server", "tab", "query_traceid"])
         assert.equal(params.has(key), false)
     }

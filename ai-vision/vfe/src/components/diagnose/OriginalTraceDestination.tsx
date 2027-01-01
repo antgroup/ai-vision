@@ -69,7 +69,7 @@ export function OriginalTraceDestination() {
     const next = new URLSearchParams(params)
     next.delete("diagnosis_task")
     next.delete("diagnosis_space")
-    next.set("source_system", "signoz")
+    next.set("source_system", "native")
     if (lookup.data) {
       const { from, to } = computeTraceDetailTimeWindow(
         lookup.data.start_ms,

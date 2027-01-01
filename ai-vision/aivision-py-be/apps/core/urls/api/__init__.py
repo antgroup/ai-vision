@@ -11,6 +11,7 @@ from apps.core.views.powercontext import (
 
 from .biz import urlpatterns as biz_urlpatterns
 from .diagnose import urlpatterns as diagnose_urlpatterns
+from .insights import urlpatterns as insight_urlpatterns
 from .traces import urlpatterns as trace_urlpatterns
 from .v2 import urlpatterns as v2_urlpatterns
 from .sandbox import urlpatterns as sandbox_urlpatterns
@@ -21,6 +22,7 @@ urlpatterns = [
     *trace_urlpatterns,
     *v2_urlpatterns,
     *diagnose_urlpatterns,
+    *insight_urlpatterns,
     *sandbox_urlpatterns,
     *telemetry_import_urlpatterns,
 ]

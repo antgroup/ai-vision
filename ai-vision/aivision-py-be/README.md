@@ -2,7 +2,7 @@
 
 `GET /api/v1/pilot-support` serves the latest validated LoongSuite Pilot client matrix, the last synced cache, or the bundled snapshot (`updated_at: null`) on an offline first start. With `AIVISION_PILOT_CATALOG_REFRESH_ENABLED` enabled, `serve_with_projector` refreshes the matrix from the upstream `main` branch at startup and every six hours. A download that returns fewer than half of the known clients is rejected, so a partial upstream file never replaces the last good matrix. Run `python manage.py sync_pilot_catalog --support-only` to refresh manually, and `python manage.py sync_pilot_catalog --write-snapshot` to regenerate the bundled snapshot from the validated matrix instead of editing it by hand. The published release catalog still controls installation; a release that declares `platforms: []` removes the client from that platform.
 
-Django REST API 后端，提供邮箱账号、空间管理、Agent 接入、SigNoz 与 Langfuse 查询和诊断代理。
+Django REST API 后端，提供邮箱账号、空间管理、Agent 接入、SigNoz 与 Langfuse 查询、诊断代理和洞察任务。
 
 ## 本地运行
 
@@ -27,6 +27,13 @@ uv sync --frozen --python 3.12
 MySQL 探针使用现有驱动与连接配置创建独立连接，连接、读取、写入 socket 超时分别为 1 秒，
 不修改业务查询的超时。
 就绪不代表 SigNoz、网关和诊断全链路可用；需另用写入和回读验证。
+
+## 洞察任务
+
+默认入口会启动主题分析进程。使用 `runserver` 调试时，需要在同一环境另开终端执行
+`.venv/bin/python manage.py run_insights`。批量报告与持续分析均由 LangGraph 智能体执行，
+调用所选空间模型可能产生费用。开启深入复核后，每轮最多额外读取两条原始轨迹并发起三次模型请求。
+深入复核和分析轨迹记录是两个独立选项，默认均关闭。详见[采样、权限与后台运行说明](../docs/insights.md)。
 
 ## Optional database and projection limits
 

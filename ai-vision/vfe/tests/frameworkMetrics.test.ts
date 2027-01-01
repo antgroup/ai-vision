@@ -224,7 +224,7 @@ test("framework links preserve exact bounds, source, Space, instance and Span wi
     spaceId: "s",
     agent: "Custom Agent",
     agent_uuid: "uuid",
-    source_system: "signoz",
+    source_system: "native",
     from: "1791073947440",
     to: "1791073948217",
     trace_from: "1791073947440",

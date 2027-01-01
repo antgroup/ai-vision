@@ -491,7 +491,7 @@ export function BadCasePage() {
             {traceSource === "signoz" ? (
               <Button variant="outline" size="sm" asChild>
                 <Link
-                  to={`/trace?${setAgentProductInSearch(new URLSearchParams({ spaceId, source_system: "signoz" }).toString(), agentProduct, { agentUuid })}`}
+                  to={`/trace?${setAgentProductInSearch(new URLSearchParams({ spaceId, source_system: "native" }).toString(), agentProduct, { agentUuid })}`}
                 >
                   {t("diagnose.quick.open")}
                 </Link>

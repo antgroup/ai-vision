@@ -218,6 +218,7 @@ function load(
                 open: boolean
                 children: React.ReactNode
               }) => (open ? createElement("div", null, children) : null)
+            if (key === "AlertDialogAction") return "button"
             if (key === "AlertDialogTitle")
               return ({ children }: { children: React.ReactNode }) =>
                 createElement(
@@ -313,7 +314,7 @@ async function mount({
   language = "en-US",
   saveError = null as Error | null,
   listFailure = (): Error | null => null,
-  references = async (): Promise<unknown[]> => [],
+  references = async () => ({ diagnosers: [], insightCount: 0, total: 0 }),
   probe = async (uuid: string): Promise<unknown> => ({
     ...connection,
     uuid,
@@ -732,12 +733,13 @@ test("manager reads the top-level role so administrators and developers can crea
 })
 
 test("the delete dialog has an accessible title and description while references are loading", async () => {
-  let resolveReferences: (value: unknown[]) => void = () => {}
+  let resolveReferences: () => void = () => {}
   const page = await mount({
     editing: true,
     references: () =>
       new Promise((resolve) => {
-        resolveReferences = resolve
+        resolveReferences = () =>
+          resolve({ diagnosers: [], insightCount: 0, total: 0 })
       }),
   })
   try {
@@ -751,9 +753,9 @@ test("the delete dialog has an accessible title and description while references
       page.dom.window.document.querySelector(
         "[data-slot=alert-dialog-description]"
       )?.textContent,
-      t("spaceSettings.models.checkingReferences")
+      t("modelConnections.checkingReferences")
     )
-    await act(async () => resolveReferences([]))
+    await act(async () => resolveReferences())
     await waitFor(
       () =>
         page.dom.window.document.querySelector(
@@ -761,6 +763,33 @@ test("the delete dialog has an accessible title and description while references
         )?.textContent ===
         t("spaceSettings.models.deleteDescription", { name: "Production" }),
       "delete confirmation renders after references resolve"
+    )
+  } finally {
+    await page.close()
+  }
+})
+
+test("Insight-only references block deletion and explain the recovery path", async () => {
+  const page = await mount({
+    editing: true,
+    references: async () => ({ diagnosers: [], insightCount: 2, total: 2 }),
+  })
+  try {
+    await click(page.dom, "Delete Production")
+    await waitFor(
+      () =>
+        page.dom.window.document.body.textContent!.includes(
+          t("modelConnections.insightReferences", { count: 2 })
+        ),
+      "anonymized Insights count appears"
+    )
+    const body = page.dom.window.document.body.textContent!
+    assert.ok(body.includes(t("modelConnections.insightRecovery")))
+    assert.ok(body.includes(t("modelConnections.cannotDelete")))
+    assert.ok(
+      !Array.from(page.dom.window.document.querySelectorAll("button")).some(
+        (node) => node.textContent === t("spaceSettings.keys.confirmDelete")
+      )
     )
   } finally {
     await page.close()

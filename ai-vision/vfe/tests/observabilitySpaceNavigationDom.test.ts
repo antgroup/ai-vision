@@ -142,7 +142,12 @@ async function fixture(path: string) {
   return { host, router, rendered, dispose }
 }
 
-for (const route of ["/labs/memory", "/trace/compare", "/settings/telemetry-import"]) {
+for (const route of [
+  "/labs/memory",
+  "/trace/compare",
+  "/settings/telemetry-import",
+  "/insights/topics",
+]) {
   test(`${route}: explicit URL space wins over a different saved selection`, async () => {
     const view = await fixture(`${route}?spaceId=space-b&a=first&b=second`)
     try {

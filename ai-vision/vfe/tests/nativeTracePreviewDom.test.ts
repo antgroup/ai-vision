@@ -375,6 +375,31 @@ test("complete canonical list previews render without a follow-up IO request", a
   }
 })
 
+test("message direction and omitted media do not replace the displayed Trace text", async () => {
+  const h = await setup({
+    rows: [
+      {
+        trace_id: "mixed",
+        ioPreview: {
+          ...preview(
+            JSON.stringify({ content: "Caption" }),
+            JSON.stringify({ content: "Approved", directionMismatch: true })
+          ),
+          inputTruncated: true,
+          format: "message-content-v1",
+        },
+      },
+    ],
+  })
+  try {
+    assert.deepEqual(h.rows()[0].slice(2, 4), ["Caption", "Approved"])
+    assert.doesNotMatch(h.document.body.textContent!, /directionMismatch/)
+    assert.equal(h.ioRequests.length, 0)
+  } finally {
+    await h.close()
+  }
+})
+
 test("display-safe wrappers preserve the legacy last user after a long system prompt", async () => {
   const lastUser =
     "User question: explain the trace bottleneck. " +

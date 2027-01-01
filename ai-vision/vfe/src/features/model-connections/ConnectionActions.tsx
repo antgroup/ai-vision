@@ -372,7 +372,7 @@ export function ConnectionActions({
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t(
-                references.data?.length
+                references.data?.total
                   ? "modelConnections.cannotDelete"
                   : "modelConnections.deleteTitle"
               )}
@@ -382,7 +382,7 @@ export function ConnectionActions({
                 ? t("modelConnections.checkingReferences")
                 : references.isError
                   ? t("modelConnections.referencesFailed")
-                  : references.data?.length
+                  : references.data?.total
                     ? t("modelConnections.referenced", {
                         name: connection.name,
                       })
@@ -391,9 +391,19 @@ export function ConnectionActions({
                       })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {references.data?.length ? (
+          {references.data?.total ? (
             <ul className="max-h-40 space-y-2 overflow-y-auto rounded-lg border p-3 text-xs">
-              {references.data.map((reference) => (
+              {references.data.insightCount > 0 ? (
+                <li>
+                  {t("modelConnections.insightReferences", {
+                    count: references.data.insightCount,
+                  })}
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("modelConnections.insightRecovery")}
+                  </p>
+                </li>
+              ) : null}
+              {references.data.diagnosers.map((reference) => (
                 <li key={reference.uuid} className="break-all">
                   {reference.name}
                 </li>
@@ -417,7 +427,7 @@ export function ConnectionActions({
             ) : !references.isLoading &&
               !references.isFetching &&
               references.data &&
-              !references.data.length ? (
+              references.data.total === 0 ? (
               <AlertDialogAction
                 variant="destructive"
                 disabled={!canManage || deleteMutation.isPending}

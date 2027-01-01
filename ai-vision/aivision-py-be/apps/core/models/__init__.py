@@ -78,3 +78,5 @@ from .model_pricing import ModelPricingCatalogSnapshot, ModelPricingCatalogState
 from .model_exchange_rates import ModelExchangeRateSnapshot, ModelExchangeRateState
 from .powercontext import PowerContextConnection as PowerContextConnection
 from .telemetry_import import TelemetryImportJob, TelemetryImportStage, TelemetryImportTrace
+
+from .insight import Insight, InsightRun, InsightTrace  # noqa: F401 - public model exports

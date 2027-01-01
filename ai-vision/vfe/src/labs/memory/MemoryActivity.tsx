@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next"
 import { Link, useLocation } from "react-router-dom"
 import { Database, History } from "lucide-react"
 
+import { setTraceLinkSource } from "@/agents/traces/sourceSelection"
 import { formatRelativeTime } from "@/components/labs/shared/labsFormat"
 import { TraceTextContent } from "@/components/traces/shared/TraceTextContent"
 import { LabsLoadMore } from "@/components/labs/shared/LabsLoadMore"
@@ -24,6 +25,7 @@ function useTraceHref(window?: MemoryObservationResult["window"]) {
   const location = useLocation()
   return (traceId: string, spanId: string, agent?: string) => {
     const params = new URLSearchParams(location.search)
+    setTraceLinkSource(params)
     params.delete("server")
     params.delete("tab")
     params.delete("query_traceid")

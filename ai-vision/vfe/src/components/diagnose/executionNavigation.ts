@@ -5,5 +5,5 @@ export function originalTraceUrl(
   task: string,
   traceId: string
 ) {
-  return `/trace?${executionSearch(scope, { diagnosis_task: task, diagnosis_space: scope.spaceId, traceId, source_system: "signoz" })}`
+  return `/trace?${executionSearch(scope, { diagnosis_task: task, diagnosis_space: scope.spaceId, traceId, source_system: "native" })}`
 }

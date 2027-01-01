@@ -182,19 +182,28 @@ export async function testModelConnection(
 export async function listModelConnectionReferences(
   spaceId: string,
   uuid: string
-): Promise<ModelConnectionReferenceDTO[]> {
-  const res = await api.get<Envelope<ListData<ModelConnectionReferenceDTO>>>(
-    `${base(spaceId)}/model-connection/${uuid}/references`
-  )
+) {
+  const res = await api.get<
+    Envelope<ListData<ModelConnectionReferenceDTO> & { insight_count?: number }>
+  >(`${base(spaceId)}/model-connection/${uuid}/references`)
   const { data } = throwOnApiError(res)
+  // Older servers only return named diagnosers. Keep the private count
+  // separate so it cannot turn into a diagnoser link or expose a report.
+  const { insight_count: insightCount = 0 } = data
   if (
     !Array.isArray(data.items) ||
     !Number.isInteger(data.total) ||
     data.total < 0 ||
-    data.total !== data.items.length
+    data.total !== data.items.length ||
+    !Number.isSafeInteger(insightCount) ||
+    insightCount < 0
   )
     throw new Error("Incomplete model connection references")
-  return data.items
+  return {
+    diagnosers: data.items,
+    insightCount,
+    total: data.total + insightCount,
+  }
 }
 
 export async function deleteModelConnection(

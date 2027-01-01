@@ -7,6 +7,7 @@ import {
 
 import { AuthGuard } from "@/components/layout/AuthGuard"
 import { ErrorFallback } from "@/components/error/ErrorFallback"
+import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { ProductGuideProvider } from "@/components/product-guide/ProductGuide"
 import { AppShell } from "@/components/layout/AppShell"
 import { AppThemeLayout } from "@/components/layout/AppThemeLayout"
@@ -41,6 +42,7 @@ import { TraceEntry } from "@/agents/traces"
 import { BadCasePage } from "@/pages/diagnose/BadCasePage"
 import { DiagnoserPage } from "@/pages/diagnose/DiagnoserPage"
 import { JobPage } from "@/pages/diagnose/JobPage"
+import { InsightsPage } from "@/pages/InsightsPage"
 import { McpPage } from "@/labs/mcp/McpPage"
 import AboutPage from "@/pages/about/AboutPage"
 import { MemoryPage } from "@/labs/memory/MemoryPage"
@@ -50,9 +52,9 @@ import { TraceComparePage } from "@/pages/traces-otel/TraceComparePage"
 import { MemoryObservabilityDesignPage } from "@/pages/design/MemoryObservabilityDesignPage"
 
 // eslint-disable-next-line react-refresh/only-export-components
-function RootRedirect() {
+function SectionRedirect({ to }: { to: string }) {
   const location = useLocation()
-  return <Navigate to={`/dashboard${location.search}`} replace />
+  return <Navigate to={`${to}${location.search}`} replace />
 }
 
 // Redirect before AgentProvider normalizes query parameters on non-Agent routes.
@@ -118,6 +120,10 @@ const routes: RouteObject[] = [
     element: <SharePage />,
   },
   {
+    path: "/insights",
+    element: <SectionRedirect to="/insights/topics" />,
+  },
+  {
     path: "/",
     errorElement: <ErrorFallback />,
     element: (
@@ -140,7 +146,7 @@ const routes: RouteObject[] = [
     children: [
       {
         index: true,
-        element: <RootRedirect />,
+        element: <SectionRedirect to="/dashboard" />,
       },
       {
         path: "dashboard",
@@ -161,6 +167,14 @@ const routes: RouteObject[] = [
       {
         path: "diagnose-jobs",
         element: <JobPage />,
+      },
+      {
+        path: "insights/topics",
+        element: (
+          <SpaceAgentGuard>
+            <InsightsPage />
+          </SpaceAgentGuard>
+        ),
       },
       {
         path: "labs/mcp",

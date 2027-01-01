@@ -282,8 +282,8 @@ test("the agent can prepare the fixed RC without relying on Skill channel discov
     const selected = await page.locator("html").getAttribute("data-copied")
     if (mode === "kubernetes") {
       expect(selected).not.toContain(databasePin)
-      expect(selected).toContain("live SigNoz connection")
-      expect(selected).toContain("PVC mounted by SigNoz")
+      expect(selected).toContain("live telemetry service connection")
+      expect(selected).toContain("PVC mounted by the telemetry service")
     } else {
       expect(selected).toContain(databasePin)
       expect(selected).toContain(

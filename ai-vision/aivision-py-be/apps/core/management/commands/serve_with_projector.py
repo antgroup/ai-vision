@@ -1,4 +1,4 @@
-"""Supervise the production API server and native Trace workers."""
+"""Supervise the production API server, native Trace workers and Insights."""
 
 import os
 import signal
@@ -47,7 +47,7 @@ def management_command(backend):
 
 class Command(BaseCommand):
     help = (
-        "Run the API and native Trace workers, forwarding termination to all children."
+        "Run the API, native Trace workers and Insights, forwarding termination to all children."
     )
 
     def add_arguments(self, parser):
@@ -96,6 +96,7 @@ class Command(BaseCommand):
                     "--graceful-timeout",
                     "45",
                 ],
+                [*manage, "run_insights"],
             ]
             if (
                 settings.AIVISION_TRACE_DELETION_EPOCH

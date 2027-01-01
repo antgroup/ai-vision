@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom"
 import React, { act, createElement, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
-import { resolveTraceSource } from "../src/agents/traces/sourceSelection.ts"
+import * as sourceSelection from "../src/agents/traces/sourceSelection.ts"
 
 const require = createRequire(import.meta.url)
 const router = require("react-router-dom") as typeof import("react-router-dom")
@@ -99,7 +99,7 @@ async function setup(source: "signoz" | "langfuse", search: string) {
       isOnboardingDemoAgent: () => false,
     },
     "@/agents/lib/observabilityV2Api": { getDatasourceConfig: () => ({}) },
-    "./sourceSelection": { resolveTraceSource },
+    "./sourceSelection": sourceSelection,
     "@tanstack/react-query": {
       useQuery: () => ({
         data: { traceSources: ["signoz", "langfuse"], defaultSource: source },
@@ -198,8 +198,9 @@ test("switching Langfuse to Native clears collector identity instead of treating
     "range=3d&username=collector&env=prod&scene=legacy&custom=keep&content_types=pdf,skill&content_direction=input"
   )
   try {
-    await h.click("SigNoz")
+    await h.click("AI Vision")
     assert.equal(h.source(), "signoz")
+    assert.equal(h.params().get("source_system"), "native")
     assert.equal(h.params().get("username"), null)
     assert.equal(h.params().get("env"), "prod")
     assert.equal(h.params().get("scene"), "legacy")
@@ -215,7 +216,7 @@ test("switching Langfuse to Native clears collector identity instead of treating
 test("clicking the active source preserves its identity predicate without a clearing notice", async () => {
   const h = await setup("signoz", "range=3d&username=sdk-user&status=error")
   try {
-    await h.click("SigNoz")
+    await h.click("AI Vision")
     assert.equal(h.params().get("username"), "sdk-user")
     assert.equal(h.params().get("status"), "error")
     assert.deepEqual(h.notices, [])

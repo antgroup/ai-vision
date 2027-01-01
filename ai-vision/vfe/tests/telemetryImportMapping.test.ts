@@ -118,7 +118,7 @@ for (const [label, [from, to]] of Object.entries(ranges)) {
       getScopedNativeTraceAgentUuid(url.pathname, url.search),
       job.target_agent_uuid
     )
-    assert.equal(url.searchParams.get("source_system"), "signoz")
+    assert.equal(url.searchParams.get("source_system"), "native")
     assert.equal(url.searchParams.get("traceId"), mappedTraceId)
     assert.equal(url.searchParams.get("trace_from"), from)
     assert.equal(url.searchParams.get("trace_to"), to)
@@ -133,6 +133,23 @@ for (const [label, [from, to]] of Object.entries(ranges)) {
     )
   })
 }
+
+test("native and legacy detail links pin the target Agent only for native traces", () => {
+  const params = new URLSearchParams({
+    agent_uuid: job.target_agent_uuid,
+    traceId: mappedTraceId,
+    trace_from: job.window_from,
+    trace_to: job.window_to,
+  })
+  for (const source of ["native", "signoz", "langfuse", "unknown"]) {
+    params.set("source_system", source)
+    assert.equal(
+      getScopedNativeTraceAgentUuid("/trace", params.toString()),
+      source === "native" || source === "signoz" ? job.target_agent_uuid : null,
+      source
+    )
+  }
+})
 
 test("native Trace links reject missing, inverted, equal and unrepresentable bounds", () => {
   for (const [from, to] of [

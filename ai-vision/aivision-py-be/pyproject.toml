@@ -34,6 +34,8 @@ dependencies = [
     "opentelemetry-instrumentation-django>=0.48b0",
     "opentelemetry-instrumentation-requests>=0.48b0",
     "opentelemetry-instrumentation-logging>=0.48b0",
+    "langgraph>=1.2.14,<2",
+    "langsmith>=0.4,<1",
 ]
 
 [project.optional-dependencies]

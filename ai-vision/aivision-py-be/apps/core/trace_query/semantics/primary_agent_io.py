@@ -514,15 +514,19 @@ def user_turns(value):
     return [message for message in user_messages(value) if not _only_tool_results(message)]
 
 
-def _extract_input(value, *, allow_history=False):
+def primary_agent_message(attrs, field, *, allow_history=False):
+    """Select the recorded message before discarding non-text evidence."""
+    value = _field_attribute(attrs, field)
+    if field == "output":
+        return _final_assistant_message(value)
     if allow_history:
         turns = user_turns(value)
-        return _message_text(turns[-1]) if turns else None
+        return turns[-1] if turns else None
     users = user_messages(value)
-    return _message_text(users[0]) if len(users) == 1 else None
+    return users[0] if len(users) == 1 else None
 
 
-def final_assistant_text(value):
+def _final_assistant_message(value):
     """Select only the last assistant reply after the most recent user message."""
     messages = [message for message in _messages(value) if _valid_message(message)]
     if not messages:
@@ -536,12 +540,17 @@ def final_assistant_text(value):
         if _role(message) == "assistant"
     ]
     if assistants:
-        return _assistant_text(assistants[-1])
+        return assistants[-1]
     # A single response object without an explicit role is already the
     # selected agent's output rather than an item in a conversation history.
     if len(messages) == 1 and _role(messages[0]) == "":
-        return _assistant_text(messages[0])
+        return messages[0]
     return None
+
+
+def final_assistant_text(value):
+    message = _final_assistant_message(value)
+    return _assistant_text(message) if message is not None else None
 
 
 def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
@@ -592,21 +601,21 @@ def apply_primary_agent_io(trace, detail, *, include_unanswered_input=False):
         "output": existing_sources.get("output"),
     }
     attrs = agent["attributes"]
-    if needed["output"]:
-        value = final_assistant_text(_field_attribute(attrs, "output"))
-        if value is not None:
-            trace["output"] = value
-            derived["output"] = {"spanId": agent["id"], "rule": _RULES["output"]}
-    if needed["input"]:
+    for field in ("output", "input"):
+        if not needed[field]:
+            continue
         # Outcome export can retain the last unanswered turn of a completed
         # Agent. Native previews still require a single unambiguous question.
-        value = _extract_input(
-            _field_attribute(attrs, "input"),
+        message = primary_agent_message(
+            attrs, field,
             allow_history=include_unanswered_input and trace.get("output") is None,
         )
+        if message is None:
+            continue
+        value = _assistant_text(message) if field == "output" else _message_text(message)
         if value is not None:
-            trace["input"] = value
-            derived["input"] = {"spanId": agent["id"], "rule": _RULES["input"]}
+            trace[field] = value
+            derived[field] = {"spanId": agent["id"], "rule": _RULES[field]}
     if any(derived.values()):
         trace["ioSources"] = (
             {**existing_sources, **{key: value for key, value in derived.items() if value is not None}}

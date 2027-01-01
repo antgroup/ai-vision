@@ -4,6 +4,7 @@ import { FileJson, Plug } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
 
+import { traceSourceFromLink } from "@/agents/traces/sourceSelection"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
 import { Button } from "@/components/ui/button"
@@ -86,7 +87,9 @@ export function McpPage() {
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = searchParams.get("agent_uuid") || currentAgent?.uuid
   const sourceSystem =
-    searchParams.get("source_system") || searchParams.get("source") || undefined
+    traceSourceFromLink(
+      searchParams.get("source_system") || searchParams.get("source")
+    ) || undefined
   const params = useMemo(
     () => ({
       spaceId,

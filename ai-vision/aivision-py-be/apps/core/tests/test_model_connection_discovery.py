@@ -7,7 +7,8 @@ import requests
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from apps.core.models import Space, SpaceMember, User
+from apps.core.models import AgentTypeConfig, Insight, Space, SpaceMember, User
+from apps.core.tests.helpers import create_test_agent
 
 
 @override_settings(
@@ -178,7 +179,7 @@ class ModelConnectionDiscoveryTests(TestCase):
         references = {"items": [{"uuid": "diagnoser-1", "name": "Private diagnoser"}]}
         self.get.side_effect = [
             self.remote({"uuid": "connection-1", "space_uuid": self.space.uuid}),
-            self.remote(references),
+            self.remote(dict(references)),
         ]
 
         response = self.client.get(
@@ -187,7 +188,7 @@ class ModelConnectionDiscoveryTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["data"], references)
+        self.assertEqual(response.data["data"], references | {"insight_count": 0})
         self.assertEqual(
             [call.args[0] for call in self.get.call_args_list],
             [
@@ -195,6 +196,96 @@ class ModelConnectionDiscoveryTests(TestCase):
                 "https://agentlens.invalid/api/v1/model-connection/connection-1/references",
             ],
         )
+
+    def test_insight_dependencies_are_counted_once_and_keep_reports_private(self):
+        agent_type = AgentTypeConfig.objects.create(
+            agent_name="sdk", agent_product="sdk"
+        )
+        agents = {
+            space.pk: create_test_agent(
+                space=space,
+                agent_type=agent_type,
+                agent_product="sdk",
+                name="private agent",
+            )
+            for space in (self.space, self.other_space)
+        }
+
+        def report(space, state, main, **overrides):
+            return Insight.objects.create(
+                space=space,
+                agent=agents[space.pk],
+                user=self.admin,
+                state=state,
+                direction="negative",
+                investigate=True,
+                question="private report",
+                summary="private conclusion",
+                model_connection_uuid=main,
+                node_model_connections=overrides,
+                interval_minutes=None if state == "complete" else 60,
+                days=7,
+                sample_size=20,
+                errors_only=False,
+            )
+
+        connection = "connection-1"
+        active = [
+            report(self.space, "queued", connection),
+            report(self.space, "running", "group", classify=connection),
+            report(
+                self.space, "active", connection, assess=connection, review=connection
+            ),
+            report(self.space, "paused", "group", assess=connection),
+            report(self.space, "failed", "group", review=connection),
+        ]
+        completed = report(self.space, "complete", connection)
+        report(self.space, "active", "unrelated", review="elsewhere")
+        report(self.other_space, "active", connection)
+        path = (
+            f"/api/v1/spaces/{self.space.uuid}/diagnose/model-connection/{connection}"
+        )
+        remote = self.get.return_value
+        self.get.side_effect = [remote, self.remote({"items": [], "total": 0})]
+        response = self.client.get(path + "/references")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["data"],
+            {"items": [], "total": 0, "insight_count": len(active)},
+        )
+        self.get.side_effect = None
+        with patch("apps.core.views.agentlens_proxy.http_requests.delete") as delete:
+            delete.return_value = self.remote(None, 204)
+            for removed, job in enumerate(active):
+                response = self.client.delete(path)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(
+                    response.data["data"]["insight_count"], len(active) - removed
+                )
+                self.assertNotIn("private", str(response.data))
+                self.assertNotIn(job.uuid, str(response.data))
+                delete.assert_not_called()
+                job.delete()
+            response = self.client.delete(path)
+            self.assertEqual(response.status_code, 200)
+            delete.assert_called_once()
+            self.assertTrue(Insight.objects.filter(pk=completed.pk).exists())
+
+    def test_only_the_exact_scoped_connection_can_be_checked_or_deleted(self):
+        path = (
+            f"/api/v1/spaces/{self.space.uuid}/diagnose/model-connection/connection-1"
+        )
+        with patch("apps.core.views.agentlens_proxy.http_requests.delete") as delete:
+            for metadata in (
+                {"uuid": "CONNECTION-1", "space_uuid": self.space.uuid},
+                {"uuid": "connection-1", "space_uuid": self.other_space.uuid},
+            ):
+                self.get.return_value = self.remote(metadata)
+                self.assertEqual(self.client.get(path + "/references").status_code, 404)
+                self.assertEqual(self.client.delete(path).status_code, 404)
+            self.client.force_authenticate(user=self.member)
+            self.assertEqual(self.client.delete(path).status_code, 403)
+            delete.assert_not_called()
 
     def test_cross_space_connection_references_are_not_returned(self):
         self.get.return_value = self.remote(

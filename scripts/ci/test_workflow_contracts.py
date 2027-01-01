@@ -1162,7 +1162,11 @@ class CallerContractTests(unittest.TestCase):
                 with self.subTest(family=family, job=job):
                     if job == "frontend-browser":
                         self.assertEqual(definition["runs-on"], "ubuntu-24.04")
-                        self.assertEqual(matrix, {"shard": [1, 2, 3, 4]})
+                        self.assertEqual(matrix, {"shard": list(range(1, 7))})
+                        shard = "${{ matrix.shard }}/" + str(len(matrix["shard"]))
+                        self.assertIn(shard, definition["name"])
+                        commands = "\n".join(step.get("run", "") for step in definition["steps"])
+                        self.assertIn(f"pnpm exec playwright test --shard={shard} ", commands)
                         self.assertEqual(definition["strategy"]["max-parallel"], 2)
                         continue
                     if job in {"docker-platform", "docker-database", "owned-database", "owned-platform-quick"}:

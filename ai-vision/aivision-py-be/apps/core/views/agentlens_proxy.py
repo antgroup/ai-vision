@@ -24,7 +24,7 @@ from django.db import transaction
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import Agent, Space
+from ..models import Agent, Insight, Space
 from ..permissions.constants import (
     DIAGNOSIS_EXECUTE,
     DIAGNOSIS_JOB_MANAGE,
@@ -1314,6 +1314,21 @@ class ModelConnectionDiscoverView(APIView):
         return _forward_model_discovery(body)
 
 
+def _insight_reference_count(space, connection_uuid):
+    # Only completed reports are immutable. Failed and paused reports can be
+    # retried or resumed. Avoid loading private evidence or backend-specific
+    # JSON queries, and count a report only once even when multiple nodes use it.
+    routes = (
+        Insight.objects.filter(space=space)
+        .exclude(state=Insight.State.COMPLETE)
+        .values_list("model_connection_uuid", "node_model_connections")
+    )
+    return sum(
+        main == connection_uuid or connection_uuid in nodes.values()
+        for main, nodes in routes.iterator(chunk_size=500)
+    )
+
+
 class ModelConnectionDetailView(APIView):
     def get(self, request, space_id, connection_uuid):
         _, err = _check_space(request, space_id, MODEL_CONNECTION_READ)
@@ -1347,14 +1362,25 @@ class ModelConnectionDetailView(APIView):
         )
 
     def delete(self, request, space_id, connection_uuid):
-        _, err = _check_space(request, space_id, MODEL_CONNECTION_MANAGE)
+        space, err = _check_space(request, space_id, MODEL_CONNECTION_MANAGE)
         if err:
             return err
-        _, scope_error = _get_scoped_remote_resource(
+        connection, scope_error = _get_scoped_remote_resource(
             f"/api/v1/model-connection/{connection_uuid}", space_id
         )
         if scope_error is not None:
             return scope_error
+        if connection.data["data"].get("uuid") != connection_uuid:
+            return _scope_error()
+        # Check again on the server, independent of the browser's cached list.
+        count = _insight_reference_count(space, connection_uuid)
+        if count:
+            return error_response(
+                "Model connection is in use by Insights",
+                4090,
+                status=409,
+                data={"code": "conflict", "insight_count": count},
+            )
         _audit_log(
             request,
             space_id=space_id,
@@ -1588,15 +1614,26 @@ class ModelConnectionValidateView(APIView):
 
 class ModelConnectionReferencesView(APIView):
     def get(self, request, space_id, connection_uuid):
-        _, err = _check_space(request, space_id, MODEL_CONNECTION_READ)
+        space, err = _check_space(request, space_id, MODEL_CONNECTION_READ)
         if err:
             return err
-        _, scope_error = _get_scoped_remote_resource(
+        connection, scope_error = _get_scoped_remote_resource(
             f"/api/v1/model-connection/{connection_uuid}", space_id
         )
         if scope_error is not None:
             return scope_error
-        return _forward_get(f"/api/v1/model-connection/{connection_uuid}/references")
+        if connection.data["data"].get("uuid") != connection_uuid:
+            return _scope_error()
+        response = _forward_get(
+            f"/api/v1/model-connection/{connection_uuid}/references"
+        )
+        if response.status_code == 200 and isinstance(response.data.get("data"), dict):
+            # Keep the existing diagnoser list and total. A connection reader
+            # may not have access to any of the affected private reports.
+            response.data["data"]["insight_count"] = _insight_reference_count(
+                space, connection_uuid
+            )
+        return response
 
 
 class DiagnoseDatasetDefaultSpecView(APIView):

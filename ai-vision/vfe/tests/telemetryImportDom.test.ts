@@ -1790,7 +1790,7 @@ test("running import enables the trace panel on verification, pages results and 
   assert.ok(link)
   const { searchParams } = new URL(link.href)
   assert.equal(searchParams.get("traceId"), traceA)
-  assert.equal(searchParams.get("source_system"), "signoz")
+  assert.equal(searchParams.get("source_system"), "native")
   assert.equal(searchParams.get("agent"), "native")
   assert.equal(searchParams.get("agent_uuid"), "agent-a")
   assert.equal(searchParams.get("spaceId"), "space-a")

@@ -632,7 +632,10 @@ class ReadModelTests(SimpleTestCase):
             b'{"prices":[],"semantics":"native-trace-summary-v32-reported-cost-aliases"}',
             b'{"prices":[],"semantics":"native-trace-summary-v33-user-id-text"}',
             b'{"prices":[],"semantics":"native-trace-summary-v34-multimodal-tariffs"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v34-visible-message"}',
             b'{"prices":[],"semantics":"native-trace-summary-v35-multimodal-tariffs"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v36-multimodal-tariffs"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v37-visible-message"}',
         ):
             with self.subTest(context=context):
                 self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()
@@ -896,6 +899,35 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(payload['row']['attributes.gen_ai.input.messages'], raw)
         self.assertEqual(payload['input_text'], raw.lower())
         self.assertEqual(snapshot, before)
+
+    def test_message_evidence_fits_the_published_v2_preview_contract(self):
+        import json
+
+        snapshot = self.snapshot()
+        caption = {"role": "user", "content": "Caption", "attachments": [
+            {"type": "image_url", "image_url": "https://private.invalid/image"},
+        ]}
+        literal = '中"\\\n' * 1024
+        snapshot["spans"][0]["attributes"].update({
+            "langfuse.trace.input": [caption],
+            "langfuse.trace.output": [{"role": "user", "content": literal}],
+        })
+        payload = build_projection(snapshot, space_id="space", prices=[])
+        preview = payload["preview"]
+        self.assertEqual(preview, payload["row"]["ioPreview"])
+        # The storage publisher rejects any extra top-level v2 preview key.
+        self.assertLessEqual(set(preview), {
+            "version", "complete", "format", "rootObservationId", "rootSelectionReason",
+            "input", "inputTruncated", "inputSource", "output", "outputTruncated", "outputSource",
+        })
+        self.assertNotIn("private.invalid", str(preview))
+        self.assertTrue(preview["inputTruncated"])
+        self.assertEqual(json.loads(preview["input"]), {"content": "Caption"})
+        self.assertTrue(preview["outputTruncated"])
+        self.assertLessEqual(len(preview["output"]), 1024)
+        answer = json.loads(preview["output"])
+        self.assertTrue(answer["directionMismatch"])
+        self.assertTrue(literal.startswith(answer["content"]))
 
     def test_projection_filters_direct_media_in_trace_and_operation_previews_only(self):
         import json

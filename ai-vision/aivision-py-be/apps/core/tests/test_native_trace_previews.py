@@ -350,7 +350,8 @@ class NativeTracePreviewTests(SimpleTestCase):
                 preview = io_preview({"rootObservationId": "root", "input": value, "output": value})
                 for field in ("input", "output"):
                     self.assertEqual(json.loads(preview[field])["content"], expected)
-                    self.assertFalse(preview[field + "Truncated"])
+                    # All captions fit, but the attachment evidence was omitted.
+                    self.assertTrue(preview[field + "Truncated"])
                     self.assertNotIn("private", preview[field])
 
     def test_multimodal_preview_selects_last_message_before_body_limit(self):
@@ -364,7 +365,7 @@ class NativeTracePreviewTests(SimpleTestCase):
         ]
         preview = io_preview({"rootObservationId": "root", "input": value, "output": None})
         self.assertEqual(json.loads(preview["input"])["content"], "last user caption")
-        self.assertFalse(preview["inputTruncated"])
+        self.assertTrue(preview["inputTruncated"])
         self.assertIsNone(preview["output"])
 
     def test_multimodal_preview_preserves_literal_json_text_and_bounds_captions(self):
@@ -387,7 +388,7 @@ class NativeTracePreviewTests(SimpleTestCase):
             with self.subTest(content=type(content).__name__):
                 preview = io_preview({"rootObservationId": "root", "input": [{"role": "user", "content": content}], "output": None})
                 self.assertEqual(preview["input"], "")
-                self.assertFalse(preview["inputTruncated"])
+                self.assertTrue(preview["inputTruncated"])
         for content in ([{"type": "tool_result", "result": {"ok": False, "n": 0}}],
                         [{"type": "file", "name": "ordinary file metadata", "source": "tool-runner"}]):
             value = {"role": "tool", "content": content}

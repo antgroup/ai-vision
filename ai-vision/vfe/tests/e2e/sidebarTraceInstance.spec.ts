@@ -84,6 +84,39 @@ function traceSidebarLink(page: Page) {
   return page.getByRole("link", { name: "Trace", exact: true })
 }
 
+test("Insights keeps the selected instance without inheriting observation filters", async ({
+  page,
+}) => {
+  await mockSpace(page)
+  await selectSecondInstance(page, guideStart)
+  const insights = page.getByRole("link", {
+    name: uiText("en-US", "nav.topicAnalysis"),
+    exact: true,
+  })
+  const href = new URL(
+    await insights.evaluate((link: HTMLAnchorElement) => link.href)
+  )
+  expect(href.pathname).toBe("/insights/topics")
+  expect(Object.fromEntries(href.searchParams)).toEqual({
+    agent: "langfuse",
+    agent_uuid: secondAgentUuid,
+    spaceId: guideSpace,
+  })
+  await insights.click()
+  await expect(insights).toHaveAttribute("aria-current", "page")
+  await expect(page.locator('[data-product-guide="time"]')).toHaveCount(0)
+  await page.goto(`/insights${href.search}`)
+  await expect(page).toHaveURL(href.toString())
+  await expect(
+    page.getByRole("button", {
+      name: `${uiText("en-US", "agent.selectAgent")}: ${secondAgentName}`,
+      exact: true,
+    })
+  ).toBeVisible()
+  await traceSidebarLink(page).click()
+  await expect(page.getByRole("cell", { name: secondTraceName })).toBeVisible()
+})
+
 test("a copied sidebar Trace link selects the instance on cold start and reload", async ({
   page,
   browser,

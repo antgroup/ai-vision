@@ -21,6 +21,7 @@ from django.test import SimpleTestCase, override_settings
 from apps.core.management.commands import serve_with_projector
 
 BACKEND = Path(__file__).resolve().parents[3]
+SERVICES = ("api", "projector", "insights")
 
 CHILD = r"""
 import json
@@ -71,7 +72,7 @@ django.setup()
 from apps.core.management.commands import serve_with_projector as supervisor
 
 directory = Path(sys.argv[1])
-api_mode, projector_mode, catalog_mode, recovery_mode, admission, epoch, importing, importer_mode = sys.argv[2:]
+api_mode, projector_mode, insights_mode, catalog_mode, recovery_mode, admission, epoch, importing, importer_mode = sys.argv[2:]
 supervisor.settings = SimpleNamespace(
     AIVISION_NATIVE_TRACE_DELETE_ENABLED=admission == 'on',
     AIVISION_TRACE_DELETION_EPOCH=epoch,
@@ -92,6 +93,7 @@ def launch(argv):
     global importer_starts
     role = {
         'maintain_trace_read_model': 'projector',
+        'run_insights': 'insights',
         'recover_native_trace_deletions': 'recovery',
     }.get(argv[-1], 'catalog' if 'sync_model_pricing' in argv else 'api')
     if 'run_telemetry_imports' in argv:
@@ -102,7 +104,7 @@ def launch(argv):
         raise OSError('fixture API spawn failed')
     mode = {
         'api': api_mode, 'projector': projector_mode, 'catalog': catalog_mode,
-        'recovery': recovery_mode, 'importer': importer_mode,
+        'recovery': recovery_mode, 'importer': importer_mode, 'insights': insights_mode,
     }[role]
     if role == 'importer':
         importer_starts += 1
@@ -118,7 +120,7 @@ def launch(argv):
 supervisor.subprocess.Popen = launch
 # Only shorten shutdown for fixtures that force the supervisor to kill a child.
 # Graceful exits are still bounded by the parent test's communicate timeout.
-if "stubborn" in (api_mode, projector_mode):
+if "stubborn" in (api_mode, projector_mode, insights_mode):
     supervisor.SHUTDOWN_TIMEOUT_SECONDS = 0.3
 supervisor.CATALOG_BOOTSTRAP_TIMEOUT_SECONDS = 0.4
 try:
@@ -154,7 +156,12 @@ class ImporterScheduleTests(SimpleTestCase):
                 child.poll.return_value = 0
             else:
                 child.poll.return_value = None
-                daemons["api" if "gunicorn" in argv else "projector"] = child
+                if "gunicorn" in argv:
+                    daemons["api"] = child
+                elif "run_insights" in argv:
+                    daemons["insights"] = child
+                else:
+                    daemons["projector"] = child
             return child
 
         def sleep(_delay):
@@ -189,7 +196,7 @@ class ImporterScheduleTests(SimpleTestCase):
             patch.object(command.stderr, "write") as stderr,
         ):
             command.handle(address="127.0.0.1:8123")
-        self.assertCountEqual(daemons, ["api", "projector"])
+        self.assertCountEqual(daemons, SERVICES)
         for child in daemons.values():
             child.send_signal.assert_called_once_with(signal.SIGTERM)
         return starts, wake, stderr
@@ -293,6 +300,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         self,
         api="normal",
         projector="normal",
+        insights="normal",
         catalog="normal",
         recovery="normal",
         admission="off",
@@ -307,6 +315,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 str(self.directory),
                 api,
                 projector,
+                insights,
                 catalog,
                 recovery,
                 admission,
@@ -331,7 +340,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         self.process.communicate(timeout=5)
 
     def await_children(self, *roles):
-        roles = roles or ("api", "projector")
+        roles = roles or SERVICES
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if all(self.events(role) for role in roles):
@@ -345,7 +354,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         self.fail(f"Supervisor did not start {', '.join(roles)}")
 
     def assert_children_reaped(self):
-        for role in ("api", "projector", "recovery", "catalog", "importer"):
+        for role in (*SERVICES, "recovery", "catalog", "importer"):
             for event in self.events(role):
                 if event["event"] != "started":
                     continue
@@ -379,7 +388,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         wake = self.directory / "wake"
         wake.touch()
         self.launch(importing="on", importer="once")
-        self.await_children("api", "projector", "importer")
+        self.await_children(*SERVICES, "importer")
         self.assertEqual(len(self.events("importer")), 1)
         mtime = wake.stat().st_mtime_ns + 1_000_000
         os.utime(wake, ns=(mtime, mtime))
@@ -398,7 +407,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
 
     def test_shutdown_signals_and_reaps_importer(self):
         self.launch(importing="on")
-        self.await_children("api", "projector", "importer")
+        self.await_children(*SERVICES, "importer")
         self.process.send_signal(signal.SIGTERM)
         output, _ = self.process.communicate(timeout=5)
         self.assertEqual(self.process.returncode, 0, output)
@@ -411,7 +420,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
 
     def test_production_gunicorn_argv_uses_same_interpreter_and_address(self):
         self.launch()
-        self.await_children("api", "projector", "catalog")
+        self.await_children(*SERVICES, "catalog")
         self.process.send_signal(signal.SIGTERM)
         self.process.communicate(timeout=3)
         recorded = {
@@ -423,6 +432,10 @@ class SupervisorLifecycleTests(SimpleTestCase):
         self.assertEqual(
             recorded["projector"],
             [sys.executable, str(BACKEND / "manage.py"), "maintain_trace_read_model"],
+        )
+        self.assertEqual(
+            recorded["insights"],
+            [sys.executable, str(BACKEND / "manage.py"), "run_insights"],
         )
         self.assertEqual(
             recorded["catalog"],
@@ -488,16 +501,16 @@ class SupervisorLifecycleTests(SimpleTestCase):
 
     def test_recovery_child_exit_restarts_all_supervised_services(self):
         self.launch(recovery="fail", epoch="retained-epoch")
-        self.await_children("api", "projector", "recovery")
+        self.await_children(*SERVICES, "recovery")
         output, _ = self.process.communicate(timeout=3)
         self.assertNotEqual(self.process.returncode, 0, output)
         self.assertIn("stopped for supervised restart", output)
-        for role in ("api", "projector"):
+        for role in SERVICES:
             self.assertEqual(self.events(role)[1]["signal"], signal.SIGTERM)
             self.assertEqual(self.events(role)[-1]["event"], "drained")
         self.assert_children_reaped()
 
-    def test_catalog_exit_or_timeout_leaves_api_and_projector_running(self):
+    def test_catalog_exit_or_timeout_leaves_services_running(self):
         for mode in ("once", "fail", "stubborn"):
             with self.subTest(catalog=mode):
                 for path in self.directory.glob("*.jsonl"):
@@ -520,12 +533,10 @@ class SupervisorLifecycleTests(SimpleTestCase):
                         "Catalog bootstrap did not start and exit within the deadline"
                     )
                 self.assertIsNone(self.process.poll())
-                self.assertEqual(
-                    [event["event"] for event in self.events("api")], ["started"]
-                )
-                self.assertEqual(
-                    [event["event"] for event in self.events("projector")], ["started"]
-                )
+                for role in SERVICES:
+                    self.assertEqual(
+                        [event["event"] for event in self.events(role)], ["started"]
+                    )
                 self.process.send_signal(signal.SIGTERM)
                 output, _ = self.process.communicate(timeout=3)
                 self.assertEqual(self.process.returncode, 0, output)
@@ -541,13 +552,13 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 self.process.send_signal(signum)
                 output, _ = self.process.communicate(timeout=3)
                 self.assertEqual(self.process.returncode, 0, output)
-                for role in ("api", "projector"):
+                for role in SERVICES:
                     self.assertEqual(self.events(role)[1]["signal"], signum)
                     self.assertEqual(self.events(role)[-1]["event"], "drained")
                 self.assert_children_reaped()
 
-    def test_either_child_failure_stops_peer_and_requests_supervised_restart(self):
-        for role in ("api", "projector"):
+    def test_child_failure_stops_peers_and_requests_supervised_restart(self):
+        for role in SERVICES:
             with self.subTest(role=role):
                 for path in self.directory.glob("*.jsonl"):
                     path.unlink()
@@ -556,20 +567,21 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 output, _ = self.process.communicate(timeout=3)
                 self.assertNotEqual(self.process.returncode, 0, output)
                 self.assertIn("stopped for supervised restart", output)
-                peer = "projector" if role == "api" else "api"
-                self.assertEqual(self.events(peer)[1]["signal"], signal.SIGTERM)
-                self.assertEqual(self.events(peer)[-1]["event"], "drained")
+                for peer in SERVICES:
+                    if peer != role:
+                        self.assertEqual(self.events(peer)[1]["signal"], signal.SIGTERM)
+                        self.assertEqual(self.events(peer)[-1]["event"], "drained")
                 self.assert_children_reaped()
 
     def test_stubborn_children_are_killed_and_reaped_with_shared_deadline(self):
-        self.launch(api="stubborn", projector="stubborn")
+        self.launch(api="stubborn", projector="stubborn", insights="stubborn")
         self.await_children()
         started = time.monotonic()
         self.process.send_signal(signal.SIGTERM)
         output, _ = self.process.communicate(timeout=2)
         self.assertEqual(self.process.returncode, 0, output)
         self.assertLess(time.monotonic() - started, 1.5)
-        for role in ("api", "projector"):
+        for role in SERVICES:
             self.assertEqual(self.events(role)[1]["signal"], signal.SIGTERM)
             self.assertNotIn("drained", [event["event"] for event in self.events(role)])
         self.assert_children_reaped()
@@ -605,7 +617,12 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 self.exits = True
                 return 0
 
-        projector, api, catalog = Child(), Child(exits=True), Child(exits=True)
+        projector, api, insights, catalog = (
+            Child(),
+            Child(exits=True),
+            Child(),
+            Child(exits=True),
+        )
         previous = {
             signum: signal.getsignal(signum)
             for signum in (signal.SIGTERM, signal.SIGINT)
@@ -613,7 +630,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         with patch.object(
             serve_with_projector.subprocess,
             "Popen",
-            side_effect=[projector, api, catalog],
+            side_effect=[projector, api, insights, catalog],
         ):
             with self.assertRaisesMessage(
                 CommandError, "stopped for supervised restart"

@@ -132,7 +132,7 @@ export function frameworkTraceHref(input: {
 }) {
   const params = new URLSearchParams({
     spaceId: input.spaceId,
-    source_system: "signoz",
+    source_system: "native",
     range: "custom",
     from: input.from,
     to: input.to,

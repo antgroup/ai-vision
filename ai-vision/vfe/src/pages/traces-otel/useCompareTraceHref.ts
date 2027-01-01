@@ -1,4 +1,5 @@
 import { useSearchParams } from "react-router-dom"
+import { setTraceLinkSource } from "@/agents/traces/sourceSelection"
 import { buildTraceDetailHref } from "@/agents/traces/sofaTraceTime"
 
 export function buildCompareTraceHref(
@@ -9,6 +10,7 @@ export function buildCompareTraceHref(
   spanId?: string
 ) {
   const params = new URLSearchParams(searchParams)
+  setTraceLinkSource(params)
   params.delete("a")
   params.delete("b")
   params.delete("showMcp")

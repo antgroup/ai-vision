@@ -59,9 +59,14 @@ test("explicit URL Trace source is validated and never silently replaced", () =>
     defaultSource: "langfuse",
   }
   assert.equal(resolveTraceSource(config, "s:a", null, "signoz"), "signoz")
+  assert.equal(resolveTraceSource(config, "s:a", null, "native"), "signoz")
   assert.equal(resolveTraceSource(config, "s:a", null, "unavailable"), null)
   assert.equal(
     resolveTraceSource({ traceSources: ["langfuse"] }, "s:a", null, "signoz"),
+    null
+  )
+  assert.equal(
+    resolveTraceSource({ traceSources: ["langfuse"] }, "s:a", null, "native"),
     null
   )
 })

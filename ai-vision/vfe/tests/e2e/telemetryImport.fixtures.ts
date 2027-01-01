@@ -24,7 +24,7 @@ const to = "2026-12-11T00:00:00.000Z"
 const now = "2026-12-13T12:00:00.000Z"
 const expiredAt = "2027-01-12T12:00:00.000Z"
 const scoped = { spaceId, agent, agent_uuid: agentUuid }
-const traceScope = { ...scoped, source_system: "signoz" }
+const traceScope = { ...scoped, source_system: "native" }
 const pagePath = "/settings/telemetry-import"
 const wizard = `${pagePath}?spaceId=${spaceId}&source=langfuse`
 const jobPath = `${pagePath}?spaceId=${spaceId}&job=${jobId}`

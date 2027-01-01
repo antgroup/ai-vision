@@ -1,5 +1,18 @@
 export type TraceSource = "signoz" | "langfuse"
 
+// Provider keys stay internal. Accept old bookmarks as well as the public name.
+export function traceSourceFromLink(source: string | null) {
+  return source === "native" ? "signoz" : source
+}
+
+export function setTraceLinkSource(
+  params: URLSearchParams,
+  source = params.get("source_system")
+) {
+  if (source)
+    params.set("source_system", source === "signoz" ? "native" : source)
+}
+
 export function resolveTraceSource(
   config:
     | { traceSources?: string[]; defaultSource?: string | null }
@@ -10,9 +23,11 @@ export function resolveTraceSource(
 ): TraceSource | null {
   const sources = config?.traceSources ?? []
   if (requestedSource !== null) {
-    return (requestedSource === "signoz" || requestedSource === "langfuse") &&
-      sources.includes(requestedSource)
-      ? requestedSource
+    // An unavailable explicit source must fail closed.
+    const source = traceSourceFromLink(requestedSource)
+    return (source === "signoz" || source === "langfuse") &&
+      sources.includes(source)
+      ? source
       : null
   }
   if (

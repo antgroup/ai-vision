@@ -487,7 +487,7 @@ test("MCP searches all 500 summaries and loads only the selected detail", async 
   const cards = list.locator("article")
   try {
     await page.goto(
-      "/labs/mcp?spaceId=space-a&agent=Codex&source_system=signoz&range=24h"
+      "/labs/mcp?spaceId=space-a&agent=Codex&source_system=native&range=24h"
     )
     await expect(cards).toHaveCount(12)
     await expect(

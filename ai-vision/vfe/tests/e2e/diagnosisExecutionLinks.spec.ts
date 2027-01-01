@@ -449,7 +449,7 @@ for (const ids of [[traceId], [traceId, expiredId]]) {
       const url = new URL(page.url())
       expect(url.searchParams.get("agent_uuid")).toBe("eino-checkout")
       expect(url.searchParams.get("spaceId")).toBe("space-a")
-      expect(url.searchParams.get("source_system")).toBe("signoz")
+      expect(url.searchParams.get("source_system")).toBe("native")
       expect(url.searchParams.get("traceId")).toBe(traceId)
       const detail = requests.find((u) =>
         u.pathname.endsWith(`/signoz/trace/${traceId}/detail`)
@@ -758,13 +758,13 @@ test("a disabled original source keeps the selected trace ID next to the reason"
     })
   ).toBeVisible()
   await expect(
-    page.getByText(/Source signoz is unsupported or not configured/)
+    page.getByText(uiText("en-US", "hint.requestedSourceUnavailableDesc"))
   ).toBeVisible()
   expect(
     requests.filter((u) => u.pathname.endsWith("/source-window"))
   ).toHaveLength(1)
   const params = new URL(page.url()).searchParams
-  expect(params.get("source_system")).toBe("signoz")
+  expect(params.get("source_system")).toBe("native")
   expect(Date.parse(params.get("trace_from")!)).toBe(sourceTime - 600_000)
   await expect(page.getByText(traceId, { exact: true })).toBeVisible()
   await page.screenshot({

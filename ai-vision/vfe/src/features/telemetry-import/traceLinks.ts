@@ -39,7 +39,7 @@ export function buildImportedTraceHref(
 
   const search = new URLSearchParams({
     spaceId: job.space_uuid,
-    source_system: "signoz",
+    source_system: "native",
   })
   const scoped = setAgentProductInSearch(search.toString(), product, {
     agentUuid: job.target_agent_uuid,

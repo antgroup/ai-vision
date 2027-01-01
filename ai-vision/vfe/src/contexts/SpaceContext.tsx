@@ -20,6 +20,7 @@ import {
   getSpaceIdFromDashboardPath,
   getSpaceIdFromSearch,
   isPersonalAgentDashboardPath,
+  shouldSyncAgentUrl,
 } from "@/agents/lib/agentDashboardRoute"
 
 type SpaceContextState = {
@@ -38,16 +39,7 @@ const STORAGE_KEY = "selectedSpaceId"
 
 function shouldSyncSpaceUrl(pathname: string): boolean {
   return (
-    pathname === "/" ||
-    pathname === "/dashboard" ||
-    pathname === "/trace" ||
-    pathname === "/trace/compare" ||
-    pathname === "/labs/mcp" ||
-    pathname === "/labs/memory" ||
-    pathname === "/labs/skill" ||
-    pathname === "/badcase" ||
-    pathname === "/diagnosers" ||
-    pathname === "/diagnose-jobs" ||
+    shouldSyncAgentUrl(pathname) ||
     pathname === "/access" ||
     pathname === "/settings" ||
     isTelemetryImportPath(pathname) ||

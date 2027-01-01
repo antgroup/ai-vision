@@ -24,6 +24,7 @@ export const guideStart =
   guideAgent +
   "&range=7d"
 export type FixtureState = {
+  agentName?: string
   guidePending?: boolean
   guideUpdates?: unknown[]
   guideUpdateError?: boolean
@@ -775,7 +776,7 @@ export function guideFixture(
                 uuid: guideAgent,
                 agent_product: "langfuse",
                 agent_name: "Langfuse",
-                name: "EZsell（测试响应）",
+                name: state.agentName ?? "EZsell（测试响应）",
                 runtime_type: "agent-framework",
                 category: "framework",
                 metadata: {

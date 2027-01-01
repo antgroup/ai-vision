@@ -77,8 +77,15 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
           json: { code: 0, data: { items: [connection], total: 1 } },
         })
       )
+      // Exercise the longer privacy-safe recovery text in the shortest dialog.
+      const insightCount = viewport.height === 360 ? 2 : 0
       await page.route("**/diagnose/model-connection/*/references", (route) =>
-        route.fulfill({ json: { code: 0, data: { items: [], total: 0 } } })
+        route.fulfill({
+          json: {
+            code: 0,
+            data: { items: [], total: 0, insight_count: insightCount },
+          },
+        })
       )
       await page.goto("/model-connections?spaceId=space-a")
       const createTrigger = page.getByRole("button", {
@@ -126,6 +133,22 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
         })
         .click()
       const confirmation = page.getByRole("alertdialog")
+      if (insightCount > 0) {
+        await expect(confirmation).toContainText(
+          tr("modelConnections.insightReferences").replace(
+            "{{count}}",
+            String(insightCount)
+          )
+        )
+        await expect(confirmation).toContainText(
+          tr("modelConnections.insightRecovery")
+        )
+        await expect(
+          confirmation.getByRole("button", {
+            name: tr("spaceSettings.keys.confirmDelete"),
+          })
+        ).toHaveCount(0)
+      }
       await withinViewport(page, confirmation, 448)
       await confirmation.screenshot({
         path: testInfo.outputPath("confirmation.png"),

@@ -15,6 +15,7 @@ import {
   Globe,
   HelpCircle,
   Info,
+  Lightbulb,
   LogOut,
   Network,
   Moon,
@@ -85,6 +86,7 @@ import { documentationUrl } from "@/lib/documentation"
 import { getReceiptMonth } from "@/pages/receipt/utils/timeRange"
 import { cn } from "@/lib/utils"
 import { useUser } from "@/contexts/UserContext"
+import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import {
   isModelConnectionsPath,
@@ -104,6 +106,7 @@ import { PRICING_MAX_RANGE_DAYS } from "@/features/model-pricing/timeRange"
 import { PRICING_INVENTORY_QUERY } from "@/features/model-pricing/pricingQueryInvalidation"
 import {
   buildAgentDashboardUrl,
+  buildAgentScopedUrl,
   getAgentDashboardRoute,
   isAgentDashboardPath,
   shouldSyncAgentUrl,
@@ -492,6 +495,7 @@ export function AppShell() {
   const { t, i18n } = useTranslation()
   const { user } = useUser()
   const { currentSpace } = useSpace()
+  const { currentAgent } = useAgent()
   const { timeRange, isCustom, fromTimestamp, toTimestamp, setTimeRange } =
     useTimeFilter()
   const shouldExpandQualityTimeRange = isTimeRangeShorterThan24Hours(
@@ -529,6 +533,9 @@ export function AppShell() {
 
   const isPricingPage = Boolean(matchPath("/model-pricing", location.pathname))
   const isTracePage = Boolean(matchPath("/trace", location.pathname))
+  const isInsightsPage = Boolean(
+    matchPath("/insights/topics", location.pathname)
+  )
   const isQualityPage = Boolean(matchPath("/badcase", location.pathname))
   const isPricingOverview =
     isPricingPage && new URLSearchParams(location.search).get("tab") !== "rules"
@@ -549,7 +556,8 @@ export function AppShell() {
     isModelConnectionsPath(location.pathname)
   const showObservationControls =
     !isManagementPage && location.pathname !== "/downloads"
-  const showTimeControls = showObservationControls || isPricingOverview
+  const showTimeControls =
+    (showObservationControls && !isInsightsPage) || isPricingOverview
   const showProjectSelector =
     showObservationControls && location.pathname !== "/receipt"
   const stackOnPhone = showProjectSelector && guide?.canStartDemo === true
@@ -558,6 +566,15 @@ export function AppShell() {
   const spaceNavigationSearch = navigationSpaceId
     ? `?${new URLSearchParams({ spaceId: navigationSpaceId })}`
     : ""
+  const topicsLink = currentAgent
+    ? buildAgentScopedUrl(
+        "/insights/topics",
+        currentAgent.agent_product,
+        "",
+        currentAgent.uuid,
+        navigationSpaceId
+      )
+    : `/insights/topics${spaceNavigationSearch}`
   const sharedNavigationSearch = useMemo(
     () => buildSharedNavigationSearch(location.search),
     [location.search]
@@ -774,6 +791,31 @@ export function AppShell() {
 
           <SidebarGroup className="py-1">
             <SidebarGroupLabel className="h-6 group-data-[collapsible=icon]:-mt-6">
+              {t("nav.insights")}
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    asChild
+                    className={sidebarLinkClass}
+                    tooltip={t("nav.topicAnalysis")}
+                    isActive={isInsightsPage}
+                  >
+                    <NavLink to={topicsLink}>
+                      <Lightbulb />
+                      <span className={sidebarLabelClass}>
+                        {t("nav.topicAnalysis")}
+                      </span>
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+
+          <SidebarGroup className="py-1">
+            <SidebarGroupLabel className="h-6 group-data-[collapsible=icon]:-mt-6">
               {t("nav.integrations")}
             </SidebarGroupLabel>
             <SidebarGroupContent>
@@ -911,6 +953,9 @@ export function AppShell() {
               <SpaceSelect />
               {showProjectSelector && <AgentSelector />}
             </div>
+            {isInsightsPage && (
+              <ActiveDemoDataBadge stackOnPhone={stackOnPhone} />
+            )}
             {showTimeControls && (
               <div
                 className={cn(

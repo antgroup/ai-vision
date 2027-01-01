@@ -53,7 +53,7 @@ def _messages(attributes: dict, field: str) -> list[dict]:
         # Only the OpenInference message fields used for turn IO are decoded.
         # Unsupported dotted children cannot collide with these scalar fields
         # or replace their structured values.
-        for name in ("role", "content"):
+        for name in ("role", "content", "parts", "attachments", "artifacts", "files"):
             value = attributes.get(prefix + name)
             if value is not None:
                 message[name] = value
@@ -87,6 +87,17 @@ def _content_text(content: Any) -> str | None:
             elif isinstance(part.get("content"), str):
                 parts.append(part["content"])
     return "\n".join(parts) if parts else None
+
+
+def turn_message(attributes: dict, field: str) -> dict | None:
+    """Return the message selected on one primary call, including sidecars."""
+    for message in reversed(_messages(attributes, field)):
+        if field == "output":
+            if message.get("role") == "assistant":
+                return message
+        elif message.get("role") == "user" and _content_text(message.get("content")) is not None:
+            return message
+    return None
 
 
 def _call_role(observation: dict) -> str:
@@ -131,23 +142,15 @@ def turn_io(trace: dict) -> bool:
     input_value = output_value = None
     input_source = output_source = None
     for call in reversed(calls):
-        for message in reversed(_messages(call["attributes"], "input")):
-            if message.get("role") == "user":
-                text = _content_text(message.get("content"))
-                if text is not None:
-                    input_value = strip_skills_notice(text)
-                    input_source = call
-                    break
-        if input_source is not None:
+        message = turn_message(call["attributes"], "input")
+        if message is not None:
+            input_value = strip_skills_notice(_content_text(message.get("content")))
+            input_source = call
             break
     for call in reversed(calls):
-        replies = [
-            message for message in _messages(call["attributes"], "output")
-            if message.get("role") == "assistant"
-        ]
-        if not replies:
+        reply = turn_message(call["attributes"], "output")
+        if reply is None:
             continue
-        reply = replies[-1]
         text = _content_text(reply.get("content"))
         has_tool_call = any(key in reply for key in ("tool_calls", "function_call"))
         if text and not has_tool_call:

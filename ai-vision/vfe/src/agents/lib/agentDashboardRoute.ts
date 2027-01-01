@@ -1,3 +1,4 @@
+import { traceSourceFromLink } from "@/agents/traces/sourceSelection"
 import { SpaceType, type Space } from "@/lib/schemas/space"
 
 const AGENT_DASHBOARD_RE =
@@ -35,7 +36,8 @@ export function shouldSyncAgentUrl(pathname: string): boolean {
     pathname === "/labs/memory" ||
     pathname === "/badcase" ||
     pathname === "/diagnosers" ||
-    pathname === "/diagnose-jobs"
+    pathname === "/diagnose-jobs" ||
+    /^\/insights\/topics\/?$/i.test(pathname)
   )
 }
 
@@ -85,7 +87,7 @@ export function getScopedNativeTraceAgentUuid(
   if (pathname !== "/trace") return null
   const params = new URLSearchParams(search)
   if (
-    params.get("source_system") !== "signoz" ||
+    traceSourceFromLink(params.get("source_system")) !== "signoz" ||
     !(params.get("traceId") || params.get("traceid")) ||
     !params.get("trace_from") ||
     !params.get("trace_to")

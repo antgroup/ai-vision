@@ -2806,7 +2806,7 @@ export default function NativeTracePage({
                 const params = new URLSearchParams({
                   a: checkedIds[0],
                   b: checkedIds[1],
-                  source_system: "signoz",
+                  source_system: "native",
                 })
                 // Personal Spaces omit spaceId from the canonical URL.
                 if (searchParams.has("spaceId")) params.set("spaceId", spaceId)

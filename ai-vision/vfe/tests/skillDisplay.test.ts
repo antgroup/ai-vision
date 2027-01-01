@@ -2598,7 +2598,7 @@ test("Skill trace exits retain source/window and only applicable Agent instance 
     "https://test.invalid"
   ).searchParams
   assert.equal(same.get("agent_uuid"), "codex-instance")
-  assert.equal(same.get("source_system"), "signoz")
+  assert.equal(same.get("source_system"), "native")
   assert.equal(same.get("trace_from"), "2026-10-26")
   assert.equal(same.get("trace_to"), "2026-10-27")
   assert.equal(same.get("skill"), null)

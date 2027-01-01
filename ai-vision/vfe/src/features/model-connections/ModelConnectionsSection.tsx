@@ -71,7 +71,7 @@ function ReferenceCount({
       ) : query.isError ? (
         t("modelConnections.unknownReferences")
       ) : (
-        (query.data?.length ?? t("modelConnections.unknownReferences"))
+        (query.data?.total ?? t("modelConnections.unknownReferences"))
       )}
     </InventoryDetailLink>
   )

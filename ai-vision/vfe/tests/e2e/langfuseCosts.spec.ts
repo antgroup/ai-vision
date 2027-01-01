@@ -64,9 +64,9 @@ test("Trace can retry datasource configuration and switch sources on a phone", a
   const session = control(uiText(language, "traceLabels.session"))
   const openTrace = control(uiText(language, "traceLabels.openTrace"))
   const langfuse = control("Langfuse")
-  const signoz = control("SigNoz")
+  const native = control("AI Vision")
 
-  for (const button of [trace, session, openTrace, langfuse, signoz]) {
+  for (const button of [trace, session, openTrace, langfuse, native]) {
     await expect(button).toBeInViewport({ ratio: 1 })
   }
   const inputSearch = page.getByRole("textbox", {
@@ -84,7 +84,7 @@ test("Trace can retry datasource configuration and switch sources on a phone", a
     expect((await search.boundingBox())?.width).toBeGreaterThanOrEqual(200)
   }
   await expect(langfuse).toHaveAttribute("aria-pressed", "true")
-  await expect(signoz).toHaveAttribute("aria-pressed", "false")
+  await expect(native).toHaveAttribute("aria-pressed", "false")
   await page.screenshot({
     path: testInfo.outputPath("hybrid-trace-390.png"),
     animations: "disabled",
@@ -100,13 +100,13 @@ test("Trace can retry datasource configuration and switch sources on a phone", a
     .toBe(true)
   await page.setViewportSize({ width: 390, height: 844 })
 
-  await signoz.press("Enter")
-  await expect(page).toHaveURL(/source_system=signoz/)
-  await expect(signoz).toHaveAttribute("aria-pressed", "true")
-  await expect(signoz).toBeFocused()
+  await native.press("Enter")
+  await expect(page).toHaveURL(/source_system=native/)
+  await expect(native).toHaveAttribute("aria-pressed", "true")
+  await expect(native).toBeFocused()
   await expect(langfuse).toHaveAttribute("aria-pressed", "false")
   await expect(openTrace).toHaveCount(0)
-  for (const button of [trace, session, langfuse, signoz]) {
+  for (const button of [trace, session, langfuse, native]) {
     await expect(button).toBeInViewport({ ratio: 1 })
   }
 })

@@ -15,6 +15,9 @@ from django.utils import timezone
 from apps.core.models import (
     DiagnosisQuickRunRequest,
     DiagnosisRunTrace,
+    Insight,
+    InsightRun,
+    InsightTrace,
     NativeTraceWriter,
     Session,
     SpaceKey,
@@ -158,8 +161,8 @@ def native_trace_writer(*, space_uuid, agent_uuid):
         _release_writer(writer)
 
 
-def fence_native_trace_writes():
-    """Call inside each SQL transaction that publishes quick-run receipts or indexes."""
+def fence_native_trace_writes(*, ttl=WRITER_TTL):
+    """Call within a transaction before publishing native Trace derivatives."""
     writer_ids = active_writers.get()
     if not writer_ids:
         return
@@ -172,9 +175,7 @@ def fence_native_trace_writes():
     )
     if len(live) != len(writer_ids):
         raise TraceDeletionError("deletion_unavailable")
-    NativeTraceWriter.objects.filter(pk__in=live).update(
-        active_until=current + WRITER_TTL
-    )
+    NativeTraceWriter.objects.filter(pk__in=live).update(active_until=current + ttl)
 
 
 def _writer_request(writer, action):
@@ -424,6 +425,44 @@ def _withdraw_quick_run_receipts(command, token):
                 )
 
 
+def _withdraw_insights(command):
+    # A sample can influence the entire taxonomy, summary and subsequent
+    # assignments. Keep recurring configurations paused for explicit recovery.
+    scoped = Insight.objects.filter(
+        space_id=command.space_id_at_admission,
+        agent_id=command.agent_id_at_admission,
+    )
+    # Pending judgments have no public Trace rows or reverse index. Discard
+    # them for this Agent even when no completed report used the deleted ID.
+    scoped.filter(pending_decisions__isnull=False).update(pending_decisions=None)
+    affected = scoped.filter(
+        traces__trace_id__in=[source["trace_id"] for source in command.sources],
+    ).values_list("pk", flat=True)
+    ids = list(affected.distinct())
+    if not ids:
+        return
+    jobs = Insight.objects.filter(pk__in=ids)
+    jobs.filter(interval_minutes__isnull=True).delete()
+    jobs.filter(interval_minutes__isnull=False).update(
+        state=Insight.State.PAUSED,
+        claim=None,
+        due_at=None,
+        error="source_deleted",
+        through_ms=None,
+        pending_end_ms=None,
+        matched=0,
+        sampled=0,
+        analyzed=0,
+        summary="",
+        summary_at=None,
+        categories=[],
+        investigation={},
+        gmt_modified=timezone.now(),
+    )
+    InsightTrace.objects.filter(insight_id__in=ids).delete()
+    InsightRun.objects.filter(insight_id__in=ids).delete()
+
+
 def _withdraw_diagnosis(command, token):
     _withdraw_quick_run_receipts(command, token)
     while True:
@@ -569,6 +608,7 @@ def drive_native_trace_deletion(command_id):
                         or current.phase != Phase.COMMITTED
                     ):
                         raise TraceDeletionError("deletion_unavailable")
+                    _withdraw_insights(command)
                     Session.objects.filter(
                         pk__in=command.legacy_session_ids,
                         agent_id=command.agent_id_at_admission,

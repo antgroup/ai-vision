@@ -502,7 +502,7 @@ function MemoryCatalogue() {
             {t("labs.memory.scope.spaceDatasource", {
               source:
                 data.evidence.datasource.sourceSystem === "signoz"
-                  ? "SigNoz"
+                  ? "AI Vision"
                   : data.evidence.datasource.sourceSystem === "langfuse"
                     ? "Langfuse"
                     : data.evidence.datasource.sourceSystem,

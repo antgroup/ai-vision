@@ -507,9 +507,16 @@ export function ModelConnectionForm({
                 {t("common.retry")}
               </Button>
             </>
-          ) : references.data?.length ? (
+          ) : references.data?.total ? (
             <ul className="max-h-32 space-y-1 overflow-y-auto text-xs">
-              {references.data.map((reference) => (
+              {references.data.insightCount > 0 ? (
+                <li>
+                  {t("modelConnections.insightReferences", {
+                    count: references.data.insightCount,
+                  })}
+                </li>
+              ) : null}
+              {references.data.diagnosers.map((reference) => (
                 <li key={reference.uuid} className="break-all">
                   {t("modelConnections.referenceKind")} · {reference.name}
                 </li>

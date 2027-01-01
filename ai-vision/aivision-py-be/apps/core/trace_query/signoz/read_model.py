@@ -21,15 +21,15 @@ from ..types import TraceListQuery, TraceQueryServiceError
 PATH = "/api/v1/ai-vision/traces/read-model"
 CONTRACT = "native-trace-read-model-v1"
 SEMANTICS_VERSION = 1
-SUMMARY_SEMANTICS = "native-trace-summary-v36-multimodal-tariffs"
+SUMMARY_SEMANTICS = "native-trace-summary-v38-message-evidence"
 MODEL_FIELD = "attributes.gen_ai.request.model"
 
 
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    # Invalidate both prepared user-ID matches and stored summaries that
-    # predate supplier tariffs and reported billing evidence.
+    # Rebuild prepared matches and summaries from either earlier context.
+    # Both visible-message filtering and supplier tariff evidence affect the row.
     data = {
         "semantics": SUMMARY_SEMANTICS,
         "prices": prices,

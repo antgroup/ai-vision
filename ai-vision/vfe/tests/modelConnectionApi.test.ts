@@ -24,7 +24,7 @@ function loadApi(post: (url: string, body: unknown) => unknown) {
     listModelConnectionReferences: (
       spaceId: string,
       uuid: string
-    ) => Promise<unknown[]>
+    ) => Promise<{ diagnosers: unknown[]; insightCount: number; total: number }>
     deleteModelConnection: (spaceId: string, uuid: string) => Promise<void>
     validateModelConnection: (
       spaceId: string,
@@ -171,6 +171,9 @@ test("partial or malformed reference inventories cannot claim a safe zero-refere
     { items: [], total: 1 },
     { items: null, total: 0 },
     { items: [], total: -1 },
+    { items: [], total: 0, insight_count: -1 },
+    { items: [], total: 0, insight_count: "0" },
+    { items: [], total: 0, insight_count: null },
   ]) {
     const api = loadApi(async () => ({ code: 0, data }))
     await assert.rejects(() =>
@@ -180,7 +183,19 @@ test("partial or malformed reference inventories cannot claim a safe zero-refere
   const api = loadApi(async () => ({ code: 0, data: { items: [], total: 0 } }))
   assert.deepEqual(
     await api.listModelConnectionReferences("space-one", "connection-one"),
-    []
+    { diagnosers: [], insightCount: 0, total: 0 }
+  )
+})
+
+test("private Insight dependencies count separately from named diagnosers", async () => {
+  const diagnosers = [{ uuid: "diagnoser-one", name: "Diagnoser" }]
+  const api = loadApi(async () => ({
+    code: 0,
+    data: { items: diagnosers, total: 1, insight_count: 3 },
+  }))
+  assert.deepEqual(
+    await api.listModelConnectionReferences("space-one", "connection-one"),
+    { diagnosers, insightCount: 3, total: 4 }
   )
 })
 

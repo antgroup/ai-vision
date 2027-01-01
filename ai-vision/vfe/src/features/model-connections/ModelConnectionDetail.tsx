@@ -344,9 +344,19 @@ export function ModelConnectionDetail({
                   {t("common.retry")}
                 </Button>
               </div>
-            ) : references.data?.length ? (
+            ) : references.data?.total ? (
               <ul className="divide-y border-y">
-                {references.data.map((reference) => (
+                {references.data.insightCount > 0 ? (
+                  <li className="py-4 text-sm font-medium">
+                    {t("modelConnections.insightReferences", {
+                      count: references.data.insightCount,
+                    })}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {t("modelConnections.insightRecovery")}
+                    </p>
+                  </li>
+                ) : null}
+                {references.data.diagnosers.map((reference) => (
                   <li
                     key={reference.uuid}
                     className="flex flex-wrap items-center justify-between gap-3 py-4"
