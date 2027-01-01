@@ -127,6 +127,14 @@ root cause. A local preview never calls a model or creates an assistant turn.
 Submitting a question runs a separately timed analysis. The existing model
 request schema and telemetry payload stay unchanged.
 
+In trace detail, ask “Which tools failed consecutively?” The
+[local analysis](../../vfe/src/components/traces/assistant/consecutiveFailures.ts)
+lists runs of two or more failures in a row for the same tool, service and
+MCP server under one parent in the loaded calls. Each numbered reference
+opens the original span, and totals still include isolated failures. An
+immediate success for the same tool appears separately; it does not show
+that the whole task recovered.
+
 ### Local questions
 
 Local analysis is the default. Suggestions and keyword matches select a single
@@ -621,6 +629,7 @@ follow-up questions, media citations and execution traces on synthetic data.
 | [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, search previously saved answers, keep references inert and remove one answer. |
 | [Focused analysis](../../vfe/tests/traceAssistantAnalysis.test.ts) | Check measured denominators, sparse 500-call samples, ambiguous follow-ups, type-specific media and refusal to infer cause. |
 | [Local insights](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Compare 40 tool calls, open the fourth failure at its original position and check missing fields on a narrow display. |
+| [Consecutive failures](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Distinguish adjacent failures from interrupted ones, expand long runs and follow each failure and immediate success to its original span without a model request. |
 | [Grouping](../../vfe/tests/traceAssistantGroups.test.ts) and [recommendations](../../vfe/tests/traceAssistantInsights.test.ts) | Verify the AVA query, safe labels, nulls, overlapping usage, ranking, localized questions and original references. |
 
 From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`

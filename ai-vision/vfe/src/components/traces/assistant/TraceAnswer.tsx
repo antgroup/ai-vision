@@ -214,7 +214,12 @@ export function TraceAnswer({
           {restLines ? `\n${restLines}` : null}
         </p>
       )}
-      <InsightResults answer={answer} total={rows.length} />
+      <InsightResults
+        answer={answer}
+        total={rows.length}
+        rows={rows}
+        onInspect={onInspect}
+      />
       {scope !== "spans" &&
         (topic === "errors" ||
           topic === "overview" ||
@@ -240,7 +245,7 @@ export function TraceAnswer({
           title={t("traceAssistant.plots." + metric)}
         />
       )}
-      {refs.length > 0 && (
+      {!answer.consecutiveFailures && refs.length > 0 && (
         <div className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">
             {selection

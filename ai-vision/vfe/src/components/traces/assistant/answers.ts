@@ -8,6 +8,7 @@ import {
   type Scope,
 } from "./analysis"
 import type { Breakdown } from "./insights"
+import type { ConsecutiveRun } from "./consecutiveFailures"
 import type { EvidenceRow } from "./evidence"
 import {
   usageAnswer,
@@ -21,6 +22,7 @@ export type Answer = {
   // Local view only. History and model requests retain bounded citations.
   selection?: { filters: CallFilters; total: number }
   breakdown?: Breakdown
+  consecutiveFailures?: { runs: ConsecutiveRun[]; tools: number }
   coverage?: { duration: number; status: number; tokens: number }
   receipt?: TraceReceipt
   attached?: number

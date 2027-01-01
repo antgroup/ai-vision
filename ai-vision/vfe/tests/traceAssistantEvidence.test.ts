@@ -74,6 +74,7 @@ test("native calls sort by time, retain source identities and exclude raw payloa
       ...common,
       span_id: "child",
       parent_span_id: "root",
+      resource: { "service.name": "gateway" },
       start_time_unix_nano: "1790000000001000000",
       duration_nano: "250000",
       status: { code: "OK", message: "private" },
@@ -115,6 +116,33 @@ test("native calls sort by time, retain source identities and exclude raw payloa
   })
   assert.equal(missing.startMs, null)
   assert.equal(missing.tokens, null)
+})
+
+test("native tools retain exact timestamps and named services for ordering", () => {
+  const tool = {
+    trace_id: "trace",
+    name: "search",
+    attributes: { "gen_ai.span.kind": "TOOL" },
+    resource: { "service.name": " docs " },
+    start_time_unix_nano: "1790000000000000001",
+    duration_nano: "2",
+  }
+  const [exact, fallback, partial] = nativeSpans([
+    { ...tool, span_id: "exact", end_time_unix_nano: "1790000000000000002" },
+    { ...tool, span_id: "fallback", end_time_unix_nano: "1790000000000000000" },
+    {
+      ...tool,
+      span_id: "partial",
+      duration_nano: -1,
+      resource: { "service.name": "REDACTED" },
+    },
+  ])
+  assert.equal(exact.service, "docs")
+  assert.equal(exact.startNs, "1790000000000000001")
+  assert.equal(exact.endNs, "1790000000000000002")
+  assert.equal(fallback.endNs, "1790000000000000003")
+  assert.ok(!("service" in partial))
+  assert.ok(!("endNs" in partial))
 })
 
 test("native model groups retain the same calls, tokens and errors as the ranking across SDKs", async () => {
@@ -300,6 +328,9 @@ test("structured tool failures override OK locally, without interpreting model c
       {
         ...call,
         span_id: "masked",
+        get resource() {
+          throw new Error("masked service read")
+        },
         attributes: {
           "gen_ai.span.kind": "TOOL",
           get "gen_ai.tool.call.result"() {
@@ -729,7 +760,13 @@ test("Langfuse tool evidence respects observation types, source status and maski
     totalCost: null,
     usage: null,
   }
-  const read = { ...item, id: "read", name: "read_file", metadata: {} }
+  const read = {
+    ...item,
+    id: "read",
+    name: "read_file",
+    metadata: {},
+    endTime: "2026-01-01T00:00:00.000000001Z",
+  }
   const script = {
     ...read,
     id: "script",
@@ -751,14 +788,19 @@ test("Langfuse tool evidence respects observation types, source status and maski
   const items = [
     item,
     read,
-    { ...read, id: "failed", level: "ERROR" },
+    { ...read, id: "failed", level: "ERROR", endTime: null, latency: 0.05 },
     generation,
     script,
     { ...script, id: "quoted", name: "send_message" },
   ]
   const rows = signals.langfuseSpans(items)
   assert.equal(rows[0].callType, "tool")
+  assert.equal(rows[0].startNs, "1767225600000000000")
+  assert.ok(!("endNs" in rows[0]))
+  assert.equal(rows[1].endNs, "1767225600000000001")
+  assert.equal(rows[2].endNs, "1767225600050000000")
   assert.equal(rows[3].callType, "model")
+  assert.ok(!("startNs" in rows[3]))
   const failed = {
     ...item,
     statusCode: "OK",

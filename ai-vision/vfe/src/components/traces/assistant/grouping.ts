@@ -2,6 +2,13 @@ import type { EvidenceRow } from "./evidence"
 
 export type GroupKind = "tool" | "model" | "mcp" | "skill" | "media"
 
+export function groupLabel(value?: string | null): string | null {
+  const label = value?.trim()
+  if (!label || /^(unknown|undefined|null|filtered|redacted)$/i.test(label))
+    return null
+  return label
+}
+
 // A parent may report its descendants' usage. Do not add the same observation
 // twice or claim an additive subtotal for nested reporters in the same group.
 function mayOverlap(ids: string[], parents: Map<string, string | null>) {
@@ -30,9 +37,8 @@ export function groupRows(rows: EvidenceRow[]) {
   const data = rows.map((row, index) => {
     const memberships: number[] = []
     function add(kind: GroupKind, value?: string | null) {
-      const label = value?.trim()
-      if (!label || /^(unknown|undefined|null|filtered|redacted)$/i.test(label))
-        return
+      const label = groupLabel(value)
+      if (!label) return
       const key = kind + ":" + label
       let id = indexes.get(key)
       if (id === undefined) {

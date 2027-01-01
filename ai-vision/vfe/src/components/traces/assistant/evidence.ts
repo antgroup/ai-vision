@@ -7,6 +7,7 @@ import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseConten
 import {
   nanoDurationMs,
   parseTimestampMs,
+  parseTimestampNs,
   chronological,
 } from "../../traces-otel/format.ts"
 import { resolveToolSpanOutcome } from "../../traces-otel/spanContent.ts"
@@ -27,6 +28,7 @@ import { reportedTotal } from "../../traces-otel/usage.ts"
 import { getModelSpanPresentation } from "../shared/modelSpanPresentation.ts"
 import { resolveReportedInputKind } from "../shared/traceUserInput.ts"
 import { resolveMcpSpanInfo } from "../../../labs/mcp/mcpSpanInfo.ts"
+import { groupLabel } from "./grouping.ts"
 
 /** Local drill-down keys plus measured fields only. Never copy IO or metadata. */
 export type EvidenceRow = {
@@ -40,6 +42,11 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  startNs?: string
+  endNs?: string
+  service?: string
+  toolMasked?: boolean
+  toolTarget?: { mcp: string; tool: string }
   tool?: string
   mcp?: string
   skill?: string | null
@@ -49,6 +56,42 @@ export type EvidenceRow = {
 
 function startMs(timestamp?: string): number | null {
   return timestamp ? measurementNumber(parseTimestampMs(timestamp)) : null
+}
+
+function toolTiming(
+  start: bigint | null,
+  endTime?: string | null,
+  duration?: string | number
+) {
+  const end = endTime ? parseTimestampNs(endTime) : null
+  if (start === null) return end === null ? {} : { endNs: end.toString() }
+  const startNs = start.toString()
+  if (end !== null && end >= start) return { startNs, endNs: end.toString() }
+  if (duration !== undefined && /^\d+$/.test(String(duration)))
+    return { startNs, endNs: (start + BigInt(duration)).toString() }
+  return { startNs }
+}
+
+function toolService(source: {
+  resource?: Record<string, unknown>
+  resource_attributes?: Record<string, unknown>
+  resourceAttributes?: Record<string, unknown>
+  "resource.attributes.service.name"?: unknown
+  "service.name"?: unknown
+  attributes?: Record<string, unknown>
+}) {
+  const nested = source.resource?.attributes as
+    | Record<string, unknown>
+    | undefined
+  const name =
+    source["resource.attributes.service.name"] ??
+    source.resource_attributes?.["service.name"] ??
+    source.resourceAttributes?.["service.name"] ??
+    (nested ?? source.resource)?.["service.name"] ??
+    source["service.name"] ??
+    source.attributes?.["service.name"]
+  const service = typeof name === "string" ? groupLabel(name) : null
+  return service ? { service } : {}
 }
 
 function status(
@@ -96,7 +139,8 @@ function callEvidence(
   const result =
     type === "tool" && !masked ? spanIO(attrs, "output")?.value : undefined
   const evidence = { callType: type, status: status(code, attrs, result) }
-  if (type !== "tool" || masked) return evidence
+  if (type !== "tool") return evidence
+  if (masked) return { ...evidence, toolMasked: true }
   const mcp = resolveMcpSpanInfo(attrs)
   const tool =
     mcp?.serverId && mcp.toolName
@@ -160,6 +204,10 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
         name: span.name ?? "",
         parentId: normalizeParentSpanId(span.parent_span_id),
         ...call,
+        ...(!masked && call.callType === "tool" ? toolService(span) : {}),
+        ...(call.callType === "tool"
+          ? toolTiming(ns, span.end_time_unix_nano, span.duration_nano)
+          : {}),
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
@@ -208,17 +256,15 @@ function observationTokens({
 
 // A generic observation can carry a more specific operation in its SDK
 // metadata. Typed model observations do not own any embedded tool calls.
-export function observationAttributes(
-  item: LangfuseObservation,
-  masked = false
-) {
+function observationFields(item: LangfuseObservation, masked: boolean) {
   const type = item.type?.toUpperCase()
   const attrs: Record<string, unknown> = {
     "langfuse.observation.level": item.level?.toUpperCase(),
   }
   if (type !== "SPAN") attrs["langfuse.observation.type"] = type
-  if (masked || (type !== "TOOL" && type !== "SPAN")) return attrs
-  for (const [key, value] of Object.entries(langfuseContentAttributes(item))) {
+  if (masked || (type !== "TOOL" && type !== "SPAN")) return { attrs }
+  const fields = langfuseContentAttributes(item)
+  for (const [key, value] of Object.entries(fields)) {
     if (
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
@@ -231,28 +277,54 @@ export function observationAttributes(
   // A typed Langfuse tool can carry its MCP identifier in the operation name.
   if (type === "TOOL") attrs["gen_ai.tool.name"] ??= item.name
   attrs["langfuse.observation.output"] = item.output
-  return attrs
+  return { attrs, fields }
+}
+
+export function observationAttributes(
+  item: LangfuseObservation,
+  masked = false
+) {
+  return observationFields(item, masked).attrs
 }
 
 export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
-    id: item.id,
-    name: item.name ?? "",
-    parentId: item.parentObservationId,
-    ...(item.parentMissing === true ? { parentMissing: true } : {}),
-    ...callEvidence(
-      item.statusCode ?? undefined,
-      observationAttributes(item, masked),
-      masked
-    ),
-    durationMs:
-      latencyMs(item.latency) ??
-      nanoDurationMs(item.startTime, item.endTime ?? undefined),
-    tokens: observationTokens(item),
-    model: getModelSpanPresentation(item).model,
-    startMs: ns === null ? null : Number(ns) / 1_000_000,
-  }))
+  return chronological(items, (item) => item.startTime).map(({ item, ns }) => {
+    const { attrs, fields } = observationFields(item, masked)
+    const call = callEvidence(item.statusCode ?? undefined, attrs, masked)
+    // Explicit MCP metadata distinguishes targets without renaming existing groups.
+    const source = call.callType === "tool" ? fields : undefined
+    const target =
+      source &&
+      resolveMcpSpanInfo({
+        ...source,
+        "gen_ai.tool.name": attrs["gen_ai.tool.name"] ?? item.name,
+      })
+    const latency = latencyMs(item.latency)
+    return {
+      id: item.id,
+      name: item.name ?? "",
+      parentId: item.parentObservationId,
+      ...(item.parentMissing === true ? { parentMissing: true } : {}),
+      ...call,
+      ...(source ? toolService(source) : {}),
+      ...(target?.serverId && target.toolName
+        ? { toolTarget: { mcp: target.serverId, tool: target.toolName } }
+        : {}),
+      ...(call.callType === "tool"
+        ? toolTiming(
+            ns,
+            item.endTime,
+            latency === null ? undefined : Math.round(latency * 1_000_000)
+          )
+        : {}),
+      durationMs:
+        latency ?? nanoDurationMs(item.startTime, item.endTime ?? undefined),
+      tokens: observationTokens(item),
+      model: getModelSpanPresentation(item).model,
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
+    }
+  })
 }

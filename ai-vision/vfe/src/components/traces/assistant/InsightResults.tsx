@@ -1,18 +1,134 @@
+import { useState, type ReactNode } from "react"
+import { ArrowUpRight, CircleAlert } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { Answer } from "./answers"
+import type { ConsecutiveRun } from "./consecutiveFailures"
+import type { EvidenceRow } from "./evidence"
 import { AssistantPlot } from "./AssistantPlot"
 import { formatDurationMs } from "../../traces-otel/format"
+import { TraceRecordControls } from "../shared/TraceRecordControls"
 import { groupMeasures, groupScore } from "./insights"
+
+type EvidenceProps = {
+  rows: EvidenceRow[]
+  onInspect: (id: string) => void
+}
+
+function RunList<T>({
+  items,
+  children,
+}: {
+  items: T[]
+  children: (item: T) => ReactNode
+}) {
+  const [limit, setLimit] = useState(5)
+  const shown = items.slice(0, limit)
+  return (
+    <>
+      {shown.map(children)}
+      <TraceRecordControls
+        shown={shown.length}
+        total={items.length}
+        onMore={() => setLimit(limit + 5)}
+        onAll={() => setLimit(items.length)}
+        onCollapse={() => setLimit(5)}
+      />
+    </>
+  )
+}
+
+function FailureRun({
+  run,
+  rows,
+  onInspect,
+}: EvidenceProps & { run: ConsecutiveRun }) {
+  const { t } = useTranslation()
+  const key = "traceAssistant.insights."
+  function evidence(ref: number) {
+    const row = rows[ref - 1]
+    const label = row.name || row.id
+    const failed = row.status === "error"
+    return (
+      <button
+        key={ref}
+        type="button"
+        data-testid="consecutive-evidence"
+        data-role={failed ? "failure" : "success"}
+        onClick={() => onInspect(row.id)}
+        title={label + " · " + row.id}
+        className="group flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <span className="text-xs text-muted-foreground tabular-nums">
+          [{ref}]
+        </span>
+        {failed && (
+          <CircleAlert
+            className="size-3.5 shrink-0 text-destructive"
+            aria-label={t("traceAssistant.failed")}
+          />
+        )}
+        <bdi className="min-w-0 flex-1 truncate font-medium">{label}</bdi>
+        <ArrowUpRight
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground"
+        />
+      </button>
+    )
+  }
+  return (
+    <div data-testid="consecutive-run" className="space-y-1.5 py-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <bdi className="min-w-0 font-medium">{run.label}</bdi>
+        {(run.service || run.mcp) && (
+          <bdi className="min-w-0 text-xs text-muted-foreground">
+            {[run.service, run.mcp].filter(Boolean).join(" · ")}
+          </bdi>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+        <span>
+          {t(key + "consecutiveRange", {
+            start: run.start,
+            end: run.end,
+            count: run.refs.length,
+          })}
+        </span>
+        <span>
+          {t(key + "consecutiveTotal", {
+            errors: run.toolErrors,
+            known: run.toolKnown,
+          })}
+        </span>
+      </div>
+      <div>
+        <RunList items={run.refs}>{evidence}</RunList>
+      </div>
+      {run.success && (
+        <div data-testid="consecutive-success" className="border-t pt-2">
+          <p className="text-xs font-medium">
+            {t(key + "consecutiveSuccess", { position: run.success.position })}
+          </p>
+          {evidence(run.success.ref)}
+          <p className="text-xs text-muted-foreground">
+            {t(key + "consecutiveRecoveryCaveat")}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function InsightResults({
   answer,
   total,
-}: {
+  rows: evidence,
+  onInspect,
+}: EvidenceProps & {
   answer: Answer
   total: number
 }) {
   const { t, i18n } = useTranslation()
-  const { breakdown, coverage } = answer
+  const { breakdown, coverage, consecutiveFailures } = answer
   if (coverage)
     return (
       <dl
@@ -40,6 +156,24 @@ export function InsightResults({
           </div>
         ))}
       </dl>
+    )
+  if (consecutiveFailures)
+    return (
+      <div
+        data-testid="assistant-consecutive"
+        className="divide-y rounded-lg border px-3"
+      >
+        <RunList items={consecutiveFailures.runs}>
+          {(run) => (
+            <FailureRun
+              key={run.refs[0]}
+              run={run}
+              rows={evidence}
+              onInspect={onInspect}
+            />
+          )}
+        </RunList>
+      </div>
     )
   if (!breakdown) return null
   const { sort, groups, kind } = breakdown

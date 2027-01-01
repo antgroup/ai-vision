@@ -1,10 +1,14 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { OTelSpan } from "../../src/components/traces-otel/types"
-import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
+import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
-function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
-  const name = ref % 2 ? "github.search" : "cache.lookup"
-  const start = Date.UTC(2026, 9, 16) + ref * 80
+function tool(
+  ref: number,
+  duration: number | null,
+  code = "OK",
+  name = ref % 2 ? "github.search" : "cache.lookup",
+  start = Date.UTC(2026, 9, 16) + ref * 80
+): OTelSpan {
   return {
     trace_id: trace.traceId,
     span_id: `tool-${ref}`,
@@ -16,6 +20,18 @@ function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
     status: { code, message: "" },
     attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": name },
   }
+}
+
+function sequence(steps: string): OTelSpan[] {
+  return Array.from(steps, (step, i) =>
+    tool(
+      i + 2,
+      50,
+      step === "a" ? "OK" : "ERROR",
+      step === "B" ? "cache.lookup" : "github.search",
+      Date.UTC(2026, 9, 16) + (i + 1) * 100
+    )
+  )
 }
 
 async function openAssistant(page: Page, tools: OTelSpan[]) {
@@ -100,6 +116,135 @@ test("the suggested failure comparison groups all tool calls and opens a late or
   })
   await evidence.last().click()
   await expect(detail).toHaveAttribute("data-guide-selected", "tool-39")
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("consecutive tool failures flag the uninterrupted run, show the next success separately and open each original span", async ({
+  page,
+}, info) => {
+  const { detail, panel, requests, fixture } = await openAssistant(
+    page,
+    sequence("AAaBA")
+  )
+  const suggestion = panel.getByTestId("ask-insight-consecutive")
+  await expect(suggestion).toBeVisible()
+  await expect(panel.getByTestId("ask-insight-tool-errors")).toContainText(
+    "3/4"
+  )
+  expect(requests()).toEqual([])
+  await page.screenshot({
+    path: info.outputPath("consecutive-suggestions.png"),
+    animations: "disabled",
+  })
+  await suggestion.click()
+  const run = panel.getByTestId("consecutive-run")
+  await expect(run).toHaveCount(1)
+  await expect(run).toContainText("1–2")
+  await expect(run).toContainText("3/4")
+  await expect(run.locator('[data-role="failure"]')).toHaveText([
+    /\[2\].*github\.search/,
+    /\[3\].*github\.search/,
+  ])
+  const success = run.getByTestId("consecutive-success")
+  await expect(success).toContainText("call 3")
+  await expect(success.locator('[data-role="success"]')).toContainText("[4]")
+  await expect(success).toContainText(
+    uiText("en-US", "traceAssistant.insights.consecutiveRecoveryCaveat")
+  )
+  await expect(run).not.toContainText("[6]")
+  await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+  await page.mouse.move(0, 0)
+  await page.screenshot({
+    path: info.outputPath("consecutive-result.png"),
+    animations: "disabled",
+  })
+  for (const ref of [2, 3, 4]) {
+    await run
+      .getByTestId("consecutive-evidence")
+      .filter({ hasText: `[${ref}]` })
+      .click()
+    await expect(detail).toHaveAttribute("data-guide-selected", `tool-${ref}`)
+    await detail.getByTestId("trace-assistant-open").click()
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await run.scrollIntoViewIfNeeded()
+  await expect(success.getByRole("button")).toBeInViewport()
+  expect(await run.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true
+  )
+  await page.screenshot({
+    path: info.outputPath("consecutive-narrow.png"),
+    animations: "disabled",
+  })
+  expect(requests().map(({ path }) => path)).toEqual([
+    "/api/v1/spaces/space-a/trace-assistant/project/traces",
+  ])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("a different tool between failures keeps the totals but breaks the run", async ({
+  page,
+}) => {
+  const { panel, requests, fixture } = await openAssistant(
+    page,
+    sequence("ABA")
+  )
+  await expect(panel.getByTestId("ask-insight-tool-errors")).toContainText(
+    "2/2"
+  )
+  await expect(panel.getByTestId("ask-insight-consecutive")).toHaveCount(0)
+  const input = panel.locator("textarea")
+  await input.fill("Which tools failed consecutively?")
+  await input.press("Enter")
+  await expect(panel.getByRole("log")).toContainText(
+    uiText("en-US", "traceAssistant.insights.consecutiveNone")
+  )
+  await expect(panel.getByTestId("consecutive-run")).toHaveCount(0)
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("users can inspect failures and successes beyond the first five calls and runs", async ({
+  page,
+}) => {
+  const { panel, detail, requests, fixture } = await openAssistant(
+    page,
+    sequence("AAAAAAAAa" + "AAa".repeat(40))
+  )
+  await panel.getByTestId("ask-insight-consecutive").click()
+  const runs = panel.getByTestId("consecutive-run")
+  await expect(runs).toHaveCount(5)
+  await expect(panel.getByTestId("assistant-consecutive")).toContainText(
+    "5 of 41"
+  )
+  const failures = runs.first().locator('[data-role="failure"]')
+  await expect(failures).toHaveCount(5)
+  await runs.first().getByRole("button", { name: "Load 3 more" }).click()
+  await expect(failures).toHaveCount(8)
+  await failures.last().click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "tool-9")
+  await detail.getByTestId("trace-assistant-open").click()
+  const controls = panel.locator(
+    '[data-testid="assistant-consecutive"] > [data-trace-record-controls]'
+  )
+  await controls.getByRole("button", { name: "Show all" }).click()
+  await expect(runs).toHaveCount(41)
+  await controls.getByRole("button", { name: "Show first 5" }).click()
+  await expect(runs).toHaveCount(5)
+  await controls.getByRole("button", { name: "Load 5 more" }).click()
+  await expect(runs).toHaveCount(10)
+  const later = runs.nth(5)
+  await expect(later.locator('[data-role="failure"]')).toHaveText([
+    /\[23\]/,
+    /\[24\]/,
+  ])
+  await later.getByTestId("consecutive-success").getByRole("button").click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "tool-25")
+  expect(requests()[0].body).toMatchObject({
+    mode: "local",
+    citation_count: 18,
+  })
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
   expect(fixture.unexpected).toEqual([])
 })
 

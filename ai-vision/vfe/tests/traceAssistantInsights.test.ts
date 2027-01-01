@@ -162,5 +162,9 @@ test("localized starters still resolve on reuse without persisting sample-specif
       }
     }
     assert.equal(insightFor(insightQuestion("coverage", translate)), "coverage")
+    assert.equal(
+      insightFor(insightQuestion("consecutive", translate)),
+      "consecutive"
+    )
   }
 })

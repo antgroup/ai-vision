@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { detectConsecutiveToolFailures } from "./consecutiveFailures.ts"
 import type { EvidenceRow } from "./evidence"
 import { groupRows, type GroupKind } from "./grouping.ts"
 
@@ -219,6 +220,7 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     return {
       ...stats,
       groups,
+      consecutiveToolFailures: detectConsecutiveToolFailures(rows),
       profile: {
         missingDuration:
           field("durationMs", "null_count") ?? total - summary.duration_count,
@@ -355,7 +357,7 @@ export function statusRanking(question: string) {
 }
 
 // A negated outcome cannot safely be inverted because status can be unknown.
-const negatedFilter =
+export const negatedFilter =
   /\b(?:not|never|no|without|except|excluding|non)\b|n['’]t\b|(?:error|failure)[- ]free\b|(?<!有)没|未|无|不|非|排除|以外|ない|なし|なく|なかった|ません|せず/i
 
 export function mediaOutcome(question: string) {
